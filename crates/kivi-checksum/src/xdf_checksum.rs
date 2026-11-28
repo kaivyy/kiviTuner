@@ -55,16 +55,16 @@ impl XdfCalcMethod {
         let s = raw.trim().to_ascii_lowercase();
         match s.as_str() {
             "" | "0" | "0x0" | "0x00" | "sum" => Ok(Self::Sum),
-            "1" | "0x1" | "0x01" | "twos_complement" | "2s_complement" | "twos" => {
+            "1" | "0x1" | "0x01" | "twos_complement" | "twoscomplement" | "2s_complement" | "twos" => {
                 Ok(Self::TwosComplement)
             }
-            "2" | "0x2" | "0x02" | "ones_complement" | "1s_complement" | "ones" => {
+            "2" | "0x2" | "0x02" | "ones_complement" | "onescomplement" | "1s_complement" | "ones" => {
                 Ok(Self::OnesComplement)
             }
             "3" | "0x3" | "0x03" | "xor" => Ok(Self::Xor),
             "4" | "0x4" | "0x04" | "crc16_ccitt" | "crc16ccitt" => Ok(Self::Crc16Ccitt),
             "5" | "0x5" | "0x05" | "crc16_arc" | "crc16arc" | "crc16" => Ok(Self::Crc16Arc),
-            "6" | "0x6" | "0x06" | "crc32" | "crc32_ieee" => Ok(Self::Crc32Ieee),
+            "6" | "0x6" | "0x06" | "crc32" | "crc32_ieee" | "crc32ieee" => Ok(Self::Crc32Ieee),
             other => Err(format!("unsupported XDF calculation method '{other}'")),
         }
     }

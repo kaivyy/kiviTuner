@@ -200,7 +200,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
           stripTestId="catalogue-tab-strip"
           depKey={`${tab}:${sData?.total_entries ?? 0}`}
           activeSelector='[aria-selected="true"]'
-          className="h-10 border-b border-kiviBorder bg-kiviBg px-2.5"
+          className="min-h-[44px] border-b border-kiviBorder bg-kiviBg px-2.5 py-1"
           stripClassName="gap-1"
           arrowSize="xs"
           scrollLeftLabel="Scroll catalogue tabs left"

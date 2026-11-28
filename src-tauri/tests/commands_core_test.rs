@@ -77,6 +77,7 @@ use kivituner::commands::*;
             },
             x_axis: None,
             y_axis: None,
+            ..Default::default()
         };
 
         // Extract scaled matrix: [10*2, 20*2], [30*2, 40*2] -> [[20, 40], [60, 80]]

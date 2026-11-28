@@ -166,6 +166,14 @@ fn categorize_table(
 ) -> (String, String) {
     let has_rpm_axis = [x_axis, y_axis].into_iter().flatten().any(is_rpm_axis);
     let has_load_axis = [x_axis, y_axis].into_iter().flatten().any(is_load_axis);
+    let is_main_grid = table.rows >= 6 && table.cols >= 6;
+
+    if !is_main_grid {
+        return (
+            "Compact Tables".to_string(),
+            format!("Compact 2D Table ({}x{})", table.rows, table.cols),
+        );
+    }
 
     // Ignition timing check: values typically 5-55 deg, accompanied by RPM or load
     let looks_like_timing = table.min_val >= 0.0
@@ -180,11 +188,14 @@ fn categorize_table(
         );
     }
 
-    // Fuel VE check: 0-255 (U8) or 0-100 or standard 16-bit VE
-    let looks_like_fuel_u8 = table.dtype == DType::U8 && table.max_val > 30.0;
+    // Fuel VE check: main-grid maps with plausible RPM/load axis or 16-bit VE/pulse range
+    let looks_like_fuel_u8 = table.dtype == DType::U8
+        && table.max_val >= 60.0
+        && table.max_val <= 255.0
+        && (has_rpm_axis || has_load_axis);
     let looks_like_fuel_u16 = table.dtype == DType::U16
-        && ((table.min_val >= 0.0 && table.max_val <= 255.0 && table.max_val > 40.0)
-            || (table.min_val >= 100.0 && table.max_val <= 15000.0));
+        && ((has_rpm_axis && table.min_val >= 0.0 && table.max_val <= 255.0 && table.max_val > 40.0)
+            || (table.min_val >= 100.0 && table.max_val <= 15000.0 && (has_rpm_axis || has_load_axis)));
 
     if looks_like_fuel_u8 || looks_like_fuel_u16 {
         return (

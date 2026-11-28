@@ -38,6 +38,7 @@ fn create_test_fuel_map() -> MapDef {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0, 3000.0, 4000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0x0000,
@@ -50,7 +51,9 @@ fn create_test_fuel_map() -> MapDef {
                 decimals: 0,
             },
             values: vec![20.0, 40.0, 60.0, 80.0],
+            ..Default::default()
         }),
+        ..Default::default()
     }
 }
 

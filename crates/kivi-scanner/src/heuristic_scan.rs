@@ -220,13 +220,13 @@ fn evaluate_window(
         .copied()
         .fold(f64::NEG_INFINITY, f64::max);
 
-    let (name, category, unit) = if is_signed && vmin < 0.0 && vmax <= 650.0 {
+    let (name, category, unit) = if h >= 6 && w >= 6 && is_signed && vmin < 0.0 && vmax <= 650.0 {
         (
             "Ignition Timing Advance Map".to_string(),
             "Ignition".to_string(),
             "Degrees BTDC".to_string(),
         )
-    } else if !is_signed && vmin >= 400.0 && vmax >= 6000.0 {
+    } else if h >= 6 && w >= 6 && !is_signed && vmin >= 400.0 && (6000.0..=16000.0).contains(&vmax) {
         (
             "Base Fuel Injection Table".to_string(),
             "Fuel".to_string(),

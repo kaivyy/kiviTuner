@@ -88,15 +88,12 @@ fn decode_z_1d_slice(
     }
     let mut vals = Vec::with_capacity(pts);
     let mut has_neg = false;
-    let mut has_pos = false;
     for k in 0..pts {
         let o = offset + k * elem_bytes;
         let v = if elem_bytes == 1 && is_signed {
             let sv = rom[o] as i8;
             if sv < 0 {
                 has_neg = true;
-            } else {
-                has_pos = true;
             }
             sv as f64
         } else if elem_bytes == 1 {
@@ -105,8 +102,6 @@ fn decode_z_1d_slice(
             let sv = read_i16(rom, o, le)?;
             if sv < 0 {
                 has_neg = true;
-            } else {
-                has_pos = true;
             }
             sv as f64
         } else if elem_bytes == 2 {
@@ -122,7 +117,7 @@ fn decode_z_1d_slice(
         };
         vals.push(v);
     }
-    if is_signed && !(has_neg && has_pos) {
+    if is_signed && !has_neg {
         return None;
     }
     Some(vals)
@@ -288,6 +283,7 @@ fn scan_bosch_siemens_1d_structs(
                                 little_endian: le && eb > 1,
                                 dtype_label: label.to_string(),
                                 is_curve: true,
+                                is_flat: false,
                                 x_axis: Some(ax),
                                 y_axis: None,
                                 smoothness: smooth,
@@ -363,6 +359,7 @@ fn scan_bosch_siemens_1d_structs(
                                             little_endian: dom_le && eb > 1,
                                             dtype_label: label.to_string(),
                                             is_curve: true,
+                                            is_flat: false,
                                             x_axis: Some(ax),
                                             y_axis: None,
                                             smoothness: smooth,
@@ -428,6 +425,7 @@ fn scan_bosch_siemens_1d_structs(
                                             little_endian: dom_le && eb > 1,
                                             dtype_label: label.to_string(),
                                             is_curve: true,
+                                            is_flat: false,
                                             x_axis: Some(ax),
                                             y_axis: None,
                                             smoothness: smooth,
@@ -569,6 +567,7 @@ fn scan_axis_anchored_1d_v2(
                                     little_endian: le && eb > 1,
                                     dtype_label: label.to_string(),
                                     is_curve: true,
+                                    is_flat: false,
                                     x_axis: Some(ax.clone()),
                                     y_axis: None,
                                     smoothness: smooth,
@@ -659,6 +658,7 @@ fn rescue_seam_split_curves(
                         little_endian: matches!(c.endian, CurveEndian::Little),
                         dtype_label: label.to_string(),
                         is_curve: true,
+                        is_flat: false,
                         x_axis: None,
                         y_axis: None,
                         smoothness: smooth,
@@ -718,7 +718,7 @@ fn scan_signed_i16_curves_v2(
                 return local;
             }
             let idx = IntPrefixIndex::build_from_rom(rom, align_start, dec_end, kind, 4500);
-            if idx.has_no_sign_mix() {
+            if idx.tile_has_no_neg() {
                 return local;
             }
             let occ_ok = dec_end <= occupied.len();
@@ -744,7 +744,6 @@ fn scan_signed_i16_curves_v2(
                 let hi_limit = total_cells.min(i + MAX_PTS);
                 let mut best: Option<(usize, f64)> = None;
                 let mut has_neg = false;
-                let mut has_pos = false;
                 let mut sum = 0.0f64;
                 let mut sum_sq = 0.0f64;
                 let mut delta_sum = 0.0f64;
@@ -758,8 +757,6 @@ fn scan_signed_i16_curves_v2(
                     let v = idx.vals[k];
                     if v < 0 {
                         has_neg = true;
-                    } else if v >= 0 {
-                        has_pos = true;
                     }
                     let vf = v as f64;
                     sum += vf;
@@ -772,7 +769,7 @@ fn scan_signed_i16_curves_v2(
                         delta_sum += d as f64;
                     }
                     let pts = end - i;
-                    if pts >= MIN_PTS && has_neg && has_pos {
+                    if pts >= MIN_PTS && has_neg {
                         let after_ok = end >= total_cells || idx.vals[end] != idx.vals[end - 1];
                         if after_ok {
                             let nf = pts as f64;
@@ -801,6 +798,7 @@ fn scan_signed_i16_curves_v2(
                             little_endian: kind.little_endian(),
                             dtype_label: kind.label().to_string(),
                             is_curve: true,
+                            is_flat: false,
                             x_axis: None,
                             y_axis: None,
                             smoothness: smooth,
@@ -947,6 +945,7 @@ pub(super) fn attach_curves_v2_in_ranges(
                     _ => "u16_be".to_string(),
                 },
                 is_curve: true,
+                is_flat: false,
                 x_axis: None,
                 y_axis: None,
                 smoothness: c.smoothness,
@@ -981,6 +980,92 @@ pub(super) fn attach_curves_v2_in_ranges(
 
     if include_f32 {
         out.extend(scan_f32_curves_in_ranges(rom, kept_ranges, &mut occupied));
+    }
+    out
+}
+
+/// Probes `[len][Z]` short 1-D curves (5..32 points) anchored directly at Mini-Ghidra code xrefs.
+pub(super) fn scan_xref_seeded_short_curves(
+    rom: &[u8],
+    xrefs: &crate::code_xref::CodeXrefReport,
+    include_8bit: bool,
+    occupied: &mut [bool],
+) -> Vec<BlindV2Candidate> {
+    if xrefs.target_offsets.is_empty() || rom.len() < 64 {
+        return Vec::new();
+    }
+    let dom_le = !matches!(xrefs.arch, crate::code_xref::CpuArch::PowerPcVle | crate::code_xref::CpuArch::PowerPcBookE | crate::code_xref::CpuArch::SuperH);
+    let tries: &[(usize, bool, bool)] = if include_8bit {
+        &[(2, false, false), (2, true, false), (1, false, false)]
+    } else {
+        &[(2, false, false), (2, true, false)]
+    };
+
+    let mut out = Vec::new();
+    for &xref in &xrefs.target_offsets {
+        if xref < 0x400 || xref + 12 > rom.len() || occupied.get(xref).copied().unwrap_or(true) {
+            continue;
+        }
+        // Try u16 length prefix at `xref` -> Z at `xref + 2`, or u8 length prefix at `xref` -> Z at `xref + 1`
+        let hdr_16 = read_u16(rom, xref, dom_le).map(|v| v as usize);
+        let hdr_8 = Some(rom[xref] as usize);
+        let mut found = false;
+
+        for (z_start, pts_opt) in [(xref + 2, hdr_16), (xref + 1, hdr_8)] {
+            if found {
+                break;
+            }
+            let Some(pts) = pts_opt else {
+                continue;
+            };
+            if !(5..=32).contains(&pts) || z_start.saturating_add(pts) > rom.len() {
+                continue;
+            }
+            for &(eb, is_signed, is_float) in tries {
+                if eb == 2 && !z_start.is_multiple_of(2) {
+                    continue;
+                }
+                let span = pts * eb;
+                if z_start.saturating_add(span) > rom.len()
+                    || z_start.saturating_add(span) > occupied.len()
+                    || occupied[z_start..z_start + span].iter().any(|&b| b)
+                {
+                    continue;
+                }
+                let Some(vals) = decode_z_1d_slice(rom, z_start, pts, eb, dom_le && eb > 1, is_signed, is_float) else {
+                    continue;
+                };
+                let Some((smooth, turns)) = curve_smoothness_and_turns(&vals) else {
+                    continue;
+                };
+                if pts <= 6 && turns > 0 {
+                    continue;
+                }
+                if smooth < 0.45 && passes_anchored_curve_gates(&vals, eb, is_signed, turns) {
+                    let label = dtype_label_1d(eb, dom_le && eb > 1, is_signed, is_float);
+                    mark_range_occupied(occupied, xref, z_start + span);
+                    out.push(BlindV2Candidate {
+                        address: z_start,
+                        rows: 1,
+                        cols: pts,
+                        elem_bytes: eb,
+                        little_endian: dom_le && eb > 1,
+                        dtype_label: label.to_string(),
+                        is_curve: true,
+                        is_flat: false,
+                        x_axis: None,
+                        y_axis: None,
+                        smoothness: smooth,
+                        p23: None,
+                        quality_score: (pts as f64).sqrt() / (smooth + 0.05) + 6.0,
+                        status: DiscoveryStatus::StructurallySupported,
+                        detection_source: format!("xref_seeded_1d_curve({label})"),
+                    });
+                    found = true;
+                    break;
+                }
+            }
+        }
     }
     out
 }

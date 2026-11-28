@@ -1,7 +1,7 @@
 //! Bosch TriCore EDC17/MED17 CRC-32C (Castagnoli) block verification/repair
 //! and OpenRemap parameterized native blind checksum sweep engine.
 
-use super::{u16_be, u16_le, u32_be, u32_le, write_u32_be, write_u32_le, OemChecksumBlock, OemChecksumReport, SweepMatch};
+use super::{u16_be, u16_le, u32_be, u32_le, write_u32_be, write_u32_le, ChecksumCoverage, OemChecksumBlock, OemChecksumReport, SweepMatch};
 use crate::primitives::{compute_crc32_with_initial, crc16_arc, crc16_ccitt, crc32_castagnoli, crc8_maxim};
 use serde::{Deserialize, Serialize};
 
@@ -83,6 +83,8 @@ fn verify_edc17_slices<'a>(
         notes: vec![
             "Verifies CRC-32C data integrity blocks; OEM RSA/TPROT signatures are outside CRC repair.".to_string(),
         ],
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
     }
 }
 

@@ -822,17 +822,34 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
     let meta_off = if schema >= MODERN_FMT_MIN { 0x18 } else { 0x14 };
     let metadata = parse_metadata(data, meta_off, schema, &mut warnings);
 
-    let segs = if schema >= MODERN_FMT_MIN {
-        let found = find_segments(data);
-        if found.is_empty() { legacy_segments(data) } else { found }
-    } else {
-        legacy_segments(data)
-    };
+    let is_modern = schema >= MODERN_FMT_MIN;
+    let found_modern = if is_modern { find_segments(data) } else { Vec::new() };
+    let used_legacy = found_modern.is_empty();
+    let segs = if used_legacy { legacy_segments(data) } else { found_modern };
 
     let mut versions = Vec::new();
-    if !segs.is_empty() {
+    if used_legacy {
+        for (idx, seg) in segs.into_iter().enumerate() {
+            let group = vec![seg];
+            let (rom_data, base_address) = assemble_rom(data, &group);
+            if !rom_data.is_empty() {
+                let name = if idx == 0 {
+                    "Version 0 (Original)".to_string()
+                } else {
+                    format!("Version {idx}")
+                };
+                versions.push(OlsVersionImage {
+                    index: idx,
+                    name,
+                    segments: group,
+                    base_address,
+                    rom_data,
+                });
+            }
+        }
+    } else if !segs.is_empty() {
         let primaries: Vec<OlsSegment> = segs.iter().filter(|s| s.is_primary).cloned().collect();
-        let active = if primaries.is_empty() { segs } else { primaries };
+        let active = if primaries.is_empty() { segs.clone() } else { primaries };
         let (rom_data, base_address) = assemble_rom(data, &active);
         if !rom_data.is_empty() {
             versions.push(OlsVersionImage {
@@ -842,6 +859,48 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
                 base_address,
                 rom_data,
             });
+        }
+
+        // Assemble any additional non-primary version groups cleanly by project tag or non-overlapping flash range.
+        let secondary: Vec<OlsSegment> = segs.into_iter().filter(|s| !s.is_primary).collect();
+        let mut groups: Vec<(String, Vec<OlsSegment>)> = Vec::new();
+        for seg in secondary {
+            if !seg.proj_tag.is_empty() {
+                if let Some((_, list)) = groups.iter_mut().find(|(tag, _)| tag == &seg.proj_tag) {
+                    list.push(seg);
+                } else {
+                    groups.push((seg.proj_tag.clone(), vec![seg]));
+                }
+            } else if let Some((_, list)) = groups.iter_mut().find(|(tag, list)| {
+                tag.is_empty()
+                    && !list.iter().any(|existing| {
+                        let e_end = existing.flash_base.saturating_add(existing.flash_size);
+                        let s_end = seg.flash_base.saturating_add(seg.flash_size);
+                        seg.flash_base < e_end && existing.flash_base < s_end
+                    })
+            }) {
+                list.push(seg);
+            } else {
+                groups.push((String::new(), vec![seg]));
+            }
+        }
+        for (tag, group) in groups {
+            let (rom_data, base_address) = assemble_rom(data, &group);
+            if !rom_data.is_empty() {
+                let idx = versions.len();
+                let name = if tag.is_empty() {
+                    format!("Version {idx}")
+                } else {
+                    format!("Version {idx} ({tag})")
+                };
+                versions.push(OlsVersionImage {
+                    index: idx,
+                    name,
+                    segments: group,
+                    base_address,
+                    rom_data,
+                });
+            }
         }
     }
 

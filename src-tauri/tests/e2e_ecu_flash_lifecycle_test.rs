@@ -319,7 +319,7 @@ fn load_real_keihin_or_fixture() -> (Vec<u8>, bool) {
         return (std::fs::read(real).expect("read real MKH ROM"), true);
     }
     let mut synthetic = vec![0xFFu8; 0x80000];
-    synthetic[0x100..0x103].copy_from_slice(b"MKH");
+    synthetic[0x100..0x108].copy_from_slice(b"MKHF204\0");
     for i in 0..64u8 {
         synthetic[0x20000 + i as usize] = 40u8.saturating_add(i);
     }
@@ -394,6 +394,7 @@ fn e2e_real_rom_sedot_ceksum_edit_ceksum_tulis_verifikasi() {
         },
         x_axis: None,
         y_axis: None,
+        ..Default::default()
     };
     update_map_matrix_inner(&cell_map, &[vec![physical]], &app_state).expect("edit calibration");
 

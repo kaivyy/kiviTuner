@@ -1296,7 +1296,7 @@ where
     let reports = auto_detect_oem_checksums(&outcome.bytes);
     let detected_checksum_families: Vec<String> =
         reports.iter().map(|r| r.algorithm_id.clone()).collect();
-    let all_checksums_valid = reports.is_empty() || reports.iter().all(|r| r.all_ok);
+    let all_checksums_valid = !reports.is_empty() && reports.iter().all(|r| r.all_ok);
 
     s.stock_backup_bytes = Some(outcome.bytes.clone());
     s.stock_backup_sha256 = Some(hashes.sha256.clone());
@@ -1397,7 +1397,7 @@ fn verify_and_prepare_checksums(
     let current = image.to_vec();
     let mut reports = auto_detect_oem_checksums(&current);
     if reports.is_empty() {
-        return Ok((current, Vec::new(), false, true));
+        return Ok((current, Vec::new(), false, false));
     }
 
     if reports.len() > 1 && reports.iter().any(|r| !r.all_ok) {

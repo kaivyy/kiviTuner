@@ -156,6 +156,7 @@ fn non_square_column_major_tables_read_and_write_without_aliasing_or_oob() {
             },
             x_axis: None,
             y_axis: None,
+            ..Default::default()
         };
 
         let state = AppState::default();

@@ -134,7 +134,7 @@ const HowToUseBody: React.FC<{
             stripTestId="guide-chapter-strip"
             depKey={`${activeChapter?.id ?? ''}:${filteredChapters.length}`}
             activeSelector='[aria-current="step"]'
-            className="h-10"
+            className="min-h-[44px] py-1"
             stripClassName="gap-1.5"
             arrowSize="xs"
             scrollLeftLabel="Gulir langkah ke kiri"

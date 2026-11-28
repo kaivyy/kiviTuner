@@ -1,0 +1,793 @@
+import { invoke } from '@tauri-apps/api/core';
+import type { MapDef } from '../types/kivi.ts';
+import type { ChecksumCoverage } from './exportChecksumGuard.ts';
+import {
+  analyzeRomMemoryMapLocal,
+  type RomMemoryMap,
+} from './memoryMapLocal.ts';
+import {
+  verifyTablesDetailedLocal,
+  type DetailedContentVerdict,
+} from './pairVerifyLocal.ts';
+import { parseKiviProjectBundleJson } from './kiviProject.ts';
+import { isDesktopApp } from './bridge/romBridge.ts';
+import type { OemChecksumReport } from './bridge/ecuToolsBridge.ts';
+import type { RomSessionSummary } from './bridge/windowBridge.ts';
+import { definitionsToWorkspaceMaps, parseXdfFull } from './xdfParser.ts';
+
+export type SmartFileKind =
+  | 'raw_binary'
+  | 'hex_srec'
+  | 'xdf'
+  | 'a2l'
+  | 'damos'
+  | 'kp_pack'
+  | 'ecu_xml'
+  | 'ecu_ini'
+  | 'ols_project'
+  | 'vbf'
+  | 'sgo'
+  | 'frf_odx'
+  | 'kivi_project'
+  | 'datalog_csv'
+  | 'unknown';
+
+export type SmartFileCategory = 'rom' | 'definition' | 'project' | 'telemetry' | 'unknown';
+
+export interface WorkspaceRevisions {
+  workspace_revision: number;
+  rom_revision: number;
+  maps_revision: number;
+}
+
+export interface SmartFileInspection {
+  file_name: string;
+  kind: SmartFileKind;
+  category: SmartFileCategory;
+  confidence: number;
+  byte_size: number;
+  reason: string;
+  verification: DetailedContentVerdict | null;
+  detected_tables: number;
+  summary_label: string | null;
+  needs_base_address: boolean;
+}
+
+export interface SmartImportFileInput {
+  file_name: string;
+  path?: string | null;
+  bytes?: Uint8Array | number[] | null;
+  force_apply?: boolean;
+  base_address?: number | null;
+  decryption_key_hex?: string | null;
+}
+
+export interface SmartBatchImportOutcome {
+  loaded_rom: boolean;
+  loaded_definitions: boolean;
+  loaded_project: boolean;
+  loaded_datalog: boolean;
+  awaiting_confirmation: boolean;
+  mismatch_file_name: string | null;
+  inspections: SmartFileInspection[];
+  session: RomSessionSummary;
+  maps: MapDef[];
+  verification: DetailedContentVerdict | null;
+  warnings: string[];
+  errors: string[];
+  /** Browser helper field holding decoded ROM bytes when imported locally. */
+  localRomBytes?: Uint8Array | null;
+  /** Browser helper field holding project JSON when imported locally. */
+  localProjectJson?: string | null;
+  /** Browser helper field holding CSV datalog text when imported locally. */
+  localDatalogCsv?: string | null;
+}
+
+export type PortMethod =
+  | 'exact_offset'
+  | 'migrated_high_confidence'
+  | 'shift_consensus'
+  | 'axis_linked'
+  | 'context_signature'
+  | 'unmatched';
+
+export interface AutoPortOptions {
+  min_pearson_r?: number;
+  max_nrmse?: number;
+  search_radius?: number;
+  max_anchors?: number;
+  title?: string | null;
+}
+
+export interface AutoPortEntry {
+  id: string;
+  name: string;
+  category: string;
+  kind: string;
+  source_address: number;
+  target_address: number | null;
+  shift_bytes: number;
+  pearson_r: number;
+  nrmse: number;
+  confidence: number;
+  method: PortMethod;
+  ported: boolean;
+  notes: string;
+}
+
+export interface AutoPortReport {
+  total_items: number;
+  ported_maps: number;
+  ported_constants: number;
+  ported_flags: number;
+  unmatched_items: number;
+  consensus_shifts: Array<[number, number]>;
+  exported_xdf_xml: string;
+  verification: DetailedContentVerdict;
+  entries: AutoPortEntry[];
+}
+
+export interface PortAcrossRomsRequest {
+  source_doc_id?: string | null;
+  source_rom_bytes?: number[] | null;
+  source_maps?: MapDef[] | null;
+  target_doc_id?: string | null;
+  target_rom_bytes?: number[] | null;
+  target_rom_path?: string | null;
+  options?: AutoPortOptions | null;
+  apply_to_workspace?: boolean;
+}
+
+export interface PortAcrossRomsOutcome {
+  report: AutoPortReport;
+  ported_maps: MapDef[];
+  applied_to_workspace: boolean;
+  maps_revision: number;
+}
+
+export interface WorkspaceSafetyOverview {
+  revisions: WorkspaceRevisions;
+  checksum_engines_total: number;
+  checksum_matches: OemChecksumReport[];
+  checksum_coverage: ChecksumCoverage;
+  flasher_may_be_required: boolean;
+  verification: DetailedContentVerdict | null;
+  memory_map: RomMemoryMap | null;
+}
+
+export function categoryForKind(kind: SmartFileKind): SmartFileCategory {
+  switch (kind) {
+    case 'raw_binary':
+    case 'hex_srec':
+    case 'vbf':
+    case 'sgo':
+    case 'frf_odx':
+      return 'rom';
+    case 'xdf':
+    case 'a2l':
+    case 'damos':
+    case 'kp_pack':
+    case 'ecu_xml':
+    case 'ecu_ini':
+      return 'definition';
+    case 'ols_project':
+    case 'kivi_project':
+      return 'project';
+    case 'datalog_csv':
+      return 'telemetry';
+    case 'unknown':
+      return 'unknown';
+  }
+}
+
+export function formatSmartFileKindLabel(kind: SmartFileKind): string {
+  switch (kind) {
+    case 'raw_binary':
+      return 'Raw ROM Binary';
+    case 'hex_srec':
+      return 'Intel HEX / Motorola S-Record';
+    case 'xdf':
+      return 'XDF Calibration Definition';
+    case 'a2l':
+      return 'ASAP2 / A2L Definition';
+    case 'damos':
+      return 'DAMOS Definition';
+    case 'kp_pack':
+      return 'KP Map Pack';
+    case 'ecu_xml':
+      return 'ECU XML Definition';
+    case 'ecu_ini':
+      return 'ECU INI Configuration';
+    case 'ols_project':
+      return 'OLS Project Container';
+    case 'vbf':
+      return 'VBF Flash Container';
+    case 'sgo':
+      return 'SGO Flash Container';
+    case 'frf_odx':
+      return 'FRF / ODX Flash Archive';
+    case 'kivi_project':
+      return 'kiviTuner Project Bundle';
+    case 'datalog_csv':
+      return 'Telemetry Datalog CSV';
+    case 'unknown':
+      return 'Unknown Format';
+  }
+}
+
+export function decodeUtf8OrLatin1(bytes: Uint8Array): string {
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    let out = '';
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      out += String.fromCharCode(bytes[i] | (bytes[i + 1] << 8));
+    }
+    return out;
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let out = '';
+    for (let i = 2; i + 1 < bytes.length; i += 2) {
+      out += String.fromCharCode((bytes[i] << 8) | bytes[i + 1]);
+    }
+    return out;
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    let out = '';
+    for (let i = 0; i < bytes.length; i++) {
+      out += String.fromCharCode(bytes[i]);
+    }
+    return out;
+  }
+}
+
+function fileExtensionLower(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  if (idx < 0 || idx === fileName.length - 1) return '';
+  return fileName.slice(idx + 1).trim().toLowerCase();
+}
+
+function looksLikeValidHexOrSrecText(text: string): 'hex' | 'srec' | null {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 8);
+  if (lines.length === 0) return null;
+
+  let hexLines = 0;
+  for (const line of lines) {
+    if (!line.startsWith(':') || line.length < 11 || (line.length - 1) % 2 !== 0) {
+      hexLines = -1;
+      break;
+    }
+    const raw = line.slice(1);
+    if (!/^[0-9a-fA-F]+$/.test(raw)) {
+      hexLines = -1;
+      break;
+    }
+    let sum = 0;
+    for (let i = 0; i < raw.length; i += 2) {
+      sum = (sum + Number.parseInt(raw.slice(i, i + 2), 16)) & 0xff;
+    }
+    if (sum !== 0) {
+      hexLines = -1;
+      break;
+    }
+    hexLines += 1;
+  }
+  if (hexLines >= 1) return 'hex';
+
+  let srecLines = 0;
+  for (const line of lines) {
+    if (!/^S[0-9][0-9a-fA-F]+$/.test(line) || line.length < 10 || (line.length - 2) % 2 !== 0) {
+      srecLines = -1;
+      break;
+    }
+    let sum = 0;
+    for (let i = 2; i < line.length - 2; i += 2) {
+      sum = (sum + Number.parseInt(line.slice(i, i + 2), 16)) & 0xff;
+    }
+    const check = Number.parseInt(line.slice(line.length - 2), 16);
+    if (((~sum) & 0xff) !== check) {
+      srecLines = -1;
+      break;
+    }
+    srecLines += 1;
+  }
+  if (srecLines >= 1) return 'srec';
+  return null;
+}
+
+/** Local decoder for Intel HEX and Motorola S-Record images (browser fallback). */
+export function decodeHexOrSrecLocal(bytes: Uint8Array): { data: Uint8Array; baseAddress: number } {
+  const text = decodeUtf8OrLatin1(bytes);
+  const chunks: Array<{ addr: number; data: number[] }> = [];
+  let upperBase = 0;
+
+  for (const rawLine of text.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    if (line.startsWith(':')) {
+      const recLen = Number.parseInt(line.slice(1, 3), 16);
+      const offset = Number.parseInt(line.slice(3, 7), 16);
+      const recType = Number.parseInt(line.slice(7, 9), 16);
+      if (recType === 0x00) {
+        const vals: number[] = [];
+        for (let i = 0; i < recLen; i++) {
+          vals.push(Number.parseInt(line.slice(9 + i * 2, 11 + i * 2), 16));
+        }
+        chunks.push({ addr: (upperBase + offset) >>> 0, data: vals });
+      } else if (recType === 0x02) {
+        upperBase = (Number.parseInt(line.slice(9, 13), 16) << 4) >>> 0;
+      } else if (recType === 0x04) {
+        upperBase = (Number.parseInt(line.slice(9, 13), 16) << 16) >>> 0;
+      } else if (recType === 0x01) {
+        break;
+      }
+    } else if (line.startsWith('S')) {
+      const kind = line[1];
+      const addrBytes = kind === '1' ? 2 : kind === '2' ? 3 : kind === '3' ? 4 : 0;
+      if (addrBytes === 0) continue;
+      const addrEnd = 4 + addrBytes * 2;
+      const addr = Number.parseInt(line.slice(4, addrEnd), 16) >>> 0;
+      const vals: number[] = [];
+      for (let i = addrEnd; i < line.length - 2; i += 2) {
+        vals.push(Number.parseInt(line.slice(i, i + 2), 16));
+      }
+      chunks.push({ addr, data: vals });
+    }
+  }
+
+  if (chunks.length === 0) {
+    throw new Error('HEX/SREC container contained no valid data records');
+  }
+  let minAddr = chunks[0].addr;
+  let maxEnd = chunks[0].addr + chunks[0].data.length;
+  for (const ch of chunks) {
+    if (ch.addr < minAddr) minAddr = ch.addr;
+    if (ch.addr + ch.data.length > maxEnd) maxEnd = ch.addr + ch.data.length;
+  }
+  const span = maxEnd - minAddr;
+  if (span <= 0 || span > 32 * 1024 * 1024) {
+    throw new Error('Decoded HEX/SREC address span exceeds 32 MiB limit');
+  }
+  const out = new Uint8Array(span);
+  out.fill(0xff);
+  for (const ch of chunks) {
+    const baseOff = ch.addr - minAddr;
+    for (let i = 0; i < ch.data.length; i++) {
+      out[baseOff + i] = ch.data[i];
+    }
+  }
+  return { data: out, baseAddress: minAddr >>> 0 };
+}
+
+export function sniffFileKindLocal(
+  fileName: string,
+  bytes: Uint8Array
+): { kind: SmartFileKind; confidence: number; reason: string } {
+  if (bytes.length === 0) {
+    return { kind: 'unknown', confidence: 0, reason: 'File is empty' };
+  }
+  const ext = fileExtensionLower(fileName);
+  const headBytes = bytes.subarray(0, Math.min(bytes.length, 16384));
+  const head = decodeUtf8OrLatin1(headBytes);
+  const headLower = head.toLowerCase();
+
+  if (
+    bytes.length >= 0x39 &&
+    decodeUtf8OrLatin1(bytes.subarray(0, 16)) === 'SGML Object File'
+  ) {
+    return { kind: 'sgo', confidence: 0.99, reason: 'Matched SGML SGO container header' };
+  }
+  if (
+    bytes.length >= 24 &&
+    bytes[0] === 0x0b &&
+    bytes[1] === 0 &&
+    bytes[2] === 0 &&
+    bytes[3] === 0 &&
+    bytes[15] === 0
+  ) {
+    return { kind: 'ols_project', confidence: 0.96, reason: 'Matched OLS project binary signature' };
+  }
+  if (
+    headLower.trimStart().startsWith('{') &&
+    headLower.includes('"format_version"') &&
+    headLower.includes('"original_rom_b64"')
+  ) {
+    return { kind: 'kivi_project', confidence: 0.99, reason: 'Matched kiviTuner project bundle' };
+  }
+  if (headLower.includes('<xdfformat')) {
+    return { kind: 'xdf', confidence: 0.99, reason: 'Matched XDFFORMAT calibration definition header' };
+  }
+  if (
+    (headLower.includes('<rom') || headLower.includes('<ecuxml')) &&
+    (headLower.includes('<table') || headLower.includes('<scaling') || headLower.includes('<romid'))
+  ) {
+    return { kind: 'ecu_xml', confidence: 0.97, reason: 'Matched ECU XML table definition' };
+  }
+  if (headLower.includes('<odx') || (headLower.includes('<flash') && headLower.includes('<datablocks'))) {
+    return { kind: 'frf_odx', confidence: 0.96, reason: 'Matched ODX flash container XML' };
+  }
+  if (headLower.includes('vbf_version') && head.includes('{')) {
+    return { kind: 'vbf', confidence: 0.98, reason: 'Matched VBF flash container header' };
+  }
+  if (
+    head.includes('ASAP2_VERSION') ||
+    (head.includes('/begin MODULE') &&
+      (head.includes('/begin CHARACTERISTIC') || head.includes('/begin AXIS_PTS')))
+  ) {
+    return { kind: 'a2l', confidence: 0.99, reason: 'Matched ASAP2 / A2L definition blocks' };
+  }
+  if (head.includes('/DMD') || head.includes('/SPZ') || (head.includes('/UMP') && head.includes('/ECU'))) {
+    return { kind: 'damos', confidence: 0.98, reason: 'Matched DAMOS record directives' };
+  }
+  if (looksLikeValidHexOrSrecText(head)) {
+    return { kind: 'hex_srec', confidence: 0.98, reason: 'Verified Intel HEX / Motorola S-Record frames' };
+  }
+  if (
+    headLower.includes('[megatune]') ||
+    headLower.includes('[tunerstudio]') ||
+    (ext === 'ini' && (headLower.includes('[constants]') || headLower.includes('signature')))
+  ) {
+    return { kind: 'ecu_ini', confidence: 0.95, reason: 'Matched ECU INI configuration sections' };
+  }
+  if (['csv', 'tsv', 'log'].includes(ext)) {
+    return { kind: 'datalog_csv', confidence: 0.85, reason: 'Detected delimited log file' };
+  }
+
+  switch (ext) {
+    case 'xdf':
+      return { kind: 'xdf', confidence: 0.85, reason: 'Identified XDF definition by extension' };
+    case 'a2l':
+      return { kind: 'a2l', confidence: 0.85, reason: 'Identified A2L definition by extension' };
+    case 'dam':
+    case 'damos':
+      return { kind: 'damos', confidence: 0.85, reason: 'Identified DAMOS definition by extension' };
+    case 'kp':
+      return { kind: 'kp_pack', confidence: 0.82, reason: 'Identified KP map pack by extension' };
+    case 'ols':
+      return { kind: 'ols_project', confidence: 0.82, reason: 'Identified OLS project by extension' };
+    case 'kiviproj':
+      return { kind: 'kivi_project', confidence: 0.88, reason: 'Identified kiviTuner project by extension' };
+    case 'vbf':
+      return { kind: 'vbf', confidence: 0.85, reason: 'Identified VBF archive by extension' };
+    case 'sgo':
+      return { kind: 'sgo', confidence: 0.85, reason: 'Identified SGO archive by extension' };
+    case 'frf':
+    case 'odx':
+    case 'pdx':
+      return { kind: 'frf_odx', confidence: 0.85, reason: 'Identified FRF/ODX container by extension' };
+    case 'hex':
+    case 's19':
+    case 's28':
+    case 's37':
+    case 'srec':
+    case 'mot':
+      return { kind: 'hex_srec', confidence: 0.8, reason: 'Identified firmware text record by extension' };
+    case 'ini':
+      return { kind: 'ecu_ini', confidence: 0.78, reason: 'Identified ECU INI by extension' };
+    case 'xml':
+      return { kind: 'ecu_xml', confidence: 0.72, reason: 'Identified XML file as ECU XML candidate' };
+    default:
+      return {
+        kind: 'raw_binary',
+        confidence: 0.9,
+        reason: `Raw ROM binary payload (${bytes.length} bytes)`,
+      };
+  }
+}
+
+export async function bridgeGetWorkspaceRevisions(): Promise<WorkspaceRevisions | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<WorkspaceRevisions>('get_workspace_revisions_cmd');
+}
+
+export async function bridgeInspectFileSmart(
+  fileName: string,
+  bytes: Uint8Array | null,
+  path: string | null = null,
+  activeRom: Uint8Array | null = null
+): Promise<SmartFileInspection> {
+  if (isDesktopApp()) {
+    return await invoke<SmartFileInspection>('inspect_file_smart_cmd', {
+      fileName,
+      path,
+      bytes: bytes ? Array.from(bytes) : null,
+    });
+  }
+  const raw = bytes ?? new Uint8Array(0);
+  const { kind, confidence, reason } = sniffFileKindLocal(fileName, raw);
+  let detected_tables = 0;
+  let verification: DetailedContentVerdict | null = null;
+  let summary_label: string | null = null;
+
+  if (kind === 'xdf' && raw.length > 0) {
+    try {
+      const xml = decodeUtf8OrLatin1(raw);
+      const defs = parseXdfFull(xml);
+      const maps = definitionsToWorkspaceMaps(defs);
+      detected_tables = defs.maps.length + defs.constants.length + defs.flags.length;
+      summary_label = `${detected_tables} definitions`;
+      if (activeRom && activeRom.length > 0 && maps.length > 0) {
+        verification = verifyTablesDetailedLocal(activeRom, maps);
+      }
+    } catch {
+      // Leave unparsed count at 0 for caller warning
+    }
+  }
+
+  return {
+    file_name: fileName,
+    kind,
+    category: categoryForKind(kind),
+    confidence,
+    byte_size: raw.length,
+    reason,
+    verification,
+    detected_tables,
+    summary_label,
+    needs_base_address: kind === 'raw_binary',
+  };
+}
+
+export async function bridgeImportFilesBatchSmart(
+  files: SmartImportFileInput[],
+  context?: {
+    activeRom?: Uint8Array | null;
+    existingMaps?: MapDef[];
+  }
+): Promise<SmartBatchImportOutcome> {
+  if (isDesktopApp()) {
+    return await invoke<SmartBatchImportOutcome>('import_files_batch_smart_cmd', {
+      files: files.map((f) => ({
+        file_name: f.file_name,
+        path: f.path ?? null,
+        bytes: f.bytes ? Array.from(f.bytes) : null,
+        force_apply: Boolean(f.force_apply),
+        base_address: f.base_address ?? null,
+        decryption_key_hex: f.decryption_key_hex ?? null,
+      })),
+    });
+  }
+
+  // Browser local fallback with identical ordering: project -> rom -> definition -> telemetry
+  const toUint8 = (b: Uint8Array | number[] | null | undefined): Uint8Array =>
+    b instanceof Uint8Array ? b : b ? new Uint8Array(b) : new Uint8Array(0);
+
+  const items = files.map((input) => {
+    const raw = toUint8(input.bytes);
+    const { kind, confidence, reason } = sniffFileKindLocal(input.file_name, raw);
+    const category = categoryForKind(kind);
+    return { input, raw, kind, category, confidence, reason };
+  });
+
+  const prio = (cat: SmartFileCategory): number => {
+    if (cat === 'project') return 0;
+    if (cat === 'rom') return 1;
+    if (cat === 'definition') return 2;
+    if (cat === 'telemetry') return 3;
+    return 4;
+  };
+  items.sort((a, b) => prio(a.category) - prio(b.category));
+
+  let activeRom = context?.activeRom ?? null;
+  let activeMaps = context?.existingMaps ?? [];
+  let loaded_rom = false;
+  let loaded_definitions = false;
+  let loaded_project = false;
+  let loaded_datalog = false;
+  let awaiting_confirmation = false;
+  let mismatch_file_name: string | null = null;
+  let finalVerification: DetailedContentVerdict | null = null;
+  let localProjectJson: string | null = null;
+  let localDatalogCsv: string | null = null;
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const inspections: SmartFileInspection[] = [];
+
+  for (const item of items) {
+    if (item.category === 'project') {
+      if (item.kind === 'kivi_project') {
+        try {
+          const json = decodeUtf8OrLatin1(item.raw);
+          const bundle = parseKiviProjectBundleJson(json);
+          localProjectJson = json;
+          activeRom = bundle.currentRom;
+          activeMaps = bundle.maps;
+          loaded_project = true;
+          loaded_rom = true;
+          loaded_definitions = true;
+        } catch (err) {
+          errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } else {
+        errors.push(`${item.input.file_name}: OLS binary projects require the desktop app`);
+      }
+      inspections.push({
+        file_name: item.input.file_name,
+        kind: item.kind,
+        category: item.category,
+        confidence: item.confidence,
+        byte_size: item.raw.length,
+        reason: item.reason,
+        verification: null,
+        detected_tables: activeMaps.length,
+        summary_label: null,
+        needs_base_address: false,
+      });
+    } else if (item.category === 'rom') {
+      if (item.kind === 'raw_binary') {
+        activeRom = item.raw;
+        loaded_rom = true;
+      } else if (item.kind === 'hex_srec') {
+        try {
+          const decoded = decodeHexOrSrecLocal(item.raw);
+          activeRom = decoded.data;
+          loaded_rom = true;
+        } catch (err) {
+          errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } else {
+        errors.push(`${item.input.file_name}: ${formatSmartFileKindLabel(item.kind)} unpacking requires the desktop app`);
+      }
+      inspections.push({
+        file_name: item.input.file_name,
+        kind: item.kind,
+        category: item.category,
+        confidence: item.confidence,
+        byte_size: item.raw.length,
+        reason: item.reason,
+        verification: null,
+        detected_tables: 0,
+        summary_label: null,
+        needs_base_address: item.kind === 'raw_binary' && item.input.base_address == null,
+      });
+    } else if (item.category === 'definition') {
+      if (item.kind === 'xdf') {
+        try {
+          const xml = decodeUtf8OrLatin1(item.raw);
+          const defs = parseXdfFull(xml);
+          const parsedMaps = definitionsToWorkspaceMaps(defs);
+          const verdict = activeRom ? verifyTablesDetailedLocal(activeRom, parsedMaps) : null;
+          if (verdict) finalVerification = verdict;
+          if (verdict?.match_level === 'mismatch' && !item.input.force_apply) {
+            awaiting_confirmation = true;
+            mismatch_file_name = item.input.file_name;
+            warnings.push(
+              `Definition '${item.input.file_name}' appears mismatched with the active ROM; awaiting confirmation`
+            );
+          } else {
+            activeMaps = parsedMaps;
+            loaded_definitions = true;
+          }
+          inspections.push({
+            file_name: item.input.file_name,
+            kind: item.kind,
+            category: item.category,
+            confidence: item.confidence,
+            byte_size: item.raw.length,
+            reason: item.reason,
+            verification: verdict,
+            detected_tables: parsedMaps.length,
+            summary_label: `${parsedMaps.length} definitions`,
+            needs_base_address: false,
+          });
+        } catch (err) {
+          errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } else {
+        errors.push(`${item.input.file_name}: ${formatSmartFileKindLabel(item.kind)} parsing requires the desktop app`);
+      }
+    } else if (item.category === 'telemetry') {
+      localDatalogCsv = decodeUtf8OrLatin1(item.raw);
+      loaded_datalog = true;
+      inspections.push({
+        file_name: item.input.file_name,
+        kind: item.kind,
+        category: item.category,
+        confidence: item.confidence,
+        byte_size: item.raw.length,
+        reason: item.reason,
+        verification: null,
+        detected_tables: 0,
+        summary_label: null,
+        needs_base_address: false,
+      });
+    } else {
+      errors.push(`Unrecognized file format: '${item.input.file_name}'`);
+    }
+  }
+
+  if (!finalVerification && activeRom && activeMaps.length > 0) {
+    finalVerification = verifyTablesDetailedLocal(activeRom, activeMaps);
+  }
+
+  return {
+    loaded_rom,
+    loaded_definitions,
+    loaded_project,
+    loaded_datalog,
+    awaiting_confirmation,
+    mismatch_file_name,
+    inspections,
+    session: {
+      active_doc_id: null,
+      loaded: Boolean(activeRom),
+      size: activeRom?.length ?? 0,
+      hashes: null,
+      base_address: null,
+      map_count: activeMaps.length,
+      undo: {
+        can_undo: false,
+        can_redo: false,
+        undo_count: 0,
+        redo_count: 0,
+        last_label: null,
+        revision: 0,
+      },
+      documents: [],
+    },
+    maps: activeMaps,
+    verification: finalVerification,
+    warnings,
+    errors,
+    localRomBytes: loaded_rom ? activeRom : null,
+    localProjectJson,
+    localDatalogCsv,
+  };
+}
+
+export async function bridgeVerifyWorkspaceDefinitions(
+  romData?: Uint8Array | null,
+  maps: MapDef[] = []
+): Promise<DetailedContentVerdict | null> {
+  if (isDesktopApp()) {
+    return await invoke<DetailedContentVerdict>('verify_workspace_definitions_cmd');
+  }
+  if (!romData || romData.length === 0) return null;
+  return verifyTablesDetailedLocal(romData, maps);
+}
+
+export async function bridgeAnalyzeWorkspaceMemoryMap(
+  docId?: string | null,
+  romData?: Uint8Array | null,
+  maps: MapDef[] = []
+): Promise<RomMemoryMap | null> {
+  if (isDesktopApp()) {
+    return await invoke<RomMemoryMap>('analyze_workspace_memory_map_cmd', {
+      docId: docId ?? null,
+    });
+  }
+  if (!romData || romData.length === 0) return null;
+  return analyzeRomMemoryMapLocal(romData, maps);
+}
+
+export async function bridgePortDefinitionsAcrossRoms(
+  request: PortAcrossRomsRequest
+): Promise<PortAcrossRomsOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PortAcrossRomsOutcome>('port_definitions_across_roms_cmd', {
+    request,
+  });
+}
+
+export async function bridgeGetWorkspaceSafetyOverview(
+  romData?: Uint8Array | null,
+  maps: MapDef[] = []
+): Promise<WorkspaceSafetyOverview | null> {
+  if (isDesktopApp()) {
+    return await invoke<WorkspaceSafetyOverview>('get_workspace_safety_overview_cmd');
+  }
+  if (!romData || romData.length === 0) return null;
+  return {
+    revisions: { workspace_revision: 0, rom_revision: 0, maps_revision: 0 },
+    checksum_engines_total: 1,
+    checksum_matches: [],
+    checksum_coverage: 'unverified',
+    flasher_may_be_required: false,
+    verification: maps.length > 0 ? verifyTablesDetailedLocal(romData, maps) : null,
+    memory_map: analyzeRomMemoryMapLocal(romData, maps),
+  };
+}

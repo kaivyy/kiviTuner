@@ -9,6 +9,9 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './tauriBridge.ts';
 import type { ScanProgressEvent, UndoStatus } from './bridge/windowBridge.ts';
 import type { ConstantDef, DType, Endian, FlagDef, MapDef } from '../types/kivi.ts';
+import { applyPatchSafeTs, inspectPatchStatusTs } from './xdfChecksumPatch.ts';
+import { parseXdfFull } from './xdfParser.ts';
+import { interpolateMatrixRegionTs } from './interpolation.ts';
 
 export interface BlindAxis {
   address: number;
@@ -16,6 +19,11 @@ export interface BlindAxis {
   is_16bit: boolean;
   little_endian: boolean;
   values: number[];
+  suggested_name?: string;
+  suggested_unit?: string;
+  suggested_equation?: string;
+  suggested_decimals?: number;
+  suggested_values?: number[];
 }
 
 export interface SuggestedScaling {
@@ -44,6 +52,8 @@ export interface BlindTable {
   is_float?: boolean;
   is_curve?: boolean;
   detector_source?: string;
+  is_flat?: boolean;
+  quality_score?: number;
 }
 
 export interface MapClassification {
@@ -72,6 +82,10 @@ export interface A2lMapSummary {
   record_layout: string;
   conversion: string;
   unit: string;
+  equation?: string;
+  dtype?: string;
+  endian?: string;
+  column_major?: boolean;
 }
 
 export interface A2lImportSummary {
@@ -97,6 +111,8 @@ export interface DamosEntrySummary {
   is_signed: boolean;
   is_2d_map: boolean;
   is_1d_curve: boolean;
+  equation?: string;
+  unit?: string;
 }
 
 export interface DamosImportSummary {
@@ -280,7 +296,8 @@ export async function bridgeBlindAutomapV2(
   includeCurves: boolean,
   include8bit: boolean,
   include32bit: boolean,
-  maxTables?: number
+  maxTables?: number,
+  includeFlat?: boolean
 ): Promise<BlindTable[] | null> {
   if (!isDesktopApp()) return null;
   if (!romData || romData.length === 0) {
@@ -289,6 +306,7 @@ export async function bridgeBlindAutomapV2(
       include8bit,
       include32bit,
       maxTables: maxTables ?? null,
+      includeFlat: includeFlat ?? false,
     });
   }
   return await invoke<BlindTable[]>('blind_automap_v2_rom', {
@@ -297,6 +315,7 @@ export async function bridgeBlindAutomapV2(
     include8bit,
     include32bit,
     maxTables: maxTables ?? null,
+    includeFlat: includeFlat ?? false,
   });
 }
 
@@ -306,6 +325,7 @@ export async function bridgeBlindAutomapV2Stream(
     include8bit: boolean;
     include32bit: boolean;
     maxTables?: number;
+    includeFlat?: boolean;
   },
   onProgress: (event: ScanProgressEvent) => void
 ): Promise<BlindTable[] | null> {
@@ -316,6 +336,7 @@ export async function bridgeBlindAutomapV2Stream(
     include8bit: options.include8bit,
     include32bit: options.include32bit,
     maxTables: options.maxTables ?? null,
+    includeFlat: options.includeFlat ?? false,
     onProgress: channel,
   });
 }
@@ -350,8 +371,43 @@ export async function bridgeParseDamosContent(content: string): Promise<DamosImp
   return await invoke<DamosImportSummary>('parse_damos_content', { content });
 }
 
-export async function bridgeParseXdfFullDetails(xml: string): Promise<XdfFullDefinitions | null> {
+export async function bridgeImportA2lDefinitions(
+  content: string,
+  baseOffset?: number | null,
+  loadIntoWorkspace = false
+): Promise<MapDef[] | null> {
   if (!isDesktopApp()) return null;
+  return await invoke<MapDef[]>('import_a2l_definitions_cmd', {
+    content,
+    baseOffset: baseOffset ?? null,
+    loadIntoWorkspace,
+  });
+}
+
+export async function bridgeImportDamosDefinitions(
+  content: string,
+  baseOffset?: number | null,
+  loadIntoWorkspace = false
+): Promise<MapDef[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<MapDef[]>('import_damos_definitions_cmd', {
+    content,
+    baseOffset: baseOffset ?? null,
+    loadIntoWorkspace,
+  });
+}
+
+export async function bridgeParseXdfFullDetails(xml: string): Promise<XdfFullDefinitions | null> {
+  if (!isDesktopApp()) {
+    const defs = parseXdfFull(xml);
+    return {
+      maps: defs.maps,
+      constants: defs.constants,
+      flags: defs.flags,
+      patches: defs.patches,
+      checksums: defs.checksums,
+    };
+  }
   return await invoke<XdfFullDefinitions>('parse_xdf_full_details', { xml });
 }
 
@@ -360,7 +416,15 @@ export async function bridgeApplyXdfPatch(
   patch: PatchDef,
   revert: boolean
 ): Promise<ApplyXdfPatchResult | null> {
-  if (!isDesktopApp()) return null;
+  if (!isDesktopApp()) {
+    if (!rom) return null;
+    const patched = applyPatchSafeTs(rom, patch, revert);
+    const status_after = inspectPatchStatusTs(patched, patch);
+    return {
+      rom: Array.from(patched),
+      status_after,
+    };
+  }
   return await invoke<ApplyXdfPatchResult>('apply_xdf_patch', {
     rom: rom ? Array.from(rom) : null,
     patch,
@@ -439,12 +503,18 @@ export async function bridgeInterpolateMapRegion(
   selection: CellSelection,
   options: RegionInterpOptions
 ): Promise<RegionInterpResult | null> {
-  if (!isDesktopApp()) return null;
-  return await invoke<RegionInterpResult>('interpolate_map_region', {
-    matrix,
-    selection,
-    options,
-  });
+  if (isDesktopApp()) {
+    try {
+      return await invoke<RegionInterpResult>('interpolate_map_region', {
+        matrix,
+        selection,
+        options,
+      });
+    } catch (err) {
+      console.warn('Tauri interpolate_map_region IPC error, falling back:', err);
+    }
+  }
+  return interpolateMatrixRegionTs(matrix, selection, options);
 }
 
 export async function bridgeSolveFactorOffset(

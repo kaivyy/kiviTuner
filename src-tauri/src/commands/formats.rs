@@ -2,12 +2,16 @@
 //! ECU XML, ECU `.ini`, binary/plaintext `.kp` & `.ols`, Intel HEX / Motorola SREC /
 //! BMW SP-Daten, GM Delco E92 RLE, and VAG SGO / FRF codecs.
 
-use super::rom::save_bin_data_inner;
+use super::rom::{load_bin_data_with_meta, save_bin_data_inner, set_rom_base_address_inner};
 use super::AppState;
+use kivi_core::hash::BinaryHashes;
 use kivi_core::types::{DType, Endian};
 use kivi_defs::ecu_ini::{export_ecu_ini, parse_ecu_ini};
 use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml};
-use kivi_defs::model::{Definitions, MapDef, Scaling};
+use kivi_defs::model::{
+    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind, Scaling,
+};
+use kivi_defs::xdf::hydrate_maps_axes_from_rom;
 use kivi_defs::xdf_export::export_xdf_definitions;
 use kivi_formats::bmw_spdaten::{
     export_intel_hex, export_motorola_s3, parse_hex_or_srec, HexSegment,
@@ -16,7 +20,7 @@ use kivi_formats::gm_e92_rle::{
     compress as gm_compress, decompress as gm_decompress, is_wrapped as gm_is_wrapped,
     unwrap as gm_unwrap, wrap as gm_wrap,
 };
-use kivi_formats::ols_project::parse_ols;
+use kivi_formats::ols_project::{parse_ols, OlsProject};
 use kivi_formats::sgo_frf_pack::{
     frf_pack_odx, frf_unpack_odx, pack_sgo_container, SgoPackBlockSpec,
 };
@@ -94,7 +98,17 @@ pub struct OlsProjectSummary {
     pub sw_number: String,
     pub versions: Vec<OlsVersionRow>,
     pub maps: Vec<OlsMapRow>,
+    #[serde(default)]
+    pub map_defs: Vec<MapDef>,
     pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct OlsImportOutcome {
+    pub summary: OlsProjectSummary,
+    pub maps: Vec<MapDef>,
+    pub loaded_rom_len: Option<usize>,
+    pub hashes: Option<BinaryHashes>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -131,14 +145,23 @@ pub struct SgoBlockInput {
 }
 
 fn commit_maps_if_requested(
-    maps: &[MapDef],
+    maps: &mut [MapDef],
     load_into_workspace: bool,
     state: &AppState,
-) -> Result<(), String> {
+) -> Result<Option<BinaryHashes>, String> {
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let hashes = if let Some(mem) = mem_guard.as_ref() {
+        hydrate_maps_axes_from_rom(maps, mem.as_slice());
+        Some(mem.hashes().clone())
+    } else {
+        None
+    };
     if load_into_workspace {
-        *super::lock_or_err(&state.maps, "maps")? = maps.to_vec();
+        let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        *maps_guard = maps.to_vec();
+        state.bump_maps();
     }
-    Ok(())
+    Ok(hashes)
 }
 
 pub fn parse_ecu_xml_inner(
@@ -146,8 +169,8 @@ pub fn parse_ecu_xml_inner(
     load_into_workspace: bool,
     state: &AppState,
 ) -> Result<DefinitionImportSummary, String> {
-    let res = parse_ecu_xml(xml)?;
-    commit_maps_if_requested(&res.definitions.maps, load_into_workspace, state)?;
+    let mut res = parse_ecu_xml(xml)?;
+    commit_maps_if_requested(&mut res.definitions.maps, load_into_workspace, state)?;
     Ok(DefinitionImportSummary {
         format: "ecu_xml".to_string(),
         label: res.rom_id,
@@ -173,10 +196,7 @@ pub fn export_ecu_xml_cmd(
     rom_id: String,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let defs = Definitions {
-        maps: super::lock_or_err(&state.maps, "maps")?.clone(),
-        ..Default::default()
-    };
+    let defs = resolve_export_definitions(None, &state)?;
     Ok(export_ecu_xml(&defs, &rom_id))
 }
 
@@ -188,8 +208,8 @@ pub fn parse_ecu_ini_inner(
 ) -> Result<EcuIniSummary, String> {
     let refs: Vec<&str> = active_defines.iter().map(String::as_str).collect();
     let parsed = parse_ecu_ini(ini, &refs);
-    let defs = parsed.to_definitions();
-    commit_maps_if_requested(&defs.maps, load_into_workspace, state)?;
+    let mut defs = parsed.to_definitions();
+    commit_maps_if_requested(&mut defs.maps, load_into_workspace, state)?;
     Ok(EcuIniSummary {
         signature: parsed.signature,
         query_command: parsed.query_command,
@@ -225,8 +245,8 @@ pub fn parse_kp_file_inner(
 ) -> Result<DefinitionImportSummary, String> {
     match parse_kp_any(data)? {
         KpParsedAny::Binary(bin) => {
-            let defs = bin.to_definitions();
-            commit_maps_if_requested(&defs.maps, load_into_workspace, state)?;
+            let mut defs = bin.to_definitions();
+            commit_maps_if_requested(&mut defs.maps, load_into_workspace, state)?;
             Ok(DefinitionImportSummary {
                 format: "kp_binary".to_string(),
                 label: if bin.project_name.is_empty() {
@@ -242,7 +262,7 @@ pub fn parse_kp_file_inner(
             })
         }
         KpParsedAny::PlaintextAr(pack) => {
-            let maps: Vec<MapDef> = pack
+            let mut maps: Vec<MapDef> = pack
                 .maps
                 .into_iter()
                 .enumerate()
@@ -265,9 +285,10 @@ pub fn parse_kp_file_inner(
                     },
                     x_axis: None,
                     y_axis: None,
+                    ..Default::default()
                 })
                 .collect();
-            commit_maps_if_requested(&maps, load_into_workspace, state)?;
+            commit_maps_if_requested(&mut maps, load_into_workspace, state)?;
             Ok(DefinitionImportSummary {
                 format: "kp_text".to_string(),
                 label: pack.declared_ecu.unwrap_or_else(|| "KP Map Pack".to_string()),
@@ -290,33 +311,139 @@ pub fn parse_kp_file_cmd(
     parse_kp_file_inner(&data, load_into_workspace.unwrap_or(false), &state)
 }
 
-#[tauri::command]
-pub fn parse_ols_project_cmd(data: Vec<u8>) -> Result<OlsProjectSummary, String> {
-    let proj = parse_ols(&data)?;
-    Ok(OlsProjectSummary {
+fn ols_dtype(data_size: usize, signed: bool) -> DType {
+    match (data_size, signed) {
+        (2, true) => DType::I16,
+        (2, false) => DType::U16,
+        (4, true) => DType::I32,
+        (4, false) => DType::U32,
+        (1, true) => DType::I8,
+        _ => DType::U8,
+    }
+}
+
+fn ols_equation(has_scaling: bool, scale: f64, offset: f64) -> String {
+    if !has_scaling {
+        "X".to_string()
+    } else if offset != 0.0 {
+        format!("(X * {scale}) + ({offset})")
+    } else if (scale - 1.0).abs() > 1e-12 {
+        format!("X * {scale}")
+    } else {
+        "X".to_string()
+    }
+}
+
+/// Converts a parsed binary `.ols` project into workspace `Definitions`.
+pub fn ols_project_to_definitions(proj: &OlsProject) -> Definitions {
+    let v0_base = proj.versions.first().map(|v| v.base_address).unwrap_or(0);
+    let v0_len = proj.versions.first().map(|v| v.rom_data.len()).unwrap_or(0);
+    let rebase_ax = |raw: u32| -> usize {
+        if v0_base > 0 && raw >= v0_base && ((raw - v0_base) as usize) <= v0_len {
+            (raw - v0_base) as usize
+        } else {
+            raw as usize
+        }
+    };
+
+    let convert_axis = |ax: &kivi_formats::ols_project::OlsAxis, len: usize| -> Option<AxisDef> {
+        if !ax.has_pts_address && ax.input_name.trim().is_empty() && ax.unit.trim().is_empty() {
+            return None;
+        }
+        let ax_addr = if ax.has_pts_address {
+            rebase_ax(ax.pts_address)
+        } else {
+            0
+        };
+        Some(AxisDef {
+            address: ax_addr,
+            length: ax.pts_count.max(len).max(1),
+            dtype: ols_dtype(ax.pts_data_size, ax.pts_signed),
+            endian: if ax.pts_big_endian { Endian::Big } else { Endian::Little },
+            scaling: Scaling {
+                equation: ols_equation(ax.has_scaling, ax.scale, ax.offset),
+                unit: ax.unit.clone(),
+                decimals: 2,
+            },
+            values: Vec::new(),
+            source: if ax.has_pts_address {
+                AxisSource::InternalPure
+            } else {
+                AxisSource::External
+            },
+            ..Default::default()
+        })
+    };
+
+    let mut defs = Definitions::default();
+    for (idx, m) in proj.maps.iter().enumerate() {
+        let rows = m.ny.max(1);
+        let cols = m.nx.max(1);
+        let kind = if m.kind == "VALUE" && rows == 1 && cols == 1 {
+            MapKind::Constant
+        } else {
+            MapKind::Table
+        };
+        let x_axis = convert_axis(&m.x_axis, cols);
+        let y_axis = if rows > 1 {
+            m.y_axis.as_ref().and_then(|y| convert_axis(y, rows))
+        } else {
+            None
+        };
+        defs.maps.push(MapDef {
+            id: format!("ols_{}_{:x}_{}", m.name, m.address, idx + 1),
+            name: m.name.clone(),
+            category: match m.kind.as_str() {
+                "CURVE" => "OLS Curves".to_string(),
+                "VALUE" => "OLS Constants".to_string(),
+                _ => "OLS Maps".to_string(),
+            },
+            address: m.address as usize,
+            rows,
+            cols,
+            dtype: ols_dtype(m.data_size, m.data_signed),
+            endian: if m.cell_big_endian { Endian::Big } else { Endian::Little },
+            column_major: m.column_major,
+            scaling: Scaling {
+                equation: ols_equation(m.has_scaling, m.scale, m.offset),
+                unit: m.unit.clone(),
+                decimals: 2,
+            },
+            x_axis,
+            y_axis,
+            description: m.description.clone(),
+            kind,
+            ..Default::default()
+        });
+    }
+    defs
+}
+
+fn build_ols_summary(proj: &OlsProject, map_defs: Vec<MapDef>) -> OlsProjectSummary {
+    OlsProjectSummary {
         format_version: proj.header.format_version,
-        make: proj.metadata.make,
-        model: proj.metadata.model,
-        ecu_name: proj.metadata.ecu_name,
-        hw_number: proj.metadata.hw_number,
-        sw_number: proj.metadata.sw_number,
+        make: proj.metadata.make.clone(),
+        model: proj.metadata.model.clone(),
+        ecu_name: proj.metadata.ecu_name.clone(),
+        hw_number: proj.metadata.hw_number.clone(),
+        sw_number: proj.metadata.sw_number.clone(),
         versions: proj
             .versions
-            .into_iter()
+            .iter()
             .map(|v| OlsVersionRow {
                 index: v.index,
-                name: v.name,
+                name: v.name.clone(),
                 base_address: v.base_address,
                 byte_len: v.rom_data.len(),
             })
             .collect(),
         maps: proj
             .maps
-            .into_iter()
+            .iter()
             .map(|m| OlsMapRow {
-                name: m.name,
-                kind: m.kind,
-                unit: m.unit,
+                name: m.name.clone(),
+                kind: m.kind.clone(),
+                unit: m.unit.clone(),
                 address: m.address,
                 rows: m.ny,
                 cols: m.nx,
@@ -325,8 +452,85 @@ pub fn parse_ols_project_cmd(data: Vec<u8>) -> Result<OlsProjectSummary, String>
                 offset: m.offset,
             })
             .collect(),
-        warnings: proj.warnings,
+        map_defs,
+        warnings: proj.warnings.clone(),
+    }
+}
+
+#[tauri::command]
+pub fn parse_ols_project_cmd(data: Vec<u8>) -> Result<OlsProjectSummary, String> {
+    let proj = parse_ols(&data)?;
+    let map_defs = ols_project_to_definitions(&proj).maps;
+    Ok(build_ols_summary(&proj, map_defs))
+}
+
+/// Parses an `.ols` project, optionally loads the selected embedded ROM version + maps into `AppState`,
+/// and hydrates linked ROM axis breakpoints cleanly.
+pub fn import_ols_project_inner(
+    data: &[u8],
+    version_index: Option<usize>,
+    load_rom: bool,
+    load_maps: bool,
+    state: &AppState,
+) -> Result<OlsImportOutcome, String> {
+    let proj = parse_ols(data)?;
+    let mut hashes: Option<BinaryHashes> = None;
+    if load_rom {
+        let ver_idx = version_index.unwrap_or(0);
+        let ver = proj
+            .versions
+            .get(ver_idx)
+            .ok_or_else(|| format!("OLS version #{ver_idx} does not exist"))?;
+        if ver.rom_data.is_empty() {
+            return Err(format!("OLS version '{}' has no ROM image", ver.name));
+        }
+        let meta_label = format!("{} {}", proj.metadata.make.trim(), proj.metadata.model.trim())
+            .trim()
+            .to_string();
+        let label = if meta_label.is_empty() {
+            format!("OLS {}", ver.name)
+        } else {
+            format!("{meta_label} ({})", ver.name)
+        };
+        hashes = Some(load_bin_data_with_meta(&ver.rom_data, Some(&label), None, state)?);
+        if ver.base_address > 0 {
+            let _ = set_rom_base_address_inner(Some(ver.base_address), state);
+        }
+    }
+
+    let mut maps = ols_project_to_definitions(&proj).maps;
+    let rom_hashes = commit_maps_if_requested(&mut maps, load_maps, state)?;
+    let loaded_rom_len = {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        mem_guard.as_ref().map(|m| m.len())
+    };
+    if hashes.is_none() {
+        hashes = rom_hashes;
+    }
+    let summary = build_ols_summary(&proj, maps.clone());
+    Ok(OlsImportOutcome {
+        summary,
+        maps,
+        loaded_rom_len,
+        hashes,
     })
+}
+
+#[tauri::command]
+pub fn import_ols_project_cmd(
+    data: Vec<u8>,
+    version_index: Option<usize>,
+    load_rom: Option<bool>,
+    load_maps: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<OlsImportOutcome, String> {
+    import_ols_project_inner(
+        &data,
+        version_index,
+        load_rom.unwrap_or(false),
+        load_maps.unwrap_or(false),
+        &state,
+    )
 }
 
 #[tauri::command]
@@ -474,10 +678,31 @@ fn resolve_export_definitions(
         Some(m) => m,
         None => super::lock_or_err(&state.maps, "maps")?.clone(),
     };
-    Ok(Definitions {
-        maps: resolved_maps,
-        ..Default::default()
-    })
+    let mut defs = Definitions::default();
+    for m in resolved_maps {
+        match m.kind {
+            MapKind::Constant => defs.constants.push(ConstantDef {
+                id: m.id,
+                name: m.name,
+                category: m.category,
+                address: m.address,
+                dtype: m.dtype,
+                endian: m.endian,
+                scaling: m.scaling,
+            }),
+            MapKind::Flag => defs.flags.push(FlagDef {
+                id: m.id,
+                name: m.name,
+                category: m.category,
+                address: m.address,
+                dtype: m.dtype,
+                mask: m.bit_mask.unwrap_or(1),
+                endian: m.endian,
+            }),
+            MapKind::Table | MapKind::Function => defs.maps.push(m),
+        }
+    }
+    Ok(defs)
 }
 
 #[tauri::command]

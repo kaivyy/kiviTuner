@@ -40,13 +40,47 @@ struct AxisXmlSpec<'a> {
     major_stride_bits: i32,
     minor_stride_bits: i32,
     col_major: bool,
+    output_type: u8,
+    min_val: Option<f64>,
+    max_val: Option<f64>,
     scaling: &'a Scaling,
     axis: Option<&'a AxisDef>,
+    math_vars: &'a [crate::model::MathVarDef],
 }
 
 fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
     let (bits, flags) = dtype_to_flags(spec.dtype, spec.endian, spec.col_major);
     let _ = writeln!(out, "    <XDFAXIS id=\"{}\">", spec.axis_id);
+    if let Some(ax) = spec.axis {
+        match ax.source {
+            crate::model::AxisSource::InternalPure => {
+                let _ = writeln!(out, "      <embedinfo type=\"1\" />");
+            }
+            crate::model::AxisSource::LinkedFunction => {
+                if let Some(ref lid) = ax.link_obj_id {
+                    let _ = writeln!(
+                        out,
+                        "      <embedinfo type=\"2\" linkobjid=\"{}\" />",
+                        xml_escape(lid)
+                    );
+                }
+            }
+            crate::model::AxisSource::LinkedTable => {
+                if let Some(ref lid) = ax.link_obj_id {
+                    let _ = writeln!(
+                        out,
+                        "      <embedinfo type=\"3\" linkobjid=\"{}\" />",
+                        xml_escape(lid)
+                    );
+                }
+            }
+            crate::model::AxisSource::External => {
+                if spec.axis_id != "z" && ax.address > 0 {
+                    let _ = writeln!(out, "      <embedinfo type=\"1\" />");
+                }
+            }
+        }
+    }
     if let Some(addr) = spec.address {
         let mut extra = String::new();
         if let Some((rows, cols)) = spec.dims {
@@ -63,17 +97,55 @@ fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
             "      <EMBEDDEDDATA mmedaddress=\"0x{:X}\" mmedelementsizebits=\"{bits}\" mmedtypeflags=\"0x{flags:X}\"{extra} />",
             addr
         );
+    } else if spec.axis.is_some() {
+        let mut extra = String::new();
+        if spec.major_stride_bits != 0 {
+            let _ = write!(extra, " mmedmajorstridebits=\"{}\"", spec.major_stride_bits);
+        }
+        if spec.minor_stride_bits != 0 {
+            let _ = write!(extra, " mmedminorstridebits=\"{}\"", spec.minor_stride_bits);
+        }
+        if !extra.is_empty() || spec.col_major {
+            let _ = writeln!(
+                out,
+                "      <EMBEDDEDDATA mmedelementsizebits=\"{bits}\" mmedtypeflags=\"0x{flags:X}\"{extra} />"
+            );
+        }
     }
     if let Some(cnt) = spec.index_count {
         let _ = writeln!(out, "      <indexcount>{cnt}</indexcount>");
     }
-    let _ = writeln!(out, "      <outputtype>1</outputtype>");
+    let out_type = spec
+        .axis
+        .map(|a| a.output_type.max(1))
+        .unwrap_or_else(|| spec.output_type.max(1));
+    let _ = writeln!(out, "      <outputtype>{out_type}</outputtype>");
     let _ = writeln!(out, "      <decimalpl>{}</decimalpl>", spec.scaling.decimals);
+    if let Some(lo) = spec.min_val {
+        let _ = writeln!(out, "      <min>{lo}</min>");
+    }
+    if let Some(hi) = spec.max_val {
+        let _ = writeln!(out, "      <max>{hi}</max>");
+    }
     let _ = writeln!(out, "      <units>{}</units>", xml_escape(&spec.scaling.unit));
     if let Some(ax) = spec.axis {
-        for (idx, val) in ax.values.iter().enumerate() {
-            let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{val}\" />");
+        if !ax.labels.is_empty() {
+            for (idx, lbl) in ax.labels.iter().enumerate() {
+                let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{}\" />", xml_escape(lbl));
+            }
+        } else {
+            for (idx, val) in ax.values.iter().enumerate() {
+                let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{val}\" />");
+            }
         }
+    }
+    if let Some(da_id) = spec
+        .axis
+        .and_then(|a| a.da_link_id.as_deref())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let _ = writeln!(out, "      <DALINK objid=\"{}\" />", xml_escape(da_id));
     }
     let eq = if spec.scaling.equation.trim().is_empty() {
         "X"
@@ -81,22 +153,32 @@ fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
         spec.scaling.equation.trim()
     };
     let _ = writeln!(out, "      <MATH equation=\"{}\">", xml_escape(eq));
-    let _ = writeln!(out, "        <VAR id=\"X\" />");
+    if spec.axis_id == "z" && !spec.math_vars.is_empty() {
+        for v in spec.math_vars {
+            let mut attrs = format!(
+                "id=\"{}\" type=\"{}\" flags=\"0x{:X}\" datasizeinbits=\"{}\"",
+                xml_escape(&v.id),
+                xml_escape(&v.kind),
+                v.flags,
+                v.size_bits.max(8)
+            );
+            if let Some(addr) = v.address {
+                let _ = write!(attrs, " address=\"0x{addr:X}\"");
+            }
+            if let Some(ref link) = v.link_id {
+                let _ = write!(attrs, " linkid=\"{}\"", xml_escape(link));
+            }
+            let _ = writeln!(out, "        <VAR {attrs} />");
+        }
+    } else {
+        let _ = writeln!(out, "        <VAR id=\"X\" />");
+    }
     let _ = writeln!(out, "      </MATH>");
     let _ = writeln!(out, "    </XDFAXIS>");
 }
 
 /// Serializes unified [`Definitions`] into a standard XDF 1.70 XML document.
 pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
-    let mut out = String::with_capacity(8192);
-    let _ = writeln!(out, "<XDFFORMAT version=\"1.70\">");
-    let _ = writeln!(out, "  <XDFHEADER>");
-    let _ = writeln!(out, "    <flags>0x1</flags>");
-    let _ = writeln!(out, "    <deftitle>{}</deftitle>", xml_escape(title));
-    let _ = writeln!(out, "    <author>kiviTuner</author>");
-    let _ = writeln!(out, "    <BASEOFFSET offset=\"0\" subtract=\"0\" />");
-    let _ = writeln!(out, "  </XDFHEADER>");
-
     let mut categories: Vec<String> = Vec::new();
     let mut register_cat = |cat: &str| -> usize {
         let name = if cat.trim().is_empty() { "Other" } else { cat.trim() };
@@ -119,16 +201,28 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     for p in &defs.patches {
         register_cat(&p.category);
     }
+    for fn_def in &defs.functions {
+        register_cat(&fn_def.category);
+    }
+
+    let mut out = String::with_capacity(8192);
+    let _ = writeln!(out, "<XDFFORMAT version=\"1.70\">");
+    let _ = writeln!(out, "  <XDFHEADER>");
+    let _ = writeln!(out, "    <flags>0x1</flags>");
+    let _ = writeln!(out, "    <deftitle>{}</deftitle>", xml_escape(title));
+    let _ = writeln!(out, "    <author>kiviTuner</author>");
+    let _ = writeln!(out, "    <BASEOFFSET offset=\"0\" subtract=\"0\" />");
     for (idx, cat) in categories.iter().enumerate() {
         let _ = writeln!(
             out,
-            "  <CATEGORY index=\"{idx}\" name=\"{}\" />",
+            "    <CATEGORY index=\"{idx}\" name=\"{}\" />",
             xml_escape(cat)
         );
     }
+    let _ = writeln!(out, "  </XDFHEADER>");
 
     for (idx, c) in defs.constants.iter().enumerate() {
-        let cat_idx = categories.iter().position(|x| x == &c.category).unwrap_or(0);
+        let cat_idx = categories.iter().position(|x| x == &c.category).unwrap_or(0) + 1;
         let (bits, flags) = dtype_to_flags(c.dtype, c.endian, false);
         let _ = writeln!(out, "  <XDFCONSTANT uniqueid=\"0x{:X}\">", 0x100 + idx);
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&c.name));
@@ -150,14 +244,14 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     }
 
     for (idx, f) in defs.flags.iter().enumerate() {
-        let cat_idx = categories.iter().position(|x| x == &f.category).unwrap_or(0);
-        let (bits, _) = dtype_to_flags(f.dtype, Endian::Little, false);
+        let cat_idx = categories.iter().position(|x| x == &f.category).unwrap_or(0) + 1;
+        let (bits, flags) = dtype_to_flags(f.dtype, f.endian, false);
         let _ = writeln!(out, "  <XDFFLAG uniqueid=\"0x{:X}\">", 0x800 + idx);
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&f.name));
         let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
         let _ = writeln!(
             out,
-            "    <EMBEDDEDDATA mmedaddress=\"0x{:X}\" mmedelementsizebits=\"{bits}\" />",
+            "    <EMBEDDEDDATA mmedaddress=\"0x{:X}\" mmedelementsizebits=\"{bits}\" mmedtypeflags=\"0x{flags:X}\" />",
             f.address
         );
         let _ = writeln!(out, "    <mask>0x{:X}</mask>", f.mask);
@@ -165,7 +259,7 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     }
 
     for (idx, p) in defs.patches.iter().enumerate() {
-        let cat_idx = categories.iter().position(|x| x == &p.category).unwrap_or(0);
+        let cat_idx = categories.iter().position(|x| x == &p.category).unwrap_or(0) + 1;
         let _ = writeln!(out, "  <XDFPATCH uniqueid=\"0x{:X}\">", 0x1000 + idx);
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&p.name));
         if !p.description.trim().is_empty() {
@@ -202,14 +296,88 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         let _ = writeln!(out, "  </XDFCHECKSUM>");
     }
 
-    for (idx, m) in defs.maps.iter().enumerate() {
-        let cat_idx = categories.iter().position(|x| x == &m.category).unwrap_or(0);
-        let _ = writeln!(out, "  <XDFTABLE uniqueid=\"0x{:X}\" flags=\"0x0\">", 0x3000 + idx);
-        let _ = writeln!(out, "    <title>{}</title>", xml_escape(&m.name));
+    for (idx, fn_def) in defs.functions.iter().enumerate() {
+        let cat_idx = categories.iter().position(|x| x == &fn_def.category).unwrap_or(0) + 1;
+        let uid = if fn_def.unique_id.trim().is_empty() {
+            format!("0x{:X}", 0x2800 + idx)
+        } else {
+            fn_def.unique_id.clone()
+        };
+        let _ = writeln!(out, "  <XDFFUNCTION uniqueid=\"{}\">", xml_escape(&uid));
+        let _ = writeln!(out, "    <title>{}</title>", xml_escape(&fn_def.name));
         let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
+        write_axis_tag(
+            &mut out,
+            AxisXmlSpec {
+                axis_id: "x",
+                index_count: Some(fn_def.x_axis.length.max(1)),
+                dims: None,
+                dtype: fn_def.x_axis.dtype,
+                endian: fn_def.x_axis.endian,
+                address: (fn_def.x_axis.address > 0).then_some(fn_def.x_axis.address),
+                major_stride_bits: fn_def.x_axis.major_stride_bits,
+                minor_stride_bits: fn_def.x_axis.minor_stride_bits,
+                col_major: false,
+                output_type: fn_def.x_axis.output_type,
+                min_val: fn_def.x_axis.min_val,
+                max_val: fn_def.x_axis.max_val,
+                scaling: &fn_def.x_axis.scaling,
+                axis: Some(&fn_def.x_axis),
+                math_vars: &[],
+            },
+        );
+        write_axis_tag(
+            &mut out,
+            AxisXmlSpec {
+                axis_id: "y",
+                index_count: Some(fn_def.y_axis.length.max(1)),
+                dims: None,
+                dtype: fn_def.y_axis.dtype,
+                endian: fn_def.y_axis.endian,
+                address: (fn_def.y_axis.address > 0).then_some(fn_def.y_axis.address),
+                major_stride_bits: fn_def.y_axis.major_stride_bits,
+                minor_stride_bits: fn_def.y_axis.minor_stride_bits,
+                col_major: false,
+                output_type: fn_def.y_axis.output_type,
+                min_val: fn_def.y_axis.min_val,
+                max_val: fn_def.y_axis.max_val,
+                scaling: &fn_def.y_axis.scaling,
+                axis: Some(&fn_def.y_axis),
+                math_vars: &[],
+            },
+        );
+        let _ = writeln!(out, "  </XDFFUNCTION>");
+    }
+
+    for (idx, m) in defs.maps.iter().enumerate() {
+        let cat_idx = categories.iter().position(|x| x == &m.category).unwrap_or(0) + 1;
+        let table_uid = m
+            .unique_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("0x{:X}", 0x3000 + idx));
+        let _ = writeln!(out, "  <XDFTABLE uniqueid=\"{}\" flags=\"0x0\">", xml_escape(&table_uid));
+        let _ = writeln!(out, "    <title>{}</title>", xml_escape(&m.name));
+        if !m.description.trim().is_empty() {
+            let _ = writeln!(out, "    <description>{}</description>", xml_escape(&m.description));
+        }
+        let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
+        if let Some(da_id) = m
+            .da_link_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let _ = writeln!(out, "    <DALINK objid=\"{}\" />", xml_escape(da_id));
+        }
 
         if let Some(ref x) = m.x_axis {
-            let x_addr = if x.values.is_empty() || x.address > 0 {
+            let x_addr = if x.source == crate::model::AxisSource::InternalPure
+                || (x.source == crate::model::AxisSource::External && x.values.is_empty() && x.address > 0)
+                || (x.source != crate::model::AxisSource::LinkedTable && x.source != crate::model::AxisSource::LinkedFunction && x.address > 0)
+            {
                 Some(x.address)
             } else {
                 None
@@ -223,11 +391,15 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     dtype: x.dtype,
                     endian: x.endian,
                     address: x_addr,
-                    major_stride_bits: 0,
-                    minor_stride_bits: 0,
+                    major_stride_bits: x.major_stride_bits,
+                    minor_stride_bits: x.minor_stride_bits,
                     col_major: false,
+                    output_type: x.output_type,
+                    min_val: x.min_val,
+                    max_val: x.max_val,
                     scaling: &x.scaling,
                     axis: Some(x),
+                    math_vars: &[],
                 },
             );
         } else {
@@ -244,14 +416,21 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     major_stride_bits: 0,
                     minor_stride_bits: 0,
                     col_major: false,
+                    output_type: 1,
+                    min_val: None,
+                    max_val: None,
                     scaling: &default_scaling,
                     axis: None,
+                    math_vars: &[],
                 },
             );
         }
 
         if let Some(ref y) = m.y_axis {
-            let y_addr = if y.values.is_empty() || y.address > 0 {
+            let y_addr = if y.source == crate::model::AxisSource::InternalPure
+                || (y.source == crate::model::AxisSource::External && y.values.is_empty() && y.address > 0)
+                || (y.source != crate::model::AxisSource::LinkedTable && y.source != crate::model::AxisSource::LinkedFunction && y.address > 0)
+            {
                 Some(y.address)
             } else {
                 None
@@ -265,11 +444,15 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     dtype: y.dtype,
                     endian: y.endian,
                     address: y_addr,
-                    major_stride_bits: 0,
-                    minor_stride_bits: 0,
+                    major_stride_bits: y.major_stride_bits,
+                    minor_stride_bits: y.minor_stride_bits,
                     col_major: false,
+                    output_type: y.output_type,
+                    min_val: y.min_val,
+                    max_val: y.max_val,
                     scaling: &y.scaling,
                     axis: Some(y),
+                    math_vars: &[],
                 },
             );
         } else {
@@ -286,8 +469,12 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     major_stride_bits: 0,
                     minor_stride_bits: 0,
                     col_major: false,
+                    output_type: 1,
+                    min_val: None,
+                    max_val: None,
                     scaling: &default_scaling,
                     axis: None,
+                    math_vars: &[],
                 },
             );
         }
@@ -304,8 +491,12 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 major_stride_bits: m.major_stride_bits,
                 minor_stride_bits: m.minor_stride_bits,
                 col_major: m.column_major,
+                output_type: m.output_type,
+                min_val: m.min_val,
+                max_val: m.max_val,
                 scaling: &m.scaling,
                 axis: None,
+                math_vars: &m.math_vars,
             },
         );
         let _ = writeln!(out, "  </XDFTABLE>");
@@ -352,8 +543,10 @@ mod tests {
                         decimals: 0,
                     },
                     values: vec![1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0],
+                    ..Default::default()
                 }),
                 y_axis: None,
+                ..Default::default()
             }],
             constants: vec![ConstantDef {
                 id: "c1".to_string(),
@@ -375,6 +568,7 @@ mod tests {
                 address: 0x102,
                 dtype: DType::U8,
                 mask: 0x04,
+                ..Default::default()
             }],
             patches: vec![PatchDef {
                 id: "p1".to_string(),
@@ -389,6 +583,7 @@ mod tests {
                 }],
             }],
             checksums: vec![],
+            ..Default::default()
         };
 
         let xml = export_xdf_definitions(&defs, "kiviTuner Roundtrip");

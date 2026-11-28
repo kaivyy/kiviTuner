@@ -3,6 +3,7 @@ import type { MapDef } from '../types/kivi';
 import { useMapStore } from '../stores/useMapStore';
 import {
   bridgeExtractMapMatrix,
+  bridgeExtractMapRawMatrix,
   bridgeExtractOriginalMapMatrix,
   isDesktopApp,
 } from '../lib/tauriBridge';
@@ -12,6 +13,7 @@ import type { CellWriteInput } from '../lib/bridge/windowBridge';
 export interface UseMapMatrixResult {
   matrix: number[][] | null;
   baseMatrix: number[][] | null;
+  rawMatrix: number[][] | null;
   xLabels: (string | number)[];
   yLabels: (string | number)[];
   xAxisName: string;
@@ -19,6 +21,13 @@ export interface UseMapMatrixResult {
   interpolationAxes: { x: number[] | null; y: number[] | null };
   onChangeMatrix: (next: number[][]) => void;
   onPatchCells: (edits: CellWriteInput[], label?: string) => void;
+  onPatchRawCells: (edits: CellWriteInput[], label?: string) => void;
+  onPatchAxis: (
+    axisKind: 'x' | 'y',
+    newBreakpoints: number[],
+    resampleZ: boolean,
+    label?: string
+  ) => Promise<boolean>;
 }
 
 /**
@@ -30,6 +39,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
   const selectedMapId = useMapStore((s) => s.selectedMapId);
   const activeMatrix = useMapStore((s) => s.activeMatrix);
   const storeBaseMatrix = useMapStore((s) => s.baseMatrix);
+  const storeRawMatrix = useMapStore((s) => s.rawMatrix);
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
   const romLoaded = useMapStore((s) => s.romLoaded);
@@ -43,12 +53,27 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     key: string;
     matrix: number[][] | null;
     baseMatrix: number[][] | null;
-  }>({ key: '', matrix: null, baseMatrix: null });
+    rawMatrix: number[][] | null;
+  }>({ key: '', matrix: null, baseMatrix: null, rawMatrix: null });
 
   const reqSeqRef = useRef(0);
 
   const extractKey = mapDef
-    ? `${activeDocId ?? 'none'}:${romRevision}:${mapDef.id}:${mapDef.address}:${mapDef.rows}x${mapDef.cols}:${mapDef.dtype}:${mapDef.endian}:${mapDef.scaling.equation}`
+    ? [
+        activeDocId ?? 'none',
+        romRevision,
+        mapDef.id,
+        mapDef.address,
+        `${mapDef.rows}x${mapDef.cols}`,
+        mapDef.dtype,
+        mapDef.endian,
+        mapDef.column_major ? 1 : 0,
+        mapDef.major_stride_bits ?? 0,
+        mapDef.minor_stride_bits ?? 0,
+        mapDef.scaling.equation,
+        mapDef.scaling.decimals,
+        mapDef.cell_equations?.length ?? 0,
+      ].join(':')
     : '';
 
   useEffect(() => {
@@ -62,15 +87,17 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     const run = async () => {
       try {
         if (desktop) {
-          const [matrix, stock] = await Promise.all([
+          const [matrix, stock, raw] = await Promise.all([
             bridgeExtractMapMatrix(mapDef, null),
             bridgeExtractOriginalMapMatrix(mapDef, null),
+            bridgeExtractMapRawMatrix(mapDef, null),
           ]);
           if (cancelled || seq !== reqSeqRef.current) return;
           setExtracted({
             key: extractKey,
             matrix,
             baseMatrix: stock ?? matrix.map((r) => [...r]),
+            rawMatrix: raw,
           });
           return;
         }
@@ -78,11 +105,13 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
         const stock = originalRomData
           ? await bridgeExtractOriginalMapMatrix(mapDef, originalRomData)
           : null;
+        const raw = await bridgeExtractMapRawMatrix(mapDef, romData);
         if (cancelled || seq !== reqSeqRef.current) return;
         setExtracted({
           key: extractKey,
           matrix,
           baseMatrix: stock ?? matrix.map((r) => [...r]),
+          rawMatrix: raw,
         });
       } catch (err) {
         console.warn('useMapMatrix extract error:', err);
@@ -107,6 +136,12 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     return extracted.key === extractKey ? extracted.baseMatrix : null;
   }, [mapDef, hasRom, isPrimarySelected, storeBaseMatrix, extracted, extractKey]);
 
+  const resolvedRawMatrix = useMemo(() => {
+    if (!mapDef || !hasRom) return null;
+    if (isPrimarySelected) return storeRawMatrix;
+    return extracted.key === extractKey ? extracted.rawMatrix : null;
+  }, [mapDef, hasRom, isPrimarySelected, storeRawMatrix, extracted, extractKey]);
+
   const axes = useMemo(() => resolveEffectiveMapAxes(mapDef), [mapDef]);
 
   const onChangeMatrix = useCallback(
@@ -117,11 +152,12 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           key: extractKey,
           matrix: next,
           baseMatrix: resolvedBaseMatrix,
+          rawMatrix: resolvedRawMatrix,
         });
       }
       void useMapStore.getState().updateMatrix(mapDef, next);
     },
-    [mapDef, isPrimarySelected, extractKey, resolvedBaseMatrix]
+    [mapDef, isPrimarySelected, extractKey, resolvedBaseMatrix, resolvedRawMatrix]
   );
 
   const onPatchCells = useCallback(
@@ -143,16 +179,61 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           key: extractKey,
           matrix: patched,
           baseMatrix: resolvedBaseMatrix,
+          rawMatrix: resolvedRawMatrix,
         });
       }
       void useMapStore.getState().patchActiveMapCells(mapDef, edits, label);
     },
-    [mapDef, isPrimarySelected, resolvedMatrix, extractKey, resolvedBaseMatrix]
+    [mapDef, isPrimarySelected, resolvedMatrix, extractKey, resolvedBaseMatrix, resolvedRawMatrix]
+  );
+
+  const onPatchRawCells = useCallback(
+    (edits: CellWriteInput[], label?: string) => {
+      if (!mapDef || edits.length === 0) return;
+      if (!isPrimarySelected && resolvedRawMatrix) {
+        const patchedRaw = resolvedRawMatrix.map((r) => [...r]);
+        for (const edit of edits) {
+          if (
+            edit.row >= 0 &&
+            edit.row < patchedRaw.length &&
+            edit.col >= 0 &&
+            edit.col < patchedRaw[edit.row].length
+          ) {
+            patchedRaw[edit.row][edit.col] = edit.value;
+          }
+        }
+        setExtracted({
+          key: extractKey,
+          matrix: resolvedMatrix,
+          baseMatrix: resolvedBaseMatrix,
+          rawMatrix: patchedRaw,
+        });
+      }
+      void useMapStore.getState().patchActiveMapRawCells(mapDef, edits, label);
+    },
+    [mapDef, isPrimarySelected, resolvedMatrix, resolvedBaseMatrix, resolvedRawMatrix, extractKey]
+  );
+
+  const onPatchAxis = useCallback(
+    async (
+      axisKind: 'x' | 'y',
+      newBreakpoints: number[],
+      resampleZ: boolean,
+      label?: string
+    ): Promise<boolean> => {
+      if (!mapDef) return false;
+      const ok = await useMapStore
+        .getState()
+        .patchMapAxis(mapDef, axisKind, newBreakpoints, resampleZ, label);
+      return ok;
+    },
+    [mapDef]
   );
 
   return {
     matrix: resolvedMatrix,
     baseMatrix: resolvedBaseMatrix,
+    rawMatrix: resolvedRawMatrix,
     xLabels: axes.xLabels,
     yLabels: axes.yLabels,
     xAxisName: axes.xAxisName,
@@ -160,5 +241,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     interpolationAxes: axes.interpolationAxes,
     onChangeMatrix,
     onPatchCells,
+    onPatchRawCells,
+    onPatchAxis,
   };
 }

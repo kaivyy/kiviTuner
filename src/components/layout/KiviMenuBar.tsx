@@ -43,6 +43,8 @@ export interface KiviMenuBarProps {
 
   // Status pills on right
   checksumStatus?: 'valid' | 'invalid' | 'pending' | null;
+  checksumCoverage?: 'full' | 'partial' | 'experimental' | 'unverified';
+  flasherMayBeRequired?: boolean;
   onVerifyChecksum?: () => void;
   onFixChecksum?: () => void;
 
@@ -70,6 +72,8 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
   callbacks,
   state,
   checksumStatus,
+  checksumCoverage = 'unverified',
+  flasherMayBeRequired = false,
   onVerifyChecksum,
   onFixChecksum,
   deltaCount = 0,
@@ -300,15 +304,31 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
 
         {/* 1. Checksum Pill */}
         {checksumStatus === 'valid' ? (
-          <button
-            type="button"
-            onClick={onVerifyChecksum}
-            title="Checksum integrity valid. Click to re-verify."
-            className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviGreen/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviGreen transition-colors hover:bg-kiviGreen/20"
-          >
-            <ShieldCheck className="h-3 w-3 shrink-0" />
-            <span>CS: OK</span>
-          </button>
+          checksumCoverage === 'partial' ||
+          checksumCoverage === 'experimental' ||
+          flasherMayBeRequired ? (
+            <button
+              type="button"
+              onClick={onVerifyChecksum}
+              title={`Partial/Experimental checksum coverage (${checksumCoverage})${
+                flasherMayBeRequired ? ' - external flasher checksum may still be required' : ''
+              }. Click to re-verify.`}
+              className="hidden sm:flex h-6 min-w-[74px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviWarn/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviWarn transition-colors hover:bg-kiviWarn/25"
+            >
+              <ShieldAlert className="h-3 w-3 shrink-0" />
+              <span>CS: PART</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onVerifyChecksum}
+              title="Checksum integrity valid (full verified block coverage). Click to re-verify."
+              className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviGreen/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviGreen transition-colors hover:bg-kiviGreen/20"
+            >
+              <ShieldCheck className="h-3 w-3 shrink-0" />
+              <span>CS: OK</span>
+            </button>
+          )
         ) : checksumStatus === 'invalid' ? (
           <button
             type="button"

@@ -10,6 +10,7 @@ import {
   type MinimizedWindowEntry,
 } from '../layout/floatingWindowModel';
 import { useHorizontalStripScroll } from '../../hooks/useHorizontalStripScroll';
+import { useMapStore } from '../../stores/useMapStore';
 
 export const EcuStatusBarIndicator: React.FC = () => {
   const connectionState = useTelemetryStore((s) => s.connectionState);
@@ -64,6 +65,8 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   onUndo,
   onRedo,
 }) => {
+  const checksumCoverage = useMapStore((s) => s.checksumCoverage);
+  const flasherMayBeRequired = useMapStore((s) => s.flasherMayBeRequired);
   const [minimizedWindows, setMinimizedWindows] = useState<MinimizedWindowEntry[]>(() =>
     getMinimizedFloatingWindows()
   );
@@ -82,7 +85,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   <footer
     ref={statusStrip.ref}
     onScroll={statusStrip.refresh}
-    className="kivi-tab-scrollbar flex h-7 shrink-0 items-center justify-between gap-2 overflow-x-auto overflow-y-hidden border-t border-kiviBorder bg-kiviSurface px-2.5 text-[11px] text-kiviSecondary tabular-nums md:px-3"
+    className="kivi-tab-scrollbar flex h-[34px] shrink-0 items-center justify-between gap-2 overflow-x-auto overflow-y-hidden border-t border-kiviBorder bg-kiviSurface px-2.5 text-[11px] text-kiviSecondary tabular-nums md:px-3"
   >
     <div className="flex min-w-0 items-center gap-2 whitespace-nowrap md:gap-3">
       <span className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap md:flex">
@@ -128,13 +131,16 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
           <span
             className={`hidden shrink-0 whitespace-nowrap font-mono text-[10px] lg:inline ${
               checksumStatus === 'valid'
-                ? 'text-kiviGreen'
+                ? checksumCoverage === 'partial' || checksumCoverage === 'experimental'
+                  ? 'text-kiviWarn'
+                  : 'text-kiviGreen'
                 : checksumStatus === 'invalid'
                   ? 'text-kiviRed'
                   : 'text-kiviMuted'
             }`}
           >
-            CKSUM: {checksumAlgorithmName}
+            CKSUM: {checksumAlgorithmName} [{checksumCoverage.toUpperCase()}
+            {flasherMayBeRequired ? ' / FLASHER CS' : ''}]
           </span>
         </>
       )}

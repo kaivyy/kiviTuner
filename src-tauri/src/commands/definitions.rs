@@ -19,6 +19,14 @@ pub struct A2lMapSummary {
     pub record_layout: String,
     pub conversion: String,
     pub unit: String,
+    #[serde(default)]
+    pub equation: String,
+    #[serde(default)]
+    pub dtype: String,
+    #[serde(default)]
+    pub endian: String,
+    #[serde(default)]
+    pub column_major: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -65,10 +73,29 @@ pub fn parse_a2l_content_inner(src: &str) -> Result<A2lImportSummary, String> {
             A2lCharacteristicType::Unknown => "UNKNOWN",
         };
         let (rows, cols) = c.dimensions().unwrap_or((1, 1));
-        let unit = doc
-            .conversion_for(&c.conversion)
-            .map(|cv| cv.unit.clone())
-            .unwrap_or_default();
+        let conv = doc.conversion_for(&c.conversion);
+        let unit = conv.map(|cv| cv.unit.clone()).unwrap_or_default();
+        let equation = conv.map(|cv| cv.to_equation()).unwrap_or_else(|| "X".to_string());
+        let rl = doc.record_layout_for(&c.record_layout);
+        let dtype = match rl.and_then(|r| r.fnc_datatype.as_deref()) {
+            Some("UBYTE") => "u8",
+            Some("SBYTE") => "i8",
+            Some("UWORD") => "u16",
+            Some("SWORD") => "i16",
+            Some("ULONG") => "u32",
+            Some("SLONG") => "i32",
+            Some("FLOAT32_IEEE") => "f32",
+            _ => "u16",
+        }
+        .to_string();
+        let eff_bo = c.byte_order.or(doc.default_byte_order);
+        let endian = if eff_bo.is_none_or(|b| b.is_little_endian()) {
+            "little"
+        } else {
+            "big"
+        }
+        .to_string();
+        let column_major = rl.is_some_and(|r| r.is_column_dir());
         entries.push(A2lMapSummary {
             name: c.name.clone(),
             description: c.description.clone(),
@@ -79,6 +106,10 @@ pub fn parse_a2l_content_inner(src: &str) -> Result<A2lImportSummary, String> {
             record_layout: c.record_layout.clone(),
             conversion: c.conversion.clone(),
             unit,
+            equation,
+            dtype,
+            endian,
+            column_major,
         });
     }
 
@@ -134,6 +165,10 @@ pub struct DamosEntrySummary {
     pub is_signed: bool,
     pub is_2d_map: bool,
     pub is_1d_curve: bool,
+    #[serde(default)]
+    pub equation: String,
+    #[serde(default)]
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -166,6 +201,7 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
         if is_1d {
             spz_1d_curve_count += 1;
         }
+        let conv = o.z_conv_idx.and_then(|idx| doc.conversion_by_index(idx));
         entries.push(DamosEntrySummary {
             source: format!("SPZ_TYPE_{}", o.spz_kind),
             name: o.name.clone(),
@@ -177,11 +213,14 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
             is_signed: o.is_signed,
             is_2d_map: is_2d,
             is_1d_curve: is_1d,
+            equation: conv.map(|c| c.to_equation()).unwrap_or_else(|| "X".to_string()),
+            unit: conv.map(|c| c.unit.clone()).unwrap_or_default(),
         });
     }
     for m in &doc.maps {
         let is_2d = m.rows > 1 && m.cols > 1;
         let is_1d = m.cols >= 4 && m.rows <= 1;
+        let conv = doc.conversion_by_name(&m.conversion);
         entries.push(DamosEntrySummary {
             source: "UMP".to_string(),
             name: m.name.clone(),
@@ -193,6 +232,8 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
             is_signed: false,
             is_2d_map: is_2d,
             is_1d_curve: is_1d,
+            equation: conv.map(|c| c.to_equation()).unwrap_or_else(|| "X".to_string()),
+            unit: conv.map(|c| c.unit.clone()).unwrap_or_default(),
         });
     }
 
@@ -223,6 +264,95 @@ pub fn parse_damos_content(content: String) -> Result<DamosImportSummary, String
 #[tauri::command]
 pub fn parse_damos_file(path: String) -> Result<DamosImportSummary, String> {
     parse_damos_file_inner(&path)
+}
+
+/// Converts an A2L document into full workspace `MapDef`s (scaling, record layout, axes, constants)
+/// without artificial truncation, hydrating axes when a workspace ROM is loaded.
+pub fn import_a2l_definitions_inner(
+    src: &str,
+    base_offset: Option<u32>,
+    load_into_workspace: bool,
+    state: &AppState,
+) -> Result<Vec<kivi_defs::model::MapDef>, String> {
+    use kivi_core::address_translation::{MemoryAddressTranslator, MemorySegmentRule};
+    use kivi_defs::xdf::{definitions_to_workspace_maps, hydrate_maps_axes_from_rom};
+    use kivi_scanner::a2l_parse::parse_a2l;
+
+    if src.trim().is_empty() {
+        return Err("A2L input is empty".to_string());
+    }
+    let doc = parse_a2l(src).map_err(|e| e.to_string())?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let translator = match base_offset.filter(|&b| b > 0) {
+        Some(base) => Some(MemoryAddressTranslator {
+            segments: vec![MemorySegmentRule {
+                name: format!("Explicit A2L Base @0x{base:08X}"),
+                cpu_start_address: base,
+                cpu_end_address: u32::MAX,
+                raw_file_offset: 0,
+            }],
+        }),
+        None => mem_guard
+            .as_ref()
+            .and_then(|m| doc.build_translator_for_rom(m.len())),
+    };
+    let defs = doc.to_definitions(translator.as_ref());
+    let mut flat = definitions_to_workspace_maps(&defs);
+    if let Some(mem) = mem_guard.as_ref() {
+        hydrate_maps_axes_from_rom(&mut flat, mem.as_slice());
+    }
+    if load_into_workspace {
+        let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        *maps_guard = flat.clone();
+        state.bump_maps();
+    }
+    Ok(flat)
+}
+
+#[tauri::command]
+pub fn import_a2l_definitions_cmd(
+    content: String,
+    base_offset: Option<u32>,
+    load_into_workspace: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_defs::model::MapDef>, String> {
+    import_a2l_definitions_inner(&content, base_offset, load_into_workspace.unwrap_or(false), &state)
+}
+
+/// Converts a DAMOS document into full workspace `MapDef`s with `/REG`+`/REP` equations and linked
+/// Type-6 SST axes, hydrating axis values when a workspace ROM is loaded.
+pub fn import_damos_definitions_inner(
+    src: &str,
+    base_offset: Option<u32>,
+    load_into_workspace: bool,
+    state: &AppState,
+) -> Result<Vec<kivi_defs::model::MapDef>, String> {
+    use kivi_defs::xdf::{definitions_to_workspace_maps, hydrate_maps_axes_from_rom};
+    use kivi_scanner::damos_parse::parse_damos;
+
+    let doc = parse_damos(src).map_err(|e| e.to_string())?;
+    let defs = doc.to_definitions(base_offset);
+    let mut flat = definitions_to_workspace_maps(&defs);
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    if let Some(mem) = mem_guard.as_ref() {
+        hydrate_maps_axes_from_rom(&mut flat, mem.as_slice());
+    }
+    if load_into_workspace {
+        let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        *maps_guard = flat.clone();
+        state.bump_maps();
+    }
+    Ok(flat)
+}
+
+#[tauri::command]
+pub fn import_damos_definitions_cmd(
+    content: String,
+    base_offset: Option<u32>,
+    load_into_workspace: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_defs::model::MapDef>, String> {
+    import_damos_definitions_inner(&content, base_offset, load_into_workspace.unwrap_or(false), &state)
 }
 
 
@@ -342,8 +472,14 @@ pub fn parse_xdf_full_details_inner(
     xml: &str,
     state: &AppState,
 ) -> Result<kivi_defs::model::Definitions, String> {
-    let defs = kivi_defs::xdf::parse_xdf_full(xml).map_err(|e| e.to_string())?;
-    *super::lock_or_err(&state.maps, "maps")? = defs.maps.clone();
+    let mut defs = kivi_defs::xdf::parse_xdf_full(xml).map_err(|e| e.to_string())?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    if let Some(ref mem) = *mem_guard {
+        kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+    }
+    *maps_guard = defs.maps.clone();
+    state.bump_maps();
     Ok(defs)
 }
 

@@ -3,7 +3,7 @@
 //!
 //! Ported from FastECU `modules/checksum/checksum_*.cpp`.
 
-use super::{u16_be, u32_be, write_u16_be, write_u32_be, OemChecksumBlock, OemChecksumReport};
+use super::{u16_be, u32_be, write_u16_be, write_u32_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 use crate::denso_descriptor::{
     all_checksums_disabled, correct_descriptor_checksums_with_mode, discover_denso_descriptor_table,
     sum_words_diesel, verify_descriptor_checksums, verify_diesel_descriptor_checksums,
@@ -96,6 +96,8 @@ pub fn verify_hitachi_m32r_kline(rom: &[u8]) -> Result<OemChecksumReport, String
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -256,6 +258,8 @@ fn verify_hitachi_can_common(rom: &[u8], spec: &HitachiCanSpec<'_>) -> Result<Oe
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -373,6 +377,8 @@ pub fn verify_hitachi_sh72543r(rom: &[u8]) -> Result<OemChecksumReport, String> 
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -431,6 +437,8 @@ pub fn verify_hitachi_tcu_m32r(rom: &[u8]) -> Result<OemChecksumReport, String> 
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -501,6 +509,8 @@ pub fn verify_subaru_denso_tcu_sh7055(rom: &[u8]) -> Result<OemChecksumReport, S
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -546,6 +556,8 @@ pub fn verify_mitsu_mh8104_tcu(rom: &[u8]) -> Result<OemChecksumReport, String> 
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -609,6 +621,8 @@ pub fn verify_subaru_denso_auto(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok: disabled || ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 

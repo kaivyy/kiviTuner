@@ -12,9 +12,25 @@ pub mod gm_pcm;
 pub mod registry;
 pub mod siemens_bmw;
 pub mod subaru_hitachi_mitsu;
+pub mod suzuki_rh850;
 pub mod vag_haldex_me7;
 
 use serde::{Deserialize, Serialize};
+
+/// Verification confidence and block coverage tier for an OEM checksum report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChecksumCoverage {
+    /// All known integrity and signature blocks are verified and repairable offline.
+    Full,
+    /// Only part of the ECU's integrity/signature chain (e.g. CRC without RSA/MAC) is handled.
+    Partial,
+    /// Heuristic/synthetic or awaiting hardware flash confirmation.
+    Experimental,
+    /// No verified checksum engine matched or coverage is unknown.
+    #[default]
+    Unverified,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OemChecksumBlock {
@@ -39,6 +55,10 @@ pub struct OemChecksumReport {
     pub blocks: Vec<OemChecksumBlock>,
     pub all_ok: bool,
     pub notes: Vec<String>,
+    #[serde(default)]
+    pub coverage: ChecksumCoverage,
+    #[serde(default)]
+    pub flasher_may_be_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +68,10 @@ pub struct OemAlgorithmInfo {
     pub family: String,
     pub supports_repair: bool,
     pub description: String,
+    #[serde(default)]
+    pub coverage: ChecksumCoverage,
+    #[serde(default)]
+    pub flasher_may_be_required: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

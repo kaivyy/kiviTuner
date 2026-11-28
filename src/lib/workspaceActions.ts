@@ -10,6 +10,7 @@ export interface BuildCommandPaletteParams {
   splitTabId: string | null;
   mapsCount: number;
   theme: KiviTheme;
+  onSmartImport?: () => void;
   onOpenRom: () => void;
   onOpenRomTab: () => void;
   onSaveRom: (saveAs: boolean) => void;
@@ -20,6 +21,9 @@ export interface BuildCommandPaletteParams {
   onOpenHex: () => void;
   onJumpHexMap: (address: number) => void;
   onOpenWaveform: () => void;
+  onOpenMemoryMap?: () => void;
+  onVerifyDefinitions?: () => void;
+  onPortDefinitions?: () => void;
   onToggleSplit: () => void;
   onRunScanner: () => void;
   onOpenWorkbench: () => void;
@@ -36,6 +40,17 @@ export function buildCommandPaletteActions(
   p: BuildCommandPaletteParams
 ): CommandPaletteAction[] {
   return [
+    ...(p.onSmartImport
+      ? [
+          {
+            id: 'smart-import',
+            label: 'Smart Open / Import File (ROM, XDF, A2L, DAMOS, OLS)...',
+            category: 'File',
+            shortcut: 'Ctrl+Shift+O',
+            onExecute: p.onSmartImport,
+          },
+        ]
+      : []),
     {
       id: 'open-rom',
       label: 'Open Primary BIN/ROM...',
@@ -117,6 +132,38 @@ export function buildCommandPaletteActions(
       category: 'View',
       onExecute: p.onOpenWaveform,
     },
+    ...(p.onOpenMemoryMap
+      ? [
+          {
+            id: 'open-memory-map',
+            label: 'Open ROM Memory Map View',
+            category: 'View',
+            onExecute: p.onOpenMemoryMap,
+          },
+        ]
+      : []),
+    ...(p.onVerifyDefinitions
+      ? [
+          {
+            id: 'verify-definitions',
+            label: 'Verify Active Definitions Against ROM',
+            category: 'Definitions',
+            disabled: !p.hasRom || p.mapsCount === 0,
+            onExecute: p.onVerifyDefinitions,
+          },
+        ]
+      : []),
+    ...(p.onPortDefinitions
+      ? [
+          {
+            id: 'port-definitions',
+            label: 'Auto-Port Definitions Across ROMs...',
+            category: 'Definitions',
+            disabled: !p.hasRom,
+            onExecute: p.onPortDefinitions,
+          },
+        ]
+      : []),
     {
       id: 'toggle-split',
       label: p.splitTabId ? 'Close Split Workspace Pane' : 'Open Split Workspace Pane',

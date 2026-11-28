@@ -3,6 +3,7 @@ import {
   Box,
   Compass,
   Layers,
+  MoveVertical,
   RotateCcw,
   Sliders,
   ZoomIn,
@@ -20,6 +21,7 @@ import {
   calculateMatrixCenter,
   computeAxisTickIndices,
   computeQuadShade,
+  computeVertexDragDelta,
   findClosestCell,
   getMatrixExtremes,
   getPaletteColor,
@@ -28,6 +30,7 @@ import {
   projectPoint,
   sortQuadsByDepth,
   type CameraState,
+  type Point3D,
   type SurfacePalette,
 } from '../../lib/surface3d';
 import { adjustSelection, scaleSelection } from '../../lib/interpolation';
@@ -54,6 +57,7 @@ export interface Surface3DViewProps {
   selectedRange?: SelectionRange | null;
   onSelectCell?: (r: number, c: number) => void;
   onChangeMatrix?: (newMatrix: number[][]) => void;
+  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
   palette?: 'classic' | 'thermal' | 'spectrum' | 'monochrome';
   readOnly?: boolean;
   headerActions?: React.ReactNode;
@@ -94,6 +98,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   selectedRange,
   onSelectCell,
   onChangeMatrix,
+  onPatchCells,
   palette: initialPalette = 'classic',
   readOnly = false,
   headerActions,
@@ -107,7 +112,25 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
   const theme = useThemeStore((s) => s.theme);
 
-  const normalized = useMemo(() => normalizeMatrixFor3D(matrix), [matrix]);
+  const [dragPreview, setDragPreview] = useState<{
+    anchor: { r: number; c: number };
+    delta: number;
+    targets: Array<{ r: number; c: number; origVal: number }>;
+  } | null>(null);
+  const [vertexDragMode, setVertexDragMode] = useState<boolean>(false);
+
+  const displayMatrix = useMemo(() => {
+    if (!dragPreview) return matrix;
+    const next = matrix.map((r) => [...r]);
+    for (const t of dragPreview.targets) {
+      if (next[t.r]?.[t.c] !== undefined) {
+        next[t.r][t.c] = t.origVal + dragPreview.delta;
+      }
+    }
+    return next;
+  }, [matrix, dragPreview]);
+
+  const normalized = useMemo(() => normalizeMatrixFor3D(displayMatrix), [displayMatrix]);
   const normalizedBase = useMemo(
     () => (baseMatrix ? normalizeMatrixFor3D(baseMatrix) : null),
     [baseMatrix]
@@ -117,8 +140,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const renderBaseMatrix =
     normalizedBase && normalizedBase.matrix.length >= 2 ? normalizedBase.matrix : undefined;
 
-  const origRows = matrix?.length ?? 0;
-  const origCols = matrix?.[0]?.length ?? 0;
+  const origRows = displayMatrix?.length ?? 0;
+  const origCols = displayMatrix?.[0]?.length ?? 0;
   const numRows = renderMatrix.length;
   const numCols = renderMatrix[0]?.length ?? 0;
 
@@ -185,24 +208,36 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     panY: 0,
   }));
 
-  const center = useMemo(() => calculateMatrixCenter(renderMatrix), [renderMatrix]);
-  const extremes = useMemo(() => getMatrixExtremes(renderMatrix), [renderMatrix]);
+  const baseNormalized = useMemo(() => normalizeMatrixFor3D(matrix), [matrix]);
+  const center: Point3D = useMemo(() => calculateMatrixCenter(baseNormalized.matrix), [baseNormalized.matrix]);
+  const extremes = useMemo(() => getMatrixExtremes(baseNormalized.matrix), [baseNormalized.matrix]);
   const baseExtremes = useMemo(
     () => (renderBaseMatrix ? getMatrixExtremes(renderBaseMatrix) : null),
     [renderBaseMatrix]
   );
 
+  const dragExtremes = useMemo(
+    () => (dragPreview ? getMatrixExtremes(renderMatrix) : extremes),
+    [dragPreview, renderMatrix, extremes]
+  );
+
   const minVal = useMemo(
-    () => (baseExtremes ? Math.min(extremes.min, baseExtremes.min) : extremes.min),
-    [extremes.min, baseExtremes]
+    () => {
+      const m = Math.min(extremes.min, dragExtremes.min);
+      return baseExtremes ? Math.min(m, baseExtremes.min) : m;
+    },
+    [extremes.min, dragExtremes.min, baseExtremes]
   );
   const maxVal = useMemo(
-    () => (baseExtremes ? Math.max(extremes.max, baseExtremes.max) : extremes.max),
-    [extremes.max, baseExtremes]
+    () => {
+      const m = Math.max(extremes.max, dragExtremes.max);
+      return baseExtremes ? Math.max(m, baseExtremes.max) : m;
+    },
+    [extremes.max, dragExtremes.max, baseExtremes]
   );
 
   const quads = useMemo(() => buildQuads(renderMatrix), [renderMatrix]);
-  const baseYScaling = useMemo(() => calculateAutoYScaling(renderMatrix), [renderMatrix]);
+  const baseYScaling = useMemo(() => calculateAutoYScaling(baseNormalized.matrix), [baseNormalized.matrix]);
   const effectiveYScaling = baseYScaling * elevationMultiplier;
 
   const computeAutoFitScale = useCallback(
@@ -696,7 +731,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
 
       for (let r = rMin; r <= rMax; r++) {
         for (let c = cMin; c <= cMax; c++) {
-          const val = matrix[r]?.[c];
+          const val = displayMatrix[r]?.[c];
           if (val === undefined) continue;
           const mapped = mapOrigToRenderCoord(r, c);
           const projTop = proj(mapped.c, val, mapped.r);
@@ -767,7 +802,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
 
     // 7. Hover Target Pin
     if (hoveredCell) {
-      const hVal = matrix[hoveredCell.r]?.[hoveredCell.c];
+      const hVal = displayMatrix[hoveredCell.r]?.[hoveredCell.c];
       if (hVal !== undefined) {
         const mapped = mapOrigToRenderCoord(hoveredCell.r, hoveredCell.c);
         const hProj = proj(mapped.c, hVal, mapped.r);
@@ -782,7 +817,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     ctx.restore();
   }, [
     dimensions,
-    matrix,
+    displayMatrix,
     renderMatrix,
     renderBaseMatrix,
     quads,
@@ -821,6 +856,12 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     isPan: false,
   });
   const hasMovedRef = useRef(false);
+  const vertexDragRef = useRef<{
+    startY: number;
+    anchor: { r: number; c: number };
+    targets: Array<{ r: number; c: number; origVal: number }>;
+    currentDelta: number;
+  } | null>(null);
 
   const readCachedCanvasCoords = (clientX: number, clientY: number) => {
     const canvas = canvasRef.current;
@@ -845,6 +886,56 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       const cr = canvasRef.current.getBoundingClientRect();
       canvasRectRef.current = { left: cr.left, top: cr.top, width: cr.width, height: cr.height };
     }
+    const wantsVertexDrag = (vertexDragMode || (e.altKey && e.button === 0)) && !readOnly && e.button === 0;
+    if (wantsVertexDrag) {
+      const pt = readCachedCanvasCoords(e.clientX, e.clientY);
+      if (pt) {
+        const closest = findClosestCell(
+          pt.mouseX,
+          pt.mouseY,
+          renderMatrix,
+          center,
+          camera,
+          dimensions.width,
+          dimensions.height,
+          effectiveYScaling
+        );
+        if (closest && closest.distance < 36) {
+          const anchor = mapRenderToOrigCoord(closest.r, closest.c);
+          const inExisting =
+            selectedRange &&
+            anchor.r >= selectedRange.minR &&
+            anchor.r <= selectedRange.maxR &&
+            anchor.c >= selectedRange.minC &&
+            anchor.c <= selectedRange.maxC;
+          const targets: Array<{ r: number; c: number; origVal: number }> = [];
+          if (inExisting && selectedRange) {
+            for (let r = selectedRange.minR; r <= selectedRange.maxR; r++) {
+              for (let c = selectedRange.minC; c <= selectedRange.maxC; c++) {
+                const v = matrix[r]?.[c];
+                if (v !== undefined) targets.push({ r, c, origVal: v });
+              }
+            }
+          } else {
+            onSelectCell?.(anchor.r, anchor.c);
+            const v = matrix[anchor.r]?.[anchor.c];
+            if (v !== undefined) targets.push({ r: anchor.r, c: anchor.c, origVal: v });
+          }
+          if (targets.length > 0) {
+            vertexDragRef.current = {
+              startY: e.clientY,
+              anchor,
+              targets,
+              currentDelta: 0,
+            };
+            setDragPreview({ anchor, delta: 0, targets });
+            (e.target as HTMLElement).setPointerCapture(e.pointerId);
+            return;
+          }
+        }
+      }
+    }
+
     const isPan = e.shiftKey || e.button === 2;
     isDraggingRef.current = true;
     hasMovedRef.current = false;
@@ -853,6 +944,19 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const activeVDrag = vertexDragRef.current;
+    if (activeVDrag) {
+      const dy = e.clientY - activeVDrag.startY;
+      const delta = computeVertexDragDelta(dy, camera, effectiveYScaling, e.shiftKey);
+      activeVDrag.currentDelta = delta;
+      setDragPreview({
+        anchor: activeVDrag.anchor,
+        delta,
+        targets: activeVDrag.targets,
+      });
+      return;
+    }
+
     const pt = readCachedCanvasCoords(e.clientX, e.clientY);
     if (!pt) return;
 
@@ -913,6 +1017,39 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const activeVDrag = vertexDragRef.current;
+    if (activeVDrag) {
+      vertexDragRef.current = null;
+      setDragPreview(null);
+      try {
+        (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture already released.
+      }
+      if (!readOnly && Math.abs(activeVDrag.currentDelta) > 1e-6) {
+        const { targets, currentDelta } = activeVDrag;
+        if (onPatchCells) {
+          const edits = targets.map((t) => ({
+            row: t.r,
+            col: t.c,
+            value: Number((t.origVal + currentDelta).toFixed(decimals)),
+          }));
+          if (edits.length > 0) {
+            onPatchCells(edits, `3D Drag Z (${currentDelta >= 0 ? '+' : ''}${currentDelta.toFixed(decimals)})`);
+          }
+        } else if (onChangeMatrix) {
+          const next = matrix.map((r) => [...r]);
+          for (const t of targets) {
+            if (next[t.r]?.[t.c] !== undefined) {
+              next[t.r][t.c] = Number((t.origVal + currentDelta).toFixed(decimals));
+            }
+          }
+          onChangeMatrix(next);
+        }
+      }
+      return;
+    }
+
     if (!isDraggingRef.current) return;
     isDraggingRef.current = false;
     try {
@@ -942,24 +1079,75 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (readOnly || !onChangeMatrix || !selectedRange) return;
+    if (e.key === 'Escape' && vertexDragRef.current) {
+      e.preventDefault();
+      vertexDragRef.current = null;
+      setDragPreview(null);
+      return;
+    }
+    if (readOnly || (!onChangeMatrix && !onPatchCells) || !selectedRange) return;
     const { minR, maxR, minC, maxC } = selectedRange;
-    const step = decimals > 0 ? 0.1 : 1;
+    const baseStep = decimals > 0 ? 0.1 : 1;
+    const step = e.shiftKey ? baseStep * 10 : baseStep;
+
+    const commitSelectionMatrix = (next: number[][], label: string) => {
+      if (onPatchCells) {
+        const edits: Array<{ row: number; col: number; value: number }> = [];
+        const r0 = Math.max(0, minR);
+        const r1 = Math.min(origRows - 1, maxR);
+        const c0 = Math.max(0, minC);
+        const c1 = Math.min(origCols - 1, maxC);
+        for (let r = r0; r <= r1; r++) {
+          for (let c = c0; c <= c1; c++) {
+            const v = next[r]?.[c];
+            if (v !== undefined && v !== matrix[r]?.[c]) {
+              edits.push({ row: r, col: c, value: v });
+            }
+          }
+        }
+        if (edits.length > 0) onPatchCells(edits, label);
+      } else {
+        onChangeMatrix?.(next);
+      }
+    };
 
     switch (e.key) {
       case '+':
       case '=':
         e.preventDefault();
-        onChangeMatrix(adjustSelection(matrix, minR, maxR, minC, maxC, step, decimals));
+        commitSelectionMatrix(
+          adjustSelection(matrix, minR, maxR, minC, maxC, step, decimals),
+          '3D Step Up'
+        );
+        break;
+      case 'PageUp':
+        e.preventDefault();
+        commitSelectionMatrix(
+          adjustSelection(matrix, minR, maxR, minC, maxC, baseStep * 10, decimals),
+          '3D Step Up 10x'
+        );
         break;
       case '-':
       case '_':
         e.preventDefault();
-        onChangeMatrix(adjustSelection(matrix, minR, maxR, minC, maxC, -step, decimals));
+        commitSelectionMatrix(
+          adjustSelection(matrix, minR, maxR, minC, maxC, -step, decimals),
+          '3D Step Down'
+        );
+        break;
+      case 'PageDown':
+        e.preventDefault();
+        commitSelectionMatrix(
+          adjustSelection(matrix, minR, maxR, minC, maxC, -baseStep * 10, decimals),
+          '3D Step Down 10x'
+        );
         break;
       case '%':
         e.preventDefault();
-        onChangeMatrix(scaleSelection(matrix, minR, maxR, minC, maxC, 5, decimals));
+        commitSelectionMatrix(
+          scaleSelection(matrix, minR, maxR, minC, maxC, 5, decimals),
+          '3D Scale +5%'
+        );
         break;
       case 'ArrowUp':
         e.preventDefault();
@@ -981,13 +1169,14 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   };
 
   const activeCellCoord = useMemo(() => {
+    if (dragPreview) return dragPreview.anchor;
     if (hoveredCell) return hoveredCell;
     if (selectedRange) return { r: selectedRange.minR, c: selectedRange.minC };
     return null;
-  }, [hoveredCell, selectedRange]);
+  }, [dragPreview, hoveredCell, selectedRange]);
 
   const activeCellValue = activeCellCoord
-    ? matrix[activeCellCoord.r]?.[activeCellCoord.c]
+    ? displayMatrix[activeCellCoord.r]?.[activeCellCoord.c]
     : null;
   const activeBaseValue =
     activeCellCoord && baseMatrix ? baseMatrix[activeCellCoord.r]?.[activeCellCoord.c] : null;
@@ -1046,9 +1235,16 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
+          onPointerCancel={() => {
+            vertexDragRef.current = null;
+            setDragPreview(null);
+            isDraggingRef.current = false;
+          }}
           onPointerLeave={() => setHoveredCell(null)}
           onContextMenu={(e) => e.preventDefault()}
-          className="absolute inset-0 block h-full w-full cursor-grab active:cursor-grabbing touch-none"
+          className={`absolute inset-0 block h-full w-full touch-none ${
+            vertexDragMode ? 'cursor-ns-resize' : 'cursor-grab active:cursor-grabbing'
+          }`}
         />
 
         {/* Ultra-Compact Top-Left Cell Readout Pill */}
@@ -1089,6 +1285,23 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           data-testid="surface3d-overlay-controls"
           className="absolute top-2 right-2 z-20 flex items-center gap-1"
         >
+          <button
+            type="button"
+            disabled={readOnly}
+            aria-label="Drag Z Vertex Mode"
+            aria-pressed={vertexDragMode}
+            data-testid="surface3d-drag-toggle"
+            title="Drag surface vertices along Z axis (or hold Alt+Drag)"
+            onClick={() => setVertexDragMode((v) => !v)}
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors disabled:opacity-40 ${
+              vertexDragMode
+                ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
+                : 'border-kiviBorder/70 bg-kiviSurface/90 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+            }`}
+          >
+            <MoveVertical className="h-3.5 w-3.5" />
+          </button>
+
           <ViewportIconMenu<CameraPresetKey>
             testId="surface3d-camera-menu"
             ariaLabel="3D Camera View"

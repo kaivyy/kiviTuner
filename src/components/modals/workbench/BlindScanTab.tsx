@@ -7,11 +7,13 @@ export interface BlindScanTabProps {
   includeCurves: boolean;
   include8bit: boolean;
   include32bit: boolean;
+  includeFlat: boolean;
   maxTables: number;
   blindResults: ClassifiedBlindEntry[];
   onSetIncludeCurves: (v: boolean) => void;
   onSetInclude8bit: (v: boolean) => void;
   onSetInclude32bit: (v: boolean) => void;
+  onSetIncludeFlat: (v: boolean) => void;
   onSetMaxTables: (v: number) => void;
   onRunScan: () => void;
   onAddMaps: (newMaps: MapDef[], selectFirst?: boolean) => void;
@@ -24,11 +26,13 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
   includeCurves,
   include8bit,
   include32bit,
+  includeFlat,
   maxTables,
   blindResults,
   onSetIncludeCurves,
   onSetInclude8bit,
   onSetInclude32bit,
+  onSetIncludeFlat,
   onSetMaxTables,
   onRunScan,
   onAddMaps,
@@ -62,11 +66,19 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
         <span>32-Bit Tables</span>
       </label>
       <label className="flex items-center gap-1.5 text-kiviSecondary">
+        <input
+          type="checkbox"
+          checked={includeFlat}
+          onChange={(e) => onSetIncludeFlat(e.target.checked)}
+        />
+        <span>Include Flat</span>
+      </label>
+      <label className="flex items-center gap-1.5 text-kiviSecondary">
         <span>Max Tables</span>
         <input
           type="number"
           min={1}
-          max={512}
+          max={1000}
           value={maxTables}
           onChange={(e) => onSetMaxTables(Number(e.target.value) || 64)}
           className="w-16 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-kiviInk"
@@ -135,9 +147,15 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                 </td>
                 <td className="px-2 py-1.5">
                   {dtypeStr} {t.little_endian ? 'LE' : 'BE'}
-                  {t.detector_source && (
-                    <div className="text-[9px] text-kiviMuted">{t.detector_source}</div>
-                  )}
+                  <div className="text-[9px] text-kiviMuted">
+                    [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
+                    {t.x_axis?.suggested_unit || t.y_axis?.suggested_unit
+                      ? ` | ${[t.x_axis?.suggested_unit || (t.x_axis ? 'X' : ''), t.y_axis?.suggested_unit || (t.y_axis ? 'Y' : '')]
+                          .filter(Boolean)
+                          .join('x')}`
+                      : ''}
+                    {t.detector_source ? ` | ${t.detector_source}` : ''}
+                  </div>
                 </td>
                 <td className="px-2 py-1.5">
                   {entry.classification ? (

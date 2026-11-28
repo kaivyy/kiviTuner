@@ -25,6 +25,9 @@ export function isScalarOrFlagMap(mapDef: MapDef | null | undefined): boolean {
  */
 export function isBitmaskFlagMap(mapDef: MapDef | null | undefined): boolean {
   if (!isScalarOrFlagMap(mapDef) || !mapDef) return false;
+  if (mapDef.kind === 'flag' || (mapDef.bit_mask !== null && mapDef.bit_mask !== undefined)) {
+    return true;
+  }
   const unit = (mapDef.scaling.unit || '').toLowerCase();
   const cat = (mapDef.category || '').toLowerCase();
   const eq = (mapDef.scaling.equation || '').toLowerCase();
@@ -45,33 +48,42 @@ export function dtypeBitWidth(dtype: DType): 8 | 16 | 32 {
 }
 
 /**
- * Decodes an integer scalar into MSB-first bit entries (`Bit N..0`) for interactive toggles.
+ * Decodes an integer scalar into MSB-first bit entries (`Bit N..0`) for 8-, 16-, or 32-bit bitmasks.
  */
-export function decodeBitmask(value: number, bitWidth: 8 | 16 = 8): BitFlagItem[] {
-  const maskAll = bitWidth === 16 ? 0xffff : 0xff;
-  const intVal = (Number.isFinite(value) ? Math.trunc(value) : 0) & maskAll;
+export function decodeBitmask(value: number, bitWidth: 8 | 16 | 32 = 8): BitFlagItem[] {
+  const intBig = BigInt.asUintN(bitWidth, BigInt(Number.isFinite(value) ? Math.trunc(value) : 0));
+  const hexPad = bitWidth / 4;
   const items: BitFlagItem[] = [];
   for (let bit = bitWidth - 1; bit >= 0; bit--) {
-    const mask = 1 << bit;
+    const bitMask = 1n << BigInt(bit);
+    const numMask = Number(bitMask);
     items.push({
       bit,
-      mask,
-      maskHex: `0x${mask.toString(16).toUpperCase().padStart(bitWidth === 16 ? 4 : 2, '0')}`,
-      enabled: (intVal & mask) !== 0,
+      mask: numMask,
+      maskHex: `0x${numMask.toString(16).toUpperCase().padStart(hexPad, '0')}`,
+      enabled: (intBig & bitMask) !== 0n,
     });
   }
   return items;
 }
 
-/** Toggles bit `bitIndex` on `value` within an unsigned 8- or 16-bit bitmask. */
-export function toggleBitValue(value: number, bitIndex: number, bitWidth: 8 | 16 = 8): number {
-  const maskAll = bitWidth === 16 ? 0xffff : 0xff;
-  const maxBit = bitWidth - 1;
-  if (!Number.isInteger(bitIndex) || bitIndex < 0 || bitIndex > maxBit) {
-    return (Number.isFinite(value) ? Math.trunc(value) : 0) & maskAll;
+/** Toggles bit `bitIndex` on `value` within an unsigned 8-, 16-, or 32-bit bitmask. */
+export function toggleBitValue(value: number, bitIndex: number, bitWidth: 8 | 16 | 32 = 8): number {
+  const baseBig = BigInt.asUintN(bitWidth, BigInt(Number.isFinite(value) ? Math.trunc(value) : 0));
+  if (!Number.isInteger(bitIndex) || bitIndex < 0 || bitIndex >= bitWidth) {
+    return Number(baseBig);
   }
-  const base = (Number.isFinite(value) ? Math.trunc(value) : 0) & maskAll;
-  return (base ^ (1 << bitIndex)) & maskAll;
+  return Number(BigInt.asUintN(bitWidth, baseBig ^ (1n << BigInt(bitIndex))));
+}
+
+/** Toggles a multi-bit or single-bit mask on `value` preserving all outside bits. */
+export function toggleMaskBits(value: number, mask: number, bitWidth: 8 | 16 | 32 = 8): number {
+  const baseBig = BigInt.asUintN(bitWidth, BigInt(Number.isFinite(value) ? Math.trunc(value) : 0));
+  const maskBig = BigInt.asUintN(bitWidth, BigInt(Math.trunc(mask) >>> 0));
+  if (maskBig === 0n) return Number(baseBig);
+  const allSet = (baseBig & maskBig) === maskBig;
+  const nextBig = allSet ? baseBig & ~maskBig : baseBig | maskBig;
+  return Number(BigInt.asUintN(bitWidth, nextBig));
 }
 
 /** Formats a numeric value across synchronized Hex, Decimal, and Binary representations. */
@@ -92,11 +104,10 @@ export function formatRawRepresentations(value: number, dtype: DType): RawValueF
       bin: u32.toString(2).padStart(32, '0'),
     };
   }
-  const unsignedMask = bits === 8 ? 0xff : bits === 16 ? 0xffff : 0xffffffff;
-  const unsigned = (Math.trunc(value) >>> 0) & unsignedMask;
+  const unsigned = BigInt.asUintN(bits, BigInt(Math.trunc(value)));
   return {
-    hex: `0x${(unsigned >>> 0).toString(16).toUpperCase().padStart(hexDigits, '0')}`,
+    hex: `0x${unsigned.toString(16).toUpperCase().padStart(hexDigits, '0')}`,
     dec: String(Math.round(value)),
-    bin: (unsigned >>> 0).toString(2).padStart(bits === 32 ? 16 : bits, '0'),
+    bin: unsigned.toString(2).padStart(bits === 32 ? 16 : bits, '0'),
   };
 }

@@ -34,6 +34,7 @@ pub fn diff_region_to_map_def(region: &DiffRegion) -> MapDef {
         endian: region.inferred_endian,
         scaling: scaling.clone(),
         values: Vec::new(),
+        ..Default::default()
     });
 
     let y_axis = Some(AxisDef {
@@ -43,6 +44,7 @@ pub fn diff_region_to_map_def(region: &DiffRegion) -> MapDef {
         endian: region.inferred_endian,
         scaling: scaling.clone(),
         values: Vec::new(),
+        ..Default::default()
     });
 
     MapDef {
@@ -60,5 +62,6 @@ pub fn diff_region_to_map_def(region: &DiffRegion) -> MapDef {
         scaling,
         x_axis,
         y_axis,
+        ..Default::default()
     }
 }

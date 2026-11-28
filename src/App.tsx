@@ -11,14 +11,16 @@ import {
   countMaps,
   type SelectionRange,
   type CellDisplayMode,
+  type HexCreateMapHint,
   type TablePalette,
   type HeatmapTableHandle,
 } from './components/editor';
 import { KiviMenuBar, type MenuBarCallbacks } from './components/layout';
 import { openToolOrFloating } from './components/layout/toolWindowRegistry';
 import { focusFloatingWindow } from './components/layout/floatingWindowModel';
-import { computePanelResize } from './components/layout/resizeModel';
+import { clampDockedPanelWidths, computePanelResize } from './components/layout/resizeModel';
 import { SplitResizeHandle } from './components/layout/SplitResizeHandle';
+import { assessExportChecksum, type ExportChecksumAssessment } from './lib/exportChecksumGuard';
 import { resolveEffectiveMapAxes } from './lib/matrixRom';
 import {
   buildCalibrationReportMarkdown,
@@ -45,6 +47,9 @@ import {
   type ScanProgressEvent,
 } from './lib/tauriBridge';
 import type { MapDef } from './types/kivi';
+import type { SmartBatchImportOutcome, SmartImportFileInput } from './lib/smartImport';
+import type { DetailedContentVerdict } from './lib/pairVerifyLocal';
+import { SmartImportConfirmationModal } from './components/modals/SmartImportConfirmationModal';
 import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
 import { useAnimatedPresence } from './hooks/useAnimatedPresence';
 import { subscribeNativeMenuEvents } from './lib/nativeMenuBridge';
@@ -88,6 +93,11 @@ const HowToUseModal = lazy(() =>
 const BinDiffModal = lazy(() =>
   import('./components/modals/BinDiffModal').then((m) => ({ default: m.BinDiffModal }))
 );
+const MultiRomCompareModal = lazy(() =>
+  import('./components/modals/MultiRomCompareModal').then((m) => ({
+    default: m.MultiRomCompareModal,
+  }))
+);
 const CalibrationWorkbenchModal = lazy(() =>
   import('./components/modals/CalibrationWorkbenchModal').then((m) => ({
     default: m.CalibrationWorkbenchModal,
@@ -114,13 +124,19 @@ const TelemetryDevPanel = lazy(() =>
     default: m.TelemetryDevPanel,
   }))
 );
+const ExportChecksumModal = lazy(() =>
+  import('./components/modals/ExportChecksumModal').then((m) => ({
+    default: m.ExportChecksumModal,
+  }))
+);
 
 export type LayoutPreset =
   | 'standard'
   | 'split_3d'
   | 'split_waveform'
   | 'full_waveform'
-  | 'full_3d';
+  | 'full_3d'
+  | 'memory_map';
 
 export const App: React.FC = () => {
   const {
@@ -136,21 +152,28 @@ export const App: React.FC = () => {
     activeDocId,
     activeMatrix,
     baseMatrix,
+    rawMatrix,
     isDesktop,
     checksumStatus,
     checksumAlgorithmName,
     checksumNotice,
+    checksumCoverage,
+    flasherMayBeRequired,
+    xdfChecksums,
     recentRoms,
     selectMap,
     addMaps,
     updateMapDef,
     deleteMapDef,
+    clearMapsBySource,
     setActiveMatrix,
     loadRomBuffer,
     loadXdfString,
     extractMatrix,
     updateMatrix,
     patchActiveMapCells,
+    patchActiveMapRawCells,
+    patchMapAxis,
     patchRomBytes,
     revertMapToOriginal,
     undoEdit,
@@ -161,10 +184,16 @@ export const App: React.FC = () => {
     closeRomDocument,
     closeActiveRom,
     refreshRomSession,
+    commitProjectSnapshot,
+    exportKiviProject,
+    importKiviProject,
     clearRecentRoms,
     verifyChecksum,
     fixChecksum,
     exportRom,
+    importSmartFiles,
+    verifyWorkspaceDefinitions,
+    refreshSafetyOverview,
   } = useMapStore();
 
   const theme = useThemeStore((s) => s.theme);
@@ -227,6 +256,10 @@ export const App: React.FC = () => {
   const openDocFileInputRef = useRef<HTMLInputElement>(null);
   const xdfFileInputRef = useRef<HTMLInputElement>(null);
   const importDefInputRef = useRef<HTMLInputElement>(null);
+  const kiviProjFileInputRef = useRef<HTMLInputElement>(null);
+  const smartImportFileInputRef = useRef<HTMLInputElement>(null);
+  const scannerOpSeqRef = useRef<number>(0);
+  const smartImportSeqRef = useRef<number>(0);
   const heatmapActionRef = useRef<HeatmapTableHandle | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const workspaceRowRef = useRef<HTMLDivElement | null>(null);
@@ -283,11 +316,23 @@ export const App: React.FC = () => {
   const isScannerDrawerOpen = activeRightPanel === 'scanner';
   const [focusedRailItem, setFocusedRailItem] = useState<ActivityRailItemId | null>(null);
 
+  const [viewportWidth, setViewportWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1440
+  );
+  const [isViewportResizing, setIsViewportResizing] = useState<boolean>(false);
+  const viewportResizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let wasWide = window.innerWidth >= 1024;
     const onResize = () => {
-      const isWide = window.innerWidth >= 1024;
+      const nextW = window.innerWidth;
+      setViewportWidth(nextW);
+      setIsViewportResizing(true);
+      if (viewportResizeTimerRef.current) clearTimeout(viewportResizeTimerRef.current);
+      viewportResizeTimerRef.current = setTimeout(() => setIsViewportResizing(false), 180);
+
+      const isWide = nextW >= 1024;
       if (wasWide && !isWide) {
         setShowMapTree(false);
         setRightPanel(null);
@@ -297,7 +342,10 @@ export const App: React.FC = () => {
       wasWide = isWide;
     };
     window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (viewportResizeTimerRef.current) clearTimeout(viewportResizeTimerRef.current);
+    };
   }, [setRightPanel]);
   const [tableSelection, setTableSelection] = useState<SelectionRange | null>(null);
   const [displayMode, setDisplayMode] = useState<CellDisplayMode>('engineering');
@@ -307,6 +355,7 @@ export const App: React.FC = () => {
   const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
   const [isHowToUseOpen, setIsHowToUseOpen] = useState<boolean>(false);
   const [isDiffModalOpen, setIsDiffModalOpen] = useState<boolean>(false);
+  const [isMultiRomCompareOpen, setIsMultiRomCompareOpen] = useState<boolean>(false);
   const [isToolkitOpen, setIsToolkitOpen] = useState<boolean>(false);
   const [isFlashPanelOpen, setIsFlashPanelOpen] = useState<boolean>(false);
   const [isCatalogueOpen, setIsCatalogueOpen] = useState<boolean>(false);
@@ -322,13 +371,29 @@ export const App: React.FC = () => {
     preset?: 'table' | 'axis' | 'scalar' | 'flag';
   }>({ open: false, mode: 'create', map: null });
   const [hexJumpAddress, setHexJumpAddress] = useState<number | null>(null);
-  const [appNotice, setAppNotice] = useState<string | null>(null);
+  const [appNotice, setAppNotice] = useState<{
+    message: string;
+    tone: 'info' | 'success' | 'warning';
+  } | null>(null);
+  const [pendingExportSave, setPendingExportSave] = useState<{ forcePicker: boolean } | null>(null);
+  const [exportBusyAction, setExportBusyAction] = useState<'verify' | 'fix' | null>(null);
+  const [exportGuardError, setExportGuardError] = useState<string | null>(null);
+  const [pendingSmartConfirm, setPendingSmartConfirm] = useState<{
+    inputs: SmartImportFileInput[];
+    fileName: string | null;
+    verdict: DetailedContentVerdict;
+  } | null>(null);
+  const [smartConfirmBusy, setSmartConfirmBusy] = useState<boolean>(false);
+  const [isWindowDragActive, setIsWindowDragActive] = useState<boolean>(false);
 
-  const notify = useCallback((message: string) => {
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    setAppNotice(message);
-    noticeTimerRef.current = setTimeout(() => setAppNotice(null), 3200);
-  }, []);
+  const notify = useCallback(
+    (message: string, tone: 'info' | 'success' | 'warning' = 'info') => {
+      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      setAppNotice({ message, tone });
+      noticeTimerRef.current = setTimeout(() => setAppNotice(null), 3800);
+    },
+    []
+  );
 
   useEffect(() => {
     return () => {
@@ -357,11 +422,46 @@ export const App: React.FC = () => {
   const mapTree = useMemo(() => filterMapTree(groupedMaps, mapFilter), [groupedMaps, mapFilter]);
   const totalMaps = useMemo(() => countMaps(groupedMaps), [groupedMaps]);
 
-  const mapTreePresence = useAnimatedPresence(showMapTree, 120);
-  const rightDockPresence = useAnimatedPresence(activeRightPanel !== null, 120);
+  const presenceExitMs = isViewportResizing ? 0 : 120;
+  const mapTreePresence = useAnimatedPresence(showMapTree, presenceExitMs);
+  const rightDockPresence = useAnimatedPresence(activeRightPanel !== null, presenceExitMs);
   const drawerBackdropPresence = useAnimatedPresence(
     showMapTree || activeRightPanel !== null,
-    120
+    presenceExitMs
+  );
+
+  const clampedPanels = useMemo(
+    () =>
+      clampDockedPanelWidths({
+        viewportWidth,
+        railWidth: 44,
+        minMainWidth: 360,
+        explorerOpen: showMapTree && mapTreePresence.mounted,
+        explorerWidth,
+        explorerMin: EXPLORER_MIN_W,
+        explorerMax: EXPLORER_MAX_W,
+        explorerResizing: isResizingExplorer,
+        rightOpen: activeRightPanel !== null && rightDockPresence.mounted,
+        rightWidth: rightDockWidth,
+        rightMin: RIGHT_DOCK_MIN_W,
+        rightMax: RIGHT_DOCK_MAX_W,
+        rightResizing: isResizingRightDock,
+      }),
+    [
+      viewportWidth,
+      showMapTree,
+      mapTreePresence.mounted,
+      explorerWidth,
+      EXPLORER_MIN_W,
+      EXPLORER_MAX_W,
+      isResizingExplorer,
+      activeRightPanel,
+      rightDockPresence.mounted,
+      rightDockWidth,
+      RIGHT_DOCK_MIN_W,
+      RIGHT_DOCK_MAX_W,
+      isResizingRightDock,
+    ]
   );
 
   useEffect(() => {
@@ -651,6 +751,156 @@ export const App: React.FC = () => {
     closeOverlayDrawersIfCompact();
   }, [openTab, closeOverlayDrawersIfCompact]);
 
+  const handleOpenMemoryMapTab = useCallback(() => {
+    void refreshSafetyOverview();
+    openTab({ id: 'tool:memory-map', kind: 'memory-map', title: 'ROM Memory Map' });
+    setLayoutPreset('memory_map');
+    setFocusedRailItem('memory-map');
+    closeOverlayDrawersIfCompact();
+  }, [openTab, closeOverlayDrawersIfCompact, refreshSafetyOverview]);
+
+  const handleApplySmartImportOutcome = useCallback(
+    async (outcome: SmartBatchImportOutcome, inputs: SmartImportFileInput[]) => {
+      if (outcome.loaded_datalog && outcome.localDatalogCsv) {
+        await useTelemetryStore.getState().importDatalogCsv(outcome.localDatalogCsv);
+      }
+
+      if (outcome.awaiting_confirmation && outcome.verification) {
+        setPendingSmartConfirm({
+          inputs,
+          fileName: outcome.mismatch_file_name,
+          verdict: outcome.verification,
+        });
+        notify(
+          `Definition mismatch on ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`,
+          'warning'
+        );
+        return;
+      }
+
+      const curState = useMapStore.getState();
+      const loadedDoc = curState.romDocuments.find((d) => d.id === curState.activeDocId);
+      if (loadedDoc?.label) {
+        setRomFileName(loadedDoc.label);
+      }
+
+      if (outcome.maps.length > 0) {
+        syncMapTab(outcome.maps[0], 'map-table');
+      } else if (outcome.loaded_rom) {
+        openTab({ id: 'tool:memory-map', kind: 'memory-map', title: 'ROM Memory Map' });
+        setLayoutPreset('memory_map');
+      }
+
+      if (outcome.errors.length > 0) {
+        notify(outcome.errors.join(' | '), 'warning');
+      } else if (outcome.warnings.length > 0) {
+        notify(outcome.warnings[0], 'warning');
+      } else {
+        const parts: string[] = [];
+        if (outcome.loaded_rom) parts.push('ROM');
+        if (outcome.loaded_definitions) parts.push(`${outcome.maps.length} definition(s)`);
+        if (outcome.loaded_project) parts.push('project bundle');
+        if (outcome.loaded_datalog) parts.push('telemetry datalog');
+        notify(
+          parts.length > 0
+            ? `Smart Import loaded ${parts.join(', ')}.`
+            : 'No recognized ECU files imported.',
+          parts.length > 0 ? 'success' : 'warning'
+        );
+      }
+    },
+    [notify, openTab, syncMapTab]
+  );
+
+  const handleRunSmartImportBatch = useCallback(
+    async (inputs: SmartImportFileInput[]) => {
+      if (inputs.length === 0) return;
+      const seq = ++smartImportSeqRef.current;
+      try {
+        const outcome = await importSmartFiles(inputs);
+        if (seq !== smartImportSeqRef.current) return;
+        await handleApplySmartImportOutcome(outcome, inputs);
+      } catch (err) {
+        if (seq !== smartImportSeqRef.current) return;
+        notify(
+          `Smart Import failed: ${err instanceof Error ? err.message : String(err)}`,
+          'warning'
+        );
+      }
+    },
+    [importSmartFiles, handleApplySmartImportOutcome, notify]
+  );
+
+  const handleSmartDropFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (files.length === 0) return;
+      const inputs: SmartImportFileInput[] = await Promise.all(
+        files.map(async (f) => ({
+          file_name: f.name,
+          bytes: new Uint8Array(await f.arrayBuffer()),
+        }))
+      );
+      await handleRunSmartImportBatch(inputs);
+    },
+    [handleRunSmartImportBatch]
+  );
+
+  const handleSmartImportInputSelected = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0) return;
+      try {
+        await handleSmartDropFiles(files);
+      } finally {
+        e.target.value = '';
+      }
+    },
+    [handleSmartDropFiles]
+  );
+
+  const runSmartDropRef = useRef(handleRunSmartImportBatch);
+  runSmartDropRef.current = handleRunSmartImportBatch;
+
+  useEffect(() => {
+    if (!isDesktop) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void import('@tauri-apps/api/webview')
+      .then(async ({ getCurrentWebview }) => {
+        const stop = await getCurrentWebview().onDragDropEvent((event) => {
+          if (disposed) return;
+          if (event.payload.type === 'enter' || event.payload.type === 'over') {
+            setIsWindowDragActive(true);
+          } else if (event.payload.type === 'leave') {
+            setIsWindowDragActive(false);
+          } else if (event.payload.type === 'drop') {
+            setIsWindowDragActive(false);
+            const inputs: SmartImportFileInput[] = event.payload.paths.map((p) => ({
+              file_name: p.split(/[/\\]/).pop() || p,
+              path: p,
+            }));
+            void runSmartDropRef.current(inputs);
+          }
+        });
+        if (disposed) {
+          stop();
+          return;
+        }
+        unlisten = stop;
+      })
+      .catch(() => {
+        // Ignore drag-drop setup in unsupported webview contexts
+      });
+    return () => {
+      disposed = true;
+      if (unlisten) {
+        unlisten();
+        unlisten = null;
+      }
+    };
+  }, [isDesktop]);
+
   const handleToggleSplitView = useCallback(() => {
     toggleSplitView({ id: 'tool:hex', kind: 'hex', title: 'Hex Viewer' });
   }, [toggleSplitView]);
@@ -670,6 +920,28 @@ export const App: React.FC = () => {
       }
     },
     [selectedMap, patchActiveMapCells]
+  );
+
+  const handlePatchRawCells = useCallback(
+    (edits: Array<{ row: number; col: number; value: number }>, label?: string) => {
+      if (selectedMap) {
+        void patchActiveMapRawCells(selectedMap, edits, label);
+      }
+    },
+    [selectedMap, patchActiveMapRawCells]
+  );
+
+  const handlePatchAxis = useCallback(
+    async (
+      axisKind: 'x' | 'y',
+      newBreakpoints: number[],
+      resampleZ: boolean,
+      label?: string
+    ): Promise<boolean> => {
+      if (!selectedMap) return false;
+      return await patchMapAxis(selectedMap, axisKind, newBreakpoints, resampleZ, label);
+    },
+    [selectedMap, patchMapAxis]
   );
 
   const handleBinFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -705,7 +977,13 @@ export const App: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const defs = await loadXdfString(await file.text());
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length >= 2 && bytes[0] === 0x05 && bytes[1] === 0x22) {
+        throw new Error(
+          'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
+        );
+      }
+      const defs = await loadXdfString(new TextDecoder('utf-8').decode(bytes));
       if (defs.length > 0) {
         syncMapTab(defs[0], 'map-table');
       }
@@ -717,11 +995,51 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleImportDefFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleExportKiviProject = useCallback(async () => {
+    try {
+      const jsonStr = await exportKiviProject();
+      if (!jsonStr) {
+        notify('Load a ROM before saving a .kiviproj bundle');
+        return;
+      }
+      const filename = `${(romFileName || 'project').replace(/\.[^.]+$/, '')}.kiviproj`;
+      downloadTextFile(jsonStr, filename, 'application/json;charset=utf-8');
+      notify(`Saved project bundle ${filename}`);
+    } catch (err) {
+      notify(`Export .kiviproj failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }, [exportKiviProject, romFileName, notify]);
+
+  const handleKiviProjFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     try {
       const text = await file.text();
+      const ok = await importKiviProject(text);
+      if (ok) {
+        setRomFileName(file.name);
+        const curMaps = useMapStore.getState().maps;
+        if (curMaps.length > 0) syncMapTab(curMaps[0], 'map-table');
+        notify(`Imported project bundle ${file.name}`);
+      }
+    } catch (err) {
+      notify(`Failed to load .kiviproj: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleImportDefFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (bytes.length >= 2 && bytes[0] === 0x05 && bytes[1] === 0x22) {
+        throw new Error(
+          'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
+        );
+      }
+      const text = new TextDecoder('utf-8').decode(bytes);
       if (file.name.toLowerCase().endsWith('.xdf') || file.name.toLowerCase().endsWith('.xml')) {
         const defs = await loadXdfString(text);
         if (defs.length > 0) syncMapTab(defs[0], 'map-table');
@@ -744,20 +1062,71 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleSaveRom = useCallback(
-    async (forcePicker = false) => {
+  const executeSaveRomBytes = useCallback(
+    async (forcePicker: boolean, assessmentOverride?: ExportChecksumAssessment) => {
       const bytes = await exportRom();
       if (!bytes) {
         notify('Load a ROM first before saving.');
-        return;
+        return false;
       }
       const suggested = activeDocLabel ? `edited_${activeDocLabel}` : 'kivituner_modified.bin';
       const outcome = await saveRomBytesToDisk(bytes, suggested, forcePicker);
       if (outcome.saved) {
-        notify(`Saved ${outcome.filename}`);
+        const latestState = useMapStore.getState();
+        const assessment =
+          assessmentOverride ??
+          assessExportChecksum({
+            checksumStatus: latestState.checksumStatus,
+            checksumAlgorithmName: latestState.checksumAlgorithmName,
+            checksumNotice: latestState.checksumNotice,
+            checksumCoverage: latestState.checksumCoverage,
+            flasherMayBeRequired: latestState.flasherMayBeRequired,
+            xdfChecksumCount: latestState.xdfChecksums.length,
+            undoCount: latestState.undoStatus.undo_count,
+          });
+        notify(assessment.exportNoticeMessage(outcome.filename), assessment.exportNoticeTone);
       }
+      return outcome.saved;
     },
     [exportRom, activeDocLabel, notify]
+  );
+
+  const exportChecksumAssessment = useMemo(
+    () =>
+      assessExportChecksum({
+        checksumStatus,
+        checksumAlgorithmName,
+        checksumNotice,
+        checksumCoverage,
+        flasherMayBeRequired,
+        xdfChecksumCount: xdfChecksums.length,
+        undoCount: undoStatus.undo_count,
+      }),
+    [
+      checksumStatus,
+      checksumAlgorithmName,
+      checksumNotice,
+      checksumCoverage,
+      flasherMayBeRequired,
+      xdfChecksums.length,
+      undoStatus.undo_count,
+    ]
+  );
+
+  const handleSaveRom = useCallback(
+    async (forcePicker = false) => {
+      if (!hasRom) {
+        notify('Load a ROM first before saving.');
+        return;
+      }
+      if (checksumStatus === 'valid') {
+        await executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+        return;
+      }
+      setExportGuardError(null);
+      setPendingExportSave({ forcePicker });
+    },
+    [hasRom, checksumStatus, executeSaveRomBytes, exportChecksumAssessment, notify]
   );
 
   const handleExportCsv = useCallback(() => {
@@ -940,9 +1309,24 @@ export const App: React.FC = () => {
   );
 
   const handleCreateMapFromHex = useCallback(
-    (startAddress: number, byteLength: number) => {
-      const cols = Math.min(16, Math.max(1, byteLength));
-      const rows = Math.max(1, Math.floor(byteLength / cols));
+    (startAddress: number, byteLength: number, hint?: HexCreateMapHint) => {
+      const dtype = hint?.dtype ?? 'u8';
+      const endian = hint?.endian ?? 'big';
+      const elemBytes = dtype === 'f32' || dtype === 'u32' || dtype === 'i32' ? 4 : dtype === 'u16' || dtype === 'i16' ? 2 : 1;
+      const elemCount = Math.max(1, Math.floor(byteLength / elemBytes));
+      const cols = Math.min(16, elemCount);
+      const rows = Math.max(1, Math.floor(elemCount / cols));
+      const factor = hint?.factor !== undefined && Number.isFinite(hint.factor) ? hint.factor : 1;
+      const offset = hint?.offset !== undefined && Number.isFinite(hint.offset) ? hint.offset : 0;
+      let equation = 'X';
+      if (factor !== 1 && offset !== 0) {
+        equation = offset >= 0 ? `X * ${factor} + ${offset}` : `X * ${factor} - ${Math.abs(offset)}`;
+      } else if (factor !== 1) {
+        equation = `X * ${factor}`;
+      } else if (offset !== 0) {
+        equation = offset >= 0 ? `X + ${offset}` : `X - ${Math.abs(offset)}`;
+      }
+      const decimals = dtype === 'f32' || factor !== 1 || !Number.isInteger(offset) ? 2 : 0;
       setMapPropsModal({
         open: true,
         mode: 'create',
@@ -951,12 +1335,13 @@ export const App: React.FC = () => {
           id: `map_hex_${startAddress.toString(16)}`,
           name: `Hex Selection @ 0x${startAddress.toString(16).toUpperCase()}`,
           category: 'Custom Tables',
+          origin: 'custom',
           address: startAddress,
           rows,
           cols,
-          dtype: 'u8',
-          endian: 'big',
-          scaling: { equation: 'X', unit: 'raw', decimals: 0 },
+          dtype,
+          endian,
+          scaling: { equation, unit: 'raw', decimals },
         },
       });
     },
@@ -974,6 +1359,7 @@ export const App: React.FC = () => {
       id: newMapId,
       name: `Candidate Map (0x${selectedRange.start.toString(16).toUpperCase()})`,
       category: 'Discovered',
+      origin: 'custom',
       address: selectedRange.start,
       rows,
       cols,
@@ -989,7 +1375,10 @@ export const App: React.FC = () => {
 
   const handleExtractDiffRegion = useCallback(
     async (region: DiffRegion) => {
-      const mapDef = await bridgeConvertDiffToMap(region);
+      const mapDef: MapDef = {
+        ...(await bridgeConvertDiffToMap(region)),
+        origin: 'custom',
+      };
       addMaps([mapDef]);
       selectMap(mapDef.id);
       syncMapTab(mapDef, 'map-table');
@@ -1001,7 +1390,12 @@ export const App: React.FC = () => {
   const handleExtractAllDiffTables = useCallback(
     async (regions: DiffRegion[]) => {
       const newMaps: MapDef[] = [];
-      for (const r of regions) newMaps.push(await bridgeConvertDiffToMap(r));
+      for (const r of regions) {
+        newMaps.push({
+          ...(await bridgeConvertDiffToMap(r)),
+          origin: 'custom',
+        });
+      }
       addMaps(newMaps);
       if (newMaps.length > 0) {
         selectMap(newMaps[0].id);
@@ -1014,6 +1408,9 @@ export const App: React.FC = () => {
 
   const handleRunScanner = useCallback(async () => {
     if (!hasRom) return;
+    const seq = ++scannerOpSeqRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     setIsScanning(true);
     setScanProgress({ stage: 'starting', percent: 5, message: 'Scanning ROM heuristics' });
     closeOverlayDrawersIfCompact();
@@ -1023,6 +1420,14 @@ export const App: React.FC = () => {
       const minConfidence =
         scannerSensitivity === 'strict' ? 85 : scannerSensitivity === 'aggressive' ? 50 : 70;
       const results = await bridgeScanRomHeuristics(romData, minConfidence);
+      const cur = useMapStore.getState();
+      if (
+        seq !== scannerOpSeqRef.current ||
+        cur.activeDocId !== expectedDoc ||
+        cur.romRevision !== expectedRev
+      ) {
+        return;
+      }
       setDetectedCandidates(results);
       setScanProgress({
         stage: 'complete',
@@ -1030,12 +1435,13 @@ export const App: React.FC = () => {
         message: `Found ${results.length} candidate(s)`,
       });
     } catch (err) {
+      if (seq !== scannerOpSeqRef.current) return;
       console.error('Scan heuristics failed:', err);
       setScanProgress(null);
     } finally {
-      setIsScanning(false);
+      if (seq === scannerOpSeqRef.current) setIsScanning(false);
     }
-  }, [hasRom, romData, scannerSensitivity]);
+  }, [hasRom, activeDocId, romRevision, romData, scannerSensitivity, closeOverlayDrawersIfCompact, setRightPanel]);
 
   const handleVbfLoadRom = useCallback(
     async (bytes: Uint8Array, baseAddress: number) => {
@@ -1050,10 +1456,21 @@ export const App: React.FC = () => {
       setWindowScanError('Load a ROM first.');
       return;
     }
+    const seq = ++scannerOpSeqRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     setIsWindowScanning(true);
     setWindowScanError(null);
     try {
       const results = await bridgeScanRomHeuristicWindows(romData, [16, 12, 8], 6, 16, true);
+      const cur = useMapStore.getState();
+      if (
+        seq !== scannerOpSeqRef.current ||
+        cur.activeDocId !== expectedDoc ||
+        cur.romRevision !== expectedRev
+      ) {
+        return;
+      }
       if (results === null) {
         setWindowScanError('Window scan requires the desktop application.');
         setWindowCandidates([]);
@@ -1061,19 +1478,25 @@ export const App: React.FC = () => {
       }
       setWindowCandidates(results);
     } catch (err) {
+      if (seq !== scannerOpSeqRef.current) return;
       setWindowScanError(err instanceof Error ? err.message : String(err));
       setWindowCandidates([]);
     } finally {
-      setIsWindowScanning(false);
+      if (seq === scannerOpSeqRef.current) setIsWindowScanning(false);
     }
-  }, [hasRom, romData]);
+  }, [hasRom, activeDocId, romRevision, romData]);
 
   const handleLoadCandidate = useCallback(
     (candidate: DetectedMapCandidate) => {
+      const rawHint = (candidate.category_hint || 'Discovered').trim() || 'Discovered';
+      const category = rawHint.startsWith('Auto-Detected')
+        ? rawHint
+        : `Auto-Detected / ${rawHint}`;
       const mapDef: MapDef = {
         id: candidate.id,
         name: candidate.name_hint,
-        category: candidate.category_hint || 'Discovered',
+        category,
+        origin: 'blind_scan',
         address: candidate.start_addr,
         rows: candidate.rows,
         cols: candidate.cols,
@@ -1101,8 +1524,17 @@ export const App: React.FC = () => {
         handleOpenWaveformTab();
         return;
       }
-      // When currently viewing tool:hex or tool:waveform, switch back to a map tab or close the tool tab
-      if (activeTab?.kind === 'hex' || activeTab?.kind === 'waveform') {
+      if (l === 'memory_map') {
+        setLayoutPreset('memory_map');
+        handleOpenMemoryMapTab();
+        return;
+      }
+      // When currently viewing tool:hex, tool:waveform, or tool:memory-map, switch back to a map tab or close the tool tab
+      if (
+        activeTab?.kind === 'hex' ||
+        activeTab?.kind === 'waveform' ||
+        activeTab?.kind === 'memory-map'
+      ) {
         const mapTab = tabs.find((t) => t.kind.startsWith('map-'));
         if (mapTab) {
           activateTab(mapTab.id);
@@ -1247,6 +1679,7 @@ export const App: React.FC = () => {
     onCloseActiveTab: () => {
       if (activeTabId) handleCloseWorkspaceTab(activeTabId);
     },
+    onSmartImport: () => smartImportFileInputRef.current?.click(),
   });
 
   const paletteActions = useMemo<CommandPaletteAction[]>(
@@ -1258,6 +1691,7 @@ export const App: React.FC = () => {
         splitTabId,
         mapsCount: maps.length,
         theme,
+        onSmartImport: () => smartImportFileInputRef.current?.click(),
         onOpenRom: () => binFileInputRef.current?.click(),
         onOpenRomTab: () => openDocFileInputRef.current?.click(),
         onSaveRom: (saveAs) => void handleSaveRom(saveAs),
@@ -1269,6 +1703,13 @@ export const App: React.FC = () => {
         onOpenHex: handleOpenHexTab,
         onJumpHexMap: handleJumpToHex,
         onOpenWaveform: handleOpenWaveformTab,
+        onOpenMemoryMap: handleOpenMemoryMapTab,
+        onVerifyDefinitions: () => {
+          void verifyWorkspaceDefinitions().then((v) => {
+            if (v) notify(v.summary, v.match_level === 'verified' ? 'success' : 'warning');
+          });
+        },
+        onPortDefinitions: handleOpenWorkbench,
         onToggleSplit: handleToggleSplitView,
         onRunScanner: () => void handleRunScanner(),
         onOpenWorkbench: handleOpenWorkbench,
@@ -1311,6 +1752,7 @@ export const App: React.FC = () => {
   );
 
   const menuCallbacks: MenuBarCallbacks = {
+    onSmartImport: () => smartImportFileInputRef.current?.click(),
     onOpenRom: () => binFileInputRef.current?.click(),
     onOpenRecent: (id) => void handleOpenRecentRom(id),
     onClearRecentRoms: () => {
@@ -1328,6 +1770,13 @@ export const App: React.FC = () => {
     onExportReport: handleExportReport,
     onCloseRom: () => void closeActiveRom(),
     onLoadXdf: () => xdfFileInputRef.current?.click(),
+    onVerifyDefinitions: () => {
+      void verifyWorkspaceDefinitions().then((v) => {
+        if (v) notify(v.summary, v.match_level === 'verified' ? 'success' : 'warning');
+        else notify('Load both a ROM and definitions to verify.', 'warning');
+      });
+    },
+    onPortDefinitions: handleOpenWorkbench,
     onSaveKiviJson: () => void handleExportDef('json'),
     onExportDef: (fmt) => {
       void handleExportDef(fmt);
@@ -1345,8 +1794,8 @@ export const App: React.FC = () => {
     onUndo: () => void undoEdit(),
     onRedo: () => void redoEdit(),
     onCommitProject: () => {
-      void verifyChecksum().then((ok) =>
-        notify(ok ? 'Checksum verified cleanly' : 'Snapshot noted (checksum unverified)')
+      void commitProjectSnapshot('Checkpoint').then((c) =>
+        notify(c ? `Committed snapshot #${c.id} (${c.delta_count} byte deltas)` : 'Load a ROM to commit a snapshot')
       );
     },
     onRollbackProject: () => void handleRevertToOriginal(null),
@@ -1466,7 +1915,55 @@ export const App: React.FC = () => {
   );
 
   return (
-    <div className="flex h-screen w-screen flex-col bg-kiviBg text-kiviInk select-none">
+    <div
+      className="relative flex h-screen w-screen flex-col bg-kiviBg text-kiviInk select-none"
+      onDragEnter={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+          setIsWindowDragActive(true);
+        }
+      }}
+      onDragOver={(e) => {
+        if (e.dataTransfer?.types?.includes('Files')) {
+          e.preventDefault();
+        }
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) {
+          setIsWindowDragActive(false);
+        }
+      }}
+      onDrop={(e) => {
+        if (e.dataTransfer?.files?.length) {
+          e.preventDefault();
+          setIsWindowDragActive(false);
+          void handleSmartDropFiles(e.dataTransfer.files);
+        }
+      }}
+    >
+      {isWindowDragActive && (
+        <div
+          data-testid="window-smart-drop-overlay"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center border-2 border-dashed border-kiviAccent bg-kiviBg/85"
+        >
+          <div className="rounded-xl border border-kiviAccent/50 bg-kiviSurface px-6 py-4 text-center shadow-2xl">
+            <p className="text-sm font-semibold text-kiviInk">
+              Drop ECU Files to Smart Import
+            </p>
+            <p className="mt-1 text-xs text-kiviSecondary">
+              Auto-detects ROM binaries, XDF/A2L/DAMOS/KP/INI definitions, OLS/kiviproj bundles, and CSV logs
+            </p>
+          </div>
+        </div>
+      )}
+      <input
+        type="file"
+        multiple
+        ref={smartImportFileInputRef}
+        onChange={handleSmartImportInputSelected}
+        accept=".bin,.rom,.hex,.ihx,.s19,.s28,.s37,.srec,.mot,.xdf,.a2l,.asap2,.dam,.damos,.kp,.ols,.xml,.ini,.vbf,.sgo,.frf,.odx,.pdx,.kiviproj,.csv"
+        className="hidden"
+      />
       <input
         type="file"
         ref={binFileInputRef}
@@ -1495,9 +1992,18 @@ export const App: React.FC = () => {
         accept=".json,.kivi.json,.xdf,.xml"
         className="hidden"
       />
+      <input
+        type="file"
+        ref={kiviProjFileInputRef}
+        onChange={handleKiviProjFileSelected}
+        accept=".kiviproj,.json"
+        className="hidden"
+      />
 
       <KiviMenuBar
         checksumStatus={checksumStatus}
+        checksumCoverage={checksumCoverage}
+        flasherMayBeRequired={flasherMayBeRequired}
         onVerifyChecksum={() => verifyChecksum()}
         onFixChecksum={() => fixChecksum()}
         deltaCount={totalDeltaBytes}
@@ -1629,11 +2135,19 @@ export const App: React.FC = () => {
 
       {appNotice && (
         <div
+          data-testid="app-notice-banner"
+          data-tone={appNotice.tone}
           role="status"
           aria-live="polite"
-          className="kivi-anim-reveal flex items-center justify-between border-b border-kiviAccent/30 bg-kiviAccent/10 px-4 py-1 text-xs text-kiviAccent"
+          className={`kivi-anim-reveal flex items-center justify-between border-b px-4 py-1 text-xs ${
+            appNotice.tone === 'success'
+              ? 'border-kiviGreen/35 bg-kiviGreen/10 text-kiviGreen'
+              : appNotice.tone === 'warning'
+                ? 'border-kiviWarn/35 bg-kiviWarn/10 text-kiviWarn'
+                : 'border-kiviAccent/30 bg-kiviAccent/10 text-kiviAccent'
+          }`}
         >
-          <span>{appNotice}</span>
+          <span>{appNotice.message}</span>
           <button
             type="button"
             onClick={() => setAppNotice(null)}
@@ -1678,6 +2192,7 @@ export const App: React.FC = () => {
           isCommandPaletteOpen={isCommandPaletteOpen}
           onOpenHex={handleOpenHexTab}
           onOpenWaveform={handleOpenWaveformTab}
+          onOpenMemoryMap={handleOpenMemoryMapTab}
           onOpenWorkbench={() =>
             isWorkbenchOpen ? setIsWorkbenchOpen(false) : handleOpenWorkbench()
           }
@@ -1708,8 +2223,9 @@ export const App: React.FC = () => {
         {mapTreePresence.mounted && (
           <MapTreeSidebar
             animState={mapTreePresence.state}
-            desktopWidth={explorerWidth}
+            desktopWidth={clampedPanels.explorerWidth}
             isResizing={isResizingExplorer}
+            suppressAnimation={isViewportResizing}
             collapsePreview={explorerCollapsePreview}
             totalMaps={totalMaps}
             mapsCount={maps.length}
@@ -1724,6 +2240,10 @@ export const App: React.FC = () => {
             }
             onEditMap={(map) => setMapPropsModal({ open: true, mode: 'edit', map })}
             onDeleteMap={(id) => deleteMapDef(id)}
+            onClearBlindMaps={() => {
+              clearMapsBySource('blind_scan');
+              notify('Hapus seluruh hasil Blind Scan dari Map Explorer selesai.');
+            }}
             potentialMaps={detectedCandidates}
             onInspectPotentialInHex={handleJumpToHex}
             onPromotePotentialMap={handleLoadCandidate}
@@ -1750,7 +2270,7 @@ export const App: React.FC = () => {
               const outcome = computePanelResize({
                 rawWidth: clientX - explorerOriginXRef.current,
                 minWidth: EXPLORER_MIN_W,
-                maxWidth: EXPLORER_MAX_W,
+                maxWidth: clampedPanels.explorerMaxAllowed,
                 collapseThreshold: EXPLORER_COLLAPSE_THRESHOLD,
                 minPreviewWidth: 96,
               });
@@ -1769,7 +2289,9 @@ export const App: React.FC = () => {
               }
             }}
             onStep={(delta) =>
-              setExplorerWidth((w) => Math.max(EXPLORER_MIN_W, Math.min(EXPLORER_MAX_W, w + delta)))
+              setExplorerWidth((w) =>
+                Math.max(EXPLORER_MIN_W, Math.min(clampedPanels.explorerMaxAllowed, w + delta))
+              )
             }
             onReset={() => setExplorerWidth(EXPLORER_DEFAULT_W)}
           />
@@ -1782,6 +2304,7 @@ export const App: React.FC = () => {
           selectedMap={selectedMap}
           activeMatrix={activeMatrix}
           baseMatrix={baseMatrix}
+          rawMatrix={rawMatrix}
           displayMode={displayMode}
           setDisplayMode={setDisplayMode}
           palette={palette}
@@ -1795,6 +2318,8 @@ export const App: React.FC = () => {
           setTableSelection={setTableSelection}
           onChangeMatrix={handleChangeMatrix}
           onPatchCells={handlePatchCells}
+          onPatchRawCells={handlePatchRawCells}
+          onPatchAxis={handlePatchAxis}
           onPatchByte={(offset, value) =>
             patchRomBytes([{ offset, bytes: [value] }], `Hex edit 0x${offset.toString(16).toUpperCase()}`)
           }
@@ -1829,6 +2354,10 @@ export const App: React.FC = () => {
           onExtractMap={handleExtractMap}
           onOpenToolkit={() => void openToolOrFloating('toolkit', () => setIsToolkitOpen(true))}
           onRunScanner={handleRunScanner}
+          onSmartImport={() => smartImportFileInputRef.current?.click()}
+          onSmartDropFiles={(files) => void handleSmartDropFiles(files)}
+          onJumpToHex={handleJumpToHex}
+          onSelectMap={handleSelectMap}
           activeTab={activeTab}
           splitTab={splitTab}
           splitRatio={splitRatio}
@@ -1859,7 +2388,7 @@ export const App: React.FC = () => {
               const outcome = computePanelResize({
                 rawWidth: rightDockOriginXRef.current - clientX,
                 minWidth: RIGHT_DOCK_MIN_W,
-                maxWidth: RIGHT_DOCK_MAX_W,
+                maxWidth: clampedPanels.rightMaxAllowed,
                 collapseThreshold: RIGHT_DOCK_COLLAPSE_THRESHOLD,
                 minPreviewWidth: 108,
               });
@@ -1878,7 +2407,7 @@ export const App: React.FC = () => {
             }}
             onStep={(delta) =>
               setRightDockWidth((w) =>
-                Math.max(RIGHT_DOCK_MIN_W, Math.min(RIGHT_DOCK_MAX_W, w - delta))
+                Math.max(RIGHT_DOCK_MIN_W, Math.min(clampedPanels.rightMaxAllowed, w - delta))
               )
             }
             onReset={() => setRightDockWidth(RIGHT_DOCK_DEFAULT_W)}
@@ -1889,8 +2418,9 @@ export const App: React.FC = () => {
           <ScannerDrawer
             isOpen={activeRightPanel === 'scanner'}
             animState={rightDockAnimState}
-            desktopWidth={rightDockWidth}
+            desktopWidth={clampedPanels.rightWidth}
             isResizing={isResizingRightDock}
+            suppressAnimation={isViewportResizing}
             collapsePreview={rightDockCollapsePreview}
             onClose={handleCloseRightPanel}
             isDesktop={isDesktop}
@@ -1921,8 +2451,9 @@ export const App: React.FC = () => {
         {rightDockPresence.mounted && displayedRightPanel === 'inspector' && (
           <InspectorSidebar
             animState={rightDockAnimState}
-            desktopWidth={rightDockWidth}
+            desktopWidth={clampedPanels.rightWidth}
             isResizing={isResizingRightDock}
+            suppressAnimation={isViewportResizing}
             collapsePreview={rightDockCollapsePreview}
             selectedRange={selectedRange}
             waveformPitch={waveformPitch}
@@ -1942,6 +2473,9 @@ export const App: React.FC = () => {
             }
             onViewInHex={handleJumpToHex}
             onRevertMapToOriginal={() => void handleRevertToOriginal(null)}
+            onOpenMultiRomCompare={() => setIsMultiRomCompareOpen(true)}
+            onExportKiviProject={() => void handleExportKiviProject()}
+            onImportKiviProject={() => kiviProjFileInputRef.current?.click()}
             onClose={handleCloseRightPanel}
           />
         )}
@@ -2068,6 +2602,72 @@ export const App: React.FC = () => {
             onVbfLoadRom={handleVbfLoadRom}
           />
         )}
+        {isMultiRomCompareOpen && (
+          <MultiRomCompareModal
+            isOpen={isMultiRomCompareOpen}
+            onClose={() => setIsMultiRomCompareOpen(false)}
+            selectedMap={selectedMap}
+            onOpenExtraRom={() => openDocFileInputRef.current?.click()}
+            onCopied={(msg) => notify(msg)}
+          />
+        )}
+        {pendingExportSave && (
+          <ExportChecksumModal
+            isOpen={Boolean(pendingExportSave)}
+            filename={activeDocLabel ? `edited_${activeDocLabel}` : 'kivituner_modified.bin'}
+            assessment={exportChecksumAssessment}
+            busyAction={exportBusyAction}
+            errorMsg={exportGuardError}
+            onVerifyChecksum={() => {
+              setExportGuardError(null);
+              setExportBusyAction('verify');
+              void verifyChecksum()
+                .then((ok) => {
+                  if (!ok) {
+                    setExportGuardError(
+                      'Verifikasi gagal atau layout checksum belum terdeteksi otomatis.'
+                    );
+                  }
+                })
+                .finally(() => setExportBusyAction(null));
+            }}
+            onFixAndExport={() => {
+              const forcePicker = pendingExportSave.forcePicker;
+              setExportGuardError(null);
+              if (checksumStatus === 'valid') {
+                setPendingExportSave(null);
+                void executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+                return;
+              }
+              setExportBusyAction('fix');
+              void fixChecksum()
+                .then(async (ok) => {
+                  if (!ok) {
+                    setExportGuardError(
+                      'Auto-repair checksum tidak menemukan layout bawaan. Buka Checksums Workbench untuk memilih algoritma/XDF checksum.'
+                    );
+                    return;
+                  }
+                  setPendingExportSave(null);
+                  await executeSaveRomBytes(forcePicker);
+                })
+                .finally(() => setExportBusyAction(null));
+            }}
+            onExportAnyway={() => {
+              const forcePicker = pendingExportSave.forcePicker;
+              setPendingExportSave(null);
+              void executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+            }}
+            onOpenChecksumsWorkbench={() => {
+              setPendingExportSave(null);
+              handleOpenWorkbench();
+            }}
+            onCancel={() => {
+              setPendingExportSave(null);
+              setExportGuardError(null);
+            }}
+          />
+        )}
         {isWorkbenchOpen && (
           <CalibrationWorkbenchModal
             isOpen={isWorkbenchOpen}
@@ -2165,6 +2765,43 @@ export const App: React.FC = () => {
         {isUpdateModalOpen && <UpdateModal />}
         {isTelemetryPanelOpen && (
           <TelemetryDevPanel onClose={() => toggleTelemetryPanel(false)} />
+        )}
+        {pendingSmartConfirm && (
+          <SmartImportConfirmationModal
+            isOpen={Boolean(pendingSmartConfirm)}
+            fileName={pendingSmartConfirm.fileName}
+            verdict={pendingSmartConfirm.verdict}
+            busy={smartConfirmBusy}
+            onCancel={() => {
+              setPendingSmartConfirm(null);
+              notify('Definition import cancelled; existing maps remain untouched.', 'info');
+            }}
+            onOpenScanner={() => {
+              setPendingSmartConfirm(null);
+              setRightPanel('scanner');
+              setFocusedRailItem('scanner');
+              if (hasRom) void handleRunScanner();
+            }}
+            onForceApply={() => {
+              const forcedInputs = pendingSmartConfirm.inputs.map((inp) => ({
+                ...inp,
+                force_apply: true,
+              }));
+              setSmartConfirmBusy(true);
+              void importSmartFiles(forcedInputs)
+                .then(async (res) => {
+                  setPendingSmartConfirm(null);
+                  await handleApplySmartImportOutcome(res, forcedInputs);
+                })
+                .catch((err) => {
+                  notify(
+                    `Force import failed: ${err instanceof Error ? err.message : String(err)}`,
+                    'warning'
+                  );
+                })
+                .finally(() => setSmartConfirmBusy(false));
+            }}
+          />
         )}
       </Suspense>
     </div>

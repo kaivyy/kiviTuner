@@ -251,18 +251,47 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
         };
     }
 
-    // 5. Denso SH705x / SH725xx (Subaru/Toyota/Honda/Yamaha/Mazda)
-    if contains_bytes(rom, &[0x5A, 0xA5, 0xA5, 0x5A]) {
+    // 5. Suzuki Denso RH850 & SuperH motorcycles
+    if contains_bytes(rom, b"32990-") || contains_bytes(rom, b"ECM-010L0") {
+        let parts = collect_token_matches(&runs, |t| t.starts_with("32990") || t.starts_with("32920"));
+        let cals = collect_token_matches(&runs, |t| t.starts_with("ECM-"));
         return EcuFingerprint {
             manufacturer: "Denso".to_string(),
-            family: "Denso SuperH SH705x/SH725xx".to_string(),
+            family: "Suzuki Denso RH850".to_string(),
+            variant: Some(format!("{} KiB", size / 1024)),
+            cal_ids: cals,
+            hw_numbers: Vec::new(),
+            sw_numbers: Vec::new(),
+            part_numbers: parts,
+            confidence: 0.94,
+            evidence: vec!["Suzuki Denso RH850 part/ECM identifier (32990-xxx)".to_string()],
+        };
+    }
+
+    // 6. Denso SH705x / SH725xx (Subaru/Toyota/Honda/Yamaha/Mazda/Suzuki)
+    if contains_bytes(rom, &[0x5A, 0xA5, 0xA5, 0x5A]) || contains_bytes(rom, b"32920-") {
+        let is_suzuki_sh = contains_bytes(rom, b"32920-");
+        return EcuFingerprint {
+            manufacturer: "Denso".to_string(),
+            family: if is_suzuki_sh {
+                "Suzuki Denso SuperH"
+            } else {
+                "Denso SuperH SH705x/SH725xx"
+            }
+            .to_string(),
             variant: Some(format!("{} KiB", size / 1024)),
             cal_ids: collect_token_matches(&runs, |t| t.len() == 8 && t.starts_with("AZ") || t.starts_with("A2Z")),
             hw_numbers: Vec::new(),
             sw_numbers: Vec::new(),
-            part_numbers: collect_token_matches(&runs, |t| t.starts_with("38770") || t.starts_with("22611")),
+            part_numbers: collect_token_matches(&runs, |t| {
+                t.starts_with("38770") || t.starts_with("22611") || t.starts_with("32920")
+            }),
             confidence: 0.91,
-            evidence: vec!["Denso checksum magic 0x5AA5A55A".to_string()],
+            evidence: vec![if is_suzuki_sh {
+                "Suzuki Denso SH part identifier (32920-xxx)".to_string()
+            } else {
+                "Denso checksum magic 0x5AA5A55A".to_string()
+            }],
         };
     }
 

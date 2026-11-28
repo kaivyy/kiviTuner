@@ -121,13 +121,13 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
       data-testid="heatmap-analysis-bar"
       className="shrink-0 border-b border-kiviBorder/60 bg-kiviBg/80 px-2.5 text-[11px]"
     >
-      {/* Compact 1-Row Scrollable Pill Strip (locked h-8 height) */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 overflow-hidden">
+      {/* Compact 1-Row Scrollable Pill Strip */}
+      <div className="flex min-h-[38px] shrink-0 items-center justify-between gap-2 overflow-hidden py-1">
         <HorizontalScrollStrip
           ariaLabel="Heatmap analysis tools"
           stripTestId="heatmap-analysis-strip"
           depKey={`${activeTool ?? ''}:${showChecksum}:${enableSmoothingPreview}:${showInterpolation}:${previewEnabled}`}
-          className="h-8 min-w-0 flex-1"
+          className="min-h-[30px] min-w-0 flex-1 py-0.5"
           stripClassName="gap-1.5"
           arrowSize="xs"
           scrollLeftLabel="Scroll analysis tools left"

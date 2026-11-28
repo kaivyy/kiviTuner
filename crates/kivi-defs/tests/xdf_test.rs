@@ -149,8 +149,10 @@ fn test_kivi_json_serde() {
             endian: Endian::Little,
             scaling: Scaling::default(),
             values: vec![1000.0, 2000.0, 3000.0],
+            ..Default::default()
         }),
         y_axis: None,
+        ..Default::default()
     };
     defs.maps.push(map.clone());
 
@@ -175,6 +177,7 @@ fn test_kivi_json_serde() {
         address: 0x1010,
         dtype: DType::U8,
         mask: 0x01,
+        ..Default::default()
     });
 
     let json = to_json_pretty(&defs).expect("Failed to serialize");

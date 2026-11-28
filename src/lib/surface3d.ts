@@ -512,3 +512,23 @@ export function findClosestCell(
 
   return closest;
 }
+
+/**
+ * Maps vertical screen drag (`dyPixels < 0` = upward drag) to Z elevation value delta
+ * under current camera pitch and surface height scale.
+ */
+export function computeVertexDragDelta(
+  dyPixels: number,
+  cam: CameraState,
+  effectiveYScaling: number,
+  fineMode: boolean = false
+): number {
+  const rawProjScale = -effectiveYScaling * cam.scale * Math.cos(cam.pitch);
+  const signedScale =
+    Math.abs(rawProjScale) < 0.25
+      ? -Math.max(0.25, effectiveYScaling * cam.scale * 0.5)
+      : rawProjScale;
+  const delta = dyPixels / signedScale;
+  if (!Number.isFinite(delta)) return 0;
+  return fineMode ? delta * 0.2 : delta;
+}

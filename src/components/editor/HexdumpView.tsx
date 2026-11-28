@@ -10,19 +10,31 @@ import {
   findContainingMark,
   formatHexCellValue,
   formatOffset,
+  hexWordByteSize,
   isMarked,
   parseAddress,
+  parseHexCellEdit,
   parseHexSearchQuery,
   printable,
   type HexNumberFormat,
   type HexWordMode,
   type MarkedRange,
 } from './hexdumpModel';
+import type { DType, Endian } from '../../types/kivi';
 import {
+  bridgeReadOriginalRomWindow,
   bridgeReadRomWindow,
   bridgeSearchRomPattern,
 } from '../../lib/bridge/windowBridge';
 import { useMapStore } from '../../stores/useMapStore';
+import { RomMemoryMapBar } from '../workspace/RomMemoryMapBar';
+
+export interface HexCreateMapHint {
+  dtype?: DType;
+  endian?: Endian;
+  factor?: number;
+  offset?: number;
+}
 
 export interface HexdumpViewProps {
   data: Uint8Array | null;
@@ -35,7 +47,11 @@ export interface HexdumpViewProps {
   /** Rows to prefetch per virtual page step (retained for prop compatibility). */
   pageRows?: number;
   jumpAddress?: number | null;
-  onCreateMapFromHex?: (startAddress: number, byteLength: number) => void;
+  onCreateMapFromHex?: (
+    startAddress: number,
+    byteLength: number,
+    hint?: HexCreateMapHint
+  ) => void;
   onPatchByte?: (offset: number, value: number) => Promise<boolean> | boolean | void;
 }
 
@@ -60,14 +76,28 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const [bytesPerRow, setBytesPerRow] = useState<number>(16);
   const [wordMode, setWordMode] = useState<HexWordMode>('8bit');
   const [numFormat, setNumFormat] = useState<HexNumberFormat>('hex');
+  const [signedMode, setSignedMode] = useState<boolean>(false);
+  const [factorText, setFactorText] = useState<string>('1');
+  const [offsetText, setOffsetText] = useState<string>('0');
   const [showDiffHighlight, setShowDiffHighlight] = useState<boolean>(true);
-  const effectiveBytesPerRow = wordMode === '16bit' && bytesPerRow % 2 !== 0 ? bytesPerRow + 1 : bytesPerRow;
+  const cellStep = hexWordByteSize(wordMode);
+  const effectiveBytesPerRow = Math.max(cellStep, Math.ceil(bytesPerRow / cellStep) * cellStep);
+  const parsedFactor = Number.parseFloat(factorText);
+  const scaleFactor = Number.isFinite(parsedFactor) && Math.abs(parsedFactor) > 1e-12 ? parsedFactor : 1;
+  const parsedOffset = Number.parseFloat(offsetText);
+  const scaleOffset = Number.isFinite(parsedOffset) ? parsedOffset : 0;
+  const formatOpts = useMemo(
+    () => ({ signed: signedMode, factor: scaleFactor, offset: scaleOffset }),
+    [signedMode, scaleFactor, scaleOffset]
+  );
   const effectiveLength = data && data.length > 0 ? data.length : romLoaded ? propRomSize ?? 0 : 0;
   const totalRows = Math.ceil(effectiveLength / effectiveBytesPerRow);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pagesRef = useRef<Map<number, Uint8Array>>(new Map());
   const inflightRef = useRef<Set<number>>(new Set());
+  const origPagesRef = useRef<Map<number, Uint8Array>>(new Map());
+  const origInflightRef = useRef<Set<number>>(new Set());
   const pageGenRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
   const committedEditRef = useRef<boolean>(false);
@@ -77,11 +107,16 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const [cacheVersion, setCacheVersion] = useState(0);
 
   const [jumpText, setJumpText] = useState('0x000000');
+  const memoryMap = useMapStore((s) => s.memoryMap);
   const [searchText, setSearchText] = useState('');
   const [searchHits, setSearchHits] = useState<number[]>([]);
   const [searchHitIdx, setSearchHitIdx] = useState(0);
   const [searchMessage, setSearchMessage] = useState<string | null>(null);
-  const [editingCell, setEditingCell] = useState<{ offset: number; value: string; byteCount: 1 | 2 } | null>(null);
+  const [editingCell, setEditingCell] = useState<{
+    offset: number;
+    value: string;
+    byteCount: 1 | 2 | 4;
+  } | null>(null);
   const [cursorOffset, setCursorOffset] = useState<number>(0);
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | null>(null);
   const [inspectorEndian, setInspectorEndian] = useState<'big' | 'little'>('big');
@@ -101,6 +136,8 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
       pageGenRef.current += 1;
       pagesRef.current.clear();
       inflightRef.current.clear();
+      origPagesRef.current.clear();
+      origInflightRef.current.clear();
     };
   }, []);
 
@@ -108,6 +145,8 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     pageGenRef.current += 1;
     pagesRef.current.clear();
     inflightRef.current.clear();
+    origPagesRef.current.clear();
+    origInflightRef.current.clear();
     setCacheVersion((v) => v + 1);
   }, [data, romRevision, activeDocId, effectiveLength]);
 
@@ -141,28 +180,57 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     }
 
     for (const pageIdx of neededPages) {
-      if (pagesRef.current.has(pageIdx) || inflightRef.current.has(pageIdx)) continue;
-      inflightRef.current.add(pageIdx);
-      const offset = pageIdx * PAGE_SIZE;
-      const length = Math.min(PAGE_SIZE, effectiveLength - offset);
-      void bridgeReadRomWindow(offset, length, data)
-        .then((bytes) => {
-          if (gen !== pageGenRef.current) return;
-          const map = pagesRef.current;
-          if (map.has(pageIdx)) map.delete(pageIdx);
-          map.set(pageIdx, bytes);
-          while (map.size > MAX_CACHED_PAGES) {
-            const oldestKey = map.keys().next().value;
-            if (oldestKey === undefined) break;
-            map.delete(oldestKey);
-          }
-          setCacheVersion((v) => v + 1);
-        })
-        .finally(() => {
-          inflightRef.current.delete(pageIdx);
-        });
+      if (!pagesRef.current.has(pageIdx) && !inflightRef.current.has(pageIdx)) {
+        inflightRef.current.add(pageIdx);
+        const offset = pageIdx * PAGE_SIZE;
+        const length = Math.min(PAGE_SIZE, effectiveLength - offset);
+        void bridgeReadRomWindow(offset, length, data)
+          .then((bytes) => {
+            if (gen !== pageGenRef.current) return;
+            const map = pagesRef.current;
+            if (map.has(pageIdx)) map.delete(pageIdx);
+            map.set(pageIdx, bytes);
+            while (map.size > MAX_CACHED_PAGES) {
+              const oldestKey = map.keys().next().value;
+              if (oldestKey === undefined) break;
+              map.delete(oldestKey);
+            }
+            setCacheVersion((v) => v + 1);
+          })
+          .finally(() => {
+            inflightRef.current.delete(pageIdx);
+          });
+      }
+
+      if (
+        showDiffHighlight &&
+        romLoaded &&
+        !originalRomData &&
+        !origPagesRef.current.has(pageIdx) &&
+        !origInflightRef.current.has(pageIdx)
+      ) {
+        origInflightRef.current.add(pageIdx);
+        const offset = pageIdx * PAGE_SIZE;
+        const length = Math.min(PAGE_SIZE, effectiveLength - offset);
+        void bridgeReadOriginalRomWindow(offset, length, null)
+          .then((bytes) => {
+            if (gen !== pageGenRef.current) return;
+            const map = origPagesRef.current;
+            if (map.has(pageIdx)) map.delete(pageIdx);
+            map.set(pageIdx, bytes);
+            while (map.size > MAX_CACHED_PAGES) {
+              const oldestKey = map.keys().next().value;
+              if (oldestKey === undefined) break;
+              map.delete(oldestKey);
+            }
+            setCacheVersion((v) => v + 1);
+          })
+          .finally(() => {
+            origInflightRef.current.delete(pageIdx);
+          });
+      }
     }
-  }, [effectiveLength, firstVisibleRow, lastVisibleRow, data, romRevision, activeDocId]);
+  }, [effectiveLength, firstVisibleRow, lastVisibleRow, data, romRevision, activeDocId, showDiffHighlight, romLoaded, originalRomData]);
 
   const readCachedByte = useCallback(
     (offset: number): number | null => {
@@ -180,9 +248,25 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     [data, cacheVersion, effectiveLength]
   );
 
+  const readCachedOrigByte = useCallback(
+    (offset: number): number | undefined => {
+      if (offset < 0 || offset >= effectiveLength) return undefined;
+      if (originalRomData && offset < originalRomData.length) {
+        return originalRomData[offset];
+      }
+      const pageIdx = Math.floor(offset / PAGE_SIZE);
+      const page = origPagesRef.current.get(pageIdx);
+      if (!page) return undefined;
+      const inPage = offset - pageIdx * PAGE_SIZE;
+      return inPage >= 0 && inPage < page.length ? page[inPage] : undefined;
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [originalRomData, cacheVersion, effectiveLength]
+  );
+
   const visibleRows = useMemo(() => {
     if (effectiveLength === 0 || totalRows === 0) return [];
-    const step = wordMode === '16bit' ? 2 : 1;
+    const step = cellStep;
     const rows: Array<{
       offset: number;
       marked: boolean;
@@ -211,33 +295,26 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
 
       for (let i = 0; i < rowEnd - offset; i += step) {
         const bOff = offset + i;
-        const b0 = readCachedByte(bOff);
-        const b1 = step === 2 && bOff + 1 < rowEnd ? readCachedByte(bOff + 1) : null;
-        const cellBytes: Array<number | null> = step === 2 && bOff + 1 < rowEnd ? [b0, b1] : [b0];
-        const m0 = isMarked(bOff, marks);
-        const m1 = step === 2 && bOff + 1 < rowEnd ? isMarked(bOff + 1, marks) : false;
-        const marked = m0 || m1;
-        if (marked) anyMarked = true;
-
+        const count = Math.min(step, rowEnd - bOff);
+        const cellBytes: Array<number | null> = [];
+        let marked = false;
         const origBytes: number[] = [];
         let modified = false;
-        for (let k = 0; k < cellBytes.length; k++) {
-          const curVal = cellBytes[k];
-          const origVal =
-            originalRomData && bOff + k < originalRomData.length
-              ? originalRomData[bOff + k]
-              : undefined;
+
+        for (let k = 0; k < count; k++) {
+          const byteOff = bOff + k;
+          const curVal = readCachedByte(byteOff);
+          cellBytes.push(curVal);
+          if (isMarked(byteOff, marks)) marked = true;
+          const origVal = readCachedOrigByte(byteOff);
           if (origVal !== undefined) origBytes.push(origVal);
           if (showDiffHighlight && origVal !== undefined && curVal !== null && origVal !== curVal) {
             modified = true;
           }
+          ascii += curVal === null ? ' ' : printable(curVal);
         }
-
+        if (marked) anyMarked = true;
         cells.push({ offset: bOff, bytes: cellBytes, marked, modified, origBytes });
-        ascii += b0 === null ? ' ' : printable(b0);
-        if (step === 2 && bOff + 1 < rowEnd) {
-          ascii += b1 === null ? ' ' : printable(b1);
-        }
       }
 
       rows.push({ offset, marked: anyMarked, cells, ascii });
@@ -249,10 +326,10 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     firstVisibleRow,
     lastVisibleRow,
     effectiveBytesPerRow,
-    wordMode,
+    cellStep,
     marks,
     readCachedByte,
-    originalRomData,
+    readCachedOrigByte,
     showDiffHighlight,
   ]);
 
@@ -315,37 +392,22 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     committedEditRef.current = true;
     const { offset, value, byteCount } = editingCell;
     setEditingCell(null);
-    const trimmed = value.trim();
-    const parsed =
-      numFormat === 'dec' ? Number.parseInt(trimmed, 10) : Number.parseInt(trimmed, 16);
-    const maxVal = byteCount === 2 ? 0xffff : 0xff;
-    if (!Number.isInteger(parsed) || parsed < 0 || parsed > maxVal) return;
+    const activeWordMode: HexWordMode =
+      byteCount === 1 ? '8bit' : byteCount === 2 ? '16bit' : wordMode === 'f32' ? 'f32' : '32bit';
+    const nextBytes = parseHexCellEdit(value, activeWordMode, inspectorEndian, numFormat, formatOpts);
+    if (!nextBytes || nextBytes.length !== byteCount) return;
 
-    if (byteCount === 2) {
-      const hi = (parsed >> 8) & 0xff;
-      const lo = parsed & 0xff;
-      const nextBytes = inspectorEndian === 'little' ? [lo, hi] : [hi, lo];
-      if (onPatchByte) {
-        await onPatchByte(offset, nextBytes[0]);
-        await onPatchByte(offset + 1, nextBytes[1]);
-      } else {
-        await useMapStore
-          .getState()
-          .patchRomBytes(
-            [{ offset, bytes: nextBytes }],
-            `Hex word @ 0x${offset.toString(16).toUpperCase()}`
-          );
-      }
+    if (byteCount === 1 && onPatchByte) {
+      await onPatchByte(offset, nextBytes[0]);
       return;
     }
 
-    if (onPatchByte) {
-      await onPatchByte(offset, parsed);
-    } else {
-      await useMapStore
-        .getState()
-        .patchRomBytes([{ offset, bytes: [parsed] }], `Hex byte @ 0x${offset.toString(16).toUpperCase()}`);
-    }
+    await useMapStore
+      .getState()
+      .patchRomBytes(
+        [{ offset, bytes: nextBytes }],
+        `Hex ${activeWordMode} @ 0x${offset.toString(16).toUpperCase()}`
+      );
   };
 
   const inspectorValues = useMemo(() => {
@@ -391,19 +453,50 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const selStart = selectionRange ? Math.min(selectionRange.start, selectionRange.end) : cursorOffset;
   const selEnd = selectionRange ? Math.max(selectionRange.start, selectionRange.end) : cursorOffset;
   const activeMark = findContainingMark(cursorOffset, marks);
-  const cellsPerRowCount = wordMode === '16bit' ? Math.ceil(effectiveBytesPerRow / 2) : effectiveBytesPerRow;
+  const cellsPerRowCount = Math.ceil(effectiveBytesPerRow / cellStep);
+  const hasScaleOpts = scaleFactor !== 1 || scaleOffset !== 0;
   const cellWidthClass =
-    wordMode === '16bit'
-      ? numFormat === 'dec'
-        ? 'w-[46px]'
-        : 'w-[38px]'
-      : numFormat === 'dec'
-        ? 'w-[28px]'
-        : 'w-[22px]';
+    cellStep === 4
+      ? numFormat === 'hex'
+        ? 'w-[70px]'
+        : 'w-[84px]'
+      : cellStep === 2
+        ? numFormat === 'dec'
+          ? hasScaleOpts || signedMode
+            ? 'w-[60px]'
+            : 'w-[46px]'
+          : 'w-[38px]'
+        : numFormat === 'dec'
+          ? hasScaleOpts || signedMode
+            ? 'w-[44px]'
+            : 'w-[28px]'
+          : 'w-[22px]';
+
+  const currentCreateHint = (): HexCreateMapHint => {
+    const dtype: DType =
+      wordMode === 'f32'
+        ? 'f32'
+        : wordMode === '32bit'
+          ? signedMode
+            ? 'i32'
+            : 'u32'
+          : wordMode === '16bit'
+            ? signedMode
+              ? 'i16'
+              : 'u16'
+            : signedMode
+              ? 'i8'
+              : 'u8';
+    return {
+      dtype,
+      endian: inspectorEndian,
+      factor: scaleFactor,
+      offset: scaleOffset,
+    };
+  };
 
   const stepColumns = (delta: number) => {
-    const step = wordMode === '16bit' ? 2 : 1;
-    setBytesPerRow((prev) => Math.max(4, Math.min(32, prev + delta * step)));
+    setBytesPerRow((prev) => Math.max(cellStep, Math.min(32, prev + delta * cellStep)));
   };
 
   const jumpPotentialMark = (dir: 'next' | 'prev') => {
@@ -425,6 +518,11 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     } else if ((e.key === 'f' || e.key === 'F') && marks.length > 0) {
       e.preventDefault();
       jumpPotentialMark(e.shiftKey ? 'prev' : 'next');
+    } else if ((e.key === 'k' || e.key === 'K') && onCreateMapFromHex) {
+      e.preventDefault();
+      const start = selectionRange ? selStart : cursorOffset;
+      const len = selectionRange ? selEnd - selStart + 1 : Math.max(64, cellStep * 16);
+      onCreateMapFromHex(start, len, currentCreateHint());
     }
   };
 
@@ -455,7 +553,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
         </button>
 
 
-        {/* Hex View Controls: 8/16-bit, Hex/Dec, Columns (W/M), Diff Highlight */}
+        {/* Hex View Controls: 8/16/32/F32, Signed, Factor/Offset, Hex/Dec, Columns (W/M), Diff */}
         <div
           role="group"
           aria-label="Hex word width"
@@ -479,7 +577,47 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
           >
             16b
           </button>
+          <button
+            type="button"
+            data-testid="hex-mode-32bit"
+            onClick={() => setWordMode('32bit')}
+            className={`rounded px-1.5 py-0.5 transition-colors ${
+              wordMode === '32bit' ? 'bg-kiviAccent font-semibold text-kiviAccentFg' : 'text-kiviSecondary hover:text-kiviInk'
+            }`}
+          >
+            32b
+          </button>
+          <button
+            type="button"
+            data-testid="hex-mode-f32"
+            onClick={() => {
+              setWordMode('f32');
+              setNumFormat('dec');
+            }}
+            className={`rounded px-1.5 py-0.5 transition-colors ${
+              wordMode === 'f32' ? 'bg-kiviAccent font-semibold text-kiviAccentFg' : 'text-kiviSecondary hover:text-kiviInk'
+            }`}
+          >
+            F32
+          </button>
         </div>
+
+        <button
+          type="button"
+          aria-label="Toggle signed values"
+          aria-pressed={signedMode}
+          data-testid="hex-signed-toggle"
+          onClick={() => setSignedMode((v) => !v)}
+          disabled={wordMode === 'f32'}
+          title="Interpret integer cells as signed (±)"
+          className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-40 ${
+            signedMode && wordMode !== 'f32'
+              ? 'border-kiviAccent bg-kiviAccent/15 text-kiviAccent'
+              : 'border-kiviBorder bg-kiviBg text-kiviSecondary hover:text-kiviInk'
+          }`}
+        >
+          &plusmn;
+        </button>
 
         <div
           role="group"
@@ -504,6 +642,29 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
           >
             Dec
           </button>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 text-[10px]">
+          <span className="text-kiviMuted">&times;</span>
+          <input
+            type="text"
+            aria-label="Hex scale factor"
+            data-testid="hex-factor-input"
+            value={factorText}
+            onChange={(e) => setFactorText(e.target.value)}
+            title="Live display & edit scaling factor (X * Factor + Offset)"
+            className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus:outline-none"
+          />
+          <span className="text-kiviMuted">+</span>
+          <input
+            type="text"
+            aria-label="Hex scale offset"
+            data-testid="hex-offset-input"
+            value={offsetText}
+            onChange={(e) => setOffsetText(e.target.value)}
+            title="Live display & edit scaling offset"
+            className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus:outline-none"
+          />
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5 rounded border border-kiviBorder bg-kiviBg px-1 py-0.5 text-[10px]">
@@ -634,7 +795,11 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
             <button
               type="button"
               onClick={() =>
-                onCreateMapFromHex(activeMark.start, Math.max(1, activeMark.end - activeMark.start))
+                onCreateMapFromHex(
+                  activeMark.start,
+                  Math.max(1, activeMark.end - activeMark.start),
+                  currentCreateHint()
+                )
               }
               className="shrink-0 whitespace-nowrap rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-0.5 text-[10px] font-semibold text-kiviWarn hover:bg-kiviWarn/25"
               title={`Promote potential map ${activeMark.name ?? ''} to table definition`}
@@ -645,15 +810,16 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
           {onCreateMapFromHex && (
             <button
               type="button"
+              data-testid="hex-create-map-btn"
               onClick={() => {
                 const start = selectionRange ? selStart : cursorOffset;
                 const len = selectionRange ? selEnd - selStart + 1 : 64;
-                onCreateMapFromHex(start, len);
+                onCreateMapFromHex(start, len, currentCreateHint());
               }}
               className="shrink-0 whitespace-nowrap rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
-              title="Create calibration map definition starting at cursor/selection"
+              title="Create calibration map definition starting at cursor/selection [K]"
             >
-              Create Map ({selectionRange ? `${selEnd - selStart + 1}B` : `0x${cursorOffset.toString(16).toUpperCase()}`})
+              Create Map (K) ({selectionRange ? `${selEnd - selStart + 1}B` : `0x${cursorOffset.toString(16).toUpperCase()}`})
             </button>
           )}
           <button
@@ -674,6 +840,17 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
           </button>
         </div>
       </div>
+
+      {memoryMap && memoryMap.rom_size > 0 && (
+        <div className="border-b border-kiviBorder/50 bg-kiviBg/80 px-2.5 py-1.5">
+          <RomMemoryMapBar
+            compact
+            memoryMap={memoryMap}
+            highlightOffset={cursorOffset}
+            onJumpToOffset={(off) => jumpToOffset(off)}
+          />
+        </div>
+      )}
 
       <div
         ref={scrollRef}
@@ -720,7 +897,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                           type="text"
                           size={1}
                           autoFocus
-                          maxLength={cellSpan === 2 ? (numFormat === 'dec' ? 5 : 4) : numFormat === 'dec' ? 3 : 2}
+                          maxLength={24}
                           value={editingCell.value}
                           onChange={(e) =>
                             setEditingCell({ ...editingCell, value: e.target.value })
@@ -745,15 +922,19 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                       cell.bytes,
                       wordMode,
                       inspectorEndian,
-                      numFormat
+                      numFormat,
+                      formatOpts
                     );
+                    const origWordMode: HexWordMode =
+                      cellSpan === 4 ? (wordMode === 'f32' ? 'f32' : '32bit') : cellSpan === 2 ? '16bit' : '8bit';
                     const origHint =
                       cell.modified && cell.origBytes.length > 0
                         ? ` (Orig: ${formatHexCellValue(
                             cell.origBytes,
-                            cellSpan === 2 ? '16bit' : '8bit',
+                            origWordMode,
                             inspectorEndian,
-                            numFormat
+                            numFormat,
+                            formatOpts
                           ).trim()})`
                         : '';
                     return (
@@ -769,13 +950,14 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                           setCursorOffset(cell.offset);
                         }}
                         onDoubleClick={() => {
-                          if (cell.bytes[0] === null) return;
-                          if (cellSpan === 2 && cell.bytes[1] === null) return;
+                          if (cell.bytes.some((b) => b === null)) return;
+                          const byteCount = cellSpan === 4 ? 4 : cellSpan === 2 ? 2 : 1;
+                          if (cellSpan !== byteCount) return;
                           committedEditRef.current = false;
                           setCursorOffset(cell.offset);
                           setEditingCell({
                             offset: cell.offset,
-                            byteCount: cellSpan === 2 ? 2 : 1,
+                            byteCount,
                             value: displayVal.trim(),
                           });
                         }}

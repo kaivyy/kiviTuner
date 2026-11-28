@@ -218,26 +218,121 @@ export function exportDefinitions(
     };
   }
 
-  const tablesXml = maps
-    .map((m) => {
-      const bits = m.dtype === 'u8' || m.dtype === 'i8' ? 8 : m.dtype === 'u16' || m.dtype === 'i16' ? 16 : 32;
-      const flags =
-        (m.dtype.startsWith('i') ? 0x01 : 0) |
-        (m.endian === 'little' ? 0x02 : 0) |
-        (m.column_major ? 0x04 : 0) |
-        (m.dtype === 'f32' ? 0x100 : 0);
-      return [
+  const xdfTypeFlags = (dtype: MapDef['dtype'], endian: MapDef['endian'], colMajor = false) =>
+    (dtype.startsWith('i') ? 0x01 : 0) |
+    (endian === 'little' ? 0x02 : 0) |
+    (colMajor ? 0x04 : 0) |
+    (dtype === 'f32' ? 0x10000 : 0);
+
+  const xdfBitSize = (dtype: MapDef['dtype']) =>
+    dtype === 'u8' || dtype === 'i8' ? 8 : dtype === 'u16' || dtype === 'i16' ? 16 : 32;
+
+  const categories: string[] = [];
+  const getCatMemIdx = (cat: string) => {
+    const clean = cat.trim() || 'Other';
+    let idx = categories.indexOf(clean);
+    if (idx < 0) {
+      idx = categories.length;
+      categories.push(clean);
+    }
+    return idx + 1;
+  };
+  maps.forEach((m) => getCatMemIdx(m.category));
+
+  const formatAxisXml = (
+    axisId: 'x' | 'y',
+    ax: NonNullable<MapDef['x_axis']>,
+    len: number
+  ) => {
+    const bits = xdfBitSize(ax.dtype);
+    const flags = xdfTypeFlags(ax.dtype, ax.endian, false);
+    const lines = [`    <XDFAXIS id="${axisId}">`];
+    if (ax.source === 'internal_pure' || ax.address > 0) {
+      lines.push(`      <embedinfo type="1" />`);
+      const strides = [
+        ax.major_stride_bits ? ` mmedmajorstridebits="${ax.major_stride_bits}"` : '',
+        ax.minor_stride_bits ? ` mmedminorstridebits="${ax.minor_stride_bits}"` : '',
+      ].join('');
+      lines.push(
+        `      <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${ax.address.toString(16)}" mmedelementsizebits="${bits}"${strides} />`
+      );
+    }
+    lines.push(`      <indexcount>${Math.max(1, ax.length || len)}</indexcount>`);
+    lines.push(`      <units>${escapeXml(ax.scaling.unit || '')}</units>`);
+    lines.push(`      <decimalpl>${ax.scaling.decimals ?? 0}</decimalpl>`);
+    const labelList =
+      ax.labels && ax.labels.length > 0
+        ? ax.labels
+        : ax.values?.map((v) => String(v)) ?? [];
+    labelList.forEach((lbl, idx) => {
+      lines.push(`      <LABEL index="${idx}" value="${escapeXml(lbl)}" />`);
+    });
+    if (ax.da_link_id && ax.da_link_id.trim()) {
+      lines.push(`      <DALINK objid="${escapeXml(ax.da_link_id.trim())}" />`);
+    }
+    lines.push(
+      `      <MATH equation="${escapeXml(ax.scaling.equation || 'X')}"><VAR id="X" /></MATH>`
+    );
+    lines.push(`    </XDFAXIS>`);
+    return lines.join('\n');
+  };
+
+  const itemsXml = maps
+    .map((m, idx) => {
+      const catMem = getCatMemIdx(m.category);
+      const bits = xdfBitSize(m.dtype);
+      const flags = xdfTypeFlags(m.dtype, m.endian, Boolean(m.column_major));
+      if (m.kind === 'flag') {
+        return [
+          `  <XDFFLAG uniqueid="0x${(0x800 + idx).toString(16)}">`,
+          `    <title>${escapeXml(m.name)}</title>`,
+          `    <CATEGORYMEM index="0" category="${catMem}" />`,
+          `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
+          `    <mask>0x${(m.bit_mask ?? 1).toString(16)}</mask>`,
+          `  </XDFFLAG>`,
+        ].join('\n');
+      }
+      if (m.kind === 'constant') {
+        return [
+          `  <XDFCONSTANT uniqueid="0x${(0x100 + idx).toString(16)}">`,
+          `    <title>${escapeXml(m.name)}</title>`,
+          `    <CATEGORYMEM index="0" category="${catMem}" />`,
+          `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
+          `    <units>${escapeXml(m.scaling.unit || 'raw')}</units>`,
+          `    <decimalpl>${m.scaling.decimals ?? 2}</decimalpl>`,
+          `    <MATH equation="${escapeXml(m.scaling.equation || 'X')}"><VAR id="X" /></MATH>`,
+          `  </XDFCONSTANT>`,
+        ].join('\n');
+      }
+      const strides = [
+        m.major_stride_bits ? ` mmedmajorstridebits="${m.major_stride_bits}"` : '',
+        m.minor_stride_bits ? ` mmedminorstridebits="${m.minor_stride_bits}"` : '',
+      ].join('');
+      const parts = [
         `  <XDFTABLE uniqueid="0x${m.address.toString(16)}" flags="0x0">`,
         `    <title>${escapeXml(m.name)}</title>`,
+        `    <CATEGORYMEM index="0" category="${catMem}" />`,
+        ...(m.da_link_id && m.da_link_id.trim()
+          ? [`    <DALINK objid="${escapeXml(m.da_link_id.trim())}" />`]
+          : []),
+      ];
+      if (m.x_axis) parts.push(formatAxisXml('x', m.x_axis, m.cols));
+      if (m.y_axis) parts.push(formatAxisXml('y', m.y_axis, m.rows));
+      parts.push(
         `    <XDFAXIS id="z">`,
-        `      <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" mmedrowcount="${m.rows}" mmedcolcount="${m.cols}" />`,
+        `      <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" mmedrowcount="${m.rows}" mmedcolcount="${m.cols}"${strides} />`,
         `      <units>${escapeXml(m.scaling.unit || 'raw')}</units>`,
         `      <decimalpl>${m.scaling.decimals ?? 2}</decimalpl>`,
         `      <MATH equation="${escapeXml(m.scaling.equation || 'X')}"><VAR id="X" /></MATH>`,
         `    </XDFAXIS>`,
-        `  </XDFTABLE>`,
-      ].join('\n');
+        `  </XDFTABLE>`
+      );
+      return parts.join('\n');
     })
+    .join('\n');
+
+  const categoryHeaderXml = categories
+    .map((cat, idx) => `    <CATEGORY index="${idx}" name="${escapeXml(cat)}" />`)
     .join('\n');
 
   const xdf = [
@@ -248,8 +343,9 @@ export function exportDefinitions(
     `    <BASEOFFSET offset="0" subtract="0" />`,
     `    <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="0" float="0" />`,
     `    <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x${Math.max(romSize, 0x10000).toString(16)}" regionflags="0x0" name="Binary File" desc="Exported from kiviTuner" />`,
+    ...(categoryHeaderXml ? [categoryHeaderXml] : []),
     `  </XDFHEADER>`,
-    tablesXml,
+    itemsXml,
     `</XDFFORMAT>`,
   ].join('\n');
 

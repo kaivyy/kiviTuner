@@ -1001,7 +1001,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
             stripTestId="flash-mode-tab-strip"
             depKey={panelTab}
             activeSelector='[aria-selected="true"]'
-            className="h-10 rounded-lg border border-kiviBorder bg-kiviBg/70 px-1.5"
+            className="min-h-[44px] rounded-lg border border-kiviBorder bg-kiviBg/70 px-1.5 py-1"
             stripClassName="gap-1.5"
             arrowSize="xs"
             scrollLeftLabel="Scroll mode tabs left"

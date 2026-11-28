@@ -1,4 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
+import {
+  computeRomDeltaLedger,
+  type RomDeltaLedger,
+} from '../../components/workspace/deltaLedgerModel.ts';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import { computeMd5Hex, computeSha1Hex, computeSha256Hex } from '../crypto/hashes.ts';
 import { isDesktopApp } from './romBridge.ts';
@@ -72,6 +76,9 @@ export interface RomSessionSummary {
   base_address: number | null;
   map_count: number;
   undo: UndoStatus;
+  workspace_revision?: number;
+  rom_revision?: number;
+  maps_revision?: number;
   documents: RomDocumentSummary[];
 }
 
@@ -346,6 +353,76 @@ export async function bridgeReadRomWindow(
   return fallbackRom.slice(safeOffset, end);
 }
 
+export async function bridgeReadOriginalRomWindow(
+  offset: number,
+  length: number,
+  fallbackOriginalRom?: Uint8Array | null
+): Promise<Uint8Array> {
+  const safeOffset = Math.max(0, Math.floor(offset));
+  const safeLength = Math.max(0, Math.floor(length));
+  if (safeLength === 0) return new Uint8Array(0);
+
+  if (isDesktopApp()) {
+    try {
+      const buf = await invoke<ArrayBuffer>('read_original_rom_window', {
+        offset: safeOffset,
+        length: safeLength,
+      });
+      return new Uint8Array(buf);
+    } catch (err) {
+      console.warn('Tauri read_original_rom_window IPC error, falling back:', err);
+    }
+  }
+
+  if (!fallbackOriginalRom || safeOffset >= fallbackOriginalRom.length) {
+    return new Uint8Array(0);
+  }
+  const end = Math.min(fallbackOriginalRom.length, safeOffset + safeLength);
+  return fallbackOriginalRom.slice(safeOffset, end);
+}
+
+interface RawRomDeltaLedgerSummary {
+  total_changed_bytes: number;
+  total_cluster_count: number;
+  clusters: Array<{
+    start: number;
+    end: number;
+    changed_bytes: number;
+    first_old: number;
+    first_new: number;
+  }>;
+  truncated: boolean;
+}
+
+export async function bridgeGetRomDeltaLedger(
+  maxClusters = 12,
+  fallbackCurrent?: Uint8Array | null,
+  fallbackOriginal?: Uint8Array | null
+): Promise<RomDeltaLedger> {
+  if (isDesktopApp() && (!fallbackCurrent || !fallbackOriginal)) {
+    try {
+      const raw = await invoke<RawRomDeltaLedgerSummary>('get_rom_delta_ledger', {
+        maxClusters,
+      });
+      return {
+        totalChangedBytes: raw.total_changed_bytes,
+        totalClusterCount: raw.total_cluster_count,
+        clusters: raw.clusters.map((c) => ({
+          start: c.start,
+          end: c.end,
+          changedBytes: c.changed_bytes,
+          firstOld: c.first_old,
+          firstNew: c.first_new,
+        })),
+        truncated: raw.truncated,
+      };
+    } catch (err) {
+      console.warn('Tauri get_rom_delta_ledger IPC error, falling back:', err);
+    }
+  }
+  return computeRomDeltaLedger(fallbackCurrent ?? null, fallbackOriginal ?? null, maxClusters);
+}
+
 export async function bridgeGetWaveformBuckets(
   startOffset?: number,
   endOffset?: number,
@@ -393,6 +470,11 @@ export async function bridgeSearchRomPattern(
   return searchPatternInSlice(fallbackRom, pattern, startOffset, maxHits);
 }
 
+export interface CoupledSlaveInput {
+  map_def: MapDef;
+  mode: 'absolute' | 'delta' | 'percent';
+}
+
 export async function bridgePatchMapCells(
   mapDef: MapDef,
   edits: CellWriteInput[],
@@ -402,6 +484,92 @@ export async function bridgePatchMapCells(
   return await invoke<PatchCommitOutcome>('patch_map_cells', {
     mapDef,
     edits,
+    label: label ?? null,
+  });
+}
+
+export async function bridgePatchCoupledMapCells(
+  masterMap: MapDef,
+  edits: CellWriteInput[],
+  slaves: CoupledSlaveInput[],
+  label?: string
+): Promise<PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PatchCommitOutcome>('patch_coupled_map_cells', {
+    masterMap,
+    edits,
+    slaves,
+    label: label ?? null,
+  });
+}
+
+export async function bridgeExtractMapFromDocument(
+  docId: string,
+  mapDef: MapDef
+): Promise<number[][] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<number[][]>('extract_map_from_document', {
+    docId,
+    mapDef,
+  });
+}
+
+export async function bridgeCopyMapCellsFromDocument(
+  sourceDocId: string,
+  sourceMap: MapDef,
+  targetMap: MapDef,
+  cells?: Array<[number, number]> | null,
+  label?: string
+): Promise<PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PatchCommitOutcome>('copy_map_cells_from_document', {
+    sourceDocId,
+    sourceMap,
+    targetMap,
+    cells: cells ?? null,
+    label: label ?? null,
+  });
+}
+
+export async function bridgePatchMapRawCells(
+  mapDef: MapDef,
+  edits: CellWriteInput[],
+  label?: string
+): Promise<PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PatchCommitOutcome>('patch_map_raw_cells', {
+    mapDef,
+    edits,
+    label: label ?? null,
+  });
+}
+
+export async function bridgePatchMapAxisAndResample(
+  mapDef: MapDef,
+  axisKind: 'x' | 'y',
+  newBreakpoints: number[],
+  resampleZ: boolean,
+  label?: string
+): Promise<PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PatchCommitOutcome>('patch_map_axis_and_resample', {
+    mapDef,
+    axisKind,
+    newBreakpoints,
+    resampleZ,
+    label: label ?? null,
+  });
+}
+
+export async function bridgeRevertMapCellsToOriginal(
+  mapDef: MapDef,
+  cells?: Array<[number, number]> | null,
+  label?: string
+): Promise<PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<PatchCommitOutcome>('revert_map_cells_to_original', {
+    mapDef,
+    cells: cells ?? null,
     label: label ?? null,
   });
 }

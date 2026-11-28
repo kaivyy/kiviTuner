@@ -1,0 +1,472 @@
+//! Workspace version control (`ProjectSession` checkpoints) and portable
+//! `.kiviproj` project bundle import/export commands.
+
+use super::window_io::{
+    build_session_summary_locked, compute_diff_patches, now_epoch_ms, RomSessionSummary,
+};
+use super::{lock_or_err, AppState, MAX_FILE_READ_BYTES};
+use kivi_core::hash::BinaryHashes;
+use kivi_core::ingest::ingest_binary;
+use kivi_core::undo_history::{UndoHistory, UndoStatus};
+use kivi_defs::model::MapDef;
+use kivi_project::delta::{Commit, ProjectSession};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+const KIVIPROJ_FORMAT_VERSION: u32 = 1;
+const MAX_PROJECT_COMMITS: usize = 256;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectCommitSummary {
+    pub id: usize,
+    pub message: String,
+    pub timestamp: u64,
+    pub delta_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectSnapshotOutcome {
+    pub commit: ProjectCommitSummary,
+    pub commits: Vec<ProjectCommitSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ProjectCheckoutOutcome {
+    pub checked_out_id: usize,
+    pub hashes: BinaryHashes,
+    pub changed_bytes: usize,
+    pub undo: UndoStatus,
+    pub commits: Vec<ProjectCommitSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CoupledLinkRecord {
+    pub id: String,
+    pub master_map_id: String,
+    pub slave_map_id: String,
+    pub mode: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KiviProjectManifest {
+    pub format_version: u32,
+    pub rom_label: String,
+    pub base_address: Option<u32>,
+    pub original_rom_b64: String,
+    pub commits: Vec<Commit>,
+    pub maps: Vec<MapDef>,
+    #[serde(default)]
+    pub coupled_links: Vec<CoupledLinkRecord>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImportedKiviProjectOutcome {
+    pub session: RomSessionSummary,
+    pub commits: Vec<ProjectCommitSummary>,
+    pub maps: Vec<MapDef>,
+    pub coupled_links: Vec<CoupledLinkRecord>,
+}
+
+const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn encode_base64(data: &[u8]) -> String {
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(B64_TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(B64_TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        out.push(if chunk.len() > 1 {
+            B64_TABLE[((triple >> 6) & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            B64_TABLE[(triple & 0x3F) as usize] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+pub fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let clean: Vec<u8> = input
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if clean.is_empty() {
+        return Ok(Vec::new());
+    }
+    if !clean.len().is_multiple_of(4) {
+        return Err("Invalid base64 payload length".to_string());
+    }
+    let val_of = |b: u8| -> Result<u8, String> {
+        match b {
+            b'A'..=b'Z' => Ok(b - b'A'),
+            b'a'..=b'z' => Ok(b - b'a' + 26),
+            b'0'..=b'9' => Ok(b - b'0' + 52),
+            b'+' => Ok(62),
+            b'/' => Ok(63),
+            _ => Err(format!("Invalid base64 character '{}'", b as char)),
+        }
+    };
+    let mut out = Vec::with_capacity((clean.len() / 4) * 3);
+    for (idx, quad) in clean.as_chunks::<4>().0.iter().enumerate() {
+        let is_last = idx == (clean.len() / 4) - 1;
+        let p2 = quad[2] == b'=';
+        let p3 = quad[3] == b'=';
+        if (p2 || p3) && !is_last {
+            return Err("Unexpected base64 padding before end of stream".to_string());
+        }
+        if p2 && !p3 {
+            return Err("Invalid base64 padding".to_string());
+        }
+        let a = val_of(quad[0])? as u32;
+        let b = val_of(quad[1])? as u32;
+        let c = if p2 { 0 } else { val_of(quad[2])? as u32 };
+        let d = if p3 { 0 } else { val_of(quad[3])? as u32 };
+        let triple = (a << 18) | (b << 12) | (c << 6) | d;
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if !p2 {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if !p3 {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn summarize_commits(history: &[Commit]) -> Vec<ProjectCommitSummary> {
+    history
+        .iter()
+        .map(|c| ProjectCommitSummary {
+            id: c.id,
+            message: c.message.clone(),
+            timestamp: c.timestamp,
+            delta_count: c.deltas.len(),
+        })
+        .collect()
+}
+
+pub fn project_commit_snapshot_inner(
+    message: &str,
+    state: &AppState,
+) -> Result<ProjectSnapshotOutcome, String> {
+    let trimmed = message.trim();
+    if trimmed.is_empty() {
+        return Err("Snapshot commit message cannot be empty".to_string());
+    }
+    if trimmed.len() > 256 {
+        return Err("Snapshot commit message exceeds 256 characters".to_string());
+    }
+
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+
+    let mem = mem_guard
+        .as_ref()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    if commits_guard.len() >= MAX_PROJECT_COMMITS {
+        return Err(format!(
+            "Project snapshot history limit reached ({MAX_PROJECT_COMMITS})"
+        ));
+    }
+
+    let original_rom = orig_guard
+        .as_ref()
+        .unwrap_or(mem)
+        .as_slice()
+        .to_vec();
+    let mut session = ProjectSession {
+        original_rom,
+        current_rom: mem.as_slice().to_vec(),
+        history: commits_guard.clone(),
+    };
+    let commit_id = session.commit(trimmed, now_epoch_ms());
+    let created = session
+        .history
+        .last()
+        .cloned()
+        .ok_or_else(|| "Failed to append commit".to_string())?;
+    *commits_guard = session.history;
+
+    let commits = summarize_commits(&commits_guard);
+    Ok(ProjectSnapshotOutcome {
+        commit: ProjectCommitSummary {
+            id: commit_id,
+            message: created.message,
+            timestamp: created.timestamp,
+            delta_count: created.deltas.len(),
+        },
+        commits,
+    })
+}
+
+pub fn project_list_snapshots_inner(state: &AppState) -> Result<Vec<ProjectCommitSummary>, String> {
+    let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+    Ok(summarize_commits(&commits_guard))
+}
+
+pub fn project_checkout_snapshot_inner(
+    commit_id: usize,
+    state: &AppState,
+) -> Result<ProjectCheckoutOutcome, String> {
+    let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+    let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+
+    let mem = mem_guard
+        .as_mut()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    let original_rom = orig_guard
+        .as_ref()
+        .map(|m| m.as_slice().to_vec())
+        .unwrap_or_else(|| mem.as_slice().to_vec());
+    let session = ProjectSession {
+        original_rom,
+        current_rom: mem.as_slice().to_vec(),
+        history: commits_guard.clone(),
+    };
+    let target_bytes = session
+        .rom_at_commit(commit_id)
+        .map_err(|e| e.to_string())?;
+    if target_bytes.len() != mem.len() {
+        return Err("Snapshot ROM size mismatch".to_string());
+    }
+    let patches = compute_diff_patches(mem.as_slice(), &target_bytes);
+    let mut changed_bytes = 0usize;
+    let hashes = if patches.is_empty() {
+        mem.hashes().clone()
+    } else {
+        for p in &patches {
+            changed_bytes += p.new_bytes.len();
+            mem.write_slice_deferred_hash(p.offset, &p.new_bytes)
+                .map_err(|e| e.to_string())?;
+        }
+        let label = if commit_id == 0 {
+            "Checkout Original Baseline".to_string()
+        } else {
+            format!("Checkout Snapshot #{commit_id}")
+        };
+        undo_guard.push(label, now_epoch_ms(), patches);
+        state.bump_rom();
+        mem.recompute_hashes().clone()
+    };
+
+    Ok(ProjectCheckoutOutcome {
+        checked_out_id: commit_id,
+        hashes,
+        changed_bytes,
+        undo: undo_guard.status(),
+        commits: summarize_commits(&commits_guard),
+    })
+}
+
+pub fn export_kiviproj_bundle_inner(
+    rom_label: Option<&str>,
+    coupled_links: Vec<CoupledLinkRecord>,
+    state: &AppState,
+) -> Result<String, String> {
+    let docs_guard = lock_or_err(&state.documents, "documents")?;
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let maps_guard = lock_or_err(&state.maps, "maps")?;
+    let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+
+    let mem = mem_guard
+        .as_ref()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    let orig_slice = orig_guard.as_ref().unwrap_or(mem).as_slice();
+    let active_label = rom_label
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            docs_guard
+                .active_id
+                .as_ref()
+                .and_then(|id| docs_guard.docs.iter().find(|d| &d.id == id))
+                .map(|d| d.label.clone())
+        })
+        .unwrap_or_else(|| "Project ROM".to_string());
+
+    let mut history = commits_guard.clone();
+    let mut session = ProjectSession {
+        original_rom: orig_slice.to_vec(),
+        current_rom: mem.as_slice().to_vec(),
+        history: history.clone(),
+    };
+    let uncommitted = session.diff_uncommitted();
+    if !uncommitted.is_empty() {
+        session.commit("Saved Workspace State", now_epoch_ms());
+        history = session.history;
+    }
+
+    let manifest = KiviProjectManifest {
+        format_version: KIVIPROJ_FORMAT_VERSION,
+        rom_label: active_label,
+        base_address: mem.base_address(),
+        original_rom_b64: encode_base64(orig_slice),
+        commits: history,
+        maps: maps_guard.clone(),
+        coupled_links,
+    };
+    serde_json::to_string_pretty(&manifest)
+        .map_err(|e| format!("Failed to serialize .kiviproj bundle: {e}"))
+}
+
+pub fn import_kiviproj_bundle_inner(
+    json_str: &str,
+    state: &AppState,
+) -> Result<ImportedKiviProjectOutcome, String> {
+    if (json_str.len() as u64) > MAX_FILE_READ_BYTES {
+        return Err(format!(
+            "Project bundle exceeds maximum allowed size of {} bytes",
+            MAX_FILE_READ_BYTES
+        ));
+    }
+    let manifest: KiviProjectManifest = serde_json::from_str(json_str)
+        .map_err(|e| format!("Invalid .kiviproj JSON bundle: {e}"))?;
+    if manifest.format_version != KIVIPROJ_FORMAT_VERSION {
+        return Err(format!(
+            "Unsupported .kiviproj version {} (expected {})",
+            manifest.format_version, KIVIPROJ_FORMAT_VERSION
+        ));
+    }
+    if manifest.commits.len() > MAX_PROJECT_COMMITS {
+        return Err("Project bundle contains too many commits".to_string());
+    }
+
+    let original_bytes = decode_base64(&manifest.original_rom_b64)?;
+    if original_bytes.is_empty() {
+        return Err("Project bundle contains an empty baseline ROM".to_string());
+    }
+    if original_bytes.len() > 64 * 1024 * 1024 {
+        return Err("Project bundle ROM exceeds 64 MiB limit".to_string());
+    }
+
+    let mut current_bytes = original_bytes.clone();
+    for commit in &manifest.commits {
+        for delta in &commit.deltas {
+            if delta.address >= current_bytes.len() {
+                return Err(format!(
+                    "Commit #{} delta offset 0x{:X} exceeds ROM length 0x{:X}",
+                    commit.id,
+                    delta.address,
+                    current_bytes.len()
+                ));
+            }
+            current_bytes[delta.address] = delta.new_raw;
+        }
+    }
+
+    let mut orig_mem = ingest_binary(&original_bytes).map_err(|e| e.to_string())?;
+    orig_mem.set_base_address(manifest.base_address);
+    let mut cur_mem = ingest_binary(&current_bytes).map_err(|e| e.to_string())?;
+    cur_mem.set_base_address(manifest.base_address);
+
+    let mut maps = manifest.maps;
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps, cur_mem.as_slice());
+
+    let mut docs_guard = lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+    let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+
+    docs_guard.park_active_into_slot(
+        &mut mem_guard,
+        &mut orig_guard,
+        &mut maps_guard,
+        &mut undo_guard,
+        &mut commits_guard,
+    );
+
+    let new_id = docs_guard.alloc_doc_id();
+    let resolved_label = if manifest.rom_label.trim().is_empty() {
+        format!("Project {new_id}")
+    } else {
+        manifest.rom_label.trim().to_string()
+    };
+
+    docs_guard.docs.push(super::window_io::RomDocumentEntry {
+        id: new_id.clone(),
+        label: resolved_label,
+        file_path: None,
+        memory: None,
+        original_memory: None,
+        maps: Vec::new(),
+        undo: UndoHistory::default(),
+        project_commits: Vec::new(),
+    });
+    *orig_guard = Some(orig_mem);
+    *mem_guard = Some(cur_mem);
+    *maps_guard = maps.clone();
+    undo_guard.clear();
+    *commits_guard = manifest.commits;
+    docs_guard.active_id = Some(new_id);
+    let rev = state.bump_both();
+
+    let session = build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        rev,
+    );
+    let commits = summarize_commits(&commits_guard);
+
+    Ok(ImportedKiviProjectOutcome {
+        session,
+        commits,
+        maps,
+        coupled_links: manifest.coupled_links,
+    })
+}
+
+#[tauri::command]
+pub fn project_commit_snapshot(
+    message: String,
+    state: State<'_, AppState>,
+) -> Result<ProjectSnapshotOutcome, String> {
+    project_commit_snapshot_inner(&message, &state)
+}
+
+#[tauri::command]
+pub fn project_list_snapshots(
+    state: State<'_, AppState>,
+) -> Result<Vec<ProjectCommitSummary>, String> {
+    project_list_snapshots_inner(&state)
+}
+
+#[tauri::command]
+pub fn project_checkout_snapshot(
+    commit_id: usize,
+    state: State<'_, AppState>,
+) -> Result<ProjectCheckoutOutcome, String> {
+    project_checkout_snapshot_inner(commit_id, &state)
+}
+
+#[tauri::command]
+pub fn export_kiviproj_bundle(
+    rom_label: Option<String>,
+    coupled_links: Vec<CoupledLinkRecord>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    export_kiviproj_bundle_inner(rom_label.as_deref(), coupled_links, &state)
+}
+
+#[tauri::command]
+pub fn import_kiviproj_bundle(
+    json_str: String,
+    state: State<'_, AppState>,
+) -> Result<ImportedKiviProjectOutcome, String> {
+    import_kiviproj_bundle_inner(&json_str, &state)
+}

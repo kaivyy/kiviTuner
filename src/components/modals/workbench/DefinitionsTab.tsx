@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Download, Upload } from 'lucide-react';
 import type { MapDef } from '../../../types/kivi';
 import type {
@@ -11,6 +11,7 @@ import {
   bridgeExportKpAr,
   bridgeExportEcuIni,
   bridgeExportXdfXml,
+  bridgeImportOlsProject,
   bridgeParseKpFile,
   bridgeParseOlsProject,
   bridgeParseEcuXml,
@@ -19,6 +20,12 @@ import {
   type OlsProjectSummary,
   type EcuIniSummary,
 } from '../../../lib/bridge/ecuToolsBridge';
+import {
+  bridgeImportA2lDefinitions,
+  bridgeImportDamosDefinitions,
+} from '../../../lib/workbenchBridge';
+import { exportDefinitions } from '../../../lib/exportHelpers';
+import { definitionsToWorkspaceMaps, hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
 import { a2lEntryToMapDef, damosEntryToMapDef } from '../calibrationWorkbenchController';
 import { useMapStore } from '../../../stores/useMapStore';
 
@@ -67,14 +74,27 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
 }) => {
   const filterLower = defFilter.trim().toLowerCase();
   const romLoaded = useMapStore((s) => s.romLoaded);
+  const romSize = useMapStore((s) => s.romSize);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const storeMaps = useMapStore((s) => s.maps);
+  const opSeqRef = useRef(0);
+  const romEpochRef = useRef({ activeDocId, romRevision });
+  romEpochRef.current = { activeDocId, romRevision };
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
   const [binaryFileBytes, setBinaryFileBytes] = useState<Uint8Array | null>(null);
+  const [selectedOlsVersion, setSelectedOlsVersion] = useState(0);
   const [extraDefSummary, setExtraDefSummary] = useState<DefinitionImportSummary | null>(null);
   const [iniSummary, setIniSummary] = useState<EcuIniSummary | null>(null);
   const [olsSummary, setOlsSummary] = useState<OlsProjectSummary | null>(null);
   const [extraError, setExtraError] = useState<string | null>(null);
   const [extraBusy, setExtraBusy] = useState(false);
+
+  useEffect(() => {
+    opSeqRef.current += 1;
+    setExtraBusy(false);
+    setExtraError(null);
+  }, [activeDocId]);
 
   const isExtendedFormat =
     defFormat === 'ecu_xml' ||
@@ -87,11 +107,13 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
       onParseDef();
       return;
     }
+    const seq = ++opSeqRef.current;
     setExtraBusy(true);
     setExtraError(null);
     try {
       if (defFormat === 'ecu_xml') {
         const res = await bridgeParseEcuXml(defText, false);
+        if (seq !== opSeqRef.current) return;
         if (!res) {
           setExtraError('Requires the kiviTuner desktop application.');
           return;
@@ -102,6 +124,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         onInfo(`Parsed ECU XML (${res.label}): ${res.table_count} tables.`);
       } else if (defFormat === 'ini') {
         const res = await bridgeParseEcuIni(defText, [], false);
+        if (seq !== opSeqRef.current) return;
         if (!res) {
           setExtraError('Requires the kiviTuner desktop application.');
           return;
@@ -113,6 +136,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
       } else if (defFormat === 'kp') {
         const bytes = binaryFileBytes ?? new TextEncoder().encode(defText);
         const res = await bridgeParseKpFile(bytes, false);
+        if (seq !== opSeqRef.current) return;
         if (!res) {
           setExtraError('Requires the kiviTuner desktop application.');
           return;
@@ -127,19 +151,22 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           return;
         }
         const res = await bridgeParseOlsProject(binaryFileBytes);
+        if (seq !== opSeqRef.current) return;
         if (!res) {
           setExtraError('Requires the kiviTuner desktop application.');
           return;
         }
         setOlsSummary(res);
+        setSelectedOlsVersion(0);
         setExtraDefSummary(null);
         setIniSummary(null);
         onInfo(`Parsed .ols project (${res.make} ${res.model}): ${res.maps.length} maps.`);
       }
     } catch (err) {
+      if (seq !== opSeqRef.current) return;
       setExtraError(err instanceof Error ? err.message : String(err));
     } finally {
-      setExtraBusy(false);
+      if (seq === opSeqRef.current) setExtraBusy(false);
     }
   };
 
@@ -160,15 +187,14 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               disabled={extraBusy || storeMaps.length === 0}
               onClick={() =>
                 void (async () => {
-                  const text =
+                  let text =
                     fmt === 'xdf'
                       ? await bridgeExportXdfXml('kiviTuner Calibration Export', storeMaps)
                       : fmt === 'ini'
                       ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
                       : await bridgeExportKpAr('kiviTuner', storeMaps);
                   if (!text) {
-                    setExtraError('Requires the kiviTuner desktop application.');
-                    return;
+                    text = exportDefinitions(storeMaps, fmt, romSize || rom?.length || 0).content;
                   }
                   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
                   const url = URL.createObjectURL(blob);
@@ -272,7 +298,11 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         />
       )}
 
-      {a2lSummary && (
+      {a2lSummary && (() => {
+        const filteredA2l = a2lSummary.entries.filter((e) =>
+          e.name.toLowerCase().includes(filterLower)
+        );
+        return (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-kiviSecondary">
             <span>
@@ -285,17 +315,30 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => {
-                const imported = a2lSummary.entries
-                  .filter((e) => e.name.toLowerCase().includes(filterLower))
-                  .slice(0, 200)
-                  .map((e) => a2lEntryToMapDef(e, baseOffset));
-                onAddMaps(imported, true);
-                onInfo(`Imported ${imported.length} A2L maps into sidebar.`);
-              }}
-              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent"
+              disabled={extraBusy}
+              onClick={() =>
+                void (async () => {
+                  const seq = ++opSeqRef.current;
+                  setExtraBusy(true);
+                  try {
+                    const full = await bridgeImportA2lDefinitions(defText, baseOffset, false);
+                    if (seq !== opSeqRef.current) return;
+                    const imported = full
+                      ? full.filter((m) => m.name.toLowerCase().includes(filterLower))
+                      : filteredA2l.map((e) => a2lEntryToMapDef(e, baseOffset));
+                    onAddMaps(imported, true);
+                    onInfo(`Imported ${imported.length} A2L maps into sidebar.`);
+                  } catch (err) {
+                    if (seq !== opSeqRef.current) return;
+                    setExtraError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    if (seq === opSeqRef.current) setExtraBusy(false);
+                  }
+                })()
+              }
+              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent disabled:opacity-40"
             >
-              Import Filtered (max 200)
+              Import Filtered ({filteredA2l.length})
             </button>
           </div>
           <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
@@ -310,9 +353,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                 </tr>
               </thead>
               <tbody className="text-kiviInk">
-                {a2lSummary.entries
-                  .filter((e) => e.name.toLowerCase().includes(filterLower))
-                  .slice(0, 100)
+                {filteredA2l
+                  .slice(0, 150)
                   .map((entry, idx) => (
                     <tr key={idx} className="border-t border-kiviBorder">
                       <td className="px-2 py-1">{entry.name}</td>
@@ -334,11 +376,21 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                   ))}
               </tbody>
             </table>
+            {filteredA2l.length > 150 && (
+              <div className="border-t border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviMuted">
+                Showing first 150 of {filteredA2l.length} entries (Import Filtered loads all {filteredA2l.length}).
+              </div>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
-      {damosSummary && (
+      {damosSummary && (() => {
+        const filteredDamos = damosSummary.entries.filter((e) =>
+          e.name.toLowerCase().includes(filterLower)
+        );
+        return (
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-kiviSecondary">
             <span>
@@ -347,17 +399,30 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             </span>
             <button
               type="button"
-              onClick={() => {
-                const imported = damosSummary.entries
-                  .filter((e) => e.name.toLowerCase().includes(filterLower))
-                  .slice(0, 200)
-                  .map((e) => damosEntryToMapDef(e, baseOffset));
-                onAddMaps(imported, true);
-                onInfo(`Imported ${imported.length} DAMOS maps into sidebar.`);
-              }}
-              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent"
+              disabled={extraBusy}
+              onClick={() =>
+                void (async () => {
+                  const seq = ++opSeqRef.current;
+                  setExtraBusy(true);
+                  try {
+                    const full = await bridgeImportDamosDefinitions(defText, baseOffset, false);
+                    if (seq !== opSeqRef.current) return;
+                    const imported = full
+                      ? full.filter((m) => m.name.toLowerCase().includes(filterLower))
+                      : filteredDamos.map((e) => damosEntryToMapDef(e, baseOffset));
+                    onAddMaps(imported, true);
+                    onInfo(`Imported ${imported.length} DAMOS maps into sidebar.`);
+                  } catch (err) {
+                    if (seq !== opSeqRef.current) return;
+                    setExtraError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    if (seq === opSeqRef.current) setExtraBusy(false);
+                  }
+                })()
+              }
+              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent disabled:opacity-40"
             >
-              Import Filtered (max 200)
+              Import Filtered ({filteredDamos.length})
             </button>
           </div>
           <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
@@ -371,9 +436,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                 </tr>
               </thead>
               <tbody className="text-kiviInk">
-                {damosSummary.entries
-                  .filter((e) => e.name.toLowerCase().includes(filterLower))
-                  .slice(0, 100)
+                {filteredDamos
+                  .slice(0, 150)
                   .map((entry, idx) => (
                     <tr key={idx} className="border-t border-kiviBorder">
                       <td className="px-2 py-1">{entry.name}</td>
@@ -394,9 +458,15 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                   ))}
               </tbody>
             </table>
+            {filteredDamos.length > 150 && (
+              <div className="border-t border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviMuted">
+                Showing first 150 of {filteredDamos.length} entries (Import Filtered loads all {filteredDamos.length}).
+              </div>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {xdfSummary && (
         <div className="space-y-3">
@@ -406,13 +476,32 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               {xdfSummary.flags.length} flags, {xdfSummary.patches.length} patches,{' '}
               {xdfSummary.checksums.length} checksums
             </span>
-            {xdfSummary.maps.length > 0 && (
+            {(xdfSummary.maps.length > 0 ||
+              xdfSummary.constants.length > 0 ||
+              xdfSummary.flags.length > 0) && (
               <button
                 type="button"
-                onClick={() => onAddMaps(xdfSummary.maps, true)}
+                onClick={() => {
+                  const rawMaps = definitionsToWorkspaceMaps({
+                    maps: xdfSummary.maps,
+                    constants: xdfSummary.constants,
+                    flags: xdfSummary.flags,
+                    patches: xdfSummary.patches,
+                    checksums: xdfSummary.checksums,
+                    functions: [],
+                  });
+                  const finalMaps = rom ? hydrateMapsAxesFromRom(rawMaps, rom) : rawMaps;
+                  useMapStore
+                    .getState()
+                    .setXdfMetadata(xdfSummary.patches, xdfSummary.checksums);
+                  onAddMaps(finalMaps, true);
+                  onInfo(
+                    `Loaded ${finalMaps.length} XDF items, ${xdfSummary.patches.length} patch(es), ${xdfSummary.checksums.length} checksum(s).`
+                  );
+                }}
                 className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent"
               >
-                Load Maps ({xdfSummary.maps.length})
+                Load Maps ({xdfSummary.maps.length + xdfSummary.constants.length + xdfSummary.flags.length})
               </button>
             )}
           </div>
@@ -538,8 +627,83 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             OLS v{olsSummary.format_version} | {olsSummary.make} {olsSummary.model} | ECU:{' '}
             {olsSummary.ecu_name} | HW: {olsSummary.hw_number} | SW: {olsSummary.sw_number}
           </div>
-          <div>
-            Versions: {olsSummary.versions.length} | Maps: {olsSummary.maps.length}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              Versions: {olsSummary.versions.length} | Maps: {olsSummary.maps.length}
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {olsSummary.versions.length > 0 && (
+                <select
+                  aria-label="OLS Version"
+                  value={selectedOlsVersion}
+                  onChange={(e) => setSelectedOlsVersion(Number(e.target.value) || 0)}
+                  className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[10px] text-kiviInk"
+                >
+                  {olsSummary.versions.map((v) => (
+                    <option key={v.index} value={v.index}>
+                      {v.name} (0x{v.base_address.toString(16).toUpperCase()}, {v.byte_len} B)
+                    </option>
+                  ))}
+                </select>
+              )}
+              {(olsSummary.map_defs?.length ?? 0) > 0 && (
+                <button
+                  type="button"
+                  disabled={extraBusy}
+                  onClick={() => {
+                    const defs = olsSummary.map_defs ?? [];
+                    onAddMaps(defs, true);
+                    onInfo(`Imported ${defs.length} .ols map(s) into sidebar.`);
+                  }}
+                  className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent disabled:opacity-40"
+                >
+                  Import .ols Maps ({olsSummary.map_defs?.length ?? 0})
+                </button>
+              )}
+              {binaryFileBytes && olsSummary.versions.length > 0 && (
+                <button
+                  type="button"
+                  disabled={extraBusy}
+                  onClick={() =>
+                    void (async () => {
+                      const seq = ++opSeqRef.current;
+                      const expectedDoc = activeDocId;
+                      setExtraBusy(true);
+                      setExtraError(null);
+                      try {
+                        const res = await bridgeImportOlsProject(
+                          binaryFileBytes,
+                          selectedOlsVersion,
+                          true,
+                          true
+                        );
+                        if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) {
+                          return;
+                        }
+                        if (!res) {
+                          setExtraError('Requires the kiviTuner desktop application.');
+                          return;
+                        }
+                        await useMapStore.getState().refreshRomSession();
+                        if (seq !== opSeqRef.current) return;
+                        onAddMaps(res.maps, true);
+                        onInfo(
+                          `Loaded OLS ROM (${res.loaded_rom_len ?? 0} B) & ${res.maps.length} map(s).`
+                        );
+                      } catch (err) {
+                        if (seq !== opSeqRef.current) return;
+                        setExtraError(err instanceof Error ? err.message : String(err));
+                      } finally {
+                        if (seq === opSeqRef.current) setExtraBusy(false);
+                      }
+                    })()
+                  }
+                  className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-2.5 py-1 text-kiviGreen disabled:opacity-40"
+                >
+                  Load Version ROM + Maps
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

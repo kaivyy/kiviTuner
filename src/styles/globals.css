@@ -162,30 +162,14 @@ body {
 }
 
 .kivi-tab-scrollbar {
-  scrollbar-width: thin;
-  scrollbar-color: var(--kivi-scroll-thumb) transparent;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
 }
 
 .kivi-tab-scrollbar::-webkit-scrollbar {
-  height: 4px;
-}
-
-.kivi-tab-scrollbar::-webkit-scrollbar-track,
-.kivi-tab-scrollbar::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.kivi-tab-scrollbar::-webkit-scrollbar-thumb {
-  background-color: var(--kivi-scroll-thumb);
-  border-radius: 9999px;
-}
-
-.kivi-tab-scrollbar::-webkit-scrollbar-thumb:hover {
-  background-color: var(--kivi-scroll-thumb-hover);
-}
-
-.kivi-tab-scrollbar::-webkit-scrollbar-thumb:active {
-  background-color: var(--kivi-scroll-thumb-active);
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 * {

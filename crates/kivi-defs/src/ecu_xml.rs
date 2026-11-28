@@ -316,6 +316,7 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                 address,
                 dtype: DType::U8,
                 mask,
+                ..Default::default()
             });
             continue;
         }
@@ -378,6 +379,7 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                     endian,
                     scaling: ax_scaling,
                     values: vals,
+                    ..Default::default()
                 }
             } else if let Some(ax_addr) =
                 parse_hex_addr(ax.attrs.get("storageaddress").map(String::as_str))
@@ -390,6 +392,7 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                     endian: aend,
                     scaling: ax_scaling,
                     values: Vec::new(),
+                    ..Default::default()
                 }
             } else {
                 continue;
@@ -416,6 +419,7 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
             scaling,
             x_axis,
             y_axis,
+            ..Default::default()
         });
     }
 

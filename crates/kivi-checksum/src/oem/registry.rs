@@ -2,8 +2,8 @@
 //! motorcycle engines (`multi_ecu::*`) without duplicating any implementation.
 
 use super::{
-    bosch_edc15, bosch_edc16, gm_pcm, siemens_bmw, subaru_hitachi_mitsu, vag_haldex_me7,
-    OemAlgorithmInfo, OemChecksumBlock, OemChecksumReport,
+    bosch_edc15, bosch_edc16, gm_pcm, siemens_bmw, subaru_hitachi_mitsu, suzuki_rh850,
+    vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo, OemChecksumBlock, OemChecksumReport,
 };
 use crate::multi_ecu::{
     auto_detect_checksums as auto_detect_moto, list_supported_checksum_engines,
@@ -37,6 +37,8 @@ fn convert_moto_match(m: DetectedChecksumMatch) -> OemChecksumReport {
         blocks,
         all_ok: m.all_ok,
         notes: if m.notes.is_empty() { vec![] } else { vec![m.notes] },
+        coverage: m.coverage,
+        flasher_may_be_required: m.flasher_may_be_required,
     }
 }
 
@@ -50,16 +52,29 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Motorcycle OEM".to_string(),
             supports_repair: true,
             description: info.description,
+            coverage: info.coverage,
+            flasher_may_be_required: info.flasher_may_be_required,
         })
         .collect();
 
     out.extend([
+        OemAlgorithmInfo {
+            id: "suzuki_denso_rh850".to_string(),
+            name: "Suzuki Denso RH850 (Field-1 CRC-16/CCITT)".to_string(),
+            family: "Suzuki Denso".to_string(),
+            supports_repair: true,
+            description: "2 MiB RH850 trailer CRC-16/CCITT-FALSE @0x1FFAFE (partial; Field B/C external)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
         OemAlgorithmInfo {
             id: "bmw_ms41".to_string(),
             name: "BMW Siemens MS41".to_string(),
             family: "Siemens BMW".to_string(),
             supports_repair: true,
             description: "256 KiB full / 24 KiB partial CRC-16/ARC boot & calibration tables".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "bmw_ms43".to_string(),
@@ -67,6 +82,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Siemens BMW".to_string(),
             supports_repair: true,
             description: "512 KiB boot/program/calibration CRC-16/ARC descriptors".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "bmw_gs20".to_string(),
@@ -74,6 +91,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Siemens BMW".to_string(),
             supports_repair: true,
             description: "64 KiB calibration (BE16 @0x0D) / 256 KiB program CRC-16/ARC".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "bmw_smg2".to_string(),
@@ -81,6 +100,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Siemens BMW".to_string(),
             supports_repair: true,
             description: "32 KiB data CRC-16/ARC init 0x7878 @8320".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "mini_ems2k".to_string(),
@@ -88,6 +109,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Siemens BMW".to_string(),
             supports_repair: true,
             description: "512 KiB 3x CRC-16/ARC (calibration @0x77FE0 repairable)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "gm_pcm".to_string(),
@@ -95,6 +118,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "GM Delco".to_string(),
             supports_repair: true,
             description: "Auto-detects GM segment word sums and E38/E39/E92 CRC-16 CVNs".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "bosch_edc15".to_string(),
@@ -102,6 +127,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch EDC15".to_string(),
             supports_repair: true,
             description: "TDI v4.1 / v4.1v2 / v4.1-2002 rotating XOR/sub zone checksums".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "bosch_edc16".to_string(),
@@ -109,6 +136,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch EDC16".to_string(),
             supports_repair: true,
             description: "Descriptor-based BE32 sum = 0xD01FE500 across 0x100-aligned regions".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "vag_haldex_cal".to_string(),
@@ -116,6 +145,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "VAG Haldex".to_string(),
             supports_repair: true,
             description: "16-bit LE one's-complement word sum stored @0x18".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "vag_haldex_asw".to_string(),
@@ -123,13 +154,17 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "VAG Haldex".to_string(),
             supports_repair: true,
             description: "16-bit LE one's-complement word sum stored @0x208".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "vag_me7xx_crc".to_string(),
             name: "VAG Bosch ME7.XX CRC-32".to_string(),
             family: "Bosch ME7".to_string(),
             supports_repair: true,
-            description: "IronFelix C166 signature-driven 3-zone ME7.x CRC-32 verifier & repair".to_string(),
+            description: "C166 signature-driven 3-zone ME7.x CRC-32 verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "bosch_me3x".to_string(),
@@ -137,6 +172,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch Legacy".to_string(),
             supports_repair: true,
             description: "128/256 KiB page-marker byte sum verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "bosch_m797".to_string(),
@@ -144,6 +181,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch M7.9".to_string(),
             supports_repair: true,
             description: "512 KiB 5-zone LE16 sum @0x7FFE0 verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "bosch_china_m797".to_string(),
@@ -151,6 +190,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch M7.9".to_string(),
             supports_repair: true,
             description: "1 MiB 2-zone LE16 sum @0xFFFE8 verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "bosch_me745".to_string(),
@@ -158,6 +199,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Bosch ME7".to_string(),
             supports_repair: true,
             description: "832 KiB page blocks + 3x CRC-32 verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "sagem_samand".to_string(),
@@ -165,6 +208,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Sagem".to_string(),
             supports_repair: true,
             description: "832 KiB dual sum8 main & tail verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_denso_sh7xxx".to_string(),
@@ -172,6 +217,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru Denso".to_string(),
             supports_repair: true,
             description: "Auto-discovered 12-byte BE descriptors (inclusive end + diesel overrides)".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_m32r_kline".to_string(),
@@ -179,6 +226,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru Hitachi".to_string(),
             supports_repair: true,
             description: "512 KiB sum8/xor8 + 0x5AA5 balance @0x7FFFA".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_m32r_can".to_string(),
@@ -186,6 +235,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru Hitachi".to_string(),
             supports_repair: true,
             description: "512 KiB multi-zone BE32 sum/XOR + 0x5AA5 balance".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_sh7058".to_string(),
@@ -193,6 +244,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru Hitachi".to_string(),
             supports_repair: true,
             description: "1 MiB multi-zone BE32 sum/XOR + 0x5AA5A55A balance @0xFFFF8".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_sh72543r".to_string(),
@@ -200,6 +253,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru Hitachi".to_string(),
             supports_repair: true,
             description: "2 MiB BE16 sum = 0x5AA5 balanced @0x1FFFFE".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_tcu_m32r".to_string(),
@@ -207,6 +262,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru TCU".to_string(),
             supports_repair: true,
             description: "BE32 @0x8020 balance + two's complement @0x8000".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "subaru_denso_tcu_sh7055".to_string(),
@@ -214,6 +271,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Subaru TCU".to_string(),
             supports_repair: true,
             description: "512 KiB 12-area BE16 sum = 0x5AA5 @0x7FFF4".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
             id: "mitsu_mh8104_tcu".to_string(),
@@ -221,6 +280,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             family: "Mitsubishi TCU".to_string(),
             supports_repair: true,
             description: "512 KiB BE32 balance @0x81FC -> 0x5AA45AAB".to_string(),
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
     ]);
     out
@@ -249,6 +310,7 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         vag_haldex_me7::verify_citroen_me745(rom),
         vag_haldex_me7::verify_sagem_samand(rom),
         subaru_hitachi_mitsu::verify_subaru_denso_auto(rom),
+        suzuki_rh850::verify_suzuki_rh850(rom),
     ]
     .into_iter()
     .flatten()
@@ -263,6 +325,7 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         return Ok(convert_moto_match(m));
     }
     let opt = match algorithm_id {
+        "suzuki_denso_rh850" => suzuki_rh850::verify_suzuki_rh850(rom),
         "bmw_ms41" => siemens_bmw::verify_ms41(rom),
         "bmw_ms43" => siemens_bmw::verify_ms43(rom),
         "bmw_gs20" => siemens_bmw::verify_gs20(rom),
@@ -297,6 +360,7 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         return Ok((bytes, convert_moto_match(m)));
     }
     match algorithm_id {
+        "suzuki_denso_rh850" => suzuki_rh850::repair_suzuki_rh850(rom),
         "bmw_ms41" => siemens_bmw::repair_ms41(rom),
         "bmw_ms43" => siemens_bmw::repair_ms43(rom),
         "bmw_gs20" => siemens_bmw::repair_gs20(rom),

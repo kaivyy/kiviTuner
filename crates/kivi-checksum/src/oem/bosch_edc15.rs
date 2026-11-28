@@ -2,7 +2,7 @@
 //!
 //! Ported from ZedSuite's `edc15p-checksum.ts`.
 
-use super::{find_subslice, u32_le, write_u32_le, OemChecksumBlock, OemChecksumReport};
+use super::{find_subslice, u32_le, write_u32_le, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 
 const MIN_EDC15_SIZE: usize = 0x80000;
 const V41_SIG: [u8; 11] = [0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x56, 0x34, 0x2E, 0x31];
@@ -310,6 +310,8 @@ pub fn verify_edc15(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 

@@ -13,7 +13,13 @@ import type { WorkspaceTab, WorkspaceTabKind } from '../../stores/useWorkspaceTa
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { isDesktopApp, type DetectedMapCandidate, type DiffRegion } from '../../lib/tauriBridge';
 import { bridgeOpenWorkspaceTabWindow } from '../../lib/windowControlsBridge';
-import type { CellDisplayMode, MarkedRange, SelectionRange, TablePalette } from '../editor';
+import type {
+  CellDisplayMode,
+  HexCreateMapHint,
+  MarkedRange,
+  SelectionRange,
+  TablePalette,
+} from '../editor';
 import { WorkspaceTabContent } from './WorkspaceTabContent';
 
 export interface DetachedWorkspaceWindowProps {
@@ -26,7 +32,7 @@ export interface DetachedWorkspaceWindowProps {
   onPaletteChange: (palette: TablePalette) => void;
   hexMarks: MarkedRange[];
   hexJumpAddress: number | null;
-  onCreateMapFromHex: (startAddress: number, byteLength: number) => void;
+  onCreateMapFromHex: (startAddress: number, byteLength: number, hint?: HexCreateMapHint) => void;
   onPatchByte: (offset: number, value: number) => Promise<boolean> | boolean | void;
   waveformPitch: number;
   onWaveformPitchChange: (pitch: number) => void;

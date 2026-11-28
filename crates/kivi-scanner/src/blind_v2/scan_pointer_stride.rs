@@ -36,6 +36,16 @@ pub(super) fn scan_pointer_stride_tables_with_anchors(
     anchors: &[Anchors],
     opts: &BlindV2Options,
 ) -> Vec<BlindV2Candidate> {
+    scan_pointer_stride_tables_with_virtual(rom, anchors, &[], opts)
+}
+
+/// Discovers 2-D tables from both physical-offset pointer arrays and virtual-base pointer arrays.
+pub(super) fn scan_pointer_stride_tables_with_virtual(
+    rom: &[u8],
+    anchors: &[Anchors],
+    virtual_vptrs: &[(usize, usize, bool)],
+    opts: &BlindV2Options,
+) -> Vec<BlindV2Candidate> {
     // Dedup target addresses; first anchor slice in `anchors` matches dominant ROM endianness.
     let mut target_map: BTreeMap<usize, (usize, bool)> = BTreeMap::new();
     for anc in anchors {
@@ -43,7 +53,6 @@ pub(super) fn scan_pointer_stride_tables_with_anchors(
         if targets.is_empty() {
             continue;
         }
-        // Detect anchor endianness via a probe: BE anchors come first when dom_be, LE first otherwise.
         let anc_is_be = std::ptr::eq(anc, &anchors[0])
             && rom.len() >= 65_536
             && matches!(
@@ -60,6 +69,9 @@ pub(super) fn scan_pointer_stride_tables_with_anchors(
         for (addr, stride) in targets {
             target_map.entry(addr).or_insert((stride, le));
         }
+    }
+    for &(addr, stride, le) in virtual_vptrs {
+        target_map.entry(addr).or_insert((stride, le));
     }
     if target_map.is_empty() {
         return Vec::new();
@@ -143,6 +155,7 @@ pub(super) fn scan_pointer_stride_tables_with_anchors(
                             little_endian: cfg_le,
                             dtype_label: decoded.label.to_string(),
                             is_curve: false,
+                            is_flat: false,
                             x_axis: None,
                             y_axis: None,
                             smoothness: decoded.mdsd,
@@ -228,6 +241,50 @@ pub(super) fn snap_candidates_to_strong_anchors(
         if let Some((target, mdsd)) = best_snap {
             cand.address = target;
             cand.smoothness = mdsd;
+        }
+    }
+}
+
+/// Snaps shifted prefiltered 2-D candidates onto Mini-Ghidra CPU cross-reference targets within `+-32 B`
+/// when decoding at the exact referenced start maintains or improves smoothness.
+pub(super) fn snap_candidates_to_code_xrefs(
+    rom: &[u8],
+    cands: &mut [BlindV2Candidate],
+    xrefs: &crate::code_xref::CodeXrefReport,
+) {
+    if xrefs.target_offsets.is_empty() {
+        return;
+    }
+    for cand in cands.iter_mut() {
+        if cand.is_curve || cand.detection_source != "prefiltered_2d_v2" {
+            continue;
+        }
+        let Some(target) = xrefs.nearest_target(cand.address, 32) else {
+            continue;
+        };
+        if target == cand.address || !target.is_multiple_of(cand.elem_bytes.min(2)) {
+            continue;
+        }
+        let is_float = cand.dtype_label.starts_with("f32");
+        let is_signed = cand.dtype_label.starts_with("i16") || cand.dtype_label == "i8";
+        let Some(decoded) = try_decode_z_surface(
+            rom,
+            ZSurfaceSpec {
+                offset: target,
+                rows: cand.rows,
+                cols: cand.cols,
+                elem_bytes: cand.elem_bytes,
+                le: cand.little_endian,
+                is_signed,
+                is_float,
+            },
+        ) else {
+            continue;
+        };
+        if decoded.mdsd <= cand.smoothness * 1.02 {
+            cand.address = target;
+            cand.smoothness = decoded.mdsd;
+            cand.status = DiscoveryStatus::StructurallySupported;
         }
     }
 }

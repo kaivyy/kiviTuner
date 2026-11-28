@@ -7,14 +7,17 @@ import {
   formatRawRepresentations,
   isBitmaskFlagMap,
   toggleBitValue,
+  toggleMaskBits,
 } from './scalarFlagModel';
 
 export interface ScalarFlagEditorProps {
   mapDef: MapDef;
   value: number;
   baseValue?: number | null;
+  rawValue?: number | null;
   readOnly?: boolean;
   onCommitValue: (nextValue: number) => void;
+  onCommitRawValue?: (nextRaw: number) => void;
   onRevert?: () => void;
   onEditProperties?: () => void;
   onSwitchToGrid: () => void;
@@ -22,39 +25,54 @@ export interface ScalarFlagEditorProps {
 
 /**
  * Dedicated 1x1 Scalar Constant & Bitmask Flag Editor.
- * Keeps `tabular-nums` alignment and provides one-click fallback to the raw 1x1 grid.
+ * Displays synchronized scaled values and true raw ROM bytes/bitmasks without scaling drift.
  */
 export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   mapDef,
   value,
   baseValue = null,
+  rawValue = null,
   readOnly = false,
   onCommitValue,
+  onCommitRawValue,
   onRevert,
   onEditProperties,
   onSwitchToGrid,
 }) => {
   const decimals = mapDef.scaling.decimals ?? 2;
   const unit = mapDef.scaling.unit || 'raw';
-  const bitWidth = dtypeBitWidth(mapDef.dtype);
-  const flagWidth: 8 | 16 = bitWidth === 8 ? 8 : 16;
+  const flagWidth = dtypeBitWidth(mapDef.dtype);
   const preferFlags = isBitmaskFlagMap(mapDef);
+  const hasExplicitMask =
+    mapDef.bit_mask !== null && mapDef.bit_mask !== undefined && mapDef.bit_mask !== 0;
+  const effectiveRaw =
+    rawValue !== null && rawValue !== undefined && Number.isFinite(rawValue) ? rawValue : value;
+  const rawFormats = formatRawRepresentations(effectiveRaw, mapDef.dtype);
   const stepSize = decimals > 0 ? Number((1 / Math.pow(10, Math.min(2, decimals))).toFixed(2)) : 1;
 
   const [draft, setDraft] = useState(() => value.toFixed(decimals));
-  const [showBitmaskPanel, setShowBitmaskPanel] = useState<boolean>(preferFlags || bitWidth <= 16);
+  const [rawHexDraft, setRawHexDraft] = useState(() => rawFormats.hex);
+  const [showBitmaskPanel, setShowBitmaskPanel] = useState<boolean>(preferFlags || flagWidth <= 16);
 
   useEffect(() => {
     setDraft(Number.isFinite(value) ? value.toFixed(decimals) : '0');
   }, [value, decimals, mapDef.id]);
 
   useEffect(() => {
+    setRawHexDraft(rawFormats.hex);
+  }, [rawFormats.hex, mapDef.id]);
+
+  useEffect(() => {
     setShowBitmaskPanel(isBitmaskFlagMap(mapDef) || dtypeBitWidth(mapDef.dtype) <= 16);
   }, [mapDef]);
 
-  const rawFormats = formatRawRepresentations(value, mapDef.dtype);
-  const bitItems = decodeBitmask(value, flagWidth);
+  const bitItems = decodeBitmask(effectiveRaw, flagWidth);
   const activeBitsCount = bitItems.filter((b) => b.enabled).length;
+
+  const maskFlagActive = hasExplicitMask
+    ? (BigInt.asUintN(flagWidth, BigInt(Math.trunc(effectiveRaw))) &
+        BigInt.asUintN(flagWidth, BigInt(mapDef.bit_mask! >>> 0))) !== 0n
+    : false;
 
   const delta = baseValue !== null && baseValue !== undefined ? value - baseValue : null;
   const pctDelta =
@@ -62,12 +80,41 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
       ? (delta / Math.abs(baseValue)) * 100
       : null;
 
+  const commitRawOrScaled = (nextRaw: number) => {
+    if (onCommitRawValue) {
+      onCommitRawValue(nextRaw);
+    } else {
+      onCommitValue(nextRaw);
+    }
+  };
+
   const handleApplyInput = (e: React.FormEvent) => {
     e.preventDefault();
     if (readOnly) return;
     const parsed = Number.parseFloat(draft);
     if (!Number.isFinite(parsed)) return;
     onCommitValue(Number(parsed.toFixed(decimals)));
+  };
+
+  const handleApplyRawHex = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (readOnly) return;
+    const clean = rawHexDraft.trim().replace(/^0x/i, '');
+    if (!/^[0-9a-fA-F]+$/.test(clean)) return;
+    const parsedInt = Number.parseInt(clean, 16);
+    if (!Number.isFinite(parsedInt)) return;
+    if (mapDef.dtype === 'f32') {
+      const buf = new ArrayBuffer(4);
+      const dv = new DataView(buf);
+      dv.setUint32(0, parsedInt >>> 0, false);
+      const fVal = dv.getFloat32(0, false);
+      if (Number.isFinite(fVal)) commitRawOrScaled(fVal);
+      return;
+    }
+    const uBig = BigInt.asUintN(flagWidth, BigInt(parsedInt >>> 0));
+    const isSigned = mapDef.dtype.startsWith('i');
+    const signedVal = isSigned ? Number(BigInt.asIntN(flagWidth, uBig)) : Number(uBig);
+    commitRawOrScaled(signedVal);
   };
 
   return (
@@ -134,6 +181,40 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
         </div>
       </div>
 
+      {/* Dedicated XDF Flag Mask Banner */}
+      {hasExplicitMask && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kiviAccent/40 bg-kiviBg px-3.5 py-2.5">
+          <div className="flex items-center gap-2.5">
+            <ToggleLeft className="h-4 w-4 text-kiviAccent" />
+            <div>
+              <div className="text-xs font-semibold text-kiviInk">
+                Flag Mask Switch: 0x{(mapDef.bit_mask! >>> 0).toString(16).toUpperCase().padStart(flagWidth / 4, '0')}
+              </div>
+              <div className="text-[10px] text-kiviMuted">
+                Modifies only the masked bit(s) while preserving all surrounding bits at this offset.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={readOnly}
+            aria-pressed={maskFlagActive}
+            data-testid="flag-mask-toggle"
+            onClick={() => {
+              const nextRaw = toggleMaskBits(effectiveRaw, mapDef.bit_mask!, flagWidth);
+              commitRawOrScaled(nextRaw);
+            }}
+            className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
+              maskFlagActive
+                ? 'border-kiviGreen/70 bg-kiviGreen/20 text-kiviGreen'
+                : 'border-kiviBorder bg-kiviSurface text-kiviSecondary hover:text-kiviInk'
+            }`}
+          >
+            <span>{maskFlagActive ? 'FLAG SET (ON)' : 'FLAG CLEAR (OFF)'}</span>
+          </button>
+        </div>
+      )}
+
       {/* Main 2-Column Cockpits: Calibrated Scalar + Bitmask Flags */}
       <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
         {/* Left: Calibrated Scalar Editor */}
@@ -188,14 +269,32 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             </button>
           </form>
 
-          {/* Synchronized HEX / DEC / BIN & Baseline Delta */}
+          {/* True Raw ROM HEX / DEC / BIN & Direct Raw Hex Writer */}
           <div className="grid grid-cols-3 gap-2 text-[11px] tabular-nums">
-            <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5">
+            <form onSubmit={handleApplyRawHex} className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1">
               <span className="block text-[9px] uppercase text-kiviMuted">Raw Hex</span>
-              <span className="font-semibold text-kiviAccent">{rawFormats.hex}</span>
-            </div>
+              <div className="mt-0.5 flex items-center gap-1">
+                <input
+                  type="text"
+                  disabled={readOnly}
+                  aria-label="Raw hex byte value"
+                  value={rawHexDraft}
+                  onChange={(e) => setRawHexDraft(e.target.value)}
+                  className="w-full min-w-0 bg-transparent font-mono font-semibold text-kiviAccent outline-none"
+                />
+                {onCommitRawValue && (
+                  <button
+                    type="submit"
+                    disabled={readOnly}
+                    className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 text-[9px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                  >
+                    Set
+                  </button>
+                )}
+              </div>
+            </form>
             <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5">
-              <span className="block text-[9px] uppercase text-kiviMuted">Decimal</span>
+              <span className="block text-[9px] uppercase text-kiviMuted">Raw Dec</span>
               <span className="font-semibold text-kiviInk">{rawFormats.dec}</span>
             </div>
             <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5">
@@ -243,7 +342,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <span className="rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] text-kiviMuted tabular-nums">
                 {activeBitsCount}/{flagWidth} ON
               </span>
-              {bitWidth > 16 && (
+              {flagWidth > 16 && (
                 <button
                   type="button"
                   onClick={() => setShowBitmaskPanel((v) => !v)}
@@ -256,11 +355,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           </div>
 
           {showBitmaskPanel ? (
-            <div
-              className={`grid gap-1.5 ${
-                flagWidth === 16 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-4'
-              }`}
-            >
+            <div className="grid max-h-[260px] grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-4">
               {bitItems.map((item) => (
                 <button
                   key={item.bit}
@@ -269,8 +364,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                   aria-pressed={item.enabled}
                   aria-label={`Bit ${item.bit} (${item.maskHex})`}
                   onClick={() => {
-                    const nextInt = toggleBitValue(value, item.bit, flagWidth);
-                    onCommitValue(nextInt);
+                    const nextInt = toggleBitValue(effectiveRaw, item.bit, flagWidth);
+                    commitRawOrScaled(nextInt);
                   }}
                   className={`flex items-center justify-between rounded border px-2.5 py-2 text-[11px] transition-colors disabled:opacity-40 ${
                     item.enabled
@@ -296,7 +391,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             </div>
           ) : (
             <div className="flex flex-1 items-center justify-center rounded border border-dashed border-kiviBorder p-4 text-center text-[11px] text-kiviMuted">
-              32-bit floating / integer constant. Use the numeric control or switch to Raw Bits above.
+              32-bit floating / integer constant. Use the numeric control or click Show bits above.
             </div>
           )}
         </section>

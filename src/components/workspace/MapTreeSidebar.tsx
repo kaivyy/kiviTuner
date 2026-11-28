@@ -10,20 +10,50 @@ import {
   Pencil,
   Plus,
   Radar,
+  ShieldAlert,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
 import {
   buildMapFolderTree,
+  classifyMapSource,
   collectFolderPaths,
   countMapsByParamType,
+  countMapsBySource,
   filterMapTree,
   filterMapTreeByParamType,
+  filterMapTreeBySource,
   findFolderPathsForMap,
+  groupFolderTreesBySource,
   type MapFolderNode,
   type MapParamTypeFilter,
+  type MapSourceFilter,
 } from '../editor';
+import type { DetailedContentVerdict, TableVerifyDiagnostic } from '../../lib/pairVerifyLocal';
+import { useMapStore } from '../../stores/useMapStore';
 import type { DetectedMapCandidate, MapDef } from '../../types/kivi';
+
+const verdictDiagCache = new WeakMap<
+  DetailedContentVerdict,
+  Map<string, TableVerifyDiagnostic>
+>();
+
+function lookupTableDiag(
+  verdict: DetailedContentVerdict | null,
+  mapId: string
+): TableVerifyDiagnostic | null {
+  if (!verdict || verdict.per_table.length === 0) return null;
+  let byId = verdictDiagCache.get(verdict);
+  if (!byId) {
+    byId = new Map<string, TableVerifyDiagnostic>();
+    for (const d of verdict.per_table) {
+      byId.set(d.id, d);
+    }
+    verdictDiagCache.set(verdict, byId);
+  }
+  return byId.get(mapId) ?? null;
+}
 
 type MapTreeGroups = ReturnType<typeof filterMapTree>;
 
@@ -39,6 +69,7 @@ interface MapTreeSidebarProps {
   onCreateMap?: () => void;
   onEditMap?: (map: MapDef) => void;
   onDeleteMap?: (id: string) => void;
+  onClearBlindMaps?: () => void;
   potentialMaps?: DetectedMapCandidate[];
   onInspectPotentialInHex?: (address: number) => void;
   onPromotePotentialMap?: (candidate: DetectedMapCandidate) => void;
@@ -46,6 +77,7 @@ interface MapTreeSidebarProps {
   animState?: 'open' | 'closing';
   desktopWidth?: number;
   isResizing?: boolean;
+  suppressAnimation?: boolean;
   collapsePreview?: boolean;
 }
 
@@ -75,6 +107,7 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
   onDeleteMap,
 }) => {
   const isOpen = forceExpandAll || expandedPaths.has(node.path);
+  const verificationVerdict = useMapStore((s) => s.verificationVerdict);
 
   return (
     <div className={depth > 0 ? 'ml-2.5 border-l border-kiviBorder/70 pl-1.5' : ''}>
@@ -125,19 +158,39 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
               {node.maps.map((map) => {
                 const isSelected = map.id === selectedMapId;
                 const addrHex = `0x${map.address.toString(16).toUpperCase()}`;
+                const diag = lookupTableDiag(verificationVerdict, map.id);
+                const statusDotClass = !diag
+                  ? null
+                  : diag.status === 'smooth'
+                    ? 'bg-kiviGreen'
+                    : diag.status === 'flat_constant' || diag.status === 'axis_invalid'
+                      ? 'bg-kiviWarn'
+                      : 'bg-kiviRed';
                 return (
                   <li key={map.id} className="group flex items-center gap-0.5">
                     <button
                       type="button"
                       onClick={() => onSelectMap(map.id)}
-                      title={`${map.name} (${addrHex}, ${map.rows}x${map.cols})`}
+                      title={
+                        diag
+                          ? `${map.name} (${addrHex}, ${map.rows}x${map.cols}) - ${diag.reason}`
+                          : `${map.name} (${addrHex}, ${map.rows}x${map.cols})`
+                      }
                       className={`flex min-w-0 flex-1 items-center justify-between gap-1 rounded px-2 py-1 text-left text-xs transition-colors ${
                         isSelected
                           ? 'border border-kiviAccent/40 bg-kiviAccent/15 font-medium text-kiviAccent'
                           : 'border border-transparent text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
                       }`}
                     >
-                      <span className="truncate">{map.name}</span>
+                      <span className="flex min-w-0 items-center gap-1.5">
+                        {statusDotClass && (
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`}
+                          />
+                        )}
+                        <span className="truncate">{map.name}</span>
+                      </span>
                       <span className="shrink-0 font-mono text-[10px] text-kiviMuted tabular-nums">
                         {map.rows}&times;{map.cols}
                       </span>
@@ -200,6 +253,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   onCreateMap,
   onEditMap,
   onDeleteMap,
+  onClearBlindMaps,
   potentialMaps = [],
   onInspectPotentialInHex,
   onPromotePotentialMap,
@@ -207,19 +261,40 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   animState = 'open',
   desktopWidth = 264,
   isResizing = false,
+  suppressAnimation = false,
   collapsePreview = false,
 }) => {
+  const [sourceFilter, setSourceFilter] = useState<MapSourceFilter>('all');
   const [paramTypeFilter, setParamTypeFilter] = useState<MapParamTypeFilter>('all');
   const [potentialOpen, setPotentialOpen] = useState<boolean>(false);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+  const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
+  const verificationVerdict = useMapStore((s) => s.verificationVerdict);
+  const verifyWorkspaceDefinitions = useMapStore((s) => s.verifyWorkspaceDefinitions);
+  const romLoaded = useMapStore((s) => s.romLoaded);
+  const romData = useMapStore((s) => s.romData);
+  const hasRom = romLoaded || Boolean(romData && romData.length > 0);
 
   const flatFilteredMaps = useMemo(() => mapTree.flatMap((g) => g.maps), [mapTree]);
-  const typeCounts = useMemo(() => countMapsByParamType(flatFilteredMaps), [flatFilteredMaps]);
+  const sourceCounts = useMemo(() => countMapsBySource(flatFilteredMaps), [flatFilteredMaps]);
+  const sourceTree = useMemo(
+    () => filterMapTreeBySource(mapTree, sourceFilter),
+    [mapTree, sourceFilter]
+  );
+  const sourceFlatMaps = useMemo(() => sourceTree.flatMap((g) => g.maps), [sourceTree]);
+  const typeCounts = useMemo(() => countMapsByParamType(sourceFlatMaps), [sourceFlatMaps]);
   const visibleTree = useMemo(
-    () => filterMapTreeByParamType(mapTree, paramTypeFilter),
-    [mapTree, paramTypeFilter]
+    () => filterMapTreeByParamType(sourceTree, paramTypeFilter),
+    [sourceTree, paramTypeFilter]
   );
   const folderTree = useMemo(() => buildMapFolderTree(visibleTree), [visibleTree]);
+  const sourceSections = useMemo(() => groupFolderTreesBySource(visibleTree), [visibleTree]);
+
+  useEffect(() => {
+    if (sourceFilter !== 'all' && sourceCounts[sourceFilter] === 0) {
+      setSourceFilter('all');
+    }
+  }, [sourceFilter, sourceCounts]);
 
   // Expand small top-level trees automatically on load; keep large category trees tidy & collapsed.
   const folderSignature = useMemo(
@@ -263,12 +338,33 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   };
 
   const handleExpandAll = () => {
-    setExpandedPaths(new Set(collectFolderPaths(folderTree)));
+    const paths = new Set<string>(collectFolderPaths(folderTree));
+    for (const sec of sourceSections) {
+      for (const p of collectFolderPaths(sec.folders)) paths.add(`${sec.source}:${p}`);
+    }
+    setExpandedPaths(paths);
+    setCollapsedSections(new Set());
   };
 
   const handleCollapseAll = () => {
     setExpandedPaths(new Set());
   };
+
+  const toggleSection = (source: string) => {
+    setCollapsedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(source)) next.delete(source);
+      else next.add(source);
+      return next;
+    });
+  };
+
+  const sourceChips: Array<{ id: MapSourceFilter; label: string }> = [
+    { id: 'all', label: 'All' },
+    { id: 'definition', label: 'Defs' },
+    { id: 'blind_scan', label: 'Blind' },
+    { id: 'custom', label: 'Custom' },
+  ];
 
   const filterChips: Array<{ id: MapParamTypeFilter; label: string }> = [
     { id: 'all', label: 'All' },
@@ -278,14 +374,20 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   ];
 
   const forceExpandAll = mapFilter.trim().length > 0;
+  const activeMap = useMemo(
+    () => sourceFlatMaps.find((m) => m.id === selectedMapId) ?? null,
+    [sourceFlatMaps, selectedMapId]
+  );
+  const activeMapSource = activeMap ? classifyMapSource(activeMap) : null;
+  const showSeparatedSections = sourceFilter === 'all' && sourceSections.length > 1;
 
   return (
     <aside
       data-testid="drawer-map-explorer"
       style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
       className={`absolute inset-y-0 left-0 md:left-11 z-40 flex w-[min(85vw,16.5rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:left-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-r lg:border-kiviBorder/60 ${
-        animState === 'closing' ? 'kivi-anim-slide-left-out' : 'kivi-anim-slide-left-in'
-      } ${collapsePreview ? 'opacity-55' : 'opacity-100'} ${isResizing ? 'transition-none' : 'transition-opacity duration-150'}`}
+        suppressAnimation ? '' : animState === 'closing' ? 'kivi-anim-slide-left-out' : 'kivi-anim-slide-left-in'
+      } ${collapsePreview ? 'opacity-55' : 'opacity-100'} ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
     >
       <div
         data-testid="panel-titlebar-map-explorer"
@@ -351,6 +453,32 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           onChange={(e) => onChangeMapFilter(e.target.value)}
           className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent"
         />
+        <div
+          role="group"
+          data-testid="map-source-filter"
+          aria-label="Filter by map source"
+          className="grid grid-cols-4 gap-1 text-[10px]"
+        >
+          {sourceChips.map((chip) => {
+            const active = sourceFilter === chip.id;
+            return (
+              <button
+                key={chip.id}
+                type="button"
+                data-testid={`source-chip-${chip.id}`}
+                onClick={() => setSourceFilter(chip.id)}
+                className={`min-w-0 truncate rounded border px-1 py-0.5 font-mono transition-colors tabular-nums whitespace-nowrap ${
+                  active
+                    ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
+                    : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
+                }`}
+                title={`${chip.label}: ${sourceCounts[chip.id]}`}
+              >
+                {chip.label} {sourceCounts[chip.id]}
+              </button>
+            );
+          })}
+        </div>
         <div
           role="group"
           aria-label="Filter by parameter dimension"
@@ -436,6 +564,67 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           </div>
         )}
 
+        {sourceFilter === 'blind_scan' && sourceCounts.blind_scan > 0 && onClearBlindMaps && (
+          <div className="flex items-center justify-between rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 text-[10px]">
+            <span className="font-semibold text-kiviWarn">
+              Blind Scan ({sourceCounts.blind_scan})
+            </span>
+            <button
+              type="button"
+              data-testid="btn-clear-blind-maps"
+              onClick={onClearBlindMaps}
+              className="rounded border border-kiviWarn/40 px-1.5 py-0.5 text-[10px] font-medium text-kiviWarn hover:bg-kiviWarn/20"
+            >
+              Clear Blind
+            </button>
+          </div>
+        )}
+
+        {hasRom && mapsCount > 0 && (
+          <div
+            data-testid="explorer-verification-banner"
+            className={`mb-2 rounded-md border px-2 py-1.5 text-[10px] ${
+              !verificationVerdict
+                ? 'border-kiviBorder bg-kiviBg/70 text-kiviSecondary'
+                : verificationVerdict.match_level === 'verified'
+                  ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                  : verificationVerdict.match_level === 'warning' ||
+                      verificationVerdict.match_level === 'inconclusive'
+                    ? 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+                    : 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1 font-semibold">
+                {verificationVerdict?.match_level === 'verified' ? (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                ) : (
+                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                )}
+                <span className="truncate">
+                  {verificationVerdict
+                    ? verificationVerdict.match_level === 'verified'
+                      ? `Verified (${verificationVerdict.tables_smooth}/${verificationVerdict.tables_total})`
+                      : verificationVerdict.match_level === 'warning'
+                        ? `Partial Match (${verificationVerdict.tables_smooth}/${verificationVerdict.tables_total})`
+                        : verificationVerdict.match_level === 'mismatch'
+                          ? `Mismatch (${verificationVerdict.tables_smooth}/${verificationVerdict.tables_total} smooth)`
+                          : `Inconclusive (${verificationVerdict.tables_smooth}/${verificationVerdict.tables_total})`
+                    : 'Definitions not yet verified'}
+                </span>
+              </span>
+              <button
+                type="button"
+                data-testid="btn-verify-definitions"
+                onClick={() => void verifyWorkspaceDefinitions()}
+                className="shrink-0 cursor-pointer rounded border border-current/35 px-1.5 py-0.5 text-[9px] font-semibold hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              >
+                {verificationVerdict ? 'Re-verify' : 'Verify'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {folderTree.length === 0 ? (
           <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
             <FileCode className="mb-2 h-8 w-8 text-kiviMuted opacity-50" />
@@ -443,6 +632,80 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
             <p className="mt-1 text-[11px] text-kiviMuted">
               {mapsCount === 0 ? 'Import XDF, A2L, INI, or run Auto-Scan from the Activity Rail.' : ''}
             </p>
+          </div>
+        ) : showSeparatedSections ? (
+          <div className="space-y-2.5">
+            {sourceSections.map((sec) => {
+              const isSectionCollapsed = !forceExpandAll && collapsedSections.has(sec.source) && activeMapSource !== sec.source;
+              const toneClass =
+                sec.source === 'blind_scan'
+                  ? 'border-kiviWarn/40 bg-kiviWarn/5'
+                  : sec.source === 'custom'
+                    ? 'border-kiviAccent/30 bg-kiviAccent/5'
+                    : 'border-kiviBorder/70 bg-kiviBg/50';
+              const headerTextClass =
+                sec.source === 'blind_scan'
+                  ? 'text-kiviWarn'
+                  : sec.source === 'custom'
+                    ? 'text-kiviAccent'
+                    : 'text-kiviSecondary';
+              return (
+                <div
+                  key={sec.source}
+                  data-testid={`explorer-section-${sec.source}`}
+                  className={`rounded-md border p-1 ${toneClass}`}
+                >
+                  <div className="flex items-center justify-between gap-1 px-1 py-0.5">
+                    <button
+                      type="button"
+                      onClick={() => toggleSection(sec.source)}
+                      aria-expanded={!isSectionCollapsed}
+                      className={`flex min-w-0 flex-1 items-center gap-1 text-left text-[10px] font-semibold uppercase tracking-wider ${headerTextClass}`}
+                    >
+                      <ChevronRight
+                        className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                          isSectionCollapsed ? '' : 'rotate-90'
+                        }`}
+                      />
+                      <span className="truncate">{sec.label}</span>
+                      <span className="ml-auto font-mono text-[10px] tabular-nums">
+                        {sec.totalCount}
+                      </span>
+                    </button>
+                    {sec.source === 'blind_scan' && onClearBlindMaps && (
+                      <button
+                        type="button"
+                        data-testid="btn-clear-blind-maps"
+                        onClick={onClearBlindMaps}
+                        title="Hapus hasil Blind Scan dari Map Explorer tanpa menghapus XDF/definisi"
+                        className="shrink-0 rounded border border-kiviWarn/40 px-1.5 py-0.5 text-[9px] font-semibold text-kiviWarn hover:bg-kiviWarn/20"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+                  {!isSectionCollapsed && (
+                    <div className="mt-1 space-y-1">
+                      {sec.folders.map((folder) => (
+                        <FolderBranch
+                          key={`${sec.source}:${folder.id}`}
+                          node={folder}
+                          depth={0}
+                          expandedPaths={expandedPaths}
+                          forceExpandAll={forceExpandAll}
+                          onToggleFolder={handleToggleFolder}
+                          selectedMapId={selectedMapId}
+                          onSelectMap={onSelectMap}
+                          onOpenMapInSplit={onOpenMapInSplit}
+                          onEditMap={onEditMap}
+                          onDeleteMap={onDeleteMap}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="space-y-1">

@@ -54,6 +54,7 @@ fn create_test_map(id: &str, addr: usize) -> MapDef {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0, 3000.0, 4000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: addr + 0x60,
@@ -66,7 +67,9 @@ fn create_test_map(id: &str, addr: usize) -> MapDef {
                 decimals: 0,
             },
             values: vec![20.0, 40.0, 60.0, 80.0],
+            ..Default::default()
         }),
+        ..Default::default()
     }
 }
 

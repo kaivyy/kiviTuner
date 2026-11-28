@@ -43,28 +43,159 @@ export const BYTES_PER_ROW = 16;
 /** Standard hex column count presets. */
 export const HEX_COLUMN_PRESETS = [8, 12, 16, 20, 24, 32] as const;
 
-export type HexWordMode = '8bit' | '16bit';
+export type HexWordMode = '8bit' | '16bit' | '32bit' | 'f32';
 export type HexNumberFormat = 'hex' | 'dec';
 
-/** Format one 8-bit or 16-bit cell cleanly in hex or fixed-width decimal. */
+export interface HexCellFormatOptions {
+  signed?: boolean;
+  factor?: number;
+  offset?: number;
+  decimals?: number;
+}
+
+export function hexWordByteSize(wordMode: HexWordMode): 1 | 2 | 4 {
+  if (wordMode === '16bit') return 2;
+  if (wordMode === '32bit' || wordMode === 'f32') return 4;
+  return 1;
+}
+
+export function decodeHexCellNumeric(
+  bytes: Array<number | null>,
+  wordMode: HexWordMode,
+  endian: 'big' | 'little',
+  signed = false
+): number | null {
+  const size = hexWordByteSize(wordMode);
+  if (bytes.length < size) return null;
+  for (let i = 0; i < size; i++) {
+    if (bytes[i] === null || bytes[i] === undefined) return null;
+  }
+  const le = endian === 'little';
+  if (size === 1) {
+    const u = bytes[0]! & 0xff;
+    return signed && u >= 128 ? u - 256 : u;
+  }
+  if (size === 2) {
+    const b0 = bytes[0]! & 0xff;
+    const b1 = bytes[1]! & 0xff;
+    const u16 = le ? b0 | (b1 << 8) : (b0 << 8) | b1;
+    return signed && u16 >= 32768 ? u16 - 65536 : u16;
+  }
+  const buf = new Uint8Array([bytes[0]! & 0xff, bytes[1]! & 0xff, bytes[2]! & 0xff, bytes[3]! & 0xff]);
+  const dv = new DataView(buf.buffer);
+  if (wordMode === 'f32') return dv.getFloat32(0, le);
+  return signed ? dv.getInt32(0, le) : dv.getUint32(0, le);
+}
+
+export function encodeHexCellNumeric(
+  value: number,
+  wordMode: HexWordMode,
+  endian: 'big' | 'little',
+  signed = false
+): number[] | null {
+  if (!Number.isFinite(value)) return null;
+  const le = endian === 'little';
+  if (wordMode === 'f32') {
+    const buf = new Uint8Array(4);
+    new DataView(buf.buffer).setFloat32(0, value, le);
+    return Array.from(buf);
+  }
+  if (wordMode === '8bit') {
+    const lo = signed ? -128 : 0;
+    const hi = signed ? 127 : 255;
+    if (!Number.isInteger(value) || value < lo || value > hi) return null;
+    return [value & 0xff];
+  }
+  if (wordMode === '16bit') {
+    const lo = signed ? -32768 : 0;
+    const hi = signed ? 32767 : 65535;
+    if (!Number.isInteger(value) || value < lo || value > hi) return null;
+    const u = value < 0 ? value + 65536 : value;
+    return le ? [u & 0xff, (u >> 8) & 0xff] : [(u >> 8) & 0xff, u & 0xff];
+  }
+  const lo = signed ? -2147483648 : 0;
+  const hi = signed ? 2147483647 : 0xffffffff;
+  if (!Number.isInteger(value) || value < lo || value > hi) return null;
+  const buf = new Uint8Array(4);
+  const dv = new DataView(buf.buffer);
+  if (signed) dv.setInt32(0, value, le);
+  else dv.setUint32(0, value >>> 0, le);
+  return Array.from(buf);
+}
+
+/** Format one 8/16/32-bit or float cell cleanly in hex, dec, signed, or factor-scaled form. */
 export function formatHexCellValue(
   bytes: Array<number | null>,
   wordMode: HexWordMode,
   endian: 'big' | 'little',
-  numFormat: HexNumberFormat
+  numFormat: HexNumberFormat,
+  opts?: HexCellFormatOptions
 ): string {
-  if (wordMode === '8bit' || bytes.length < 2) {
-    const b = bytes[0] ?? null;
-    if (b === null) return numFormat === 'dec' ? '...' : '..';
-    if (numFormat === 'dec') return String(b).padStart(3, ' ');
-    return b.toString(16).toUpperCase().padStart(2, '0');
+  const size = hexWordByteSize(wordMode);
+  const signed = Boolean(opts?.signed);
+  const factor = opts?.factor ?? 1;
+  const offset = opts?.offset ?? 0;
+  const hasScale = factor !== 1 || offset !== 0;
+
+  if (bytes.length < size || bytes.slice(0, size).some((b) => b === null || b === undefined)) {
+    if (numFormat === 'hex') return '.'.repeat(size * 2);
+    return size === 1 ? '...' : size === 2 ? '.....' : '.......';
   }
-  const b0 = bytes[0] ?? null;
-  const b1 = bytes[1] ?? null;
-  if (b0 === null || b1 === null) return numFormat === 'dec' ? '.....' : '....';
-  const word = endian === 'little' ? b0 | (b1 << 8) : (b0 << 8) | b1;
-  if (numFormat === 'dec') return String(word).padStart(5, ' ');
-  return word.toString(16).toUpperCase().padStart(4, '0');
+
+  if (numFormat === 'hex') {
+    const unsignedVal = decodeHexCellNumeric(bytes, wordMode === 'f32' ? '32bit' : wordMode, endian, false);
+    if (unsignedVal === null) return '.'.repeat(size * 2);
+    return (unsignedVal >>> 0)
+      .toString(16)
+      .toUpperCase()
+      .padStart(size * 2, '0');
+  }
+
+  const raw = decodeHexCellNumeric(bytes, wordMode, endian, signed);
+  if (raw === null || !Number.isFinite(raw)) return 'NaN';
+  const scaled = hasScale ? raw * factor + offset : raw;
+  const padWidth = size === 1 ? 3 : size === 2 ? 5 : 8;
+  if (wordMode !== 'f32' && !hasScale) {
+    return String(scaled).padStart(padWidth, ' ');
+  }
+  const dec = opts?.decimals ?? (wordMode === 'f32' ? 3 : 2);
+  const formatted = Number(scaled.toFixed(dec)).toString();
+  return formatted.padStart(padWidth, ' ');
+}
+
+/** Parses an edited hex or scaled decimal/float cell string back into encoded ROM bytes. */
+export function parseHexCellEdit(
+  rawText: string,
+  wordMode: HexWordMode,
+  endian: 'big' | 'little',
+  numFormat: HexNumberFormat,
+  opts?: HexCellFormatOptions
+): number[] | null {
+  const trimmed = rawText.trim();
+  if (!trimmed) return null;
+  const signed = Boolean(opts?.signed);
+  const factor = opts?.factor ?? 1;
+  const offset = opts?.offset ?? 0;
+
+  if (numFormat === 'hex') {
+    const clean = trimmed.replace(/^0x/i, '');
+    if (!/^[0-9a-f]+$/i.test(clean)) return null;
+    const parsedInt = Number.parseInt(clean, 16);
+    if (!Number.isInteger(parsedInt) || parsedInt < 0) return null;
+    const maxUnsigned =
+      wordMode === '8bit' ? 0xff : wordMode === '16bit' ? 0xffff : 0xffffffff;
+    if (parsedInt > maxUnsigned) return null;
+    return encodeHexCellNumeric(parsedInt, wordMode === 'f32' ? '32bit' : wordMode, endian, false);
+  }
+
+  const parsedNum = Number(trimmed);
+  if (!Number.isFinite(parsedNum) || Math.abs(factor) < 1e-12) return null;
+  const rawVal = factor !== 1 || offset !== 0 ? (parsedNum - offset) / factor : parsedNum;
+  if (!Number.isFinite(rawVal)) return null;
+  if (wordMode === 'f32') {
+    return encodeHexCellNumeric(rawVal, 'f32', endian, false);
+  }
+  return encodeHexCellNumeric(Math.round(rawVal), wordMode, endian, signed);
 }
 
 /** Finds the mark containing `offset`, if any. */

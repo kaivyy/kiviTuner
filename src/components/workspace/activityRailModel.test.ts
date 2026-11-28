@@ -42,6 +42,14 @@ test('resolveActiveRailItem keeps a single active item across maps -> scanner ->
     'waveform'
   );
 
+  // Switching to Memory Map moves highlight cleanly to memory-map
+  assert.equal(
+    resolveActiveRailItem(
+      baseState({ focusedItem: 'memory-map', isScannerOpen: true, activeTabKind: 'memory-map' })
+    ),
+    'memory-map'
+  );
+
   // Opening Workbench takes primary focus, then closing returns to map-table with no stuck rail bg
   assert.equal(
     resolveActiveRailItem(

@@ -2,7 +2,7 @@
 //!
 //! Validates and repairs standard GM Delco/Delphi segment checksum and CVN layouts.
 
-use super::{find_subslice, u16_be, u32_be, write_u16_be, OemChecksumBlock, OemChecksumReport};
+use super::{find_subslice, u16_be, u32_be, write_u16_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 use crate::primitives::crc16_arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -230,6 +230,8 @@ fn verify_e38(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -363,6 +365,8 @@ fn build_multi_block_report(
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     }
 }
 
@@ -420,7 +424,7 @@ pub fn verify_gm_pcm(rom: &[u8]) -> Option<OemChecksumReport> {
             let specs = [
                 (0x20002, 0x6FFFF, 0x20000, "Operating System"),
                 (0x8002, 0x19FFF, 0x8000, "Engine Calibration"),
-                (0x1A002, 0x1C7FF, 0x1A000, "Engine Diagnostics"),
+                (0x1A002, 0x1BFFF, 0x1A000, "Engine Diagnostics"),
                 (0x1C002, 0x1DFFF, 0x1C000, "Fuel"),
                 (0x1E002, 0x1EFFF, 0x1E000, "System"),
                 (0x1F002, 0x1FFEF, 0x1F000, "Speedometer"),
@@ -504,6 +508,8 @@ pub fn verify_gm_pcm(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 

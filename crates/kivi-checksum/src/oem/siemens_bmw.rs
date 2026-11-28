@@ -1,6 +1,9 @@
 //! BMW Siemens (MS41, MS43, GS20 TCU, SMG2 TCU, BMS46 K-CAN packet) & Mini Siemens EMS2000.
 
-use super::{find_subslice, u16_be, u16_le, u32_le, write_u16_be, write_u16_le, OemChecksumBlock, OemChecksumReport};
+use super::{
+    find_subslice, u16_be, u16_le, u32_le, write_u16_be, write_u16_le, ChecksumCoverage,
+    OemChecksumBlock, OemChecksumReport,
+};
 use crate::primitives::crc16_arc;
 
 // ===========================================================================
@@ -145,6 +148,8 @@ pub fn verify_ms41(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes,
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
     })
 }
 
@@ -255,6 +260,8 @@ pub fn verify_ms43(rom: &[u8]) -> Option<OemChecksumReport> {
         notes: vec![
             "Boot @0x3C24 (init BE16 @0x3FE6), Program @0x6FDE0 (init @0x3C34), Cal @0x73FE0 (init @0x6FFBF).".to_string(),
         ],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -312,6 +319,8 @@ pub fn verify_gs20(rom: &[u8]) -> Option<OemChecksumReport> {
             }],
             all_ok: stored == computed,
             notes: vec!["Verified against real E46 330i/M54B30 GS20 64 KiB dump (BE16 @0x0D).".to_string()],
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         });
     }
     if rom.len() == GS20_CODE_SIZE {
@@ -338,6 +347,8 @@ pub fn verify_gs20(rom: &[u8]) -> Option<OemChecksumReport> {
             }],
             all_ok: stored == computed,
             notes: vec![],
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         });
     }
     None
@@ -410,6 +421,8 @@ pub fn verify_smg2(rom: &[u8]) -> Option<OemChecksumReport> {
         }],
         all_ok: stored == computed,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -541,6 +554,8 @@ pub fn verify_ems2k(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec!["Repair updates calibration checksum @0x77FE0 only (safety policy).".to_string()],
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
     })
 }
 

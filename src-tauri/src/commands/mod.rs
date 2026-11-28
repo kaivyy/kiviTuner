@@ -90,14 +90,75 @@ pub fn write_file_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WorkspaceRevisions {
+    pub workspace_revision: u64,
+    pub rom_revision: u64,
+    pub maps_revision: u64,
+}
+
 pub struct AppState {
     pub memory: Mutex<Option<MemoryMap>>,
     pub original_memory: Mutex<Option<MemoryMap>>,
     pub maps: Mutex<Vec<MapDef>>,
     pub undo: Mutex<UndoHistory>,
+    pub project_commits: Mutex<Vec<kivi_project::delta::Commit>>,
     pub documents: Mutex<window_io::RomDocumentStore>,
     pub telemetry: TelemetryManager,
     pub datalog: DatalogManager,
+    pub workspace_revision: std::sync::atomic::AtomicU64,
+    pub rom_revision: std::sync::atomic::AtomicU64,
+    pub maps_revision: std::sync::atomic::AtomicU64,
+}
+
+impl AppState {
+    pub fn revisions(&self) -> WorkspaceRevisions {
+        use std::sync::atomic::Ordering;
+        WorkspaceRevisions {
+            workspace_revision: self.workspace_revision.load(Ordering::SeqCst),
+            rom_revision: self.rom_revision.load(Ordering::SeqCst),
+            maps_revision: self.maps_revision.load(Ordering::SeqCst),
+        }
+    }
+
+    pub fn bump_rom(&self) -> WorkspaceRevisions {
+        use std::sync::atomic::Ordering;
+        let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        WorkspaceRevisions {
+            workspace_revision,
+            rom_revision,
+            maps_revision: self.maps_revision.load(Ordering::SeqCst),
+        }
+    }
+
+    pub fn bump_maps(&self) -> WorkspaceRevisions {
+        use std::sync::atomic::Ordering;
+        let maps_revision = self.maps_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        WorkspaceRevisions {
+            workspace_revision,
+            rom_revision: self.rom_revision.load(Ordering::SeqCst),
+            maps_revision,
+        }
+    }
+
+    pub fn bump_both(&self) -> WorkspaceRevisions {
+        use std::sync::atomic::Ordering;
+        let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let maps_revision = self.maps_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
+        WorkspaceRevisions {
+            workspace_revision,
+            rom_revision,
+            maps_revision,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn get_workspace_revisions_cmd(state: tauri::State<'_, AppState>) -> WorkspaceRevisions {
+    state.revisions()
 }
 
 impl Default for AppState {
@@ -107,9 +168,13 @@ impl Default for AppState {
             original_memory: Mutex::new(None),
             maps: Mutex::new(Vec::new()),
             undo: Mutex::new(UndoHistory::default()),
+            project_commits: Mutex::new(Vec::new()),
             documents: Mutex::new(window_io::RomDocumentStore::default()),
             telemetry: TelemetryManager::default(),
             datalog: DatalogManager::default(),
+            workspace_revision: std::sync::atomic::AtomicU64::new(0),
+            rom_revision: std::sync::atomic::AtomicU64::new(0),
+            maps_revision: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -118,8 +183,10 @@ pub mod analysis;
 pub mod definitions;
 pub mod ecu_tools;
 pub mod formats;
+pub mod project;
 pub mod rom;
 pub mod scanner;
+pub mod smart_import;
 pub mod telemetry;
 pub mod window_io;
 
@@ -127,7 +194,9 @@ pub use analysis::*;
 pub use definitions::*;
 pub use ecu_tools::*;
 pub use formats::*;
+pub use project::*;
 pub use rom::*;
 pub use scanner::*;
+pub use smart_import::*;
 pub use telemetry::*;
 pub use window_io::*;

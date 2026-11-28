@@ -94,6 +94,8 @@ test('runBlindV2WithClassification validates ROM, distinguishes no-backend, and 
     assert.equal(mapDef.address, 0x4200);
     assert.equal(mapDef.dtype, 'u16');
     assert.equal(mapDef.endian, 'little');
+    assert.equal(mapDef.origin, 'blind_scan');
+    assert.equal(mapDef.category, 'Auto-Detected / Fuel & Injection');
     assert.match(mapDef.name, /Suspected Fuel/);
   }
 });
@@ -268,6 +270,7 @@ test('blindTableToMapDef maps signed, float32, and 1D curves cleanly', () => {
     0
   );
   assert.equal(f32Curve.dtype, 'f32');
+  assert.equal(f32Curve.origin, 'blind_scan');
   assert.equal(f32Curve.category, 'Auto-Detected / 1D Curves (32-bit Float)');
   assert.equal(f32Curve.name, '8-pt F32 Curve (0x4200)');
 
@@ -284,6 +287,7 @@ test('blindTableToMapDef maps signed, float32, and 1D curves cleanly', () => {
     1
   );
   assert.equal(signed16.dtype, 'i16');
+  assert.equal(signed16.origin, 'blind_scan');
   assert.equal(signed16.category, 'Auto-Detected / 2D Tables (16-bit Signed)');
   assert.equal(signed16.name, '8x12 I16 Map (0x4200)');
 
@@ -300,4 +304,60 @@ test('blindTableToMapDef maps signed, float32, and 1D curves cleanly', () => {
     2
   );
   assert.equal(unsigned32.dtype, 'u32');
+});
+
+test('blindTableToMapDef applies inferred axis scaling/values and places flat maps in Unused & Flat', () => {
+  const scaled = blindTableToMapDef(
+    {
+      table: {
+        ...sampleTable,
+        x_axis: {
+          address: 0x2000,
+          points: 3,
+          is_16bit: true,
+          little_endian: true,
+          values: [5632, 6400, 7680],
+          suggested_name: 'RPM',
+          suggested_unit: 'RPM',
+          suggested_equation: 'X/2.56',
+          suggested_decimals: 0,
+          suggested_values: [2200, 2500, 3000],
+        },
+        y_axis: {
+          address: 0x2100,
+          points: 2,
+          is_16bit: true,
+          little_endian: true,
+          values: [21623, 45211],
+          suggested_name: 'IAP',
+          suggested_unit: 'kPa',
+          suggested_equation: '(X-7862)/393.14',
+          suggested_decimals: 1,
+          suggested_values: [35.0, 95.0],
+        },
+      },
+      classification: sampleCls,
+    },
+    0
+  );
+  assert.equal(scaled.x_axis?.scaling?.equation, 'X/2.56');
+  assert.equal(scaled.x_axis?.scaling?.unit, 'RPM');
+  assert.deepEqual(scaled.x_axis?.values, [2200, 2500, 3000]);
+  assert.equal(scaled.y_axis?.scaling?.equation, '(X-7862)/393.14');
+  assert.equal(scaled.y_axis?.scaling?.unit, 'kPa');
+  assert.deepEqual(scaled.y_axis?.values, [35.0, 95.0]);
+
+  const flat = blindTableToMapDef(
+    {
+      table: {
+        ...sampleTable,
+        is_flat: true,
+        raw_min: 4096,
+        raw_max: 4096,
+      },
+      classification: null,
+    },
+    1
+  );
+  assert.equal(flat.category, 'Auto-Detected / Unused & Flat');
 });

@@ -259,11 +259,14 @@ pub fn interpolate_map_at_inner(
         let mem_guard = super::lock_or_err(&state.memory, "memory")?;
         let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
         let maps = super::lock_or_err(&state.maps, "maps")?;
-        let map_def = maps
+        let mut map_def = maps
             .iter()
             .find(|m| m.id == map_id)
             .cloned()
             .ok_or_else(|| format!("Map not found: {}", map_id))?;
+        let mut hydrated_pair = [map_def];
+        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut hydrated_pair, mem.as_slice());
+        map_def = hydrated_pair.into_iter().next().unwrap();
         let matrix = super::rom::extract_matrix_from_mem(&map_def, mem)?;
         (map_def, matrix)
     };

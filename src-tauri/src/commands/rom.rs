@@ -4,12 +4,21 @@ use kivi_checksum::plugins::honda_keihin::{compute_keihin_checksum_byte, verify_
 use kivi_core::hash::BinaryHashes;
 use kivi_core::hex_ingest::ingest_firmware;
 use kivi_core::ingest::ingest_binary;
+use kivi_core::memory_map::MemoryMap;
+use kivi_core::types::{DType, Endian};
 use kivi_core::undo_history::BytePatch;
 use kivi_core::verify::{check_blank, verify_buffer};
-use kivi_defs::expr::{evaluate_scaling, invert_scaling};
-use kivi_defs::model::MapDef;
-use kivi_defs::xdf::parse_xdf;
+use kivi_defs::ast::EvalContext;
+use kivi_defs::expr::{
+    evaluate_scaling_with_context, invert_scaling_for_dtype, resolve_cell_equation,
+};
+use kivi_defs::model::{FunctionDef, MapDef, PatchDef, XdfChecksumDef};
+use kivi_defs::xdf::{
+    definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
+    parse_xdf, parse_xdf_full,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use tauri::State;
 
 pub(crate) fn load_bin_data_with_meta(
@@ -23,11 +32,20 @@ pub(crate) fn load_bin_data_with_meta(
     let mut docs_guard = super::lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = super::lock_or_err(&state.undo, "undo")?;
+    let mut commits_guard = super::lock_or_err(&state.project_commits, "project_commits")?;
     docs_guard.ensure_active_metadata(label, file_path);
+    if !maps_guard.is_empty() {
+        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
+        state.bump_both();
+    } else {
+        state.bump_rom();
+    }
     *orig_guard = Some(mem.clone());
     *mem_guard = Some(mem);
     undo_guard.clear();
+    commits_guard.clear();
     Ok(hashes)
 }
 
@@ -65,6 +83,7 @@ pub fn set_rom_base_address_inner(base: Option<u32>, state: &AppState) -> Result
     match guard.as_mut() {
         Some(mem) => {
             mem.set_base_address(base);
+            state.bump_rom();
             Ok(())
         }
         None => Err("No binary loaded".to_string()),
@@ -72,9 +91,56 @@ pub fn set_rom_base_address_inner(base: Option<u32>, state: &AppState) -> Result
 }
 
 pub fn parse_xdf_content_inner(xml: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
-    let defs = parse_xdf(xml).map_err(|e| e.to_string())?;
-    *super::lock_or_err(&state.maps, "maps")? = defs.clone();
+    let mut defs = parse_xdf(xml).map_err(|e| e.to_string())?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    if let Some(ref mem) = *mem_guard {
+        hydrate_maps_axes_from_rom(&mut defs, mem.as_slice());
+    }
+    *maps_guard = defs.clone();
+    state.bump_maps();
     Ok(defs)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct XdfWorkspacePayload {
+    pub maps: Vec<MapDef>,
+    pub patches: Vec<PatchDef>,
+    pub checksums: Vec<XdfChecksumDef>,
+    pub functions: Vec<FunctionDef>,
+}
+
+pub fn load_xdf_workspace_inner(
+    xml_content: &str,
+    state: &AppState,
+) -> Result<XdfWorkspacePayload, String> {
+    let mut defs = parse_xdf_full(xml_content).map_err(|e| e.to_string())?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    if let Some(ref mem) = *mem_guard {
+        hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+    }
+    let workspace_maps = definitions_to_workspace_maps(&defs);
+    *maps_guard = workspace_maps.clone();
+    state.bump_maps();
+    Ok(XdfWorkspacePayload {
+        maps: workspace_maps,
+        patches: defs.patches,
+        checksums: defs.checksums,
+        functions: defs.functions,
+    })
+}
+
+pub fn hydrate_workspace_axes_inner(
+    mut maps: Vec<MapDef>,
+    state: &AppState,
+) -> Result<Vec<MapDef>, String> {
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    if let Some(ref mem) = *mem_guard {
+        hydrate_maps_axes_from_rom(&mut maps, mem.as_slice());
+    }
+    drop(mem_guard);
+    Ok(maps)
 }
 
 pub fn parse_xdf_file_inner(path: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
@@ -93,65 +159,141 @@ pub fn parse_xdf_file_inner(path: &str, state: &AppState) -> Result<Vec<MapDef>,
 ///
 /// Read and write both go through this function so a stride can never be
 /// honoured on one path and ignored on the other.
+/// Delegates cell offset computation to the single shared helper in `kivi-defs`.
 pub(crate) fn cell_offset(
     map_def: &MapDef,
     row: usize,
     col: usize,
     bytes_per_elem: usize,
 ) -> i64 {
-    let elem_bits = (bytes_per_elem as i64).saturating_mul(8);
-    let major_len = if map_def.column_major {
-        map_def.rows
+    kivi_defs::model::cell_byte_offset(map_def, row, col, bytes_per_elem)
+}
+
+fn var_dtype_and_endian(size_bits: u8, flags: u32) -> (DType, Endian) {
+    let signed = (flags & 0x01) != 0;
+    let little = (flags & 0x02) != 0;
+    let is_float = (flags & 0x10000) != 0;
+    let endian = if little { Endian::Little } else { Endian::Big };
+    let dtype = if is_float && size_bits == 32 {
+        DType::F32
     } else {
-        map_def.cols
+        match size_bits {
+            16 => {
+                if signed {
+                    DType::I16
+                } else {
+                    DType::U16
+                }
+            }
+            32 => {
+                if signed {
+                    DType::I32
+                } else {
+                    DType::U32
+                }
+            }
+            _ => {
+                if signed {
+                    DType::I8
+                } else {
+                    DType::U8
+                }
+            }
+        }
     };
-    let row_bits: i64 = if map_def.major_stride_bits == 0 {
-        (major_len as i64).saturating_mul(elem_bits)
-    } else {
-        map_def.major_stride_bits as i64
+    (dtype, endian)
+}
+
+pub(crate) fn resolve_math_vars(map_def: &MapDef, mem: &MemoryMap) -> HashMap<String, f64> {
+    let mut vars = HashMap::new();
+    for v in &map_def.math_vars {
+        if v.kind == "address" {
+            if let Some(addr) = v.address {
+                let (dt, end) = var_dtype_and_endian(v.size_bits, v.flags);
+                if let Ok(val) = mem.read_value(addr, dt, end) {
+                    if val.is_finite() {
+                        vars.insert(v.id.clone(), val);
+                    }
+                }
+            }
+        }
+    }
+    vars
+}
+
+pub(crate) fn resolve_cell_ref(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    vars: &HashMap<String, f64>,
+    r: usize,
+    c: usize,
+    use_raw: bool,
+) -> Result<f64, String> {
+    if r >= map_def.rows || c >= map_def.cols {
+        return Err(format!("Cell ({r},{c}) out of bounds"));
+    }
+    let elem_bytes = map_def.dtype.byte_size();
+    let offset = cell_offset(map_def, r, c, elem_bytes);
+    if offset < 0 {
+        return Err(format!("Cell ({r},{c}) resolves to negative offset"));
+    }
+    let off = offset as usize;
+    let raw = mem
+        .read_value(off, map_def.dtype, map_def.endian)
+        .map_err(|e| e.to_string())?;
+    if use_raw {
+        return Ok(raw);
+    }
+    let (eq, _) = resolve_cell_equation(map_def, r, c);
+    let ctx = EvalContext {
+        row: r,
+        col: c,
+        rows: map_def.rows,
+        cols: map_def.cols,
+        cell_address: off,
+        vars: Some(vars),
+        cell_reader: None,
     };
-    let col_bits: i64 = if map_def.minor_stride_bits == 0 {
-        elem_bits
-    } else {
-        map_def.minor_stride_bits as i64
-    };
-    let base_bits = (map_def.address as i64).saturating_mul(8);
-    let bit = base_bits
-        .saturating_add((row as i64).saturating_mul(row_bits))
-        .saturating_add((col as i64).saturating_mul(col_bits));
-    bit.div_euclid(8)
+    evaluate_scaling_with_context(eq, raw, &ctx).map_err(|e| e.to_string())
 }
 
 pub(crate) fn extract_matrix_from_mem(
     map_def: &MapDef,
-    mem: &kivi_core::memory_map::MemoryMap,
+    mem: &MemoryMap,
 ) -> Result<Vec<Vec<f64>>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
     let decimals = map_def.scaling.decimals as i32;
     let factor = 10f64.powi(decimals);
+    let vars = resolve_math_vars(map_def, mem);
 
     let mut matrix = Vec::with_capacity(map_def.rows);
     for r in 0..map_def.rows {
         let mut row = Vec::with_capacity(map_def.cols);
         for c in 0..map_def.cols {
-            // Strides are declared in memory order, so row/col are passed
-            // as-is; `column_major` only reorders which logical cell maps to
-            // which grid position.
-            let (grid_row, grid_col) = if map_def.column_major {
-                (c, r)
-            } else {
-                (r, c)
-            };
-            let offset = cell_offset(map_def, grid_row, grid_col, bytes_per_elem);
+            let offset = cell_offset(map_def, r, c, bytes_per_elem);
             if offset < 0 {
                 return Err(format!(
                     "Map cell ({r},{c}) resolves to a negative offset; check the declared stride"
                 ));
             }
+            let off = offset as usize;
             let raw = mem
-                .read_value(offset as usize, map_def.dtype, map_def.endian)
+                .read_value(off, map_def.dtype, map_def.endian)
                 .map_err(|e| e.to_string())?;
-            let scaled = evaluate_scaling(&map_def.scaling.equation, raw)
+            let (eq, _) = resolve_cell_equation(map_def, r, c);
+            let reader = |rr: usize, cc: usize, use_raw: bool| {
+                resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
+            };
+            let ctx = EvalContext {
+                row: r,
+                col: c,
+                rows: map_def.rows,
+                cols: map_def.cols,
+                cell_address: off,
+                vars: Some(&vars),
+                cell_reader: Some(&reader),
+            };
+            let scaled = evaluate_scaling_with_context(eq, raw, &ctx)
                 .map_err(|e| e.to_string())?;
 
             let rounded = if scaled.is_finite() && decimals >= 0 {
@@ -164,6 +306,40 @@ pub(crate) fn extract_matrix_from_mem(
         matrix.push(row);
     }
     Ok(matrix)
+}
+
+pub(crate) fn extract_raw_matrix_from_mem(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+) -> Result<Vec<Vec<f64>>, String> {
+    let bytes_per_elem = map_def.dtype.byte_size();
+    let mut matrix = Vec::with_capacity(map_def.rows);
+    for r in 0..map_def.rows {
+        let mut row = Vec::with_capacity(map_def.cols);
+        for c in 0..map_def.cols {
+            let offset = cell_offset(map_def, r, c, bytes_per_elem);
+            if offset < 0 {
+                return Err(format!(
+                    "Map cell ({r},{c}) resolves to a negative offset; check the declared stride"
+                ));
+            }
+            let raw = mem
+                .read_value(offset as usize, map_def.dtype, map_def.endian)
+                .map_err(|e| e.to_string())?;
+            row.push(raw);
+        }
+        matrix.push(row);
+    }
+    Ok(matrix)
+}
+
+pub fn extract_map_raw_matrix_inner(
+    map_def: &MapDef,
+    state: &AppState,
+) -> Result<Vec<Vec<f64>>, String> {
+    let guard = super::lock_or_err(&state.memory, "memory")?;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    extract_raw_matrix_from_mem(map_def, mem)
 }
 
 pub fn extract_map_matrix_inner(
@@ -190,18 +366,15 @@ pub fn extract_original_map_matrix_inner(
 fn plan_matrix_writes(
     map_def: &MapDef,
     matrix: &[Vec<f64>],
-    rom_len: usize,
+    mem: &MemoryMap,
 ) -> Result<Vec<(usize, f64)>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
+    let rom_len = mem.len();
+    let vars = resolve_math_vars(map_def, mem);
     let mut planned = Vec::with_capacity(map_def.rows.saturating_mul(map_def.cols));
     for (r, row) in matrix.iter().enumerate().take(map_def.rows) {
         for (c, &scaled) in row.iter().enumerate().take(map_def.cols) {
-            let (grid_row, grid_col) = if map_def.column_major {
-                (c, r)
-            } else {
-                (r, c)
-            };
-            let offset = cell_offset(map_def, grid_row, grid_col, bytes_per_elem);
+            let offset = cell_offset(map_def, r, c, bytes_per_elem);
             if offset < 0 {
                 return Err(format!(
                     "Map cell ({r},{c}) resolves to a negative offset; check the declared stride"
@@ -214,7 +387,20 @@ fn plan_matrix_writes(
                     rom_len
                 ));
             }
-            let raw = invert_scaling(&map_def.scaling.equation, scaled)
+            let (eq, _) = resolve_cell_equation(map_def, r, c);
+            let reader = |rr: usize, cc: usize, use_raw: bool| {
+                resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
+            };
+            let ctx = EvalContext {
+                row: r,
+                col: c,
+                rows: map_def.rows,
+                cols: map_def.cols,
+                cell_address: off,
+                vars: Some(&vars),
+                cell_reader: Some(&reader),
+            };
+            let raw = invert_scaling_for_dtype(eq, scaled, map_def.dtype, Some(&ctx))
                 .map_err(|e| e.to_string())?;
             planned.push((off, raw));
         }
@@ -232,7 +418,7 @@ pub fn update_map_matrix_inner(
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    let planned = plan_matrix_writes(map_def, matrix, mem.len())?;
+    let planned = plan_matrix_writes(map_def, matrix, mem)?;
 
     let mut patches = Vec::new();
     for (off, raw) in planned {
@@ -249,6 +435,7 @@ pub fn update_map_matrix_inner(
     if !patches.is_empty() {
         undo_guard.push(format!("Edit {} matrix", map_def.name), now_epoch_ms(), patches);
         mem.recompute_hashes();
+        state.bump_rom();
     }
     Ok(())
 }
@@ -266,13 +453,14 @@ fn fix_keihin_locked(
     mem: &mut kivi_core::memory_map::MemoryMap,
     undo_guard: &mut kivi_core::undo_history::UndoHistory,
     label: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let target = compute_keihin_checksum_byte(mem.as_slice()).map_err(|e| e.to_string())?;
     let last_idx = mem.len() - 1;
     let (old_bytes, new_bytes) = mem
         .write_slice_deferred_hash(last_idx, &[target])
         .map_err(|e| e.to_string())?;
-    if old_bytes != new_bytes {
+    let changed = old_bytes != new_bytes;
+    if changed {
         undo_guard.push(
             label.to_string(),
             now_epoch_ms(),
@@ -284,7 +472,7 @@ fn fix_keihin_locked(
         );
         mem.recompute_hashes();
     }
-    Ok(())
+    Ok(changed)
 }
 
 pub fn fix_checksum_keihin_inner(state: &AppState) -> Result<bool, String> {
@@ -293,7 +481,9 @@ pub fn fix_checksum_keihin_inner(state: &AppState) -> Result<bool, String> {
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")?;
+    if fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")? {
+        state.bump_rom();
+    }
     Ok(true)
 }
 
@@ -312,7 +502,9 @@ pub fn save_and_fix_checksum_inner(state: &AppState) -> Result<Vec<u8>, String> 
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")?;
+    if fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")? {
+        state.bump_rom();
+    }
     Ok(mem.as_slice().to_vec())
 }
 
@@ -687,5 +879,29 @@ pub fn translate_address(
     address: u32,
 ) -> Result<AddressTranslationReport, String> {
     translate_address_inner(&direction, address)
+}
+
+#[tauri::command]
+pub fn load_xdf_workspace(
+    xml_content: String,
+    state: State<'_, AppState>,
+) -> Result<XdfWorkspacePayload, String> {
+    load_xdf_workspace_inner(&xml_content, &state)
+}
+
+#[tauri::command]
+pub fn hydrate_workspace_axes(
+    maps: Vec<MapDef>,
+    state: State<'_, AppState>,
+) -> Result<Vec<MapDef>, String> {
+    hydrate_workspace_axes_inner(maps, &state)
+}
+
+#[tauri::command]
+pub fn extract_map_raw_matrix(
+    map_def: MapDef,
+    state: State<'_, AppState>,
+) -> Result<Vec<Vec<f64>>, String> {
+    extract_map_raw_matrix_inner(&map_def, &state)
 }
 

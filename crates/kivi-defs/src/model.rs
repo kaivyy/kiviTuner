@@ -38,6 +38,58 @@ impl Scaling {
     }
 }
 
+/// Source mode of an XDF axis (`<embedinfo type="..." />`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisSource {
+    #[default]
+    External,
+    InternalPure,
+    LinkedFunction,
+    LinkedTable,
+}
+
+/// Semantic kind of a workspace map/parameter entry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MapKind {
+    #[default]
+    Table,
+    Constant,
+    Flag,
+    Function,
+}
+
+/// Per-cell / per-row / per-column scoped equation (`<MATH row="r" col="c">`, 0-based).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopedEquation {
+    #[serde(default)]
+    pub row: Option<usize>,
+    #[serde(default)]
+    pub col: Option<usize>,
+    pub equation: String,
+}
+
+/// `<VAR>` binding attached to an XDF `<MATH>` expression.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MathVarDef {
+    pub id: String,
+    /// `"this"`, `"address"`, or `"link"`.
+    pub kind: String,
+    #[serde(default)]
+    pub address: Option<usize>,
+    #[serde(default = "default_var_bits")]
+    pub size_bits: u8,
+    #[serde(default)]
+    pub flags: u32,
+    #[serde(default)]
+    pub link_id: Option<String>,
+}
+
+fn default_var_bits() -> u8 {
+    8
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisDef {
     pub address: usize,
@@ -48,6 +100,28 @@ pub struct AxisDef {
     pub scaling: Scaling,
     #[serde(default)]
     pub values: Vec<f64>,
+    #[serde(default)]
+    pub source: AxisSource,
+    #[serde(default)]
+    pub link_obj_id: Option<String>,
+    #[serde(default)]
+    pub major_stride_bits: i32,
+    #[serde(default)]
+    pub minor_stride_bits: i32,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
+    pub output_type: u8,
+    #[serde(default)]
+    pub min_val: Option<f64>,
+    #[serde(default)]
+    pub max_val: Option<f64>,
+    #[serde(default)]
+    pub use_low_range: bool,
+    #[serde(default)]
+    pub use_high_range: bool,
+    #[serde(default)]
+    pub da_link_id: Option<String>,
 }
 
 impl Default for AxisDef {
@@ -59,6 +133,17 @@ impl Default for AxisDef {
             endian: Endian::Big,
             scaling: Scaling::default(),
             values: Vec::new(),
+            source: AxisSource::External,
+            link_obj_id: None,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            labels: Vec::new(),
+            output_type: 1,
+            min_val: None,
+            max_val: None,
+            use_low_range: false,
+            use_high_range: false,
+            da_link_id: None,
         }
     }
 }
@@ -76,14 +161,10 @@ pub struct MapDef {
     pub endian: Endian,
     #[serde(default)]
     pub column_major: bool,
-    /// Row-to-row distance in bits. `0` means packed (`cols * dtype` bits).
-    ///
-    /// This is XDF's `mmedmajorstridebits`. A non-zero value that differs
-    /// from the packed size means the table is padded; reading it contiguously
-    /// returns cells from the wrong row.
+    /// Row-to-row or major step distance in bits. `0` means packed (`cols * dtype` bits).
     #[serde(default)]
     pub major_stride_bits: i32,
-    /// Column-to-column distance in bits. `0` means packed.
+    /// Column-to-column or minor gap distance in bits. `0` means packed.
     #[serde(default)]
     pub minor_stride_bits: i32,
     #[serde(default)]
@@ -92,6 +173,66 @@ pub struct MapDef {
     pub x_axis: Option<AxisDef>,
     #[serde(default)]
     pub y_axis: Option<AxisDef>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub unique_id: Option<String>,
+    #[serde(default)]
+    pub kind: MapKind,
+    #[serde(default)]
+    pub bit_mask: Option<u32>,
+    #[serde(default)]
+    pub output_type: u8,
+    #[serde(default)]
+    pub min_val: Option<f64>,
+    #[serde(default)]
+    pub max_val: Option<f64>,
+    #[serde(default)]
+    pub use_low_range: bool,
+    #[serde(default)]
+    pub use_high_range: bool,
+    #[serde(default)]
+    pub cell_equations: Vec<ScopedEquation>,
+    #[serde(default)]
+    pub math_vars: Vec<MathVarDef>,
+    #[serde(default)]
+    pub da_link_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+}
+
+impl Default for MapDef {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            category: default_category(),
+            address: 0,
+            rows: 1,
+            cols: 1,
+            dtype: DType::U8,
+            endian: Endian::Big,
+            column_major: false,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            scaling: Scaling::default(),
+            x_axis: None,
+            y_axis: None,
+            description: String::new(),
+            unique_id: None,
+            kind: MapKind::Table,
+            bit_mask: None,
+            output_type: 1,
+            min_val: None,
+            max_val: None,
+            use_low_range: false,
+            use_high_range: false,
+            cell_equations: Vec::new(),
+            math_vars: Vec::new(),
+            da_link_id: None,
+            origin: None,
+        }
+    }
 }
 
 fn default_category() -> String {
@@ -120,9 +261,43 @@ pub struct FlagDef {
     pub address: usize,
     pub dtype: DType,
     pub mask: u32,
+    #[serde(default = "default_flag_endian")]
+    pub endian: Endian,
 }
 
+fn default_flag_endian() -> Endian {
+    Endian::Big
+}
+
+impl Default for FlagDef {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            category: default_category(),
+            address: 0,
+            dtype: DType::U8,
+            mask: 1,
+            endian: Endian::Big,
+        }
+    }
+}
+
+/// 2D lookup/normalizer transfer curve (`<XDFFUNCTION>`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FunctionDef {
+    pub id: String,
+    pub unique_id: String,
+    pub name: String,
+    #[serde(default = "default_category")]
+    pub category: String,
+    #[serde(default)]
+    pub x_axis: AxisDef,
+    #[serde(default)]
+    pub y_axis: AxisDef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchEntryDef {
     pub name: String,
     pub address: usize,
@@ -130,7 +305,7 @@ pub struct PatchEntryDef {
     pub base_data: Vec<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchDef {
     pub id: String,
     pub name: String,
@@ -139,7 +314,7 @@ pub struct PatchDef {
     pub entries: Vec<PatchEntryDef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XdfChecksumDef {
     pub id: String,
     pub name: String,
@@ -164,4 +339,115 @@ pub struct Definitions {
     pub patches: Vec<PatchDef>,
     #[serde(default)]
     pub checksums: Vec<XdfChecksumDef>,
+    #[serde(default)]
+    pub functions: Vec<FunctionDef>,
+}
+
+/// Single-source-of-truth byte offset of cell `(row, col)` inside `map_def`.
+/// Handles packed tables, XDF major/minor strides, negative 1D strides, and column-major layout.
+pub fn cell_byte_offset(
+    map_def: &MapDef,
+    row: usize,
+    col: usize,
+    bytes_per_elem: usize,
+) -> i64 {
+    let elem = (bytes_per_elem.max(1) as i64).saturating_mul(8);
+    let maj = map_def.major_stride_bits as i64;
+    let min = map_def.minor_stride_bits as i64;
+
+    if map_def.rows <= 1 || map_def.cols <= 1 {
+        let len = map_def.rows.max(map_def.cols).max(1) as i64;
+        let idx = if map_def.rows <= 1 { col } else { row } as i64;
+        let step = if maj != 0 {
+            maj
+        } else if min != 0 {
+            min
+        } else {
+            elem
+        };
+        let bit_off = if step < 0 {
+            let eff_idx = (len - 1 - idx).max(0);
+            eff_idx.saturating_mul(step.abs())
+        } else {
+            idx.saturating_mul(step)
+        };
+        return (map_def.address as i64)
+            .saturating_mul(8)
+            .saturating_add(bit_off)
+            .div_euclid(8);
+    }
+
+    let col_major = map_def.column_major;
+    let major_len = (if col_major { map_def.rows } else { map_def.cols }) as i64;
+    let major_idx = (if col_major { row } else { col }) as i64;
+    let minor_idx = (if col_major { col } else { row }) as i64;
+
+    let (cell_step, line_pitch) = if (maj == 0 && min == 0) || (maj == elem && min == 0) {
+        (elem, major_len.saturating_mul(elem))
+    } else if maj == 0 && min > 0 {
+        if min == elem {
+            (elem, major_len.saturating_mul(elem))
+        } else {
+            (elem, (major_len - 1).saturating_mul(elem).saturating_add(min))
+        }
+    } else if maj > 0 && min == 0 {
+        if maj >= major_len.saturating_mul(elem) {
+            (elem, maj)
+        } else {
+            (maj, major_len.saturating_mul(maj))
+        }
+    } else if maj > 0 && min > 0 {
+        if maj >= major_len.saturating_mul(min) {
+            (min, maj)
+        } else {
+            let gap = if min > elem { min - elem } else { 0 };
+            (
+                maj,
+                (major_len - 1)
+                    .saturating_mul(maj)
+                    .saturating_add(elem)
+                    .saturating_add(gap),
+            )
+        }
+    } else {
+        (
+            if min == 0 { elem } else { min },
+            if maj == 0 {
+                major_len.saturating_mul(elem)
+            } else {
+                maj
+            },
+        )
+    };
+
+    (map_def.address as i64)
+        .saturating_mul(8)
+        .saturating_add(minor_idx.saturating_mul(line_pitch))
+        .saturating_add(major_idx.saturating_mul(cell_step))
+        .div_euclid(8)
+}
+
+/// Byte offset of element `idx` inside a 1D ROM-embedded `AxisDef` (supports negative strides).
+pub fn axis_element_byte_offset(axis: &AxisDef, idx: usize) -> usize {
+    let elem = (axis.dtype.byte_size().max(1) as i64).saturating_mul(8);
+    let maj = axis.major_stride_bits as i64;
+    let min = axis.minor_stride_bits as i64;
+    let step = if maj != 0 {
+        maj
+    } else if min != 0 {
+        min
+    } else {
+        elem
+    };
+    let bit_off = if step < 0 {
+        let eff_idx = axis.length.saturating_sub(1).saturating_sub(idx) as i64;
+        eff_idx.saturating_mul(step.abs())
+    } else {
+        (idx as i64).saturating_mul(step)
+    };
+    (axis.address as i64)
+        .saturating_mul(8)
+        .saturating_add(bit_off)
+        .div_euclid(8)
+        .max(0) as usize
 }

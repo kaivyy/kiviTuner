@@ -6,12 +6,16 @@ import {
   UNCATEGORISED,
   buildMapFolderTree,
   classifyMapParamType,
+  classifyMapSource,
   collectFolderPaths,
   countMaps,
   countMapsByParamType,
+  countMapsBySource,
   filterMapTree,
   filterMapTreeByParamType,
+  filterMapTreeBySource,
   findFolderPathsForMap,
+  groupFolderTreesBySource,
   groupMapsByCategory,
   splitCategoryPath,
 } from './mapTreeModel.ts';
@@ -181,4 +185,46 @@ test('buildMapFolderTree constructs nested folders, counts, and selected-map anc
     'Auto-Detected/2D Tables (16-bit)',
   ]);
   assert.equal(collectFolderPaths(folders).length, 5);
+});
+
+test('classifyMapSource, countMapsBySource, filterMapTreeBySource, and groupFolderTreesBySource isolate XDF vs Blind Scan vs Custom', () => {
+  const xdfFuel: MapDef = { ...map('Main Fuel', 'Fuel'), id: 'map_100', origin: 'definition' };
+  const blindFuel: MapDef = {
+    ...map('Blind Fuel (0x200)', 'Auto-Detected / Fuel'),
+    id: 'blind_v2_200_8x8',
+    origin: 'blind_scan',
+  };
+  const customHex: MapDef = {
+    ...map('Hex Map', 'Custom Tables'),
+    id: 'map_hex_300',
+    origin: 'custom',
+  };
+  const legacyBlind: MapDef = {
+    ...map('Suspected Spark', 'Auto-Detected / Ignition'),
+    id: 'cand_400',
+  };
+
+  assert.equal(classifyMapSource(xdfFuel), 'definition');
+  assert.equal(classifyMapSource(blindFuel), 'blind_scan');
+  assert.equal(classifyMapSource(customHex), 'custom');
+  assert.equal(classifyMapSource(legacyBlind), 'blind_scan');
+
+  const counts = countMapsBySource([xdfFuel, blindFuel, customHex, legacyBlind]);
+  assert.deepEqual(counts, { all: 4, definition: 1, blind_scan: 2, custom: 1 });
+
+  const grouped = groupMapsByCategory([xdfFuel, blindFuel, customHex, legacyBlind]);
+  assert.equal(filterMapTreeBySource(grouped, 'definition').length, 1);
+  assert.equal(filterMapTreeBySource(grouped, 'blind_scan').length, 2);
+
+  const sections = groupFolderTreesBySource(grouped);
+  assert.deepEqual(
+    sections.map((s) => [s.source, s.totalCount]),
+    [
+      ['definition', 1],
+      ['blind_scan', 2],
+      ['custom', 1],
+    ]
+  );
+  assert.equal(sections[0].folders[0].name, 'Fuel');
+  assert.equal(sections[1].folders[0].name, 'Auto-Detected');
 });

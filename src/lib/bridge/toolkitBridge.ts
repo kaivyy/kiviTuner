@@ -437,3 +437,42 @@ export async function bridgeComputeThrottleFlow(
   }
   return null;
 }
+
+export interface ZHistogramCell {
+  row: number;
+  col: number;
+  hits: number;
+  min: number;
+  max: number;
+  mean: number;
+  delta: number | null;
+}
+
+export interface ZHistogramResult {
+  row_axis: number[];
+  col_axis: number[];
+  cells: ZHistogramCell[];
+  total_samples: number;
+}
+
+/** Computes Z-channel telemetry histogram statistics (`min`, `max`, `mean`, `hits`, `delta`). */
+export async function bridgeComputeZHistogram(
+  rowAxis: number[],
+  colAxis: number[],
+  samples: Array<[number, number, number]>,
+  targetTable?: number[][] | null
+): Promise<ZHistogramResult | null> {
+  if (isDesktopApp()) {
+    try {
+      return await invoke<ZHistogramResult>('compute_z_histogram', {
+        rowAxis,
+        colAxis,
+        samples,
+        targetTable: targetTable ?? null,
+      });
+    } catch (err) {
+      console.warn('Tauri compute_z_histogram IPC error:', err);
+    }
+  }
+  return null;
+}

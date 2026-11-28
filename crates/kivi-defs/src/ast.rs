@@ -1,602 +1,936 @@
-//! Calibration equation AST parser and runtime evaluator.
+//! Safe, bounded recursive-descent mathematical AST for ECU calibration equations.
 //!
-//! Ported from `ecu_engine_rust::math::ast`. Tokenises and evaluates the reference implementation-style
-//! calibration equations (`X * 0.5 + 100`, bitwise ops, comparisons, functions).
-//!
-//! Pure string/number processing: no I/O, deterministic.
+//! Supports standard C/XDF arithmetic, scientific notation, hex literals,
+//! `[...]` / `(...)` grouping, bit shifts, comparisons, ternary `? :`, trig/math
+//! functions, `<VAR>` bindings, and cell-context functions (`THIS`, `ROW`, `COL`,
+//! `ROWS`, `COLS`, `INDEX`, `INDEXES`, `ADDRESS`, `CELL`).
 
 use std::collections::HashMap;
 
-/// Math Token Definitions.
+pub const MAX_TOKENS: usize = 1024;
+pub const MAX_AST_DEPTH: usize = 128;
+
+/// Evaluation context passed into equation evaluation for XDF scoped `<MATH>` and `<VAR>`.
+#[derive(Default)]
+pub struct EvalContext<'a> {
+    pub row: usize,
+    pub col: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub cell_address: usize,
+    /// Uppercase variable name -> bound numeric value (`X` is passed explicitly via `x_val`).
+    pub vars: Option<&'a HashMap<String, f64>>,
+    /// Callback `(row, col, use_raw)` for `THIS(dr, dc)` / `CELL(r, c[, raw])`.
+    pub cell_reader: Option<&'a dyn Fn(usize, usize, bool) -> Result<f64, String>>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub enum Token {
+enum Token {
     Number(f64),
     Ident(String),
+    LParen,
+    RParen,
+    LBracket,
+    RBracket,
+    Comma,
+    Question,
+    Colon,
     Plus,
     Minus,
     Star,
     Slash,
     Percent,
-    EqualEqual,
-    NotEqual,
-    Less,
-    LessEqual,
-    Greater,
-    GreaterEqual,
-    LogicalAnd,
-    LogicalOr,
-    BitwiseAnd,
-    BitwiseOr,
-    BitwiseXor,
-    BitwiseNand,
-    BitwiseNor,
-    BitwiseNot,
-    LogicalNot,
-    ShiftLeft,
-    ShiftRight,
-    LParen,
-    RParen,
-    Semicolon,
+    Caret,
+    Bang,
+    Tilde,
+    Amp,
+    Pipe,
+    AndAnd,
+    OrOr,
+    Shl,
+    Shr,
+    EqEq,
+    NotEq,
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
 
-/// Tokenizer for calibration equations.
-pub struct Tokenizer<'a> {
-    chars: std::iter::Peekable<std::str::Chars<'a>>,
-}
+fn tokenize(input: &str) -> Result<Vec<Token>, String> {
+    let bytes = input.as_bytes();
+    let len = bytes.len();
+    let mut i = 0;
+    let mut tokens = Vec::new();
 
-impl<'a> Tokenizer<'a> {
-    pub fn new(input: &'a str) -> Self {
-        Self {
-            chars: input.chars().peekable(),
+    while i < len {
+        let ch = bytes[i] as char;
+        if ch.is_ascii_whitespace() {
+            i += 1;
+            continue;
         }
-    }
+        if tokens.len() >= MAX_TOKENS {
+            return Err(format!("Equation exceeds maximum token limit ({MAX_TOKENS})"));
+        }
 
-    pub fn tokenize(&mut self) -> Result<Vec<Token>, String> {
-        let mut tokens = Vec::new();
-
-        while let Some(&ch) = self.chars.peek() {
-            if ch.is_whitespace() {
-                self.chars.next();
-                continue;
+        // Hex literal 0x... or 0X...
+        if ch == '0' && i + 1 < len && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X') {
+            let start = i + 2;
+            let mut end = start;
+            while end < len && (bytes[end] as char).is_ascii_hexdigit() {
+                end += 1;
             }
-
-            // Hex number: 0x... or leading-zero decimal/float
-            if ch == '0' {
-                let mut num_str = String::new();
-                num_str.push(self.chars.next().unwrap());
-                if let Some(&next_ch) = self.chars.peek() {
-                    if next_ch == 'x' || next_ch == 'X' {
-                        num_str.push(self.chars.next().unwrap());
-                        while let Some(&c) = self.chars.peek() {
-                            if c.is_ascii_hexdigit() {
-                                num_str.push(self.chars.next().unwrap());
-                            } else {
-                                break;
-                            }
-                        }
-                        let val = u64::from_str_radix(&num_str[2..], 16)
-                            .map_err(|e| format!("Invalid hex literal {}: {}", num_str, e))?;
-                        tokens.push(Token::Number(val as f64));
-                        continue;
-                    }
-                }
-                let mut has_dot = false;
-                while let Some(&c) = self.chars.peek() {
-                    if c.is_ascii_digit() {
-                        num_str.push(self.chars.next().unwrap());
-                    } else if c == '.' && !has_dot {
-                        has_dot = true;
-                        num_str.push(self.chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
-                let val: f64 = num_str
-                    .parse()
-                    .map_err(|e| format!("Invalid number {}: {}", num_str, e))?;
-                tokens.push(Token::Number(val));
-                continue;
+            if end == start {
+                return Err("Malformed hexadecimal literal".to_string());
             }
+            let hex_str = &input[start..end];
+            let val = u64::from_str_radix(hex_str, 16)
+                .map_err(|_| format!("Hex literal overflow: 0x{hex_str}"))?;
+            tokens.push(Token::Number(val as f64));
+            i = end;
+            continue;
+        }
 
-            // Decimal number or floating point
-            if ch.is_ascii_digit() || ch == '.' {
-                let mut num_str = String::new();
-                let mut has_dot = false;
-                while let Some(&c) = self.chars.peek() {
-                    if c.is_ascii_digit() {
-                        num_str.push(self.chars.next().unwrap());
-                    } else if c == '.' && !has_dot {
-                        has_dot = true;
-                        num_str.push(self.chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
-                let val: f64 = num_str
-                    .parse()
-                    .map_err(|e| format!("Invalid number {}: {}", num_str, e))?;
-                tokens.push(Token::Number(val));
-                continue;
-            }
-
-            // Identifier or Keyword
-            if ch.is_alphabetic() || ch == '_' {
-                let mut ident = String::new();
-                while let Some(&c) = self.chars.peek() {
-                    if c.is_alphanumeric() || c == '_' {
-                        ident.push(self.chars.next().unwrap());
-                    } else {
-                        break;
-                    }
-                }
-                let upper = ident.to_ascii_uppercase();
-                if upper == "TRUE" {
-                    tokens.push(Token::Number(1.0));
-                } else if upper == "FALSE" {
-                    tokens.push(Token::Number(0.0));
+        // Decimal / floating-point / scientific literal
+        if ch.is_ascii_digit()
+            || (ch == '.' && i + 1 < len && (bytes[i + 1] as char).is_ascii_digit())
+        {
+            let start = i;
+            let mut has_dot = false;
+            while i < len {
+                let c = bytes[i] as char;
+                if c.is_ascii_digit() {
+                    i += 1;
+                } else if c == '.' && !has_dot {
+                    has_dot = true;
+                    i += 1;
                 } else {
-                    tokens.push(Token::Ident(upper));
+                    break;
                 }
-                continue;
             }
+            // Optional scientific exponent e.g. 1.5e-4, 2E+3, 1e6
+            if i < len && (bytes[i] == b'e' || bytes[i] == b'E') {
+                let exp_pos = i;
+                let mut j = i + 1;
+                if j < len && (bytes[j] == b'+' || bytes[j] == b'-') {
+                    j += 1;
+                }
+                if j < len && (bytes[j] as char).is_ascii_digit() {
+                    while j < len && (bytes[j] as char).is_ascii_digit() {
+                        j += 1;
+                    }
+                    i = j;
+                } else {
+                    i = exp_pos;
+                }
+            }
+            let num: f64 = input[start..i]
+                .parse()
+                .map_err(|_| format!("Invalid number '{}'", &input[start..i]))?;
+            if !num.is_finite() {
+                return Err("Numeric literal out of range".to_string());
+            }
+            tokens.push(Token::Number(num));
+            continue;
+        }
 
-            // Operators
-            match ch {
-                '+' => { self.chars.next(); tokens.push(Token::Plus); }
-                '-' => { self.chars.next(); tokens.push(Token::Minus); }
-                '*' => { self.chars.next(); tokens.push(Token::Star); }
-                '/' => { self.chars.next(); tokens.push(Token::Slash); }
-                '%' => { self.chars.next(); tokens.push(Token::Percent); }
-                '(' => { self.chars.next(); tokens.push(Token::LParen); }
-                ')' => { self.chars.next(); tokens.push(Token::RParen); }
-                ';' | ',' => { self.chars.next(); tokens.push(Token::Semicolon); }
-                '~' => { self.chars.next(); tokens.push(Token::BitwiseNot); }
-                '^' => { self.chars.next(); tokens.push(Token::BitwiseXor); }
-                '=' => {
-                    self.chars.next();
-                    if self.chars.peek() == Some(&'=') {
-                        self.chars.next();
-                    }
-                    tokens.push(Token::EqualEqual);
+        // Identifier / function / variable
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i;
+            i += 1;
+            while i < len {
+                let c = bytes[i] as char;
+                if c.is_ascii_alphanumeric() || c == '_' {
+                    i += 1;
+                } else {
+                    break;
                 }
-                '!' => {
-                    self.chars.next();
-                    match self.chars.peek() {
-                        Some(&'=') => { self.chars.next(); tokens.push(Token::NotEqual); }
-                        Some(&'&') => { self.chars.next(); tokens.push(Token::BitwiseNand); }
-                        Some(&'|') => { self.chars.next(); tokens.push(Token::BitwiseNor); }
-                        _ => tokens.push(Token::LogicalNot),
-                    }
-                }
-                '<' => {
-                    self.chars.next();
-                    match self.chars.peek() {
-                        Some(&'=') => { self.chars.next(); tokens.push(Token::LessEqual); }
-                        Some(&'<') => { self.chars.next(); tokens.push(Token::ShiftLeft); }
-                        _ => tokens.push(Token::Less),
-                    }
-                }
-                '>' => {
-                    self.chars.next();
-                    match self.chars.peek() {
-                        Some(&'=') => { self.chars.next(); tokens.push(Token::GreaterEqual); }
-                        Some(&'>') => { self.chars.next(); tokens.push(Token::ShiftRight); }
-                        _ => tokens.push(Token::Greater),
-                    }
-                }
-                '&' => {
-                    self.chars.next();
-                    if self.chars.peek() == Some(&'&') {
-                        self.chars.next();
-                        tokens.push(Token::LogicalAnd);
-                    } else {
-                        tokens.push(Token::BitwiseAnd);
-                    }
-                }
-                '|' => {
-                    self.chars.next();
-                    if self.chars.peek() == Some(&'|') {
-                        self.chars.next();
-                        tokens.push(Token::LogicalOr);
-                    } else {
-                        tokens.push(Token::BitwiseOr);
-                    }
-                }
-                _ => return Err(format!("Unexpected character: '{}'", ch)),
+            }
+            tokens.push(Token::Ident(input[start..i].to_ascii_uppercase()));
+            continue;
+        }
+
+        // Two-character operators
+        if i + 1 < len {
+            let two = &input[i..i + 2];
+            let tok = match two {
+                "<<" => Some(Token::Shl),
+                ">>" => Some(Token::Shr),
+                "<=" => Some(Token::Le),
+                ">=" => Some(Token::Ge),
+                "==" => Some(Token::EqEq),
+                "!=" | "<>" => Some(Token::NotEq),
+                "&&" => Some(Token::AndAnd),
+                "||" => Some(Token::OrOr),
+                _ => None,
+            };
+            if let Some(t) = tok {
+                tokens.push(t);
+                i += 2;
+                continue;
             }
         }
 
-        Ok(tokens)
+        // Single-character operators
+        let tok = match ch {
+            '(' => Token::LParen,
+            ')' => Token::RParen,
+            '[' => Token::LBracket,
+            ']' => Token::RBracket,
+            ',' => Token::Comma,
+            '?' => Token::Question,
+            ':' => Token::Colon,
+            '+' => Token::Plus,
+            '-' => Token::Minus,
+            '*' => Token::Star,
+            '/' => Token::Slash,
+            '%' => Token::Percent,
+            '^' => Token::Caret,
+            '!' => Token::Bang,
+            '~' => Token::Tilde,
+            '&' => Token::Amp,
+            '|' => Token::Pipe,
+            '<' => Token::Lt,
+            '>' => Token::Gt,
+            '=' => Token::EqEq,
+            _ => return Err(format!("Unexpected character '{ch}' in equation")),
+        };
+        tokens.push(tok);
+        i += 1;
     }
+
+    Ok(tokens)
 }
 
-/// Abstract Syntax Tree (AST) Node.
-#[derive(Debug, Clone, PartialEq)]
-pub enum AstNode {
-    Number(f64),
-    Variable(String),
-    UnaryOp {
-        op: Token,
-        expr: Box<AstNode>,
-    },
-    BinaryOp {
-        op: Token,
-        left: Box<AstNode>,
-        right: Box<AstNode>,
-    },
-    FunctionCall {
-        name: String,
-        args: Vec<AstNode>,
-    },
-}
-
-/// Maximum nesting depth allowed in `AstParser` to prevent stack overflow.
-const MAX_AST_DEPTH: usize = 128;
-
-/// Recursive Descent Parser for Calibration AST.
-pub struct AstParser {
+struct Parser<'a> {
     tokens: Vec<Token>,
     pos: usize,
-    depth: usize,
+    x_val: f64,
+    ctx: &'a EvalContext<'a>,
 }
 
-impl AstParser {
-    pub fn new(tokens: Vec<Token>) -> Self {
-        Self {
-            tokens,
-            pos: 0,
-            depth: 0,
-        }
-    }
-
-    fn enter_depth(&mut self) -> Result<(), String> {
-        if self.depth >= MAX_AST_DEPTH {
-            return Err(format!("Expression nesting exceeds maximum depth of {MAX_AST_DEPTH}"));
-        }
-        self.depth += 1;
-        Ok(())
-    }
-
-    fn leave_depth(&mut self) {
-        self.depth = self.depth.saturating_sub(1);
-    }
-
+impl<'a> Parser<'a> {
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos)
     }
 
     fn next(&mut self) -> Option<Token> {
         if self.pos < self.tokens.len() {
-            let tok = self.tokens[self.pos].clone();
+            let t = self.tokens[self.pos].clone();
             self.pos += 1;
-            Some(tok)
+            Some(t)
         } else {
             None
         }
     }
 
-    pub fn parse(&mut self) -> Result<AstNode, String> {
-        let node = self.parse_logical_or()?;
-        if self.pos < self.tokens.len() {
-            return Err(format!("Unexpected token after expression: {:?}", self.tokens[self.pos]));
+    fn parse_expr(&mut self, depth: usize) -> Result<f64, String> {
+        if depth > MAX_AST_DEPTH {
+            return Err(format!("Equation exceeds maximum AST depth ({MAX_AST_DEPTH})"));
         }
-        Ok(node)
+        self.parse_ternary(depth + 1)
     }
 
-    fn parse_logical_or(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_logical_and()?;
-        while let Some(Token::LogicalOr) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_logical_and()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_logical_and(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_bitwise_or()?;
-        while let Some(Token::LogicalAnd) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_bitwise_or()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_bitwise_or(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_bitwise_xor()?;
-        while let Some(Token::BitwiseOr | Token::BitwiseNor) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_bitwise_xor()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_bitwise_xor(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_bitwise_and()?;
-        while let Some(Token::BitwiseXor) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_bitwise_and()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_bitwise_and(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_equality()?;
-        while let Some(Token::BitwiseAnd | Token::BitwiseNand) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_equality()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_equality(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_relational()?;
-        while let Some(Token::EqualEqual | Token::NotEqual) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_relational()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_relational(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_shift()?;
-        while let Some(Token::Less | Token::LessEqual | Token::Greater | Token::GreaterEqual) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_shift()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_shift(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_additive()?;
-        while let Some(Token::ShiftLeft | Token::ShiftRight) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_additive()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_additive(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_multiplicative()?;
-        while let Some(Token::Plus | Token::Minus) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_multiplicative()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_multiplicative(&mut self) -> Result<AstNode, String> {
-        let mut left = self.parse_unary()?;
-        while let Some(Token::Star | Token::Slash | Token::Percent) = self.peek() {
-            let op = self.next().unwrap();
-            let right = self.parse_unary()?;
-            left = AstNode::BinaryOp { op, left: Box::new(left), right: Box::new(right) };
-        }
-        Ok(left)
-    }
-
-    fn parse_unary(&mut self) -> Result<AstNode, String> {
-        if let Some(Token::Plus | Token::Minus | Token::BitwiseNot | Token::LogicalNot) = self.peek() {
-            let op = self.next().unwrap();
-            let expr = self.parse_unary()?;
-            Ok(AstNode::UnaryOp { op, expr: Box::new(expr) })
+    fn parse_ternary(&mut self, depth: usize) -> Result<f64, String> {
+        let cond = self.parse_or(depth)?;
+        if matches!(self.peek(), Some(Token::Question)) {
+            self.next();
+            let when_true = self.parse_expr(depth + 1)?;
+            match self.next() {
+                Some(Token::Colon) => {}
+                _ => return Err("Expected ':' in ternary expression".to_string()),
+            }
+            let when_false = self.parse_expr(depth + 1)?;
+            Ok(if cond != 0.0 { when_true } else { when_false })
         } else {
-            self.parse_primary()
+            Ok(cond)
         }
     }
 
-    fn parse_primary(&mut self) -> Result<AstNode, String> {
+    fn parse_or(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_and(depth)?;
+        while matches!(self.peek(), Some(Token::OrOr)) {
+            self.next();
+            let rhs = self.parse_and(depth)?;
+            lhs = if lhs != 0.0 || rhs != 0.0 { 1.0 } else { 0.0 };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_and(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_bit_or(depth)?;
+        while matches!(self.peek(), Some(Token::AndAnd)) {
+            self.next();
+            let rhs = self.parse_bit_or(depth)?;
+            lhs = if lhs != 0.0 && rhs != 0.0 { 1.0 } else { 0.0 };
+        }
+        Ok(lhs)
+    }
+
+    fn parse_bit_or(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_bit_and(depth)?;
+        while matches!(self.peek(), Some(Token::Pipe)) {
+            self.next();
+            let rhs = self.parse_bit_and(depth)?;
+            lhs = ((lhs as i64) | (rhs as i64)) as f64;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_bit_and(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_eq(depth)?;
+        while matches!(self.peek(), Some(Token::Amp)) {
+            self.next();
+            let rhs = self.parse_eq(depth)?;
+            lhs = ((lhs as i64) & (rhs as i64)) as f64;
+        }
+        Ok(lhs)
+    }
+
+    fn parse_eq(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_rel(depth)?;
+        loop {
+            match self.peek() {
+                Some(Token::EqEq) => {
+                    self.next();
+                    let rhs = self.parse_rel(depth)?;
+                    lhs = if (lhs - rhs).abs() <= 1e-12 { 1.0 } else { 0.0 };
+                }
+                Some(Token::NotEq) => {
+                    self.next();
+                    let rhs = self.parse_rel(depth)?;
+                    lhs = if (lhs - rhs).abs() > 1e-12 { 1.0 } else { 0.0 };
+                }
+                _ => break,
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_rel(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_shift(depth)?;
+        loop {
+            match self.peek() {
+                Some(Token::Lt) => {
+                    self.next();
+                    let rhs = self.parse_shift(depth)?;
+                    lhs = if lhs < rhs { 1.0 } else { 0.0 };
+                }
+                Some(Token::Le) => {
+                    self.next();
+                    let rhs = self.parse_shift(depth)?;
+                    lhs = if lhs <= rhs { 1.0 } else { 0.0 };
+                }
+                Some(Token::Gt) => {
+                    self.next();
+                    let rhs = self.parse_shift(depth)?;
+                    lhs = if lhs > rhs { 1.0 } else { 0.0 };
+                }
+                Some(Token::Ge) => {
+                    self.next();
+                    let rhs = self.parse_shift(depth)?;
+                    lhs = if lhs >= rhs { 1.0 } else { 0.0 };
+                }
+                _ => break,
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_shift(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_add(depth)?;
+        loop {
+            match self.peek() {
+                Some(Token::Shl) => {
+                    self.next();
+                    let rhs = self.parse_add(depth)?;
+                    let s = validate_shift(rhs)?;
+                    lhs = ((lhs as i64).wrapping_shl(s)) as f64;
+                }
+                Some(Token::Shr) => {
+                    self.next();
+                    let rhs = self.parse_add(depth)?;
+                    let s = validate_shift(rhs)?;
+                    lhs = ((lhs as i64).wrapping_shr(s)) as f64;
+                }
+                _ => break,
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_add(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_mul(depth)?;
+        loop {
+            match self.peek() {
+                Some(Token::Plus) => {
+                    self.next();
+                    let rhs = self.parse_mul(depth)?;
+                    lhs = check_finite(lhs + rhs)?;
+                }
+                Some(Token::Minus) => {
+                    self.next();
+                    let rhs = self.parse_mul(depth)?;
+                    lhs = check_finite(lhs - rhs)?;
+                }
+                _ => break,
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_mul(&mut self, depth: usize) -> Result<f64, String> {
+        let mut lhs = self.parse_unary(depth)?;
+        loop {
+            match self.peek() {
+                Some(Token::Star) => {
+                    self.next();
+                    let rhs = self.parse_unary(depth)?;
+                    lhs = check_finite(lhs * rhs)?;
+                }
+                Some(Token::Slash) => {
+                    self.next();
+                    let rhs = self.parse_unary(depth)?;
+                    if rhs == 0.0 {
+                        return Err("Division by zero".to_string());
+                    }
+                    lhs = check_finite(lhs / rhs)?;
+                }
+                Some(Token::Percent) => {
+                    self.next();
+                    let rhs = self.parse_unary(depth)?;
+                    if rhs == 0.0 {
+                        return Err("Modulo by zero".to_string());
+                    }
+                    lhs = check_finite(lhs % rhs)?;
+                }
+                _ => break,
+            }
+        }
+        Ok(lhs)
+    }
+
+    fn parse_unary(&mut self, depth: usize) -> Result<f64, String> {
+        if depth > MAX_AST_DEPTH {
+            return Err(format!("Equation exceeds maximum AST depth ({MAX_AST_DEPTH})"));
+        }
+        match self.peek() {
+            Some(Token::Plus) => {
+                self.next();
+                self.parse_unary(depth + 1)
+            }
+            Some(Token::Minus) => {
+                self.next();
+                Ok(-self.parse_unary(depth + 1)?)
+            }
+            Some(Token::Bang) => {
+                self.next();
+                let v = self.parse_unary(depth + 1)?;
+                Ok(if v == 0.0 { 1.0 } else { 0.0 })
+            }
+            Some(Token::Tilde) => {
+                self.next();
+                let v = self.parse_unary(depth + 1)?;
+                Ok((!(v as i64)) as f64)
+            }
+            _ => self.parse_power(depth),
+        }
+    }
+
+    fn parse_power(&mut self, depth: usize) -> Result<f64, String> {
+        let base = self.parse_primary(depth)?;
+        if matches!(self.peek(), Some(Token::Caret)) {
+            self.next();
+            let exp = self.parse_unary(depth + 1)?;
+            check_finite(base.powf(exp))
+        } else {
+            Ok(base)
+        }
+    }
+
+    fn parse_primary(&mut self, depth: usize) -> Result<f64, String> {
+        if depth > MAX_AST_DEPTH {
+            return Err(format!("Equation exceeds maximum AST depth ({MAX_AST_DEPTH})"));
+        }
         match self.next() {
-            Some(Token::Number(val)) => Ok(AstNode::Number(val)),
+            Some(Token::Number(n)) => check_finite(n),
+            Some(Token::LParen) => {
+                let v = self.parse_expr(depth + 1)?;
+                match self.next() {
+                    Some(Token::RParen) => Ok(v),
+                    _ => Err("Expected closing ')'".to_string()),
+                }
+            }
+            Some(Token::LBracket) => {
+                let v = self.parse_expr(depth + 1)?;
+                match self.next() {
+                    Some(Token::RBracket) => Ok(v),
+                    _ => Err("Expected closing ']'".to_string()),
+                }
+            }
             Some(Token::Ident(name)) => {
-                if let Some(Token::LParen) = self.peek() {
-                    self.next(); // consume '('
+                if matches!(self.peek(), Some(Token::LParen)) {
+                    self.next();
                     let mut args = Vec::new();
-                    if self.peek() != Some(&Token::RParen) {
-                        self.enter_depth()?;
-                        let args_res = (|| -> Result<(), String> {
-                            loop {
-                                args.push(self.parse_logical_or()?);
-                                if let Some(Token::Semicolon) = self.peek() {
+                    if !matches!(self.peek(), Some(Token::RParen)) {
+                        loop {
+                            args.push(self.parse_expr(depth + 1)?);
+                            match self.peek() {
+                                Some(Token::Comma) => {
                                     self.next();
-                                } else {
-                                    break;
+                                }
+                                Some(Token::RParen) => break,
+                                _ => {
+                                    return Err(format!(
+                                        "Expected ',' or ')' in call to {name}"
+                                    ));
                                 }
                             }
-                            Ok(())
-                        })();
-                        self.leave_depth();
-                        args_res?;
+                        }
                     }
-                    if let Some(Token::RParen) = self.next() {
-                        Ok(AstNode::FunctionCall { name, args })
-                    } else {
-                        Err("Expected closing ')' after function arguments".to_string())
+                    self.next(); // consume ')'
+                    self.eval_function(&name, &args)
+                } else if name == "X" {
+                    check_finite(self.x_val)
+                } else if let Some(vars) = self.ctx.vars {
+                    if let Some(&val) = vars.get(&name) {
+                        return check_finite(val);
+                    }
+                    match name.as_str() {
+                        "PI" => Ok(std::f64::consts::PI),
+                        "E" => Ok(std::f64::consts::E),
+                        _ => Err(format!("Unknown variable '{name}'")),
                     }
                 } else {
-                    Ok(AstNode::Variable(name))
+                    match name.as_str() {
+                        "PI" => Ok(std::f64::consts::PI),
+                        "E" => Ok(std::f64::consts::E),
+                        _ => Err(format!("Unknown variable '{name}'")),
+                    }
                 }
             }
-            Some(Token::LParen) => {
-                self.enter_depth()?;
-                let expr_res = self.parse_logical_or();
-                self.leave_depth();
-                let expr = expr_res?;
-                if let Some(Token::RParen) = self.next() {
-                    Ok(expr)
-                } else {
-                    Err("Expected closing ')'".to_string())
-                }
-            }
-            other => Err(format!("Unexpected token in expression: {:?}", other)),
+            Some(other) => Err(format!("Unexpected token {:?}", other)),
+            None => Err("Unexpected end of equation".to_string()),
         }
     }
-}
 
-/// Evaluation Context for calibration equations.
-#[derive(Default)]
-pub struct EvaluationContext {
-    pub variables: HashMap<String, f64>,
-}
-
-impl EvaluationContext {
-    pub fn new() -> Self {
-        Self { variables: HashMap::new() }
-    }
-
-    pub fn set_var(&mut self, name: &str, val: f64) {
-        self.variables.insert(name.to_ascii_uppercase(), val);
-    }
-}
-
-/// Evaluates the parsed AST node against the evaluation context.
-pub fn evaluate_ast(node: &AstNode, ctx: &EvaluationContext) -> Result<f64, String> {
-    match node {
-        AstNode::Number(val) => Ok(*val),
-        AstNode::Variable(name) => {
-            if let Some(&val) = ctx.variables.get(name) {
-                Ok(val)
+    fn eval_function(&self, name: &str, args: &[f64]) -> Result<f64, String> {
+        let expect_arity = |n: usize| -> Result<(), String> {
+            if args.len() != n {
+                Err(format!("{name}() expects {n} argument(s), got {}", args.len()))
             } else {
-                Err(format!("Undefined variable: '{}'", name))
+                Ok(())
             }
-        }
-        AstNode::UnaryOp { op, expr } => {
-            let val = evaluate_ast(expr, ctx)?;
-            match op {
-                Token::Plus => Ok(val),
-                Token::Minus => Ok(-val),
-                Token::LogicalNot => Ok(if val == 0.0 { 1.0 } else { 0.0 }),
-                Token::BitwiseNot => Ok((!(val as i64)) as f64),
-                _ => Err(format!("Invalid unary operator: {:?}", op)),
+        };
+        let expect_min_arity = |min: usize| -> Result<(), String> {
+            if args.len() < min {
+                Err(format!(
+                    "{name}() expects at least {min} argument(s), got {}",
+                    args.len()
+                ))
+            } else {
+                Ok(())
             }
-        }
-        AstNode::BinaryOp { op, left, right } => {
-            let l = evaluate_ast(left, ctx)?;
-            let r = evaluate_ast(right, ctx)?;
-            match op {
-                Token::Plus => Ok(l + r),
-                Token::Minus => Ok(l - r),
-                Token::Star => Ok(l * r),
-                Token::Slash => {
-                    if r.abs() < 1e-12 {
-                        Err("Division by zero in equation".to_string())
+        };
+
+        let result = match name {
+            "ABS" => {
+                expect_arity(1)?;
+                args[0].abs()
+            }
+            "SQRT" => {
+                expect_arity(1)?;
+                if args[0] < 0.0 {
+                    return Err("SQRT() domain error".to_string());
+                }
+                args[0].sqrt()
+            }
+            "POW" => {
+                expect_arity(2)?;
+                args[0].powf(args[1])
+            }
+            "EXP" => {
+                expect_arity(1)?;
+                args[0].exp()
+            }
+            "LN" => {
+                expect_arity(1)?;
+                if args[0] <= 0.0 {
+                    return Err("LN() domain error".to_string());
+                }
+                args[0].ln()
+            }
+            "LOG" => {
+                if args.len() == 1 {
+                    if args[0] <= 0.0 {
+                        return Err("LOG() domain error".to_string());
+                    }
+                    args[0].log10()
+                } else if args.len() == 2 {
+                    if args[0] <= 0.0 || args[1] <= 0.0 || (args[1] - 1.0).abs() < 1e-12 {
+                        return Err("LOG() base/value domain error".to_string());
+                    }
+                    args[0].log(args[1])
+                } else {
+                    return Err(format!("LOG() expects 1 or 2 arguments, got {}", args.len()));
+                }
+            }
+            "LOG10" => {
+                expect_arity(1)?;
+                if args[0] <= 0.0 {
+                    return Err("LOG10() domain error".to_string());
+                }
+                args[0].log10()
+            }
+            "LOG2" => {
+                expect_arity(1)?;
+                if args[0] <= 0.0 {
+                    return Err("LOG2() domain error".to_string());
+                }
+                args[0].log2()
+            }
+            "SIN" => {
+                expect_arity(1)?;
+                args[0].sin()
+            }
+            "COS" => {
+                expect_arity(1)?;
+                args[0].cos()
+            }
+            "TAN" => {
+                expect_arity(1)?;
+                args[0].tan()
+            }
+            "ASIN" => {
+                expect_arity(1)?;
+                if args[0] < -1.0 || args[0] > 1.0 {
+                    return Err("ASIN() domain error".to_string());
+                }
+                args[0].asin()
+            }
+            "ACOS" => {
+                expect_arity(1)?;
+                if args[0] < -1.0 || args[0] > 1.0 {
+                    return Err("ACOS() domain error".to_string());
+                }
+                args[0].acos()
+            }
+            "ATAN" => {
+                expect_arity(1)?;
+                args[0].atan()
+            }
+            "ATAN2" => {
+                expect_arity(2)?;
+                args[0].atan2(args[1])
+            }
+            "SINH" => {
+                expect_arity(1)?;
+                args[0].sinh()
+            }
+            "COSH" => {
+                expect_arity(1)?;
+                args[0].cosh()
+            }
+            "TANH" => {
+                expect_arity(1)?;
+                args[0].tanh()
+            }
+            "ASINH" => {
+                expect_arity(1)?;
+                args[0].asinh()
+            }
+            "ACOSH" => {
+                expect_arity(1)?;
+                if args[0] < 1.0 {
+                    return Err("ACOSH() domain error".to_string());
+                }
+                args[0].acosh()
+            }
+            "ATANH" => {
+                expect_arity(1)?;
+                if args[0] <= -1.0 || args[0] >= 1.0 {
+                    return Err("ATANH() domain error".to_string());
+                }
+                args[0].atanh()
+            }
+            "RADIANS" => {
+                expect_arity(1)?;
+                args[0].to_radians()
+            }
+            "DEGREES" => {
+                expect_arity(1)?;
+                args[0].to_degrees()
+            }
+            "ROUND" => {
+                if args.len() == 1 {
+                    args[0].round()
+                } else if args.len() == 2 {
+                    let digits = args[1].trunc() as i32;
+                    let scale = 10f64.powi(digits.clamp(-12, 12));
+                    (args[0] * scale).round() / scale
+                } else {
+                    return Err(format!("ROUND() expects 1 or 2 arguments, got {}", args.len()));
+                }
+            }
+            "MROUND" => {
+                expect_arity(2)?;
+                let step = args[1].abs();
+                if step == 0.0 {
+                    0.0
+                } else {
+                    (args[0] / step).round() * step
+                }
+            }
+            "FLOOR" => {
+                if args.len() == 1 {
+                    args[0].floor()
+                } else if args.len() == 2 {
+                    let step = args[1].abs();
+                    if step == 0.0 {
+                        return Err("FLOOR() step must be non-zero".to_string());
+                    }
+                    (args[0] / step).floor() * step
+                } else {
+                    return Err(format!("FLOOR() expects 1 or 2 arguments, got {}", args.len()));
+                }
+            }
+            "CEIL" | "CEILING" => {
+                if args.len() == 1 {
+                    args[0].ceil()
+                } else if args.len() == 2 {
+                    let step = args[1].abs();
+                    if step == 0.0 {
+                        return Err("CEILING() step must be non-zero".to_string());
+                    }
+                    (args[0] / step).ceil() * step
+                } else {
+                    return Err(format!(
+                        "{name}() expects 1 or 2 arguments, got {}",
+                        args.len()
+                    ));
+                }
+            }
+            "TRUNC" => {
+                expect_arity(1)?;
+                args[0].trunc()
+            }
+            "SIGN" => {
+                expect_arity(1)?;
+                if args[0] > 0.0 {
+                    1.0
+                } else if args[0] < 0.0 {
+                    -1.0
+                } else {
+                    0.0
+                }
+            }
+            "MOD" => {
+                expect_arity(2)?;
+                if args[1] == 0.0 {
+                    return Err("MOD() divisor cannot be zero".to_string());
+                }
+                args[0] % args[1]
+            }
+            "MIN" => {
+                expect_min_arity(1)?;
+                args.iter().copied().fold(f64::INFINITY, f64::min)
+            }
+            "MAX" => {
+                expect_min_arity(1)?;
+                args.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+            }
+            "SUM" => {
+                expect_min_arity(1)?;
+                args.iter().sum()
+            }
+            "AVG" => {
+                expect_min_arity(1)?;
+                args.iter().sum::<f64>() / (args.len() as f64)
+            }
+            "IF" => {
+                expect_arity(3)?;
+                if args[0] != 0.0 { args[1] } else { args[2] }
+            }
+            "CLAMP" => {
+                expect_arity(3)?;
+                let lo = args[1].min(args[2]);
+                let hi = args[1].max(args[2]);
+                args[0].clamp(lo, hi)
+            }
+            "XOR" => {
+                expect_arity(2)?;
+                ((args[0] as i64) ^ (args[1] as i64)) as f64
+            }
+            "GETBIT" | "TESTBIT" => {
+                expect_arity(2)?;
+                let bit = validate_shift(args[1])?;
+                if ((args[0] as i64) >> bit) & 1 != 0 {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            "ROW" => {
+                expect_arity(0)?;
+                self.ctx.row as f64
+            }
+            "COL" => {
+                expect_arity(0)?;
+                self.ctx.col as f64
+            }
+            "ROWS" => {
+                expect_arity(0)?;
+                self.ctx.rows as f64
+            }
+            "COLS" => {
+                expect_arity(0)?;
+                self.ctx.cols as f64
+            }
+            "INDEX" => {
+                expect_arity(0)?;
+                (self.ctx.row.saturating_mul(self.ctx.cols.max(1)).saturating_add(self.ctx.col))
+                    as f64
+            }
+            "INDEXES" => {
+                expect_arity(0)?;
+                self.ctx.rows.saturating_mul(self.ctx.cols) as f64
+            }
+            "ADDRESS" => {
+                expect_arity(0)?;
+                self.ctx.cell_address as f64
+            }
+            "THIS" => match args.len() {
+                0 => self.x_val,
+                1 => {
+                    let dr = args[0].round() as isize;
+                    let (tr, tc) = if self.ctx.rows <= 1 {
+                        (0isize, self.ctx.col as isize + dr)
                     } else {
-                        Ok(l / r)
-                    }
+                        (self.ctx.row as isize + dr, self.ctx.col as isize)
+                    };
+                    self.read_relative_cell(tr, tc, false)?
                 }
-                Token::Percent => Ok(l % r),
-                Token::EqualEqual => Ok(if (l - r).abs() < 1e-9 { 1.0 } else { 0.0 }),
-                Token::NotEqual => Ok(if (l - r).abs() >= 1e-9 { 1.0 } else { 0.0 }),
-                Token::Less => Ok(if l < r { 1.0 } else { 0.0 }),
-                Token::LessEqual => Ok(if l <= r { 1.0 } else { 0.0 }),
-                Token::Greater => Ok(if l > r { 1.0 } else { 0.0 }),
-                Token::GreaterEqual => Ok(if l >= r { 1.0 } else { 0.0 }),
-                Token::LogicalAnd => Ok(if l != 0.0 && r != 0.0 { 1.0 } else { 0.0 }),
-                Token::LogicalOr => Ok(if l != 0.0 || r != 0.0 { 1.0 } else { 0.0 }),
-                Token::BitwiseAnd => Ok(((l as i64) & (r as i64)) as f64),
-                Token::BitwiseOr => Ok(((l as i64) | (r as i64)) as f64),
-                Token::BitwiseXor => Ok(((l as i64) ^ (r as i64)) as f64),
-                Token::BitwiseNand => Ok((!((l as i64) & (r as i64))) as f64),
-                Token::BitwiseNor => Ok((!((l as i64) | (r as i64))) as f64),
-                Token::ShiftLeft => {
-                    let shift = u32::try_from(r as i64)
-                        .ok()
-                        .filter(|&s| s < 64)
-                        .ok_or_else(|| format!("Invalid left-shift count: {r}"))?;
-                    Ok(((l as i64).wrapping_shl(shift)) as f64)
+                2 => {
+                    let dr = args[0].round() as isize;
+                    let dc = args[1].round() as isize;
+                    self.read_relative_cell(
+                        self.ctx.row as isize + dr,
+                        self.ctx.col as isize + dc,
+                        false,
+                    )?
                 }
-                Token::ShiftRight => {
-                    let shift = u32::try_from(r as i64)
-                        .ok()
-                        .filter(|&s| s < 64)
-                        .ok_or_else(|| format!("Invalid right-shift count: {r}"))?;
-                    Ok(((l as i64).wrapping_shr(shift)) as f64)
+                n => return Err(format!("THIS() expects 0..2 arguments, got {n}")),
+            },
+            "CELL" => {
+                if args.len() != 2 && args.len() != 3 {
+                    return Err(format!("CELL() expects 2 or 3 arguments, got {}", args.len()));
                 }
-                _ => Err(format!("Unsupported binary operator: {:?}", op)),
+                let r = args[0].round() as isize;
+                let c = args[1].round() as isize;
+                let use_raw = args.get(2).copied().unwrap_or(0.0) != 0.0;
+                self.read_relative_cell(r, c, use_raw)?
             }
+            _ => return Err(format!("Unknown function '{name}'")),
+        };
+
+        check_finite(result)
+    }
+
+    fn read_relative_cell(&self, r: isize, c: isize, use_raw: bool) -> Result<f64, String> {
+        if r < 0 || c < 0 {
+            return Err(format!("Cell reference ({r}, {c}) out of bounds"));
         }
-        AstNode::FunctionCall { name, args } => {
-            let func_name = name.to_ascii_uppercase();
-            match func_name.as_str() {
-                "IF" => {
-                    if args.len() != 3 {
-                        return Err("IF requires 3 arguments: IF(condition; true_val; false_val)".to_string());
-                    }
-                    let cond = evaluate_ast(&args[0], ctx)?;
-                    if cond != 0.0 {
-                        evaluate_ast(&args[1], ctx)
-                    } else {
-                        evaluate_ast(&args[2], ctx)
-                    }
-                }
-                "ABS" => {
-                    if args.len() != 1 { return Err("ABS requires 1 argument".to_string()); }
-                    Ok(evaluate_ast(&args[0], ctx)?.abs())
-                }
-                "ROUND" => {
-                    if args.len() != 2 { return Err("ROUND requires 2 arguments: ROUND(val; dec_places)".to_string()); }
-                    let val = evaluate_ast(&args[0], ctx)?;
-                    let dec = evaluate_ast(&args[1], ctx)? as i32;
-                    let factor = 10.0f64.powi(dec);
-                    Ok((val * factor).round() / factor)
-                }
-                "MIN" => {
-                    if args.is_empty() { return Err("MIN requires at least 1 argument".to_string()); }
-                    let mut min_val = f64::INFINITY;
-                    for a in args {
-                        let v = evaluate_ast(a, ctx)?;
-                        if v < min_val { min_val = v; }
-                    }
-                    Ok(min_val)
-                }
-                "MAX" => {
-                    if args.is_empty() { return Err("MAX requires at least 1 argument".to_string()); }
-                    let mut max_val = f64::NEG_INFINITY;
-                    for a in args {
-                        let v = evaluate_ast(a, ctx)?;
-                        if v > max_val { max_val = v; }
-                    }
-                    Ok(max_val)
-                }
-                "SQR" => {
-                    if args.len() != 1 { return Err("SQR requires 1 argument".to_string()); }
-                    Ok(evaluate_ast(&args[0], ctx)?.sqrt())
-                }
-                "POW" => {
-                    if args.len() != 2 { return Err("POW requires 2 arguments: POW(base; exp)".to_string()); }
-                    let base = evaluate_ast(&args[0], ctx)?;
-                    let exp = evaluate_ast(&args[1], ctx)?;
-                    Ok(base.powf(exp))
-                }
-                "SIN" => {
-                    if args.len() != 1 { return Err("SIN requires 1 argument (radians)".to_string()); }
-                    Ok(evaluate_ast(&args[0], ctx)?.sin())
-                }
-                "COS" => {
-                    if args.len() != 1 { return Err("COS requires 1 argument (radians)".to_string()); }
-                    Ok(evaluate_ast(&args[0], ctx)?.cos())
-                }
-                _ => Err(format!("Unknown calibration math function: '{}'", func_name)),
-            }
+        let (ru, cu) = (r as usize, c as usize);
+        if self.ctx.rows > 0 && ru >= self.ctx.rows {
+            return Err(format!("Cell row {ru} >= rows {}", self.ctx.rows));
         }
+        if self.ctx.cols > 0 && cu >= self.ctx.cols {
+            return Err(format!("Cell col {cu} >= cols {}", self.ctx.cols));
+        }
+        let Some(reader) = self.ctx.cell_reader else {
+            return Err("Cell reader unavailable in this context".to_string());
+        };
+        check_finite(reader(ru, cu, use_raw)?)
     }
 }
 
-/// Convenience high-level evaluator: parses and evaluates a calibration equation string.
+fn validate_shift(rhs: f64) -> Result<u32, String> {
+    if !rhs.is_finite() || rhs < 0.0 || rhs >= 64.0 || (rhs.fract().abs() > 1e-9) {
+        return Err(format!("Invalid bit shift count: {rhs}"));
+    }
+    Ok(rhs.round() as u32)
+}
+
+fn check_finite(v: f64) -> Result<f64, String> {
+    if v.is_finite() {
+        Ok(v)
+    } else {
+        Err("Equation produced non-finite value".to_string())
+    }
+}
+
+/// Evaluates `equation` with `X = x_val` and an empty default context.
 pub fn eval_calibration_equation(equation: &str, x_val: f64) -> Result<f64, String> {
-    let mut tokenizer = Tokenizer::new(equation);
-    let tokens = tokenizer.tokenize()?;
-    let mut parser = AstParser::new(tokens);
-    let ast = parser.parse()?;
-    let mut ctx = EvaluationContext::new();
-    ctx.set_var("X", x_val);
-    evaluate_ast(&ast, &ctx)
+    eval_equation_with_context(equation, x_val, &EvalContext::default())
+}
+
+/// Evaluates `equation` with `X = x_val` and explicit variable / table cell context.
+pub fn eval_equation_with_context(
+    equation: &str,
+    x_val: f64,
+    ctx: &EvalContext<'_>,
+) -> Result<f64, String> {
+    let trimmed = equation.trim();
+    if trimmed.is_empty() {
+        return Err("Empty calibration equation".to_string());
+    }
+    let tokens = tokenize(trimmed)?;
+    if tokens.is_empty() {
+        return Err("Empty calibration equation".to_string());
+    }
+    let mut parser = Parser {
+        tokens,
+        pos: 0,
+        x_val,
+        ctx,
+    };
+    let val = parser.parse_expr(0)?;
+    if parser.pos < parser.tokens.len() {
+        return Err(format!(
+            "Unexpected trailing token {:?}",
+            parser.tokens[parser.pos]
+        ));
+    }
+    check_finite(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evaluates_scientific_notation_and_float_division() {
+        assert!((eval_calibration_equation("(1/128)*X", 256.0).unwrap() - 2.0).abs() < 1e-12);
+        assert!((eval_calibration_equation("1.5e-2 * X + 1e1", 200.0).unwrap() - 13.0).abs() < 1e-12);
+        assert!((eval_calibration_equation("1875000 / X", 312.5).unwrap() - 6000.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn evaluates_brackets_functions_and_vars() {
+        assert!((eval_calibration_equation("[X] * 3 + SQRT(16)", 10.0).unwrap() - 34.0).abs() < 1e-12);
+        assert!((eval_calibration_equation("MROUND(14.3, 0.5)", 0.0).unwrap() - 14.5).abs() < 1e-12);
+        let mut vars = HashMap::new();
+        vars.insert("A".to_string(), 5.0);
+        let ctx = EvalContext {
+            row: 2,
+            col: 3,
+            rows: 10,
+            cols: 8,
+            cell_address: 0x1000,
+            vars: Some(&vars),
+            cell_reader: Some(&|r, c, _| Ok((r * 10 + c) as f64)),
+        };
+        let v = eval_equation_with_context("X * A + ROW() + CELL(1, 2)", 4.0, &ctx).unwrap();
+        assert!((v - 34.0).abs() < 1e-12);
+    }
 }

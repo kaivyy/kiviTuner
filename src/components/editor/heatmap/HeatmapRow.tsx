@@ -1,14 +1,24 @@
 import React from 'react';
+import type { DType } from '../../../types/kivi';
 import { getHeatmapColor, getHeatmapTextColor, type ColorPalette } from '../../../lib/colorRamp';
 import { getHeatmapCellCrosshairState } from '../../../lib/crosshairModel';
 import { getCellHitVisual, type HitTracerState } from '../../../lib/hitTracerModel';
+import {
+  formatHistogramOverlayValue,
+  type HistogramOverlayMode,
+  type ZHistogramCellStats,
+} from '../../../lib/telemetryHistogram';
 import { formatHeatmapCellValue } from './heatmapClipboard';
 import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
 
 export interface HeatmapRowProps {
   row: number[];
   baseRow?: number[];
+  rawRow?: number[];
   previewRow?: number[];
+  histogramRow?: Array<ZHistogramCellStats | null>;
+  histogramMode?: HistogramOverlayMode;
+  dtype?: DType;
   rIdx: number;
   yLabel: string | number;
   yAxisName: string;
@@ -33,6 +43,13 @@ export interface HeatmapRowProps {
   onStartEdit: (rIdx: number, cIdx: number, val: number) => void;
   onChangeEditingValue: (value: string) => void;
   onCommitEdit: () => void;
+  canEditYHeader?: boolean;
+  editingYHeader?: boolean;
+  editingYHeaderValue?: string;
+  onStartEditYHeader?: (rIdx: number, currentLabel: string | number) => void;
+  onChangeYHeaderValue?: (value: string) => void;
+  onCommitYHeader?: () => void;
+  onCancelYHeader?: () => void;
 }
 
 const ROW_HEIGHT_PX = 28;
@@ -40,7 +57,11 @@ const ROW_HEIGHT_PX = 28;
 const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   row,
   baseRow,
+  rawRow,
   previewRow,
+  histogramRow,
+  histogramMode = 'off',
+  dtype,
   rIdx,
   yLabel,
   yAxisName,
@@ -65,6 +86,13 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   onStartEdit,
   onChangeEditingValue,
   onCommitEdit,
+  canEditYHeader = false,
+  editingYHeader = false,
+  editingYHeaderValue = '',
+  onStartEditYHeader,
+  onChangeYHeaderValue,
+  onCommitYHeader,
+  onCancelYHeader,
 }) => {
   const rowCorrelatedCoord =
     correlatedCol !== null ? { r: rIdx, c: correlatedCol } : null;
@@ -72,15 +100,52 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   return (
     <tr style={{ height: `${ROW_HEIGHT_PX}px` }}>
       <th
-        onClick={() => onRowHeaderClick(rIdx)}
-        title={`Row ${rIdx} (${yAxisName}): Click to select row`}
+        onClick={() => {
+          if (!editingYHeader) onRowHeaderClick(rIdx);
+        }}
+        onDoubleClick={() => {
+          if (canEditYHeader && onStartEditYHeader) {
+            onStartEditYHeader(rIdx, yLabel);
+          }
+        }}
+        title={
+          canEditYHeader
+            ? `Row ${rIdx} (${yAxisName}): Click select row, Double-Click edit ROM axis`
+            : `Row ${rIdx} (${yAxisName}): Click to select row`
+        }
         className={`sticky left-0 z-20 min-w-[68px] whitespace-nowrap border border-kiviBorder px-2.5 py-1 cursor-pointer text-right tabular-nums transition-colors ${
           isRowInSelection
             ? 'bg-kiviAccent/20 text-kiviAccent font-semibold'
             : 'bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
         }`}
       >
-        {yLabel}
+        <span className={editingYHeader ? 'invisible' : ''}>{yLabel}</span>
+        {editingYHeader && (
+          <input
+            type="text"
+            size={1}
+            autoFocus
+            aria-label={`Edit Y axis breakpoint ${rIdx}`}
+            value={editingYHeaderValue}
+            onChange={(e) => onChangeYHeaderValue?.(e.target.value)}
+            onFocus={(e) => e.currentTarget.select()}
+            onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
+            onBlur={() => onCommitYHeader?.()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.stopPropagation();
+                onCommitYHeader?.();
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                onCancelYHeader?.();
+              }
+            }}
+            className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-right font-mono text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
+          />
+        )}
       </th>
       {row.map((val, cIdx) => {
         const isSelected =
@@ -109,11 +174,17 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           cIdx,
           displayMode,
           decimals,
-          baseRow ? { [rIdx]: baseRow } as unknown as number[][] : undefined
+          baseRow ? ({ [rIdx]: baseRow } as unknown as number[][]) : undefined,
+          rawRow?.[cIdx],
+          dtype
         );
         const previewVal = previewRow?.[cIdx];
         const hitVisual =
           hitTraceEnabled && hitTracer ? getCellHitVisual(hitTracer, rIdx, cIdx) : null;
+        const histStats = histogramMode !== 'off' ? histogramRow?.[cIdx] ?? null : null;
+        const histOverlayStr = histStats
+          ? formatHistogramOverlayValue(histStats, val, histogramMode, decimals)
+          : null;
 
         return (
           <td
@@ -126,9 +197,15 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
             }}
             aria-current={crosshairState.ariaAttributes['aria-current']}
             title={
-              hitVisual && hitVisual.count > 0
-                ? `${crosshairState.tooltip ? `${crosshairState.tooltip} | ` : ''}Hits: ${hitVisual.count}`
-                : crosshairState.tooltip
+              [
+                crosshairState.tooltip,
+                hitVisual && hitVisual.count > 0 ? `Hits: ${hitVisual.count}` : '',
+                histStats && histStats.hits > 0
+                  ? `Z Mean: ${histStats.mean.toFixed(decimals)} (Min: ${histStats.min.toFixed(decimals)}, Max: ${histStats.max.toFixed(decimals)}, n=${histStats.hits})`
+                  : '',
+              ]
+                .filter(Boolean)
+                .join(' | ') || undefined
             }
             className={`relative min-w-[56px] whitespace-nowrap border border-kiviBorder/60 px-1.5 py-1 font-semibold cursor-pointer select-none tabular-nums ${
               crosshairState.isCorrelated
@@ -176,6 +253,14 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
               className={`flex flex-col items-center leading-tight ${isEditing ? 'invisible' : ''}`}
             >
               <span>{displayStr}</span>
+              {histOverlayStr && (
+                <span
+                  data-testid="cell-histogram-stat"
+                  className="rounded bg-slate-950/65 px-1 text-[9px] font-semibold text-kiviAccent tabular-nums"
+                >
+                  {histOverlayStr}
+                </span>
+              )}
               {previewVal !== undefined && (
                 <span
                   data-testid="smoothing-preview-value"
@@ -211,7 +296,11 @@ export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
   return (
     prev.row === next.row &&
     prev.baseRow === next.baseRow &&
+    prev.rawRow === next.rawRow &&
     prev.previewRow === next.previewRow &&
+    prev.histogramMode === next.histogramMode &&
+    prev.histogramRow === next.histogramRow &&
+    prev.dtype === next.dtype &&
     prev.yLabel === next.yLabel &&
     prev.isRowInSelection === next.isRowInSelection &&
     prev.selectionMinC === next.selectionMinC &&
@@ -227,7 +316,10 @@ export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
     prev.decimals === next.decimals &&
     prev.readOnly === next.readOnly &&
     prev.hitTraceEnabled === next.hitTraceEnabled &&
-    (!next.hitTraceEnabled || prev.hitTracer === next.hitTracer)
+    (!next.hitTraceEnabled || prev.hitTracer === next.hitTracer) &&
+    prev.canEditYHeader === next.canEditYHeader &&
+    prev.editingYHeader === next.editingYHeader &&
+    (!next.editingYHeader || prev.editingYHeaderValue === next.editingYHeaderValue)
   );
 });
 

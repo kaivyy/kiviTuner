@@ -77,10 +77,34 @@ fn detect_format_treats_binary_as_raw() {
         detect_format(&[0x00, 0xFF, 0x12, 0x34]),
         FirmwareFormat::RawBinary
     );
+    // Raw binary starting with ':' (0x3A) or 'S' (0x53) followed by binary bytes must stay RawBinary.
+    assert_eq!(
+        detect_format(&[b':', 0x00, 0xFF, 0x12, 0x80]),
+        FirmwareFormat::RawBinary
+    );
+    assert_eq!(
+        detect_format(&[b'S', 0x00, 0xFF, 0x12, 0x90]),
+        FirmwareFormat::RawBinary
+    );
     // Printable but not a HEX/SREC line.
     assert_eq!(detect_format(b"hello world"), FirmwareFormat::RawBinary);
     // Empty.
     assert_eq!(detect_format(b""), FirmwareFormat::RawBinary);
+}
+
+#[test]
+fn sniff_valid_hex_or_srec_strictly_validates_line_checksum() {
+    use kivi_core::hex_ingest::sniff_valid_hex_or_srec;
+    assert_eq!(
+        sniff_valid_hex_or_srec(b":0400000001020304F2\n:00000001FF\n"),
+        FirmwareFormat::IntelHex
+    );
+    assert_eq!(
+        sniff_valid_hex_or_srec(b"S00600004844521B\nS9030000FC\n"),
+        FirmwareFormat::SRecord
+    );
+    assert_eq!(sniff_valid_hex_or_srec(b"SUZUKI_CAL_HEADER"), FirmwareFormat::RawBinary);
+    assert_eq!(sniff_valid_hex_or_srec(b":ZZZZ\n"), FirmwareFormat::RawBinary);
 }
 
 #[test]

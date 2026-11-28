@@ -82,6 +82,10 @@ pub struct BlindTable {
     pub is_curve: bool,
     #[serde(default)]
     pub detector_source: String,
+    #[serde(default)]
+    pub is_flat: bool,
+    #[serde(default)]
+    pub quality_score: f64,
 }
 
 /// A breakpoint axis found adjacent to a table.
@@ -92,6 +96,16 @@ pub struct BlindAxis {
     pub is_16bit: bool,
     pub little_endian: bool,
     pub values: Vec<f64>,
+    #[serde(default)]
+    pub suggested_name: String,
+    #[serde(default)]
+    pub suggested_unit: String,
+    #[serde(default)]
+    pub suggested_equation: String,
+    #[serde(default)]
+    pub suggested_decimals: u8,
+    #[serde(default)]
+    pub suggested_values: Vec<f64>,
 }
 
 /// A proposed raw-to-physical conversion.
@@ -204,7 +218,7 @@ fn suggest_scaling(raw_min: f64, raw_max: f64, rows: usize, cols: usize) -> Sugg
     let span = raw_max - raw_min;
     // A wide integer range with fine steps is the signature of a pulse width
     // stored in microseconds and displayed in milliseconds.
-    if raw_max > 2000.0 && span > 1000.0 && rows * cols > 16 {
+    if raw_max > 2000.0 && raw_max <= 16000.0 && span > 1000.0 && rows * cols > 16 {
         return SuggestedScaling {
             equation: "X/1000".to_string(),
             unit: "ms".to_string(),
@@ -282,10 +296,15 @@ fn from_full_table(t: &DiscoveredFullTable, axes: &[AxisCandidate]) -> BlindTabl
                 values: (0..a.length)
                     .map(|i| a.min_val + (a.max_val - a.min_val) * i as f64 / (a.length.max(2) - 1) as f64)
                     .collect(),
+                suggested_name: String::new(),
+                suggested_unit: String::new(),
+                suggested_equation: String::new(),
+                suggested_decimals: 0,
+                suggested_values: Vec::new(),
             })
     };
 
-    BlindTable {
+    let mut table = BlindTable {
         address: t.z_address,
         rows: t.rows,
         cols: t.cols,
@@ -314,7 +333,16 @@ fn from_full_table(t: &DiscoveredFullTable, axes: &[AxisCandidate]) -> BlindTabl
         is_float: false,
         is_curve: t.rows <= 1,
         detector_source: "blind_automap".to_string(),
+        is_flat: (raw_max - raw_min).abs() < 1e-9,
+        quality_score: 0.0,
+    };
+    if let Some(ax) = table.x_axis.as_mut() {
+        enrich_blind_axis_scaling(ax, false);
     }
+    if let Some(ax) = table.y_axis.as_mut() {
+        enrich_blind_axis_scaling(ax, false);
+    }
+    table
 }
 
 /// Converts a discovered 1-D curve into a blind table of one row.
@@ -341,6 +369,8 @@ fn from_curve(c: &crate::curve_scan::DiscoveredCurve) -> BlindTable {
         is_float: false,
         is_curve: true,
         detector_source: "blind_automap_curve".to_string(),
+        is_flat: (raw_max - raw_min).abs() < 1e-9,
+        quality_score: 0.0,
     }
 }
 
@@ -500,14 +530,149 @@ fn decode_v2_cell(
     }
 }
 
-fn map_v2_axis(ax: &crate::blind_v2::BlindV2Axis) -> BlindAxis {
-    BlindAxis {
+pub fn enrich_blind_axis_scaling(ax: &mut BlindAxis, is_suzuki_rh850: bool) {
+    if ax.values.len() < 2 {
+        return;
+    }
+    let vals = &ax.values;
+    let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let inc = vals.windows(2).all(|w| w[1] >= w[0]);
+
+    let eq_slice = |expected: &[f64]| {
+        vals.len() == expected.len()
+            && vals.iter().zip(expected.iter()).all(|(a, b)| (a - b).abs() < 1e-9)
+    };
+    let is_gear_bits = ax.points == 7
+        && (eq_slice(&[1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0])
+            || eq_slice(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]));
+    if is_gear_bits {
+        ax.suggested_name = "Gear".to_string();
+        ax.suggested_unit = "gear".to_string();
+        ax.suggested_equation = "X".to_string();
+        ax.suggested_decimals = 0;
+        ax.suggested_values = if (vals[6] - 64.0).abs() < 1e-9 {
+            vec![1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]
+        } else {
+            vals.clone()
+        };
+        return;
+    }
+
+    if is_suzuki_rh850 {
+        if ax.is_16bit
+            && inc
+            && ax.points >= 8
+            && (1000.0..=12000.0).contains(&lo)
+            && (12000.0..=45000.0).contains(&hi)
+        {
+            let mult64 = vals
+                .iter()
+                .filter(|&&v| (v.round() as u64).is_multiple_of(64))
+                .count();
+            if mult64 * 2 >= ax.points {
+                ax.suggested_name = "RPM".to_string();
+                ax.suggested_unit = "RPM".to_string();
+                ax.suggested_equation = "X/2.56".to_string();
+                ax.suggested_decimals = 0;
+                ax.suggested_values = vals.iter().map(|&v| (v / 2.56).round()).collect();
+                return;
+            }
+        }
+        if ax.is_16bit
+            && ax.points >= 8
+            && ((!inc
+                && vals[0] >= 25000.0
+                && (6000.0..=15000.0).contains(&vals[ax.points - 1]))
+                || (inc && lo >= 18000.0 && (35000.0..=48000.0).contains(&hi)))
+        {
+            ax.suggested_name = "IAP".to_string();
+            ax.suggested_unit = "kPa".to_string();
+            ax.suggested_equation = "(X-7862)/393.14".to_string();
+            ax.suggested_decimals = 1;
+            ax.suggested_values = vals
+                .iter()
+                .map(|&v| (((v - 7862.0) / 393.14) * 10.0).round() / 10.0)
+                .collect();
+            return;
+        }
+        if ax.is_16bit && ax.points >= 12 && inc && lo.abs() < 1e-9 && (12800.0..=45000.0).contains(&hi) {
+            let all_mult64 = vals
+                .iter()
+                .all(|&v| (v.round() as u64).is_multiple_of(64));
+            if all_mult64 {
+                ax.suggested_name = "Speed".to_string();
+                ax.suggested_unit = "km/h".to_string();
+                ax.suggested_equation = "X/128".to_string();
+                ax.suggested_decimals = 0;
+                ax.suggested_values = vals.iter().map(|&v| (v / 128.0).round()).collect();
+                return;
+            }
+        }
+        if ax.is_16bit && ax.points >= 5 && inc && lo <= 6000.0 && (24000.0..=45000.0).contains(&hi) {
+            ax.suggested_name = "TPS".to_string();
+            ax.suggested_unit = "%".to_string();
+            ax.suggested_equation = "X/364.08".to_string();
+            ax.suggested_decimals = 1;
+            ax.suggested_values = vals
+                .iter()
+                .map(|&v| ((v / 364.08) * 10.0).round() / 10.0)
+                .collect();
+            return;
+        }
+        if ax.is_16bit && (7..=12).contains(&ax.points) && inc && (250.0..=500.0).contains(&lo) && (700.0..=1050.0).contains(&hi) {
+            ax.suggested_name = "Battery".to_string();
+            ax.suggested_unit = "V".to_string();
+            ax.suggested_equation = "X/51.2".to_string();
+            ax.suggested_decimals = 1;
+            ax.suggested_values = vals
+                .iter()
+                .map(|&v| ((v / 51.2) * 10.0).round() / 10.0)
+                .collect();
+            return;
+        }
+        if !ax.is_16bit && ax.points >= 8 && inc && lo <= 40.0 && (120.0..=250.0).contains(&hi) {
+            ax.suggested_name = "Temp".to_string();
+            ax.suggested_unit = "deg C".to_string();
+            ax.suggested_equation = "X*0.9375-30".to_string();
+            ax.suggested_decimals = 0;
+            ax.suggested_values = vals.iter().map(|&v| (v * 0.9375 - 30.0).round()).collect();
+            return;
+        }
+    }
+
+    if ax.is_16bit && inc && (200.0..=2500.0).contains(&lo) && (4000.0..=18000.0).contains(&hi) && (hi - lo) >= 2000.0 {
+        ax.suggested_name = "RPM".to_string();
+        ax.suggested_unit = "RPM".to_string();
+        ax.suggested_equation = "X".to_string();
+        ax.suggested_decimals = 0;
+        ax.suggested_values = vals.iter().map(|&v| v.round()).collect();
+        return;
+    }
+    if ax.is_16bit && inc && (1600.0..=6000.0).contains(&lo) && (20000.0..=36000.0).contains(&hi) && (hi - lo) >= 12000.0 {
+        ax.suggested_name = "RPM (est.)".to_string();
+        ax.suggested_unit = "RPM".to_string();
+        ax.suggested_equation = "X*0.25".to_string();
+        ax.suggested_decimals = 0;
+        ax.suggested_values = vals.iter().map(|&v| (v * 0.25).round()).collect();
+    }
+}
+
+fn map_v2_axis(ax: &crate::blind_v2::BlindV2Axis, is_suzuki_rh850: bool) -> BlindAxis {
+    let mut mapped = BlindAxis {
         address: ax.offset,
         points: ax.length,
         is_16bit: ax.elem_bytes == 2,
         little_endian: ax.little_endian,
         values: ax.values.clone(),
-    }
+        suggested_name: String::new(),
+        suggested_unit: String::new(),
+        suggested_equation: String::new(),
+        suggested_decimals: 0,
+        suggested_values: Vec::new(),
+    };
+    enrich_blind_axis_scaling(&mut mapped, is_suzuki_rh850);
+    mapped
 }
 
 /// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads,
@@ -517,6 +682,11 @@ pub fn blind_v2_candidates_to_tables(
     candidates: &[crate::blind_v2::BlindV2Candidate],
     db: Option<&crate::map_classifier::MapClassifierDb>,
 ) -> Vec<BlindTable> {
+    let is_suzuki_rh850 = rom.windows(6).any(|w| w == b"32990-")
+        || rom.windows(9).any(|w| w == b"ECM-010L0")
+        || candidates
+            .iter()
+            .any(|c| c.detection_source.starts_with("denso_rh850"));
     let mut out = Vec::with_capacity(candidates.len());
     for cand in candidates {
         if cand.rows == 0 || cand.cols == 0 {
@@ -588,14 +758,16 @@ pub fn blind_v2_candidates_to_tables(
             raw_min,
             raw_max,
             matrix,
-            x_axis: cand.x_axis.as_ref().map(map_v2_axis),
-            y_axis: cand.y_axis.as_ref().map(map_v2_axis),
+            x_axis: cand.x_axis.as_ref().map(|a| map_v2_axis(a, is_suzuki_rh850)),
+            y_axis: cand.y_axis.as_ref().map(|a| map_v2_axis(a, is_suzuki_rh850)),
             suggested_scaling: suggest_scaling(raw_min, raw_max, cand.rows, cand.cols),
             label: default_label,
             is_signed,
             is_float,
             is_curve,
             detector_source: cand.detection_source.clone(),
+            is_flat: cand.is_flat || (raw_max - raw_min).abs() < 1e-9,
+            quality_score: cand.quality_score,
         };
 
         if let Some(classifier_db) = db {

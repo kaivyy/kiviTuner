@@ -190,7 +190,7 @@ fn editing_interpolation_solver_similarity_and_classifier_commands_work_end_to_e
     assert!(engines.iter().any(|e| e.id == "bosch_mg1" && e.supports_keep_crc_mode));
 
     let mut honda = vec![0x11u8; 0x80000];
-    honda[0x400..0x403].copy_from_slice(b"MKH");
+    honda[0x400..0x408].copy_from_slice(b"MKHF204\0");
     let hlen = honda.len();
     honda[hlen - 16..hlen].fill(0xFF);
     let repaired = repair_checksum_inner(

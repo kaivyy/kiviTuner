@@ -400,6 +400,7 @@ fn build_prefiltered_i32_candidate(
             little_endian,
             dtype_label: dtype_label.to_string(),
             is_curve: false,
+            is_flat: false,
             x_axis: None,
             y_axis: None,
             smoothness: mdsd,
@@ -443,7 +444,7 @@ fn evaluate_i32_cell_at(
         return None;
     }
     let total_cells = p.rows * p.cols;
-    if p.is_signed && !idx.crosses_zero(cell, total_cells) {
+    if p.is_signed && !idx.has_any_neg(cell, total_cells) {
         return None;
     }
     let (ac, mdsd) = idx.ac_and_mdsd(cell, p.rows, p.cols, p.min_var, p.min_ac, p.max_mdsd)?;
@@ -583,7 +584,7 @@ fn scan_int_index_shape(
 
     let is_byte = eb == 1;
     let is_signed = kind.is_signed();
-    if is_signed && idx.has_no_sign_mix() {
+    if is_signed && idx.tile_has_no_neg() {
         return local;
     }
 
@@ -652,7 +653,7 @@ fn scan_int_index_shape(
 
         // Strict single coarse probe: only refine neighborhood if this coarse spot resembles a table.
         if !idx.check_rows_fast(cell, rows, cols, max_avg_step)
-            || (is_signed && !idx.crosses_zero(cell, total_cells))
+            || (is_signed && !idx.has_any_neg(cell, total_cells))
             || idx
                 .ac_and_mdsd(cell, rows, cols, min_var * 0.75, min_ac * 0.85, max_mdsd * 1.12)
                 .is_none()
@@ -821,14 +822,14 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
                     }
                 }
                 IntKind::I16Le | IntKind::I16Be => {
-                    if idx.has_no_sign_mix() {
+                    if idx.tile_has_no_neg() {
                         continue;
                     }
                     &dom_i16_shapes
                 }
                 IntKind::U8 => &u8_shapes,
                 IntKind::I8 => {
-                    if idx.has_no_sign_mix() {
+                    if idx.tile_has_no_neg() {
                         continue;
                     }
                     &i8_shapes

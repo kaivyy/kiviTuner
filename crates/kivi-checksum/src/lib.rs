@@ -11,6 +11,7 @@ pub mod primitives;
 pub mod rolling_rom_table;
 pub mod xdf_checksum;
 
+pub use oem::ChecksumCoverage;
 pub use plugins::honda_keihin::{fix_keihin_checksum, verify_keihin_checksum, KeihinChecksumError};
 pub use primitives::{
     compute_crc32, compute_crc32_with_initial, crc16_arc, crc16_ccitt, crc32_castagnoli,

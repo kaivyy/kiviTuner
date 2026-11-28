@@ -352,7 +352,24 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
         if eff_end <= start as usize || eff_end > rom.len() || !eff_end.is_multiple_of(4) {
             return None;
         }
-        let sum = prefix[eff_end / 4].wrapping_sub(prefix[start as usize / 4]);
+        let mut sum = prefix[eff_end / 4].wrapping_sub(prefix[start as usize / 4]);
+        // Account for Subaru SH705x Diesel self-reference word overrides when validating table integrity.
+        for &(table_off, ov_off) in &[(0x0FFB80usize, 0x0FFAFCusize), (0x17FB80usize, 0x17FAFCusize)] {
+            if off / DESCRIPTOR_RECORD_LEN * DESCRIPTOR_RECORD_LEN >= table_off
+                && off <= table_off + DESCRIPTOR_RECORD_LEN * 32
+                && (start as usize) <= ov_off
+                && ov_off + 4 <= eff_end
+                && ov_off + 4 <= rom.len()
+            {
+                let actual = u32::from_be_bytes([
+                    rom[ov_off],
+                    rom[ov_off + 1],
+                    rom[ov_off + 2],
+                    rom[ov_off + 3],
+                ]);
+                sum = sum.wrapping_sub(actual).wrapping_add(0xFFFF_FFFF);
+            }
+        }
         let ok = stored == DISABLED_MAGIC || sum.wrapping_add(stored) == DISABLED_MAGIC;
         Some((DescriptorEntry { start, end, stored }, ok))
     };
@@ -360,9 +377,9 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
     let mut i = 0usize;
     while i + DESCRIPTOR_RECORD_LEN * 3 <= rom.len() {
         if let Some((first, first_ok)) = classify(i) {
-            if !(first.start == 0 && first.end == 0) && first_ok {
+            if !(first.start == 0 && first.end == 0) {
                 let mut entries = vec![first];
-                let mut ok_count = 1usize;
+                let mut ok_count = usize::from(first_ok);
                 let mut j = i + DESCRIPTOR_RECORD_LEN;
                 while entries.len() < 32 {
                     let Some((next, next_ok)) = classify(j) else {
@@ -378,7 +395,25 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
                     }
                     j += DESCRIPTOR_RECORD_LEN;
                 }
-                if ok_count >= 3 {
+                let active: Vec<&DescriptorEntry> = entries
+                    .iter()
+                    .filter(|e| !(e.start == 0 && e.end == 0))
+                    .collect();
+                // Accept >= 3 verifying descriptors, or >= 2 verifying out of >= 3 strictly
+                // non-overlapping descriptors spanning >= 64 KiB (so editing 1 region in a 3-entry
+                // Subaru ROM still discovers and repairs the table).
+                let structurally_disjoint = active.len() >= 3 && {
+                    let mut spans: Vec<(u32, u32)> =
+                        active.iter().map(|e| (e.start, e.end)).collect();
+                    spans.sort_unstable();
+                    let non_overlap = spans.windows(2).all(|w| w[0].1 < w[1].0);
+                    let total_bytes: u64 = spans
+                        .iter()
+                        .map(|(s, e)| (*e as u64).saturating_sub(*s as u64) + 1)
+                        .sum();
+                    non_overlap && total_bytes >= 0x10000
+                };
+                if ok_count >= 3 || (ok_count >= 2 && structurally_disjoint) {
                     return Some((i, entries));
                 }
             }

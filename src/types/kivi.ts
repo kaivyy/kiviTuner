@@ -18,6 +18,40 @@ export interface Scaling {
   decimals: number;
 }
 
+export type AxisSource =
+  | 'external'
+  | 'internal_pure'
+  | 'linked_function'
+  | 'linked_table';
+
+export type MapKind = 'table' | 'constant' | 'flag' | 'function';
+
+export type MapOrigin = 'definition' | 'blind_scan' | 'custom';
+
+export interface ScopedEquation {
+  row?: number | null;
+  col?: number | null;
+  equation: string;
+}
+
+export interface MathVarDef {
+  id: string;
+  kind: string;
+  address?: number | null;
+  size_bits?: number;
+  flags?: number;
+  link_id?: string | null;
+}
+
+export interface FunctionDef {
+  id: string;
+  unique_id: string;
+  name: string;
+  category: string;
+  x_axis: AxisDef;
+  y_axis: AxisDef;
+}
+
 export interface AxisDef {
   address: number;
   length: number;
@@ -25,6 +59,17 @@ export interface AxisDef {
   endian: Endian;
   scaling: Scaling;
   values?: number[];
+  source?: AxisSource;
+  link_obj_id?: string | null;
+  major_stride_bits?: number;
+  minor_stride_bits?: number;
+  labels?: string[];
+  output_type?: number;
+  min_val?: number | null;
+  max_val?: number | null;
+  use_low_range?: boolean;
+  use_high_range?: boolean;
+  da_link_id?: string | null;
 }
 
 export interface MapDef {
@@ -42,6 +87,19 @@ export interface MapDef {
   scaling: Scaling;
   x_axis?: AxisDef | null;
   y_axis?: AxisDef | null;
+  description?: string;
+  unique_id?: string | null;
+  kind?: MapKind;
+  bit_mask?: number | null;
+  output_type?: number;
+  min_val?: number | null;
+  max_val?: number | null;
+  use_low_range?: boolean;
+  use_high_range?: boolean;
+  cell_equations?: ScopedEquation[];
+  math_vars?: MathVarDef[];
+  da_link_id?: string | null;
+  origin?: MapOrigin;
 }
 
 export interface ConstantDef {
@@ -61,6 +119,7 @@ export interface FlagDef {
   address: number;
   dtype: DType;
   mask: number;
+  endian?: Endian;
 }
 
 export interface Definitions {

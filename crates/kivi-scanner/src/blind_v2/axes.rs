@@ -36,6 +36,7 @@ pub(super) fn read_axis_val(
     is_signed: bool,
 ) -> Option<f64> {
     match elem_bytes {
+        1 if is_signed => rom.get(off).map(|&b| (b as i8) as f64),
         1 => rom.get(off).map(|&b| b as f64),
         2 if is_signed => read_i16(rom, off, le).map(|v| v as f64),
         2 => read_u16(rom, off, le).map(|v| v as f64),
@@ -116,6 +117,8 @@ pub(super) fn build_axis_pool_v2_in_ranges(
     if include_8bit {
         configs.push((1, false, false, AxisDirection::Increasing));
         configs.push((1, false, false, AxisDirection::Decreasing));
+        configs.push((1, false, true, AxisDirection::Increasing));
+        configs.push((1, false, true, AxisDirection::Decreasing));
     }
     if include_f32 {
         configs.push((4, true, false, AxisDirection::Increasing));
@@ -171,6 +174,7 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                 let mut len = 2usize;
                 let mut prev = second;
                 let mut pos = off + elem_bytes * 2;
+                let mut flat_steps = 0usize;
 
                 while len < MAX_LEN && pos + elem_bytes <= range_end {
                     let Some(cur) = read_axis_val(rom, pos, elem_bytes, le, is_signed) else {
@@ -180,14 +184,18 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                         AxisDirection::Increasing => cur - prev,
                         AxisDirection::Decreasing => prev - cur,
                     };
-                    if diff < min_step || diff > max_step {
+                    let allow_flat_step = elem_bytes == 2 && len >= 5 && flat_steps == 0 && diff == 0.0;
+                    if (!allow_flat_step && diff < min_step) || diff > max_step {
                         break;
+                    }
+                    if diff == 0.0 {
+                        flat_steps += 1;
                     }
                     // Prevent merging an immediately adjacent [X | Y] axis pair into one run
                     // when step regime shifts abruptly (e.g. X step ~800 followed by Y step ~30).
                     if len >= MIN_LEN {
                         let prev_mean = (buf[len - 1] - buf[0]).abs() / (len - 1) as f64;
-                        if prev_mean > 0.0 && (diff >= prev_mean * 2.5 || diff * 4.0 <= prev_mean) {
+                        if prev_mean > 0.0 && (diff >= prev_mean * 2.5 || (diff > 0.0 && diff * 4.0 <= prev_mean)) {
                             if let Some(next_val) = read_axis_val(rom, pos + elem_bytes, elem_bytes, le, is_signed) {
                                 let next_diff = match dir {
                                     AxisDirection::Increasing => next_val - cur,
@@ -218,8 +226,8 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                             hi = v;
                         }
                     }
-                    // Signed i16 axes must cross zero (-X..+Y).
-                    if is_signed && !(lo < 0.0 && hi > 0.0) {
+                    // Signed axes require at least one negative breakpoint (mixed-sign or all-negative).
+                    if is_signed && (lo.is_nan() || lo >= 0.0) {
                         off += elem_bytes;
                         continue;
                     }

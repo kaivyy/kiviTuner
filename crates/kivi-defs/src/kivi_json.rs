@@ -19,6 +19,7 @@ pub fn from_json_str(json_str: &str) -> Result<Definitions, Error> {
             flags: Vec::new(),
             patches: Vec::new(),
             checksums: Vec::new(),
+            ..Default::default()
         })
     } else {
         serde_json::from_str(trimmed)

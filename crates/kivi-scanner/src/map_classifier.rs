@@ -358,7 +358,7 @@ impl MapClassifierDb {
                                     min_lo: Some(0.0),
                                     min_hi: Some(4000.0),
                                     max_lo: Some(2001.0),
-                                    max_hi: None,
+                                    max_hi: Some(16000.0),
                                 }],
                             },
                         ],
@@ -370,6 +370,39 @@ impl MapClassifierDb {
                             offset: 0.0,
                             decimals: 3,
                             priority: 90,
+                        },
+                    },
+                    MapRule {
+                        id: "throttle_or_high_range_16bit".to_string(),
+                        description: "16-bit >=6x6 high-range surface >16000 (throttle target, torque, or 16-bit ratio)".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(6),
+                                    max_rows: None,
+                                    min_cols: Some(6),
+                                    max_cols: None,
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: None,
+                                    min_hi: Some(2500.0),
+                                    max_lo: Some(16001.0),
+                                    max_hi: None,
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Throttle / Torque / Ratio Map".to_string(),
+                            category: "Throttle & Torque".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 80,
                         },
                     },
                     MapRule {
@@ -391,7 +424,7 @@ impl MapClassifierDb {
                                     min_lo: Some(0.0),
                                     min_hi: Some(80.0),
                                     max_lo: Some(80.0),
-                                    max_hi: Some(240.0),
+                                    max_hi: Some(255.0),
                                 }],
                             },
                             ConditionGroup {
@@ -605,6 +638,372 @@ impl MapClassifierDb {
                         },
                     },
                 ],
+            },
+            RuleGroup {
+                name: "Suzuki Denso RH850 Heuristics".to_string(),
+                preconditions: vec![ConditionGroup {
+                    any_of: vec![
+                        MapCondition::RomAsciiContains("32990-".to_string()),
+                        MapCondition::RomAsciiContains("ECM-010L0".to_string()),
+                    ],
+                }],
+                rules: vec![
+                    MapRule {
+                        id: "suzuki_rh850_iap_fuel".to_string(),
+                        description: "Suzuki Denso RH850 50x30 16-bit IAP main fuel table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(40),
+                                    max_rows: Some(56),
+                                    min_cols: Some(28),
+                                    max_cols: Some(34),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(100.0),
+                                    min_hi: Some(1500.0),
+                                    max_lo: Some(1000.0),
+                                    max_hi: Some(6000.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Main Fuel (IAP)".to_string(),
+                            category: "Fuel & Injection".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 115,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_tps_fuel".to_string(),
+                        description: "Suzuki Denso RH850 50x26 16-bit TPS main fuel table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(40),
+                                    max_rows: Some(56),
+                                    min_cols: Some(22),
+                                    max_cols: Some(27),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(100.0),
+                                    min_hi: Some(1500.0),
+                                    max_lo: Some(1000.0),
+                                    max_hi: Some(6000.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Main Fuel (TPS)".to_string(),
+                            category: "Fuel & Injection".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 114,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_air_charge".to_string(),
+                        description: "Suzuki Denso RH850 38x26 16-bit X/32768 air-charge factor table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(30),
+                                    max_rows: Some(44),
+                                    min_cols: Some(24),
+                                    max_cols: Some(30),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(20000.0),
+                                    min_hi: None,
+                                    max_lo: Some(30000.0),
+                                    max_hi: Some(45000.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Fuel Air-Charge Factor".to_string(),
+                            category: "Fuel & Injection".to_string(),
+                            unit: "factor".to_string(),
+                            factor: 1.0 / 32768.0,
+                            offset: 0.0,
+                            decimals: 4,
+                            priority: 113,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_etv_tbw".to_string(),
+                        description: "Suzuki Denso RH850 39x23 16-bit ETV Throttle-By-Wire target/limit".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(34),
+                                    max_rows: Some(44),
+                                    min_cols: Some(18),
+                                    max_cols: Some(26),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: None,
+                                    min_hi: Some(2000.0),
+                                    max_lo: Some(12000.0),
+                                    max_hi: Some(46000.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Throttle By Wire (ETV / Limit)".to_string(),
+                            category: "Throttle By Wire".to_string(),
+                            unit: "%".to_string(),
+                            factor: 1.0 / 364.08,
+                            offset: 0.0,
+                            decimals: 1,
+                            priority: 112,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_ign_advance".to_string(),
+                        description: "Suzuki Denso RH850 39x23 8-bit ignition advance map ((X-64)*0.3516+7)".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(34),
+                                    max_rows: Some(44),
+                                    min_cols: Some(18),
+                                    max_cols: Some(26),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(20.0),
+                                    min_hi: Some(80.0),
+                                    max_lo: Some(190.0),
+                                    max_hi: Some(255.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Ignition Advance Timing".to_string(),
+                            category: "Ignition & Timing".to_string(),
+                            unit: "deg".to_string(),
+                            factor: 0.3516,
+                            offset: -15.5024,
+                            decimals: 1,
+                            priority: 112,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_ign_trim".to_string(),
+                        description: "Suzuki Denso RH850 39x23 8-bit ignition trim map ((X-64)*0.3516)".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(34),
+                                    max_rows: Some(44),
+                                    min_cols: Some(18),
+                                    max_cols: Some(26),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: None,
+                                    min_hi: None,
+                                    max_lo: None,
+                                    max_hi: Some(190.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Ignition Trim".to_string(),
+                            category: "Ignition & Timing".to_string(),
+                            unit: "deg".to_string(),
+                            factor: 0.3516,
+                            offset: -22.5024,
+                            decimals: 1,
+                            priority: 108,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_ign_dwell".to_string(),
+                        description: "Suzuki Denso RH850 20x9 16-bit ignition dwell table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(16),
+                                    max_rows: Some(24),
+                                    min_cols: Some(8),
+                                    max_cols: Some(12),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(200.0),
+                                    min_hi: Some(1000.0),
+                                    max_lo: Some(2500.0),
+                                    max_hi: Some(6000.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Ignition Dwell".to_string(),
+                            category: "Ignition & Timing".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 110,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_inj_angle".to_string(),
+                        description: "Suzuki Denso RH850 20x10 8-bit injection timing angle table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(18),
+                                    max_rows: Some(24),
+                                    min_cols: Some(8),
+                                    max_cols: Some(12),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: Some(20.0),
+                                    min_hi: None,
+                                    max_lo: Some(140.0),
+                                    max_hi: None,
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Injection Timing Angle".to_string(),
+                            category: "Fuel & Injection".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 106,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_ho2_zone".to_string(),
+                        description: "Suzuki Denso RH850 14x10 8-bit HO2 closed-loop zone switch map".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(12),
+                                    max_rows: Some(16),
+                                    min_cols: Some(8),
+                                    max_cols: Some(12),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: None,
+                                    min_hi: None,
+                                    max_lo: None,
+                                    max_hi: Some(5.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected HO2 Closed-Loop Zone".to_string(),
+                            category: "HO2 & Closed Loop".to_string(),
+                            unit: "zone".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 105,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_quickshifter".to_string(),
+                        description: "Suzuki Denso RH850 7..10 x 12..16 quickshifter / gear table".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8, 16])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(7),
+                                    max_rows: Some(10),
+                                    min_cols: Some(12),
+                                    max_cols: Some(16),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Quickshifter / Gear Map".to_string(),
+                            category: "Quickshifter & Gear".to_string(),
+                            unit: "raw".to_string(),
+                            factor: 1.0,
+                            offset: 0.0,
+                            decimals: 0,
+                            priority: 104,
+                        },
+                    },
+                    MapRule {
+                        id: "suzuki_rh850_tc_retard".to_string(),
+                        description: "Suzuki Denso RH850 6x10 8-bit traction control ignition retard".to_string(),
+                        condition_groups: vec![
+                            ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
+                            ConditionGroup { any_of: vec![MapCondition::CellBits(vec![8])] },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::Dimensions {
+                                    min_rows: Some(5),
+                                    max_rows: Some(8),
+                                    min_cols: Some(8),
+                                    max_cols: Some(12),
+                                }],
+                            },
+                            ConditionGroup {
+                                any_of: vec![MapCondition::RawRange {
+                                    min_lo: None,
+                                    min_hi: None,
+                                    max_lo: Some(80.0),
+                                    max_hi: Some(230.0),
+                                }],
+                            },
+                        ],
+                        proposal: ClassificationProposal {
+                            role_name: "Suspected Traction Control Retard".to_string(),
+                            category: "Traction Control".to_string(),
+                            unit: "deg".to_string(),
+                            factor: 0.3516,
+                            offset: 0.0,
+                            decimals: 1,
+                            priority: 103,
+                        },
+                    },
+                ],
             }],
         }
     }
@@ -618,6 +1017,27 @@ pub fn classify_blind_table(
     db: &MapClassifierDb,
 ) -> Option<MapClassification> {
     let (min_region, max_region) = classify_extrema_regions(&table.matrix);
+    let is_builtin_db = db
+        .groups
+        .iter()
+        .any(|g| g.name == "Builtin Generic ECU Heuristics");
+    if is_builtin_db && (table.is_flat || (table.raw_max - table.raw_min).abs() < 1e-9) {
+        return Some(MapClassification {
+            rule_id: "flat_unused_table".to_string(),
+            group_name: "Structural Filter".to_string(),
+            role_name: "Flat / Unused Table".to_string(),
+            category: "Unused & Flat".to_string(),
+            unit: String::new(),
+            equation: "X".to_string(),
+            factor: 1.0,
+            offset: 0.0,
+            decimals: 0,
+            min_region,
+            max_region,
+            is_proposal: true,
+            rationale: "Constant cell matrix; excluded from Fuel/Ignition tuning suggestions".to_string(),
+        });
+    }
     let mut best: Option<(u32, &str, &str, &MapRule)> = None;
 
     for group in &db.groups {

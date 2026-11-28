@@ -215,7 +215,7 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                     for &y_len in &y_lens {
                         let y_end = y.offset + y_len * y.elem_bytes;
                         let cells = y_len * x.length;
-                        if cells < 8 {
+                        if y_len < 3 || x.length < 3 || cells < 16 {
                             continue;
                         }
                         let byte_count = cells * cell_bytes;
@@ -238,7 +238,6 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                             };
 
                             let mut has_neg = false;
-                            let mut has_pos = false;
                             let mut valid_cells = true;
 
                             for k in 0..cells {
@@ -248,8 +247,6 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                         let sv = rom[o] as i8;
                                         if sv < 0 {
                                             has_neg = true;
-                                        } else {
-                                            has_pos = true;
                                         }
                                         sv as f64
                                     } else {
@@ -276,8 +273,6 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                     };
                                     if sv < 0 {
                                         has_neg = true;
-                                    } else {
-                                        has_pos = true;
                                     }
                                     let v = sv as f64;
                                     raw_f[k] = v;
@@ -288,7 +283,7 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                     raw_bits[k] = v.to_bits();
                                 }
                             }
-                            if !valid_cells || (is_signed && !(has_neg && has_pos)) {
+                            if !valid_cells || (is_signed && !has_neg) {
                                 continue;
                             }
                             if !passes_hard_filters_f64(raw_f, cell_bytes) {
@@ -395,6 +390,7 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                     little_endian: cell_le,
                                     dtype_label: dtype_label.to_string(),
                                     is_curve: false,
+                                    is_flat: false,
                                     x_axis: Some(x_ax),
                                     y_axis: Some(y_ax),
                                     smoothness: mdsd,

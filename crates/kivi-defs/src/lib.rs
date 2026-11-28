@@ -37,9 +37,15 @@ pub use interp::{
     AxisInterval, InterpError,
 };
 pub use kivi_json::{from_json_str, maps_from_json, maps_to_json, to_json_pretty, to_json_string};
-pub use model::{AxisDef, ConstantDef, Definitions, FlagDef, MapDef, Scaling};
+pub use model::{
+    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef, MapKind,
+    MathVarDef, Scaling, ScopedEquation,
+};
 pub use smoothing::{
     find_safest_row_to_remove, gaussian_smooth_3x3, laplacian_curvature_2d, spatial_smooth_2d,
     RowReductionResult, SmoothError,
 };
-pub use xdf::{parse_xdf, parse_xdf_full, XdfError};
+pub use xdf::{
+    definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
+    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, XdfError,
+};

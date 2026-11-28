@@ -19,6 +19,7 @@ pub const NATIVE_MENU_IDS: &[&str] = &[
     "help.shortcuts",
     "help.reset-settings",
     "file.open-rom",
+    "file.smart-import",
     "file.save",
     "file.save-as",
     "file.export-csv",
@@ -31,6 +32,8 @@ pub const NATIVE_MENU_IDS: &[&str] = &[
     "edit.interp-2d",
     "edit.revert",
     "def.load-xdf",
+    "def.verify-definitions",
+    "def.port-definitions",
     "def.import-json",
     "def.save-json",
     "def.new-table",
@@ -40,6 +43,7 @@ pub const NATIVE_MENU_IDS: &[&str] = &[
     "view.split-wave",
     "view.waveform",
     "view.full-3d",
+    "view.memory-map",
     "view.toggle-split",
     "view.command-palette",
     "view.toggle-theme",
@@ -93,6 +97,7 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&action_item(app, "file.open-rom", "Open ROM...", Some("CmdOrCtrl+O"))?)
+        .item(&action_item(app, "file.smart-import", "Smart Open / Import File...", Some("CmdOrCtrl+Shift+O"))?)
         .separator()
         .item(&action_item(app, "file.save", "Save ROM", Some("CmdOrCtrl+S"))?)
         .item(&action_item(app, "file.save-as", "Save ROM As...", Some("CmdOrCtrl+Shift+S"))?)
@@ -120,6 +125,8 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let def_menu = SubmenuBuilder::new(app, "Definition")
         .item(&action_item(app, "def.load-xdf", "Load XDF / XML...", None)?)
+        .item(&action_item(app, "def.verify-definitions", "Verify Active Definitions", None)?)
+        .item(&action_item(app, "def.port-definitions", "Port Definitions Across ROMs...", None)?)
         .item(&action_item(app, "def.import-json", "Import .kivi.json...", None)?)
         .item(&action_item(app, "def.save-json", "Save .kivi.json...", None)?)
         .separator()
@@ -133,6 +140,7 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .item(&action_item(app, "view.split-wave", "Split 2D+Waveform", None)?)
         .item(&action_item(app, "view.waveform", "Full Waveform", None)?)
         .item(&action_item(app, "view.full-3d", "Full 3D", None)?)
+        .item(&action_item(app, "view.memory-map", "ROM Memory Map", None)?)
         .separator()
         .item(&action_item(app, "view.toggle-split", "Toggle Split Pane", None)?)
         .item(&action_item(app, "view.command-palette", "Command Palette...", Some("CmdOrCtrl+K"))?)

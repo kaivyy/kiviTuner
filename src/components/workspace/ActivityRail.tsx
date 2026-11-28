@@ -5,6 +5,7 @@ import {
   Command,
   FolderTree,
   GitCompare,
+  HardDrive,
   Moon,
   PanelRight,
   Search,
@@ -33,6 +34,7 @@ export interface ActivityRailProps {
   isCommandPaletteOpen?: boolean;
   onOpenHex: () => void;
   onOpenWaveform: () => void;
+  onOpenMemoryMap?: () => void;
   onOpenWorkbench: () => void;
   onOpenFlash: () => void;
   onOpenDiff: () => void;
@@ -105,6 +107,7 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
   isCommandPaletteOpen = false,
   onOpenHex,
   onOpenWaveform,
+  onOpenMemoryMap,
   onOpenWorkbench,
   onOpenFlash,
   onOpenDiff,
@@ -170,6 +173,17 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         >
           <Activity className="h-4 w-4" />
         </RailButton>
+
+        {onOpenMemoryMap && (
+          <RailButton
+            itemId="memory-map"
+            label="ROM Memory Map"
+            active={resolvedActive === 'memory-map'}
+            onClick={onOpenMemoryMap}
+          >
+            <HardDrive className="h-4 w-4" />
+          </RailButton>
+        )}
 
         <div className="my-1 h-px w-6 bg-kiviBorder/50" />
 

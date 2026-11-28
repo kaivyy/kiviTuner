@@ -154,15 +154,27 @@ impl IntPrefixIndex {
     }
 
     #[inline]
+    #[allow(dead_code)]
     pub fn crosses_zero(&self, cell: usize, total_cells: usize) -> bool {
         let neg = self.p_neg[cell + total_cells] - self.p_neg[cell];
         neg > 0 && neg < total_cells as u32
     }
 
     #[inline]
+    pub fn has_any_neg(&self, cell: usize, total_cells: usize) -> bool {
+        self.p_neg[cell + total_cells] > self.p_neg[cell]
+    }
+
+    #[inline]
+    #[allow(dead_code)]
     pub fn has_no_sign_mix(&self) -> bool {
         let tot = *self.p_neg.last().unwrap_or(&0);
         tot == 0 || tot == self.vals.len() as u32
+    }
+
+    #[inline]
+    pub fn tile_has_no_neg(&self) -> bool {
+        *self.p_neg.last().unwrap_or(&0) == 0
     }
 
     #[inline]

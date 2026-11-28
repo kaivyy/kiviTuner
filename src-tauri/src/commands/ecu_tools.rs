@@ -273,10 +273,11 @@ pub async fn sweep_blind_checksums_stream(
     on_progress: tauri::ipc::Channel<ScanProgressEvent>,
     state: State<'_, AppState>,
 ) -> Result<Vec<SweepMatch>, String> {
-    let snapshot = {
+    let (snapshot, start_rom_rev) = {
         let guard = super::lock_or_err(&state.memory, "memory")?;
+        let rev = state.revisions().rom_revision;
         let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        mem.as_slice().to_vec()
+        (mem.as_slice().to_vec(), rev)
     };
     let _ = on_progress.send(ScanProgressEvent {
         stage: "sweeping".to_string(),
@@ -286,10 +287,23 @@ pub async fn sweep_blind_checksums_stream(
     let result = tauri::async_runtime::spawn_blocking(move || blind_checksum_sweep(&snapshot))
         .await
         .map_err(|e| format!("Checksum sweep worker failed: {e}"))?;
+    let is_stale = state.revisions().rom_revision != start_rom_rev;
     let _ = on_progress.send(ScanProgressEvent {
-        stage: "complete".to_string(),
+        stage: if is_stale {
+            "stale".to_string()
+        } else {
+            "complete".to_string()
+        },
         percent: 100,
-        message: format!("Sweep finished ({} candidate matches)", result.len()),
+        message: if is_stale {
+            format!(
+                "ROM changed during sweep; {} matches belong to revision {}",
+                result.len(),
+                start_rom_rev
+            )
+        } else {
+            format!("Sweep finished ({} candidate matches)", result.len())
+        },
     });
     Ok(result)
 }
@@ -358,6 +372,96 @@ pub fn repair_xdf_checksums_cmd(
     state: State<'_, AppState>,
 ) -> Result<XdfRepairPayload, String> {
     repair_xdf_checksums_inner(&xml, apply_to_loaded.unwrap_or(true), data, &state)
+}
+
+pub fn verify_xdf_checksum_specs_inner(
+    specs: &[XdfChecksumSpec],
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<Vec<XdfChecksumResult>, String> {
+    if specs.is_empty() {
+        return Ok(Vec::new());
+    }
+    with_workspace_rom(data.as_deref(), state, |bytes| {
+        specs
+            .iter()
+            .map(|spec| verify_xdf_checksum(bytes, spec))
+            .collect()
+    })
+}
+
+#[tauri::command]
+pub fn verify_xdf_checksum_specs_cmd(
+    specs: Vec<XdfChecksumSpec>,
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<XdfChecksumResult>, String> {
+    verify_xdf_checksum_specs_inner(&specs, data, &state)
+}
+
+pub fn repair_xdf_checksum_specs_inner(
+    specs: &[XdfChecksumSpec],
+    apply_to_loaded: bool,
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<XdfRepairPayload, String> {
+    if specs.is_empty() {
+        return Err("No XDF checksum definitions supplied".to_string());
+    }
+    if apply_to_loaded && data.is_none() {
+        let (_repaired, hashes, _undo, results) =
+            mutate_active_rom_with_undo(state, "Repair XDF Checksums", |bytes| {
+                repair_xdf_checksums(bytes, specs)
+            })?;
+        return Ok(XdfRepairPayload {
+            results,
+            repaired_bytes: None,
+            sha256: Some(hashes.sha256),
+        });
+    }
+    let (repaired, results) = with_workspace_rom(data.as_deref(), state, |bytes| {
+        repair_xdf_checksums(bytes, specs)
+    })?;
+    Ok(XdfRepairPayload {
+        results,
+        repaired_bytes: Some(repaired),
+        sha256: None,
+    })
+}
+
+#[tauri::command]
+pub fn repair_xdf_checksum_specs_cmd(
+    specs: Vec<XdfChecksumSpec>,
+    apply_to_loaded: Option<bool>,
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<XdfRepairPayload, String> {
+    repair_xdf_checksum_specs_inner(&specs, apply_to_loaded.unwrap_or(true), data, &state)
+}
+
+pub fn inspect_xdf_patches_inner(
+    patches: &[kivi_defs::model::PatchDef],
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<Vec<kivi_defs::patch::PatchStatus>, String> {
+    if patches.is_empty() {
+        return Ok(Vec::new());
+    }
+    with_workspace_rom(data.as_deref(), state, |bytes| {
+        Ok(patches
+            .iter()
+            .map(|p| kivi_defs::patch::inspect_patch_status(bytes, p))
+            .collect())
+    })
+}
+
+#[tauri::command]
+pub fn inspect_xdf_patches_cmd(
+    patches: Vec<kivi_defs::model::PatchDef>,
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_defs::patch::PatchStatus>, String> {
+    inspect_xdf_patches_inner(&patches, data, &state)
 }
 
 // ---------------------------------------------------------------------------

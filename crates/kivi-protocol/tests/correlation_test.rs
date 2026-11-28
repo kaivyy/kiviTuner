@@ -221,6 +221,7 @@ fn test_axis_descriptor_from_axis_def() {
             decimals: 0,
         },
         values: vec![800.0, 1200.0, 1600.0],
+        ..Default::default()
     };
 
     let desc = AxisDescriptor::from_axis_def(&axis_def, "RPM Table Axis", AxisRole::YAxis);
@@ -476,6 +477,7 @@ fn test_correlate_frame_valid_2d_table() {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0, 3000.0, 4000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0,
@@ -488,7 +490,9 @@ fn test_correlate_frame_valid_2d_table() {
                 decimals: 0,
             },
             values: vec![0.0, 30.0, 60.0, 100.0],
+            ..Default::default()
         }),
+        ..Default::default()
     };
 
     // 4x4 matrix bytes: raw values = 100 + r*10 + c
@@ -547,6 +551,7 @@ fn test_correlate_frame_column_major_addressing() {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0, 3000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0,
@@ -559,7 +564,9 @@ fn test_correlate_frame_column_major_addressing() {
                 decimals: 0,
             },
             values: vec![0.0, 50.0, 100.0],
+            ..Default::default()
         }),
+        ..Default::default()
     };
 
     // Column-major: offset = 0x0100 + (c * rows + r) * 1
@@ -610,6 +617,7 @@ fn test_correlate_frame_stale_sample_rejected() {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0,
@@ -622,7 +630,9 @@ fn test_correlate_frame_stale_sample_rejected() {
                 decimals: 0,
             },
             values: vec![0.0, 100.0],
+            ..Default::default()
         }),
+        ..Default::default()
     };
 
     let frame = TelemetryFrame {
@@ -668,6 +678,7 @@ fn test_correlate_frame_communication_fault_rejected() {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0,
@@ -680,7 +691,9 @@ fn test_correlate_frame_communication_fault_rejected() {
                 decimals: 0,
             },
             values: vec![0.0, 100.0],
+            ..Default::default()
         }),
+        ..Default::default()
     };
 
     let frame = TelemetryFrame {
@@ -724,6 +737,7 @@ fn test_correlate_frame_nan_or_infinite_channel_rejected() {
                 decimals: 0,
             },
             values: vec![1000.0, 2000.0],
+            ..Default::default()
         }),
         x_axis: Some(AxisDef {
             address: 0,
@@ -736,7 +750,9 @@ fn test_correlate_frame_nan_or_infinite_channel_rejected() {
                 decimals: 0,
             },
             values: vec![0.0, 100.0],
+            ..Default::default()
         }),
+        ..Default::default()
     };
 
     let frame_nan = TelemetryFrame {

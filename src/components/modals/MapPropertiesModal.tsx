@@ -86,8 +86,8 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setYValuesCsv(initialMap.y_axis?.values ? initialMap.y_axis.values.join(', ') : '');
     } else {
       const preset = buildDefaultPresetDims(createPresetType);
-      setName(preset.name);
-      setCategory(preset.category);
+      setName(initialMap?.name || preset.name);
+      setCategory(initialMap?.category || preset.category);
       setAddressHex(
         initialMap ? `0x${initialMap.address.toString(16).toUpperCase()}` : '0x0'
       );
@@ -96,11 +96,17 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setDtype(initialMap?.dtype ?? (createPresetType === 'flag' ? 'u8' : 'u16'));
       setEndian(initialMap?.endian ?? 'big');
       setColumnMajor(Boolean(initialMap?.column_major));
-      setMajorStrideBits('0');
-      setMinorStrideBits('0');
-      setEquation('X');
-      setUnit(createPresetType === 'flag' ? 'bitmask' : 'raw');
-      setDecimals(createPresetType === 'flag' ? '0' : '2');
+      setMajorStrideBits(String(initialMap?.major_stride_bits ?? 0));
+      setMinorStrideBits(String(initialMap?.minor_stride_bits ?? 0));
+      setEquation(initialMap?.scaling?.equation || 'X');
+      setUnit(initialMap?.scaling?.unit || (createPresetType === 'flag' ? 'bitmask' : 'raw'));
+      setDecimals(
+        initialMap?.scaling?.decimals !== undefined
+          ? String(initialMap.scaling.decimals)
+          : createPresetType === 'flag'
+            ? '0'
+            : '2'
+      );
       setXValuesCsv('');
       setYValuesCsv('');
     }
@@ -109,10 +115,10 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   if (!isOpen) return null;
 
   const parsedAddr = parseHexOrDec(addressHex, -1);
-  const parsedRows = Math.max(1, Number.parseInt(rows, 10) || 1);
-  const parsedCols = Math.max(1, Number.parseInt(cols, 10) || 1);
-  const parsedMajorStride = Math.max(0, Number.parseInt(majorStrideBits, 10) || 0);
-  const parsedMinorStride = Math.max(0, Number.parseInt(minorStrideBits, 10) || 0);
+  const parsedRows = Math.max(1, Math.min(4096, Number.parseInt(rows, 10) || 1));
+  const parsedCols = Math.max(1, Math.min(4096, Number.parseInt(cols, 10) || 1));
+  const parsedMajorStride = Number.parseInt(majorStrideBits, 10) || 0;
+  const parsedMinorStride = Number.parseInt(minorStrideBits, 10) || 0;
   const byteSize = dtypeBytes(dtype);
   const endOffset = parsedAddr >= 0 ? parsedAddr + parsedRows * parsedCols * byteSize : 0;
 
@@ -131,6 +137,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       endian: prevAxis?.endian ?? endian,
       scaling: prevAxis?.scaling ?? { equation: 'X', unit: '', decimals: 1 },
       values: nums,
+      labels: nums.map(String),
     };
   };
 
@@ -144,6 +151,10 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setError('Start address must be a valid hex (0x...) or decimal byte offset.');
       return;
     }
+    if (parsedRows * parsedCols > 65536) {
+      setError('Table cell count exceeds safety limit of 65,536 cells.');
+      return;
+    }
     if (romSize > 0 && endOffset > romSize) {
       setError(
         `Range 0x${parsedAddr.toString(16).toUpperCase()}..0x${endOffset.toString(16).toUpperCase()} exceeds ROM size (${romSize} bytes).`
@@ -154,10 +165,12 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
     setError(null);
     try {
       const nextMap: MapDef = {
+        ...(mode === 'edit' && initialMap ? initialMap : {}),
         id:
           mode === 'edit' && initialMap
             ? initialMap.id
             : `map_${parsedAddr.toString(16)}_${Date.now()}`,
+        origin: initialMap?.origin ?? (mode === 'create' ? 'custom' : undefined),
         name: name.trim(),
         category: category.trim() || 'Custom Tables',
         address: parsedAddr,
@@ -256,7 +269,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 id="mp-rows"
                 type="number"
                 min={1}
-                max={256}
+                max={4096}
                 value={rows}
                 onChange={(e) => setRows(e.target.value)}
                 className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
@@ -270,7 +283,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 id="mp-cols"
                 type="number"
                 min={1}
-                max={256}
+                max={4096}
                 value={cols}
                 onChange={(e) => setCols(e.target.value)}
                 className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
@@ -329,7 +342,6 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               <input
                 id="mp-major-stride"
                 type="number"
-                min={0}
                 value={majorStrideBits}
                 onChange={(e) => setMajorStrideBits(e.target.value)}
                 className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
@@ -342,7 +354,6 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               <input
                 id="mp-minor-stride"
                 type="number"
-                min={0}
                 value={minorStrideBits}
                 onChange={(e) => setMinorStrideBits(e.target.value)}
                 className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"

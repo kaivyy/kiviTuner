@@ -1,7 +1,17 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import { computeMd5Hex, computeSha1Hex, computeSha256Hex } from '../crypto/hashes.ts';
-import { extractMatrixFromRom, writeMatrixToRom } from '../matrixRom.ts';
+import {
+  extractMatrixFromRom,
+  extractRawMatrixFromRom,
+  writeMatrixToRom,
+} from '../matrixRom.ts';
+import {
+  definitionsToWorkspaceMaps,
+  hydrateMapsAxesFromRom,
+  parseXdfFull,
+  type XdfWorkspacePayload,
+} from '../xdfParser.ts';
 
 /**
  * Checks whether the application is running inside a Tauri desktop container.
@@ -39,20 +49,94 @@ export async function bridgeLoadBinData(
 }
 
 /**
- * Parses XDF XML definition content via Tauri IPC or returns provided defs.
+ * Parses XDF XML definition content via Tauri IPC or browser-native XDF parser.
  */
 export async function bridgeParseXdf(
   xml: string,
-  fallbackDefs: MapDef[] = []
+  fallbackDefs: MapDef[] = [],
+  romData: Uint8Array | null = null
 ): Promise<MapDef[]> {
   if (isDesktopApp()) {
     try {
       return await invoke<MapDef[]>('parse_xdf_content', { xml });
     } catch (err) {
+      if (err instanceof Error && /encrypted/i.test(err.message)) {
+        throw err;
+      }
+      if (typeof err === 'string' && /encrypted/i.test(err)) {
+        throw new Error(err);
+      }
       console.warn('Tauri parse_xdf_content IPC error, falling back:', err);
     }
   }
-  return fallbackDefs;
+  const defs = parseXdfFull(xml);
+  const parsedMaps = definitionsToWorkspaceMaps(defs);
+  if (parsedMaps.length === 0 && fallbackDefs.length > 0) {
+    return fallbackDefs;
+  }
+  return romData ? hydrateMapsAxesFromRom(parsedMaps, romData) : parsedMaps;
+}
+
+/**
+ * Loads full XDF workspace payload (maps, constants, flags, patches, checksums, functions).
+ */
+export async function bridgeLoadXdfWorkspace(
+  xml: string,
+  romData: Uint8Array | null = null
+): Promise<XdfWorkspacePayload> {
+  if (isDesktopApp()) {
+    try {
+      return await invoke<XdfWorkspacePayload>('load_xdf_workspace', { xmlContent: xml });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/encrypted|xml/i.test(msg)) {
+        throw new Error(msg);
+      }
+      console.warn('Tauri load_xdf_workspace IPC error, falling back:', err);
+    }
+  }
+  const defs = parseXdfFull(xml);
+  const rawMaps = definitionsToWorkspaceMaps(defs);
+  return {
+    maps: romData ? hydrateMapsAxesFromRom(rawMaps, romData) : rawMaps,
+    patches: defs.patches,
+    checksums: defs.checksums,
+    functions: defs.functions,
+  };
+}
+
+/**
+ * Hydrates ROM-embedded and linked X/Y axis values & labels from the active ROM buffer.
+ */
+export async function bridgeHydrateWorkspaceAxes(
+  maps: MapDef[],
+  romData: Uint8Array | null
+): Promise<MapDef[]> {
+  if (isDesktopApp()) {
+    try {
+      return await invoke<MapDef[]>('hydrate_workspace_axes', { maps });
+    } catch (err) {
+      console.warn('Tauri hydrate_workspace_axes IPC error, falling back:', err);
+    }
+  }
+  return romData ? hydrateMapsAxesFromRom(maps, romData) : maps;
+}
+
+/**
+ * Extracts raw unscaled ROM numeric values for a given map definition.
+ */
+export async function bridgeExtractMapRawMatrix(
+  mapDef: MapDef,
+  romData: Uint8Array | null
+): Promise<number[][]> {
+  if (isDesktopApp()) {
+    try {
+      return await invoke<number[][]>('extract_map_raw_matrix', { mapDef });
+    } catch (err) {
+      console.warn('Tauri extract_map_raw_matrix IPC error, falling back:', err);
+    }
+  }
+  return romData ? extractRawMatrixFromRom(romData, mapDef) : [];
 }
 
 /**

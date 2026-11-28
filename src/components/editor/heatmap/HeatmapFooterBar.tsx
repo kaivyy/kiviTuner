@@ -22,57 +22,57 @@ export const HeatmapFooterBar: React.FC<HeatmapFooterBarProps> = ({
   toastMessage,
 }) => (
   <>
-    <div className="flex min-h-[30px] flex-wrap items-center justify-between border-t border-kiviBorder bg-kiviSurface px-3 py-1.5 text-xs text-kiviMuted tabular-nums">
-      <div className="flex items-center gap-4">
+    <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-kiviBorder bg-kiviSurface px-3 py-2 text-xs text-kiviMuted tabular-nums">
+      <div className="flex min-w-0 items-center gap-4">
         {selectionStats ? (
-          <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] tabular-nums text-kiviSecondary">
-            <span className="font-medium text-kiviAccent">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-kiviSecondary">
+            <span className="font-medium text-kiviAccent whitespace-nowrap">
               Selected: {selectionStats.rows}&times;{selectionStats.cols} ({selectionStats.count}{' '}
               cells)
             </span>
-            <span className="inline-block min-w-[76px]">Min: {selectionStats.min.toFixed(decimals)}</span>
-            <span className="inline-block min-w-[76px]">Avg: {selectionStats.avg.toFixed(decimals)}</span>
-            <span className="inline-block min-w-[76px]">Max: {selectionStats.max.toFixed(decimals)}</span>
+            <span className="inline-block min-w-[72px] whitespace-nowrap">Min: {selectionStats.min.toFixed(decimals)}</span>
+            <span className="inline-block min-w-[72px] whitespace-nowrap">Avg: {selectionStats.avg.toFixed(decimals)}</span>
+            <span className="inline-block min-w-[72px] whitespace-nowrap">Max: {selectionStats.max.toFixed(decimals)}</span>
           </div>
         ) : (
           <span className="text-[11px] text-kiviMuted">Click and drag to select cells</span>
         )}
       </div>
 
-      <div className="flex items-center gap-3 text-[11px] text-kiviMuted">
-        <span>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-kiviMuted">
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             +
-          </kbd>{' '}
-          /{' '}
+          </kbd>
+          <span>/</span>
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             -
-          </kbd>{' '}
-          Step
+          </kbd>
+          <span>Step</span>
         </span>
-        <span>
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             S
-          </kbd>{' '}
-          Smooth
+          </kbd>
+          <span>Smooth</span>
         </span>
-        <span>
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             I
-          </kbd>{' '}
-          Bilinear
+          </kbd>
+          <span>Bilinear</span>
         </span>
-        <span>
+        <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             P
-          </kbd>{' '}
-          %
+          </kbd>
+          <span>%</span>
         </span>
-        <span>
+        <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             Ctrl+C
           </kbd>
-          /
+          <span>/</span>
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
             V
           </kbd>

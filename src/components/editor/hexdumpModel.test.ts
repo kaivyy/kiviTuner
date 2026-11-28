@@ -11,6 +11,7 @@ import {
   formatOffset,
   isMarked,
   parseAddress,
+  parseHexCellEdit,
   printable,
 } from './hexdumpModel.ts';
 
@@ -145,4 +146,36 @@ test('findAdjacentMark and findContainingMark navigate marks with wrap-around', 
   assert.equal(findContainingMark(0x210, marks)?.name, 'Spark');
   assert.equal(findContainingMark(0x240, marks), null);
   assert.equal(findAdjacentMark(0, [], 'next'), null);
+});
+
+test('formatHexCellValue and parseHexCellEdit handle 32bit, f32, signed, and factor/offset', () => {
+  // 32-bit unsigned & signed BE/LE
+  assert.equal(formatHexCellValue([0x12, 0x34, 0x56, 0x78], '32bit', 'big', 'hex'), '12345678');
+  assert.equal(formatHexCellValue([0xff, 0xff, 0xff, 0xf6], '32bit', 'big', 'dec', { signed: true }).trim(), '-10');
+
+  // IEEE 754 f32 LE (12.5 -> 0x41480000 -> 00 00 48 41)
+  const fBuf = new Uint8Array(4);
+  new DataView(fBuf.buffer).setFloat32(0, 12.5, true);
+  assert.equal(
+    formatHexCellValue(Array.from(fBuf), 'f32', 'little', 'dec').trim(),
+    '12.5'
+  );
+
+  // Scaled 16-bit display & edit roundtrip (X * 0.5 + 10): raw 20 -> 20, editing "25" -> raw 30
+  assert.equal(
+    formatHexCellValue([0x00, 0x14], '16bit', 'big', 'dec', { factor: 0.5, offset: 10 }).trim(),
+    '20'
+  );
+  assert.deepEqual(
+    parseHexCellEdit('25', '16bit', 'big', 'dec', { factor: 0.5, offset: 10 }),
+    [0x00, 0x1e]
+  );
+
+  // Signed 8-bit roundtrip
+  assert.deepEqual(parseHexCellEdit('-5', '8bit', 'big', 'dec', { signed: true }), [0xfb]);
+  assert.equal(parseHexCellEdit('999', '8bit', 'big', 'dec', { signed: true }), null);
+
+  // Float edit roundtrip
+  const fEdited = parseHexCellEdit('12.5', 'f32', 'little', 'dec');
+  assert.deepEqual(fEdited, Array.from(fBuf));
 });

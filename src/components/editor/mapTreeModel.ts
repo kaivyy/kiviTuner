@@ -15,7 +15,81 @@
  * place between sessions.
  */
 
-import type { MapDef } from '../../types/kivi';
+import type { MapDef, MapOrigin } from '../../types/kivi.ts';
+
+/** Origin filter separating Definition files (`definition`), Blind scans (`blind_scan`), and Custom/Diff maps (`custom`). */
+export type MapSourceFilter = 'all' | MapOrigin;
+
+export const MAP_SOURCE_LABELS: Record<Exclude<MapSourceFilter, 'all'>, string> = {
+  definition: 'Definitions',
+  blind_scan: 'Blind Scan',
+  custom: 'Custom / Diff',
+};
+
+const SOURCE_ORDER: Array<Exclude<MapSourceFilter, 'all'>> = [
+  'definition',
+  'blind_scan',
+  'custom',
+];
+
+/** Determines whether a map belongs to loaded definitions, blind scans, or user/diff creations. */
+export function classifyMapSource(map: MapDef): Exclude<MapSourceFilter, 'all'> {
+  if (map.origin === 'definition' || map.origin === 'blind_scan' || map.origin === 'custom') {
+    return map.origin;
+  }
+  const idLower = map.id.toLowerCase();
+  const catLower = (map.category ?? '').toLowerCase();
+  if (
+    idLower.startsWith('blind_') ||
+    idLower.startsWith('cand_') ||
+    idLower.startsWith('similar_') ||
+    idLower.startsWith('migrated_') ||
+    catLower.startsWith('auto-detected') ||
+    catLower === 'similar maps' ||
+    catLower === 'migrated maps'
+  ) {
+    return 'blind_scan';
+  }
+  if (
+    idLower.startsWith('map_hex_') ||
+    idLower.startsWith('map_custom_') ||
+    idLower.startsWith('diff_') ||
+    catLower === 'custom tables' ||
+    catLower === 'discovered' ||
+    catLower === 'diff regions'
+  ) {
+    return 'custom';
+  }
+  return 'definition';
+}
+
+export function countMapsBySource(maps: MapDef[]): Record<MapSourceFilter, number> {
+  const counts: Record<MapSourceFilter, number> = {
+    all: maps.length,
+    definition: 0,
+    blind_scan: 0,
+    custom: 0,
+  };
+  for (const m of maps) {
+    counts[classifyMapSource(m)]++;
+  }
+  return counts;
+}
+
+export function filterMapTreeBySource(
+  groups: MapTreeGroup[],
+  source: MapSourceFilter
+): MapTreeGroup[] {
+  if (source === 'all') return groups;
+  const out: MapTreeGroup[] = [];
+  for (const g of groups) {
+    const hits = g.maps.filter((m) => classifyMapSource(m) === source);
+    if (hits.length > 0) {
+      out.push({ category: g.category, maps: hits });
+    }
+  }
+  return out;
+}
 
 /** One category node holding its maps. */
 export interface MapTreeGroup {
@@ -242,4 +316,29 @@ export function findFolderPathsForMap(nodes: MapFolderNode[], mapId: string | nu
     }
   }
   return [];
+}
+
+export interface MapSourceSection {
+  source: Exclude<MapSourceFilter, 'all'>;
+  label: string;
+  folders: MapFolderNode[];
+  totalCount: number;
+}
+
+/** Builds independent folder trees per origin (`definition`, `blind_scan`, `custom`) so categories never collide. */
+export function groupFolderTreesBySource(groups: MapTreeGroup[]): MapSourceSection[] {
+  const sections: MapSourceSection[] = [];
+  for (const source of SOURCE_ORDER) {
+    const sourceGroups = filterMapTreeBySource(groups, source);
+    if (sourceGroups.length === 0) continue;
+    const folders = buildMapFolderTree(sourceGroups);
+    const totalCount = folders.reduce((sum, f) => sum + f.totalCount, 0);
+    sections.push({
+      source,
+      label: MAP_SOURCE_LABELS[source],
+      folders,
+      totalCount,
+    });
+  }
+  return sections;
 }

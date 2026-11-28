@@ -19,7 +19,7 @@ fn all_eight_checksum_engines_verify_corrupt_repair_and_reverify() {
     // 1. honda_keihin_moto (X-ADV 750)
     {
         let mut rom = vec![0xFFu8; 0x80000];
-        rom[0x100..0x103].copy_from_slice(b"MKH");
+        rom[0x100..0x108].copy_from_slice(b"MKHF204\0");
         rom[0x2000] = 0x42;
         let (repaired, m1) =
             repair_checksum_by_id(&rom, "honda_keihin_moto", ChecksumRepairMode::UpdateChecksum)

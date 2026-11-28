@@ -8,6 +8,7 @@ import {
   Columns,
   FileCode2,
   GitCompare,
+  HardDrive,
   PictureInPicture2,
   Pin,
   Plus,
@@ -51,6 +52,8 @@ function TabIcon({ kind }: { kind: WorkspaceTabKind }) {
       return <Binary className="h-3.5 w-3.5 shrink-0" />;
     case 'waveform':
       return <Activity className="h-3.5 w-3.5 shrink-0" />;
+    case 'memory-map':
+      return <HardDrive className="h-3.5 w-3.5 shrink-0" />;
     case 'scanner':
       return <Search className="h-3.5 w-3.5 shrink-0" />;
     case 'diff':
@@ -107,7 +110,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
     <div className="shrink-0 select-none border-b border-kiviBorder/60 bg-kiviSurface">
       {/* Multi-ROM Document Project Strip */}
       {romDocuments.length > 0 && (
-        <div className="flex h-8 shrink-0 items-center gap-1 overflow-hidden border-b border-kiviBorder/50 bg-kiviBg/85 px-2 text-[11px]">
+        <div className="flex h-[38px] shrink-0 items-center gap-1 overflow-hidden border-b border-kiviBorder/50 bg-kiviBg/85 px-2 text-[11px]">
           <span className="mr-1 shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
             ROMs
           </span>
@@ -200,7 +203,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
       {/* Workspace Editor Tabs Bar */}
       <div
         data-testid="workspace-editor-tabbar"
-        className="flex h-10 shrink-0 items-center justify-between gap-1 overflow-hidden px-2"
+        className="flex h-[44px] shrink-0 items-center justify-between gap-1 overflow-hidden px-2"
       >
         {tabStrip.hasOverflow && (
           <button

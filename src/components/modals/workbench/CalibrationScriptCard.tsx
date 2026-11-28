@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FileCode2, Play, Sparkles } from 'lucide-react';
 import {
   bridgeApplyCalibrationScriptWorkspace,
@@ -16,16 +16,30 @@ export interface CalibrationScriptCardProps {
 export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ rom, onInfo }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
+  const opSeqRef = useRef(0);
+  const epochRef = useRef({ activeDocId, romRevision });
+  epochRef.current = { activeDocId, romRevision };
   const [scriptJson, setScriptJson] = useState('');
   const [dryRun, setDryRun] = useState<CalibrationScriptDryRun | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    opSeqRef.current += 1;
+    setDryRun(null);
+    setBusy(false);
+    setError(null);
+  }, [activeDocId, romRevision]);
+
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
 
   const handleLoadSample = async () => {
+    const seq = ++opSeqRef.current;
     setError(null);
     const sample = await bridgeSampleCalibrationScript();
+    if (seq !== opSeqRef.current) return;
     if (!sample) {
       setError('Requires the kiviTuner desktop application.');
       return;
@@ -39,6 +53,9 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
       setError('Load a ROM binary and paste or load a .kivi-script.json definition.');
       return;
     }
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     setBusy(true);
     setError(null);
     try {
@@ -46,6 +63,13 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
         scriptJson,
         !romLoaded && rom ? rom : null
       );
+      if (
+        seq !== opSeqRef.current ||
+        epochRef.current.activeDocId !== expectedDoc ||
+        epochRef.current.romRevision !== expectedRev
+      ) {
+        return;
+      }
       if (!report) {
         setError('Requires the kiviTuner desktop application.');
         return;
@@ -57,9 +81,10 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
           : 'Dry-run reported blocking signature mismatches or ambiguity.'
       );
     } catch (err) {
+      if (seq !== opSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -68,10 +93,20 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
       setError('Open the ROM in the desktop workspace before applying an undoable script patch.');
       return;
     }
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     setBusy(true);
     setError(null);
     try {
       const res = await bridgeApplyCalibrationScriptWorkspace(scriptJson);
+      if (
+        seq !== opSeqRef.current ||
+        epochRef.current.activeDocId !== expectedDoc ||
+        epochRef.current.romRevision !== expectedRev
+      ) {
+        return;
+      }
       if (!res) {
         setError('Requires the kiviTuner desktop application.');
         return;
@@ -82,9 +117,10 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
         `Applied script '${res.dry_run.script_name}' atomically (${res.dry_run.total_bytes_changed} bytes changed, Undo ready).`
       );
     } catch (err) {
+      if (seq !== opSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 

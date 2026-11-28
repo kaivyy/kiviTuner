@@ -17,6 +17,7 @@ interface GlobalShortcutsOptions {
   onUndo?: () => void;
   onRedo?: () => void;
   onCloseActiveTab?: () => void;
+  onSmartImport?: () => void;
 }
 
 export function useGlobalShortcuts({
@@ -34,6 +35,7 @@ export function useGlobalShortcuts({
   onUndo,
   onRedo,
   onCloseActiveTab,
+  onSmartImport,
 }: GlobalShortcutsOptions): void {
   useEffect(() => {
     const handleKeyNav = (e: KeyboardEvent) => {
@@ -116,6 +118,16 @@ export function useGlobalShortcuts({
         return;
       }
 
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        if (onSmartImport) {
+          onSmartImport();
+        } else {
+          binFileInputRef.current?.click();
+        }
+        return;
+      }
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
         e.preventDefault();
         binFileInputRef.current?.click();
@@ -158,5 +170,6 @@ export function useGlobalShortcuts({
     onUndo,
     onRedo,
     onCloseActiveTab,
+    onSmartImport,
   ]);
 }

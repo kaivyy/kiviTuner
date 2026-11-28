@@ -7,12 +7,14 @@ import {
   bridgeRepairEdc17Crc32c,
   bridgeRepairOemChecksum,
   bridgeRepairXdfChecksums,
+  bridgeRepairXdfChecksumSpecs,
   bridgeSampleCustomChecksumPlugin,
   bridgeSweepBlindChecksums,
   bridgeSweepBlindChecksumsStream,
   bridgeVerifyCustomChecksumPlugin,
   bridgeVerifyEdc17Crc32c,
   bridgeVerifyXdfChecksums,
+  bridgeVerifyXdfChecksumSpecs,
   type CustomChecksumReport,
   type OemAlgorithmInfo,
   type OemChecksumReport,
@@ -49,6 +51,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
 }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
+  const xdfChecksums = useMapStore((s) => s.xdfChecksums);
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
   const [oemEngines, setOemEngines] = useState<OemAlgorithmInfo[]>([]);
   const [oemReports, setOemReports] = useState<OemChecksumReport[]>([]);
@@ -236,6 +239,43 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       }
     });
 
+  const handleWorkspaceXdfChecksums = (repair: boolean) =>
+    runLocal(async (isStale) => {
+      if (!hasRom || xdfChecksums.length === 0) {
+        setLocalError('Load a ROM and an XDF containing <XDFCHECKSUM> rules first.');
+        return;
+      }
+      if (repair) {
+        const applyWorkspace = !rom && romLoaded;
+        const res = await bridgeRepairXdfChecksumSpecs(xdfChecksums, rom, applyWorkspace);
+        if (isStale()) return;
+        if (!res) {
+          setLocalError('Unable to repair loaded XDF checksums.');
+          return;
+        }
+        setXdfResults(res.results);
+        const allOk = res.results.every((r) => r.ok);
+        useMapStore.getState().setChecksumStatus(allOk ? 'valid' : 'invalid');
+        if (applyWorkspace) {
+          await refreshRomSession();
+        } else if (res.repaired_bytes) {
+          await onRomUpdated(new Uint8Array(res.repaired_bytes), allOk);
+        }
+        onInfo(`Repaired ${res.results.length} loaded XDF checksum(s).`);
+      } else {
+        const res = await bridgeVerifyXdfChecksumSpecs(xdfChecksums, rom);
+        if (isStale()) return;
+        if (!res) {
+          setLocalError('Unable to verify loaded XDF checksums.');
+          return;
+        }
+        setXdfResults(res);
+        const allOk = res.length > 0 && res.every((r) => r.ok);
+        useMapStore.getState().setChecksumStatus(allOk ? 'valid' : 'invalid');
+        onInfo(`Verified ${res.length} loaded XDF checksum(s).`);
+      }
+    });
+
   const handleLoadSampleCustomPlugin = () =>
     runLocal(async (isStale) => {
       const sample = await bridgeSampleCustomChecksumPlugin();
@@ -342,12 +382,26 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                   <span
                     className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
                       rep.all_ok
-                        ? 'border border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                        ? rep.coverage === 'partial' || rep.coverage === 'experimental'
+                          ? 'border border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+                          : 'border border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
                         : 'border border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
                     }`}
                   >
-                    {rep.all_ok ? 'VALID' : 'NEEDS REPAIR'}
+                    {rep.all_ok
+                      ? rep.coverage === 'partial'
+                        ? 'PARTIAL OK'
+                        : rep.coverage === 'experimental'
+                          ? 'EXPERIMENTAL OK'
+                          : 'VALID'
+                      : 'NEEDS REPAIR'}
                   </span>
+                  {rep.coverage && (
+                    <span className="ml-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] uppercase text-kiviSecondary">
+                      {rep.coverage}
+                      {rep.flasher_may_be_required ? ' | Flasher CS Req' : ''}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -530,7 +584,27 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-semibold text-kiviInk">XDF &lt;XDFCHECKSUM&gt; Engine</span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            {xdfChecksums.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleWorkspaceXdfChecksums(false)}
+                  className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-2.5 py-1 text-[11px] text-kiviAccent"
+                >
+                  Verify Loaded XDF ({xdfChecksums.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handleWorkspaceXdfChecksums(true)}
+                  className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-2.5 py-1 text-[11px] text-kiviGreen"
+                >
+                  Repair Loaded XDF
+                </button>
+              </>
+            )}
             <button
               type="button"
               disabled={isBusy}

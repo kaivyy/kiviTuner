@@ -392,6 +392,100 @@ pub fn compute_histogram(
     compute_histogram_inner(row_axis, col_axis, &points)
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ZHistogramCell {
+    pub row: usize,
+    pub col: usize,
+    pub hits: u32,
+    pub min: f64,
+    pub max: f64,
+    pub mean: f64,
+    pub delta: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ZHistogramResult {
+    pub row_axis: Vec<f64>,
+    pub col_axis: Vec<f64>,
+    pub cells: Vec<ZHistogramCell>,
+    pub total_samples: usize,
+}
+
+/// Computes per-cell Z-channel feedback statistics (`min`, `max`, `mean`, `hits`, `delta`)
+/// backed by `kivi_telemetry::histogram::HistogramTracer`.
+pub fn compute_z_histogram_inner(
+    row_axis: Vec<f64>,
+    col_axis: Vec<f64>,
+    samples: &[(f64, f64, f64)],
+    target_table: Option<&[Vec<f64>]>,
+) -> Result<ZHistogramResult, String> {
+    if row_axis.is_empty() || col_axis.is_empty() {
+        return Err("Both axes need at least one breakpoint".to_string());
+    }
+    if samples.is_empty() {
+        return Err("No telemetry samples supplied".to_string());
+    }
+
+    let mut hist = kivi_telemetry::histogram::HistogramTracer::new(
+        row_axis.clone(),
+        col_axis.clone(),
+    );
+
+    let mut valid_samples = 0usize;
+    for &(row_val, col_val, feedback_val) in samples {
+        if row_val.is_finite() && col_val.is_finite() && feedback_val.is_finite() {
+            hist.ingest_sample(row_val, col_val, feedback_val);
+            valid_samples += 1;
+        }
+    }
+
+    let deltas = target_table.map(|t| hist.calculate_delta_matrix(t));
+    let mut cells = Vec::new();
+    for (r, row) in hist.cells.iter().enumerate() {
+        for (c, cell) in row.iter().enumerate() {
+            if cell.hit_count > 0 {
+                let delta = deltas
+                    .as_ref()
+                    .and_then(|grid| grid.get(r))
+                    .and_then(|grid_row| grid_row.get(c))
+                    .copied()
+                    .flatten();
+                cells.push(ZHistogramCell {
+                    row: r,
+                    col: c,
+                    hits: cell.hit_count,
+                    min: cell.min_val,
+                    max: cell.max_val,
+                    mean: cell.running_average,
+                    delta,
+                });
+            }
+        }
+    }
+
+    Ok(ZHistogramResult {
+        row_axis,
+        col_axis,
+        cells,
+        total_samples: valid_samples,
+    })
+}
+
+#[tauri::command]
+pub fn compute_z_histogram(
+    row_axis: Vec<f64>,
+    col_axis: Vec<f64>,
+    samples: Vec<(f64, f64, f64)>,
+    target_table: Option<Vec<Vec<f64>>>,
+) -> Result<ZHistogramResult, String> {
+    compute_z_histogram_inner(
+        row_axis,
+        col_axis,
+        &samples,
+        target_table.as_deref(),
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Physics: torque structure
 // ---------------------------------------------------------------------------

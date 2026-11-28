@@ -6,9 +6,14 @@ import {
   evaluateScaling,
   invertScaling,
   extractMatrixFromRom,
+  extractRawMatrixFromRom,
   writeMatrixToRom,
+  writeCellsToRom,
+  writeRawCellsToRom,
+  revertMapCellsBytes,
   generateAxisLabels,
   resolveDisplayAxisLabels,
+  resolveEffectiveMapAxes,
 } from './matrixRom.ts';
 import type { MapDef } from '../types/kivi';
 
@@ -146,4 +151,79 @@ test('readRawValue, writeRawValue, and stride decoding handle u32, i32, f32 LE/B
   assert.deepStrictEqual(labels.yLabels, ['1000', '6000']);
   assert.ok(labels.xAxisName.includes('TPS'));
   assert.ok(labels.yAxisName.includes('RPM'));
+});
+
+test('resolveDisplayAxisLabels and resolveEffectiveMapAxes never fabricate 800..8000', () => {
+  const unlabelledMap: MapDef = {
+    id: 'nolabel',
+    name: 'Fuel Map 2D',
+    category: 'Fuel',
+    address: 0,
+    rows: 4,
+    cols: 4,
+    dtype: 'u8',
+    endian: 'big',
+    scaling: { equation: 'X', unit: '%', decimals: 0 },
+  };
+  const disp = resolveDisplayAxisLabels(unlabelledMap);
+  assert.deepStrictEqual(disp.xLabels, ['0', '1', '2', '3']);
+  assert.deepStrictEqual(disp.yLabels, ['0', '1', '2', '3']);
+
+  const eff = resolveEffectiveMapAxes(unlabelledMap);
+  assert.deepStrictEqual(eff.xLabels, ['0', '1', '2', '3']);
+  assert.deepStrictEqual(eff.yLabels, ['0', '1', '2', '3']);
+  assert.deepStrictEqual(eff.interpolationAxes, { x: null, y: null });
+
+  const rpm16kMap: MapDef = {
+    ...unlabelledMap,
+    x_axis: {
+      address: 0x100,
+      length: 4,
+      dtype: 'u16',
+      endian: 'little',
+      scaling: { equation: 'X', unit: 'RPM', decimals: 0 },
+      values: [4000, 8000, 12000, 16000],
+      labels: ['4000', '8000', '12000', '16000'],
+    },
+  };
+  const eff16k = resolveEffectiveMapAxes(rpm16kMap);
+  assert.deepStrictEqual(eff16k.xLabels, ['4000', '8000', '12000', '16000']);
+  assert.deepStrictEqual(eff16k.interpolationAxes.x, [4000, 8000, 12000, 16000]);
+});
+
+test('extractRawMatrixFromRom, writeCellsToRom, writeRawCellsToRom, and revertMapCellsBytes are byte-exact', () => {
+  const stockRom = new Uint8Array([11, 22, 33, 44, 0xaa, 0xbb]);
+  const mapDef: MapDef = {
+    id: 'lossy_ts',
+    name: 'Lossy TS',
+    category: 'Fuel',
+    address: 0,
+    rows: 2,
+    cols: 2,
+    dtype: 'u8',
+    endian: 'big',
+    scaling: { equation: 'X * 0.3', unit: 'ms', decimals: 1 },
+  };
+
+  assert.deepStrictEqual(extractRawMatrixFromRom(stockRom, mapDef), [
+    [11, 22],
+    [33, 44],
+  ]);
+
+  // Sparse scaled edit leaves unselected cells & trailing bytes bit-exact
+  const edited = writeCellsToRom(stockRom, mapDef, [{ row: 0, col: 1, value: 15.0 }]);
+  assert.strictEqual(edited[0], 11);
+  assert.strictEqual(edited[1], 50);
+  assert.strictEqual(edited[2], 33);
+  assert.strictEqual(edited[3], 44);
+  assert.strictEqual(edited[4], 0xaa);
+  assert.strictEqual(edited[5], 0xbb);
+
+  // Direct raw edit
+  const rawEdited = writeRawCellsToRom(edited, mapDef, [{ row: 1, col: 0, value: 250 }]);
+  assert.strictEqual(rawEdited[2], 250);
+
+  // Byte-exact revert restores stockRom identically
+  const reverted = revertMapCellsBytes(rawEdited, stockRom, mapDef, null);
+  assert.deepStrictEqual(Array.from(reverted), Array.from(stockRom));
 });

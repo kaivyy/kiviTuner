@@ -79,6 +79,7 @@ pub struct A2lAxisDescr {
     pub upper_limit: f64,
     pub axis_pts_ref: Option<String>,
     pub byte_order: Option<A2lByteOrder>,
+    pub fix_axis_values: Vec<f64>,
 }
 
 /// Top-level `/begin AXIS_PTS ... /end AXIS_PTS` block.
@@ -117,6 +118,13 @@ pub struct A2lRecordLayout {
     pub fnc_index_mode: Option<String>,
     pub axis_x_datatype: Option<String>,
     pub axis_y_datatype: Option<String>,
+    pub fnc_position: Option<usize>,
+    pub axis_x_position: Option<usize>,
+    pub axis_y_position: Option<usize>,
+    pub no_axis_pts_x_position: Option<usize>,
+    pub no_axis_pts_x_datatype: Option<String>,
+    pub no_axis_pts_y_position: Option<usize>,
+    pub no_axis_pts_y_datatype: Option<String>,
 }
 
 impl A2lRecordLayout {
@@ -155,10 +163,12 @@ pub struct A2lCharacteristic {
     pub upper_limit: f64,
     pub axes: Vec<A2lAxisDescr>,
     pub byte_order: Option<A2lByteOrder>,
+    pub number: Option<usize>,
+    pub matrix_dim: Vec<usize>,
 }
 
 impl A2lCharacteristic {
-    /// Returns `(rows, cols)` for a `MAP` (`axes.len() >= 2`) or `(1, pts)` for a `CURVE`.
+    /// Returns `(rows, cols)` for a `MAP`, `CURVE`, or `VAL_BLK`.
     pub fn dimensions(&self) -> Option<(usize, usize)> {
         match self.kind {
             A2lCharacteristicType::Map if self.axes.len() >= 2 => {
@@ -167,25 +177,52 @@ impl A2lCharacteristic {
             A2lCharacteristicType::Curve if !self.axes.is_empty() => {
                 Some((1, self.axes[0].max_axis_points))
             }
+            A2lCharacteristicType::ValBlk
+            | A2lCharacteristicType::Map
+            | A2lCharacteristicType::Curve => {
+                if self.matrix_dim.len() >= 2 {
+                    Some((self.matrix_dim[0].max(1), self.matrix_dim[1].max(1)))
+                } else if self.matrix_dim.len() == 1 {
+                    Some((1, self.matrix_dim[0].max(1)))
+                } else {
+                    self.number.map(|n| (1, n.max(1)))
+                }
+            }
             _ => None,
         }
     }
 }
 
-/// A `COMPU_METHOD` using `RAT_FUNC`.
+/// Kind of ASAM `COMPU_METHOD` conversion formula.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum A2lCompuKind {
+    #[default]
+    RatFunc,
+    Linear,
+    Form,
+    Identical,
+    TabIntp,
+    TabNointp,
+    TabVerb,
+}
+
+/// A `COMPU_METHOD` entry (`RAT_FUNC`, `LINEAR`, `FORM`, `IDENTICAL`, or `TAB_*`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct A2lConversion {
     pub name: String,
     pub unit: String,
-    /// Coefficients `a b c d e f` of `(ax² + bx + c) / (dx² + ex + f)`.
+    /// Coefficients `a b c d e f` of `(a*P^2 + b*P + c) / (d*P^2 + e*P + f)` (or `[a, b, 0..]` for `LINEAR`).
     pub coeffs: [f64; 6],
+    pub kind: A2lCompuKind,
+    pub formula: Option<String>,
+    pub compu_tab_ref: Option<String>,
+    pub decimals: u8,
 }
 
 impl A2lConversion {
-    /// Apply the rational function to a raw value.
+    /// Apply the forward rational polynomial (`(a*x^2 + b*x + c) / (d*x^2 + e*x + f)`).
     ///
-    /// A zero denominator returns the raw value rather than infinity: a
-    /// degenerate conversion in a definition file must not poison a whole table.
+    /// A zero denominator returns the input rather than infinity.
     pub fn apply(&self, x: f64) -> f64 {
         let [a, b, c, d, e, f] = self.coeffs;
         let num = a * x * x + b * x + c;
@@ -195,6 +232,96 @@ impl A2lConversion {
         } else {
             num / den
         }
+    }
+
+    /// Returns the forward display equation mapping raw ROM `X` (`INT`) to engineering `PHYS`.
+    pub fn to_equation(&self) -> String {
+        match self.kind {
+            A2lCompuKind::Identical
+            | A2lCompuKind::TabVerb
+            | A2lCompuKind::TabIntp
+            | A2lCompuKind::TabNointp => "X".to_string(),
+            A2lCompuKind::Linear => {
+                let [a, b, ..] = self.coeffs;
+                if (a - 1.0).abs() < 1e-12 && b.abs() < 1e-15 {
+                    "X".to_string()
+                } else if b.abs() < 1e-15 {
+                    format!("X * {a}")
+                } else if a.abs() < 1e-15 {
+                    format!("{b}")
+                } else {
+                    format!("(X * {a}) + ({b})")
+                }
+            }
+            A2lCompuKind::Form => self
+                .formula
+                .as_deref()
+                .map(normalize_a2l_formula)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "X".to_string()),
+            A2lCompuKind::RatFunc => {
+                let [a, b, c, d, e, f] = self.coeffs;
+                if a.abs() < 1e-15 && d.abs() < 1e-15 {
+                    if e.abs() < 1e-15 {
+                        if b.abs() > 1e-15 {
+                            if c.abs() < 1e-15 && (f - b).abs() < 1e-12 {
+                                "X".to_string()
+                            } else if c.abs() < 1e-15 && (b - 1.0).abs() < 1e-12 {
+                                format!("X * {f}")
+                            } else if c.abs() < 1e-15 {
+                                format!("({f} * X) / {b}")
+                            } else {
+                                format!("({f} * X - ({c})) / ({b})")
+                            }
+                        } else {
+                            "X".to_string()
+                        }
+                    } else if f.abs() < 1e-15 && b.abs() < 1e-15 {
+                        if (e - 1.0).abs() < 1e-12 {
+                            format!("{c} / X")
+                        } else {
+                            format!("({c}) / (({e}) * X)")
+                        }
+                    } else {
+                        format!("(({f}) * X - ({c})) / (({b}) - ({e}) * X)")
+                    }
+                } else {
+                    "X".to_string()
+                }
+            }
+        }
+    }
+
+    /// Evaluates raw `INT` into physical `PHYS` units via [`Self::to_equation`].
+    pub fn int_to_phys(&self, raw: f64) -> f64 {
+        let eq = self.to_equation();
+        kivi_defs::expr::evaluate_scaling(&eq, raw).unwrap_or(raw)
+    }
+}
+
+fn normalize_a2l_formula(raw: &str) -> String {
+    let chars: Vec<char> = raw.trim().chars().collect();
+    let mut out = String::with_capacity(chars.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let is_x1 = (chars[i] == 'X' || chars[i] == 'x')
+            && chars.get(i + 1) == Some(&'1')
+            && (i == 0 || (!chars[i - 1].is_ascii_alphanumeric() && chars[i - 1] != '_'))
+            && !chars
+                .get(i + 2)
+                .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_');
+        if is_x1 {
+            out.push('X');
+            i += 2;
+        } else {
+            out.push(chars[i]);
+            i += 1;
+        }
+    }
+    if out.is_empty() {
+        "X".to_string()
+    } else {
+        out
     }
 }
 
@@ -356,7 +483,7 @@ impl A2lDocument {
     /// `COMPU_METHOD`s into unified `kivi_defs::model::Definitions`.
     pub fn to_definitions(&self, translator: Option<&MemoryAddressTranslator>) -> kivi_defs::model::Definitions {
         use kivi_core::types::{DType, Endian};
-        use kivi_defs::model::{AxisDef, ConstantDef, Definitions, MapDef, Scaling};
+        use kivi_defs::model::{AxisDef, AxisSource, ConstantDef, Definitions, MapDef, Scaling};
 
         let a2l_dtype = |dt: Option<&str>| -> DType {
             match dt {
@@ -383,20 +510,10 @@ impl A2lDocument {
         };
         let make_scaling = |conv_name: &str| -> Scaling {
             if let Some(cm) = self.conversion_for(conv_name) {
-                let [_a, b, c, _d, e, f] = cm.coeffs;
-                let equation = if b.abs() < f64::EPSILON && c.abs() < f64::EPSILON {
-                    "X".to_string()
-                } else if f.abs() > f64::EPSILON && e.abs() < f64::EPSILON {
-                    format!("({b} * X + {c}) / {f}")
-                } else if b.abs() > f64::EPSILON {
-                    format!("(X * {f} - {c}) / {b}")
-                } else {
-                    "X".to_string()
-                };
                 Scaling {
-                    equation,
+                    equation: cm.to_equation(),
                     unit: cm.unit.clone(),
-                    decimals: 2,
+                    decimals: cm.decimals,
                 }
             } else {
                 Scaling::default()
@@ -409,7 +526,7 @@ impl A2lDocument {
             let dtype = a2l_dtype(rl.and_then(|r| r.fnc_datatype.as_deref()));
             let endian = to_endian(ch.byte_order);
             let category = self.category_for_characteristic(&ch.name);
-            let address = to_file_off(ch.address);
+            let mut z_address = to_file_off(ch.address);
             let scaling = make_scaling(&ch.conversion);
 
             match ch.kind {
@@ -418,44 +535,161 @@ impl A2lDocument {
                         id: format!("a2l-{}", ch.name),
                         name: ch.name.clone(),
                         category,
-                        address,
+                        address: z_address,
                         dtype,
                         endian,
                         scaling,
                     });
                 }
                 A2lCharacteristicType::Curve | A2lCharacteristicType::Map | A2lCharacteristicType::ValBlk => {
-                    let (rows, cols) = ch.dimensions().unwrap_or((1, ch.axes.first().map(|a| a.max_axis_points).unwrap_or(1)));
-                    let make_axis = |ax_opt: Option<&A2lAxisDescr>| -> Option<AxisDef> {
+                    let (rows, cols) = ch.dimensions().unwrap_or_else(|| {
+                        (1, ch.axes.first().map(|a| a.max_axis_points).unwrap_or(1))
+                    });
+                    let make_axis = |ax_opt: Option<&A2lAxisDescr>, prefer_y: bool| -> Option<AxisDef> {
                         let ax = ax_opt?;
+                        let ax_scaling = make_scaling(&ax.conversion);
+                        let ax_conv = self.conversion_for(&ax.conversion);
+
+                        if !ax.fix_axis_values.is_empty() || ax.attribute == "FIX_AXIS" {
+                            let scaled_vals: Vec<f64> = ax
+                                .fix_axis_values
+                                .iter()
+                                .map(|&raw| {
+                                    ax_conv
+                                        .map(|c| c.int_to_phys(raw))
+                                        .unwrap_or_else(|| {
+                                            kivi_defs::expr::evaluate_scaling(&ax_scaling.equation, raw)
+                                                .unwrap_or(raw)
+                                        })
+                                })
+                                .filter(|v| v.is_finite())
+                                .collect();
+                            let dec = usize::from(ax_scaling.decimals.min(6));
+                            let labels: Vec<String> = scaled_vals
+                                .iter()
+                                .map(|v| format!("{:.*}", dec, v))
+                                .collect();
+                            let monotonic = scaled_vals.len() >= 2
+                                && scaled_vals.windows(2).all(|w| w[1] > w[0]);
+                            return Some(AxisDef {
+                                address: 0,
+                                length: if scaled_vals.is_empty() {
+                                    ax.max_axis_points.max(1)
+                                } else {
+                                    scaled_vals.len()
+                                },
+                                dtype: DType::U16,
+                                endian,
+                                scaling: ax_scaling,
+                                values: if monotonic { scaled_vals } else { Vec::new() },
+                                source: AxisSource::External,
+                                labels,
+                                ..Default::default()
+                            });
+                        }
+
                         let ref_pts = ax.axis_pts_ref.as_deref().and_then(|n| self.axis_pts_for(n));
-                        let ax_addr = ref_pts.map(|p| to_file_off(p.address)).unwrap_or(0);
                         let ax_rl = ref_pts.and_then(|p| self.record_layout_for(&p.deposit));
-                        let ax_dt = a2l_dtype(
+                        let ax_dt_token = if prefer_y {
+                            ax_rl
+                                .and_then(|r| r.axis_y_datatype.as_deref().or(r.axis_x_datatype.as_deref()).or(r.fnc_datatype.as_deref()))
+                                .or_else(|| rl.and_then(|r| r.axis_y_datatype.as_deref().or(r.axis_x_datatype.as_deref())))
+                        } else {
                             ax_rl
                                 .and_then(|r| r.axis_x_datatype.as_deref().or(r.fnc_datatype.as_deref()))
-                                .or_else(|| rl.and_then(|r| r.axis_x_datatype.as_deref())),
-                        );
+                                .or_else(|| rl.and_then(|r| r.axis_x_datatype.as_deref()))
+                        };
+                        let ax_dt = a2l_dtype(ax_dt_token);
                         let ax_end = to_endian(ax.byte_order.or_else(|| ref_pts.and_then(|p| p.byte_order)));
+                        let mut ax_addr = ref_pts.map(|p| to_file_off(p.address)).unwrap_or(0);
+                        if let (Some(_), Some(ar)) = (ref_pts, ax_rl) {
+                            if let (Some(cnt_pos), Some(pts_pos)) = (ar.no_axis_pts_x_position, ar.axis_x_position) {
+                                if cnt_pos < pts_pos {
+                                    ax_addr = ax_addr.saturating_add(
+                                        A2lRecordLayout::element_bytes(ar.no_axis_pts_x_datatype.as_deref())
+                                            .unwrap_or(1),
+                                    );
+                                }
+                            }
+                        }
+                        let source = if ax_addr > 0 || ref_pts.is_some() || ax.attribute == "STD_AXIS" {
+                            AxisSource::InternalPure
+                        } else {
+                            AxisSource::External
+                        };
                         Some(AxisDef {
                             address: ax_addr,
                             length: ax.max_axis_points,
                             dtype: ax_dt,
                             endian: ax_end,
-                            scaling: make_scaling(&ax.conversion),
+                            scaling: ax_scaling,
                             values: Vec::new(),
+                            source,
+                            ..Default::default()
                         })
                     };
-                    let (x_axis, y_axis) = if ch.axes.len() >= 2 {
-                        (make_axis(ch.axes.get(1)), make_axis(ch.axes.first()))
+                    let (mut x_axis, mut y_axis) = if ch.axes.len() >= 2 {
+                        (make_axis(ch.axes.get(1), false), make_axis(ch.axes.first(), true))
                     } else {
-                        (make_axis(ch.axes.first()), None)
+                        (make_axis(ch.axes.first(), false), None)
                     };
+
+                    if let Some(r_layout) = rl {
+                        let has_inline_std = x_axis.as_ref().is_some_and(|a| a.address == 0 && a.source == AxisSource::InternalPure)
+                            || y_axis.as_ref().is_some_and(|a| a.address == 0 && a.source == AxisSource::InternalPure);
+                        if has_inline_std {
+                            #[derive(Clone, Copy)]
+                            enum Slot { NoX, NoY, AxisX, AxisY, Fnc }
+                            let mut items: Vec<(usize, Slot)> = Vec::new();
+                            if let Some(p) = r_layout.no_axis_pts_x_position { items.push((p, Slot::NoX)); }
+                            if let Some(p) = r_layout.no_axis_pts_y_position { items.push((p, Slot::NoY)); }
+                            if let Some(p) = r_layout.axis_x_position { items.push((p, Slot::AxisX)); }
+                            if let Some(p) = r_layout.axis_y_position { items.push((p, Slot::AxisY)); }
+                            if let Some(p) = r_layout.fnc_position { items.push((p, Slot::Fnc)); }
+                            items.sort_by_key(|(pos, _)| *pos);
+
+                            let mut cursor = z_address;
+                            for (_, slot) in items {
+                                match slot {
+                                    Slot::NoX => {
+                                        cursor = cursor.saturating_add(
+                                            A2lRecordLayout::element_bytes(r_layout.no_axis_pts_x_datatype.as_deref()).unwrap_or(1),
+                                        );
+                                    }
+                                    Slot::NoY => {
+                                        cursor = cursor.saturating_add(
+                                            A2lRecordLayout::element_bytes(r_layout.no_axis_pts_y_datatype.as_deref()).unwrap_or(1),
+                                        );
+                                    }
+                                    Slot::AxisX => {
+                                        if let Some(ref mut xa) = x_axis {
+                                            if xa.address == 0 && xa.source == AxisSource::InternalPure {
+                                                xa.address = cursor;
+                                            }
+                                            cursor = cursor.saturating_add(xa.length.saturating_mul(xa.dtype.byte_size()));
+                                        }
+                                    }
+                                    Slot::AxisY => {
+                                        if let Some(ref mut ya) = y_axis {
+                                            if ya.address == 0 && ya.source == AxisSource::InternalPure {
+                                                ya.address = cursor;
+                                            }
+                                            cursor = cursor.saturating_add(ya.length.saturating_mul(ya.dtype.byte_size()));
+                                        }
+                                    }
+                                    Slot::Fnc => {
+                                        z_address = cursor;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     defs.maps.push(MapDef {
                         id: format!("a2l-{}", ch.name),
                         name: ch.name.clone(),
                         category,
-                        address,
+                        address: z_address,
                         rows: rows.max(1),
                         cols: cols.max(1),
                         dtype,
@@ -466,6 +700,12 @@ impl A2lDocument {
                         scaling,
                         x_axis,
                         y_axis,
+                        description: ch.description.clone(),
+                        min_val: ch.lower_limit.is_finite().then_some(ch.lower_limit),
+                        max_val: ch.upper_limit.is_finite().then_some(ch.upper_limit),
+                        use_low_range: ch.lower_limit.is_finite(),
+                        use_high_range: ch.upper_limit.is_finite(),
+                        ..Default::default()
                     });
                 }
                 _ => {}
@@ -692,7 +932,53 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
             break;
         };
         let sub = &after[..end_pos];
-        let tokens = tokenize(sub);
+        let mut fix_axis_values = Vec::new();
+        if let Some(list_pos) = sub.find("/begin FIX_AXIS_PAR_LIST") {
+            let after_list = &sub[list_pos + "/begin FIX_AXIS_PAR_LIST".len()..];
+            if let Some(end_list) = after_list.find("/end FIX_AXIS_PAR_LIST") {
+                for tok in tokenize(&after_list[..end_list]) {
+                    if fix_axis_values.len() >= 4096 {
+                        break;
+                    }
+                    if let Ok(v) = tok.parse::<f64>() {
+                        if v.is_finite() {
+                            fix_axis_values.push(v);
+                        }
+                    }
+                }
+            }
+        }
+        let tokens = tokenize(&strip_subblocks(sub));
+        if fix_axis_values.is_empty() {
+            if let Some(i) = tokens.iter().position(|t| t == "FIX_AXIS_PAR") {
+                if let (Some(Ok(offset)), Some(Ok(shift)), Some(Ok(num))) = (
+                    tokens.get(i + 1).map(|s| s.parse::<f64>()),
+                    tokens.get(i + 2).map(|s| s.parse::<i32>()),
+                    tokens.get(i + 3).map(|s| s.parse::<usize>()),
+                ) {
+                    if offset.is_finite() && (-30..=30).contains(&shift) {
+                        let step = 2f64.powi(shift);
+                        let cap = num.min(4096);
+                        for k in 0..cap {
+                            fix_axis_values.push(offset + (k as f64) * step);
+                        }
+                    }
+                }
+            } else if let Some(i) = tokens.iter().position(|t| t == "FIX_AXIS_PAR_DIST") {
+                if let (Some(Ok(offset)), Some(Ok(dist)), Some(Ok(num))) = (
+                    tokens.get(i + 1).map(|s| s.parse::<f64>()),
+                    tokens.get(i + 2).map(|s| s.parse::<f64>()),
+                    tokens.get(i + 3).map(|s| s.parse::<usize>()),
+                ) {
+                    if offset.is_finite() && dist.is_finite() {
+                        let cap = num.min(4096);
+                        for k in 0..cap {
+                            fix_axis_values.push(offset + (k as f64) * dist);
+                        }
+                    }
+                }
+            }
+        }
         // attribute, input_quantity, conversion, max_axis_points, lower_limit, upper_limit
         if tokens.len() >= 6 {
             if let (Ok(pts), Ok(lo), Ok(hi)) = (
@@ -714,6 +1000,7 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
                     upper_limit: hi,
                     axis_pts_ref,
                     byte_order,
+                    fix_axis_values,
                 });
             }
         }
@@ -733,6 +1020,20 @@ fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
     let lower_limit = tokens[7].parse::<f64>().ok()?;
     let upper_limit = tokens[8].parse::<f64>().ok()?;
     let byte_order = find_byte_order(&tokens);
+    let number = tokens
+        .iter()
+        .position(|t| t == "NUMBER")
+        .and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
+    let mut matrix_dim = Vec::new();
+    if let Some(pos) = tokens.iter().position(|t| t == "MATRIX_DIM") {
+        for tok in tokens.iter().skip(pos + 1).take(3) {
+            if let Ok(dim) = tok.parse::<usize>() {
+                matrix_dim.push(dim);
+            } else {
+                break;
+            }
+        }
+    }
     let mut _ignored_sub_diag = Vec::new();
     let axes = parse_axis_descr_blocks(body, &mut _ignored_sub_diag);
     Some(A2lCharacteristic {
@@ -746,6 +1047,8 @@ fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
         upper_limit,
         axes,
         byte_order,
+        number,
+        matrix_dim,
     })
 }
 
@@ -802,64 +1105,170 @@ fn parse_record_layout(body: &str) -> Option<A2lRecordLayout> {
     let tokens = tokenize(&outer);
     let name = tokens.first()?.clone();
     let fnc_pos = tokens.iter().position(|t| t == "FNC_VALUES");
+    let fnc_position = fnc_pos.and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
     let fnc_datatype = fnc_pos.and_then(|i| tokens.get(i + 2).cloned());
     let fnc_index_mode = fnc_pos.and_then(|i| tokens.get(i + 3).cloned());
-    let ax_datatype = tokens
-        .iter()
-        .position(|t| t == "AXIS_PTS_X")
-        .and_then(|i| tokens.get(i + 2).cloned());
-    let ay_datatype = tokens
-        .iter()
-        .position(|t| t == "AXIS_PTS_Y")
-        .and_then(|i| tokens.get(i + 2).cloned());
+    let ax_pos = tokens.iter().position(|t| t == "AXIS_PTS_X");
+    let axis_x_position = ax_pos.and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
+    let ax_datatype = ax_pos.and_then(|i| tokens.get(i + 2).cloned());
+    let ay_pos = tokens.iter().position(|t| t == "AXIS_PTS_Y");
+    let axis_y_position = ay_pos.and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
+    let ay_datatype = ay_pos.and_then(|i| tokens.get(i + 2).cloned());
+    let nax_pos = tokens.iter().position(|t| t == "NO_AXIS_PTS_X");
+    let no_axis_pts_x_position = nax_pos.and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
+    let no_axis_pts_x_datatype = nax_pos.and_then(|i| tokens.get(i + 2).cloned());
+    let nay_pos = tokens.iter().position(|t| t == "NO_AXIS_PTS_Y");
+    let no_axis_pts_y_position = nay_pos.and_then(|i| tokens.get(i + 1)?.parse::<usize>().ok());
+    let no_axis_pts_y_datatype = nay_pos.and_then(|i| tokens.get(i + 2).cloned());
     Some(A2lRecordLayout {
         name,
         fnc_datatype,
         fnc_index_mode,
         axis_x_datatype: ax_datatype,
         axis_y_datatype: ay_datatype,
+        fnc_position,
+        axis_x_position,
+        axis_y_position,
+        no_axis_pts_x_position,
+        no_axis_pts_x_datatype,
+        no_axis_pts_y_position,
+        no_axis_pts_y_datatype,
     })
 }
 
-/// Parse one `COMPU_METHOD` body with `RAT_FUNC`.
+fn parse_format_decimals(fmt: &str) -> u8 {
+    if let Some(dot) = fmt.rfind('.') {
+        let digits: String = fmt[dot + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if let Ok(d) = digits.parse::<u8>() {
+            return d.min(6);
+        }
+    }
+    2
+}
+
+/// Parse one `COMPU_METHOD` body (`RAT_FUNC`, `LINEAR`, `FORM`, `IDENTICAL`, `TAB_*`).
 fn parse_compu_method(body: &str) -> Result<A2lConversion, String> {
-    let tokens = tokenize(body);
+    let outer = strip_subblocks(body);
+    let tokens = tokenize(&outer);
     if tokens.len() < 4 {
         return Err("Dropped COMPU_METHOD with < 4 tokens".to_string());
     }
-    if tokens[2] != "RAT_FUNC" {
-        return Err(format!(
-            "Ignored non-RAT_FUNC COMPU_METHOD '{}' (kind={})",
-            tokens[0], tokens[2]
-        ));
+    let name = tokens[0].clone();
+    let unit = tokens.get(4).cloned().unwrap_or_default();
+    let decimals = tokens.get(3).map(|s| parse_format_decimals(s)).unwrap_or(2);
+
+    match tokens[2].as_str() {
+        "RAT_FUNC" => {
+            let Some(coeffs_at) = tokens.iter().position(|t| t == "COEFFS") else {
+                return Err(format!("Dropped RAT_FUNC COMPU_METHOD '{name}' missing COEFFS"));
+            };
+            if tokens.len() < coeffs_at + 7 {
+                return Err(format!("Dropped RAT_FUNC COMPU_METHOD '{name}' with truncated COEFFS"));
+            }
+            let mut coeffs = [0.0f64; 6];
+            for (i, slot) in coeffs.iter_mut().enumerate() {
+                let Ok(v) = tokens[coeffs_at + 1 + i].parse::<f64>() else {
+                    return Err(format!(
+                        "Dropped RAT_FUNC COMPU_METHOD '{name}' with non-numeric COEFFS"
+                    ));
+                };
+                *slot = v;
+            }
+            Ok(A2lConversion {
+                name,
+                unit,
+                coeffs,
+                kind: A2lCompuKind::RatFunc,
+                formula: None,
+                compu_tab_ref: None,
+                decimals,
+            })
+        }
+        "LINEAR" => {
+            let coeffs_at = tokens
+                .iter()
+                .position(|t| t == "COEFFS_LINEAR")
+                .or_else(|| tokens.iter().position(|t| t == "COEFFS"))
+                .ok_or_else(|| format!("Dropped LINEAR COMPU_METHOD '{name}' missing COEFFS_LINEAR"))?;
+            if tokens.len() < coeffs_at + 3 {
+                return Err(format!(
+                    "Dropped LINEAR COMPU_METHOD '{name}' with truncated COEFFS_LINEAR"
+                ));
+            }
+            let a = tokens[coeffs_at + 1]
+                .parse::<f64>()
+                .map_err(|_| format!("Dropped LINEAR COMPU_METHOD '{name}' invalid a"))?;
+            let b = tokens[coeffs_at + 2]
+                .parse::<f64>()
+                .map_err(|_| format!("Dropped LINEAR COMPU_METHOD '{name}' invalid b"))?;
+            Ok(A2lConversion {
+                name,
+                unit,
+                coeffs: [a, b, 0.0, 0.0, 0.0, 0.0],
+                kind: A2lCompuKind::Linear,
+                formula: None,
+                compu_tab_ref: None,
+                decimals,
+            })
+        }
+        "FORM" => {
+            let formula = if let Some(pos) = body.find("/begin FORMULA") {
+                let after = &body[pos + "/begin FORMULA".len()..];
+                after
+                    .find("/end FORMULA")
+                    .and_then(|end| tokenize(&after[..end]).into_iter().next())
+            } else {
+                None
+            };
+            let formula = formula
+                .filter(|s| !s.trim().is_empty())
+                .ok_or_else(|| format!("Dropped FORM COMPU_METHOD '{name}' missing FORMULA"))?;
+            Ok(A2lConversion {
+                name,
+                unit,
+                coeffs: [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                kind: A2lCompuKind::Form,
+                formula: Some(formula),
+                compu_tab_ref: None,
+                decimals,
+            })
+        }
+        "IDENTICAL" => Ok(A2lConversion {
+            name,
+            unit,
+            coeffs: [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            kind: A2lCompuKind::Identical,
+            formula: None,
+            compu_tab_ref: None,
+            decimals,
+        }),
+        "TAB_INTP" | "TAB_NOINTP" | "TAB_VERB" => {
+            let kind = match tokens[2].as_str() {
+                "TAB_INTP" => A2lCompuKind::TabIntp,
+                "TAB_NOINTP" => A2lCompuKind::TabNointp,
+                _ => A2lCompuKind::TabVerb,
+            };
+            let compu_tab_ref = tokens
+                .iter()
+                .position(|t| t == "COMPU_TAB_REF")
+                .and_then(|i| tokens.get(i + 1).cloned());
+            Ok(A2lConversion {
+                name,
+                unit,
+                coeffs: [0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+                kind,
+                formula: None,
+                compu_tab_ref,
+                decimals,
+            })
+        }
+        other => Err(format!(
+            "Ignored unsupported COMPU_METHOD '{name}' (kind={other})"
+        )),
     }
-    let Some(coeffs_at) = tokens.iter().position(|t| t == "COEFFS") else {
-        return Err(format!(
-            "Dropped RAT_FUNC COMPU_METHOD '{}' missing COEFFS",
-            tokens[0]
-        ));
-    };
-    if tokens.len() < coeffs_at + 7 {
-        return Err(format!(
-            "Dropped RAT_FUNC COMPU_METHOD '{}' with truncated COEFFS",
-            tokens[0]
-        ));
-    }
-    let mut coeffs = [0.0f64; 6];
-    for (i, slot) in coeffs.iter_mut().enumerate() {
-        let Ok(v) = tokens[coeffs_at + 1 + i].parse::<f64>() else {
-            return Err(format!(
-                "Dropped RAT_FUNC COMPU_METHOD '{}' with non-numeric COEFFS",
-                tokens[0]
-            ));
-        };
-        *slot = v;
-    }
-    Ok(A2lConversion {
-        name: tokens[0].clone(),
-        unit: tokens.get(4).cloned().unwrap_or_default(),
-        coeffs,
-    })
 }
 
 fn parse_u32_any(text: &str) -> Option<u32> {

@@ -6,7 +6,7 @@
 //! The sum of big-endian 32-bit words across `[start..=end]` must equal `0xD01FE500`,
 //! balanced at the final dword `end + 1 - 4`.
 
-use super::{u32_be, write_u32_be, OemChecksumBlock, OemChecksumReport};
+use super::{u32_be, write_u32_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 
 const EDC16_MAGIC: [u8; 8] = [0xFA, 0xDE, 0xCA, 0xFE, 0xCA, 0xFE, 0xAF, 0xFE];
 const MAGIC_OFFSET: usize = 0x3C;
@@ -103,6 +103,8 @@ pub fn verify_edc16(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 

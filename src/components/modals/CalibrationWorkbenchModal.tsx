@@ -128,11 +128,15 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
 }) => {
   const storeRomLoaded = useMapStore((s) => s.romLoaded);
   const storeRomSize = useMapStore((s) => s.romSize);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
   const romLoaded = Boolean(propRomLoaded || storeRomLoaded);
   const effectiveRomSize = propRomSize ?? storeRomSize ?? rom?.length ?? 0;
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
   const opSeqRef = React.useRef(0);
+  const romEpochRef = React.useRef({ activeDocId, romRevision, effectiveRomSize });
+  romEpochRef.current = { activeDocId, romRevision, effectiveRomSize };
   const [tab, setTab] = useState<WorkbenchTab>('blind');
   const [busy, setBusy] = useState(false);
   const [bannerState, setBannerState] = useState<WorkbenchState<unknown> | null>(null);
@@ -141,7 +145,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const [includeCurves, setIncludeCurves] = useState(true);
   const [include8bit, setInclude8bit] = useState(true);
   const [include32bit, setInclude32bit] = useState(true);
-  const [maxTables, setMaxTables] = useState(128);
+  const [includeFlat, setIncludeFlat] = useState(false);
+  const [maxTables, setMaxTables] = useState(200);
   const [blindResults, setBlindResults] = useState<ClassifiedBlindEntry[]>([]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
@@ -236,6 +241,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
           include8bit,
           include32bit,
           maxTables,
+          includeFlat,
         },
         bridgeBlindAutomapV2,
         bridgeClassifyBlindTables,
@@ -253,12 +259,14 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   };
 
   const handleParseDef = async () => {
+    const seq = ++opSeqRef.current;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
       if (defFormat === 'a2l') {
         const res = await runImportA2l(defText);
+        if (seq !== opSeqRef.current) return;
         setBannerState(res);
         if (res.kind === 'ok') {
           setA2lSummary(res.data);
@@ -273,6 +281,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         }
       } else if (defFormat === 'damos') {
         const res = await runImportDamos(defText);
+        if (seq !== opSeqRef.current) return;
         setBannerState(res);
         if (res.kind === 'ok') {
           setDamosSummary(res.data);
@@ -287,6 +296,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         }
       } else {
         const res = await runImportXdfFull(defText);
+        if (seq !== opSeqRef.current) return;
         setBannerState(res);
         if (res.kind === 'ok') {
           setXdfSummary(res.data);
@@ -298,31 +308,37 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         }
       }
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
   const handleTogglePatch = async (patch: PatchDef, revert: boolean) => {
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
       if (!rom && romLoaded) {
         const res = await bridgeApplyXdfPatchWorkspace(patch, revert);
+        if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
         if (!res) {
           setBannerState({ kind: 'no-backend', message: 'Requires the kiviTuner desktop application.' });
           return;
         }
         await refreshRomSession();
+        if (seq !== opSeqRef.current) return;
         setInfoMessage(
           `Patch "${patch.name}" ${revert ? 'reverted' : 'applied'} (${JSON.stringify(res.status_after)}).`
         );
         return;
       }
       const res = await runXdfPatchToggle(rom, patch, revert);
+      if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         await onRomUpdated(new Uint8Array(res.data.rom));
+        if (seq !== opSeqRef.current) return;
         setInfoMessage(
           `Patch "${patch.name}" ${revert ? 'reverted' : 'applied'} (${JSON.stringify(
             res.data.status_after
@@ -330,9 +346,10 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         );
       }
     } catch (err) {
+      if (seq !== opSeqRef.current) return;
       setBannerState({ kind: 'error', message: String(err) });
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -350,6 +367,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
       little_endian: simLittleEndian,
       is_signed: simSigned,
     };
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
@@ -370,6 +389,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
           exclude_overlapping_source: true,
           max_results: 64,
         });
+        if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
         if (!hits) {
           setBannerState({ kind: 'no-backend', message: 'Requires the kiviTuner desktop application.' });
           return;
@@ -386,24 +406,29 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         exclude_overlapping_source: true,
         max_results: 64,
       });
+      if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         setSimHits(res.data);
         setInfoMessage(`Found ${res.data.length} matching region(s).`);
       }
     } catch (err) {
+      if (seq !== opSeqRef.current) return;
       setBannerState({ kind: 'error', message: String(err) });
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
   const handleDetectChecksums = async () => {
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
       const res = await runAutoDetectChecksums(rom, undefined, hasRom);
+      if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         setChecksumMatches(res.data);
@@ -414,7 +439,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         );
       }
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -579,7 +604,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         stripTestId="workbench-tab-strip"
         depKey={tab}
         activeSelector='[aria-selected="true"]'
-        className="h-10 border-b border-kiviBorder bg-kiviBg px-2.5"
+        className="min-h-[44px] border-b border-kiviBorder bg-kiviBg px-2.5 py-1"
         stripClassName="gap-1"
         arrowSize="xs"
         scrollLeftLabel="Scroll workbench tabs left"
@@ -617,11 +642,13 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
               includeCurves={includeCurves}
               include8bit={include8bit}
               include32bit={include32bit}
+              includeFlat={includeFlat}
               maxTables={maxTables}
               blindResults={blindResults}
               onSetIncludeCurves={setIncludeCurves}
               onSetInclude8bit={setInclude8bit}
               onSetInclude32bit={setInclude32bit}
+              onSetIncludeFlat={setIncludeFlat}
               onSetMaxTables={setMaxTables}
               onRunScan={() => void handleRunBlindV2()}
               onAddMaps={onAddMaps}

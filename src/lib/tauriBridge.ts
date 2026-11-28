@@ -31,3 +31,4 @@ export * from './bridge/telemetryBridge.ts';
 export * from './bridge/datalogBridge.ts';
 export * from './bridge/toolkitBridge.ts';
 export * from './bridge/ecuToolsBridge.ts';
+export * from './bridge/projectBridge.ts';

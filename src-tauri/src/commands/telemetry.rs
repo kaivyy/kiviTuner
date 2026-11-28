@@ -385,28 +385,22 @@ pub async fn correlate_telemetry_inner(
     request: CorrelateTelemetryRequest,
     state: &AppState,
 ) -> Result<CorrelateTelemetryResponse, CorrelationCommandError> {
-    // 1 & 4. Resolve MapDef and snapshot MemoryMap cleanly in canonical lock order (`memory -> maps`)
-    let mem_snapshot = if request.map_def.is_none() {
-        Some(
-            super::lock_or_err(&state.memory, "memory")
-                .map_err(|message| CorrelationCommandError::InternalError { message })?
-                .clone(),
-        )
-    } else {
-        None
-    };
-
-    let map_def = if let Some(map) = request.map_def {
-        map
+    // 1 & 4. Resolve MapDef and snapshot MemoryMap atomically under a single `memory -> maps` lock pair
+    let (mem_snapshot, map_def) = if let Some(map) = request.map_def {
+        (None, map)
     } else if let Some(ref id) = request.table_id {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")
+            .map_err(|message| CorrelationCommandError::InternalError { message })?;
         let maps = super::lock_or_err(&state.maps, "maps")
             .map_err(|message| CorrelationCommandError::InternalError { message })?;
-        maps.iter()
+        let resolved = maps
+            .iter()
             .find(|m| m.id == *id)
             .cloned()
             .ok_or_else(|| CorrelationCommandError::MapNotFound {
                 table_id: id.clone(),
-            })?
+            })?;
+        (Some(mem_guard.clone()), resolved)
     } else {
         return Err(CorrelationCommandError::MapNotFound {
             table_id: "<unspecified>".to_string(),

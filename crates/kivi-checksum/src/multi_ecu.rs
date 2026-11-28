@@ -5,6 +5,7 @@
 //! (with both CRC rewrite and GF(2) keep-CRC compensation), `dellorto_ecm`,
 //! `italjet_suzuki`, and `qh250`.
 
+use crate::oem::ChecksumCoverage;
 use crate::primitives::{compute_crc32, compute_crc32_with_initial};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -26,6 +27,10 @@ pub struct ChecksumEngineInfo {
     pub status: String,
     pub description: String,
     pub supports_keep_crc_mode: bool,
+    #[serde(default)]
+    pub coverage: ChecksumCoverage,
+    #[serde(default)]
+    pub flasher_may_be_required: bool,
 }
 
 /// Verification result for one checksum-protected region in a ROM.
@@ -51,6 +56,10 @@ pub struct DetectedChecksumMatch {
     pub supports_keep_crc_mode: bool,
     pub blocks: Vec<ChecksumBlockStatus>,
     pub all_ok: bool,
+    #[serde(default)]
+    pub coverage: ChecksumCoverage,
+    #[serde(default)]
+    pub flasher_may_be_required: bool,
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
@@ -90,6 +99,22 @@ fn write_u32_be(bytes: &mut [u8], off: usize, v: u32) {
 // 1. honda_keihin_moto (X-ADV 750 512 KiB & ADV350 768 KiB)
 // ---------------------------------------------------------------------------
 
+fn has_mkh_cal_id(rom: &[u8]) -> bool {
+    let mut from = 0usize;
+    while let Some(pos) = find_subslice(rom, b"MKH", from) {
+        if pos + 8 <= rom.len()
+            && rom[pos + 3..pos + 7]
+                .iter()
+                .all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase())
+            && rom[pos + 7] == 0x00
+        {
+            return true;
+        }
+        from = pos + 1;
+    }
+    false
+}
+
 fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize)> {
     let n = rom.len();
     if n < 16 {
@@ -102,7 +127,7 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize)> 
             return None;
         }
     }
-    if n == 0x80000 && find_subslice(rom, b"MKH", 0).is_some() {
+    if n == 0x80000 && has_mkh_cal_id(rom) {
         return Some(("X-ADV 750", 0, loc));
     }
     if n == 0xC0000 && n >= 0x80 {
@@ -150,6 +175,8 @@ fn verify_honda_keihin_moto(rom: &[u8]) -> Option<DetectedChecksumMatch> {
             ok,
         }],
         all_ok: ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -220,6 +247,8 @@ fn verify_yamaha_mt(rom: &[u8]) -> Option<DetectedChecksumMatch> {
             ok,
         }],
         all_ok: ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -320,6 +349,8 @@ fn verify_bosch_mse6(rom: &[u8]) -> Option<DetectedChecksumMatch> {
         supports_keep_crc_mode: false,
         blocks,
         all_ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -400,6 +431,8 @@ fn verify_bosch_mse8(rom: &[u8]) -> Option<DetectedChecksumMatch> {
         supports_keep_crc_mode: false,
         blocks,
         all_ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -555,6 +588,8 @@ fn verify_bosch_mg1(rom: &[u8]) -> Option<DetectedChecksumMatch> {
         supports_keep_crc_mode: true,
         blocks,
         all_ok,
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
     })
 }
 
@@ -643,6 +678,8 @@ fn verify_dellorto_ecm(rom: &[u8]) -> Option<DetectedChecksumMatch> {
             ok,
         }],
         all_ok: ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -718,6 +755,8 @@ fn verify_italjet_suzuki(rom: &[u8]) -> Option<DetectedChecksumMatch> {
             ok,
         }],
         all_ok: ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -785,6 +824,8 @@ fn verify_qh250(rom: &[u8]) -> Option<DetectedChecksumMatch> {
             ok,
         }],
         all_ok: ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -813,6 +854,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "X-ADV 750 (512 KiB MKH) & ADV350 (768 KiB KN6) 8-bit sum = 0 mod 256".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "yamaha_mt".to_string(),
@@ -820,6 +863,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "MT-25 / MT-07 / MT-09 16-bit BE word sum = 0x5AA5 (1 MiB) or 0xE81F (896 KiB)".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "bosch_mse6".to_string(),
@@ -827,6 +872,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "16-bit BE word sum across [start][end][cs][~cs] descriptors".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "bosch_mse8".to_string(),
@@ -834,6 +881,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "256 KiB block CRC-32 ^ 0xA18AFC77 with 1234567812341008 footer".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "bosch_mg1".to_string(),
@@ -841,6 +890,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "CRC-32 (seed 0x533F71C8) over DEADBEEF blocks with update & GF(2) keep-CRC modes".to_string(),
             supports_keep_crc_mode: true,
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
         },
         ChecksumEngineInfo {
             id: "dellorto_ecm".to_string(),
@@ -848,6 +899,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "Bajaj/Dell'Orto 0xC0000 image ~byte_sum of 0x80000..0x921FD at 0x921FE".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "italjet_suzuki".to_string(),
@@ -855,6 +908,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "0x80000 image 16-bit LE byte sum 0x20000..end with complement next to AA55CC33".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
         ChecksumEngineInfo {
             id: "qh250".to_string(),
@@ -862,6 +917,8 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             status: "confirmed".to_string(),
             description: "0x140000 image 16-bit BE word sum of 0..0x7FEF = 0 stored at 0x7FEE".to_string(),
             supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
         },
     ]
 }

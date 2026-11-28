@@ -9,6 +9,7 @@ export type ActivityRailItemId =
   | 'scanner'
   | 'hex'
   | 'waveform'
+  | 'memory-map'
   | 'workbench'
   | 'flash'
   | 'diff'
@@ -54,9 +55,11 @@ export function resolveActiveRailItem(input: ActiveRailStateInput): ActivityRail
   if (focusedItem === 'maps' && showMapTree) return 'maps';
   if (focusedItem === 'hex' && activeTabKind === 'hex') return 'hex';
   if (focusedItem === 'waveform' && activeTabKind === 'waveform') return 'waveform';
+  if (focusedItem === 'memory-map' && activeTabKind === 'memory-map') return 'memory-map';
 
   if (activeTabKind === 'hex') return 'hex';
   if (activeTabKind === 'waveform') return 'waveform';
+  if (activeTabKind === 'memory-map') return 'memory-map';
 
   return null;
 }

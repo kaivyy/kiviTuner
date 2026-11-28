@@ -9,36 +9,70 @@ import {
   Grid,
   ArrowLeftRight,
   ArrowUpDown,
+  ArrowDownUp,
+  FlipHorizontal,
+  FlipVertical,
   SlidersHorizontal,
   RotateCcw,
   Settings2,
   LineChart,
   Footprints,
+  Ruler,
+  Spline,
 } from 'lucide-react';
 import type { CellDisplayMode, TablePalette } from '../HeatmapTable';
+import {
+  TELEMETRY_Z_CHANNELS,
+  type HistogramOverlayMode,
+  type TelemetryZChannel,
+} from '../../../lib/telemetryHistogram';
 import { HorizontalScrollStrip } from '../../layout/HorizontalScrollStrip';
+import { useMapStore } from '../../../stores/useMapStore';
 
 interface HeatmapToolbarProps {
   title: string;
   unit: string;
   numRows: number;
   numCols: number;
+  coupledCount?: number;
+  histogramMode?: HistogramOverlayMode;
+  histogramChannel?: TelemetryZChannel;
+  histogramTotalSamples?: number;
+  onChangeHistogramMode?: (mode: HistogramOverlayMode) => void;
+  onChangeHistogramChannel?: (channel: TelemetryZChannel) => void;
+  onClearHistogram?: () => void;
   stepSize: number;
+  stepMode?: 'eng' | 'lsb';
+  canUseLsbStep?: boolean;
+  engStepPresets?: number[];
+  lsbStepPresets?: number[];
+  onToggleStepMode?: () => void;
+  onChangeStepSize?: (step: number) => void;
   displayMode: CellDisplayMode;
   palette: TablePalette;
   hasBaseMatrix?: boolean;
   is1D?: boolean;
+  canEditAxes?: boolean;
+  onOpenAxisRescale?: () => void;
+  viewTransposed?: boolean;
+  onToggleViewTranspose?: () => void;
+  canTransposeSelection?: boolean;
   showSliceChart?: boolean;
   onToggleSliceChart?: () => void;
   hitTraceEnabled?: boolean;
   hitTotalCount?: number;
   onToggleHitTrace?: () => void;
   onResetHitTrace?: () => void;
-  onStepAdjust: (delta: number) => void;
+  onStepAdjust: (direction: 1 | -1, multiplier?: number) => void;
   onInterpolate2D: () => void;
   onInterpolateHorizontal: () => void;
   onInterpolateVertical: () => void;
+  onInterpolateOuter?: (mode: 'Linear' | 'CubicCatmullRom') => void;
   onSmooth3x3: () => void;
+  onFlipH?: () => void;
+  onFlipV?: () => void;
+  onMirrorLR?: () => void;
+  onTransposeSelection?: () => void;
   onOpenPercentModal: () => void;
   onRevertToOriginal?: () => void;
   onEditMapProperties?: () => void;
@@ -54,11 +88,29 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
   unit,
   numRows,
   numCols,
+  coupledCount = 0,
+  histogramMode = 'off',
+  histogramChannel = 'afr',
+  histogramTotalSamples = 0,
+  onChangeHistogramMode,
+  onChangeHistogramChannel,
+  onClearHistogram,
   stepSize,
+  stepMode = 'eng',
+  canUseLsbStep = false,
+  engStepPresets = [0.1, 0.25, 0.5, 1, 2, 5, 10],
+  lsbStepPresets = [1, 2, 5, 10],
+  onToggleStepMode,
+  onChangeStepSize,
   displayMode,
   palette,
   hasBaseMatrix = false,
   is1D = false,
+  canEditAxes = false,
+  onOpenAxisRescale,
+  viewTransposed = false,
+  onToggleViewTranspose,
+  canTransposeSelection = false,
   showSliceChart = false,
   onToggleSliceChart,
   hitTraceEnabled = false,
@@ -69,7 +121,12 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
   onInterpolate2D,
   onInterpolateHorizontal,
   onInterpolateVertical,
+  onInterpolateOuter,
   onSmooth3x3,
+  onFlipH,
+  onFlipV,
+  onMirrorLR,
+  onTransposeSelection,
   onOpenPercentModal,
   onRevertToOriginal,
   onEditMapProperties,
@@ -78,17 +135,68 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
   onOpenPasteSpecial,
   onChangeDisplayMode,
   onChangePalette,
-}) => (
+}) => {
+  const verificationVerdict = useMapStore((s) => s.verificationVerdict);
+  const selectedMapId = useMapStore((s) => s.selectedMapId);
+  const tableVerifyDiag = selectedMapId
+    ? verificationVerdict?.per_table.find((d) => d.id === selectedMapId) ?? null
+    : null;
+  const verifyPill = tableVerifyDiag
+    ? tableVerifyDiag.status === 'smooth'
+      ? {
+          label: 'Verified',
+          tone: 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen',
+        }
+      : tableVerifyDiag.status === 'flat_constant'
+        ? {
+            label: 'Flat Table',
+            tone: 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn',
+          }
+        : tableVerifyDiag.status === 'axis_invalid'
+          ? {
+              label: 'Axis Warning',
+              tone: 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn',
+            }
+          : {
+              label: 'Check Offset',
+              tone: 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed',
+            }
+    : null;
+  const activePresets = stepMode === 'lsb' ? lsbStepPresets : engStepPresets;
+  const presetsWithCurrent = activePresets.includes(stepSize)
+    ? activePresets
+    : [stepSize, ...activePresets].sort((a, b) => a - b);
+  return (
   <div
     data-testid="heatmap-toolbar-card"
     className="flex shrink-0 flex-col border-b border-kiviBorder/60 bg-kiviElevated/45"
   >
-    <div className="flex h-9 shrink-0 items-center justify-between gap-2 px-3">
-      <div className="flex min-w-0 items-center gap-2">
+    <div className="flex h-10 shrink-0 flex-nowrap items-center justify-between gap-2 px-3">
+      <div className="flex min-w-0 flex-1 items-center gap-2">
         <Grid className="h-4 w-4 shrink-0 text-kiviAccent" />
-        <h3 className="truncate text-sm font-semibold text-kiviInk">{title}</h3>
+        <h3 className="truncate text-sm font-semibold text-kiviInk" title={title}>
+          {title}
+        </h3>
       </div>
       <div className="flex shrink-0 items-center gap-2">
+        {verifyPill && tableVerifyDiag && (
+          <span
+            data-testid="toolbar-verify-badge"
+            title={tableVerifyDiag.reason}
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${verifyPill.tone}`}
+          >
+            {verifyPill.label}
+          </span>
+        )}
+        {coupledCount > 0 && (
+          <span
+            data-testid="toolbar-coupled-badge"
+            title={`Linked to ${coupledCount} parallel map(s)`}
+            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-kiviAccent"
+          >
+            Linked: {coupledCount}
+          </span>
+        )}
         <span className="shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/60 bg-kiviBg px-2 py-0.5 font-mono text-[11px] text-kiviSecondary">
           {unit}
         </span>
@@ -101,39 +209,78 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
     <HorizontalScrollStrip
       ariaLabel="Table editing tools"
       stripTestId="heatmap-toolbar-strip"
-      depKey={`${displayMode}:${palette}:${hitTraceEnabled}:${hitTotalCount}:${showSliceChart}:${is1D}:${stepSize}`}
-      className="h-10 border-t border-kiviBorder/40 px-2.5"
+      depKey={`${displayMode}:${palette}:${hitTraceEnabled}:${hitTotalCount}:${showSliceChart}:${is1D}:${stepSize}:${stepMode}:${viewTransposed}:${canEditAxes}:${coupledCount}:${histogramMode}:${histogramChannel}:${histogramTotalSamples}`}
+      className="min-h-[44px] border-t border-kiviBorder/40 px-2.5 py-1.5"
       stripClassName="gap-1.5 text-xs"
       arrowSize="xs"
       scrollLeftLabel="Scroll table tools left"
       scrollRightLabel="Scroll table tools right"
     >
-      <div className="flex h-7 shrink-0 items-center rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
+      <div className="flex h-7 shrink-0 items-center gap-0.5 rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
         <button
           type="button"
-          onClick={() => onStepAdjust(stepSize)}
-          title="Increment selection (+ / =)"
+          data-testid="btn-step-inc"
+          onClick={() => onStepAdjust(1, 1)}
+          title="Increment selection (+ / =, PageUp for 10x)"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
         >
           <Plus className="h-3.5 w-3.5 shrink-0 text-kiviGreen" />
-          <span>+{stepSize}</span>
+          <span>+{stepSize}{stepMode === 'lsb' ? 'L' : ''}</span>
         </button>
         <button
           type="button"
-          onClick={() => onStepAdjust(-stepSize)}
-          title="Decrement selection (-)"
+          data-testid="btn-step-dec"
+          onClick={() => onStepAdjust(-1, 1)}
+          title="Decrement selection (-, PageDown for 10x)"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
         >
           <Minus className="h-3.5 w-3.5 shrink-0 text-kiviRed" />
-          <span>-{stepSize}</span>
+          <span>-{stepSize}{stepMode === 'lsb' ? 'L' : ''}</span>
         </button>
+        {onChangeStepSize && (
+          <select
+            aria-label="Step size"
+            data-testid="step-size-select"
+            value={stepSize}
+            onChange={(e) => onChangeStepSize(Number.parseFloat(e.target.value))}
+            className="h-6 min-w-[46px] cursor-pointer rounded bg-kiviBg px-1.5 font-mono text-[10px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
+            title="Configure step increment size"
+          >
+            {presetsWithCurrent.map((v) => (
+              <option key={v} value={v} className="bg-kiviSurface text-kiviInk">
+                {v}
+              </option>
+            ))}
+          </select>
+        )}
+        {onToggleStepMode && (
+          <button
+            type="button"
+            data-testid="btn-step-lsb"
+            disabled={!canUseLsbStep && stepMode !== 'lsb'}
+            aria-pressed={stepMode === 'lsb'}
+            onClick={onToggleStepMode}
+            title={
+              canUseLsbStep
+                ? 'Toggle 1-LSB raw ROM count stepping'
+                : 'Raw 1-LSB stepping requires an integer table baseline'
+            }
+            className={`h-6 shrink-0 whitespace-nowrap rounded-md px-1.5 font-mono text-[10px] font-semibold transition-colors disabled:opacity-40 ${
+              stepMode === 'lsb'
+                ? 'bg-kiviAccent text-kiviAccentFg'
+                : 'text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+            }`}
+          >
+            LSB
+          </button>
+        )}
       </div>
 
       <div className="flex h-7 shrink-0 items-center rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
         <button
           type="button"
           onClick={onInterpolate2D}
-          title="2D Bilinear Interpolate selection [I]"
+          title="2D Bilinear Interpolate selection corners [I]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
         >
           <Grid className="h-3.5 w-3.5 shrink-0 text-kiviAccent" />
@@ -157,6 +304,29 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-kiviAccent" />
           <span>V</span>
         </button>
+        {onInterpolateOuter && (
+          <>
+            <button
+              type="button"
+              data-testid="btn-interp-outer"
+              onClick={() => onInterpolateOuter('Linear')}
+              title="Interpolate from surrounding outer border neighbors [O]"
+              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+            >
+              <span>Outer (O)</span>
+            </button>
+            <button
+              type="button"
+              data-testid="btn-interp-cubic"
+              onClick={() => onInterpolateOuter('CubicCatmullRom')}
+              title="Cubic Catmull-Rom spline from surrounding border neighbors [C]"
+              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviAccent hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+            >
+              <Spline className="h-3 w-3 shrink-0" />
+              <span>Cubic (C)</span>
+            </button>
+          </>
+        )}
         <button
           type="button"
           onClick={onSmooth3x3}
@@ -167,6 +337,88 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span>Smooth 3x3 (S)</span>
         </button>
       </div>
+
+      {(onFlipH || onFlipV || onMirrorLR || onTransposeSelection || onToggleViewTranspose) && (
+        <div className="flex h-7 shrink-0 items-center rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
+          {onFlipH && (
+            <button
+              type="button"
+              data-testid="btn-flip-h"
+              onClick={onFlipH}
+              title="Flip selection horizontally"
+              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+            >
+              <FlipHorizontal className="h-3.5 w-3.5 shrink-0" />
+              <span>Flip H</span>
+            </button>
+          )}
+          {onFlipV && (
+            <button
+              type="button"
+              data-testid="btn-flip-v"
+              onClick={onFlipV}
+              title="Flip selection vertically"
+              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+            >
+              <FlipVertical className="h-3.5 w-3.5 shrink-0" />
+              <span>Flip V</span>
+            </button>
+          )}
+          {onMirrorLR && (
+            <button
+              type="button"
+              data-testid="btn-mirror-lr"
+              onClick={onMirrorLR}
+              title="Mirror left half of selection onto right half"
+              className="flex h-6 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+            >
+              <span>Mirror</span>
+            </button>
+          )}
+          {onTransposeSelection && (
+            <button
+              type="button"
+              data-testid="btn-transpose-sel"
+              disabled={!canTransposeSelection}
+              onClick={onTransposeSelection}
+              title="Transpose square sub-selection in place"
+              className="flex h-6 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
+            >
+              <span>Transpose</span>
+            </button>
+          )}
+          {onToggleViewTranspose && (
+            <button
+              type="button"
+              data-testid="btn-swap-xy"
+              aria-pressed={viewTransposed}
+              onClick={onToggleViewTranspose}
+              title="Swap X and Y display orientation"
+              className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] transition-colors ${
+                viewTransposed
+                  ? 'bg-kiviAccent/20 text-kiviAccent font-semibold'
+                  : 'text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+              }`}
+            >
+              <ArrowDownUp className="h-3 w-3 shrink-0" />
+              <span>Swap X/Y</span>
+            </button>
+          )}
+        </div>
+      )}
+
+      {canEditAxes && onOpenAxisRescale && (
+        <button
+          type="button"
+          data-testid="btn-rescale-axis"
+          onClick={onOpenAxisRescale}
+          title="Edit ROM-backed axis breakpoints and resample Z table values"
+          className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-kiviBorder/60 bg-kiviSurface px-2.5 text-kiviAccent hover:bg-kiviElevated transition-colors"
+        >
+          <Ruler className="h-3.5 w-3.5 shrink-0" />
+          <span>Rescale Axis</span>
+        </button>
+      )}
 
       <button
         type="button"
@@ -304,6 +556,53 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         <option value="spectrum">Spectrum</option>
         <option value="monochrome">Monochrome</option>
       </select>
+
+      {onChangeHistogramMode && (
+        <div className="flex h-7 shrink-0 items-center gap-1 rounded-lg border border-kiviBorder/70 bg-kiviSurface px-1">
+          <select
+            aria-label="Telemetry Histogram Overlay Mode"
+            data-testid="select-histogram-mode"
+            value={histogramMode}
+            onChange={(e) => onChangeHistogramMode(e.target.value as HistogramOverlayMode)}
+            title="Z-Channel Telemetry Histogram Overlay"
+            className="h-6 cursor-pointer bg-transparent px-1 text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+          >
+            <option value="off">Hist: Off</option>
+            <option value="mean">Hist: Mean</option>
+            <option value="min">Hist: Min</option>
+            <option value="max">Hist: Max</option>
+            <option value="delta">Hist: Delta</option>
+            <option value="count">Hist: Count</option>
+          </select>
+          {histogramMode !== 'off' && onChangeHistogramChannel && (
+            <select
+              aria-label="Telemetry Histogram Z Channel"
+              data-testid="select-histogram-channel"
+              value={histogramChannel}
+              onChange={(e) => onChangeHistogramChannel(e.target.value as TelemetryZChannel)}
+              title="Telemetry Channel for Z Histogram"
+              className="h-6 cursor-pointer border-l border-kiviBorder/60 bg-transparent pl-1 text-[11px] text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+            >
+              {TELEMETRY_Z_CHANNELS.map((ch) => (
+                <option key={ch.id} value={ch.id}>
+                  {ch.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {histogramMode !== 'off' && histogramTotalSamples > 0 && onClearHistogram && (
+            <button
+              type="button"
+              onClick={onClearHistogram}
+              title={`Clear ${histogramTotalSamples} histogram sample(s)`}
+              className="h-5 rounded px-1 text-[10px] text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
     </HorizontalScrollStrip>
   </div>
-);
+  );
+};

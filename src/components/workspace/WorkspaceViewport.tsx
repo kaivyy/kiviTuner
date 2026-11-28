@@ -6,9 +6,11 @@ import {
   Calculator,
   Columns,
   Grid,
+  HardDrive,
   PlusCircle,
   Search,
   Sliders,
+  Upload,
   X,
 } from 'lucide-react';
 import type { LayoutPreset } from '../../App';
@@ -21,6 +23,7 @@ import {
   isScalarOrFlagMap,
   type CellDisplayMode,
   type HeatmapTableHandle as TableEditorHandle,
+  type HexCreateMapHint,
   type MarkedRange,
   type SelectionRange,
   type TablePalette,
@@ -32,6 +35,8 @@ import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { SplitResizeHandle } from '../layout/SplitResizeHandle';
 import { computeSplitRatio } from '../layout/resizeModel';
 import { WorkspaceTabContent } from './WorkspaceTabContent';
+import { RomMemoryMapView } from './RomMemoryMapView';
+import { useMapStore } from '../../stores/useMapStore';
 
 interface WorkspaceViewportProps {
   layoutPreset: LayoutPreset;
@@ -40,6 +45,7 @@ interface WorkspaceViewportProps {
   selectedMap: MapDef | undefined;
   activeMatrix: number[][] | null;
   baseMatrix: number[][] | null;
+  rawMatrix?: number[][] | null;
   displayMode: CellDisplayMode;
   setDisplayMode: (mode: CellDisplayMode) => void;
   palette: TablePalette;
@@ -53,6 +59,13 @@ interface WorkspaceViewportProps {
   setTableSelection: (range: SelectionRange | null) => void;
   onChangeMatrix: (next: number[][]) => void;
   onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onPatchRawCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onPatchAxis?: (
+    axisKind: 'x' | 'y',
+    newBreakpoints: number[],
+    resampleZ: boolean,
+    label?: string
+  ) => Promise<boolean> | void;
   onPatchByte?: (offset: number, value: number) => Promise<boolean> | boolean | void;
   romData: Uint8Array | null;
   romLoaded?: boolean;
@@ -61,7 +74,7 @@ interface WorkspaceViewportProps {
   activeDocId?: string | null;
   hexMarks?: MarkedRange[];
   hexJumpAddress?: number | null;
-  onCreateMapFromHex?: (startAddress: number, byteLength: number) => void;
+  onCreateMapFromHex?: (startAddress: number, byteLength: number, hint?: HexCreateMapHint) => void;
   heatmapActionRef?: React.RefObject<TableEditorHandle | null>;
   onRevertToOriginal?: (selection?: SelectionRange | null) => void;
   onRevertMapToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => void;
@@ -79,6 +92,10 @@ interface WorkspaceViewportProps {
   onExtractMap: () => void;
   onOpenToolkit: () => void;
   onRunScanner: () => void;
+  onSmartImport?: () => void;
+  onSmartDropFiles?: (files: FileList) => void;
+  onJumpToHex?: (address: number) => void;
+  onSelectMap?: (mapId: string) => void;
   activeTab?: WorkspaceTab;
   splitTab?: WorkspaceTab;
   splitRatio?: number;
@@ -93,6 +110,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   selectedMap,
   activeMatrix,
   baseMatrix,
+  rawMatrix = null,
   displayMode,
   setDisplayMode,
   palette,
@@ -106,6 +124,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   setTableSelection,
   onChangeMatrix,
   onPatchCells,
+  onPatchRawCells,
+  onPatchAxis,
   onPatchByte,
   romData,
   romLoaded = false,
@@ -132,12 +152,18 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   onExtractMap,
   onOpenToolkit,
   onRunScanner,
+  onSmartImport,
+  onSmartDropFiles,
+  onJumpToHex,
+  onSelectMap,
   activeTab,
   splitTab,
   splitRatio = 0.52,
   onSplitRatioChange,
   onCloseSplit,
 }) => {
+  const memoryMap = useMapStore((s) => s.memoryMap);
+  const refreshSafetyOverview = useMapStore((s) => s.refreshSafetyOverview);
   const [forceGridView, setForceGridView] = useState(false);
   const [split3dRatio, setSplit3dRatio] = useState<number>(0.52);
   const [splitWaveRatio, setSplitWaveRatio] = useState<number>(0.56);
@@ -155,7 +181,10 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   useEffect(() => {
     const el = splitContainerRef.current;
     if (!el) return;
-    const sync = () => setIsWorkspaceSplitRow(el.clientWidth >= 820);
+    const sync = () => {
+      const w = el.clientWidth;
+      setIsWorkspaceSplitRow((prev) => (prev ? w > 780 : w >= 840));
+    };
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
@@ -170,16 +199,21 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   const effectivePreset: LayoutPreset =
     activeTab?.kind === 'waveform'
       ? 'full_waveform'
-      : activeTab?.kind === 'map-3d'
-        ? 'full_3d'
-        : activeTab?.kind === 'map-split'
-          ? 'split_3d'
-          : layoutPreset;
+      : activeTab?.kind === 'memory-map'
+        ? 'memory_map'
+        : activeTab?.kind === 'map-3d'
+          ? 'full_3d'
+          : activeTab?.kind === 'map-split'
+            ? 'split_3d'
+            : layoutPreset;
 
   useEffect(() => {
     const el = split3dContainerRef.current;
     if (!el || effectivePreset !== 'split_3d') return;
-    const sync = () => setIsSplit3dRow(el.clientWidth >= 920);
+    const sync = () => {
+      const w = el.clientWidth;
+      setIsSplit3dRow((prev) => (prev ? w > 880 : w >= 940));
+    };
     sync();
     const ro = new ResizeObserver(sync);
     ro.observe(el);
@@ -247,14 +281,14 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
     <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-kiviBg">
       <div
         data-testid="workspace-viewbar"
-        className="flex h-9 shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden bg-kiviSurface px-2.5 md:px-3"
+        className="flex min-h-[44px] shrink-0 flex-nowrap items-center justify-between gap-2 overflow-hidden bg-kiviSurface px-2.5 py-1 md:px-3"
       >
-        <div className="flex h-full min-w-0 flex-1 items-center gap-2 overflow-hidden">
+        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
           <HorizontalScrollStrip
             depKey={`${effectivePreset}:${showHexPrimary}:${Boolean(selectedRange)}:${selectedMap?.id ?? ''}`}
             ariaLabel="Workspace view modes"
             stripTestId="workspace-viewmode-strip"
-            className="h-9 min-w-0 flex-1"
+            className="min-h-[36px] min-w-0 flex-1 py-0.5"
             stripClassName="gap-0"
             arrowSize="xs"
             scrollLeftLabel="Scroll view modes left"
@@ -336,6 +370,21 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 <Box className="h-3.5 w-3.5 shrink-0" />
                 <span>Full 3D</span>
               </button>
+
+              <button
+                type="button"
+                data-active-preset={effectivePreset === 'memory_map' && !showHexPrimary ? 'true' : undefined}
+                onClick={() => setLayoutPreset('memory_map')}
+                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
+                  effectivePreset === 'memory_map' && !showHexPrimary
+                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
+                    : 'text-kiviSecondary hover:text-kiviInk'
+                }`}
+                title="Inspect ROM Flash Segments & Unmapped Zones"
+              >
+                <HardDrive className="h-3.5 w-3.5 shrink-0" />
+                <span>Memory Map</span>
+              </button>
             </div>
           </HorizontalScrollStrip>
 
@@ -392,7 +441,10 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
           className={`flex min-h-0 min-w-0 flex-col gap-3 p-3 md:gap-4 md:p-4 ${
             splitTab ? '' : 'flex-1'
           } ${
-            showHexPrimary || effectivePreset === 'full_3d' || effectivePreset === 'split_waveform'
+            showHexPrimary ||
+            effectivePreset === 'full_3d' ||
+            effectivePreset === 'split_waveform' ||
+            effectivePreset === 'memory_map'
               ? 'overflow-hidden'
               : effectivePreset === 'split_3d'
                 ? 'overflow-y-auto xl:overflow-hidden'
@@ -446,6 +498,21 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 />
               </div>
             </div>
+          ) : effectivePreset === 'memory_map' ? (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-kiviBorder/60 bg-kiviBg">
+              <RomMemoryMapView
+                romData={romData ?? null}
+                romLoaded={romLoaded}
+                romSize={romSize}
+                memoryMap={memoryMap}
+                maps={maps}
+                onRefreshMemoryMap={() => void refreshSafetyOverview()}
+                onJumpToHex={(addr) => onJumpToHex?.(addr)}
+                onJumpToWaveform={(s, e) => onJumpToWaveform(s, e)}
+                onRunScanner={onRunScanner}
+                onSelectMap={onSelectMap}
+              />
+            </div>
           ) : effectivePreset === 'full_3d' ? (
             selectedMap && activeMatrix ? (
               <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
@@ -463,6 +530,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   selectedRange={tableSelection}
                   onSelectCell={(r, c) => setTableSelection({ minR: r, maxR: r, minC: c, maxC: c })}
                   onChangeMatrix={onChangeMatrix}
+                  onPatchCells={onPatchCells}
                   palette={palette}
                 />
               </div>
@@ -477,8 +545,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
               <div
                 ref={split3dContainerRef}
                 data-testid="split3d-container"
-                className={`flex min-h-0 min-w-0 flex-1 overflow-hidden ${
-                  isSplit3dRow ? 'flex-row' : 'flex-col'
+                className={`flex min-h-0 min-w-0 flex-1 ${
+                  isSplit3dRow ? 'flex-row overflow-hidden' : 'flex-col overflow-y-auto'
                 }`}
               >
                 <div
@@ -486,7 +554,9 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   style={{
                     flex: `0 0 ${(split3dRatio * 100).toFixed(2)}%`,
                   }}
-                  className="flex min-h-[240px] min-w-0 flex-col overflow-hidden xl:min-h-0"
+                  className={`flex min-w-0 flex-col overflow-hidden ${
+                    isSplit3dRow ? 'min-h-0' : 'min-h-[220px]'
+                  }`}
                 >
                   <HeatmapTable
                     fillHeight
@@ -494,6 +564,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     tableId={selectedMap.id}
                     matrix={activeMatrix}
                     baseMatrix={baseMatrix || undefined}
+                    rawMatrix={rawMatrix || undefined}
+                    dtype={selectedMap.dtype}
                     cellDisplayMode={displayMode}
                     palette={palette}
                     xLabels={xLabels}
@@ -506,9 +578,13 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     onSelectRange={setTableSelection}
                     onChangeMatrix={onChangeMatrix}
                     onPatchCells={onPatchCells}
+                    onPatchRawCells={onPatchRawCells}
                     checksumRom={romData}
                     enableSmoothingPreview
                     interpolationAxes={interpolationAxes}
+                    xAxisDef={selectedMap.x_axis ?? null}
+                    yAxisDef={selectedMap.y_axis ?? null}
+                    onPatchAxis={onPatchAxis}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
                     actionRef={heatmapActionRef}
@@ -545,7 +621,9 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 />
                 <div
                   data-testid="split3d-3d-pane"
-                  className="flex min-h-[240px] min-w-0 flex-1 flex-col overflow-hidden xl:min-h-0"
+                  className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
+                    isSplit3dRow ? 'min-h-0' : 'min-h-[220px]'
+                  }`}
                 >
                   <Surface3DView
                     title={`${selectedMap.name} (3D)`}
@@ -561,6 +639,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     selectedRange={tableSelection}
                     onSelectCell={(r, c) => setTableSelection({ minR: r, maxR: r, minC: c, maxC: c })}
                     onChangeMatrix={onChangeMatrix}
+                    onPatchCells={onPatchCells}
                     palette={palette}
                   />
                 </div>
@@ -582,7 +661,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
               {selectedMap && activeMatrix && (
                 <div
                   style={{ flex: `0 0 ${(splitWaveRatio * 100).toFixed(2)}%` }}
-                  className="min-h-[160px] min-w-0 overflow-auto"
+                  className="flex min-h-[160px] min-w-0 flex-col overflow-hidden"
                 >
                   <HeatmapTable
                     fillHeight
@@ -590,6 +669,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     tableId={selectedMap.id}
                     matrix={activeMatrix}
                     baseMatrix={baseMatrix || undefined}
+                    rawMatrix={rawMatrix || undefined}
+                    dtype={selectedMap.dtype}
                     cellDisplayMode={displayMode}
                     palette={palette}
                     xLabels={xLabels}
@@ -602,9 +683,13 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     onSelectRange={setTableSelection}
                     onChangeMatrix={onChangeMatrix}
                     onPatchCells={onPatchCells}
+                    onPatchRawCells={onPatchRawCells}
                     checksumRom={romData}
                     enableSmoothingPreview
                     interpolationAxes={interpolationAxes}
+                    xAxisDef={selectedMap.x_axis ?? null}
+                    yAxisDef={selectedMap.y_axis ?? null}
+                    onPatchAxis={onPatchAxis}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
                     actionRef={heatmapActionRef}
@@ -673,6 +758,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     mapDef={selectedMap}
                     value={activeMatrix[0]?.[0] ?? 0}
                     baseValue={baseMatrix?.[0]?.[0] ?? null}
+                    rawValue={rawMatrix?.[0]?.[0] ?? null}
                     onCommitValue={(nextVal) => {
                       if (onPatchCells) {
                         onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${selectedMap.name}`);
@@ -680,6 +766,12 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                         onChangeMatrix([[nextVal]]);
                       }
                     }}
+                    onCommitRawValue={
+                      onPatchRawCells
+                        ? (nextRaw) =>
+                            onPatchRawCells([{ row: 0, col: 0, value: nextRaw }], `Raw edit ${selectedMap.name}`)
+                        : undefined
+                    }
                     onRevert={
                       onRevertToOriginal
                         ? () => onRevertToOriginal({ minR: 0, maxR: 0, minC: 0, maxC: 0 })
@@ -707,6 +799,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       tableId={selectedMap.id}
                       matrix={activeMatrix}
                       baseMatrix={baseMatrix || undefined}
+                      rawMatrix={rawMatrix || undefined}
+                      dtype={selectedMap.dtype}
                       cellDisplayMode={displayMode}
                       palette={palette}
                       xLabels={xLabels}
@@ -719,9 +813,13 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       onSelectRange={setTableSelection}
                       onChangeMatrix={onChangeMatrix}
                       onPatchCells={onPatchCells}
+                      onPatchRawCells={onPatchRawCells}
                       checksumRom={romData}
                       enableSmoothingPreview
                       interpolationAxes={interpolationAxes}
+                      xAxisDef={selectedMap.x_axis ?? null}
+                      yAxisDef={selectedMap.y_axis ?? null}
+                      onPatchAxis={onPatchAxis}
                       onCellDisplayModeChange={setDisplayMode}
                       onPaletteChange={setPalette}
                       actionRef={heatmapActionRef}
@@ -731,24 +829,58 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   </div>
                 )
               ) : (
-                <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
+                <div
+                  data-testid="workspace-welcome-dropzone"
+                  onDragOver={(e) => {
+                    if (onSmartDropFiles) {
+                      e.preventDefault();
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (onSmartDropFiles && e.dataTransfer?.files?.length) {
+                      e.preventDefault();
+                      onSmartDropFiles(e.dataTransfer.files);
+                    }
+                  }}
+                  className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-kiviBorder bg-kiviSurface/40 p-6 sm:p-8 text-center"
+                >
                   <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-lg border border-kiviBorder bg-kiviSurface">
                     <Binary className="h-7 w-7 text-kiviAccent" />
                   </div>
                   <h3 className="mb-1 text-base font-medium text-kiviInk">
-                    {effectiveRomReady ? 'Select a Calibration Table or Tool Tab' : 'Open an ECU BIN/ROM to Begin'}
-                  </h3>
-                  <p className="mb-6 max-w-sm text-xs leading-relaxed text-kiviMuted">
                     {effectiveRomReady
-                      ? 'Pick a mapped table from Explorer, scan unknown firmware tables, or inspect bytes in the virtualized Hex and Waveform tabs.'
-                      : 'Load a factory BIN, S19, or Intel HEX image and pair it with XDF, A2L, DAMOS, INI, or KP definitions.'}
+                      ? 'Select a Calibration Table or Tool Tab'
+                      : 'Drop or Smart Open ECU Files'}
+                  </h3>
+                  <p className="mb-4 max-w-md text-xs leading-relaxed text-kiviMuted">
+                    {effectiveRomReady
+                      ? 'Pick a mapped table from Explorer, inspect segments in ROM Memory Map, or run Auto-Scan on unmapped areas.'
+                      : 'Drop or select any firmware (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'}
                   </p>
+                  {!effectiveRomReady && (
+                    <div className="mb-4 flex flex-wrap items-center justify-center gap-1.5 font-mono text-[10px] text-kiviSecondary">
+                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.BIN / .HEX / .S19</span>
+                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.XDF / .A2L / .DAM</span>
+                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.KP / .OLS / .KIVIPROJ</span>
+                    </div>
+                  )}
                   <div className="flex flex-wrap items-center justify-center gap-2.5">
+                    {onSmartImport && (
+                      <button
+                        type="button"
+                        data-testid="btn-welcome-smart-import"
+                        onClick={onSmartImport}
+                        className="flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-kiviAccent px-4 py-2 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-kiviAccent sm:min-h-0"
+                      >
+                        <Upload className="h-4 w-4 shrink-0" />
+                        <span>{effectiveRomReady ? 'Smart Import Files...' : 'Smart Open / Import...'}</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={onRunScanner}
                       disabled={!effectiveRomReady}
-                      className="flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-4 py-2 text-xs font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25 disabled:opacity-40 sm:min-h-0"
+                      className="flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-4 py-2 text-xs font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25 disabled:opacity-40 sm:min-h-0"
                     >
                       <Search className="h-4 w-4 shrink-0" />
                       <span>Run Heuristic Scanner</span>
@@ -756,7 +888,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     <button
                       type="button"
                       onClick={() => setLayoutPreset('full_waveform')}
-                      className="min-h-[44px] whitespace-nowrap rounded-md bg-kiviAccent px-4 py-2 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 sm:min-h-0"
+                      className="min-h-[44px] cursor-pointer whitespace-nowrap rounded-md border border-kiviBorder bg-kiviSurface px-4 py-2 text-xs font-semibold text-kiviInk transition-colors hover:bg-kiviElevated sm:min-h-0"
                     >
                       Open Waveform Explorer
                     </button>

@@ -14,6 +14,8 @@ import {
   type WaveformBuckets,
 } from '../../lib/bridge/windowBridge';
 import { useThemeStore } from '../../stores/useThemeStore';
+import { useMapStore } from '../../stores/useMapStore';
+import { RomMemoryMapBar } from '../workspace/RomMemoryMapBar';
 
 export interface KiviWaveformProps {
   data: Uint8Array | null;
@@ -103,6 +105,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
   // Viewport navigation state
   const [zoom, setZoom] = useState<number>(() => Math.min(1024, Math.max(16, totalSamples || 1024)));
   const [viewOffset, setViewOffset] = useState<number>(0);
+  const memoryMap = useMapStore((s) => s.memoryMap);
 
   // Selection state (sample indices)
   const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
@@ -1052,6 +1055,24 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           </button>
         </div>
       </div>
+
+      {memoryMap && memoryMap.rom_size > 0 && (
+        <div className="border-b border-kiviBorder/50 bg-kiviBg/80 px-2.5 py-1.5">
+          <RomMemoryMapBar
+            compact
+            memoryMap={memoryMap}
+            highlightOffset={Math.floor(viewOffset * stepBytes)}
+            onJumpToOffset={(off) =>
+              setViewOffset(
+                Math.max(
+                  0,
+                  Math.min(Math.max(0, totalSamples - zoom), Math.floor(off / stepBytes))
+                )
+              )
+            }
+          />
+        </div>
+      )}
 
       {/* Main Waveform Canvas Viewport */}
       <div

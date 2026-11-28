@@ -225,16 +225,20 @@ pub fn blind_automap_inner(
     ))
 }
 
-/// Runs the multi-width, bidirectional `Blind V2` scanner enriched with semantic classification.
-pub fn blind_automap_v2_inner(
+/// Runs the multi-width, bidirectional `Blind V2` scanner with stratified 2D/1D ranking
+/// and semantic classification (excludes flat/unused tables unless `include_flat` is true).
+pub fn blind_automap_v2_with_options_inner(
     rom: &[u8],
     include_curves: bool,
     include_8bit: bool,
     include_32bit: bool,
     max_tables: Option<usize>,
+    include_flat: bool,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
     use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
-    use kivi_scanner::blind_v2::{blind_discover_v2, BlindV2Options};
+    use kivi_scanner::blind_v2::{
+        blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options,
+    };
     use kivi_scanner::map_classifier::MapClassifierDb;
 
     if rom.is_empty() {
@@ -253,23 +257,32 @@ pub fn blind_automap_v2_inner(
         include_curves,
         ..Default::default()
     };
-    let mut candidates = blind_discover_v2(rom, &opts);
-    if let Some(limit) = max_tables {
-        if candidates.len() > limit {
-            candidates.sort_by(|a, b| {
-                b.quality_score
-                    .total_cmp(&a.quality_score)
-                    .then_with(|| a.address.cmp(&b.address))
-            });
-            candidates.truncate(limit);
-        }
-    }
+    let discovered = blind_discover_v2(rom, &opts);
+    let candidates = select_top_blind_v2_candidates(discovered, max_tables, include_flat);
     let starter_db = MapClassifierDb::builtin_starter_db();
     Ok(blind_v2_candidates_to_tables(
         rom,
         &candidates,
         Some(&starter_db),
     ))
+}
+
+/// Runs the multi-width, bidirectional `Blind V2` scanner enriched with semantic classification.
+pub fn blind_automap_v2_inner(
+    rom: &[u8],
+    include_curves: bool,
+    include_8bit: bool,
+    include_32bit: bool,
+    max_tables: Option<usize>,
+) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
+    blind_automap_v2_with_options_inner(
+        rom,
+        include_curves,
+        include_8bit,
+        include_32bit,
+        max_tables,
+        false,
+    )
 }
 
 #[tauri::command]
@@ -279,13 +292,15 @@ pub fn blind_automap_v2_rom(
     include_8bit: bool,
     include_32bit: bool,
     max_tables: Option<usize>,
+    include_flat: Option<bool>,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
-    blind_automap_v2_inner(
+    blind_automap_v2_with_options_inner(
         &rom_data,
         include_curves,
         include_8bit,
         include_32bit,
         max_tables,
+        include_flat.unwrap_or(false),
     )
 }
 
@@ -295,16 +310,18 @@ pub fn blind_automap_v2_workspace(
     include_8bit: bool,
     include_32bit: bool,
     max_tables: Option<usize>,
+    include_flat: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
     let guard = super::lock_or_err(&state.memory, "memory")?;
     let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-    blind_automap_v2_inner(
+    blind_automap_v2_with_options_inner(
         mem.as_slice(),
         include_curves,
         include_8bit,
         include_32bit,
         max_tables,
+        include_flat.unwrap_or(false),
     )
 }
 
@@ -314,13 +331,15 @@ pub async fn blind_automap_v2_stream(
     include_8bit: bool,
     include_32bit: bool,
     max_tables: Option<usize>,
+    include_flat: Option<bool>,
     on_progress: tauri::ipc::Channel<ScanProgressEvent>,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
-    let snapshot = {
+    let (snapshot, start_rom_rev) = {
         let guard = super::lock_or_err(&state.memory, "memory")?;
+        let rev = state.revisions().rom_revision;
         let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        mem.as_slice().to_vec()
+        (mem.as_slice().to_vec(), rev)
     };
     if snapshot.len() < 256 {
         return Err("ROM is too small to contain calibration tables".to_string());
@@ -334,9 +353,12 @@ pub async fn blind_automap_v2_stream(
         message: format!("Scanning {} bytes for maps and axes", snapshot.len()),
     });
     let progress = on_progress.clone();
+    let keep_flat = include_flat.unwrap_or(false);
     let tables = tauri::async_runtime::spawn_blocking(move || {
         use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
-        use kivi_scanner::blind_v2::{blind_discover_v2, BlindV2Options};
+        use kivi_scanner::blind_v2::{
+            blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options,
+        };
         use kivi_scanner::map_classifier::MapClassifierDb;
 
         let opts = BlindV2Options {
@@ -345,17 +367,8 @@ pub async fn blind_automap_v2_stream(
             include_curves,
             ..Default::default()
         };
-        let mut candidates = blind_discover_v2(&snapshot, &opts);
-        if let Some(limit) = max_tables {
-            if candidates.len() > limit {
-                candidates.sort_by(|a, b| {
-                    b.quality_score
-                        .total_cmp(&a.quality_score)
-                        .then_with(|| a.address.cmp(&b.address))
-                });
-                candidates.truncate(limit);
-            }
-        }
+        let discovered = blind_discover_v2(&snapshot, &opts);
+        let candidates = select_top_blind_v2_candidates(discovered, max_tables, keep_flat);
         let _ = progress.send(ScanProgressEvent {
             stage: "classify".to_string(),
             percent: 75,
@@ -367,10 +380,23 @@ pub async fn blind_automap_v2_stream(
     .await
     .map_err(|e| format!("Blind V2 scanner failed: {e}"))?;
 
+    let is_stale = state.revisions().rom_revision != start_rom_rev;
     let _ = on_progress.send(ScanProgressEvent {
-        stage: "complete".to_string(),
+        stage: if is_stale {
+            "stale".to_string()
+        } else {
+            "complete".to_string()
+        },
         percent: 100,
-        message: format!("Discovered {} tables", tables.len()),
+        message: if is_stale {
+            format!(
+                "ROM changed during scan; {} candidate tables belong to revision {}",
+                tables.len(),
+                start_rom_rev
+            )
+        } else {
+            format!("Discovered {} tables", tables.len())
+        },
     });
     Ok(tables)
 }

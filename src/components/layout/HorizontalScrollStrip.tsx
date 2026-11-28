@@ -31,7 +31,7 @@ export const HorizontalScrollStrip: React.FC<HorizontalScrollStripProps> = ({
   as = 'div',
   role,
   ariaLabel,
-  className = 'h-10',
+  className = 'min-h-[42px] py-1',
   stripClassName = 'gap-1',
   stripTestId,
   containerTestId,
@@ -66,7 +66,7 @@ export const HorizontalScrollStrip: React.FC<HorizontalScrollStripProps> = ({
   return (
     <div
       data-testid={containerTestId}
-      className={`flex shrink-0 items-center gap-0.5 overflow-hidden ${className}`}
+      className={`flex shrink-0 items-center gap-1 overflow-hidden ${className}`}
     >
       {showArrows && hasOverflow && (
         <button
@@ -86,7 +86,7 @@ export const HorizontalScrollStrip: React.FC<HorizontalScrollStripProps> = ({
         aria-label={ariaLabel}
         data-testid={stripTestId}
         onScroll={refresh}
-        className={`kivi-tab-scrollbar flex h-full min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden ${stripClassName}`}
+        className={`kivi-tab-scrollbar flex min-h-[30px] min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden py-0.5 ${stripClassName}`}
       >
         {children}
       </StripTag>

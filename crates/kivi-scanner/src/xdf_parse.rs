@@ -33,6 +33,8 @@ pub struct ParsedXdfAxis {
     pub major_stride_bits: i32,
     /// Column-to-column distance in bits. `0` means packed.
     pub minor_stride_bits: i32,
+    /// Optional `<embedinfo type="..." />` attribute (`1` = embedded ROM, `3` = linked table).
+    pub embed_type: Option<u8>,
     pub units: String,
     pub math_equation: String,
 }
@@ -854,7 +856,7 @@ impl ParsedXdf {
                                 })
                                 .unwrap_or(1);
 
-                            let (addr, bits, flags, major, minor) = match elt {
+                            let (addr, has_addr, bits, flags, major, minor) = match elt {
                                 Some(e_line) => {
                                     let f = extract_attr(e_line, "mmedtypeflags")
                                         .map(|s| parse_hex_or_dec_u32(&s))
@@ -867,19 +869,28 @@ impl ParsedXdf {
                                     let mi = extract_attr(e_line, "mmedminorstridebits")
                                         .and_then(|s| s.trim().parse::<i32>().ok())
                                         .unwrap_or(0);
-                                    (elt_address(e_line), elt_bits(e_line), f, ma, mi)
+                                    let has_a = extract_attr(e_line, "mmedaddress")
+                                        .or_else(|| extract_attr(e_line, "address"))
+                                        .is_some();
+                                    (elt_address(e_line), has_a, elt_bits(e_line), f, ma, mi)
                                 }
-                                None => (0, 16, 0, 0, 0),
+                                None => (0, false, 16, 0, 0, 0),
                             };
+                            let embed_type = ax_block.find("<embedinfo").and_then(|ei| {
+                                let end = ax_block[ei..].find('>')?;
+                                extract_attr(&ax_block[ei..ei + end + 1], "type")
+                                    .and_then(|s| s.trim().parse::<u8>().ok())
+                            });
 
                             return Some(ParsedXdfAxis {
                                 id: axis_id,
                                 index_count: count,
-                                address: shift(addr),
+                                address: if has_addr { shift(addr) } else { 0 },
                                 element_size_bits: bits,
                                 type_flags: flags,
                                 major_stride_bits: major,
                                 minor_stride_bits: minor,
+                                embed_type,
                                 units,
                                 math_equation: math,
                             });

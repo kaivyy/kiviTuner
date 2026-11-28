@@ -90,6 +90,7 @@ impl EcuIni {
                     endian,
                     scaling: scaling_from(x.scale, x.translate, &x.unit),
                     values: Vec::new(),
+                    ..Default::default()
                 }
             });
             let y_axis = if tbl.y_bins.is_empty() {
@@ -104,6 +105,7 @@ impl EcuIni {
                         endian,
                         scaling: scaling_from(y.scale, y.translate, &y.unit),
                         values: Vec::new(),
+                        ..Default::default()
                     }
                 })
             };
@@ -123,6 +125,7 @@ impl EcuIni {
                 scaling: scaling_from(z.scale, z.translate, &z.unit),
                 x_axis,
                 y_axis,
+                ..Default::default()
             });
         }
 
@@ -139,6 +142,7 @@ impl EcuIni {
                     address: addr,
                     dtype: c.dtype,
                     mask,
+                    endian,
                 });
             } else if c.shape == (1, 1) {
                 defs.constants.push(ConstantDef {
@@ -166,6 +170,7 @@ impl EcuIni {
                     scaling: scaling_from(c.scale, c.translate, &c.unit),
                     x_axis: None,
                     y_axis: None,
+                    ..Default::default()
                 });
             }
         }
@@ -764,6 +769,7 @@ mod ini_export_tests {
                         decimals: 0,
                     },
                     values: vec![],
+                    ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
                     address: 32,
@@ -776,7 +782,9 @@ mod ini_export_tests {
                         decimals: 0,
                     },
                     values: vec![],
+                    ..Default::default()
                 }),
+                ..Default::default()
             }],
             constants: vec![ConstantDef {
                 id: "rev".to_string(),
@@ -798,9 +806,11 @@ mod ini_export_tests {
                 address: 8,
                 dtype: DType::U8,
                 mask: 0x0C,
+                ..Default::default()
             }],
             patches: vec![],
             checksums: vec![],
+            ..Default::default()
         };
 
         let text = export_ecu_ini(&defs, "kiviTunerTest 1.0", Some(2048));

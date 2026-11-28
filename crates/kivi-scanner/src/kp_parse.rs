@@ -587,6 +587,7 @@ impl KpBinaryFile {
                     endian: aend,
                     scaling: kp_scaling(&ax.value, ax.precision),
                     values,
+                    ..Default::default()
                 })
             };
 
@@ -605,6 +606,7 @@ impl KpBinaryFile {
                 scaling,
                 x_axis: map_axis(&m.x, cols),
                 y_axis: map_axis(&m.y, rows),
+                ..Default::default()
             });
         }
         defs
@@ -803,6 +805,7 @@ mod export_tests {
                 },
                 x_axis: None,
                 y_axis: None,
+                ..Default::default()
             }],
             ..Default::default()
         };

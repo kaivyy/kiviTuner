@@ -36,9 +36,20 @@ export interface EcuToolsTabProps {
 
 export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
+  const actionSeqRef = React.useRef(0);
+  const epochRef = React.useRef({ activeDocId, romRevision });
+  epochRef.current = { activeDocId, romRevision };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    actionSeqRef.current += 1;
+    setBusy(false);
+    setError(null);
+  }, [activeDocId]);
 
   const [fingerprint, setFingerprint] = useState<EcuFingerprint | null>(null);
   const [densoHits, setDensoHits] = useState<DensoDescriptorMapHit[]>([]);
@@ -93,14 +104,17 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   }, []);
 
   const runAction = async (fn: () => Promise<void>) => {
+    const seq = ++actionSeqRef.current;
+    const expectedDoc = epochRef.current.activeDocId;
     setBusy(true);
     setError(null);
     try {
       await fn();
     } catch (err) {
+      if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusy(false);
+      if (seq === actionSeqRef.current) setBusy(false);
     }
   };
 

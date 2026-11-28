@@ -3,7 +3,7 @@
 
 use super::{
     find_all, find_subslice, u16_be, u16_le, u32_le, write_u16_be, write_u16_le, write_u32_le,
-    OemChecksumBlock, OemChecksumReport,
+    ChecksumCoverage, OemChecksumBlock, OemChecksumReport,
 };
 use crate::primitives::compute_crc32_with_initial;
 
@@ -55,6 +55,8 @@ pub fn verify_haldex_block(rom: &[u8], block_num: u8) -> Result<OemChecksumRepor
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 
@@ -124,6 +126,7 @@ fn locate_bosch_me3x_layout(rom: &[u8]) -> Option<(usize, usize, usize, usize)> 
         .into_iter()
         .find_map(|(st, en)| {
             if st + 6 <= rom.len()
+                && u16_be(rom, st) != 0
                 && u16_be(rom, st) == u16_be(rom, st + 2).wrapping_add(u16_be(rom, st + 4))
             {
                 Some((st, en, st + 4))
@@ -162,6 +165,8 @@ pub fn verify_bosch_me3x(rom: &[u8]) -> Option<OemChecksumReport> {
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -223,14 +228,18 @@ pub fn verify_hyundai_m797(rom: &[u8]) -> Option<OemChecksumReport> {
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
 pub fn repair_hyundai_m797(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
-    let mut out = rom.to_vec();
-    if out.len() != 0x80000 {
+    if rom.len() != 0x80000 {
         return Err("Hyundai M7.9.7 requires a 512 KiB ROM".to_string());
     }
+    hyundai_m797_total(rom)
+        .ok_or_else(|| "ROM does not match Hyundai M7.9.7 signature/zones".to_string())?;
+    let mut out = rom.to_vec();
     // Writing any (w, !w) pair keeps 16-bit LE pair sum constant (0x1FFFE) even if inside a zone.
     write_u32_le(&mut out, 0x7FFE0, 0);
     write_u32_le(&mut out, 0x7FFE4, !0u32);
@@ -275,14 +284,18 @@ pub fn verify_china_m797(rom: &[u8]) -> Option<OemChecksumReport> {
         }],
         all_ok: ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
 pub fn repair_china_m797(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
-    let mut out = rom.to_vec();
-    if out.len() != 0x10_0000 {
+    if rom.len() != 0x10_0000 {
         return Err("China M7.9.7 requires a 1 MiB ROM".to_string());
     }
+    china_m797_total(rom)
+        .ok_or_else(|| "ROM does not match China M7.9.7 signature".to_string())?;
+    let mut out = rom.to_vec();
     // 0x10000..=0xFFFFF spans the store at 0xFFFE8..0xFFFEE; (0, !0) fixes the pair sum to 0x1FFFE.
     write_u32_le(&mut out, 0xFFFE8, 0);
     write_u32_le(&mut out, 0xFFFEC, !0u32);
@@ -412,6 +425,8 @@ pub fn verify_citroen_me745(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -494,6 +509,8 @@ pub fn verify_sagem_samand(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
     })
 }
 
@@ -589,6 +606,8 @@ pub fn verify_vag_me7xx_crc(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes: vec![],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
     })
 }
 

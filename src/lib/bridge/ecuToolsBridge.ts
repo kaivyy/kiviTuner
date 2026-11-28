@@ -6,7 +6,15 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
-import type { MapDef } from '../../types/kivi.ts';
+import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
+import type { ChecksumCoverage } from '../exportChecksumGuard.ts';
+import type { PatchDef, PatchStatus, XdfChecksumDef } from '../workbenchBridge.ts';
+import {
+  inspectPatchStatusTs,
+  repairXdfChecksumsTs,
+  verifyXdfChecksumTs,
+} from '../xdfChecksumPatch.ts';
+import { parseXdfFull } from '../xdfParser.ts';
 import { isDesktopApp } from './romBridge.ts';
 import type { ScanProgressEvent } from './windowBridge.ts';
 
@@ -55,6 +63,8 @@ export interface OemAlgorithmInfo {
   family: string;
   supports_repair: boolean;
   description: string;
+  coverage?: ChecksumCoverage;
+  flasher_may_be_required?: boolean;
 }
 
 export interface OemChecksumBlock {
@@ -78,6 +88,8 @@ export interface OemChecksumReport {
   blocks: OemChecksumBlock[];
   all_ok: boolean;
   notes: string[];
+  coverage?: ChecksumCoverage;
+  flasher_may_be_required?: boolean;
 }
 
 export interface OemRepairPayload {
@@ -198,7 +210,15 @@ export interface OlsProjectSummary {
   sw_number: string;
   versions: OlsVersionRow[];
   maps: OlsMapRow[];
+  map_defs?: MapDef[];
   warnings: string[];
+}
+
+export interface OlsImportOutcome {
+  summary: OlsProjectSummary;
+  maps: MapDef[];
+  loaded_rom_len: number | null;
+  hashes: BinaryHashes | null;
 }
 
 export interface HexDocumentSummary {
@@ -294,7 +314,11 @@ export async function bridgeVerifyXdfChecksums(
   xml: string,
   data?: Uint8Array | null
 ): Promise<XdfChecksumResult[] | null> {
-  if (!isDesktopApp()) return null;
+  if (!isDesktopApp()) {
+    if (!data) return null;
+    const defs = parseXdfFull(xml);
+    return defs.checksums.map((cs) => verifyXdfChecksumTs(data, cs));
+  }
   return await invoke<XdfChecksumResult[]>('verify_xdf_checksums_cmd', {
     xml,
     data: data ? Array.from(data) : null,
@@ -306,11 +330,72 @@ export async function bridgeRepairXdfChecksums(
   data?: Uint8Array | null,
   applyToLoaded = true
 ): Promise<XdfRepairPayload | null> {
-  if (!isDesktopApp()) return null;
+  if (!isDesktopApp()) {
+    if (!data) return null;
+    const defs = parseXdfFull(xml);
+    const { repaired, results } = repairXdfChecksumsTs(data, defs.checksums);
+    return {
+      results,
+      repaired_bytes: Array.from(repaired),
+      sha256: null,
+    };
+  }
   return await invoke<XdfRepairPayload>('repair_xdf_checksums_cmd', {
     xml,
     data: data ? Array.from(data) : null,
     applyToLoaded,
+  });
+}
+
+export async function bridgeVerifyXdfChecksumSpecs(
+  specs: XdfChecksumDef[],
+  data?: Uint8Array | null
+): Promise<XdfChecksumResult[] | null> {
+  if (specs.length === 0) return [];
+  if (!isDesktopApp()) {
+    if (!data) return [];
+    return specs.map((spec) => verifyXdfChecksumTs(data, spec));
+  }
+  return await invoke<XdfChecksumResult[]>('verify_xdf_checksum_specs_cmd', {
+    specs,
+    data: data ? Array.from(data) : null,
+  });
+}
+
+export async function bridgeRepairXdfChecksumSpecs(
+  specs: XdfChecksumDef[],
+  data?: Uint8Array | null,
+  applyToLoaded = true
+): Promise<XdfRepairPayload | null> {
+  if (specs.length === 0) return null;
+  if (!isDesktopApp()) {
+    if (!data) return null;
+    const { repaired, results } = repairXdfChecksumsTs(data, specs);
+    return {
+      results,
+      repaired_bytes: Array.from(repaired),
+      sha256: null,
+    };
+  }
+  return await invoke<XdfRepairPayload>('repair_xdf_checksum_specs_cmd', {
+    specs,
+    data: data ? Array.from(data) : null,
+    applyToLoaded,
+  });
+}
+
+export async function bridgeInspectXdfPatches(
+  patches: PatchDef[],
+  data?: Uint8Array | null
+): Promise<PatchStatus[] | null> {
+  if (patches.length === 0) return [];
+  if (!isDesktopApp()) {
+    if (!data) return [];
+    return patches.map((p) => inspectPatchStatusTs(data, p));
+  }
+  return await invoke<PatchStatus[]>('inspect_xdf_patches_cmd', {
+    patches,
+    data: data ? Array.from(data) : null,
   });
 }
 
@@ -398,6 +483,21 @@ export async function bridgeParseOlsProject(data: Uint8Array): Promise<OlsProjec
   if (!isDesktopApp()) return null;
   return await invoke<OlsProjectSummary>('parse_ols_project_cmd', {
     data: Array.from(data),
+  });
+}
+
+export async function bridgeImportOlsProject(
+  data: Uint8Array,
+  versionIndex?: number,
+  loadRom = false,
+  loadMaps = false
+): Promise<OlsImportOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<OlsImportOutcome>('import_ols_project_cmd', {
+    data: Array.from(data),
+    versionIndex: versionIndex ?? null,
+    loadRom,
+    loadMaps,
   });
 }
 

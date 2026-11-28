@@ -19,6 +19,98 @@ pub struct SimilarMapSpec {
     pub is_signed: bool,
 }
 
+/// Layout-complete map specification supporting floats, column-major layouts, and bit strides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SimilarMapLayoutSpec {
+    pub address: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub cell_bits: u16,
+    pub little_endian: bool,
+    pub is_signed: bool,
+    pub is_float: bool,
+    pub column_major: bool,
+    pub major_stride_bits: i32,
+    pub minor_stride_bits: i32,
+}
+
+impl From<SimilarMapSpec> for SimilarMapLayoutSpec {
+    fn from(s: SimilarMapSpec) -> Self {
+        Self {
+            address: s.address,
+            rows: s.rows,
+            cols: s.cols,
+            cell_bits: s.cell_bits,
+            little_endian: s.little_endian,
+            is_signed: s.is_signed,
+            is_float: false,
+            column_major: false,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+        }
+    }
+}
+
+impl From<&kivi_defs::model::MapDef> for SimilarMapLayoutSpec {
+    fn from(m: &kivi_defs::model::MapDef) -> Self {
+        Self {
+            address: m.address,
+            rows: m.rows.max(1),
+            cols: m.cols.max(1),
+            cell_bits: (m.dtype.byte_size() * 8) as u16,
+            little_endian: m.endian == kivi_core::types::Endian::Little,
+            is_signed: matches!(
+                m.dtype,
+                kivi_core::types::DType::I8 | kivi_core::types::DType::I16 | kivi_core::types::DType::I32
+            ),
+            is_float: matches!(m.dtype, kivi_core::types::DType::F32),
+            column_major: m.column_major,
+            major_stride_bits: m.major_stride_bits,
+            minor_stride_bits: m.minor_stride_bits,
+        }
+    }
+}
+
+impl SimilarMapLayoutSpec {
+    /// Converts layout into a temporary `MapDef` at `address` so `kivi_defs::model::cell_byte_offset`
+    /// handles column-major and positive/negative bit-stride layouts identically to the editor.
+    fn to_temp_def(self, address: usize) -> kivi_defs::model::MapDef {
+        use kivi_core::types::{DType, Endian};
+        let dtype = if self.is_float && self.cell_bits == 32 {
+            DType::F32
+        } else {
+            match (self.cell_bits, self.is_signed) {
+                (8, false) => DType::U8,
+                (8, true) => DType::I8,
+                (16, false) => DType::U16,
+                (16, true) => DType::I16,
+                (32, false) => DType::U32,
+                (32, true) => DType::I32,
+                _ => DType::U8,
+            }
+        };
+        kivi_defs::model::MapDef {
+            address,
+            rows: self.rows.max(1),
+            cols: self.cols.max(1),
+            dtype,
+            endian: if self.little_endian {
+                Endian::Little
+            } else {
+                Endian::Big
+            },
+            column_major: self.column_major,
+            major_stride_bits: self.major_stride_bits,
+            minor_stride_bits: self.minor_stride_bits,
+            ..Default::default()
+        }
+    }
+
+    pub fn elem_bytes(&self) -> usize {
+        ((self.cell_bits / 8) as usize).max(1)
+    }
+}
+
 impl SimilarMapSpec {
     /// Byte span occupied by the table cells, or `None` if width/dimensions are invalid.
     pub fn byte_len(&self) -> Option<usize> {
@@ -138,6 +230,201 @@ fn read_elem_at(
         }
         _ => None,
     }
+}
+
+#[inline]
+fn read_layout_elem_at(rom: &[u8], off: usize, spec: &SimilarMapLayoutSpec) -> Option<f64> {
+    if spec.is_float && spec.cell_bits == 32 {
+        let b: [u8; 4] = rom.get(off..off + 4)?.try_into().ok()?;
+        let v = if spec.little_endian {
+            f32::from_le_bytes(b)
+        } else {
+            f32::from_be_bytes(b)
+        } as f64;
+        return v.is_finite().then_some(v);
+    }
+    read_elem_at(rom, off, spec.cell_bits, spec.little_endian, spec.is_signed)
+}
+
+/// Decodes a map using full `MapDef`-compatible layout (`f32`, `column_major`, `major_stride_bits`, `minor_stride_bits`).
+pub fn decode_map_layout_flat(rom: &[u8], spec: &SimilarMapLayoutSpec) -> Option<Vec<f64>> {
+    let eb = spec.elem_bytes();
+    let def = spec.to_temp_def(spec.address);
+    let mut out = Vec::with_capacity(def.rows * def.cols);
+    for r in 0..def.rows {
+        for c in 0..def.cols {
+            let bo = kivi_defs::model::cell_byte_offset(&def, r, c, eb);
+            if bo < 0 {
+                return None;
+            }
+            let u = bo as usize;
+            if u.checked_add(eb)? > rom.len() {
+                return None;
+            }
+            out.push(read_layout_elem_at(rom, u, spec)?);
+        }
+    }
+    Some(out)
+}
+
+/// Decodes a unified `MapDef` into a row-major logical flat vector of raw cell values.
+pub fn decode_map_def_flat(rom: &[u8], map_def: &kivi_defs::model::MapDef) -> Option<Vec<f64>> {
+    let spec = SimilarMapLayoutSpec::from(map_def);
+    decode_map_layout_flat(rom, &spec)
+}
+
+/// Evaluates `layout` candidate match at an explicit byte range `[search_start, search_end)` in `target_rom`.
+pub fn search_map_layout_in_window(
+    source_vals: &[f64],
+    source: &SimilarMapLayoutSpec,
+    target_rom: &[u8],
+    search_start: usize,
+    search_end: usize,
+    opts: &SimilarMapOptions,
+) -> Vec<SimilarMapHit> {
+    let n = source.rows.saturating_mul(source.cols);
+    let eb = source.elem_bytes();
+    let span_bytes = n.saturating_mul(eb);
+    if n < 2 || span_bytes > target_rom.len() || source_vals.len() != n || opts.max_results == 0 {
+        return Vec::new();
+    }
+    let stride = if opts.stride_bytes == 0 { eb } else { opts.stride_bytes };
+    let n_f = n as f64;
+    let mut src_min = f64::INFINITY;
+    let mut src_max = f64::NEG_INFINITY;
+    let mut src_sum = 0.0;
+    for &v in source_vals {
+        src_min = src_min.min(v);
+        src_max = src_max.max(v);
+        src_sum += v;
+    }
+    let src_mean = src_sum / n_f;
+    let src_var_sum: f64 = source_vals.iter().map(|&v| (v - src_mean).powi(2)).sum();
+    if src_var_sum <= 1e-12 {
+        return Vec::new();
+    }
+    let src_span = (src_max - src_min).max(1.0);
+    let sq_err_limit = n_f * (opts.max_nrmse.max(0.0) * src_span).powi(2) + 1e-9;
+
+    // Precompute relative cell byte offsets once from `cell_byte_offset(0, r, c)`.
+    let zero_def = source.to_temp_def(0);
+    let mut rel_offs = Vec::with_capacity(n);
+    let mut min_rel = 0i64;
+    let mut max_rel = 0i64;
+    for r in 0..zero_def.rows {
+        for c in 0..zero_def.cols {
+            let rel = kivi_defs::model::cell_byte_offset(&zero_def, r, c, eb);
+            min_rel = min_rel.min(rel);
+            max_rel = max_rel.max(rel);
+            rel_offs.push(rel);
+        }
+    }
+
+    let lo = search_start.max((-min_rel).max(0) as usize);
+    let max_valid_addr = target_rom.len().saturating_sub((max_rel.max(0) as usize) + eb);
+    let hi = search_end.min(max_valid_addr.saturating_add(1));
+    if lo >= hi {
+        return Vec::new();
+    }
+
+    let first_aligned = lo.div_ceil(stride) * stride;
+    let offsets: Vec<usize> = (first_aligned..hi).step_by(stride).collect();
+    let mut raw_hits: Vec<SimilarMapHit> = offsets
+        .par_chunks(2048)
+        .flat_map_iter(|chunk| {
+            chunk.iter().filter_map(|&off| {
+                let mut sum_y = 0.0;
+                let mut sum_y2 = 0.0;
+                let mut sum_xy = 0.0;
+                let mut sum_sq_diff = 0.0;
+                let mut sum_abs_diff = 0.0;
+                let mut max_rel_diff = 0.0_f64;
+
+                for (i, &x) in source_vals.iter().enumerate() {
+                    let cell_off = (off as i64 + rel_offs[i]) as usize;
+                    let y = read_layout_elem_at(target_rom, cell_off, source)?;
+                    let abs_diff = (y - x).abs();
+                    sum_sq_diff += abs_diff * abs_diff;
+                    if sum_sq_diff > sq_err_limit {
+                        return None;
+                    }
+                    let rel = abs_diff / x.abs().max(1.0);
+                    if let Some(rel_lim) = opts.max_rel_diff {
+                        if rel > rel_lim {
+                            return None;
+                        }
+                    }
+                    if rel > max_rel_diff {
+                        max_rel_diff = rel;
+                    }
+                    sum_abs_diff += abs_diff;
+                    sum_y += y;
+                    sum_y2 += y * y;
+                    sum_xy += x * y;
+                }
+
+                let cand_var_sum = sum_y2 - (sum_y * sum_y) / n_f;
+                if cand_var_sum <= 1e-12 {
+                    return None;
+                }
+                let cov = sum_xy - (src_sum * sum_y) / n_f;
+                let pearson_r = (cov / (src_var_sum * cand_var_sum).sqrt()).clamp(-1.0, 1.0);
+                let nrmse = (sum_sq_diff / n_f).sqrt() / src_span;
+                if pearson_r < opts.min_pearson_r || nrmse > opts.max_nrmse {
+                    return None;
+                }
+
+                Some(SimilarMapHit {
+                    address: off,
+                    rows: source.rows,
+                    cols: source.cols,
+                    cell_bits: source.cell_bits,
+                    little_endian: source.little_endian,
+                    pearson_r,
+                    nrmse,
+                    mean_abs_diff: sum_abs_diff / n_f,
+                    max_rel_diff,
+                    is_exact_copy: sum_sq_diff == 0.0,
+                })
+            })
+        })
+        .collect();
+
+    raw_hits.sort_by(|a, b| {
+        b.is_exact_copy
+            .cmp(&a.is_exact_copy)
+            .then_with(|| a.nrmse.total_cmp(&b.nrmse))
+            .then_with(|| b.pearson_r.total_cmp(&a.pearson_r))
+            .then_with(|| a.address.cmp(&b.address))
+    });
+
+    let mut kept: Vec<SimilarMapHit> = Vec::with_capacity(raw_hits.len().min(opts.max_results));
+    for hit in raw_hits {
+        let h_start = hit.address;
+        let h_end = h_start + span_bytes;
+        if kept.iter().any(|k| h_start < k.address + span_bytes && h_end > k.address) {
+            continue;
+        }
+        kept.push(hit);
+        if kept.len() >= opts.max_results {
+            break;
+        }
+    }
+    kept
+}
+
+/// Locates migrated matches of a full-layout `MapDef` inside `target_rom`.
+pub fn find_migrated_map_def_across_roms(
+    source_rom: &[u8],
+    target_rom: &[u8],
+    map_def: &kivi_defs::model::MapDef,
+    opts: &SimilarMapOptions,
+) -> Vec<SimilarMapHit> {
+    let spec = SimilarMapLayoutSpec::from(map_def);
+    let Some(src_vals) = decode_map_layout_flat(source_rom, &spec) else {
+        return Vec::new();
+    };
+    search_map_layout_in_window(&src_vals, &spec, target_rom, 0, target_rom.len(), opts)
 }
 
 /// Decodes a map described by `spec` into a row-major flat vector of `f64` cells.

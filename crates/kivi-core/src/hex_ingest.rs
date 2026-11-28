@@ -111,16 +111,86 @@ pub enum HexIngestError {
 // Format detection
 // ---------------------------------------------------------------------------
 
+/// Returns `true` when the leading slice looks like ASCII text lines rather than
+/// raw binary firmware (which may happen to start with `0x3A` or `0x53`).
+fn looks_like_ascii_container(data: &[u8]) -> bool {
+    let sample_len = data.len().min(600);
+    let sample = &data[..sample_len];
+    if !sample
+        .iter()
+        .all(|&b| b.is_ascii_graphic() || b == b' ' || b == b'\t' || b == b'\r' || b == b'\n')
+    {
+        return false;
+    }
+    // Real Intel HEX / S-Record files terminate record lines well within 600 bytes.
+    if data.len() > 600 && !sample.iter().any(|&b| b == b'\n' || b == b'\r') {
+        return false;
+    }
+    true
+}
+
+/// Validates line-1 syntax and checksum strictly so raw ASCII/binary blobs are not
+/// confused with Intel HEX / S-Record during smart file inspection.
+pub fn sniff_valid_hex_or_srec(data: &[u8]) -> FirmwareFormat {
+    if !looks_like_ascii_container(data) {
+        return FirmwareFormat::RawBinary;
+    }
+    let Ok(text) = std::str::from_utf8(&data[..data.len().min(4096)]) else {
+        return FirmwareFormat::RawBinary;
+    };
+    let Some(first_line) = text.lines().map(str::trim).find(|l| !l.is_empty()) else {
+        return FirmwareFormat::RawBinary;
+    };
+    if let Some(hex_str) = first_line.strip_prefix(':') {
+        if hex_str.len() >= 10
+            && hex_str.len().is_multiple_of(2)
+            && hex_str.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            let bytes: Vec<u8> = (0..hex_str.len())
+                .step_by(2)
+                .filter_map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16).ok())
+                .collect();
+            if bytes.len() >= 5
+                && bytes.len() == 5 + bytes[0] as usize
+                && bytes.iter().fold(0u8, |a, &b| a.wrapping_add(b)) == 0
+            {
+                return FirmwareFormat::IntelHex;
+            }
+        }
+        return FirmwareFormat::RawBinary;
+    }
+    if let Some(rest) = first_line.strip_prefix('S') {
+        let rb = rest.as_bytes();
+        if rb.len() >= 5
+            && rb[0].is_ascii_digit()
+            && rb[1..].len().is_multiple_of(2)
+            && rb[1..].iter().all(|b| b.is_ascii_hexdigit())
+        {
+            let hex_payload = &rest[1..];
+            let bytes: Vec<u8> = (0..hex_payload.len())
+                .step_by(2)
+                .filter_map(|i| u8::from_str_radix(&hex_payload[i..i + 2], 16).ok())
+                .collect();
+            if !bytes.is_empty()
+                && bytes.len() == bytes[0] as usize + 1
+                && bytes.iter().fold(0u8, |a, &b| a.wrapping_add(b)) == 0xFF
+            {
+                return FirmwareFormat::SRecord;
+            }
+        }
+    }
+    FirmwareFormat::RawBinary
+}
+
 /// Classifies `data` as Intel HEX, S-Record, or raw binary.
 ///
-/// Detection inspects the first non-whitespace byte: `:` selects Intel HEX and
-/// `S` selects S-Record. Everything else is treated as raw binary.
-///
-/// Note that a file beginning with `:` or `S` is classified as a text container
-/// even if its body is malformed. That is deliberate: [`ingest_firmware`] then
-/// surfaces a parse error instead of silently comparing ASCII bytes as
-/// firmware.
+/// Detection inspects the first non-whitespace byte of ASCII-line containers:
+/// `:` selects Intel HEX and `S` selects S-Record. Raw binary images starting
+/// with `0x3A` or `0x53` containing non-text bytes are returned as [`FirmwareFormat::RawBinary`].
 pub fn detect_format(data: &[u8]) -> FirmwareFormat {
+    if !looks_like_ascii_container(data) {
+        return FirmwareFormat::RawBinary;
+    }
     match data.iter().find(|b| !b.is_ascii_whitespace()) {
         Some(b':') => FirmwareFormat::IntelHex,
         Some(b'S') => FirmwareFormat::SRecord,

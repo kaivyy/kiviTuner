@@ -66,6 +66,7 @@ export interface BlindV2RunOptions {
   include8bit: boolean;
   include32bit: boolean;
   maxTables: number;
+  includeFlat?: boolean;
 }
 
 export function parseAddressInput(raw: string): number | null {
@@ -92,8 +93,8 @@ export async function runBlindV2WithClassification(
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
   }
-  if (!Number.isFinite(options.maxTables) || options.maxTables < 1 || options.maxTables > 512) {
-    return { kind: 'error', message: 'Max tables must be between 1 and 512.' };
+  if (!Number.isFinite(options.maxTables) || options.maxTables < 1 || options.maxTables > 1000) {
+    return { kind: 'error', message: 'Max tables must be between 1 and 1000.' };
   }
   try {
     const tables = await blindFn(
@@ -101,7 +102,8 @@ export async function runBlindV2WithClassification(
       options.includeCurves,
       options.include8bit,
       options.include32bit,
-      options.maxTables
+      options.maxTables,
+      options.includeFlat
     );
     if (tables === null) return { kind: 'no-backend', message: NO_BACKEND_MSG };
     if (tables.length === 0) return { kind: 'ok', data: [] };
@@ -140,11 +142,15 @@ export function blindTableToMapDef(
     : table.is_signed
       ? `${table.cell_bits}-bit Signed`
       : `${table.cell_bits}-bit`;
-  const category = classification
-    ? classification.category
-    : isCurve
-      ? `Auto-Detected / 1D Curves (${widthLabel})`
-      : `Auto-Detected / 2D Tables (${widthLabel})`;
+  const category = table.is_flat
+    ? 'Auto-Detected / Unused & Flat'
+    : classification
+      ? classification.category.startsWith('Auto-Detected')
+        ? classification.category
+        : `Auto-Detected / ${classification.category}`
+      : isCurve
+        ? `Auto-Detected / 1D Curves (${widthLabel})`
+        : `Auto-Detected / 2D Tables (${widthLabel})`;
   const scaling = classification
     ? {
         equation: classification.equation,
@@ -161,6 +167,7 @@ export function blindTableToMapDef(
     id: `blind_v2_${table.address.toString(16)}_${table.rows}x${table.cols}`,
     name,
     category,
+    origin: 'blind_scan',
     address: table.address,
     rows: table.rows,
     cols: table.cols,
@@ -173,8 +180,16 @@ export function blindTableToMapDef(
           length: table.x_axis.points,
           dtype: table.x_axis.is_16bit ? 'u16' : 'u8',
           endian: littleBoolToEndian(table.x_axis.little_endian),
-          scaling: { equation: 'X', unit: '', decimals: 0 },
-          values: table.x_axis.values,
+          scaling: {
+            equation: table.x_axis.suggested_equation || 'X',
+            unit: table.x_axis.suggested_unit || '',
+            decimals: table.x_axis.suggested_decimals ?? 0,
+          },
+          values:
+            table.x_axis.suggested_values &&
+            table.x_axis.suggested_values.length === table.x_axis.points
+              ? table.x_axis.suggested_values
+              : table.x_axis.values,
         }
       : null,
     y_axis: table.y_axis
@@ -183,8 +198,16 @@ export function blindTableToMapDef(
           length: table.y_axis.points,
           dtype: table.y_axis.is_16bit ? 'u16' : 'u8',
           endian: littleBoolToEndian(table.y_axis.little_endian),
-          scaling: { equation: 'X', unit: '', decimals: 0 },
-          values: table.y_axis.values,
+          scaling: {
+            equation: table.y_axis.suggested_equation || 'X',
+            unit: table.y_axis.suggested_unit || '',
+            decimals: table.y_axis.suggested_decimals ?? 0,
+          },
+          values:
+            table.y_axis.suggested_values &&
+            table.y_axis.suggested_values.length === table.y_axis.points
+              ? table.y_axis.suggested_values
+              : table.y_axis.values,
         }
       : null,
   };
@@ -236,18 +259,29 @@ export function a2lEntryToMapDef(entry: A2lMapSummary, baseAddress = 0): MapDef 
   const offset = entry.address >= baseAddress ? entry.address - baseAddress : entry.address;
   const rows = Math.max(1, entry.rows || 1);
   const cols = Math.max(1, entry.cols || 1);
-  const dtype: DType = entry.record_layout.toUpperCase().includes('UBYTE') ? 'u8' : 'u16';
+  const validDtypes = new Set<DType>(['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'f32']);
+  const dtype: DType =
+    entry.dtype && validDtypes.has(entry.dtype as DType)
+      ? (entry.dtype as DType)
+      : entry.record_layout.toUpperCase().includes('UBYTE')
+        ? 'u8'
+        : 'u16';
+  const endian: Endian = entry.endian === 'big' ? 'big' : 'little';
   return {
     id: `a2l_${entry.name}_${offset.toString(16)}`,
     name: entry.name,
-    category: entry.kind === 'CURVE' ? 'A2L Curves' : 'A2L Maps',
+    category:
+      entry.kind === 'VALUE' ? 'A2L Constants' : entry.kind === 'CURVE' ? 'A2L Curves' : 'A2L Maps',
+    origin: 'definition',
     address: offset,
     rows,
     cols,
     dtype,
-    endian: 'little',
+    endian,
+    column_major: Boolean(entry.column_major),
+    kind: entry.kind === 'VALUE' ? 'constant' : 'table',
     scaling: {
-      equation: 'X',
+      equation: entry.equation?.trim() || 'X',
       unit: entry.unit || '',
       decimals: 2,
     },
@@ -265,12 +299,17 @@ export function damosEntryToMapDef(entry: DamosEntrySummary, baseAddress = 0): M
     id: `damos_${entry.name}_${offset.toString(16)}`,
     name: entry.name,
     category: entry.is_1d_curve ? 'DAMOS Curves' : 'DAMOS Maps',
+    origin: 'definition',
     address: offset,
     rows,
     cols,
     dtype: bitsSignedToDtype(bits, entry.is_signed),
     endian: 'little',
-    scaling: { equation: 'X', unit: '', decimals: 2 },
+    scaling: {
+      equation: entry.equation?.trim() || 'X',
+      unit: entry.unit || '',
+      decimals: 2,
+    },
     x_axis: null,
     y_axis: null,
   };
@@ -327,6 +366,7 @@ export function similarHitToMapDef(hit: SimilarMapHit, idx: number, prefix: stri
     id: `${prefix}_${hit.address.toString(16)}_${idx}`,
     name: `${prefix.toUpperCase()} @ 0x${hit.address.toString(16).toUpperCase()} (r=${hit.pearson_r.toFixed(3)})`,
     category: prefix === 'migrated' ? 'Migrated Maps' : 'Similar Maps',
+    origin: 'blind_scan',
     address: hit.address,
     rows: hit.rows,
     cols: hit.cols,

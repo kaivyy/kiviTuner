@@ -7,6 +7,7 @@ export type WorkspaceTabKind =
   | 'map-split'
   | 'hex'
   | 'waveform'
+  | 'memory-map'
   | 'scanner'
   | 'diff'
   | 'workbench'

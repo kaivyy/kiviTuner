@@ -133,24 +133,29 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
     setStoredBase(parsed.value);
   };
 
+  const vbfRequestRef = useRef(0);
+
   const handleVbfSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const reqId = ++vbfRequestRef.current;
     setVbfBusy(true);
     setVbfNotice(null);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       const state = await inspectVbf(bytes);
+      if (reqId !== vbfRequestRef.current) return;
       setVbfState(state);
       setVbfFileName(file.name);
     } catch (err) {
+      if (reqId !== vbfRequestRef.current) return;
       setVbfState({
         kind: 'error',
         message: err instanceof Error ? err.message : String(err),
       });
       setVbfFileName(file.name);
     } finally {
-      setVbfBusy(false);
+      if (reqId === vbfRequestRef.current) setVbfBusy(false);
       e.target.value = '';
     }
   };
@@ -167,8 +172,12 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   };
 
   const handleExportVbf = async () => {
+    const reqId = ++vbfRequestRef.current;
+    const expectedRom = baseRom;
     const romForExport = baseRom ?? (romLoaded ? await bridgeSaveBinRaw(null) : null);
+    if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
     const state = await exportRomAsVbf(romForExport, storedBase, 'KIVITUNER');
+    if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
     if (state.kind === 'ok') {
       const blob = new Blob([state.bytes as BlobPart], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);

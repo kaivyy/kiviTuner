@@ -33,6 +33,20 @@ pub(super) struct DecodedZSurface {
     pub(super) label: &'static str,
 }
 
+#[inline]
+fn col_major_autocorr(flat: &[f64], rows: usize, cols: usize) -> f64 {
+    if rows < 2 || cols < 2 || flat.len() < rows * cols {
+        return 0.0;
+    }
+    let mut transposed = Vec::with_capacity(rows * cols);
+    for c in 0..cols {
+        for r in 0..rows {
+            transposed.push(flat[r * cols + c]);
+        }
+    }
+    autocorrelation(&transposed, rows)
+}
+
 pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<DecodedZSurface> {
     let ZSurfaceSpec {
         offset,
@@ -52,7 +66,6 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
     let mut flat = Vec::with_capacity(cells);
     let mut raw_bits = Vec::with_capacity(cells);
     let mut has_neg = false;
-    let mut has_pos = false;
 
     for k in 0..cells {
         let o = offset + k * elem_bytes;
@@ -60,8 +73,6 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
             let sv = rom[o] as i8;
             if sv < 0 {
                 has_neg = true;
-            } else {
-                has_pos = true;
             }
             let vf = sv as f64;
             (vf, vf.round().to_bits())
@@ -76,8 +87,6 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
             };
             if sv < 0 {
                 has_neg = true;
-            } else {
-                has_pos = true;
             }
             (sv as f64, (sv as f64).round().to_bits())
         } else if elem_bytes == 2 {
@@ -96,7 +105,7 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
         raw_bits.push(bits);
     }
 
-    if is_signed && !(has_neg && has_pos) {
+    if is_signed && !has_neg {
         return None;
     }
     if !passes_hard_filters_f64(&flat, elem_bytes) {
@@ -119,7 +128,7 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
         return None;
     }
 
-    let ac = autocorrelation(&flat, cols);
+    let ac = autocorrelation(&flat, cols).max(col_major_autocorr(&flat, rows, cols));
     if !ac.is_finite() || ac < 0.35 {
         return None;
     }
@@ -445,6 +454,7 @@ fn try_push_2d_struct_layouts(
                     little_endian: le && eb > 1,
                     dtype_label: label.to_string(),
                     is_curve: false,
+                    is_flat: false,
                     x_axis: Some(x_ax.clone()),
                     y_axis: Some(y_ax.clone()),
                     smoothness: mdsd,
@@ -679,6 +689,104 @@ pub(super) fn scan_bosch_siemens_structs(
                                 }
                             }
                         }
+
+                        // Mixed-width axes: [d1:u8][d2:u8][ax1:u16][ax2:u8][Z] or [d1:u8][d2:u8][ax1:u8][ax2:u16][Z]
+                        if !accepted && opts.include_8bit {
+                            let le_dom = endians[0];
+                            if ax1_off + d1 * 2 + d2 + d1 * d2 <= r_end && fast_3_mono_16(rom, ax1_off, le_dom) {
+                                let ax2_off = ax1_off + d1 * 2;
+                                let z_off = ax2_off + d2;
+                                if let (Some(ax1), Some(ax2)) = (
+                                    read_monotonic_u16_axis(rom, ax1_off, d1, le_dom)
+                                        .or_else(|| read_monotonic_i16_axis(rom, ax1_off, d1, le_dom)),
+                                    read_monotonic_u8_axis(rom, ax2_off, d2),
+                                ) {
+                                    if try_push_2d_struct_layouts(
+                                        rom,
+                                        r_end,
+                                        z_off,
+                                        d1,
+                                        d2,
+                                        &ax1,
+                                        &ax2,
+                                        le_dom,
+                                        tries_16_dom,
+                                        0.42,
+                                        0.42,
+                                        "bosch_siemens_struct_mixed",
+                                        &mut local,
+                                    ) {
+                                        accepted = true;
+                                    }
+                                }
+                            } else if ax1_off + d1 + d2 * 2 + d1 * d2 <= r_end && fast_3_mono_u8(rom, ax1_off) {
+                                let ax2_off = ax1_off + d1;
+                                let z_off = ax2_off + d2 * 2;
+                                if let (Some(ax1), Some(ax2)) = (
+                                    read_monotonic_u8_axis(rom, ax1_off, d1),
+                                    read_monotonic_u16_axis(rom, ax2_off, d2, le_dom)
+                                        .or_else(|| read_monotonic_i16_axis(rom, ax2_off, d2, le_dom)),
+                                ) {
+                                    if try_push_2d_struct_layouts(
+                                        rom,
+                                        r_end,
+                                        z_off,
+                                        d1,
+                                        d2,
+                                        &ax1,
+                                        &ax2,
+                                        le_dom,
+                                        tries_16_dom,
+                                        0.42,
+                                        0.42,
+                                        "bosch_siemens_struct_mixed",
+                                        &mut local,
+                                    ) {
+                                        accepted = true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Bosch Gruppenkennfeld separated-count layout: [n1:u8][ax1:n1*2][n2:u8][ax2:n2*2][Z]
+                    if !accepted && (3..=32).contains(&d1) && off8 + 16 <= r_end {
+                        let le_dom = endians[0];
+                        let ax1_off = off8 + 1;
+                        let n2_off = ax1_off + d1 * 2;
+                        if n2_off + 2 < r_end && fast_3_mono_16(rom, ax1_off, le_dom) {
+                            let n2 = rom[n2_off] as usize;
+                            if (3..=32).contains(&n2) && d1 * n2 >= 12 {
+                                let ax2_off = n2_off + 1;
+                                let z_off = ax2_off + n2 * 2;
+                                if z_off + d1 * n2 <= r_end && fast_3_mono_16(rom, ax2_off, le_dom) {
+                                    if let (Some(ax1), Some(ax2)) = (
+                                        read_monotonic_u16_axis(rom, ax1_off, d1, le_dom)
+                                            .or_else(|| read_monotonic_i16_axis(rom, ax1_off, d1, le_dom)),
+                                        read_monotonic_u16_axis(rom, ax2_off, n2, le_dom)
+                                            .or_else(|| read_monotonic_i16_axis(rom, ax2_off, n2, le_dom)),
+                                    ) {
+                                        if try_push_2d_struct_layouts(
+                                            rom,
+                                            r_end,
+                                            z_off,
+                                            d1,
+                                            n2,
+                                            &ax1,
+                                            &ax2,
+                                            le_dom,
+                                            tries_16_dom,
+                                            0.42,
+                                            0.42,
+                                            "bosch_gruppenkennfeld",
+                                            &mut local,
+                                        ) {
+                                            accepted = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     if !accepted && allow_motronic && off8 + 28 <= main_end && off8 + 28 <= r_end {
@@ -738,6 +846,7 @@ pub(super) fn scan_bosch_siemens_structs(
                                                         little_endian: false,
                                                         dtype_label: label.to_string(),
                                                         is_curve: false,
+                                                        is_flat: false,
                                                         x_axis: Some(x_ax),
                                                         y_axis: Some(y_ax),
                                                         smoothness: mdsd,
@@ -790,12 +899,13 @@ pub(super) fn scan_denso_sh_descriptors_v2(
             while off < t_end {
                 let sx = u16::from_be_bytes([rom[off], rom[off + 1]]) as usize;
                 let sy = u16::from_be_bytes([rom[off + 2], rom[off + 3]]) as usize;
-                if (3..=64).contains(&sx) && (3..=64).contains(&sy) {
+                if (2..=64).contains(&sx) && (2..=64).contains(&sy) && sx * sy >= 12 {
                     let px = read_u32(rom, off + 4, false).unwrap_or(0) as usize;
                     let py = read_u32(rom, off + 8, false).unwrap_or(0) as usize;
                     let pz = read_u32(rom, off + 12, false).unwrap_or(0) as usize;
-                    if px != 0
-                        && py != 0
+                    if px >= 0x400
+                        && py >= 0x400
+                        && pz >= 0x400
                         && px != py
                         && py != pz
                         && px != pz
@@ -804,7 +914,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                         && pz < len
                     {
                         let mut matched_u16 = false;
-                        if pz > px && pz > py {
+                        {
                             if let (Some(x_ax), Some(y_ax)) = (
                                 read_monotonic_u16_axis(rom, px, sx, false),
                                 read_monotonic_u16_axis(rom, py, sy, false),
@@ -847,6 +957,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                             little_endian: false,
                                             dtype_label: label.to_string(),
                                             is_curve: false,
+                                            is_flat: false,
                                             x_axis: Some(x_ax),
                                             y_axis: Some(y_ax),
                                             smoothness: mdsd,
@@ -962,6 +1073,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                                         little_endian: false,
                                                         dtype_label: label.to_string(),
                                                         is_curve: false,
+                                                        is_flat: false,
                                                         x_axis: Some(x_ax),
                                                         y_axis: Some(y_ax),
                                                         smoothness: mdsd,
@@ -1013,6 +1125,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                                 little_endian: false,
                                                 dtype_label: label.to_string(),
                                                 is_curve: false,
+                                                is_flat: false,
                                                 x_axis: Some(x_ax),
                                                 y_axis: Some(y_ax),
                                                 smoothness: mdsd,
@@ -1132,8 +1245,9 @@ pub(super) fn scan_denso_sh_curves_v2(
                                         let mean = vals.iter().sum::<f64>() / n;
                                         let var = vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n;
                                         let sd = var.sqrt();
-                                        let smooth = if !sd.is_finite() || sd < 1e-9 {
-                                            0.0
+                                        let is_flat = !sd.is_finite() || sd < 1e-9;
+                                        let smooth = if is_flat {
+                                            1.0
                                         } else {
                                             let delta_sum: f64 = vals.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
                                             (delta_sum / (pts - 1) as f64) / sd
@@ -1146,11 +1260,16 @@ pub(super) fn scan_denso_sh_curves_v2(
                                             little_endian: false,
                                             dtype_label: label.to_string(),
                                             is_curve: true,
+                                            is_flat,
                                             x_axis: Some(x_ax),
                                             y_axis: None,
                                             smoothness: smooth,
                                             p23: None,
-                                            quality_score: (pts as f64) / (smooth + 0.05) + 10.0,
+                                            quality_score: if is_flat {
+                                                0.01
+                                            } else {
+                                                (pts as f64).sqrt() / (smooth + 0.05) + 10.0
+                                            },
                                             status: DiscoveryStatus::StructurallySupported,
                                             detection_source: format!("denso_sh_curve_descriptor({label})"),
                                         });
@@ -1204,11 +1323,12 @@ pub(super) fn scan_denso_sh_curves_v2(
                                             little_endian: false,
                                             dtype_label: label.to_string(),
                                             is_curve: true,
+                                            is_flat: false,
                                             x_axis: Some(x_ax),
                                             y_axis: None,
                                             smoothness: smooth,
                                             p23: None,
-                                            quality_score: (pts as f64) / (smooth + 0.05) + 10.0,
+                                            quality_score: (pts as f64).sqrt() / (smooth + 0.05) + 10.0,
                                             status: DiscoveryStatus::StructurallySupported,
                                             detection_source: format!("denso_sh_curve_descriptor({label})"),
                                         });
@@ -1362,6 +1482,7 @@ pub(super) fn scan_f32_curves_in_ranges(
                         little_endian: le,
                         dtype_label: label.to_string(),
                         is_curve: true,
+                        is_flat: false,
                         x_axis: None,
                         y_axis: None,
                         smoothness: best_smooth,
@@ -1549,8 +1670,9 @@ pub(super) fn scan_denso_rh850_le_descriptors_v2(
                                 let n = cells as f64;
                                 let mean = flat.iter().sum::<f64>() / n;
                                 let sd = (flat.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n).sqrt();
-                                let mdsd = if !sd.is_finite() || sd < 1e-9 {
-                                    0.0
+                                let is_flat = !sd.is_finite() || sd < 1e-9;
+                                let mdsd = if is_flat {
+                                    1.0
                                 } else {
                                     let mut tot_d = 0.0f64;
                                     for r in 0..rows {
@@ -1570,17 +1692,21 @@ pub(super) fn scan_denso_rh850_le_descriptors_v2(
                                     ((tot_d / edges) / sd).min(1.0)
                                 };
                                 let label = if z_eb == 1 { "u8" } else { "u16_le" };
-                                let score = composite_quality_score(&ScoreInputs {
-                                    rows,
-                                    cols,
-                                    z_address: pz,
-                                    smoothness: mdsd,
-                                    confidence_score: (1.0 - mdsd.min(0.9)) * 0.95,
-                                    has_x_axis: true,
-                                    has_y_axis: true,
-                                    axes_contiguous: false,
-                                    first_row_is_flat: false,
-                                }) + 0.25;
+                                let score = if is_flat {
+                                    0.01
+                                } else {
+                                    composite_quality_score(&ScoreInputs {
+                                        rows,
+                                        cols,
+                                        z_address: pz,
+                                        smoothness: mdsd,
+                                        confidence_score: 0.96,
+                                        has_x_axis: true,
+                                        has_y_axis: true,
+                                        axes_contiguous: false,
+                                        first_row_is_flat: false,
+                                    }) + 0.25
+                                };
                                 local.push(BlindV2Candidate {
                                     address: pz,
                                     rows,
@@ -1589,6 +1715,7 @@ pub(super) fn scan_denso_rh850_le_descriptors_v2(
                                     little_endian: z_eb > 1,
                                     dtype_label: label.to_string(),
                                     is_curve: false,
+                                    is_flat,
                                     x_axis: Some(x_ax),
                                     y_axis: Some(y_ax),
                                     smoothness: mdsd,
@@ -1696,8 +1823,9 @@ pub(super) fn scan_denso_rh850_le_curves_v2(
                                 let mean = vals.iter().sum::<f64>() / n;
                                 let var = vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n;
                                 let sd = var.sqrt();
-                                let smooth = if !sd.is_finite() || sd < 1e-9 || pts < 2 {
-                                    0.0
+                                let is_flat = !sd.is_finite() || sd < 1e-9;
+                                let smooth = if is_flat || pts < 2 {
+                                    1.0
                                 } else {
                                     let delta_sum: f64 = vals.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
                                     (delta_sum / (pts - 1) as f64) / sd
@@ -1711,11 +1839,16 @@ pub(super) fn scan_denso_rh850_le_curves_v2(
                                     little_endian: z_eb > 1,
                                     dtype_label: label.to_string(),
                                     is_curve: true,
+                                    is_flat,
                                     x_axis: Some(x_ax),
                                     y_axis: None,
                                     smoothness: smooth,
                                     p23: None,
-                                    quality_score: (pts as f64) / (smooth + 0.05) + 12.0,
+                                    quality_score: if is_flat {
+                                        0.01
+                                    } else {
+                                        (pts as f64).sqrt() / (smooth + 0.05) + 12.0
+                                    },
                                     status: DiscoveryStatus::StructurallySupported,
                                     detection_source: format!("denso_rh850_curve_descriptor({label})"),
                                 });

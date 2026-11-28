@@ -9,6 +9,7 @@ export const NATIVE_MENU_ACTION_IDS = [
   'help.guide',
   'help.shortcuts',
   'help.reset-settings',
+  'file.smart-import',
   'file.open-rom',
   'file.save',
   'file.save-as',
@@ -22,6 +23,8 @@ export const NATIVE_MENU_ACTION_IDS = [
   'edit.interp-2d',
   'edit.revert',
   'def.load-xdf',
+  'def.verify-definitions',
+  'def.port-definitions',
   'def.import-json',
   'def.save-json',
   'def.new-table',
@@ -31,6 +34,7 @@ export const NATIVE_MENU_ACTION_IDS = [
   'view.split-wave',
   'view.waveform',
   'view.full-3d',
+  'view.memory-map',
   'view.toggle-split',
   'view.command-palette',
   'view.toggle-theme',
@@ -65,6 +69,9 @@ export function dispatchNativeMenuAction(id: string, callbacks: MenuBarCallbacks
       return true;
     case 'help.reset-settings':
       callbacks.onResetSettings?.();
+      return true;
+    case 'file.smart-import':
+      callbacks.onSmartImport?.();
       return true;
     case 'file.open-rom':
       callbacks.onOpenRom?.();
@@ -105,6 +112,12 @@ export function dispatchNativeMenuAction(id: string, callbacks: MenuBarCallbacks
     case 'def.load-xdf':
       callbacks.onLoadXdf?.();
       return true;
+    case 'def.verify-definitions':
+      callbacks.onVerifyDefinitions?.();
+      return true;
+    case 'def.port-definitions':
+      callbacks.onPortDefinitions?.();
+      return true;
     case 'def.import-json':
       callbacks.onImportDef?.();
       return true;
@@ -131,6 +144,9 @@ export function dispatchNativeMenuAction(id: string, callbacks: MenuBarCallbacks
       return true;
     case 'view.full-3d':
       callbacks.onLayoutChange?.('surface3d');
+      return true;
+    case 'view.memory-map':
+      callbacks.onLayoutChange?.('memory-map');
       return true;
     case 'view.toggle-split':
       callbacks.onToggleSplitView?.();

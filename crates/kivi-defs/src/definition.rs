@@ -283,27 +283,9 @@ pub fn cell_file_offset(
     col: usize,
     bytes_per_elem: usize,
 ) -> i64 {
-    let elem_bits = (bytes_per_elem as i64).saturating_mul(8);
-    let major_len = if map_def.column_major {
-        map_def.rows
-    } else {
-        map_def.cols
-    };
-    let row_bits: i64 = if map_def.major_stride_bits == 0 {
-        (major_len as i64).saturating_mul(elem_bits)
-    } else {
-        map_def.major_stride_bits as i64
-    };
-    let col_bits: i64 = if map_def.minor_stride_bits == 0 {
-        elem_bits
-    } else {
-        map_def.minor_stride_bits as i64
-    };
-    let bit = (base.0 as i64)
-        .saturating_mul(8)
-        .saturating_add((row as i64).saturating_mul(row_bits))
-        .saturating_add((col as i64).saturating_mul(col_bits));
-    bit.div_euclid(8)
+    let rel = crate::model::cell_byte_offset(map_def, row, col, bytes_per_elem);
+    rel.saturating_sub(map_def.address as i64)
+        .saturating_add(base.0 as i64)
 }
 
 /// Runs all 5 minimal Step-1 structural checks from Phase 1B-Δ § 4.3 (`F3`, `D7`).
@@ -364,8 +346,7 @@ pub fn validate_map_structure(
     let mut stride_oob = false;
     for r in 0..map.rows {
         for c in 0..map.cols {
-            let (grid_row, grid_col) = if map.column_major { (c, r) } else { (r, c) };
-            let off = cell_file_offset(*base, map, grid_row, grid_col, elem_bytes);
+            let off = cell_file_offset(*base, map, r, c, elem_bytes);
             if off < 0 || (off as usize).saturating_add(elem_bytes) > bin_len {
                 failures.push(StructuralFailure::CellStrideOutOfBounds {
                     row: r,
@@ -562,6 +543,7 @@ mod tests {
             },
             x_axis: None,
             y_axis: None,
+            ..Default::default()
         }
     }
 

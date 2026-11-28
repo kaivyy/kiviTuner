@@ -15,6 +15,7 @@ export interface MenuNode {
 }
 
 export interface MenuBarCallbacks {
+  onSmartImport?: () => void;
   onOpenRom?: () => void;
   onOpenRecent?: (entryId: string) => void;
   onClearRecentRoms?: () => void;
@@ -42,6 +43,8 @@ export interface MenuBarCallbacks {
   onInterpolate?: (mode: 'bilinear' | 'horizontal' | 'vertical') => void;
 
   onLoadXdf?: () => void;
+  onVerifyDefinitions?: () => void;
+  onPortDefinitions?: () => void;
   onSaveKiviJson?: () => void;
   onExportDef?: (format: 'xdf' | 'json' | 'ini' | 'kp') => void;
   onImportDef?: () => void;
@@ -160,6 +163,13 @@ export function buildDefaultMenuTree(
       label: 'File',
       type: 'submenu',
       children: [
+        {
+          id: 'file-smart-import',
+          label: 'Smart Open / Import...',
+          type: 'action',
+          shortcut: 'Ctrl+Shift+O',
+          onSelect: cb.onSmartImport,
+        },
         {
           id: 'file-open',
           label: 'Open ROM...',
@@ -445,6 +455,20 @@ export function buildDefaultMenuTree(
           onSelect: cb.onLoadXdf,
         },
         {
+          id: 'def-verify',
+          label: 'Verify Definitions Against ROM',
+          type: 'action',
+          disabled: !romLoaded,
+          onSelect: cb.onVerifyDefinitions,
+        },
+        {
+          id: 'def-port',
+          label: 'Auto-Port Definitions...',
+          type: 'action',
+          disabled: !romLoaded,
+          onSelect: cb.onPortDefinitions,
+        },
+        {
           id: 'def-save-kivi',
           label: 'Save .kivi.json',
           type: 'action',
@@ -568,6 +592,13 @@ export function buildDefaultMenuTree(
               type: 'radio',
               checked: currentLayout === 'surface3d',
               onSelect: () => cb.onLayoutChange?.('surface3d'),
+            },
+            {
+              id: 'view-layout-memory-map',
+              label: 'ROM Memory Map',
+              type: 'radio',
+              checked: currentLayout === 'memory-map',
+              onSelect: () => cb.onLayoutChange?.('memory-map'),
             },
           ],
         },

@@ -14,6 +14,7 @@ import {
 import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
+import { useMapStore } from '../../stores/useMapStore';
 
 type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
 
@@ -44,6 +45,7 @@ interface ScannerDrawerProps {
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
   desktopWidth?: number;
   isResizing?: boolean;
+  suppressAnimation?: boolean;
   collapsePreview?: boolean;
 }
 
@@ -69,14 +71,29 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   onJumpToWaveform,
   desktopWidth = 312,
   isResizing = false,
+  suppressAnimation = false,
   collapsePreview = false,
 }) => {
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romSize = useMapStore((s) => s.romSize);
   const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
   const [isBlindRunning, setIsBlindRunning] = useState(false);
   const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
   const [blindResults, setBlindResults] = useState<ClassifiedBlindResult[]>([]);
   const [blindError, setBlindError] = useState<string | null>(null);
+  const [includeFlatBlind, setIncludeFlatBlind] = useState(false);
+  const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
   const blindSeqRef = useRef(0);
+  const blindRomRef = useRef({ activeDocId, romSize });
+  blindRomRef.current = { activeDocId, romSize };
+
+  useEffect(() => {
+    blindSeqRef.current += 1;
+    setIsBlindRunning(false);
+    setBlindProgress(null);
+    setBlindResults([]);
+    setBlindError(null);
+  }, [activeDocId, romSize, hasRomData]);
 
   useEffect(() => {
     if (!isOpen || animState === 'closing') return;
@@ -97,29 +114,58 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       return;
     }
     const seq = ++blindSeqRef.current;
+    const expectedDoc = activeDocId;
+    const expectedSize = romSize;
+    let abortedStale = false;
     setIsBlindRunning(true);
     setBlindError(null);
     setBlindProgress({ stage: 'starting', percent: 5, message: 'Scanning ECU binary...' });
 
     try {
       const maxTables =
-        scannerSensitivity === 'strict' ? 60 : scannerSensitivity === 'aggressive' ? 200 : 120;
+        scannerSensitivity === 'strict' ? 80 : scannerSensitivity === 'aggressive' ? 400 : 200;
       const tables = await bridgeBlindAutomapV2Stream(
-        { includeCurves: true, include8bit: true, include32bit: true, maxTables },
+        {
+          includeCurves: true,
+          include8bit: true,
+          include32bit: true,
+          maxTables,
+          includeFlat: includeFlatBlind,
+        },
         (ev) => {
-          if (seq === blindSeqRef.current) {
-            setBlindProgress(ev);
+          if (seq !== blindSeqRef.current) return;
+          if (ev.stage === 'stale') {
+            abortedStale = true;
+            blindSeqRef.current += 1;
+            setIsBlindRunning(false);
+            setBlindProgress(null);
+            setBlindError(ev.message || 'ROM changed during scan. Please run Auto-Scan again.');
+            return;
           }
+          setBlindProgress(ev);
         }
       );
-      if (seq !== blindSeqRef.current) return;
+      if (
+        abortedStale ||
+        seq !== blindSeqRef.current ||
+        blindRomRef.current.activeDocId !== expectedDoc ||
+        blindRomRef.current.romSize !== expectedSize
+      ) {
+        return;
+      }
       if (!tables) {
         setBlindError('Blind V2 returned no result.');
         setBlindResults([]);
         return;
       }
       const classes = await bridgeClassifyBlindTables(tables, romData, null);
-      if (seq !== blindSeqRef.current) return;
+      if (
+        seq !== blindSeqRef.current ||
+        blindRomRef.current.activeDocId !== expectedDoc ||
+        blindRomRef.current.romSize !== expectedSize
+      ) {
+        return;
+      }
       const merged: ClassifiedBlindResult[] = tables.map((table, i) => ({
         table,
         classification: classes?.[i] ?? null,
@@ -137,8 +183,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 
   if (!isOpen && animState !== 'closing') return null;
 
-  const animClass =
-    animState === 'closing'
+  const animClass = suppressAnimation
+    ? ''
+    : animState === 'closing'
       ? 'kivi-anim-slide-right-out'
       : animState === 'swap'
         ? 'kivi-anim-fade-in'
@@ -151,7 +198,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
       className={`absolute inset-y-0 right-0 z-40 flex w-[min(92vw,21rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:right-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-l lg:border-kiviBorder/60 ${animClass} ${
         collapsePreview ? 'opacity-55' : 'opacity-100'
-      } ${isResizing ? 'transition-none' : 'transition-opacity duration-150'}`}
+      } ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
     >
       <div
         data-testid="panel-titlebar-scanner"
@@ -228,6 +275,15 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 
         {activeTab === 'blind_v2' && (
           <div className="space-y-2">
+            <label className="flex items-center justify-between text-[11px] text-kiviSecondary">
+              <span>Include flat/unused maps</span>
+              <input
+                type="checkbox"
+                data-testid="chk-scanner-include-flat"
+                checked={includeFlatBlind}
+                onChange={(e) => setIncludeFlatBlind(e.target.checked)}
+              />
+            </label>
             <button
               type="button"
               disabled={!hasRomData || isBlindRunning}
@@ -252,18 +308,55 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               </div>
             )}
             {blindError && <p className="text-[10px] text-kiviRed">{blindError}</p>}
-            {blindResults.length > 0 && onAddMaps && (
-              <button
-                type="button"
-                onClick={() => {
-                  const mapped = blindResults.map((r, i) => blindTableToMapDef(r, i));
-                  onAddMaps(mapped, true);
-                }}
-                className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
-              >
-                <Plus className="h-3 w-3" />
-                <span>Import All {blindResults.length} Tables to Explorer</span>
-              </button>
+            {blindResults.length > 0 && (
+              <>
+                <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder/70 bg-kiviBg p-0.5 text-[10px]">
+                  {(['all', '2d', '1d'] as const).map((dim) => {
+                    const count =
+                      dim === 'all'
+                        ? blindResults.length
+                        : blindResults.filter((r) =>
+                            dim === '1d'
+                              ? Boolean(r.table.is_curve || r.table.rows <= 1)
+                              : !r.table.is_curve && r.table.rows > 1
+                          ).length;
+                    return (
+                      <button
+                        key={dim}
+                        type="button"
+                        onClick={() => setBlindDimFilter(dim)}
+                        className={`rounded py-0.5 font-medium uppercase transition-colors ${
+                          blindDimFilter === dim
+                            ? 'bg-kiviAccent text-kiviAccentFg'
+                            : 'text-kiviSecondary hover:text-kiviInk'
+                        }`}
+                      >
+                        {dim} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+                {onAddMaps && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const visible = blindResults.filter((r) =>
+                        blindDimFilter === 'all'
+                          ? true
+                          : blindDimFilter === '1d'
+                            ? Boolean(r.table.is_curve || r.table.rows <= 1)
+                            : !r.table.is_curve && r.table.rows > 1
+                      );
+                      const mapped = visible.map((r, i) => blindTableToMapDef(r, i));
+                      onAddMaps(mapped, true);
+                    }}
+                    className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Import Visible Tables to Explorer</span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         )}
@@ -324,7 +417,15 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <p>Run Multi-Brand Auto-Scan to discover 2D maps and 1D curves without an XDF.</p>
             </div>
           ) : (
-            blindResults.map((entry, idx) => {
+            blindResults
+              .filter((entry) =>
+                blindDimFilter === 'all'
+                  ? true
+                  : blindDimFilter === '1d'
+                    ? Boolean(entry.table.is_curve || entry.table.rows <= 1)
+                    : !entry.table.is_curve && entry.table.rows > 1
+              )
+              .map((entry, idx) => {
               const t = entry.table;
               const dtypeBadge = t.is_float
                 ? 'f32'
@@ -335,6 +436,23 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 (t.is_curve || t.rows <= 1
                   ? `${t.cols}-pt ${dtypeBadge.toUpperCase()} Curve (0x${addrHex})`
                   : `${t.rows}x${t.cols} ${dtypeBadge.toUpperCase()} Map (0x${addrHex})`);
+              const srcTag = t.detector_source?.includes('rh850')
+                ? 'RH850'
+                : t.detector_source?.includes('denso_sh')
+                  ? 'Denso SH'
+                  : t.detector_source?.includes('bosch')
+                    ? 'Bosch'
+                    : t.detector_source?.includes('anchored')
+                      ? 'Anchored'
+                      : t.detector_source?.includes('pointer')
+                        ? 'Pointer'
+                        : 'Window';
+              const axisHint = [
+                t.x_axis?.suggested_unit || (t.x_axis ? 'X' : ''),
+                t.y_axis?.suggested_unit || (t.y_axis ? 'Y' : ''),
+              ]
+                .filter(Boolean)
+                .join(' x ');
               return (
                 <div
                   key={`blind-${t.address}-${idx}`}
@@ -342,13 +460,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 >
                   <div className="mb-1 flex items-start justify-between gap-1">
                     <span className="truncate text-[11px] font-semibold text-kiviInk">{label}</span>
-                    <span className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-kiviGreen">
-                      {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
-                    </span>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
+                        {srcTag}
+                      </span>
+                      <span className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-kiviGreen">
+                        {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
+                      </span>
+                    </div>
                   </div>
                   <div className="mb-2 font-mono text-[10px] text-kiviMuted tabular-nums">
                     0x{t.address.toString(16).toUpperCase()} | {t.rows}x{t.cols} | {dtypeBadge}{' '}
-                    {t.little_endian ? 'LE' : 'BE'}
+                    {t.little_endian ? 'LE' : 'BE'} | [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
+                    {axisHint ? ` | ${axisHint}` : ''}
                   </div>
                   <div className="flex gap-1.5">
                     {onAddMaps && (

@@ -52,6 +52,7 @@ fn map(address: usize, rows: usize, cols: usize, dtype: DType, endian: Endian) -
         scaling: Scaling::raw(dtype),
         x_axis: None,
         y_axis: None,
+        ..Default::default()
     }
 }
 

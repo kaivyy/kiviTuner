@@ -1,9 +1,34 @@
-import React, { useMemo } from 'react';
-import { Binary, Crosshair, GitCommit, Info, Pencil, RotateCcw, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Binary,
+  Columns,
+  Crosshair,
+  FolderOpen,
+  GitBranch,
+  GitCommit,
+  Info,
+  Link2,
+  Pencil,
+  RotateCcw,
+  Save,
+  ShieldAlert,
+  ShieldCheck,
+  Trash2,
+  Wrench,
+  X,
+} from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
-import type { UndoStatus } from '../../lib/bridge/windowBridge';
+import { bridgeGetRomDeltaLedger, type UndoStatus } from '../../lib/bridge/windowBridge';
+import { bridgeInspectXdfPatches } from '../../lib/bridge/ecuToolsBridge';
+import type { PatchStatus } from '../../lib/workbenchBridge';
 import { useMapStore } from '../../stores/useMapStore';
-import { computeRomDeltaLedger } from './deltaLedgerModel';
+import {
+  getIncomingMastersForMap,
+  getLinkedSlavesForMaster,
+  isEligibleCoupledSlave,
+  type CouplingMode,
+} from '../../lib/coupledMaps';
+import { computeRomDeltaLedger, type RomDeltaLedger } from './deltaLedgerModel';
 import type { RightDockAnimState } from './rightDockModel';
 
 interface InspectorSidebarProps {
@@ -23,10 +48,14 @@ interface InspectorSidebarProps {
   onEditMapProperties?: (map: MapDef) => void;
   onViewInHex?: (address: number) => void;
   onRevertMapToOriginal?: () => void;
+  onOpenMultiRomCompare?: () => void;
+  onExportKiviProject?: () => void;
+  onImportKiviProject?: () => void;
   onClose?: () => void;
   animState?: RightDockAnimState;
   desktopWidth?: number;
   isResizing?: boolean;
+  suppressAnimation?: boolean;
   collapsePreview?: boolean;
 }
 
@@ -47,21 +76,112 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   onEditMapProperties,
   onViewInHex,
   onRevertMapToOriginal,
+  onOpenMultiRomCompare,
+  onExportKiviProject,
+  onImportKiviProject,
   onClose,
   animState = 'open',
   desktopWidth = 272,
   isResizing = false,
+  suppressAnimation = false,
   collapsePreview = false,
 }) => {
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
-  const deltaLedger = useMemo(
+  const romRevision = useMapStore((s) => s.romRevision);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const maps = useMapStore((s) => s.maps);
+  const coupledLinks = useMapStore((s) => s.coupledLinks);
+  const addCoupledLink = useMapStore((s) => s.addCoupledLink);
+  const removeCoupledLink = useMapStore((s) => s.removeCoupledLink);
+  const projectCommits = useMapStore((s) => s.projectCommits);
+  const commitProjectSnapshot = useMapStore((s) => s.commitProjectSnapshot);
+  const checkoutProjectSnapshot = useMapStore((s) => s.checkoutProjectSnapshot);
+  const romDocuments = useMapStore((s) => s.romDocuments);
+  const xdfPatches = useMapStore((s) => s.xdfPatches);
+  const applyWorkspaceXdfPatch = useMapStore((s) => s.applyWorkspaceXdfPatch);
+
+  const [commitMessage, setCommitMessage] = useState('');
+  const [commitBusy, setCommitBusy] = useState(false);
+  const [selectedSlaveId, setSelectedSlaveId] = useState('');
+  const [selectedCouplingMode, setSelectedCouplingMode] = useState<CouplingMode>('delta');
+
+  const eligibleSlaves = useMemo(() => {
+    if (!selectedMap) return [];
+    return maps.filter((m) => isEligibleCoupledSlave(selectedMap, m));
+  }, [maps, selectedMap]);
+
+  const linkedSlaves = useMemo(
+    () => (selectedMap ? getLinkedSlavesForMaster(coupledLinks, selectedMap.id, maps) : []),
+    [coupledLinks, selectedMap, maps]
+  );
+
+  const incomingMasters = useMemo(
+    () => (selectedMap ? getIncomingMastersForMap(coupledLinks, selectedMap.id) : []),
+    [coupledLinks, selectedMap]
+  );
+
+  useEffect(() => {
+    if (!eligibleSlaves.some((m) => m.id === selectedSlaveId)) {
+      setSelectedSlaveId(eligibleSlaves[0]?.id ?? '');
+    }
+  }, [eligibleSlaves, selectedSlaveId]);
+
+  const browserLedger = useMemo(
     () => computeRomDeltaLedger(romData, originalRomData, 12),
     [romData, originalRomData]
   );
+  const [desktopLedger, setDesktopLedger] = useState<RomDeltaLedger>({
+    totalChangedBytes: 0,
+    totalClusterCount: 0,
+    clusters: [],
+    truncated: false,
+  });
+  const ledgerSeqRef = useRef(0);
 
-  const animClass =
-    animState === 'closing'
+  useEffect(() => {
+    const seq = ++ledgerSeqRef.current;
+    if (!romLoaded) {
+      setDesktopLedger({
+        totalChangedBytes: 0,
+        totalClusterCount: 0,
+        clusters: [],
+        truncated: false,
+      });
+      return;
+    }
+    if (romData && originalRomData) return;
+    void bridgeGetRomDeltaLedger(12, romData, originalRomData).then((res) => {
+      if (seq === ledgerSeqRef.current) setDesktopLedger(res);
+    });
+  }, [romLoaded, romData, originalRomData, romRevision, activeDocId]);
+
+  const deltaLedger = romData && originalRomData ? browserLedger : desktopLedger;
+
+  const [patchStatuses, setPatchStatuses] = useState<PatchStatus[]>([]);
+  const [patchBusyId, setPatchBusyId] = useState<string | null>(null);
+  const [patchError, setPatchError] = useState<string | null>(null);
+  const patchSeqRef = useRef(0);
+
+  useEffect(() => {
+    const seq = ++patchSeqRef.current;
+    setPatchError(null);
+    if (!romLoaded || xdfPatches.length === 0) {
+      setPatchStatuses([]);
+      return;
+    }
+    void bridgeInspectXdfPatches(xdfPatches, romData)
+      .then((res) => {
+        if (seq === patchSeqRef.current) setPatchStatuses(res ?? []);
+      })
+      .catch(() => {
+        if (seq === patchSeqRef.current) setPatchStatuses([]);
+      });
+  }, [romLoaded, romData, romRevision, activeDocId, xdfPatches]);
+
+  const animClass = suppressAnimation
+    ? ''
+    : animState === 'closing'
       ? 'kivi-anim-slide-right-out'
       : animState === 'swap'
         ? 'kivi-anim-fade-in'
@@ -73,7 +193,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
     style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
     className={`absolute inset-y-0 right-0 z-40 flex w-[min(85vw,16rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:right-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-l lg:border-kiviBorder/60 ${animClass} ${
       collapsePreview ? 'opacity-55' : 'opacity-100'
-    } ${isResizing ? 'transition-none' : 'transition-opacity duration-150'}`}
+    } ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
   >
     <div
       data-testid="panel-titlebar-inspector"
@@ -128,6 +248,138 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             </div>
           )}
         </div>
+        {romLoaded && onOpenMultiRomCompare && (
+          <button
+            type="button"
+            data-testid="btn-multi-rom-compare"
+            onClick={onOpenMultiRomCompare}
+            className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviElevated py-1 text-[11px] font-medium text-kiviInk transition-colors hover:border-kiviAccent"
+          >
+            <Columns className="h-3 w-3 text-kiviAccent" />
+            <span>Compare Multi-ROM ({Math.min(4, Math.max(1, romDocuments.length))}/4)</span>
+          </button>
+        )}
+      </div>
+
+      <div
+        data-testid="inspector-project-versions"
+        className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5"
+      >
+        <h3 className="mb-1.5 flex items-center justify-between gap-1 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
+          <span className="flex items-center gap-1">
+            <GitBranch className="h-3 w-3 text-kiviAccent" />
+            <span>Project Versions</span>
+          </span>
+          <span className="font-mono text-[10px] text-kiviMuted tabular-nums">
+            {projectCommits.length}
+          </span>
+        </h3>
+
+        {romLoaded ? (
+          <div className="space-y-2 text-[11px]">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!commitMessage.trim() || commitBusy) return;
+                setCommitBusy(true);
+                void commitProjectSnapshot(commitMessage)
+                  .then((res) => {
+                    if (res) setCommitMessage('');
+                  })
+                  .finally(() => setCommitBusy(false));
+              }}
+              className="flex items-center gap-1"
+            >
+              <input
+                type="text"
+                data-testid="project-commit-message"
+                value={commitMessage}
+                onChange={(e) => setCommitMessage(e.target.value)}
+                placeholder="Stage 1, Boost Rev..."
+                className="min-w-0 flex-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              />
+              <button
+                type="submit"
+                data-testid="btn-commit-snapshot"
+                disabled={!commitMessage.trim() || commitBusy}
+                className="shrink-0 rounded bg-kiviAccent px-2 py-1 text-[10px] font-semibold text-kiviAccentFg disabled:opacity-40"
+              >
+                Commit
+              </button>
+            </form>
+
+            <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
+              <div className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1">
+                <span className="truncate font-mono text-[10px] text-kiviSecondary">
+                  #0 Original Baseline
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-checkout-original"
+                  onClick={() => void checkoutProjectSnapshot(0)}
+                  className="shrink-0 rounded border border-kiviBorder px-1.5 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent"
+                >
+                  Checkout
+                </button>
+              </div>
+              {projectCommits.map((commit) => (
+                <div
+                  key={commit.id}
+                  className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-kiviInk">
+                      #{commit.id} {commit.message}
+                    </div>
+                    <div className="font-mono text-[9px] text-kiviMuted tabular-nums">
+                      {commit.delta_count} byte delta(s)
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid={`btn-checkout-commit-${commit.id}`}
+                    onClick={() => void checkoutProjectSnapshot(commit.id)}
+                    className="shrink-0 rounded border border-kiviBorder px-1.5 py-0.5 text-[10px] text-kiviAccent hover:border-kiviAccent"
+                  >
+                    Checkout
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <p className="text-[11px] text-kiviMuted">
+            Load a ROM to record named calibration snapshots.
+          </p>
+        )}
+
+        {(onExportKiviProject || onImportKiviProject) && (
+          <div className="mt-2 grid grid-cols-2 gap-1.5 border-t border-kiviBorder/60 pt-2">
+            {onExportKiviProject && (
+              <button
+                type="button"
+                data-testid="btn-export-kiviproj"
+                disabled={!romLoaded}
+                onClick={onExportKiviProject}
+                className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface py-1 text-[10px] text-kiviInk hover:border-kiviAccent disabled:opacity-40"
+              >
+                <Save className="h-3 w-3 text-kiviAccent" />
+                <span>Save .kiviproj</span>
+              </button>
+            )}
+            {onImportKiviProject && (
+              <button
+                type="button"
+                data-testid="btn-import-kiviproj"
+                onClick={onImportKiviProject}
+                className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface py-1 text-[10px] text-kiviInk hover:border-kiviAccent"
+              >
+                <FolderOpen className="h-3 w-3 text-kiviAccent" />
+                <span>Load .kiviproj</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5">
@@ -170,7 +422,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
       <div className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5">
         <h3 className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
-          {checksumStatus === 'valid' ? (
+          {checksumStatus === 'valid' &&
+          useMapStore.getState().checksumCoverage === 'full' ? (
             <ShieldCheck className="h-3.5 w-3.5 text-kiviGreen" />
           ) : (
             <ShieldAlert className="h-3.5 w-3.5 text-kiviWarn" />
@@ -185,11 +438,30 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             </span>
           </div>
           <div className="flex items-center justify-between">
+            <span className="text-kiviMuted">Coverage:</span>
+            <span
+              className={`font-mono text-[10px] font-semibold uppercase ${
+                useMapStore.getState().checksumCoverage === 'full'
+                  ? 'text-kiviGreen'
+                  : useMapStore.getState().checksumCoverage === 'partial' ||
+                      useMapStore.getState().checksumCoverage === 'experimental'
+                    ? 'text-kiviWarn'
+                    : 'text-kiviMuted'
+              }`}
+            >
+              {useMapStore.getState().checksumCoverage}
+              {useMapStore.getState().flasherMayBeRequired ? ' (Flasher CS)' : ''}
+            </span>
+          </div>
+          <div className="flex items-center justify-between">
             <span className="text-kiviMuted">Status:</span>
             <span
               className={`font-semibold ${
                 checksumStatus === 'valid'
-                  ? 'text-kiviGreen'
+                  ? useMapStore.getState().checksumCoverage === 'partial' ||
+                    useMapStore.getState().checksumCoverage === 'experimental'
+                    ? 'text-kiviWarn'
+                    : 'text-kiviGreen'
                   : checksumStatus === 'invalid'
                     ? 'text-kiviRed'
                     : 'text-kiviMuted'
@@ -212,6 +484,81 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           )}
         </div>
       </div>
+
+      {xdfPatches.length > 0 && (
+        <div
+          data-testid="inspector-xdf-patches"
+          className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5"
+        >
+          <h3 className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
+            <Wrench className="h-3.5 w-3.5 text-kiviAccent" />
+            <span>XDF Patches ({xdfPatches.length})</span>
+          </h3>
+          {patchError && (
+            <p className="mb-1.5 text-[10px] leading-snug text-kiviRed">{patchError}</p>
+          )}
+          <div className="max-h-40 space-y-1.5 overflow-y-auto pr-0.5 text-[10px]">
+            {xdfPatches.map((patch, idx) => {
+              const st = patchStatuses[idx];
+              const badge =
+                st === 'Applied'
+                  ? { label: 'Applied', cls: 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen' }
+                  : st === 'Original'
+                    ? { label: 'Stock', cls: 'border-kiviBorder text-kiviMuted' }
+                    : st && typeof st === 'object' && 'Conflict' in st
+                      ? { label: 'Conflict', cls: 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn' }
+                      : st && typeof st === 'object' && 'OutOfBounds' in st
+                        ? { label: 'OOB', cls: 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed' }
+                        : { label: '...', cls: 'border-kiviBorder text-kiviMuted' };
+              return (
+                <div
+                  key={patch.id || idx}
+                  className="rounded border border-kiviBorder/60 bg-kiviSurface p-1.5"
+                >
+                  <div className="mb-1 flex items-center justify-between gap-1.5">
+                    <span className="truncate font-medium text-kiviInk" title={patch.description || patch.name}>
+                      {patch.name}
+                    </span>
+                    <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] ${badge.cls}`}>
+                      {badge.label}
+                    </span>
+                  </div>
+                  <div className="flex gap-1">
+                    <button
+                      type="button"
+                      disabled={!romLoaded || patchBusyId !== null}
+                      onClick={() => {
+                        setPatchBusyId(patch.id);
+                        setPatchError(null);
+                        void applyWorkspaceXdfPatch(patch, false)
+                          .catch((err) => setPatchError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setPatchBusyId(null));
+                      }}
+                      className="flex-1 rounded border border-kiviGreen/40 bg-kiviGreen/10 py-0.5 text-kiviGreen transition-colors hover:bg-kiviGreen/20 disabled:opacity-40"
+                    >
+                      Apply
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!romLoaded || patchBusyId !== null}
+                      onClick={() => {
+                        setPatchBusyId(patch.id);
+                        setPatchError(null);
+                        void applyWorkspaceXdfPatch(patch, true)
+                          .catch((err) => setPatchError(err instanceof Error ? err.message : String(err)))
+                          .finally(() => setPatchBusyId(null));
+                      }}
+                      className="flex-1 rounded border border-kiviBorder/70 bg-kiviElevated py-0.5 text-kiviSecondary transition-colors hover:text-kiviInk disabled:opacity-40"
+                    >
+                      Revert
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       <div
         data-testid="inspector-delta-ledger"
@@ -297,6 +644,113 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
               <span className="text-kiviMuted">Scaling:</span>
               <span className="truncate text-kiviInk">{selectedMap.scaling.equation || 'X'}</span>
             </div>
+            {(selectedMap.da_link_id ||
+              selectedMap.x_axis?.da_link_id ||
+              selectedMap.y_axis?.da_link_id) && (
+              <div className="flex justify-between gap-2">
+                <span className="text-kiviMuted">DA Link:</span>
+                <span className="truncate text-kiviAccent" data-testid="inspector-da-link">
+                  {selectedMap.da_link_id ??
+                    selectedMap.x_axis?.da_link_id ??
+                    selectedMap.y_axis?.da_link_id}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div
+            data-testid="inspector-coupled-maps"
+            className="mt-2.5 space-y-1.5 border-t border-kiviBorder pt-2"
+          >
+            <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-kiviSecondary">
+              <span className="flex items-center gap-1">
+                <Link2 className="h-3 w-3 text-kiviAccent" />
+                <span>Parallel / Coupled Maps</span>
+              </span>
+              <span className="font-mono text-kiviMuted tabular-nums">
+                {linkedSlaves.length}
+              </span>
+            </div>
+
+            {incomingMasters.length > 0 && (
+              <p className="text-[10px] text-kiviMuted">
+                Follows {incomingMasters.length} master map link(s).
+              </p>
+            )}
+
+            {linkedSlaves.length > 0 && (
+              <div className="space-y-1">
+                {linkedSlaves.map(({ link, target }) => (
+                  <div
+                    key={link.id}
+                    className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1 text-[10px]"
+                  >
+                    <span className="min-w-0 flex-1 truncate font-medium text-kiviInk">
+                      {target.name}
+                    </span>
+                    <span className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 font-mono text-[9px] uppercase text-kiviAccent">
+                      {link.mode}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label={`Unlink ${target.name}`}
+                      onClick={() => removeCoupledLink(link.id)}
+                      className="shrink-0 text-kiviMuted hover:text-kiviRed"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {eligibleSlaves.length > 0 ? (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center gap-1">
+                  <select
+                    aria-label="Coupled target map"
+                    data-testid="select-coupled-slave"
+                    value={selectedSlaveId}
+                    onChange={(e) => setSelectedSlaveId(e.target.value)}
+                    className="min-w-0 flex-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-[10px] text-kiviInk"
+                  >
+                    {eligibleSlaves.map((cand) => (
+                      <option key={cand.id} value={cand.id}>
+                        {cand.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Coupling mode"
+                    data-testid="select-coupled-mode"
+                    value={selectedCouplingMode}
+                    onChange={(e) => setSelectedCouplingMode(e.target.value as CouplingMode)}
+                    className="shrink-0 rounded border border-kiviBorder bg-kiviSurface px-1 py-1 text-[10px] text-kiviInk"
+                  >
+                    <option value="absolute">Absolute</option>
+                    <option value="delta">Delta</option>
+                    <option value="percent">Percent</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-add-coupled-link"
+                  disabled={!selectedSlaveId}
+                  onClick={() => {
+                    if (selectedSlaveId) {
+                      addCoupledLink(selectedMap.id, selectedSlaveId, selectedCouplingMode);
+                    }
+                  }}
+                  className="w-full rounded border border-kiviAccent/40 bg-kiviAccent/10 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-40"
+                >
+                  Link Parallel Map
+                </button>
+              </div>
+            ) : (
+              <p className="text-[10px] text-kiviMuted">
+                No other {selectedMap.rows}x{selectedMap.cols} maps available to link.
+              </p>
+            )}
           </div>
 
           <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-kiviBorder pt-2">

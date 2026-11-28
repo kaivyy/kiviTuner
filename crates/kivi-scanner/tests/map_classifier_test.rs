@@ -44,6 +44,8 @@ fn make_table(
         is_float: false,
         is_curve: rows <= 1,
         detector_source: "test".to_string(),
+        is_flat: (raw_max - raw_min).abs() < 1e-9,
+        quality_score: 0.0,
     }
 }
 
@@ -95,6 +97,11 @@ fn starter_db_classifies_fuel_ignition_ve_rpm_compact_and_curves_with_priority()
         is_16bit: true,
         little_endian: true,
         values: vec![1000.0, 2000.0, 3000.0, 4500.0, 6000.0, 7500.0],
+        suggested_name: String::new(),
+        suggested_unit: String::new(),
+        suggested_equation: String::new(),
+        suggested_decimals: 0,
+        suggested_values: Vec::new(),
     };
     let fuel_tbl = make_table(6, 6, 16, fuel_grid, Some(rpm_axis.clone()), None);
     let c_fuel = classify_blind_table(&fuel_tbl, None, &reloaded).expect("fuel match");
@@ -172,6 +179,11 @@ fn pattern_ascii_and_boolean_or_and_groups_enforce_preconditions() {
         is_16bit: true,
         little_endian: true,
         values: vec![800.0, 2000.0, 4000.0, 6500.0],
+        suggested_name: String::new(),
+        suggested_unit: String::new(),
+        suggested_equation: String::new(),
+        suggested_decimals: 0,
+        suggested_values: Vec::new(),
     };
     let tbl = make_table(4, 4, 8, vec![vec![128.0; 4]; 4], None, Some(y_axis));
     let hit = classify_blind_table(&tbl, Some(&rom), &custom).expect("custom rule matches");

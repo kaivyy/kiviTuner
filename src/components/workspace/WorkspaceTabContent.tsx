@@ -11,6 +11,7 @@ import {
   Surface3DView,
   isScalarOrFlagMap,
   type CellDisplayMode,
+  type HexCreateMapHint,
   type MarkedRange,
   type SelectionRange,
   type TablePalette,
@@ -18,6 +19,7 @@ import {
 import { KiviWaveform } from '../waveform';
 import { SplitResizeHandle } from '../layout/SplitResizeHandle';
 import { computeSplitRatio } from '../layout/resizeModel';
+import { RomMemoryMapView } from './RomMemoryMapView';
 
 export interface WorkspaceTabContentProps {
   tab: WorkspaceTab;
@@ -28,7 +30,7 @@ export interface WorkspaceTabContentProps {
   onPaletteChange?: (palette: TablePalette) => void;
   hexMarks?: MarkedRange[];
   hexJumpAddress?: number | null;
-  onCreateMapFromHex?: (startAddress: number, byteLength: number) => void;
+  onCreateMapFromHex?: (startAddress: number, byteLength: number, hint?: HexCreateMapHint) => void;
   onPatchByte?: (offset: number, value: number) => Promise<boolean> | boolean | void;
   waveformPitch?: number;
   onWaveformPitchChange?: (pitch: number) => void;
@@ -40,6 +42,9 @@ export interface WorkspaceTabContentProps {
   onJumpToWaveform?: (startAddr: number, endAddr: number) => void;
   onRevertToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => void;
   onEditMapProperties?: (mapDef: MapDef) => void;
+  onJumpToHex?: (address: number) => void;
+  onRunScanner?: () => void;
+  onSelectMap?: (mapId: string) => void;
 }
 
 /**
@@ -67,12 +72,18 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
   onJumpToWaveform,
   onRevertToOriginal,
   onEditMapProperties,
+  onJumpToHex,
+  onRunScanner,
+  onSelectMap,
 }) => {
   const romData = useMapStore((s) => s.romData);
   const romLoaded = useMapStore((s) => s.romLoaded);
   const romSize = useMapStore((s) => s.romSize);
   const romRevision = useMapStore((s) => s.romRevision);
   const activeDocId = useMapStore((s) => s.activeDocId);
+  const memoryMap = useMapStore((s) => s.memoryMap);
+  const maps = useMapStore((s) => s.maps);
+  const refreshSafetyOverview = useMapStore((s) => s.refreshSafetyOverview);
 
   const [localDisplayMode, setLocalDisplayMode] = useState<CellDisplayMode>('engineering');
   const [localPalette, setLocalPalette] = useState<TablePalette>('classic');
@@ -108,6 +119,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
   const {
     matrix,
     baseMatrix,
+    rawMatrix,
     xLabels,
     yLabels,
     xAxisName,
@@ -115,6 +127,8 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
     interpolationAxes,
     onChangeMatrix,
     onPatchCells,
+    onPatchRawCells,
+    onPatchAxis,
   } = useMapMatrix(mapDef);
 
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
@@ -159,6 +173,25 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
     );
   }
 
+  if (tab.kind === 'memory-map') {
+    return (
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <RomMemoryMapView
+          romData={romData}
+          romLoaded={romLoaded}
+          romSize={romSize}
+          memoryMap={memoryMap}
+          maps={maps}
+          onRefreshMemoryMap={() => void refreshSafetyOverview()}
+          onJumpToHex={(addr) => onJumpToHex?.(addr)}
+          onJumpToWaveform={(s, e) => onJumpToWaveform?.(s, e)}
+          onRunScanner={() => onRunScanner?.()}
+          onSelectMap={onSelectMap}
+        />
+      </div>
+    );
+  }
+
   if (!hasRom || !mapDef || !matrix) {
     return (
       <div className="flex h-full min-h-[180px] flex-1 items-center justify-center p-4 text-xs text-kiviMuted">
@@ -184,6 +217,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           selectedRange={localSelection}
           onSelectCell={(r, c) => setLocalSelection({ minR: r, maxR: r, minC: c, maxC: c })}
           onChangeMatrix={onChangeMatrix}
+          onPatchCells={onPatchCells}
           palette={effectivePalette}
         />
       </div>
@@ -208,6 +242,8 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             tableId={mapDef.id}
             matrix={matrix}
             baseMatrix={baseMatrix || undefined}
+            rawMatrix={rawMatrix || undefined}
+            dtype={mapDef.dtype}
             cellDisplayMode={effectiveDisplayMode}
             palette={effectivePalette}
             xLabels={xLabels}
@@ -220,9 +256,13 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             onSelectRange={setLocalSelection}
             onChangeMatrix={onChangeMatrix}
             onPatchCells={onPatchCells}
+            onPatchRawCells={onPatchRawCells}
             checksumRom={romData}
             enableSmoothingPreview
             interpolationAxes={interpolationAxes}
+            xAxisDef={mapDef.x_axis ?? null}
+            yAxisDef={mapDef.y_axis ?? null}
+            onPatchAxis={onPatchAxis}
             onCellDisplayModeChange={handleDisplayModeChange}
             onPaletteChange={handlePaletteChange}
             onRevertToOriginal={
@@ -272,6 +312,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             selectedRange={localSelection}
             onSelectCell={(r, c) => setLocalSelection({ minR: r, maxR: r, minC: c, maxC: c })}
             onChangeMatrix={onChangeMatrix}
+            onPatchCells={onPatchCells}
             palette={effectivePalette}
           />
         </div>
@@ -286,8 +327,12 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           mapDef={mapDef}
           value={matrix[0]?.[0] ?? 0}
           baseValue={baseMatrix?.[0]?.[0] ?? null}
+          rawValue={rawMatrix?.[0]?.[0] ?? null}
           onCommitValue={(nextVal) =>
             onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${mapDef.name}`)
+          }
+          onCommitRawValue={(nextRaw) =>
+            onPatchRawCells([{ row: 0, col: 0, value: nextRaw }], `Raw edit ${mapDef.name}`)
           }
           onRevert={
             onRevertToOriginal
@@ -309,6 +354,8 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         tableId={mapDef.id}
         matrix={matrix}
         baseMatrix={baseMatrix || undefined}
+        rawMatrix={rawMatrix || undefined}
+        dtype={mapDef.dtype}
         cellDisplayMode={effectiveDisplayMode}
         palette={effectivePalette}
         xLabels={xLabels}
@@ -321,9 +368,13 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         onSelectRange={setLocalSelection}
         onChangeMatrix={onChangeMatrix}
         onPatchCells={onPatchCells}
+        onPatchRawCells={onPatchRawCells}
         checksumRom={romData}
         enableSmoothingPreview
         interpolationAxes={interpolationAxes}
+        xAxisDef={mapDef.x_axis ?? null}
+        yAxisDef={mapDef.y_axis ?? null}
+        onPatchAxis={onPatchAxis}
         onCellDisplayModeChange={handleDisplayModeChange}
         onPaletteChange={handlePaletteChange}
         onRevertToOriginal={

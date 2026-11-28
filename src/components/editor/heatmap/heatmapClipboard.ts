@@ -1,3 +1,4 @@
+import type { DType } from '../../../types/kivi';
 import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
 
 export function serializeSelectionToTsv(
@@ -126,22 +127,42 @@ export function formatHeatmapCellValue(
   c: number,
   displayMode: CellDisplayMode,
   decimals: number,
-  baseMatrix?: number[][]
+  baseMatrix?: number[][],
+  rawVal?: number,
+  dtype?: DType
 ): string {
   switch (displayMode) {
     case 'raw_hex': {
-      const rounded = Math.round(val);
+      const src = rawVal !== undefined && Number.isFinite(rawVal) ? rawVal : val;
+      if (dtype === 'f32') {
+        const buf = new ArrayBuffer(4);
+        const dv = new DataView(buf);
+        dv.setFloat32(0, src, false);
+        return `0x${dv.getUint32(0, false).toString(16).toUpperCase().padStart(8, '0')}`;
+      }
+      const rounded = Math.trunc(Math.round(src));
+      if (dtype === 'u8' || dtype === 'i8') {
+        return `0x${(rounded & 0xff).toString(16).toUpperCase().padStart(2, '0')}`;
+      }
+      if (dtype === 'u16' || dtype === 'i16') {
+        return `0x${(rounded & 0xffff).toString(16).toUpperCase().padStart(4, '0')}`;
+      }
+      if (dtype === 'u32' || dtype === 'i32') {
+        return `0x${(rounded >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+      }
       const masked =
         rounded < 0
           ? Math.abs(rounded) <= 128
             ? rounded & 0xff
             : rounded & 0xffff
           : rounded;
-      const hex = masked.toString(16).toUpperCase();
+      const hex = (masked >>> 0).toString(16).toUpperCase();
       return `0x${hex.length % 2 !== 0 ? '0' + hex : hex}`;
     }
-    case 'raw_dec':
-      return `${Math.round(val)}`;
+    case 'raw_dec': {
+      const src = rawVal !== undefined && Number.isFinite(rawVal) ? rawVal : val;
+      return dtype === 'f32' ? String(src) : `${Math.round(src)}`;
+    }
     case 'delta': {
       const baseVal = baseMatrix?.[r]?.[c] ?? val;
       const delta = val - baseVal;

@@ -531,6 +531,11 @@ export interface BlindAxis {
   is_16bit: boolean;
   little_endian: boolean;
   values: number[];
+  suggested_name?: string;
+  suggested_unit?: string;
+  suggested_equation?: string;
+  suggested_decimals?: number;
+  suggested_values?: number[];
 }
 
 /**
@@ -562,6 +567,8 @@ export interface BlindTable {
   y_axis: BlindAxis | null;
   suggested_scaling: SuggestedScaling;
   label: string;
+  is_flat?: boolean;
+  quality_score?: number;
 }
 
 /**
