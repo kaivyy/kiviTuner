@@ -12,7 +12,7 @@ import {
   validateRecommendationBatch,
   checkReportFreshness,
   isTransactionalApplicationSupported,
-  PATH_B_MUTATION_BLOCKER_REASON,
+  AUTOTUNE_CONFIRMATION_POLICY,
 } from './autotuneEligibility.ts';
 
 function createTestMap(category = 'Fuel'): MapDef {
@@ -262,12 +262,11 @@ test('autotuneEligibility: 18. batch validation rejects entire batch if any sele
 });
 
 // ---------------------------------------------------------------------------
-// Path B safety constraint: Transactional application is disabled with explicit blocker
+// Explicit user-confirmed transactional commit with Undo/Redo rollback support
 // ---------------------------------------------------------------------------
-test('autotuneEligibility: Path B - transactional mutation is disabled and reports canonical blocker', () => {
+test('autotuneEligibility: Milestone 3C - transactional commit requires explicit review and Undo/Redo policy', () => {
   const status = isTransactionalApplicationSupported();
-  assert.strictEqual(status.supported, false);
-  assert.strictEqual(status.blockerReason, PATH_B_MUTATION_BLOCKER_REASON);
-  assert.ok(status.blockerReason.includes('Path B'));
-  assert.ok(status.blockerReason.includes('rollback'));
+  assert.strictEqual(status.supported, true);
+  assert.strictEqual(status.blockerReason, AUTOTUNE_CONFIRMATION_POLICY);
+  assert.ok(status.blockerReason.includes('Undo/Redo'));
 });

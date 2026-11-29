@@ -61,3 +61,92 @@ export async function bridgeImportKiviProjectBundle(
   if (!isDesktopApp()) return null;
   return await invoke<ImportedKiviProjectResult>('import_kiviproj_bundle', { jsonStr });
 }
+
+export interface SavepointMeta {
+  id: string;
+  label: string;
+  rom_sha256: string;
+  created_at_ms: number;
+  byte_len: number;
+}
+
+export interface RestoreSavepointResult {
+  id: string;
+  hashes: BinaryHashes;
+  byte_len: number;
+}
+
+export interface MapAnnotationRecord {
+  map_id: string;
+  author: string;
+  note: string;
+  updated_at_ms: number;
+}
+
+export async function bridgeCreateSavepoint(label?: string): Promise<SavepointMeta | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<SavepointMeta>('create_savepoint_cmd', { label: label ?? null });
+}
+
+export async function bridgeListSavepoints(): Promise<SavepointMeta[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<SavepointMeta[]>('list_savepoints_cmd');
+}
+
+export async function bridgeRestoreSavepoint(
+  id: string
+): Promise<RestoreSavepointResult | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<RestoreSavepointResult>('restore_savepoint_cmd', { id });
+}
+
+export async function bridgeSetMapAnnotation(
+  mapId: string,
+  note: string,
+  author?: string
+): Promise<MapAnnotationRecord[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<MapAnnotationRecord[]>('set_map_annotation_cmd', {
+    mapId,
+    author: author ?? null,
+    note,
+  });
+}
+
+export async function bridgeListMapAnnotations(): Promise<MapAnnotationRecord[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<MapAnnotationRecord[]>('list_map_annotations_cmd');
+}
+
+export async function bridgeExportOlsProject(params?: {
+  make?: string;
+  model?: string;
+  ecuName?: string;
+  hwNumber?: string;
+  swNumber?: string;
+  baseAddress?: number;
+}): Promise<Uint8Array | null> {
+  if (!isDesktopApp()) return null;
+  const bytes = await invoke<number[]>('export_ols_project_cmd', {
+    make: params?.make ?? null,
+    model: params?.model ?? null,
+    ecuName: params?.ecuName ?? null,
+    hwNumber: params?.hwNumber ?? null,
+    swNumber: params?.swNumber ?? null,
+    baseAddress: params?.baseAddress ?? null,
+  });
+  return new Uint8Array(bytes);
+}
+
+export async function bridgeExportTuningReport(
+  format: 'html' | 'markdown',
+  options?: { baseLabel?: string; tunedLabel?: string; title?: string }
+): Promise<string | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<string>('export_tuning_report_cmd', {
+    format,
+    baseLabel: options?.baseLabel ?? null,
+    tunedLabel: options?.tunedLabel ?? null,
+    title: options?.title ?? null,
+  });
+}

@@ -497,3 +497,89 @@ pub fn import_kiviproj_bundle(
 ) -> Result<ImportedKiviProjectOutcome, String> {
     import_kiviproj_bundle_inner(&json_str, &state)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RestoreSavepointOutcome {
+    pub id: String,
+    pub hashes: BinaryHashes,
+    pub byte_len: usize,
+}
+
+#[tauri::command]
+pub fn create_savepoint_cmd(
+    label: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<kivi_project::savepoints::SavepointMeta, String> {
+    let rom_bytes = {
+        let mem_guard = lock_or_err(&state.memory, "memory")?;
+        mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?
+            .as_slice()
+            .to_vec()
+    };
+    let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
+    Ok(sp.create_savepoint(
+        label.as_deref().unwrap_or("Savepoint"),
+        &rom_bytes,
+        now_epoch_ms(),
+    ))
+}
+
+#[tauri::command]
+pub fn list_savepoints_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_project::savepoints::SavepointMeta>, String> {
+    let sp = lock_or_err(&state.savepoints, "savepoints")?;
+    Ok(sp.list_savepoints())
+}
+
+#[tauri::command]
+pub fn restore_savepoint_cmd(
+    id: String,
+    state: State<'_, AppState>,
+) -> Result<RestoreSavepointOutcome, String> {
+    let bytes = {
+        let sp = lock_or_err(&state.savepoints, "savepoints")?;
+        sp.restore_savepoint(&id)?
+    };
+    let hashes = kivi_core::hash::compute_hashes(&bytes);
+    let mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
+    {
+        let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+        let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+        *mem_guard = Some(mem);
+        undo_guard.clear();
+    }
+    state.bump_rom();
+    Ok(RestoreSavepointOutcome {
+        id,
+        hashes,
+        byte_len: bytes.len(),
+    })
+}
+
+#[tauri::command]
+pub fn set_map_annotation_cmd(
+    map_id: String,
+    author: Option<String>,
+    note: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
+    let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
+    sp.set_annotation(
+        &map_id,
+        author.as_deref().unwrap_or("tuner"),
+        &note,
+        now_epoch_ms(),
+    );
+    Ok(sp.list_annotations())
+}
+
+#[tauri::command]
+pub fn list_map_annotations_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
+    let sp = lock_or_err(&state.savepoints, "savepoints")?;
+    Ok(sp.list_annotations())
+}

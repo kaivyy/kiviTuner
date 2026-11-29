@@ -24,6 +24,7 @@ import {
   formatCellRecommendationRow,
   getReviewSummaryStats,
   getDialogAriaAttributes,
+  buildAutoTuneCommitEdits,
 } from './autoTuneReviewModel.ts';
 
 export interface AutoTuneReviewModalProps {
@@ -52,6 +53,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
   const activeMatrix = useMapStore((s) => s.activeMatrix);
   const selectedMapId = useMapStore((s) => s.selectedMapId);
   const maps = useMapStore((s) => s.maps);
+  const patchActiveMapCells = useMapStore((s) => s.patchActiveMapCells);
 
   const activeMapDef = useMemo(() => {
     return targetMapDef ?? maps.find((m) => m.id === selectedMapId) ?? null;
@@ -61,6 +63,9 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
   const [selectedCoords, setSelectedCoords] = useState<{ row: number; col: number }[]>([]);
   const [filterMode, setFilterMode] = useState<TableFilterMode>('all');
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [confirmOpen, setConfirmOpen] = useState<boolean>(false);
+  const [isCommitting, setIsCommitting] = useState<boolean>(false);
+  const [commitFeedback, setCommitFeedback] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
 
   // Map eligibility check
   const mapEligibility = useMemo(() => {
@@ -174,6 +179,43 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
       });
   }, [activeReport, activeMapDef, autoTuneConfig, selectedCoords, filterMode]);
 
+  const commitBatchPreview = useMemo(() => {
+    return buildAutoTuneCommitEdits({
+      report: activeReport,
+      mapDef: activeMapDef,
+      selectedCoords,
+      config: autoTuneConfig,
+      isFresh: freshness.isFresh,
+      staleReason: freshness.staleReason,
+    });
+  }, [activeReport, activeMapDef, selectedCoords, autoTuneConfig, freshness.isFresh, freshness.staleReason]);
+
+  useEffect(() => {
+    setConfirmOpen(false);
+    setCommitFeedback(null);
+  }, [activeReport, activeMapDef, selectedCoords]);
+
+  const handleConfirmCommit = useCallback(async () => {
+    if (!activeMapDef || !commitBatchPreview.ok || isCommitting) return;
+    setIsCommitting(true);
+    setCommitFeedback(null);
+    try {
+      await patchActiveMapCells(activeMapDef, commitBatchPreview.edits, commitBatchPreview.summaryLabel);
+      setConfirmOpen(false);
+      setCommitFeedback({
+        kind: 'success',
+        text: `Committed ${commitBatchPreview.edits.length} cell(s) to ${activeMapDef.name} (Undo via Ctrl+Z supported).`,
+      });
+    } catch (err) {
+      setCommitFeedback({
+        kind: 'error',
+        text: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setIsCommitting(false);
+    }
+  }, [activeMapDef, commitBatchPreview, isCommitting, patchActiveMapCells]);
+
   if (!isOpen) return null;
 
   const dialogAria = getDialogAriaAttributes(
@@ -229,10 +271,28 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
                 Change Range: <strong className="text-kiviInk font-mono">{stats.expectedDeltaRangeStr}</strong>
               </span>
             </div>
-            <p className="text-[11px] text-kiviWarn flex items-center gap-1.5 leading-relaxed">
-              <Info className="h-3.5 w-3.5 flex-shrink-0" />
+            <p className="text-[11px] text-kiviSecondary flex items-center gap-1.5 leading-relaxed">
+              <Info className="h-3.5 w-3.5 flex-shrink-0 text-kiviAccent" />
               <span>{mutationSupport.blockerReason}</span>
             </p>
+            {commitFeedback && (
+              <p
+                className={`text-[11px] font-medium ${
+                  commitFeedback.kind === 'success' ? 'text-kiviGreen' : 'text-kiviRed'
+                }`}
+              >
+                {commitFeedback.text}
+              </p>
+            )}
+            {confirmOpen && commitBatchPreview.ok && (
+              <div
+                data-testid="autotune-confirm-preview"
+                className="mt-1 rounded border border-kiviWarn/50 bg-kiviWarn/10 px-2.5 py-1.5 text-[11px] text-kiviInk"
+              >
+                Preview: committing <strong>{commitBatchPreview.edits.length}</strong> reviewed cell(s) (
+                <span className="font-mono">{stats.expectedDeltaRangeStr}</span>) with Undo/Redo snapshot. Live hardware is untouched.
+              </div>
+            )}
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
@@ -242,15 +302,40 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
             >
               Close
             </button>
-            <button
-              type="button"
-              disabled
-              title={mutationSupport.blockerReason}
-              className="px-3 py-1.5 rounded-lg bg-kiviWarn/15 text-kiviWarn border border-kiviWarn/40 font-semibold cursor-not-allowed flex items-center gap-1.5"
-            >
-              <Check className="h-3.5 w-3.5" />
-              <span>Apply Changes (Disabled)</span>
-            </button>
+            {confirmOpen && commitBatchPreview.ok ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setConfirmOpen(false)}
+                  disabled={isCommitting}
+                  className="px-3 py-1.5 rounded-lg bg-kiviElevated hover:bg-kiviBorder/40 text-kiviSecondary border border-kiviBorder/70 font-medium transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  data-testid="autotune-confirm-commit-btn"
+                  onClick={() => void handleConfirmCommit()}
+                  disabled={isCommitting}
+                  className="px-3 py-1.5 rounded-lg bg-kiviGreen/20 hover:bg-kiviGreen/30 text-kiviGreen border border-kiviGreen/50 font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{isCommitting ? 'Committing…' : 'Confirm & Commit'}</span>
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                data-testid="autotune-review-apply-btn"
+                disabled={!mutationSupport.supported || !commitBatchPreview.ok || isCommitting}
+                onClick={() => setConfirmOpen(true)}
+                title={commitBatchPreview.error ?? mutationSupport.blockerReason}
+                className="px-3 py-1.5 rounded-lg bg-kiviWarn/15 hover:bg-kiviWarn/25 text-kiviWarn border border-kiviWarn/40 font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                <Check className="h-3.5 w-3.5" />
+                <span>Review &amp; Apply ({commitBatchPreview.edits.length})</span>
+              </button>
+            )}
           </div>
         </div>
       }

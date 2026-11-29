@@ -294,16 +294,19 @@ export function validateRecommendationBatch(
   };
 }
 
+export const AUTOTUNE_CONFIRMATION_POLICY =
+  'Transactional commit applies only explicitly user-selected eligible cells after diff preview via atomic Undo/Redo history; live hardware is never mutated automatically.';
+
 /**
  * Path classification for transactional application support.
- * Returns false under Path B with documented architectural blocker.
+ * Returns true under explicit preview -> user confirmation -> atomic Undo/Redo commit.
  */
 export function isTransactionalApplicationSupported(): {
   supported: boolean;
   blockerReason: string;
 } {
   return {
-    supported: false,
-    blockerReason: PATH_B_MUTATION_BLOCKER_REASON,
+    supported: true,
+    blockerReason: AUTOTUNE_CONFIRMATION_POLICY,
   };
 }

@@ -795,6 +795,8 @@ fn parse_metadata(buf: &[u8], off: usize, schema: u32, warnings: &mut Vec<String
     m
 }
 
+pub use crate::ols_export::export_ols_project;
+
 /// Parses a binary `.ols` project file from bytes.
 pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
     if data.len() < OLS_HDR_SIZE {

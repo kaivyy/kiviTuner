@@ -20,7 +20,9 @@ use kivi_formats::gm_e92_rle::{
     compress as gm_compress, decompress as gm_decompress, is_wrapped as gm_is_wrapped,
     unwrap as gm_unwrap, wrap as gm_wrap,
 };
-use kivi_formats::ols_project::{parse_ols, OlsProject};
+use kivi_formats::ols_project::{
+    export_ols_project, parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage,
+};
 use kivi_formats::sgo_frf_pack::{
     frf_pack_odx, frf_unpack_odx, pack_sgo_container, SgoPackBlockSpec,
 };
@@ -767,4 +769,131 @@ pub fn stack_bins_with_bsl_cmd(
     let slices: Vec<&[u8]> = bins.iter().map(Vec::as_slice).collect();
     kivi_physics::bin_stacker::BinStacker::stack_with_bsl(&slices, &layout)
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_ols_project_cmd(
+    make: Option<String>,
+    model: Option<String>,
+    ecu_name: Option<String>,
+    hw_number: Option<String>,
+    sw_number: Option<String>,
+    base_address: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    let rom_bytes = {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?
+            .as_slice()
+            .to_vec()
+    };
+    let project = OlsProject {
+        header: OlsHeader {
+            magic: 0x0B,
+            format_version: 200,
+            declared_size: 0,
+        },
+        metadata: OlsMetadata {
+            make: make.unwrap_or_default(),
+            model: model.unwrap_or_default(),
+            ecu_name: ecu_name.unwrap_or_default(),
+            hw_number: hw_number.unwrap_or_default(),
+            sw_number: sw_number.unwrap_or_default(),
+            tool_version_string: "kiviTuner".to_string(),
+            ..Default::default()
+        },
+        versions: vec![OlsVersionImage {
+            index: 0,
+            name: "Version 0".to_string(),
+            segments: Vec::new(),
+            base_address: base_address.unwrap_or(0),
+            rom_data: rom_bytes,
+        }],
+        maps: Vec::new(),
+        warnings: Vec::new(),
+    };
+    export_ols_project(&project)
+}
+
+#[tauri::command]
+pub fn export_tuning_report_cmd(
+    format: String,
+    base_label: Option<String>,
+    tuned_label: Option<String>,
+    title: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let (orig_mem, cur_mem, maps) = {
+        let orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        let maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        let cur = mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?
+            .clone();
+        let orig = orig_guard.clone().unwrap_or_else(|| cur.clone());
+        (orig, cur, maps_guard.clone())
+    };
+
+    let regions = kivi_diff::engine::compare_binaries(
+        orig_mem.as_slice(),
+        cur_mem.as_slice(),
+        kivi_diff::engine::DEFAULT_MAX_GAP,
+    );
+    let mut changed_maps = Vec::new();
+    for map_def in &maps {
+        let Ok(base_m) = super::rom::extract_matrix_from_mem(map_def, &orig_mem) else {
+            continue;
+        };
+        let Ok(tuned_m) = super::rom::extract_matrix_from_mem(map_def, &cur_mem) else {
+            continue;
+        };
+        let mut changed_cells = 0usize;
+        let mut min_delta = f64::INFINITY;
+        let mut max_delta = f64::NEG_INFINITY;
+        let mut sum_delta = 0.0f64;
+        for (br, tr) in base_m.iter().zip(tuned_m.iter()) {
+            for (&bv, &tv) in br.iter().zip(tr.iter()) {
+                let d = tv - bv;
+                if d.abs() > 1e-6 {
+                    changed_cells += 1;
+                    min_delta = min_delta.min(d);
+                    max_delta = max_delta.max(d);
+                    sum_delta += d;
+                }
+            }
+        }
+        if changed_cells > 0 {
+            changed_maps.push(kivi_diff::report::ChangedMapSummary {
+                map_id: map_def.id.clone(),
+                map_name: map_def.name.clone(),
+                unit: map_def.scaling.unit.clone(),
+                changed_cells,
+                min_delta,
+                max_delta,
+                mean_delta: sum_delta / changed_cells as f64,
+            });
+        }
+    }
+
+    let base_sha = Some(kivi_core::hash::compute_hashes(orig_mem.as_slice()).sha256);
+    let tuned_sha = Some(kivi_core::hash::compute_hashes(cur_mem.as_slice()).sha256);
+    let report_input = kivi_diff::report::TuningCompareReportInput {
+        title: title.unwrap_or_else(|| "kiviTuner Calibration Comparison Report".to_string()),
+        base_label: base_label.unwrap_or_else(|| "Original".to_string()),
+        tuned_label: tuned_label.unwrap_or_else(|| "Tuned".to_string()),
+        base_sha256: base_sha,
+        tuned_sha256: tuned_sha,
+        total_rom_bytes: cur_mem.as_slice().len(),
+        regions,
+        changed_maps,
+    };
+
+    if format.eq_ignore_ascii_case("markdown") || format.eq_ignore_ascii_case("md") {
+        Ok(kivi_diff::report::generate_tuning_compare_markdown(&report_input))
+    } else {
+        Ok(kivi_diff::report::generate_tuning_compare_html(&report_input))
+    }
 }

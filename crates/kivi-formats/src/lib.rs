@@ -17,6 +17,7 @@ pub mod bmw_spdaten;
 pub mod container;
 pub mod gm_e92_rle;
 pub mod odx_flash;
+pub mod ols_export;
 pub mod ols_project;
 pub mod phf;
 pub mod sgo_frf_pack;

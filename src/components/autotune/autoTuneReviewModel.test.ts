@@ -8,6 +8,7 @@ import {
   getReviewSummaryStats,
   getDialogAriaAttributes,
   formatAfrValue,
+  buildAutoTuneCommitEdits,
 } from './autoTuneReviewModel.ts';
 import { useMapStore } from '../../stores/useMapStore.ts';
 import { useCorrelationStore } from '../../stores/useCorrelationStore.ts';
@@ -231,4 +232,68 @@ test('autoTuneReviewModel: 9. generates complete WAI-ARIA accessible dialog attr
   assert.strictEqual(attrs['aria-modal'], 'true');
   assert.strictEqual(attrs['aria-labelledby'], 'autotune-review-title');
   assert.strictEqual(attrs['aria-describedby'], 'autotune-review-desc');
+});
+
+test('autoTuneReviewModel: 10. buildAutoTuneCommitEdits builds verified batch and patchActiveMapCells commits only accepted cells', async () => {
+  useMapStore.getState().reset();
+  const map = createTestMap();
+  const rom = new Uint8Array(0x1100);
+  rom[0x1000 + 1 * 4 + 2] = 80;
+  useMapStore.setState({
+    romData: rom,
+    romLoaded: true,
+    romSize: rom.length,
+    maps: [map],
+    selectedMapId: map.id,
+  });
+
+  const recValid = createCellRec({ row: 1, col: 2, original_value: 80, proposed_value: 86 });
+  const recInsuff = createCellRec({
+    row: 0,
+    col: 0,
+    status: 'InsufficientEvidence',
+    sample_count: 1,
+    original_value: 0,
+    proposed_value: 50,
+  });
+  const report = {
+    table_id: map.id,
+    total_frames_scanned: 30,
+    eligible_frames_used: 24,
+    cells: [recValid, recInsuff],
+    rejections: {
+      rejected_stale: 0,
+      rejected_fault: 0,
+      rejected_out_of_bounds: 0,
+      rejected_cold_engine: 0,
+      rejected_fuel_cut: 0,
+      rejected_transient_throttle: 0,
+      rejected_sensor_out_of_range: 0,
+      rejected_non_finite: 0,
+    },
+    blocker_reason: null,
+  };
+
+  const blockedInsuff = buildAutoTuneCommitEdits({
+    report,
+    mapDef: map,
+    selectedCoords: [{ row: 0, col: 0 }],
+    config: DEFAULT_AUTOTUNE_CONFIG,
+    isFresh: true,
+  });
+  assert.strictEqual(blockedInsuff.ok, false);
+
+  const okBatch = buildAutoTuneCommitEdits({
+    report,
+    mapDef: map,
+    selectedCoords: [{ row: 1, col: 2 }],
+    config: DEFAULT_AUTOTUNE_CONFIG,
+    isFresh: true,
+  });
+  assert.strictEqual(okBatch.ok, true);
+  assert.deepStrictEqual(okBatch.edits, [{ row: 1, col: 2, value: 86 }]);
+
+  await useMapStore.getState().patchActiveMapCells(map, okBatch.edits, okBatch.summaryLabel);
+  assert.strictEqual(useMapStore.getState().romData![0x1000 + 1 * 4 + 2], 86);
+  assert.strictEqual(useMapStore.getState().romData![0x1000], 0);
 });

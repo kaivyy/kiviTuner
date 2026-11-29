@@ -213,3 +213,73 @@ export function getDialogAriaAttributes(titleId: string, descId?: string) {
     'aria-describedby': descId,
   };
 }
+
+export interface AutoTuneCommitBatchResult {
+  ok: boolean;
+  edits: Array<{ row: number; col: number; value: number }>;
+  summaryLabel: string;
+  error?: string;
+}
+
+/**
+ * Validates user-selected Auto-Tune recommendations and builds an explicit cell
+ * write batch for atomic Undo/Redo application. Never includes unselected,
+ * stale, blocked, or InsufficientEvidence cells.
+ */
+export function buildAutoTuneCommitEdits(params: {
+  report: RecommendationReport | null;
+  mapDef: MapDef | null;
+  selectedCoords: Array<{ row: number; col: number }>;
+  config: AutoTuneConfig;
+  isFresh: boolean;
+  staleReason?: string | null;
+}): AutoTuneCommitBatchResult {
+  const { report, mapDef, selectedCoords, config, isFresh, staleReason } = params;
+  if (!report || !mapDef) {
+    return { ok: false, edits: [], summaryLabel: '', error: 'No active report or calibration map.' };
+  }
+  const mapEl = evaluateMapEligibility(mapDef);
+  if (!mapEl.isEligible) {
+    return { ok: false, edits: [], summaryLabel: '', error: mapEl.blockerReason ?? 'Map is ineligible.' };
+  }
+  if (!isFresh) {
+    return {
+      ok: false,
+      edits: [],
+      summaryLabel: '',
+      error: staleReason ?? 'Auto-Tune recommendations are stale; re-analyze before applying.',
+    };
+  }
+  if (selectedCoords.length === 0) {
+    return { ok: false, edits: [], summaryLabel: '', error: 'Select at least one eligible cell.' };
+  }
+
+  const edits: Array<{ row: number; col: number; value: number }> = [];
+  for (const coord of selectedCoords) {
+    const rec = report.cells.find((c) => c.row === coord.row && c.col === coord.col);
+    if (!rec) {
+      return {
+        ok: false,
+        edits: [],
+        summaryLabel: '',
+        error: `Missing recommendation at (${coord.row}, ${coord.col}).`,
+      };
+    }
+    const cellEl = evaluateCellEligibility(rec, mapDef, config);
+    if (!cellEl.isEligible || rec.status === 'InsufficientEvidence') {
+      return {
+        ok: false,
+        edits: [],
+        summaryLabel: '',
+        error: cellEl.reason ?? `Cell [${rec.row}, ${rec.col}] cannot be committed.`,
+      };
+    }
+    edits.push({ row: rec.row, col: rec.col, value: rec.proposed_value });
+  }
+
+  return {
+    ok: true,
+    edits,
+    summaryLabel: `Auto-Tune AFR Apply (${edits.length} cells on ${mapDef.name})`,
+  };
+}
