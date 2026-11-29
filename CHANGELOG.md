@@ -29,6 +29,10 @@ All notable changes to kiviTuner are documented in this file.
 
 - Fixed Blind Auto V3 `Load All` workspace synchronization in `ScannerDrawer.tsx` and `AppWorkspaceDrawers.tsx` so backend-hydrated limiters, DTC tables, and XDF checksums loaded via `load_blind_v3_into_workspace_cmd` are pulled via `bridgeGetWorkspaceMaps` and `setMaps(wsMaps, false)` without being overwritten by partial table-only state.
 
+### Changed
+
+- Changed repository license for future releases from `MIT` to `GPL-3.0-or-later` across `LICENSE`, `Cargo.toml`, `package.json`, `README.md`, and `CONTRIBUTING.md` while preserving upstream MIT / 0BSD attribution notices.
+
 - Refactored `TelemetryManager` (`src-tauri/src/telemetry_manager.rs`) and `DatalogManager` (`src-tauri/src/datalog_manager.rs`) to drop locks before async I/O or lock acquisitions, eliminated remaining runtime `.unwrap()` panics across backend crates, added generation-tracked inflight maps in `HexdumpView.tsx`, and cleared stale `zoomSlice` buffers on zoom-out in `KiviWaveform.tsx`.
 - Aligned `menuModel.ts` layout preset IDs (`standard`, `split_3d`, `split_waveform`, `full_waveform`, `full_3d`, `memory_map`), aligned ECU driver profile IDs (`obd2:auto`, `ini_serial`, `obd2_wifi`, `adx_serial`, `j2534`), wired `onCellMath(op)` operations (`add`/`subtract`/`scale`/`set`), wired global `Ctrl+Shift+C` (Commit Snapshot) & `Ctrl+Alt+Z` (Rollback Changes) shortcuts, and synced `howToUseData.ts`, `getting-started.md`, and detached `StandaloneWindowHost` XDF metadata.
 

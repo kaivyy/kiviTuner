@@ -8,7 +8,7 @@ Cross-platform ECU binary calibration, structural map discovery, multi-OEM check
 
 [![Build Desktop Installers](https://github.com/kaivyy/kiviTuner/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/kaivyy/kiviTuner/actions/workflows/build-desktop.yml)
 [![Release v0.1.3](https://img.shields.io/badge/release-v0.1.3-0369A1)](https://github.com/kaivyy/kiviTuner/releases)
-[![License MIT](https://img.shields.io/badge/license-MIT-166534)](LICENSE)
+[![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-166534)](LICENSE)
 [![Stack Rust Tauri React](https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20React%2018-1E293B)](Cargo.toml)
 
 [Installers](#installers) · [Capabilities](#capabilities) · [Hardware Support](#hardware-support) · [Architecture](#architecture) · [Development](#development) · [Documentation](#documentation)
@@ -143,4 +143,4 @@ npx --yes @tauri-apps/cli@2 build
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [GNU General Public License v3.0 or later (`GPL-3.0-or-later`)](LICENSE). Prior releases (`v0.1.0`–`v0.1.3`) remain available under their original MIT terms; adapted permissive components retain their original MIT / 0BSD copyright notices in their respective source headers.

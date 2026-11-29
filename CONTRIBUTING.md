@@ -43,4 +43,4 @@ npm run build
 
 ## License
 
-By contributing to this repository, you agree that your contributions are licensed under the [MIT License](LICENSE).
+By contributing to this repository, you agree that your contributions are licensed under the [GNU General Public License v3.0 or later (`GPL-3.0-or-later`)](LICENSE).
