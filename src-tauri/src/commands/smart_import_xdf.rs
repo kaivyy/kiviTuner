@@ -1,12 +1,13 @@
 //! Content verification, smart file inspection, and workspace safety overview.
 
 use super::definitions::{parse_a2l_content_inner, parse_damos_content_inner};
-use super::ecu_tools::{auto_detect_oem_checksums_inner, list_oem_checksum_engines_inner};
+use super::ecu_tools::list_oem_checksum_engines_inner;
 use super::smart_import::{
-    analyze_workspace_memory_map_inner, category_for_kind, decode_utf8_or_latin1, sniff_file_kind,
-    verify_workspace_definitions_inner, SmartFileInspection, SmartFileKind,
+    analyze_rom_memory_map_with_maps, category_for_kind, decode_utf8_or_latin1, sniff_file_kind,
+    verify_map_defs_against_rom, SmartFileInspection, SmartFileKind,
 };
 use super::{lock_or_err, read_bounded_file_bytes, AppState, MAX_FILE_READ_BYTES};
+use kivi_checksum::oem::registry::auto_detect_oem_checksums;
 use kivi_defs::xdf::{definitions_to_workspace_maps, parse_xdf_full_bytes};
 use kivi_formats::ols_project::parse_ols;
 use kivi_formats::phf::parse_ford_phf;
@@ -297,10 +298,19 @@ fn summarize_checksum_coverage(
 pub fn get_workspace_safety_overview_inner(
     state: &AppState,
 ) -> Result<WorkspaceSafetyOverview, String> {
-    let revisions = state.revisions();
-    let has_rom = lock_or_err(&state.memory, "memory")?.is_some();
+    let (revisions, snapshot) = {
+        let mem_guard = lock_or_err(&state.memory, "memory")?;
+        let maps_guard = lock_or_err(&state.maps, "maps")?;
+        let _xdf_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        let revisions = state.revisions();
+        let snapshot = mem_guard
+            .as_ref()
+            .map(|mem| (mem.as_slice().to_vec(), maps_guard.clone()));
+        (revisions, snapshot)
+    };
+
     let checksum_engines_total = list_oem_checksum_engines_inner().len();
-    if !has_rom {
+    let Some((rom_bytes, maps)) = snapshot else {
         return Ok(WorkspaceSafetyOverview {
             revisions,
             checksum_engines_total,
@@ -310,12 +320,13 @@ pub fn get_workspace_safety_overview_inner(
             verification: None,
             memory_map: None,
         });
-    }
-    let checksum_matches = auto_detect_oem_checksums_inner(None, state)?;
+    };
+
+    let checksum_matches = auto_detect_oem_checksums(&rom_bytes);
     let (checksum_coverage, flasher_may_be_required) =
         summarize_checksum_coverage(&checksum_matches);
-    let verification = verify_workspace_definitions_inner(state).ok();
-    let memory_map = analyze_workspace_memory_map_inner(None, state).ok();
+    let verification = Some(verify_map_defs_against_rom(&rom_bytes, &maps));
+    let memory_map = Some(analyze_rom_memory_map_with_maps(&rom_bytes, &maps));
     Ok(WorkspaceSafetyOverview {
         revisions,
         checksum_engines_total,

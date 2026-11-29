@@ -6,6 +6,7 @@ use kivi_protocol::datalogger::{
 };
 use kivi_protocol::model::{EcuIdentity, TelemetryFrame};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -59,6 +60,7 @@ pub struct DatalogManager {
     active_session: Arc<tokio::sync::Mutex<Option<DatalogSession>>>,
     playback: Arc<tokio::sync::Mutex<Option<PlaybackEngine>>>,
     app_handle: Arc<tokio::sync::Mutex<Option<AppHandle>>>,
+    playback_gen: Arc<AtomicU64>,
     recording_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     playback_forward_task: Arc<Mutex<Option<JoinHandle<()>>>>,
     playback_status_task: Arc<Mutex<Option<JoinHandle<()>>>>,
@@ -98,10 +100,30 @@ impl DatalogManager {
             active_session: Arc::new(tokio::sync::Mutex::new(None)),
             playback: Arc::new(tokio::sync::Mutex::new(None)),
             app_handle: Arc::new(tokio::sync::Mutex::new(None)),
+            playback_gen: Arc::new(AtomicU64::new(0)),
             recording_task: Arc::new(Mutex::new(None)),
             playback_forward_task: Arc::new(Mutex::new(None)),
             playback_status_task: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// Returns the current playback generation counter.
+    pub fn playback_generation(&self) -> u64 {
+        self.playback_gen.load(Ordering::Acquire)
+    }
+
+    /// Advances and returns the playback generation counter.
+    pub fn bump_playback_generation(&self) -> u64 {
+        self.playback_gen.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    async fn resolve_app_handle(&self, app: Option<AppHandle>) -> Option<AppHandle> {
+        let mut guard = self.app_handle.lock().await;
+        if let Some(a) = app {
+            *guard = Some(a.clone());
+            return Some(a);
+        }
+        guard.clone()
     }
 
     /// Helper to abort recording background task.
@@ -145,9 +167,7 @@ impl DatalogManager {
         notes: Option<String>,
         app: Option<AppHandle>,
     ) -> Result<(), String> {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let app_handle = self.resolve_app_handle(app).await;
 
         let mut buf = self.buffer.lock().await;
         if buf.state().is_recording() {
@@ -179,7 +199,6 @@ impl DatalogManager {
             dropped_count: 0,
         };
 
-        let app_handle = self.app_handle.lock().await.clone().or(app);
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://datalog-status", &initial_status);
         }
@@ -246,9 +265,7 @@ impl DatalogManager {
 
     /// Stops the active recording session, finalizing metadata and caching the session.
     pub async fn stop_recording(&self, app: Option<AppHandle>) -> Result<SessionMetadata, String> {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let app_handle = self.resolve_app_handle(app).await;
 
         let mut buf = self.buffer.lock().await;
         self.abort_recording_task();
@@ -273,7 +290,6 @@ impl DatalogManager {
 
         *self.active_session.lock().await = Some(session);
 
-        let app_handle = self.app_handle.lock().await.clone().or(app);
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://datalog-status", &status);
         }
@@ -301,16 +317,23 @@ impl DatalogManager {
         }
     }
 
-    /// Exports active datalog session to CSV string format.
-    pub async fn export_csv(&self) -> Result<String, String> {
+    async fn export_session<F>(
+        &self,
+        recording_err: &str,
+        serialize: F,
+    ) -> Result<String, String>
+    where
+        F: Fn(&DatalogSession) -> Result<String, kivi_protocol::errors::ProtocolError>,
+    {
         let mut buf = self.buffer.lock().await;
         if buf.state().is_recording() {
-            return Err("Cannot export CSV while recording is in progress. Stop recording first.".to_string());
+            return Err(recording_err.to_string());
         }
 
-        if buf.state().is_ready_to_save() || buf.state().is_saved() || buf.state().is_interrupted() {
+        if buf.state().is_ready_to_save() || buf.state().is_saved() || buf.state().is_interrupted()
+        {
             let session = buf.build_session();
-            let csv = session.to_csv().map_err(|e| e.to_string())?;
+            let serialized = serialize(&session).map_err(|e| e.to_string())?;
             if buf.state().is_ready_to_save() {
                 let _ = buf.mark_saved();
             }
@@ -319,69 +342,59 @@ impl DatalogManager {
 
             *self.active_session.lock().await = Some(session);
 
-            let app_handle = self.app_handle.lock().await.clone();
-            if let Some(ref a) = app_handle {
+            if let Some(ref a) = self.resolve_app_handle(None).await {
                 let _ = a.emit("kivi://datalog-status", &status);
             }
+            return Ok(serialized);
+        }
+        drop(buf);
 
-            Ok(csv)
-        } else if let Some(ref session) = *self.active_session.lock().await {
-            session.to_csv().map_err(|e| e.to_string())
+        if let Some(ref session) = *self.active_session.lock().await {
+            serialize(session).map_err(|e| e.to_string())
         } else {
             Err("No datalog session available to export".to_string())
         }
+    }
+
+    /// Exports active datalog session to CSV string format.
+    pub async fn export_csv(&self) -> Result<String, String> {
+        self.export_session(
+            "Cannot export CSV while recording is in progress. Stop recording first.",
+            DatalogSession::to_csv,
+        )
+        .await
     }
 
     /// Exports active or completed datalog session into `.xdl` XML format.
     pub async fn export_xdl(&self) -> Result<String, String> {
-        let mut buf = self.buffer.lock().await;
-        if buf.state().is_recording() {
-            return Err("Cannot export XDL while recording is still active. Stop recording first.".to_string());
-        }
-        if buf.state().is_ready_to_save() || buf.state().is_saved() || buf.state().is_interrupted() {
-            let session = buf.build_session();
-            let xdl = session.to_xdl().map_err(|e| e.to_string())?;
-            if buf.state().is_ready_to_save() {
-                let _ = buf.mark_saved();
-            }
-            let status = buffer_recorder_status(&buf);
-            drop(buf);
-            *self.active_session.lock().await = Some(session);
-            let app_handle = self.app_handle.lock().await.clone();
-            if let Some(ref a) = app_handle {
-                let _ = a.emit("kivi://datalog-status", &status);
-            }
-            Ok(xdl)
-        } else if let Some(ref session) = *self.active_session.lock().await {
-            session.to_xdl().map_err(|e| e.to_string())
-        } else {
-            Err("No datalog session available to export".to_string())
-        }
+        self.export_session(
+            "Cannot export XDL while recording is still active. Stop recording first.",
+            DatalogSession::to_xdl,
+        )
+        .await
     }
 
     /// Imports a datalog session from CSV or `.xdl` XML string into memory.
     pub async fn import_csv(&self, csv_content: &str, app: Option<AppHandle>) -> Result<SessionMetadata, String> {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let _ = self.resolve_app_handle(app).await;
 
         let session = DatalogSession::from_log_str(csv_content).map_err(|e| e.to_string())?;
         let meta = session.metadata.clone();
 
+        // Acquire active_session before buffer to follow the global lock hierarchy.
+        let mut active_guard = self.active_session.lock().await;
         let mut buf = self.buffer.lock().await;
         if buf.state().is_recording() {
             return Err("Cannot import CSV while recording is in progress. Stop recording first.".to_string());
         }
         *buf = BoundedDatalogBuffer::new();
-        *self.active_session.lock().await = Some(session);
+        *active_guard = Some(session);
         Ok(meta)
     }
 
     /// Loads a datalog session into the playback engine.
     pub async fn load_playback(&self, csv_content: &str, app: Option<AppHandle>) -> Result<SessionMetadata, String> {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let app_handle = self.resolve_app_handle(app).await;
 
         let session = if !csv_content.trim().is_empty() {
             let s = DatalogSession::from_log_str(csv_content).map_err(|e| e.to_string())?;
@@ -401,6 +414,7 @@ impl DatalogManager {
         let status = engine.status();
         {
             let mut pb_guard = self.playback.lock().await;
+            self.bump_playback_generation();
             if let Some(old_engine) = pb_guard.take() {
                 let _ = old_engine.stop();
             }
@@ -408,7 +422,6 @@ impl DatalogManager {
             *pb_guard = Some(engine);
         }
 
-        let app_handle = self.app_handle.lock().await.clone().or(app);
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);
         }
@@ -418,69 +431,90 @@ impl DatalogManager {
 
     /// Starts or resumes datalog playback streaming.
     pub async fn start_playback(&self, app: Option<AppHandle>) -> Result<(), String> {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let app_handle = self.resolve_app_handle(app).await;
 
-        let engine = {
+        let initial_status = {
             let playback_guard = self.playback.lock().await;
-            playback_guard
+            let engine = playback_guard
                 .as_ref()
                 .ok_or_else(|| "No datalog playback session loaded".to_string())?
-                .clone()
+                .clone();
+
+            if engine.status().state.is_playing() {
+                return Ok(());
+            }
+
+            let my_play_gen = self.bump_playback_generation();
+            self.abort_playback_tasks();
+            engine.play().map_err(|e| e.to_string())?;
+
+            if self.playback_gen.load(Ordering::Acquire) != my_play_gen {
+                let _ = engine.stop();
+                return Err("Playback start superseded by newer command".to_string());
+            }
+
+            let mut rx = engine.subscribe();
+            let app_forward = app_handle.clone();
+            let play_gen_fwd = self.playback_gen.clone();
+            let forward_handle = tokio::spawn(async move {
+                loop {
+                    if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
+                        break;
+                    }
+                    match rx.recv().await {
+                        Ok(frame) => {
+                            if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
+                                break;
+                            }
+                            if let Some(ref a) = app_forward {
+                                let _ = a.emit("kivi://telemetry", &frame);
+                            }
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+
+            let app_status = app_handle.clone();
+            let engine_clone = engine.clone();
+            let play_gen_status = self.playback_gen.clone();
+            let status_handle = tokio::spawn(async move {
+                let mut interval = tokio::time::interval(Duration::from_millis(50));
+                loop {
+                    interval.tick().await;
+                    if play_gen_status.load(Ordering::Acquire) != my_play_gen {
+                        break;
+                    }
+                    let status = engine_clone.status();
+                    if play_gen_status.load(Ordering::Acquire) != my_play_gen {
+                        break;
+                    }
+                    if let Some(ref a) = app_status {
+                        let _ = a.emit("kivi://playback-status", &status);
+                    }
+                    if status.state == PlaybackState::Stopped {
+                        break;
+                    }
+                }
+            });
+
+            if let Ok(mut g) = self.playback_forward_task.lock() {
+                *g = Some(forward_handle);
+            }
+            if let Ok(mut g) = self.playback_status_task.lock() {
+                *g = Some(status_handle);
+            }
+
+            if self.playback_gen.load(Ordering::Acquire) != my_play_gen {
+                self.abort_playback_tasks();
+                let _ = engine.stop();
+                return Err("Playback start superseded by newer command".to_string());
+            }
+
+            engine.status()
         };
 
-        if engine.status().state.is_playing() {
-            return Ok(());
-        }
-
-        self.abort_playback_tasks();
-
-        engine.play().map_err(|e| e.to_string())?;
-
-        let app_handle = self.app_handle.lock().await.clone().or(app);
-        let mut rx = engine.subscribe();
-
-        // Spawn task to forward playback telemetry frames to Tauri event emitter
-        let app_forward = app_handle.clone();
-        let forward_handle = tokio::spawn(async move {
-            loop {
-                match rx.recv().await {
-                    Ok(frame) => {
-                        if let Some(ref a) = app_forward {
-                            let _ = a.emit("kivi://telemetry", &frame);
-                        }
-                    }
-                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
-        if let Ok(mut g) = self.playback_forward_task.lock() {
-            *g = Some(forward_handle);
-        }
-
-        // Spawn periodic playback status reporting task
-        let app_status = app_handle.clone();
-        let engine_clone = engine.clone();
-        let status_handle = tokio::spawn(async move {
-            let mut interval = tokio::time::interval(Duration::from_millis(50));
-            loop {
-                interval.tick().await;
-                let status = engine_clone.status();
-                if let Some(ref a) = app_status {
-                    let _ = a.emit("kivi://playback-status", &status);
-                }
-                if status.state == PlaybackState::Stopped {
-                    break;
-                }
-            }
-        });
-        if let Ok(mut g) = self.playback_status_task.lock() {
-            *g = Some(status_handle);
-        }
-
-        let initial_status = engine.status();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &initial_status);
         }
@@ -488,119 +522,75 @@ impl DatalogManager {
         Ok(())
     }
 
-    /// Pauses playback streaming.
-    pub async fn pause_playback(&self) -> Result<(), String> {
+    async fn with_playback_engine<F>(&self, f: F) -> Result<(), String>
+    where
+        F: FnOnce(&PlaybackEngine) -> Result<(), String>,
+    {
         let status = {
             let playback_guard = self.playback.lock().await;
             let engine = playback_guard
                 .as_ref()
                 .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+            f(engine)?;
+            engine.status()
+        };
 
+        if let Some(ref a) = self.resolve_app_handle(None).await {
+            let _ = a.emit("kivi://playback-status", &status);
+        }
+        Ok(())
+    }
+
+    /// Pauses playback streaming.
+    pub async fn pause_playback(&self) -> Result<(), String> {
+        self.with_playback_engine(|engine| {
             // Abort periodic status task so it stops ticking while paused
             if let Ok(mut g) = self.playback_status_task.lock() {
                 if let Some(h) = g.take() {
                     h.abort();
                 }
             }
-
-            engine.pause().map_err(|e| e.to_string())?;
-            engine.status()
-        };
-
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
-            let _ = a.emit("kivi://playback-status", &status);
-        }
-
-        Ok(())
+            engine.pause().map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// Seeks playback cursor to a specific timestamp in milliseconds.
     pub async fn seek_playback(&self, target_ms: u64) -> Result<(), String> {
-        let status = {
-            let playback_guard = self.playback.lock().await;
-            let engine = playback_guard
-                .as_ref()
-                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
-
-            engine.seek_ms(target_ms).map_err(|e| e.to_string())?;
-            engine.status()
-        };
-
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
-            let _ = a.emit("kivi://playback-status", &status);
-        }
-
-        Ok(())
+        self.with_playback_engine(|engine| engine.seek_ms(target_ms).map_err(|e| e.to_string()))
+            .await
     }
 
     /// Sets playback speed multiplier.
     pub async fn set_playback_speed(&self, speed: f32) -> Result<(), String> {
-        let status = {
-            let playback_guard = self.playback.lock().await;
-            let engine = playback_guard
-                .as_ref()
-                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
-
-            engine.set_speed(speed).map_err(|e| e.to_string())?;
-            engine.status()
-        };
-
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
-            let _ = a.emit("kivi://playback-status", &status);
-        }
-
-        Ok(())
+        self.with_playback_engine(|engine| engine.set_speed(speed).map_err(|e| e.to_string()))
+            .await
     }
 
     /// Sets whether playback loops continuously.
     pub async fn set_playback_loop(&self, loop_enabled: bool) -> Result<(), String> {
-        let status = {
-            let playback_guard = self.playback.lock().await;
-            let engine = playback_guard
-                .as_ref()
-                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
-
+        self.with_playback_engine(|engine| {
             engine.set_loop(loop_enabled);
-            engine.status()
-        };
-
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
-            let _ = a.emit("kivi://playback-status", &status);
-        }
-
-        Ok(())
+            Ok(())
+        })
+        .await
     }
 
     /// Stops playback and resets cursor to start.
     pub async fn stop_playback(&self) -> Result<(), String> {
-        let status = {
-            let playback_guard = self.playback.lock().await;
-            let engine = playback_guard
-                .as_ref()
-                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
-
+        self.with_playback_engine(|engine| {
+            self.bump_playback_generation();
             self.abort_playback_tasks();
-
-            engine.stop().map_err(|e| e.to_string())?;
-            engine.status()
-        };
-
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
-            let _ = a.emit("kivi://playback-status", &status);
-        }
-
-        Ok(())
+            engine.stop().map_err(|e| e.to_string())
+        })
+        .await
     }
 
     /// Unloads playback engine from memory.
     pub async fn unload_playback(&self) -> Result<(), String> {
         {
             let mut playback_guard = self.playback.lock().await;
+            self.bump_playback_generation();
             if let Some(engine) = playback_guard.take() {
                 let _ = engine.stop();
             }
@@ -608,8 +598,7 @@ impl DatalogManager {
         }
 
         let status = PlaybackStatus::default();
-        let app_handle = self.app_handle.lock().await.clone();
-        if let Some(ref a) = app_handle {
+        if let Some(ref a) = self.resolve_app_handle(None).await {
             let _ = a.emit("kivi://playback-status", &status);
         }
 
@@ -657,9 +646,7 @@ impl DatalogManager {
 
     /// Handles unexpected or explicit ECU disconnection during recording.
     pub async fn handle_ecu_disconnect(&self, app: Option<AppHandle>) {
-        if let Some(ref a) = app {
-            *self.app_handle.lock().await = Some(a.clone());
-        }
+        let app_handle = self.resolve_app_handle(app).await;
 
         let mut buf = self.buffer.lock().await;
         self.abort_recording_task();
@@ -667,7 +654,6 @@ impl DatalogManager {
             let _ = buf.interrupt("ECU disconnected during recording");
             let status = buffer_recorder_status(&buf);
             drop(buf);
-            let app_handle = self.app_handle.lock().await.clone().or(app);
             if let Some(ref a) = app_handle {
                 let _ = a.emit("kivi://datalog-status", &status);
             }

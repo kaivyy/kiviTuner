@@ -1078,6 +1078,14 @@ pub async fn import_files_batch_smart_cmd(
     import_files_batch_smart_inner(&files, Some(app), &state).await
 }
 
+pub(crate) fn verify_map_defs_against_rom(
+    rom_bytes: &[u8],
+    maps: &[MapDef],
+) -> DetailedContentVerdict {
+    let specs = specs_from_map_defs(maps);
+    verify_tables_detailed(rom_bytes, &specs)
+}
+
 pub fn verify_workspace_definitions_inner(
     state: &AppState,
 ) -> Result<DetailedContentVerdict, String> {
@@ -1087,8 +1095,7 @@ pub fn verify_workspace_definitions_inner(
         let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
         (mem.as_slice().to_vec(), maps_guard.clone())
     };
-    let specs = specs_from_map_defs(&maps);
-    Ok(verify_tables_detailed(&rom_bytes, &specs))
+    Ok(verify_map_defs_against_rom(&rom_bytes, &maps))
 }
 
 #[tauri::command]
@@ -1123,6 +1130,14 @@ fn map_spans_for_rom(maps: &[MapDef], rom_len: usize) -> Vec<(usize, usize)> {
     spans
 }
 
+pub(crate) fn analyze_rom_memory_map_with_maps(
+    rom_bytes: &[u8],
+    maps: &[MapDef],
+) -> RomMemoryMap {
+    let spans = map_spans_for_rom(maps, rom_bytes.len());
+    analyze_rom_memory_map(rom_bytes, &spans)
+}
+
 pub fn analyze_workspace_memory_map_inner(
     doc_id: Option<&str>,
     state: &AppState,
@@ -1151,8 +1166,7 @@ pub fn analyze_workspace_memory_map_inner(
             }
         }
     };
-    let spans = map_spans_for_rom(&maps, rom_bytes.len());
-    Ok(analyze_rom_memory_map(&rom_bytes, &spans))
+    Ok(analyze_rom_memory_map_with_maps(&rom_bytes, &maps))
 }
 
 #[tauri::command]

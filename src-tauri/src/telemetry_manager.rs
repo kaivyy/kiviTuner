@@ -106,6 +106,11 @@ impl TelemetryManager {
         }
     }
 
+    /// Returns the current monotonic connection generation counter.
+    pub fn current_connection_gen(&self) -> u64 {
+        self.connection_gen.load(Ordering::Acquire)
+    }
+
     /// Registers or clears the active parsed ADX acquisition document for live streaming.
     pub async fn set_active_adx(&self, doc: Option<AdxDocument>) {
         let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -328,7 +333,6 @@ impl TelemetryManager {
         let subscribe_res = {
             let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
             if self.connection_gen.load(Ordering::Acquire) != my_gen {
-                st.connecting = false;
                 Err(())
             } else {
                 st.connecting = false;
@@ -345,6 +349,15 @@ impl TelemetryManager {
                 return Err("Connection cancelled by concurrent disconnect".to_string());
             }
         };
+
+        // Hold forward_task across generation check, Connected event, and handle store so disconnect()
+        // either precedes this critical section or follows it and aborts the stored handle.
+        let mut ft = self.forward_task.lock().await;
+        if self.connection_gen.load(Ordering::Acquire) != my_gen {
+            drop(ft);
+            let _ = driver.disconnect().await;
+            return Err("Connection superseded by newer request".to_string());
+        }
 
         if let Some(ref app) = app_handle {
             let _ = app.emit(
@@ -365,10 +378,12 @@ impl TelemetryManager {
                 }
                 match rx.recv().await {
                     Ok(frame) => {
+                        let mut lf = latest_frame.lock().await;
                         if connection_gen.load(Ordering::Acquire) != my_gen {
                             return;
                         }
-                        *latest_frame.lock().await = Some(frame.clone());
+                        *lf = Some(frame.clone());
+                        drop(lf);
                         if let Some(ref a) = app {
                             let _ = a.emit("kivi://telemetry", &frame);
                         }
@@ -383,7 +398,11 @@ impl TelemetryManager {
                 }
             }
         });
-        *self.forward_task.lock().await = Some(handle);
+        if let Some(prev_task) = ft.take() {
+            prev_task.abort();
+        }
+        *ft = Some(handle);
+        drop(ft);
 
         Ok(identity)
     }
