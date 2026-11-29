@@ -10,6 +10,7 @@ import {
   bridgeVerifyXdfChecksumSpecs,
   bridgeRepairXdfChecksumSpecs,
   bridgeSaveBinData,
+  bridgeGetRomBaseAddress,
 } from '../../lib/tauriBridge.ts';
 import { bridgeBulkEditMaps, checkLocalSignatureMatch } from '../../lib/workbenchBridge.ts';
 import {
@@ -396,6 +397,9 @@ export function createDefsAndRomSlice(
       const prevExt = extractExtendedXdfMeta(get());
       const nextSig = checkLocalSignatureMatch(data, prevPatches) ?? prevExt.xdfSignatureMatch;
       const summary = await bridgeGetRomSessionSummary();
+      const syncedBase = summary
+        ? (summary.base_address ?? null)
+        : await bridgeGetRomBaseAddress();
       if (myDocSeq !== rt.docOpSeq) return hashes;
       const activeDoc = summary?.documents.find((d) => d.is_active) ?? null;
       const label = meta?.label ?? activeDoc?.label ?? 'Primary ROM';
@@ -414,6 +418,7 @@ export function createDefsAndRomSlice(
         romData: null,
         originalRomData: null,
         hashes,
+        romBaseAddress: syncedBase,
         romRevision: state.romRevision + 1,
         undoStatus: summary?.undo ?? emptyUndoStatus(),
         romDocuments: summary?.documents ?? [],

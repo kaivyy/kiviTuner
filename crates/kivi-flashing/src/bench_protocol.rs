@@ -333,41 +333,18 @@ pub struct CvnCorrectionEngine;
 impl CvnCorrectionEngine {
     pub const CRC32_POLY: u32 = 0xEDB8_8320;
 
-    /// Compile-time precomputed IEEE 802.3 CRC32 lookup table.
-    const fn generate_crc32_table() -> [u32; 256] {
-        let mut table = [0u32; 256];
-        let mut i = 0;
-        while i < 256 {
-            let mut c = i as u32;
-            let mut j = 0;
-            while j < 8 {
-                if c & 1 != 0 {
-                    c = Self::CRC32_POLY ^ (c >> 1);
-                } else {
-                    c >>= 1;
-                }
-                j += 1;
-            }
-            table[i] = c;
-            i += 1;
-        }
-        table
-    }
-
-    const CRC32_TABLE: [u32; 256] = Self::generate_crc32_table();
-
     /// Calculate raw CRC32 with arbitrary initial and final XOR parameters.
+    ///
+    /// `crc32fast::Hasher::new_with_initial(x)` seeds its internal register as `!x`
+    /// and `.finalize()` returns `!state`, so passing `!init` recovers the uncomplemented
+    /// register value before applying `xor_out`.
     pub fn crc32_raw(data: &[u8], init: u32, xor_out: u32) -> u32 {
-        let mut crc = init;
-        for &b in data {
-            crc = Self::CRC32_TABLE[((crc ^ (b as u32)) & 0xFF) as usize] ^ (crc >> 8);
-        }
-        crc ^ xor_out
+        (!kivi_checksum::primitives::compute_crc32_with_initial(data, !init)) ^ xor_out
     }
 
     /// Calculate SAE J1979 Mode 09 PID 06 CVN using True CRC32 (IEEE 802.3 / Bosch MEVD17 standard).
     pub fn calculate_calibration_cvn(calibration_data: &[u8]) -> u32 {
-        Self::crc32_raw(calibration_data, 0xFFFF_FFFF, 0xFFFF_FFFF)
+        kivi_checksum::primitives::compute_crc32(calibration_data)
     }
 
     /// Reverses 1 bit of CRC32 accumulator when stepped with a zero bit.

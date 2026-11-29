@@ -120,6 +120,10 @@ export interface XdfChecksumResult {
   store_address: number;
   stored: number;
   computed: number;
+  stored_hex?: string;
+  computed_hex?: string;
+  storedU64Hex?: string;
+  computedU64Hex?: string;
   width_bits: number;
   ok: boolean;
 }

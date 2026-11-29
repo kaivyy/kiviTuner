@@ -280,3 +280,31 @@ test('external checksum plugin error contains neither proprietary names nor brow
   assert.doesNotThrow(() => validateXdfChecksumPluginTs(null, 'checksumbuiltin.dll'));
   assert.throws(() => validateXdfChecksumPluginTs(null, 'UnknownExternalPlugin.dll'), /External XDF checksum plugin module/);
 });
+
+test('verifyXdfChecksumTs exposes full un-narrowed 64-bit hex strings via storedU64Hex and computedU64Hex', () => {
+  // 0x123456789ABCDEF1 exceeds Number.MAX_SAFE_INTEGER (2^53 - 1) and loses low bits as Number
+  const rom = new Uint8Array(16);
+  // First 8 bytes as LE u64: 0x123456789ABCDEF1
+  const val = 0x123456789abcdef1n;
+  for (let i = 0; i < 8; i++) {
+    rom[i] = Number((val >> BigInt(i * 8)) & 0xffn);
+  }
+  // Store identical LE u64 at offset 8..16
+  rom.set(rom.subarray(0, 8), 8);
+
+  const spec64 = makeSpec({
+    id: 'u64_precision',
+    start_address: 0,
+    end_address: 15,
+    store_address: 8,
+    data_bits: 64,
+    sum_bits: 64,
+    little_endian: true,
+    calculation_method: 'Sum',
+  });
+
+  const outcome = verifyXdfChecksumTs(rom, spec64);
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.storedU64Hex, '0x123456789ABCDEF1');
+  assert.equal(outcome.computedU64Hex, '0x123456789ABCDEF1');
+});

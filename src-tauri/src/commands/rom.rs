@@ -61,14 +61,6 @@ pub fn load_bin_data_inner(data: &[u8], state: &AppState) -> Result<BinaryHashes
     load_bin_data_with_meta(data, None, None, state)
 }
 
-pub fn load_bin_file_inner(path: &str, state: &AppState) -> Result<BinaryHashes, String> {
-    let data = super::read_bounded_file_bytes(path, super::MAX_FILE_READ_BYTES)?;
-    let label = std::path::Path::new(path)
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned());
-    load_bin_data_with_meta(&data, label.as_deref(), Some(path), state)
-}
-
 /// Reads the base address of the loaded ROM, or `None` when unknown.
 ///
 /// A raw `.bin` has no inherent absolute address, so this is `None` until the
@@ -205,11 +197,6 @@ pub fn hydrate_workspace_axes_inner(
     }
     drop(mem_guard);
     Ok(maps)
-}
-
-pub fn parse_xdf_file_inner(path: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
-    let content = super::read_bounded_file_string(path, super::MAX_FILE_READ_BYTES)?;
-    parse_xdf_content_inner(&content, state)
 }
 
 /// Byte offset of cell `(row, col)` inside a table.
@@ -810,18 +797,6 @@ pub fn save_bin_data_inner(state: &AppState) -> Result<Vec<u8>, String> {
     }
 }
 
-pub fn save_and_fix_checksum_inner(state: &AppState) -> Result<Vec<u8>, String> {
-    let mut mem_guard = super::lock_or_err(&state.memory, "memory")?;
-    let mut undo_guard = super::lock_or_err(&state.undo, "undo")?;
-    let mem = mem_guard
-        .as_mut()
-        .ok_or_else(|| "No binary loaded".to_string())?;
-    if fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")? {
-        state.bump_rom();
-    }
-    Ok(mem.as_slice().to_vec())
-}
-
 /// Outcome of comparing the active ROM buffer against a reference buffer.
 ///
 /// This is a pure in-memory comparison; it never talks to hardware. The
@@ -902,23 +877,8 @@ pub fn verify_rom_against_reference_inner(
 // Tauri commands exposed over IPC:
 
 #[tauri::command]
-pub fn load_bin_data(data: Vec<u8>, state: State<'_, AppState>) -> Result<BinaryHashes, String> {
-    load_bin_data_inner(&data, &state)
-}
-
-#[tauri::command]
-pub fn load_bin_file(path: String, state: State<'_, AppState>) -> Result<BinaryHashes, String> {
-    load_bin_file_inner(&path, &state)
-}
-
-#[tauri::command]
 pub fn parse_xdf_content(xml: String, state: State<'_, AppState>) -> Result<Vec<MapDef>, String> {
     parse_xdf_content_inner(&xml, &state)
-}
-
-#[tauri::command]
-pub fn parse_xdf_file(path: String, state: State<'_, AppState>) -> Result<Vec<MapDef>, String> {
-    parse_xdf_file_inner(&path, &state)
 }
 
 #[tauri::command]
@@ -956,11 +916,6 @@ pub fn fix_checksum_keihin(state: State<'_, AppState>) -> Result<bool, String> {
     fix_checksum_keihin_inner(&state)
 }
 
-#[tauri::command]
-pub fn save_bin_data(state: State<'_, AppState>) -> Result<Vec<u8>, String> {
-    save_bin_data_inner(&state)
-}
-
 /// Returns the loaded ROM's base address, or `null` when unknown.
 #[tauri::command]
 pub fn get_rom_base_address(state: State<'_, AppState>) -> Result<Option<u32>, String> {
@@ -971,11 +926,6 @@ pub fn get_rom_base_address(state: State<'_, AppState>) -> Result<Option<u32>, S
 #[tauri::command]
 pub fn set_rom_base_address(base: Option<u32>, state: State<'_, AppState>) -> Result<(), String> {
     set_rom_base_address_inner(base, &state)
-}
-
-#[tauri::command]
-pub fn save_and_fix_checksum(state: State<'_, AppState>) -> Result<Vec<u8>, String> {
-    save_and_fix_checksum_inner(&state)
 }
 
 /// Compares the active ROM buffer against a reference (e.g. a saved backup).

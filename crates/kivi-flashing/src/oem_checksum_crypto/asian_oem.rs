@@ -4,18 +4,7 @@ pub struct SimkAndSmartraEngine;
 impl SimkAndSmartraEngine {
     /// Reflected `CRC16-ARC` (`0xA001` polynomial) with arbitrary initial 16-bit seed.
     pub fn crc16_arc_reflected(data: &[u8], initial_seed: u16) -> u16 {
-        let mut crc = initial_seed;
-        for &b in data {
-            crc ^= b as u16;
-            for _ in 0..8 {
-                if (crc & 1) != 0 {
-                    crc = (crc >> 1) ^ 0xA001;
-                } else {
-                    crc >>= 1;
-                }
-            }
-        }
-        crc
+        kivi_checksum::primitives::crc16_arc(data, initial_seed)
     }
 
     /// Computes and fixes a chained multi-zone `SIMK` checksum given `(cks_address, init_address, zones)`.

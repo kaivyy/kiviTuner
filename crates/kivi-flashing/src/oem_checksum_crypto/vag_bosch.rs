@@ -4,18 +4,7 @@ pub struct SimosChecksumAndCrypto;
 impl SimosChecksumAndCrypto {
     /// Non-reflected `CRC32` (`poly = 0x04C11DB7`, `init = 0x0`, `xor_out = 0x0`) used by Simos 18.
     pub fn crc32_vw_mpeg2(data: &[u8], init_crc: u32) -> u32 {
-        let mut crc = init_crc;
-        for &b in data {
-            crc ^= (b as u32) << 24;
-            for _ in 0..8 {
-                if (crc & 0x8000_0000) != 0 {
-                    crc = (crc << 1) ^ 0x04C1_1DB7;
-                } else {
-                    crc <<= 1;
-                }
-            }
-        }
-        crc
+        kivi_checksum::primitives::crc32_unreflected(data, 0x04C1_1DB7, init_crc, 0)
     }
 
     /// Simos Counter-XOR stream transformation (`simos_xor.py`): `out[i] = data[i] ^ (i as u8)`.
@@ -202,18 +191,7 @@ impl DsgMechatronicCryptoAndChecksum {
 
     /// Standard IEEE 802.3 reflected `CRC32`.
     pub fn crc32_ieee(data: &[u8]) -> u32 {
-        let mut crc = 0xFFFF_FFFFu32;
-        for &b in data {
-            crc ^= b as u32;
-            for _ in 0..8 {
-                if (crc & 1) != 0 {
-                    crc = (crc >> 1) ^ 0xEDB8_8320;
-                } else {
-                    crc >>= 1;
-                }
-            }
-        }
-        !crc
+        kivi_checksum::primitives::compute_crc32(data)
     }
 
     /// Validates and fixes the `DSG JAMCRC` (`0xFFFF_FFFF - crc32_ieee(data[..len-4])`) stored as LE `u32` at `len - 4`.

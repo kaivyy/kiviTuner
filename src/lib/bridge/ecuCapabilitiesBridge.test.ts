@@ -33,5 +33,28 @@ describe('ecuCapabilitiesBridge', () => {
         12
       );
     }
+
+    const edc16 = matrix.profiles.find((p) => p.family.includes('EDC16'));
+    assert.ok(edc16);
+    assert.ok(edc16.platforms.includes('BMW EDC16C31/35'));
+    assert.equal(edc16.domains[0].summary, 'EDC16/MED9 marker + MPC5xx ROM size classification');
+
+    const edc17 = matrix.profiles.find((p) => p.family.includes('EDC17'));
+    assert.ok(edc17);
+    assert.equal(edc17.domains[0].summary, 'TC17xx signature + flash block layout fingerprint');
+    assert.equal(
+      edc17.domains[6].summary,
+      'CRC-32C & TriCore TPROT block specs (some variants flasher-signed)'
+    );
+
+    const siemens = matrix.profiles.find((p) => p.manufacturer === 'Siemens / Continental');
+    assert.ok(siemens?.platforms.includes('Opel Simtec56'));
+
+    const legacy = matrix.profiles.find((p) => p.manufacturer === 'Legacy & Embedded MCU');
+    assert.ok(legacy);
+    assert.equal(
+      legacy.domains[10].summary,
+      'Ostrich 2.0 protocol codec implemented; socket/USB unverified offline'
+    );
   });
 });

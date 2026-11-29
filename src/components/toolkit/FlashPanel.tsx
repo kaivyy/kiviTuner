@@ -71,10 +71,12 @@ import {
 } from './flashController';
 import { FlashTransportSection } from './FlashTransportSection';
 import { FlashSafetyFlightCard } from './FlashSafetyFlightCard';
+import { FlashSafetyChecklist } from './FlashSafetyChecklist';
 import { FlashDiagnosticsSection } from './FlashDiagnosticsSection';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
+  bridgeConfirmFlashSafetyContext,
   bridgeConfigureFlashSession,
   bridgeDumpEcuStream,
   bridgeDumpEcuUds23Stream,
@@ -210,6 +212,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   const [udsDumpState, setUdsDumpState] = useState<FlashState<UdsDumpPayload> | null>(null);
   const [flashState, setFlashState] = useState<FlashState<FlashResultPayload> | null>(null);
   const [confirmText, setConfirmText] = useState('');
+  const [safetyKnownEcu, setSafetyKnownEcu] = useState(false);
+  const [safetyStockBackup, setSafetyStockBackup] = useState(false);
+  const [safetyChecksumEnabled, setSafetyChecksumEnabled] = useState(true);
+  const [safetyContextError, setSafetyContextError] = useState<string | null>(null);
   const [protocolKind, setProtocolKind] = useState<SessionProtocolChoice['kind']>('uds_standard');
   const [klineFastBaud, setKlineFastBaud] = useState(true);
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
@@ -835,8 +841,39 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     }
   }, [startAddr, readLen, blockSize, onDumped, refreshRomSession, pushLog, recordStreamProgress]);
 
+  const syncSafetyContext = useCallback(
+    async (known: boolean, stock: boolean, checksum: boolean): Promise<boolean> => {
+      setSafetyKnownEcu(known);
+      setSafetyStockBackup(stock);
+      setSafetyChecksumEnabled(checksum);
+      if (!isDesktopApp()) {
+        setSafetyContextError(null);
+        return true;
+      }
+      const err = await bridgeConfirmFlashSafetyContext({
+        isKnownEcu: known,
+        stockWrittenFirst: stock,
+        expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
+        checksumCorrectionEnabled: checksum,
+      });
+      setSafetyContextError(err);
+      if (err) {
+        pushLog('warn', `Flash safety confirmation: ${err}`);
+        return false;
+      }
+      pushLog(
+        'info',
+        `Flash safety context updated (knownEcu=${known}, stockBaseline=${stock}, checksumGuard=${checksum}).`
+      );
+      return true;
+    },
+    [activeRomBytes, pushLog]
+  );
+
   const handleFlash = useCallback(async () => {
-    if (!hasRom || busyRef.current || writeBoundaryError) return;
+    if (!hasRom || busyRef.current || writeBoundaryError || !safetyKnownEcu || !safetyStockBackup) {
+      return;
+    }
     busyRef.current = true;
     setActiveOp('flash');
     milestoneRef.current = { lastStage: '', lastBucket: -1 };
@@ -847,6 +884,21 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       `Starting ECU write: ${formatByteSize(activeRomBytes)} @ ${formatHexAddr(address, 5)} (block ${formatByteSize(block)}). Do not interrupt power.`
     );
     try {
+      if (isDesktopApp()) {
+        const safetyErr = await bridgeConfirmFlashSafetyContext({
+          isKnownEcu: safetyKnownEcu,
+          stockWrittenFirst: safetyStockBackup,
+          expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
+          checksumCorrectionEnabled: safetyChecksumEnabled,
+        });
+        if (safetyErr) {
+          setSafetyContextError(safetyErr);
+          setFlashState({ kind: 'error', message: safetyErr });
+          pushLog('error', `Pre-flash safety gate blocked write: ${safetyErr}`);
+          return;
+        }
+        setSafetyContextError(null);
+      }
       if (!rom && romLoaded) {
         setStreamProgress({
           stage: 'preparing',
@@ -902,6 +954,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   }, [
     hasRom,
     writeBoundaryError,
+    safetyKnownEcu,
+    safetyStockBackup,
+    safetyChecksumEnabled,
     startAddr,
     blockSize,
     activeRomBytes,
@@ -926,6 +981,8 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     transportCanFlash(transport) &&
     activeDevice !== null &&
     hasRom &&
+    safetyKnownEcu &&
+    safetyStockBackup &&
     confirmText.trim() === CONFIRM_WORD &&
     Number.isInteger(parsedStart) &&
     parsedStart >= 0 &&
@@ -1354,6 +1411,15 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
                 )}
               </div>
             )}
+            <FlashSafetyChecklist
+              knownEcu={safetyKnownEcu}
+              stockBackup={safetyStockBackup}
+              checksumEnabled={safetyChecksumEnabled}
+              error={safetyContextError}
+              onUpdate={(known, stock, checksum) => {
+                void syncSafetyContext(known, stock, checksum);
+              }}
+            />
             <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
               <span>
                 Type <code className="rounded bg-kiviElevated px-1 font-mono">{CONFIRM_WORD}</code> to

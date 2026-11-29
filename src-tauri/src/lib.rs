@@ -58,17 +58,12 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::load_bin_data,
-            commands::load_bin_file,
             commands::parse_xdf_content,
-            commands::parse_xdf_file,
             commands::extract_map_matrix,
             commands::extract_original_map_matrix,
             commands::update_map_matrix,
             commands::verify_checksum_keihin,
             commands::fix_checksum_keihin,
-            commands::save_bin_data,
-            commands::save_and_fix_checksum,
             commands::get_rom_base_address,
             commands::set_rom_base_address,
             commands::verify_rom_against_reference,

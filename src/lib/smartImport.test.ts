@@ -2,7 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MapDef } from '../types/kivi.ts';
 import { verifyTablesDetailedLocal } from './pairVerifyLocal.ts';
-import { analyzeRomMemoryMapLocal } from './memoryMapLocal.ts';
+import {
+  analyzeRomMemoryMapLocal,
+  mapSpansFromDefs,
+  regionKindLabel,
+} from './memoryMapLocal.ts';
 import {
   bridgeImportFilesBatchSmart,
   bridgeInspectFileSmart,
@@ -174,4 +178,60 @@ test('bridgeImportFilesBatchSmart loads ROM before XDF in browser fallback and g
   assert.equal(adxOut.localDatalogCsv, null);
   assert.equal(adxOut.adx_document?.title, 'Bench ADX');
   assert.equal(adxOut.inspections[0].summary_label, '1 values, 0 commands');
+});
+
+test('sniffFileKindLocal requires WinOLS File magic header before classifying OLS projects', () => {
+  const bogus = new Uint8Array(64);
+  bogus[0] = 0x0b;
+  assert.notEqual(sniffFileKindLocal('fake.bin', bogus).kind, 'ols_project');
+
+  const valid = new Uint8Array(64);
+  valid[0] = 0x0b;
+  valid.set(new TextEncoder().encode('WinOLS File'), 4);
+  valid[15] = 0;
+  assert.equal(sniffFileKindLocal('project.bin', valid).kind, 'ols_project');
+});
+
+test('memoryMapLocal aligns mapSpansFromDefs stride math, region labels, and SuperH arch hint', () => {
+  assert.equal(regionKindLabel('encrypted_or_compressed'), 'Encrypted / Compressed');
+  assert.equal(regionKindLabel('descriptor_or_pointers'), 'Pointer & Descriptor Tables');
+  assert.equal(regionKindLabel('trailer_checksum'), 'Checksum & Trailer');
+
+  const stridedMap: MapDef = {
+    id: 'strided',
+    name: 'Strided Table',
+    category: 'Fuel',
+    address: 0x100,
+    rows: 4,
+    cols: 4,
+    dtype: 'u16',
+    endian: 'little',
+    column_major: false,
+    major_stride_bits: 128,
+    minor_stride_bits: 0,
+    scaling: { equation: 'X', unit: '', decimals: 0 },
+  };
+  const spans = mapSpansFromDefs([stridedMap], 4096);
+  assert.deepStrictEqual(spans, [[0x100, 0x100 + 64]]);
+
+  const colStridedMap: MapDef = {
+    ...stridedMap,
+    id: 'col-strided',
+    rows: 2,
+    cols: 5,
+    column_major: true,
+    major_stride_bits: 64,
+  };
+  assert.deepStrictEqual(mapSpansFromDefs([colStridedMap], 4096), [[0x100, 0x100 + 40]]);
+
+  // Embed SuperH RTS + NOP bigrams inside non-blank ROM to verify CPU arch detection
+  const shRom = new Uint8Array(4096).fill(0xff);
+  for (let off = 0x200; off < 0x300; off += 4) {
+    shRom[off] = 0x00;
+    shRom[off + 1] = 0x0b;
+    shRom[off + 2] = 0x00;
+    shRom[off + 3] = 0x09;
+  }
+  const shMap = analyzeRomMemoryMapLocal(shRom, []);
+  assert.equal(shMap.arch, 'super_h');
 });

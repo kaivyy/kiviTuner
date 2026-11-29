@@ -170,3 +170,14 @@ test('Phase 2 and Phase 3 OBD, UDS, and motorcycle diagnostic bridges return nul
   assert.equal(await bridgeDiagMotoClearDtcs('suzuki_sds'), null);
   assert.equal(await bridgeDiagMotoHondaEcmId(), null);
 });
+
+test('confirming flash safety context reports no desktop backend cleanly in browser', async () => {
+  const { bridgeConfirmFlashSafetyContext } = await import('./flashBridge.ts');
+  const err = await bridgeConfirmFlashSafetyContext({
+    isKnownEcu: true,
+    stockWrittenFirst: true,
+    expectedRomSize: 65536,
+    checksumCorrectionEnabled: true,
+  });
+  assert.match(err as string, /no desktop backend/i);
+});

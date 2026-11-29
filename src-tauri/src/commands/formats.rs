@@ -158,7 +158,9 @@ fn commit_maps_if_requested(
     };
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         *maps_guard = maps.to_vec();
+        *xdf_defs_guard = None;
         state.bump_maps();
     }
     Ok(hashes)

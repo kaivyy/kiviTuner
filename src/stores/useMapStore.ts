@@ -4,6 +4,7 @@ import {
   isDesktopApp,
   bridgeExtractMapMatrix,
   bridgeHydrateWorkspaceAxes,
+  bridgeSetRomBaseAddress,
   bridgeUpdateMapMatrix,
 } from '../lib/tauriBridge.ts';
 import {
@@ -83,15 +84,21 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
   ...(createCellEditsSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
   ...(createSessionAndProjectSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
 
-  setRomBaseAddress: (address) =>
+  setRomBaseAddress: (address) => {
+    let accepted = false;
     set((state) => {
       // An address describes a specific ROM. Without one there is nothing to
       // attach it to, so refuse rather than hold an orphaned value.
       if (!state.romLoaded && !state.romData) return state;
+      accepted = true;
       const activeSlot = getActiveBrowserSlot(state.activeDocId);
       if (activeSlot) activeSlot.baseAddress = address;
       return { romBaseAddress: address };
-    }),
+    });
+    if (accepted && isDesktopApp()) {
+      void bridgeSetRomBaseAddress(address);
+    }
+  },
 
 
   updateMatrix: async (mapDef, matrix) => {

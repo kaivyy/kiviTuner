@@ -417,6 +417,7 @@ export function sniffFileKindLocal(
     bytes[1] === 0 &&
     bytes[2] === 0 &&
     bytes[3] === 0 &&
+    decodeUtf8OrLatin1(bytes.subarray(4, 15)) === 'WinOLS File' &&
     bytes[15] === 0
   ) {
     return { kind: 'ols_project', confidence: 0.96, reason: 'Matched OLS project binary signature' };

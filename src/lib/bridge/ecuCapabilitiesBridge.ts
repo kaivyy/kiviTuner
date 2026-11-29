@@ -120,8 +120,8 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'K-Line & J2534 drivers awaiting physical interface'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('Bosch', 'EDC16 / MED9 (MPC5xx)', ['VAG TDI CR/PD', 'BMW EDC16', 'MB EDC16'], [
-        ['offline_ready', 'EDC16/MED9 marker + MPC5xx ROM classification'],
+      makeProfile('Bosch', 'EDC16 / MED9 (MPC5xx)', ['VAG TDI CR/PD', 'BMW EDC16C31/35', 'MB EDC16'], [
+        ['offline_ready', 'EDC16/MED9 marker + MPC5xx ROM size classification'],
         ['offline_ready', 'XDF XML, A2L, DAMOS, OLS, KP'],
         ['offline_ready', 'Raw BIN, SGO, FRF/ODX (key required)'],
         ['offline_ready', 'BaseOffset & segment-aware address mapping'],
@@ -135,20 +135,20 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
       makeProfile('Bosch', 'EDC17 / MED17 (TriCore TC17xx)', ['VAG/BMW/MB/PSA TriCore'], [
-        ['offline_ready', 'TC17xx signature + flash block fingerprint'],
+        ['offline_ready', 'TC17xx signature + flash block layout fingerprint'],
         ['offline_ready', 'A2L, DAMOS, OLS, KP, XDF XML'],
         ['offline_ready', 'BIN, SGO, FRF/ODX (decryption key required)'],
         ['offline_ready', '0x80000000/0xA0000000 TriCore physical -> BIN'],
         ['offline_ready', 'Heuristic + signature-assisted descriptor discovery'],
         ['offline_ready', 'Full calibration solver & compare'],
-        ['partial', 'CRC-32C & TriCore TPROT block specs'],
+        ['partial', 'CRC-32C & TriCore TPROT block specs (some variants flasher-signed)'],
         ['offline_ready', '32-bit TriCore DTC path + switch tables'],
         ['offline_ready', 'UDS DIDs & CSV telemetry logging'],
         ['partial', 'ISO-TP, DoIP & UDS security codec offline'],
         ['blocked_hardware_unavailable', 'DoIP / J2534 / SocketCAN await physical ECU'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('Siemens / Continental', 'MS41 / MS42 / MS43 / MS45, Simos, EMS2000, PPD1, SID80x, Simtec56', ['BMW E36/E46', 'VAG Simos/PPD', 'PSA SID80x', 'Mini EMS2000'], [
+      makeProfile('Siemens / Continental', 'MS41 / MS42 / MS43 / MS45, Simos, EMS2000, PPD1, SID80x, Simtec56', ['BMW E36/E46', 'VAG Simos/PPD', 'PSA SID80x', 'Mini EMS2000', 'Opel Simtec56'], [
         ['offline_ready', 'BMW cal ID & Simos/EMS2K/PPD/SID80x/Simtec56 fingerprint'],
         ['offline_ready', 'XDF XML, ECU XML, OLS, KP'],
         ['offline_ready', 'Raw BIN, BMW SP-Daten container, SGO/FRF'],
@@ -218,7 +218,7 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'K-Line USB-UART awaits physical harness'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('GM / Delco', 'P01 / P59 / E38 / E39 / E67 / E92', ['GM LS/LT'], [
+      makeProfile('GM / Delco', 'P01 / P59 / E38 / E39 / E67 / E92', ['GM LS1/LS3/LT1/LT4'], [
         ['offline_ready', 'Delco size + marker + E92 RLE identification'],
         ['offline_ready', 'XDF XML, CAX/CSV, ECU XML'],
         ['offline_ready', 'Raw BIN, GM E92 RLE stream'],
@@ -232,7 +232,7 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'J2534/CAN transport awaits physical tool'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('Ford', 'EEC-V / VBF / PHF PowerPC & MPC', ['Ford/Mazda/JLR'], [
+      makeProfile('Ford', 'EEC-V / VBF / PHF PowerPC & MPC', ['Ford Falcon/Mustang/Focus', 'Mazda', 'JLR'], [
         ['offline_ready', 'Ford VID block & PHF/VBF header parser'],
         ['offline_ready', 'XDF XML, Strategy CSV, ECU XML'],
         ['offline_ready', 'VBF, binary PHF, BIN, HEX'],
@@ -246,7 +246,7 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'J2534/ELM327 awaits physical vehicle interface'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('Magneti Marelli', 'IAW 1AP / 1AV / 4LV (M68K) / MJD 6JF', ['VW/Seat IAW4LV', 'PSA/Fiat IAW', 'Fiat/Opel MJD6JF'], [
+      makeProfile('Magneti Marelli', 'IAW 1AP / 1AV / 4LV (M68K) / MJD 6JF', ['VW/Seat 1.4 16V IAW4LV', 'PSA/Fiat IAW 1AP/1AV', 'Fiat/Opel 1.3 MJD6JF'], [
         ['offline_ready', 'IAW 1AP/1AV/MJD6JF + 16-bit byte-swapped M68K IAW4LV decode'],
         ['offline_ready', 'XDF XML, ECU XML, OLS, KP, CSV'],
         ['offline_ready', 'Raw BIN, Intel HEX, SREC'],
@@ -260,7 +260,7 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['blocked_hardware_unavailable', 'K-Line / CAN J2534 awaits physical interface'],
         ['blocked_hardware_unavailable', 'BLOCKED - HARDWARE UNAVAILABLE'],
       ]),
-      makeProfile('Delphi / Delco', 'Multec & Multec S (HSFI)', ['Opel / Vauxhall HSFI', 'GM Legacy Multec'], [
+      makeProfile('Delphi / Delco', 'Multec & Multec S (HSFI)', ['Opel / Vauxhall Z14XE / Z16XE', 'GM Legacy Multec'], [
         ['offline_ready', 'DELCO0100 / MULTEC / MULTEC S & part-number identification'],
         ['offline_ready', 'XDF XML, ECU XML, CSV'],
         ['offline_ready', 'Raw BIN, Intel HEX, SREC'],
@@ -285,7 +285,7 @@ export function buildFallbackEcuCapabilityMatrix(): EcuCapabilityMatrix {
         ['offline_ready', 'ALDL / early OBDI blink codes in ADX'],
         ['offline_ready', 'ADX scriptable serial/ALDL stream + Ostrich'],
         ['partial', 'ALDL 160/8192 baud & serial ADX framing'],
-        ['simulated_only', 'Ostrich 2.0 protocol codec implemented; hardware offline'],
+        ['simulated_only', 'Ostrich 2.0 protocol codec implemented; socket/USB unverified offline'],
         ['unsupported', 'UV-EPROM/OTP requires external programmer or Ostrich emulator'],
       ]),
     ],

@@ -213,3 +213,50 @@ fn the_cvn_changes_with_the_rom_contents() {
     let b = CvnCorrectionEngine::calculate_calibration_cvn(&[0x01u8; 128]);
     assert_ne!(a, b, "different calibration data must give a different CVN");
 }
+
+#[test]
+fn crc32_raw_matches_bitwise_ieee_table_across_seeds_and_balancer_restores_cvn() {
+    fn ref_crc32_raw(data: &[u8], init: u32, xor_out: u32) -> u32 {
+        let mut crc = init;
+        for &b in data {
+            crc ^= b as u32;
+            for _ in 0..8 {
+                crc = if (crc & 1) != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        crc ^ xor_out
+    }
+
+    let payloads: [&[u8]; 4] = [b"", b"1", b"123456789", &[0x12, 0x34, 0xAB, 0xCD, 0xEF, 0x55]];
+    let params = [
+        (0u32, 0u32),
+        (0xFFFF_FFFF, 0xFFFF_FFFF),
+        (0x1234_5678, 0x9ABC_DEF0),
+        (0xFFFF_FFFF, 0x0000_0000),
+    ];
+    for payload in payloads {
+        for &(init, xor_out) in &params {
+            assert_eq!(
+                CvnCorrectionEngine::crc32_raw(payload, init, xor_out),
+                ref_crc32_raw(payload, init, xor_out),
+                "mismatch for len={} init={init:#x} xor={xor_out:#x}",
+                payload.len()
+            );
+        }
+    }
+    assert_eq!(CvnCorrectionEngine::calculate_calibration_cvn(b"123456789"), 0xCBF4_3926);
+
+    let stock = vec![0x42u8; 64];
+    let target_cvn = CvnCorrectionEngine::calculate_calibration_cvn(&stock);
+    let mut tuned = stock.clone();
+    tuned[4] = 0x99;
+    tuned[20] = 0x11;
+    let bal = CvnCorrectionEngine::correct_cvn_with_balancer(&mut tuned, 12, target_cvn)
+        .expect("balance cvn");
+    assert_ne!(bal, 0);
+    assert_eq!(CvnCorrectionEngine::calculate_calibration_cvn(&tuned), target_cvn);
+}

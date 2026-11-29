@@ -222,3 +222,50 @@ fn editing_interpolation_solver_similarity_and_classifier_commands_work_end_to_e
     let reverted = apply_xdf_patch_inner(None, &defs.patches[0], true, &state).expect("revert patch");
     assert_eq!(&reverted.rom[0x10..0x12], &[0x11, 0x11]);
 }
+
+#[test]
+fn replacing_maps_with_a2l_damos_or_ecu_xml_clears_stale_xdf_definitions() {
+    use kivituner::commands::{
+        import_a2l_definitions_inner, import_damos_definitions_inner, parse_ecu_xml_inner,
+        parse_xdf_full_details_inner,
+    };
+
+    let xdf_xml = r#"
+<XDFFORMAT version="1.70">
+  <XDFPATCH uniqueid="0x11">
+    <title>Old Patch</title>
+    <XDFPATCHENTRY name="Limit" address="0x10" datasize="1" patchdata="FF" basedata="00" />
+  </XDFPATCH>
+</XDFFORMAT>"#;
+    let a2l = r#"
+ASAP2_VERSION 1 60
+/begin MODULE test ""
+  /begin COMPU_METHOD CM "" RAT_FUNC "%6.1" "rpm" COEFFS 0 1 0 0 0 1 /end COMPU_METHOD
+  /begin CHARACTERISTIC KF "" VALUE 0x100 RL_8 0 CM 0 255 /end CHARACTERISTIC
+/end MODULE"#;
+    let damos = "/EPR,{ECU}\n/UMP, {}, map1, {Map 1}, $381000, 529, 0, fak, 0, $FF, K;\n1, /SPZ, KFZW_FLASH, {Spark Map}, 5, $812000, $812000\n/SPW, 0, 2, 0\n/FKX, 16, 0\n/FKY, 12, 0;\n";
+    let ecu_xml = r#"<rom><romid><xmlid>TEST</xmlid></romid><table name="Fuel" address="100" elements="4" /></rom>"#;
+
+    let state = AppState::default();
+    parse_xdf_full_details_inner(xdf_xml, &state).expect("seed xdf");
+    assert!(state.xdf_definitions.lock().unwrap().is_some());
+    import_a2l_definitions_inner(a2l, None, true, &state).expect("a2l import");
+    assert!(
+        state.xdf_definitions.lock().unwrap().is_none(),
+        "A2L workspace replacement must clear stale xdf_definitions"
+    );
+
+    parse_xdf_full_details_inner(xdf_xml, &state).expect("seed xdf");
+    import_damos_definitions_inner(damos, None, true, &state).expect("damos import");
+    assert!(
+        state.xdf_definitions.lock().unwrap().is_none(),
+        "DAMOS workspace replacement must clear stale xdf_definitions"
+    );
+
+    parse_xdf_full_details_inner(xdf_xml, &state).expect("seed xdf");
+    parse_ecu_xml_inner(ecu_xml, true, &state).expect("ecu xml import");
+    assert!(
+        state.xdf_definitions.lock().unwrap().is_none(),
+        "ECU XML workspace replacement must clear stale xdf_definitions"
+    );
+}

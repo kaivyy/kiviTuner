@@ -453,6 +453,30 @@ export interface UdsDumpStreamPayload {
   bytes: number[] | null;
 }
 
+export interface FlashSafetyContextInput {
+  isKnownEcu: boolean;
+  stockWrittenFirst: boolean;
+  expectedRomSize?: number | null;
+  checksumCorrectionEnabled?: boolean | null;
+}
+
+export async function bridgeConfirmFlashSafetyContext(
+  input: FlashSafetyContextInput
+): Promise<string | null> {
+  if (!isDesktopApp()) return 'No desktop backend available.';
+  try {
+    await invoke<void>('confirm_flash_safety_context', {
+      isKnownEcu: input.isKnownEcu,
+      stockWrittenFirst: input.stockWrittenFirst,
+      expectedRomSize: input.expectedRomSize ?? null,
+      checksumCorrectionEnabled: input.checksumCorrectionEnabled ?? null,
+    });
+    return null;
+  } catch (err) {
+    return String(err);
+  }
+}
+
 export async function bridgeConfigureFlashSession(
   protocol: SessionProtocolChoice,
   imageSize?: number | null

@@ -29,6 +29,8 @@ export interface XdfChecksumVerifyOutcome {
   computed: number;
   stored_hex?: string;
   computed_hex?: string;
+  storedU64Hex?: string;
+  computedU64Hex?: string;
   width_bits: number;
   ok: boolean;
 }
@@ -367,6 +369,8 @@ export function verifyXdfChecksumTs(
     computed: Number(computedBig),
     stored_hex: `0x${storedBig.toString(16).toUpperCase().padStart(hexWidth, '0')}`,
     computed_hex: `0x${computedBig.toString(16).toUpperCase().padStart(hexWidth, '0')}`,
+    storedU64Hex: `0x${storedBig.toString(16).toUpperCase().padStart(16, '0')}`,
+    computedU64Hex: `0x${computedBig.toString(16).toUpperCase().padStart(16, '0')}`,
     width_bits: spec.sum_bits,
     ok: storedBig === computedBig,
   };

@@ -303,7 +303,9 @@ pub fn import_a2l_definitions_inner(
     }
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         *maps_guard = flat.clone();
+        *xdf_defs_guard = None;
         state.bump_maps();
     }
     Ok(flat)
@@ -339,7 +341,9 @@ pub fn import_damos_definitions_inner(
     }
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         *maps_guard = flat.clone();
+        *xdf_defs_guard = None;
         state.bump_maps();
     }
     Ok(flat)
@@ -585,12 +589,14 @@ pub fn parse_delimited_xdf_cmd(
     let mut defs = kivi_defs::csv_import::parse_delimited_xdf(&content, delim_char)?;
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     if let Some(ref mem) = *mem_guard {
         kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
     let workspace_maps = kivi_defs::xdf::definitions_to_workspace_maps(&defs);
     if apply_to_workspace {
         *maps_guard = workspace_maps.clone();
+        *xdf_defs_guard = Some(defs.clone());
         state.bump_maps();
     }
     Ok(super::rom::XdfWorkspacePayload {
