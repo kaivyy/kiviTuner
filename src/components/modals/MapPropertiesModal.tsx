@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Sliders } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
+import { useMapStore } from '../../stores/useMapStore';
 import type { AxisDef, DType, Endian, MapDef } from '../../types/kivi';
 
 export interface MapPropertiesModalProps {
@@ -47,8 +48,11 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   romSize,
   onSaveMap,
 }) => {
+  const xdfLookupTables = useMapStore((s) => s.xdfLookupTables);
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Custom Tables');
+  const [uniqueId, setUniqueId] = useState('');
+  const [description, setDescription] = useState('');
   const [addressHex, setAddressHex] = useState('0x0');
   const [rows, setRows] = useState('16');
   const [cols, setCols] = useState('16');
@@ -60,6 +64,12 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   const [equation, setEquation] = useState('X');
   const [unit, setUnit] = useState('raw');
   const [decimals, setDecimals] = useState('2');
+  const [readOnly, setReadOnly] = useState(false);
+  const [visLevel, setVisLevel] = useState('0');
+  const [fineStep, setFineStep] = useState('');
+  const [coarseStep, setCoarseStep] = useState('');
+  const [lookupRefId, setLookupRefId] = useState('');
+  const [disableArbitraryInput, setDisableArbitraryInput] = useState(false);
   const [xValuesCsv, setXValuesCsv] = useState('');
   const [yValuesCsv, setYValuesCsv] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +81,8 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
     if (mode === 'edit' && initialMap) {
       setName(initialMap.name);
       setCategory(initialMap.category || 'Custom Tables');
+      setUniqueId(initialMap.unique_id ?? '');
+      setDescription(initialMap.description ?? '');
       setAddressHex(`0x${initialMap.address.toString(16).toUpperCase()}`);
       setRows(String(initialMap.rows));
       setCols(String(initialMap.cols));
@@ -82,12 +94,20 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setEquation(initialMap.scaling.equation || 'X');
       setUnit(initialMap.scaling.unit || 'raw');
       setDecimals(String(initialMap.scaling.decimals ?? 2));
+      setReadOnly(Boolean(initialMap.read_only || ((initialMap.base_flags ?? 0) & 0x02) !== 0));
+      setVisLevel(String(initialMap.vis_level ?? 0));
+      setFineStep(initialMap.fine_step != null ? String(initialMap.fine_step) : '');
+      setCoarseStep(initialMap.coarse_step != null ? String(initialMap.coarse_step) : '');
+      setLookupRefId(initialMap.lookup_ref_id ?? '');
+      setDisableArbitraryInput(Boolean(initialMap.disable_arbitrary_input));
       setXValuesCsv(initialMap.x_axis?.values ? initialMap.x_axis.values.join(', ') : '');
       setYValuesCsv(initialMap.y_axis?.values ? initialMap.y_axis.values.join(', ') : '');
     } else {
       const preset = buildDefaultPresetDims(createPresetType);
       setName(initialMap?.name || preset.name);
       setCategory(initialMap?.category || preset.category);
+      setUniqueId(initialMap?.unique_id ?? '');
+      setDescription(initialMap?.description ?? '');
       setAddressHex(
         initialMap ? `0x${initialMap.address.toString(16).toUpperCase()}` : '0x0'
       );
@@ -107,6 +127,12 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
             ? '0'
             : '2'
       );
+      setReadOnly(Boolean(initialMap?.read_only || ((initialMap?.base_flags ?? 0) & 0x02) !== 0));
+      setVisLevel(String(initialMap?.vis_level ?? 0));
+      setFineStep(initialMap?.fine_step != null ? String(initialMap.fine_step) : '');
+      setCoarseStep(initialMap?.coarse_step != null ? String(initialMap.coarse_step) : '');
+      setLookupRefId(initialMap?.lookup_ref_id ?? '');
+      setDisableArbitraryInput(Boolean(initialMap?.disable_arbitrary_input));
       setXValuesCsv('');
       setYValuesCsv('');
     }
@@ -164,6 +190,11 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
     setSaving(true);
     setError(null);
     try {
+      const baseRaw = initialMap?.base_flags ?? 0;
+      const nextBaseFlags = readOnly ? baseRaw | 0x02 : baseRaw & ~0x02;
+      const parsedVis = Math.max(0, Math.min(10, Number.parseInt(visLevel, 10) || 0));
+      const parsedFine = Number.parseFloat(fineStep);
+      const parsedCoarse = Number.parseFloat(coarseStep);
       const nextMap: MapDef = {
         ...(mode === 'edit' && initialMap ? initialMap : {}),
         id:
@@ -173,6 +204,8 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
         origin: initialMap?.origin ?? (mode === 'create' ? 'custom' : undefined),
         name: name.trim(),
         category: category.trim() || 'Custom Tables',
+        unique_id: uniqueId.trim() || initialMap?.unique_id || null,
+        description: description.trim(),
         address: parsedAddr,
         rows: parsedRows,
         cols: parsedCols,
@@ -181,6 +214,13 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
         column_major: columnMajor,
         major_stride_bits: parsedMajorStride,
         minor_stride_bits: parsedMinorStride,
+        base_flags: nextBaseFlags,
+        read_only: readOnly,
+        vis_level: parsedVis,
+        fine_step: Number.isFinite(parsedFine) && parsedFine > 0 ? parsedFine : null,
+        coarse_step: Number.isFinite(parsedCoarse) && parsedCoarse > 0 ? parsedCoarse : null,
+        lookup_ref_id: lookupRefId.trim() || null,
+        disable_arbitrary_input: disableArbitraryInput,
         scaling: {
           equation: equation.trim() || 'X',
           unit: unit.trim() || 'raw',
@@ -397,6 +437,121 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               id="mp-unit"
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 text-xs text-kiviInk"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="mp-uid" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+              Unique ID (optional)
+            </label>
+            <input
+              id="mp-uid"
+              placeholder="e.g. 0x100"
+              value={uniqueId}
+              onChange={(e) => setUniqueId(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="mp-vis" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+              Visibility Level (0-10)
+            </label>
+            <input
+              id="mp-vis"
+              type="number"
+              min={0}
+              max={10}
+              value={visLevel}
+              onChange={(e) => setVisLevel(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label htmlFor="mp-fine-step" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+                Fine Step
+              </label>
+              <input
+                id="mp-fine-step"
+                type="number"
+                step="any"
+                min={0}
+                placeholder="Auto"
+                value={fineStep}
+                onChange={(e) => setFineStep(e.target.value)}
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+              />
+            </div>
+            <div>
+              <label htmlFor="mp-coarse-step" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+                Coarse Step
+              </label>
+              <input
+                id="mp-coarse-step"
+                type="number"
+                step="any"
+                min={0}
+                placeholder="Auto (10x)"
+                value={coarseStep}
+                onChange={(e) => setCoarseStep(e.target.value)}
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="mp-lookup-ref" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+              Value Lookup Ref ID
+            </label>
+            <input
+              id="mp-lookup-ref"
+              list="mp-lookup-options"
+              placeholder="Optional lookup table ID"
+              value={lookupRefId}
+              onChange={(e) => setLookupRefId(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+            />
+            {xdfLookupTables.length > 0 && (
+              <datalist id="mp-lookup-options">
+                {xdfLookupTables.map((lt) => (
+                  <option key={lt.id} value={lt.id}>
+                    {lt.title || lt.id}
+                  </option>
+                ))}
+              </datalist>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 sm:col-span-2">
+            <label className="flex items-center gap-2 text-xs text-kiviSecondary">
+              <input
+                type="checkbox"
+                checked={readOnly}
+                onChange={(e) => setReadOnly(e.target.checked)}
+              />
+              <span>Read-Only (baseflags 0x02)</span>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-kiviSecondary">
+              <input
+                type="checkbox"
+                checked={disableArbitraryInput}
+                onChange={(e) => setDisableArbitraryInput(e.target.checked)}
+              />
+              <span>Disable Arbitrary Input (Lookup only)</span>
+            </label>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label htmlFor="mp-desc" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
+              Description (optional)
+            </label>
+            <input
+              id="mp-desc"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
               className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 text-xs text-kiviInk"
             />
           </div>

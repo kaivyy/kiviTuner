@@ -1,4 +1,5 @@
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { clientYToSvgY } from './heatmapEditorModel';
 
 export interface CurveProfileChartProps {
   title: string;
@@ -79,14 +80,15 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
     (clientY: number) => {
       const rect = svgRef.current?.getBoundingClientRect();
       if (!rect || rect.height <= 0) return null;
-      const svgY = ((clientY - rect.top) / rect.height) * height;
+      const svgY = clientYToSvgY(clientY, rect, width, height);
+      if (svgY === null) return null;
       const clampedPlotY = Math.max(padTop, Math.min(padTop + plotH, svgY));
       const ratio = 1 - (clampedPlotY - padTop) / plotH;
       const val = minY + ratio * (maxY - minY);
       const factor = Math.pow(10, Math.min(4, Math.max(0, decimals)));
       return Math.round(val * factor) / factor;
     },
-    [minY, maxY, decimals, plotH]
+    [minY, maxY, decimals, plotH, width, height]
   );
 
   const displayValues = useMemo(

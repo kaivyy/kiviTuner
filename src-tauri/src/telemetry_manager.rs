@@ -1,9 +1,11 @@
 //! Telemetry session manager coordinating hardware ECU drivers and streaming for Tauri.
 //!
-//! Enumerates real serial ports for OBD-II (`obd2:<port>`) and INI serial/Speeduino
-//! (`ini_serial:<port>`) drivers. Never substitutes a simulator on failure; test suites
-//! supply explicit drivers via [`TelemetryManager::connect_driver`].
+//! Enumerates real serial ports for OBD-II (`obd2:<port>`), INI serial/Speeduino
+//! (`ini_serial:<port>`), and ADX serial (`adx_serial:<port>`) drivers.
+//! Uses non-blocking synchronous state swaps so `get_status()`, `subscribe()`,
+//! and `disconnect()` never stall behind an in-flight `driver.connect().await`.
 
+use crate::adx_driver::AdxDriver;
 use kivi_flashing::passthru_discovery::list_serial_ports;
 use kivi_protocol::driver::{DriverDescriptor, EcuDriver, TelemetrySource};
 use kivi_protocol::model::{ConnectionState, EcuIdentity, TelemetryFrame};
@@ -11,18 +13,26 @@ use kivi_protocol::obd::driver::{Obd2Driver, Obd2DriverConfig};
 use kivi_protocol::obd::framing::{ProtocolSelection, SerialBaudRate};
 use kivi_protocol::obd::serial::SerialObdTransport;
 use kivi_protocol::obd::wifi::{WifiObdTransport, DEFAULT_WIFI_OBD_ENDPOINT};
-use kivi_protocol::session::ProtocolSessionManager;
 use kivi_protocol::IniSerialDriver;
+use kivi_telemetry::adx::AdxDocument;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::async_runtime::JoinHandle;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::Mutex;
+use tokio::sync::{broadcast, Mutex};
+
+#[derive(Default)]
+struct TelemetrySessionState {
+    active_driver: Option<Arc<dyn EcuDriver>>,
+    telemetry_rx: Option<broadcast::Receiver<TelemetryFrame>>,
+    connecting: bool,
+    active_adx: Option<AdxDocument>,
+}
 
 /// Manages live ECU protocol session and cached latest telemetry frame.
 pub struct TelemetryManager {
-    session: Mutex<ProtocolSessionManager>,
+    session: std::sync::Mutex<TelemetrySessionState>,
     latest_frame: Arc<Mutex<Option<TelemetryFrame>>>,
     forward_task: Mutex<Option<JoinHandle<()>>>,
     connection_gen: Arc<AtomicU64>,
@@ -72,19 +82,48 @@ fn parse_serial_baud_token(val: u32) -> Option<SerialBaudRate> {
     }
 }
 
+fn resolve_serial_port_arg(explicit: Option<&str>, context: &str) -> Result<String, String> {
+    match explicit {
+        Some(p) if !p.trim().is_empty() && !p.trim().eq_ignore_ascii_case("auto") => {
+            Ok(p.trim().to_string())
+        }
+        _ => list_serial_ports()
+            .into_iter()
+            .next()
+            .map(|p| p.port_name)
+            .ok_or_else(|| format!("No physical serial port detected for {context}")),
+    }
+}
+
 impl TelemetryManager {
     /// Creates a new idle [`TelemetryManager`].
     pub fn new() -> Self {
         Self {
-            session: Mutex::new(ProtocolSessionManager::new()),
+            session: std::sync::Mutex::new(TelemetrySessionState::default()),
             latest_frame: Arc::new(Mutex::new(None)),
             forward_task: Mutex::new(None),
             connection_gen: Arc::new(AtomicU64::new(0)),
         }
     }
 
-    /// Enumerates real hardware serial ports and Wi-Fi ELM327 targets.
+    /// Registers or clears the active parsed ADX acquisition document for live streaming.
+    pub async fn set_active_adx(&self, doc: Option<AdxDocument>) {
+        let mut g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        g.active_adx = doc;
+    }
+
+    /// Returns a snapshot of the currently loaded ADX acquisition definition, if any.
+    pub async fn get_active_adx(&self) -> Option<AdxDocument> {
+        let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        g.active_adx.clone()
+    }
+
+    /// Enumerates real hardware serial ports, Wi-Fi ELM327 targets, and active ADX ports.
     pub fn list_drivers(&self) -> Vec<DriverDescriptor> {
+        let adx_title = {
+            let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            g.active_adx.as_ref().map(|d| d.title.clone())
+        };
         let mut drivers = Vec::new();
         for port in list_serial_ports() {
             let label_tag = if port.adapter_hint == "bluetooth_spp" {
@@ -102,6 +141,13 @@ impl TelemetryManager {
                 name: format!("INI / Speeduino Serial ({})", port.port_name),
                 is_simulator: false,
             });
+            if let Some(ref title) = adx_title {
+                drivers.push(DriverDescriptor {
+                    id: format!("adx_serial:{}", port.port_name),
+                    name: format!("ADX Serial - {title} ({})", port.port_name),
+                    is_simulator: false,
+                });
+            }
         }
         drivers.push(DriverDescriptor {
             id: format!("obd2_wifi:{DEFAULT_WIFI_OBD_ENDPOINT}"),
@@ -111,13 +157,26 @@ impl TelemetryManager {
         drivers
     }
 
-    /// Connects to `obd2:<port>[@<baud>][#<proto>]`, `obd2_wifi:<host:port>[#<proto>]`, or `ini_serial:<port>`.
+    /// Connects to `obd2:<port|auto>[@<baud>][#<proto>]`, `obd2_wifi[:<host:port>][#<proto>]`,
+    /// `ini_serial[:<port>]`, or `adx_serial[:<port>]` (`j2534` returns explicit offline block).
     pub async fn connect(
         &self,
         driver_id: &str,
         app_handle: Option<AppHandle>,
     ) -> Result<EcuIdentity, String> {
+        if driver_id == "j2534" || driver_id.starts_with("j2534:") {
+            return Err(
+                "SAE J2534 live telemetry streaming is blocked offline (no bench PassThru device attached)"
+                    .to_string(),
+            );
+        }
         if let Some(rest) = driver_id.strip_prefix("obd2:") {
+            let auto_port = if rest.eq_ignore_ascii_case("auto") {
+                Some(resolve_serial_port_arg(None, "OBD-II")?)
+            } else {
+                None
+            };
+            let rest = auto_port.as_deref().unwrap_or(rest);
             let (port_and_baud, proto) = parse_obd_protocol_suffix(rest);
             let (port, explicit_baud) = if let Some((p, b_str)) = port_and_baud.rsplit_once('@') {
                 if let Ok(b_num) = b_str.parse::<u32>() {
@@ -179,7 +238,10 @@ impl TelemetryManager {
             }
             return Err(last_err);
         }
-        if let Some(rest) = driver_id.strip_prefix("obd2_wifi:") {
+        if driver_id == "obd2_wifi" || driver_id.starts_with("obd2_wifi:") {
+            let rest = driver_id
+                .strip_prefix("obd2_wifi:")
+                .unwrap_or(DEFAULT_WIFI_OBD_ENDPOINT);
             let (endpoint, proto) = parse_obd_protocol_suffix(rest);
             let cfg = Obd2DriverConfig {
                 protocol: proto,
@@ -190,16 +252,32 @@ impl TelemetryManager {
             let driver = Arc::new(Obd2Driver::new(transport, cfg));
             return self.connect_driver(driver, app_handle).await;
         }
-        if let Some(port) = driver_id.strip_prefix("ini_serial:") {
-            let driver = Arc::new(IniSerialDriver::new(port, 115_200));
+        if driver_id == "ini_serial" || driver_id.starts_with("ini_serial:") {
+            let port = resolve_serial_port_arg(
+                driver_id.strip_prefix("ini_serial:"),
+                "INI / Speeduino stream",
+            )?;
+            let driver = Arc::new(IniSerialDriver::new(&port, 115_200));
+            return self.connect_driver(driver, app_handle).await;
+        }
+        if driver_id == "adx_serial" || driver_id.starts_with("adx_serial:") {
+            let doc = self
+                .get_active_adx()
+                .await
+                .ok_or_else(|| "Import an .adx definition before connecting adx_serial".to_string())?;
+            let port = resolve_serial_port_arg(
+                driver_id.strip_prefix("adx_serial:"),
+                "ADX stream",
+            )?;
+            let driver = Arc::new(AdxDriver::new(&port, doc));
             return self.connect_driver(driver, app_handle).await;
         }
         Err(format!(
-            "Unknown hardware telemetry driver '{driver_id}': use 'obd2:<port>', 'obd2_wifi:<host:port>', or 'ini_serial:<port>'"
+            "Unknown hardware telemetry driver '{driver_id}': use 'obd2:<port|auto>', 'obd2_wifi[:<host:port>]', 'ini_serial[:<port>]', or 'adx_serial[:<port>]'"
         ))
     }
 
-    /// Connects any [`EcuDriver`] + [`TelemetrySource`] implementation and spawns forwarding.
+    /// Connects any [`EcuDriver`] + [`TelemetrySource`] without holding locks across I/O `.await`.
     pub async fn connect_driver<D>(
         &self,
         driver: Arc<D>,
@@ -208,20 +286,63 @@ impl TelemetryManager {
     where
         D: EcuDriver + TelemetrySource + 'static,
     {
-        let mut session = self.session.lock().await;
+        let my_gen = {
+            let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            if st.connecting {
+                return Err("Another driver connection attempt is currently in progress.".to_string());
+            }
+            if let Some(existing) = &st.active_driver {
+                if matches!(
+                    existing.connection_state(),
+                    ConnectionState::Connected { .. }
+                        | ConnectionState::Connecting { .. }
+                        | ConnectionState::Reconnecting { .. }
+                ) {
+                    return Err("Another driver session is currently active. Disconnect first.".to_string());
+                }
+            }
+            st.connecting = true;
+            st.telemetry_rx = None;
+            st.active_driver = None;
+            self.connection_gen.fetch_add(1, Ordering::AcqRel) + 1
+        };
 
         if let Some(prev_task) = self.forward_task.lock().await.take() {
             prev_task.abort();
         }
-        let my_gen = self.connection_gen.fetch_add(1, Ordering::AcqRel) + 1;
         *self.latest_frame.lock().await = None;
 
-        let identity = session.connect(driver).await.map_err(|e| e.to_string())?;
-        let mut rx = match session.subscribe() {
-            Ok(rx) => rx,
+        // Execute hardware/driver connect outside the session mutex so status/disconnect never deadlock.
+        let connect_res = driver.connect().await;
+        let identity = match connect_res {
+            Ok(id) => id,
             Err(e) => {
-                let _ = session.disconnect().await;
+                let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+                if self.connection_gen.load(Ordering::Acquire) == my_gen {
+                    st.connecting = false;
+                }
                 return Err(e.to_string());
+            }
+        };
+
+        let subscribe_res = {
+            let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            if self.connection_gen.load(Ordering::Acquire) != my_gen {
+                st.connecting = false;
+                Err(())
+            } else {
+                st.connecting = false;
+                let sub = driver.subscribe_telemetry();
+                st.telemetry_rx = Some(sub.resubscribe());
+                st.active_driver = Some(driver.clone());
+                Ok(sub)
+            }
+        };
+        let mut rx = match subscribe_res {
+            Ok(sub) => sub,
+            Err(()) => {
+                let _ = driver.disconnect().await;
+                return Err("Connection cancelled by concurrent disconnect".to_string());
             }
         };
 
@@ -267,14 +388,22 @@ impl TelemetryManager {
         Ok(identity)
     }
 
-    /// Disconnects the active ECU telemetry session.
+    /// Disconnects the active ECU telemetry session without waiting on blocked connect mutexes.
     pub async fn disconnect(&self, app_handle: Option<AppHandle>) -> Result<(), String> {
-        let mut session = self.session.lock().await;
         self.connection_gen.fetch_add(1, Ordering::AcqRel);
+        let prev_driver = {
+            let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+            st.connecting = false;
+            st.telemetry_rx = None;
+            st.active_driver.take()
+        };
         if let Some(prev_task) = self.forward_task.lock().await.take() {
             prev_task.abort();
         }
-        let disconnect_res = session.disconnect().await.map_err(|e| e.to_string());
+        let disconnect_res = match prev_driver {
+            Some(drv) => drv.disconnect().await.map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
         *self.latest_frame.lock().await = None;
 
         if let Some(ref app) = app_handle {
@@ -283,9 +412,16 @@ impl TelemetryManager {
         disconnect_res
     }
 
-    /// Returns the current connection state.
+    /// Returns the current connection state without waiting on I/O locks.
     pub async fn get_status(&self) -> ConnectionState {
-        self.session.lock().await.current_state()
+        let st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if st.connecting {
+            return ConnectionState::Connecting { attempt: 1 };
+        }
+        match &st.active_driver {
+            Some(driver) => driver.connection_state(),
+            None => ConnectionState::Disconnected,
+        }
     }
 
     /// Returns a copy of the latest received telemetry frame, if any.
@@ -293,21 +429,28 @@ impl TelemetryManager {
         self.latest_frame.lock().await.clone()
     }
 
-    /// Subscribes to the active telemetry broadcast stream.
-    pub async fn subscribe(&self) -> Result<tokio::sync::broadcast::Receiver<TelemetryFrame>, String> {
-        self.session.lock().await.subscribe().map_err(|e| e.to_string())
+    /// Subscribes to the active telemetry broadcast stream without blocking on connect I/O.
+    pub async fn subscribe(&self) -> Result<broadcast::Receiver<TelemetryFrame>, String> {
+        let st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        match &st.telemetry_rx {
+            Some(rx) => Ok(rx.resubscribe()),
+            None => Err("No active session subscribed to telemetry".to_string()),
+        }
     }
 
     /// Atomically subscribes to the broadcast stream and snapshots the matching ECU identity.
     pub async fn subscribe_with_identity(
         &self,
-    ) -> Result<(tokio::sync::broadcast::Receiver<TelemetryFrame>, Option<EcuIdentity>), String> {
-        let session = self.session.lock().await;
-        let rx = session.subscribe().map_err(|e| e.to_string())?;
-        let identity = match session.current_state() {
+    ) -> Result<(broadcast::Receiver<TelemetryFrame>, Option<EcuIdentity>), String> {
+        let st = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        let rx = match &st.telemetry_rx {
+            Some(rx) => rx.resubscribe(),
+            None => return Err("No active session subscribed to telemetry".to_string()),
+        };
+        let identity = st.active_driver.as_ref().and_then(|d| match d.connection_state() {
             ConnectionState::Connected { identity } => Some(identity),
             _ => None,
-        };
+        });
         Ok((rx, identity))
     }
 

@@ -320,8 +320,9 @@ fn check_embedded_axis(rom: &[u8], spec: &VerifyAxisSpec) -> AxisCheckResult {
         return AxisCheckResult::Invalid;
     }
 
-    let first = vals[0];
-    let last = *vals.last().unwrap();
+    let (Some(&first), Some(&last)) = (vals.first(), vals.last()) else {
+        return AxisCheckResult::Invalid;
+    };
     if vals.iter().all(|&v| (v - first).abs() < 1e-9) {
         return AxisCheckResult::Constant;
     }

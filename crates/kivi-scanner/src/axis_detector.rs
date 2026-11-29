@@ -13,21 +13,42 @@ pub fn detect_axes_with_options(
     max_len: usize,
     max_step_var_ratio: f64,
 ) -> Vec<AxisCandidate> {
+    detect_axes_extended(rom, min_len, max_len, max_step_var_ratio, false)
+}
+
+fn is_plausible_f32_axis_val(val: f64) -> bool {
+    val.is_finite()
+        && (-500.0..=50_000.0).contains(&val)
+        && (val == 0.0 || val.abs() >= 1e-4)
+}
+
+/// Extended monotonic axis detector that optionally scans 4-byte aligned IEEE-754 `F32` (LE/BE) axes.
+pub fn detect_axes_extended(
+    rom: &[u8],
+    min_len: usize,
+    max_len: usize,
+    max_step_var_ratio: f64,
+    include_f32: bool,
+) -> Vec<AxisCandidate> {
     if rom.len() < min_len {
         return Vec::new();
     }
 
-    let configs = [
+    let mut configs = vec![
         (DType::U8, Endian::Big),
         (DType::U16, Endian::Big),
         (DType::U16, Endian::Little),
     ];
+    if include_f32 {
+        configs.push((DType::F32, Endian::Little));
+        configs.push((DType::F32, Endian::Big));
+    }
 
     let mut raw_candidates: Vec<(AxisCandidate, f64)> = Vec::new();
 
     for &(dtype, endian) in &configs {
         let elem_size = dtype.byte_size();
-        let num_alignments = elem_size;
+        let num_alignments = if matches!(dtype, DType::F32) { 1 } else { elem_size };
 
         for offset_start in 0..num_alignments {
             let total_elems = (rom.len().saturating_sub(offset_start)) / elem_size;
@@ -35,7 +56,7 @@ pub fn detect_axes_with_options(
                 continue;
             }
 
-            // Extract sequence of values
+            // Extract sequence of values (use NaN sentinel for implausible F32 cells so runs break safely)
             let mut values = Vec::with_capacity(total_elems);
             for i in 0..total_elems {
                 let addr = offset_start + i * elem_size;
@@ -47,6 +68,14 @@ pub fn detect_axes_with_options(
                     (DType::U16, Endian::Little) => {
                         u16::from_le_bytes([rom[addr], rom[addr + 1]]) as f64
                     }
+                    (DType::F32, Endian::Big) => {
+                        let f = f32::from_be_bytes([rom[addr], rom[addr + 1], rom[addr + 2], rom[addr + 3]]) as f64;
+                        if is_plausible_f32_axis_val(f) { f } else { f64::NAN }
+                    }
+                    (DType::F32, Endian::Little) => {
+                        let f = f32::from_le_bytes([rom[addr], rom[addr + 1], rom[addr + 2], rom[addr + 3]]) as f64;
+                        if is_plausible_f32_axis_val(f) { f } else { f64::NAN }
+                    }
                     _ => continue,
                 };
                 values.push(val);
@@ -55,8 +84,15 @@ pub fn detect_axes_with_options(
             // Find contiguous strictly monotonic increasing runs
             let mut run_start = 0;
             while run_start < values.len() {
+                if !values[run_start].is_finite() {
+                    run_start += 1;
+                    continue;
+                }
                 let mut run_end = run_start + 1;
-                while run_end < values.len() && values[run_end] > values[run_end - 1] {
+                while run_end < values.len()
+                    && values[run_end].is_finite()
+                    && values[run_end] > values[run_end - 1]
+                {
                     run_end += 1;
                 }
 

@@ -96,4 +96,164 @@ impl BinStacker {
 
         Ok(individual_bins)
     }
+
+    /// Compiles multiple binaries into an EPROM image following a `.bsl` [`BslLayout`],
+    /// supporting custom erased `fill_byte` and `end_justify` alignment within each slot.
+    pub fn stack_with_bsl(bins: &[&[u8]], layout: &BslLayout) -> Result<Vec<u8>, &'static str> {
+        if layout.block_size == 0 || layout.output_size == 0 || layout.slots == 0 {
+            return Err("BSL layout requires non-zero block_size, output_size, and slots");
+        }
+        if layout.output_size < layout.block_size.saturating_mul(layout.slots) {
+            return Err("BSL output_size is smaller than block_size * slots");
+        }
+        if bins.len() > layout.slots {
+            return Err("Input binary count exceeds BSL layout slots");
+        }
+
+        let mut output = vec![layout.fill_byte; layout.output_size];
+        for (slot_idx, &bin_data) in bins.iter().enumerate() {
+            if bin_data.is_empty() {
+                return Err("Input binary in BSL stack cannot be empty");
+            }
+            if bin_data.len() > layout.block_size {
+                return Err("Input binary exceeds BSL layout block_size");
+            }
+            let slot_base = slot_idx * layout.block_size;
+            let write_start = if layout.end_justify {
+                slot_base + (layout.block_size - bin_data.len())
+            } else {
+                slot_base
+            };
+            output[write_start..write_start + bin_data.len()].copy_from_slice(bin_data);
+        }
+        Ok(output)
+    }
+
+    /// Splits a stacked image back into slot buffers according to [`BslLayout`].
+    pub fn split_with_bsl(stacked: &[u8], layout: &BslLayout) -> Result<Vec<Vec<u8>>, &'static str> {
+        if layout.block_size == 0 || layout.slots == 0 {
+            return Err("BSL layout requires non-zero block_size and slots");
+        }
+        let required = layout.block_size.saturating_mul(layout.slots);
+        if stacked.len() < required {
+            return Err("Stacked binary is shorter than BSL layout slot span");
+        }
+        let mut slots = Vec::with_capacity(layout.slots);
+        for i in 0..layout.slots {
+            let start = i * layout.block_size;
+            slots.push(stacked[start..start + layout.block_size].to_vec());
+        }
+        Ok(slots)
+    }
+}
+
+/// Binary Stacker Layout (`.bsl`) configuration describing block stacking parameters.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BslLayout {
+    pub name: String,
+    pub block_size: usize,
+    pub output_size: usize,
+    pub fill_byte: u8,
+    pub end_justify: bool,
+    pub slots: usize,
+}
+
+fn parse_bsl_u8(val: &str) -> Option<u8> {
+    let t = val.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        u8::from_str_radix(hex, 16).ok()
+    } else {
+        t.parse::<u8>().ok()
+    }
+}
+
+fn parse_bsl_usize(val: &str) -> Option<usize> {
+    let t = val.trim();
+    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+        usize::from_str_radix(hex, 16).ok()
+    } else {
+        t.parse::<usize>().ok()
+    }
+}
+
+/// Parses an INI-style `.bsl` Bin Stacker Layout document.
+pub fn parse_bsl_layout(input: &str) -> Result<BslLayout, String> {
+    let mut name = "Custom Stack Layout".to_string();
+    let mut block_size: Option<usize> = None;
+    let mut output_size: Option<usize> = None;
+    let mut fill_byte: u8 = 0xFF;
+    let mut end_justify = false;
+    let mut slots: Option<usize> = None;
+    let mut saw_header = false;
+
+    for raw_line in input.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.eq_ignore_ascii_case("[BinStacker]") {
+            saw_header = true;
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            continue;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        let val = v.trim();
+        match key.as_str() {
+            "name" => name = val.to_string(),
+            "blocksize" | "block_size" => {
+                block_size = parse_bsl_usize(val);
+            }
+            "outputsize" | "output_size" => {
+                output_size = parse_bsl_usize(val);
+            }
+            "fillbyte" | "fill_byte" => {
+                fill_byte = parse_bsl_u8(val)
+                    .ok_or_else(|| format!("Invalid FillByte value '{val}' in .bsl"))?;
+            }
+            "endjustify" | "end_justify" => {
+                end_justify = matches!(val.to_ascii_lowercase().as_str(), "1" | "true" | "yes");
+            }
+            "slots" | "blocks" => {
+                slots = parse_bsl_usize(val);
+            }
+            _ => {}
+        }
+    }
+
+    let block_size = block_size.ok_or_else(|| "Missing BlockSize in .bsl layout".to_string())?;
+    let output_size = output_size.ok_or_else(|| "Missing OutputSize in .bsl layout".to_string())?;
+    if !saw_header && block_size == 0 {
+        return Err("Unrecognized .bsl layout header".to_string());
+    }
+    let slots = slots.unwrap_or_else(|| output_size.checked_div(block_size).unwrap_or(0));
+    if block_size == 0 || output_size == 0 || slots == 0 {
+        return Err("BlockSize, OutputSize, and Slots must be positive".to_string());
+    }
+
+    Ok(BslLayout {
+        name,
+        block_size,
+        output_size,
+        fill_byte,
+        end_justify,
+        slots,
+    })
+}
+
+/// Serializes a [`BslLayout`] to an INI `.bsl` document.
+pub fn serialize_bsl_layout(layout: &BslLayout) -> String {
+    format!(
+        "[BinStacker]\nName={}\nBlockSize={}\nOutputSize={}\nFillByte=0x{:02X}\nEndJustify={}\nSlots={}\n",
+        layout.name.replace(['\r', '\n'], " "),
+        layout.block_size,
+        layout.output_size,
+        layout.fill_byte,
+        if layout.end_justify { 1 } else { 0 },
+        layout.slots
+    )
 }

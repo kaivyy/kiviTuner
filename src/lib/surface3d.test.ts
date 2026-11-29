@@ -14,6 +14,9 @@ import {
   computeAxisTickIndices,
   normalizeMatrixFor3D,
   findClosestCell,
+  computeVertexDragDelta,
+  resolve3DStepAction,
+  shouldAutoFitSurfaceCamera,
   CAMERA_PRESETS,
   type Point3D,
   type CameraState,
@@ -258,4 +261,34 @@ test('computeQuadShade, computeAxisTickIndices, and normalizeMatrixFor3D produce
   assert.equal(col1d.transpose1D, true);
   assert.equal(col1d.matrix.length, 2);
   assert.equal(col1d.matrix[0].length, 3);
+});
+
+test('Wave 2: computeVertexDragDelta scales large-span tables accurately, + vs - step are symmetric, and auto-fit waits for real measurement', () => {
+  // Large-span matrix (0..8000) -> effectiveYScaling is small (~0.0005)
+  const bigMat = [
+    [0, 4000],
+    [2000, 8000],
+  ];
+  const effectiveYScaling = calculateAutoYScaling(bigMat);
+  const cam: CameraState = { ...CAMERA_PRESETS.ISOMETRIC, scale: 24, panX: 0, panY: 0 };
+  const dy = -40; // Drag up 40px -> expect large positive delta (~40 / (effectiveYScaling * 24 * cos(pi/6)) ≈ +3849)
+  const delta = computeVertexDragDelta(dy, cam, effectiveYScaling, false);
+  assert.ok(delta > 2000, `Expected proportional large-span delta > 2000, got ${delta}`);
+
+  // US keyboard Shift+= for '+' must produce 1x step, matching '-' (not 10x asymmetry!)
+  const plusAct = resolve3DStepAction('+', true, false, 1);
+  const eqAct = resolve3DStepAction('=', false, false, 1);
+  const minusAct = resolve3DStepAction('-', false, false, 1);
+  assert.deepEqual(plusAct, { delta: 1 });
+  assert.deepEqual(eqAct, { delta: 1 });
+  assert.deepEqual(minusAct, { delta: -1 });
+  assert.deepEqual(resolve3DStepAction('+', true, true, 1), { delta: 10 });
+  assert.deepEqual(resolve3DStepAction('-', false, true, 1), { delta: -10 });
+
+  // Camera auto-fit must not run on unmeasured fallback, and must refit on resize until user interacts
+  assert.equal(shouldAutoFitSurfaceCamera(false, false, '', 'm1:8x8:600x360'), false);
+  assert.equal(shouldAutoFitSurfaceCamera(true, false, '', 'm1:8x8:600x360'), true);
+  assert.equal(shouldAutoFitSurfaceCamera(true, false, 'm1:8x8:600x360', 'm1:8x8:920x540'), true);
+  assert.equal(shouldAutoFitSurfaceCamera(true, true, 'm1:8x8:920x540', 'm1:8x8:1100x600'), false);
+  assert.equal(shouldAutoFitSurfaceCamera(true, true, 'm1:8x8:920x540', 'm2:4x4:920x540'), true);
 });

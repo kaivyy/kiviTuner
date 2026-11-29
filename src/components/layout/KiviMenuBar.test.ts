@@ -85,8 +85,10 @@ test('KiviMenuBar: submenus exist and nesting works', () => {
   // Acquisition & ECU submenus
   const ecuDriver = findMenuNode(tree, 'ecu-driver');
   assert.ok(ecuDriver, 'Driver Profile submenu exists');
-  assert.ok(findMenuNode(tree, 'ecu-driver-keihin'));
-  assert.ok(findMenuNode(tree, 'ecu-driver-yamaha'));
+  assert.ok(findMenuNode(tree, 'ecu-driver-obd2'));
+  assert.ok(findMenuNode(tree, 'ecu-driver-ini'));
+  assert.ok(findMenuNode(tree, 'ecu-driver-wifi'));
+  assert.ok(findMenuNode(tree, 'ecu-driver-j2534'));
 });
 
 test('KiviMenuBar: supports 3-level deep nested flyouts (Menu -> Submenu -> Sub-submenu)', () => {
@@ -124,7 +126,7 @@ test('KiviMenuBar: major keyboard shortcuts are mapped correctly', () => {
   assert.equal(shortcutMap.get('edit-undo'), 'Ctrl+Z');
   assert.equal(shortcutMap.get('edit-redo'), 'Ctrl+Y');
   assert.equal(shortcutMap.get('edit-history-commit'), 'Ctrl+Shift+C');
-  assert.equal(shortcutMap.get('edit-history-rollback'), 'Ctrl+Shift+Z');
+  assert.equal(shortcutMap.get('edit-history-rollback'), 'Ctrl+Alt+Z');
   assert.equal(shortcutMap.get('edit-clip-copy'), 'Ctrl+C');
   assert.equal(shortcutMap.get('edit-clip-paste'), 'Ctrl+V');
   assert.equal(shortcutMap.get('edit-sel-all'), 'Ctrl+A');
@@ -141,16 +143,16 @@ test('KiviMenuBar: major keyboard shortcuts are mapped correctly', () => {
 });
 
 test('KiviMenuBar: reflects dynamic state (checked radios/checkboxes and disabled items)', () => {
-  // Test with state: layout = 'split', displayMode = 'hex', palette = 'spectrum', sensitivity = 'strict', romLoaded = false
+  // Test with state: layout = 'split_3d', displayMode = 'hex', palette = 'spectrum', sensitivity = 'strict', romLoaded = false
   const state: MenuBarState = {
     romLoaded: false,
     canUndo: false,
     canRedo: true,
-    currentLayout: 'split',
+    currentLayout: 'split_3d',
     displayMode: 'hex',
     palette: 'spectrum',
     scannerSensitivity: 'strict',
-    ecuDriver: 'yamaha',
+    ecuDriver: 'ini_serial',
     crosshairSync: true,
     ecuConnected: true,
     isLogging: true,
@@ -203,6 +205,8 @@ test('KiviMenuBar: triggers onSelect callbacks when menu items are clicked', () 
   let openRomTriggered = false;
   let refSlotTriggered = 0;
   let layoutChangedTo: string | null = null;
+  let selectedMathOp: string | null = null;
+  let selectedDriver: string | null = null;
 
   const tree = buildDefaultMenuTree({
     onOpenRom: () => {
@@ -213,6 +217,12 @@ test('KiviMenuBar: triggers onSelect callbacks when menu items are clicked', () 
     },
     onLayoutChange: (layout) => {
       layoutChangedTo = layout;
+    },
+    onCellMath: (op) => {
+      selectedMathOp = op;
+    },
+    onDriverChange: (driver) => {
+      selectedDriver = driver;
     },
   });
 
@@ -230,7 +240,17 @@ test('KiviMenuBar: triggers onSelect callbacks when menu items are clicked', () 
 
   const layout3dNode = findMenuNode(tree, 'view-layout-3d');
   layout3dNode?.onSelect?.();
-  assert.equal(layoutChangedTo, 'surface3d');
+  assert.equal(layoutChangedTo, 'full_3d');
+
+  findMenuNode(tree, 'edit-math-add')?.onSelect?.();
+  assert.equal(selectedMathOp, 'add');
+  findMenuNode(tree, 'edit-math-set')?.onSelect?.();
+  assert.equal(selectedMathOp, 'set');
+
+  findMenuNode(tree, 'ecu-driver-obd2')?.onSelect?.();
+  assert.equal(selectedDriver, 'obd2:auto');
+  findMenuNode(tree, 'ecu-driver-wifi')?.onSelect?.();
+  assert.equal(selectedDriver, 'obd2_wifi');
 });
 
 test('calculateFlyoutPosition: boundary clamping and flipping logic', () => {

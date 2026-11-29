@@ -70,6 +70,12 @@ pub async fn export_datalog_csv_inner(
     state.datalog.export_csv().await
 }
 
+pub async fn export_datalog_xdl_inner(
+    state: &AppState,
+) -> Result<String, String> {
+    state.datalog.export_xdl().await
+}
+
 pub async fn import_datalog_csv_inner(
     csv_content: String,
     app: Option<AppHandle>,
@@ -203,6 +209,13 @@ pub async fn export_datalog_csv(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     export_datalog_csv_inner(&state).await
+}
+
+#[tauri::command]
+pub async fn export_datalog_xdl(
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    export_datalog_xdl_inner(&state).await
 }
 
 #[tauri::command]

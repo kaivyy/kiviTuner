@@ -2,7 +2,9 @@
 //! (including ELM327 USB/serial cables, OpenPort 2.0, J2534, DoIP, and SocketCAN).
 
 use crate::flash_commands::FlashEngineState;
-use kivi_flashing::dtc_dictionary::{lookup_dtc_description, DtcDescription};
+use kivi_flashing::dtc_dictionary::{
+    lookup_dtc_description, lookup_dtc_description_with_user_tsv, DtcDescription,
+};
 use kivi_flashing::moto_diag::{
     honda_kline_read_ecm_id, list_moto_cable_pinouts, moto_clear_dtcs, moto_read_dtcs,
     moto_read_live_sensors, HondaEcmIdentity, MotoCablePinout, MotoLiveSnapshot,
@@ -15,10 +17,13 @@ use kivi_flashing::quick_diag::{
 use kivi_flashing::serial_elm_device::{probe_elm_capabilities, ElmCapabilityReport};
 use kivi_flashing::uds_diagnostics::{
     read_freeze_frame, read_im_readiness, read_mode06_monitors, read_obd_live_snapshot,
-    scan_ecu_modules, uds_enter_session, uds_io_control, uds_read_standard_dids,
-    uds_routine_control, DiscoveredEcuModule, FreezeFrameSummary, ImReadinessSummary,
-    Mode06TestResult, ObdLiveSnapshot, UdsDidValue, UdsIoControlOutcome, UdsRoutineOutcome,
+    read_obd_live_snapshot_batched, scan_ecu_modules, uds_enter_session, uds_io_control,
+    uds_read_standard_dids, uds_routine_control, DiscoveredEcuModule, FreezeFrameSummary,
+    ImReadinessSummary, Mode06TestResult, ObdLiveSnapshot, UdsDidValue, UdsIoControlOutcome,
+    UdsRoutineOutcome,
 };
+use kivi_protocol::kw1281::{decode_kw1281_wire_summary, Kw1281DecodedSummary};
+use kivi_protocol::slcan::SlcanFrame;
 use tauri::State;
 
 /// Reads battery voltage, VIN, Calibration ID, and CVN from the specified or default (`0x7E0`) ECU.
@@ -84,6 +89,11 @@ pub fn diag_ecu_reset_inner(
 /// Looks up offline J2012 / OEM DTC descriptions.
 pub fn diag_lookup_dtc_inner(code: &str) -> DtcDescription {
     lookup_dtc_description(code)
+}
+
+/// Looks up DTC descriptions with optional user `.tsv` override (`CODE<TAB>DESCRIPTION`).
+pub fn diag_lookup_dtc_with_tsv_inner(code: &str, tsv: Option<&str>) -> DtcDescription {
+    lookup_dtc_description_with_user_tsv(code, tsv)
 }
 
 /// Reads supported OBD Mode 01 live sensor PIDs (`0x04..=0x63`).
@@ -281,6 +291,11 @@ pub fn diag_lookup_dtc(code: String) -> DtcDescription {
 }
 
 #[tauri::command]
+pub fn diag_lookup_dtc_with_tsv(code: String, tsv: Option<String>) -> DtcDescription {
+    diag_lookup_dtc_with_tsv_inner(&code, tsv.as_deref())
+}
+
+#[tauri::command]
 pub fn diag_read_live_pids(
     tx_can_id: Option<u32>,
     pids: Option<Vec<u8>>,
@@ -409,6 +424,48 @@ pub fn diag_send_raw_command(
     state: State<'_, FlashEngineState>,
 ) -> Result<String, String> {
     diag_send_raw_command_inner(&command, &state)
+}
+
+#[tauri::command]
+pub fn diag_read_live_pids_batched(
+    tx_can_id: Option<u32>,
+    pids: Vec<u8>,
+    state: State<'_, FlashEngineState>,
+) -> Result<ObdLiveSnapshot, String> {
+    let target = tx_can_id.unwrap_or(0x0000_07E0);
+    state.with_attached_device(|dev| {
+        read_obd_live_snapshot_batched(dev, target, &pids).map_err(|e| e.to_string())
+    })
+}
+
+/// Decodes a hex-encoded read-only VAG KW1281 K-Line block (`[len, ctr, title, ..., 0x03]`).
+pub fn diag_decode_kw1281_hex_inner(hex_str: &str) -> Result<Kw1281DecodedSummary, String> {
+    let clean: String = hex_str.chars().filter(|c| !c.is_whitespace()).collect();
+    if clean.is_empty() || !clean.len().is_multiple_of(2) {
+        return Err("Enter an even number of hex nibbles for KW1281 block decoding".to_string());
+    }
+    let mut bytes = Vec::with_capacity(clean.len() / 2);
+    for pair in clean.as_bytes().as_chunks::<2>().0 {
+        let s = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
+        let b = u8::from_str_radix(s, 16).map_err(|e| format!("Invalid hex byte '{s}': {e}"))?;
+        bytes.push(b);
+    }
+    decode_kw1281_wire_summary(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn diag_decode_kw1281_hex(hex_str: String) -> Result<Kw1281DecodedSummary, String> {
+    diag_decode_kw1281_hex_inner(&hex_str)
+}
+
+/// Parses one Lawicel SLCAN ASCII frame (`t iiil dd..` or `T iiiiiiiil dd..`).
+pub fn diag_parse_slcan_line_inner(line: &str) -> Result<SlcanFrame, String> {
+    SlcanFrame::parse_line(line).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn diag_parse_slcan_line(line: String) -> Result<SlcanFrame, String> {
+    diag_parse_slcan_line_inner(&line)
 }
 
 #[cfg(test)]
@@ -579,6 +636,8 @@ mod tests {
     fn phase2_diag_wrappers_cover_dtc_lookup_live_pids_readiness_and_uds_services() {
         let info = diag_lookup_dtc_inner("P0300");
         assert!(info.summary.contains("Misfire"));
+        let ovr = diag_lookup_dtc_with_tsv_inner("P1296", Some("P1296\tCustom VAG cooling check"));
+        assert_eq!(ovr.summary, "Custom VAG cooling check");
 
         let state = attach_scripted_elm(vec![
             // live pids: bitmap 01-20 (RPM only) + RPM 2500
@@ -632,5 +691,14 @@ mod tests {
         );
         let ecm = diag_moto_honda_ecm_id_inner(&moto_state).unwrap();
         assert_eq!(ecm.ecm_id_hex, "01002B0101");
+
+        let kw = diag_decode_kw1281_hex_inner("0901F64B495649203103").expect("kw1281 decode");
+        assert_eq!(kw.title, 0xF6);
+        assert!(kw.read_only);
+        assert_eq!(kw.ascii_id.as_deref(), Some("KIVI 1"));
+
+        let sl = diag_parse_slcan_line_inner("t7E83410C1AF8").expect("slcan parse");
+        assert_eq!(sl.id, 0x7E8);
+        assert_eq!(sl.data, vec![0x41, 0x0C, 0x1A]);
     }
 }

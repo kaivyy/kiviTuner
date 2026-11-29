@@ -119,138 +119,15 @@ impl VbfPhfAndMcuMapEngine {
     }
 
     /// Parses Ford `.phf` binary container records after the `$` header delimiter.
-    /// Each record starts with `:` (`0x3A`) followed by raw binary `[len, addr_hi, addr_lo, type, data..., csum]`,
-    /// where the 8-bit wrapping sum of `rec[1 .. len + 5]` must equal `0x00`.
+    /// Delegates to shared `kivi_core::phf` implementation.
     pub fn parse_ford_phf_binary_records(phf: &[u8]) -> Result<Vec<(u32, Vec<u8>)>, String> {
-        let dollar_pos = phf
-            .iter()
-            .position(|&b| b == b'$')
-            .ok_or_else(|| "Missing '$' header terminator in Ford .phf container".to_string())?;
-        let mut pos = dollar_pos + 1;
-        while pos < phf.len() && phf[pos] != b':' {
-            pos += 1;
-        }
-        if pos >= phf.len() {
-            return Err("No ':' binary record marker found in Ford .phf container".to_string());
-        }
-
-        let mut upper_addr = 0u32;
-        let mut seg_addr = 0u32;
-        let mut segments: Vec<(u32, Vec<u8>)> = Vec::new();
-
-        while pos < phf.len() {
-            if phf[pos] != b':' {
-                break;
-            }
-            if pos + 5 >= phf.len() {
-                return Err("Truncated binary record header in Ford .phf container".to_string());
-            }
-            let rec_len = phf[pos + 1] as usize;
-            let total_rec_bytes = rec_len + 5; // len + addr_hi + addr_lo + type + data[rec_len] + csum
-            if pos + 1 + total_rec_bytes > phf.len() {
-                return Err("Truncated binary record payload in Ford .phf container".to_string());
-            }
-            let rec_slice = &phf[pos + 1..pos + 1 + total_rec_bytes];
-            let sum8 = rec_slice.iter().fold(0u8, |a, &b| a.wrapping_add(b));
-            if sum8 != 0 {
-                return Err(format!(
-                    "Ford .phf record checksum mismatch at offset 0x{:X} (sum=0x{:02X})",
-                    pos, sum8
-                ));
-            }
-            let addr16 = ((rec_slice[1] as u32) << 8) | (rec_slice[2] as u32);
-            let rec_type = rec_slice[3];
-            let data = &rec_slice[4..4 + rec_len];
-
-            match rec_type {
-                0x00 => {
-                    let phys_addr = upper_addr.wrapping_add(seg_addr).wrapping_add(addr16);
-                    if let Some(last) = segments.last_mut() {
-                        if u32::try_from(last.1.len())
-                            .ok()
-                            .and_then(|l| last.0.checked_add(l))
-                            == Some(phys_addr)
-                        {
-                            last.1.extend_from_slice(data);
-                        } else {
-                            segments.push((phys_addr, data.to_vec()));
-                        }
-                    } else {
-                        segments.push((phys_addr, data.to_vec()));
-                    }
-                }
-                0x01 => {
-                    break;
-                }
-                0x02 => {
-                    if rec_len != 2 {
-                        return Err("Invalid length for .phf Extended Segment Address record (0x02)".to_string());
-                    }
-                    seg_addr = (((data[0] as u32) << 8) | (data[1] as u32)) << 4;
-                }
-                0x04 => {
-                    if rec_len != 2 {
-                        return Err("Invalid length for .phf Extended Linear Address record (0x04)".to_string());
-                    }
-                    upper_addr = ((data[0] as u32) << 24) | ((data[1] as u32) << 16);
-                }
-                other => {
-                    return Err(format!("Unsupported Ford .phf record type 0x{:02X}", other));
-                }
-            }
-
-            pos += 1 + total_rec_bytes;
-        }
-
-        Ok(segments)
+        kivi_core::phf::parse_ford_phf_binary_records(phf)
     }
 
     /// Serializes physical memory segments into a valid Ford `.phf` binary record container.
+    /// Delegates to shared `kivi_core::phf` implementation.
     pub fn serialize_ford_phf_binary_records(header: &str, segments: &[(u32, Vec<u8>)]) -> Vec<u8> {
-        let mut out = Vec::new();
-        out.extend_from_slice(header.as_bytes());
-        out.push(b'$');
-        let mut cur_upper: Option<u16> = None;
-
-        for (base_addr, payload) in segments {
-            let mut off = 0usize;
-            while off < payload.len() {
-                let addr = base_addr.wrapping_add(off as u32);
-                let upper = (addr >> 16) as u16;
-                if cur_upper != Some(upper) {
-                    cur_upper = Some(upper);
-                    let rec = [0x02u8, 0x00, 0x00, 0x04, (upper >> 8) as u8, upper as u8];
-                    let csum = (!rec.iter().fold(0u8, |a, &b| a.wrapping_add(b))).wrapping_add(1);
-                    out.push(b':');
-                    out.extend_from_slice(&rec);
-                    out.push(csum);
-                }
-                let addr_lo = (addr & 0xFFFF) as u16;
-                let max_before_64k_wrap = 0x1_0000usize - (addr_lo as usize);
-                let chunk_len = (payload.len() - off).min(128).min(max_before_64k_wrap);
-                out.push(b':');
-                let mut sum = 0u8;
-                let hdr = [
-                    chunk_len as u8,
-                    (addr_lo >> 8) as u8,
-                    addr_lo as u8,
-                    0x00u8,
-                ];
-                for &b in &hdr {
-                    sum = sum.wrapping_add(b);
-                    out.push(b);
-                }
-                for &b in &payload[off..off + chunk_len] {
-                    sum = sum.wrapping_add(b);
-                    out.push(b);
-                }
-                out.push((!sum).wrapping_add(1));
-                off += chunk_len;
-            }
-        }
-        // EOF record (type 0x01)
-        out.extend_from_slice(&[b':', 0x00, 0x00, 0x00, 0x01, 0xFF]);
-        out
+        kivi_core::phf::serialize_ford_phf_binary_records(header, segments)
     }
 
     /// Translates TriCore / PowerPC physical flash addresses (`0x80000000`, `0xA0000000`, `0x00400000`, `0x00800000`)

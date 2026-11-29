@@ -16,6 +16,8 @@ interface GlobalShortcutsOptions {
   onOpenCommandPalette?: () => void;
   onUndo?: () => void;
   onRedo?: () => void;
+  onCommitProject?: () => void;
+  onRollbackProject?: () => void;
   onCloseActiveTab?: () => void;
   onSmartImport?: () => void;
 }
@@ -34,6 +36,8 @@ export function useGlobalShortcuts({
   onOpenCommandPalette,
   onUndo,
   onRedo,
+  onCommitProject,
+  onRollbackProject,
   onCloseActiveTab,
   onSmartImport,
 }: GlobalShortcutsOptions): void {
@@ -52,7 +56,19 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        e.preventDefault();
+        onCommitProject?.();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        onRollbackProject?.();
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         onUndo?.();
         return;
@@ -60,6 +76,7 @@ export function useGlobalShortcuts({
 
       if (
         (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
         (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
       ) {
         e.preventDefault();
@@ -169,6 +186,8 @@ export function useGlobalShortcuts({
     onOpenCommandPalette,
     onUndo,
     onRedo,
+    onCommitProject,
+    onRollbackProject,
     onCloseActiveTab,
     onSmartImport,
   ]);

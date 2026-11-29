@@ -14,8 +14,10 @@ import {
   type DiffRegion,
 } from '../../lib/tauriBridge';
 import {
+  WORKSPACE_SYNC_SENDER_ID,
   emitWorkspaceSyncEvent,
   subscribeWorkspaceSyncEvents,
+  type WorkspaceSnapshotXdfMeta,
 } from '../../lib/workspaceSyncBridge';
 import type { MapDef } from '../../types/kivi';
 import { FloatingWindow } from './FloatingWindow';
@@ -73,6 +75,22 @@ function useSyncedWindowTheme(): void {
   }, [theme]);
 }
 
+function applySnapshotXdfMeta(xdfMeta?: WorkspaceSnapshotXdfMeta): void {
+  if (!xdfMeta) return;
+  useMapStore.getState().setXdfMetadata(
+    xdfMeta.patches ?? [],
+    xdfMeta.checksums ?? [],
+    xdfMeta.functions,
+    {
+      xdfHeaderMeta: xdfMeta.headerMeta ?? null,
+      xdfLookupTables: xdfMeta.lookupTables ?? [],
+      xdfSyncGroups: xdfMeta.syncGroups ?? [],
+      xdfIncludes: xdfMeta.includes ?? [],
+      xdfMerges: xdfMeta.merges ?? [],
+    }
+  );
+}
+
 const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => void }> = ({
   toolId,
   onClose,
@@ -105,10 +123,15 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
       if (ev.type === 'workspace-snapshot') {
         useMapStore.getState().setMaps(ev.maps, false);
         useMapStore.getState().selectMap(ev.selectedMapId);
+        applySnapshotXdfMeta(ev.xdfMeta);
         setSyncedDiffs(ev.diffs);
       } else if (ev.type === 'diffs-updated') {
         setSyncedDiffs(ev.diffs);
-      } else if (ev.type === 'rom-updated' && isDesktopApp()) {
+      } else if (
+        ev.type === 'rom-updated' &&
+        ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
+        isDesktopApp()
+      ) {
         void useMapStore.getState().refreshRomSession();
       }
     });
@@ -262,6 +285,7 @@ const StandaloneWorkspaceTabHost: React.FC<{
   );
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
   const remoteRomRevRef = useRef<number>(romRevision);
+  const applyingRemoteRomRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (isDesktopApp()) {
@@ -270,12 +294,23 @@ const StandaloneWorkspaceTabHost: React.FC<{
     const unsub = subscribeWorkspaceSyncEvents((ev) => {
       if (ev.type === 'workspace-snapshot') {
         useMapStore.getState().setMaps(ev.maps, false);
+        applySnapshotXdfMeta(ev.xdfMeta);
         setSyncedDiffs(ev.diffs);
       } else if (ev.type === 'diffs-updated') {
         setSyncedDiffs(ev.diffs);
-      } else if (ev.type === 'rom-updated' && isDesktopApp()) {
-        remoteRomRevRef.current = useMapStore.getState().romRevision + 1;
-        void useMapStore.getState().refreshRomSession();
+      } else if (
+        ev.type === 'rom-updated' &&
+        ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
+        isDesktopApp()
+      ) {
+        applyingRemoteRomRef.current = true;
+        void useMapStore
+          .getState()
+          .refreshRomSession()
+          .finally(() => {
+            remoteRomRevRef.current = useMapStore.getState().romRevision;
+            applyingRemoteRomRef.current = false;
+          });
       }
     });
     void emitWorkspaceSyncEvent({ type: 'request-snapshot' });
@@ -284,8 +319,15 @@ const StandaloneWorkspaceTabHost: React.FC<{
 
   useEffect(() => {
     if (!isDesktopApp()) return;
-    if (romRevision === 0 || romRevision === remoteRomRevRef.current) return;
-    void emitWorkspaceSyncEvent({ type: 'rom-updated', activeDocId, revision: romRevision });
+    if (applyingRemoteRomRef.current) return;
+    if (romRevision === 0 || romRevision <= remoteRomRevRef.current) return;
+    remoteRomRevRef.current = romRevision;
+    void emitWorkspaceSyncEvent({
+      type: 'rom-updated',
+      activeDocId,
+      revision: romRevision,
+      sourceWindowId: WORKSPACE_SYNC_SENDER_ID,
+    });
   }, [romRevision, activeDocId]);
 
   const mapDef = useMemo(

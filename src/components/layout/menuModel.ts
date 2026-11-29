@@ -123,11 +123,11 @@ export function buildDefaultMenuTree(
   cb: MenuBarCallbacks = {},
   state: MenuBarState = {}
 ): MenuNode[] {
-  const currentLayout = state.currentLayout ?? 'table';
+  const currentLayout = state.currentLayout ?? 'standard';
   const displayMode = state.displayMode ?? 'eng';
   const palette = state.palette ?? 'thermal';
   const sensitivity = state.scannerSensitivity ?? 'balanced';
-  const ecuDriver = state.ecuDriver ?? 'keihin';
+  const ecuDriver = state.ecuDriver ?? 'obd2:auto';
   const romLoaded = state.romLoaded ?? false;
   const recentRoms = state.recentRoms ?? [];
   const recentChildren: MenuNode[] =
@@ -290,7 +290,7 @@ export function buildDefaultMenuTree(
               id: 'edit-history-rollback',
               label: 'Rollback Changes',
               type: 'action',
-              shortcut: 'Ctrl+Shift+Z',
+              shortcut: 'Ctrl+Alt+Z',
               onSelect: cb.onRollbackProject,
             },
             {
@@ -561,44 +561,44 @@ export function buildDefaultMenuTree(
               id: 'view-layout-2d',
               label: 'Standard 2D',
               type: 'radio',
-              checked: currentLayout === 'table',
-              onSelect: () => cb.onLayoutChange?.('table'),
+              checked: currentLayout === 'standard',
+              onSelect: () => cb.onLayoutChange?.('standard'),
             },
             {
               id: 'view-layout-split-3d',
               label: 'Split 2D+3D',
               type: 'radio',
               shortcut: 'Ctrl+\\',
-              checked: currentLayout === 'split',
-              onSelect: () => cb.onLayoutChange?.('split'),
+              checked: currentLayout === 'split_3d',
+              onSelect: () => cb.onLayoutChange?.('split_3d'),
             },
             {
               id: 'view-layout-split-wave',
               label: 'Split 2D+Waveform',
               type: 'radio',
-              checked: currentLayout === 'split-waveform',
-              onSelect: () => cb.onLayoutChange?.('split-waveform'),
+              checked: currentLayout === 'split_waveform',
+              onSelect: () => cb.onLayoutChange?.('split_waveform'),
             },
             {
               id: 'view-layout-wave',
               label: 'Full Waveform',
               type: 'radio',
-              checked: currentLayout === 'waveform',
-              onSelect: () => cb.onLayoutChange?.('waveform'),
+              checked: currentLayout === 'full_waveform',
+              onSelect: () => cb.onLayoutChange?.('full_waveform'),
             },
             {
               id: 'view-layout-3d',
               label: 'Full 3D',
               type: 'radio',
-              checked: currentLayout === 'surface3d',
-              onSelect: () => cb.onLayoutChange?.('surface3d'),
+              checked: currentLayout === 'full_3d',
+              onSelect: () => cb.onLayoutChange?.('full_3d'),
             },
             {
               id: 'view-layout-memory-map',
               label: 'ROM Memory Map',
               type: 'radio',
-              checked: currentLayout === 'memory-map',
-              onSelect: () => cb.onLayoutChange?.('memory-map'),
+              checked: currentLayout === 'memory_map',
+              onSelect: () => cb.onLayoutChange?.('memory_map'),
             },
           ],
         },
@@ -844,32 +844,39 @@ export function buildDefaultMenuTree(
           type: 'submenu',
           children: [
             {
-              id: 'ecu-driver-keihin',
-              label: 'Keihin K-Line',
+              id: 'ecu-driver-obd2',
+              label: 'OBD-II Auto (Serial / Bluetooth SPP)',
               type: 'radio',
-              checked: ecuDriver === 'keihin',
-              onSelect: () => cb.onDriverChange?.('keihin'),
+              checked: ecuDriver === 'obd2:auto' || ecuDriver.startsWith('obd2:'),
+              onSelect: () => cb.onDriverChange?.('obd2:auto'),
             },
             {
-              id: 'ecu-driver-yamaha',
-              label: 'Yamaha/Suzuki KWP',
+              id: 'ecu-driver-ini',
+              label: 'INI / Speeduino / rusEFI Serial',
               type: 'radio',
-              checked: ecuDriver === 'yamaha',
-              onSelect: () => cb.onDriverChange?.('yamaha'),
+              checked: ecuDriver === 'ini_serial' || ecuDriver.startsWith('ini_serial:'),
+              onSelect: () => cb.onDriverChange?.('ini_serial'),
+            },
+            {
+              id: 'ecu-driver-wifi',
+              label: 'OBD-II ELM327 Wi-Fi',
+              type: 'radio',
+              checked: ecuDriver === 'obd2_wifi' || ecuDriver.startsWith('obd2_wifi:'),
+              onSelect: () => cb.onDriverChange?.('obd2_wifi'),
+            },
+            {
+              id: 'ecu-driver-adx',
+              label: 'ADX Serial Definition Stream',
+              type: 'radio',
+              checked: ecuDriver === 'adx_serial' || ecuDriver.startsWith('adx_serial:'),
+              onSelect: () => cb.onDriverChange?.('adx_serial'),
             },
             {
               id: 'ecu-driver-j2534',
-              label: 'J2534 PassThru',
+              label: 'SAE J2534 PassThru (Offline)',
               type: 'radio',
-              checked: ecuDriver === 'j2534',
+              checked: ecuDriver === 'j2534' || ecuDriver.startsWith('j2534:'),
               onSelect: () => cb.onDriverChange?.('j2534'),
-            },
-            {
-              id: 'ecu-driver-speeduino',
-              label: 'Speeduino/rusEFI',
-              type: 'radio',
-              checked: ecuDriver === 'speeduino',
-              onSelect: () => cb.onDriverChange?.('speeduino'),
             },
           ],
         },

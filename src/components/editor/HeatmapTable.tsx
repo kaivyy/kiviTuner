@@ -4,10 +4,10 @@ import React, {
   useRef,
   useCallback,
   useMemo,
-  useImperativeHandle,
 } from 'react';
 import { type ColorPalette } from '../../lib/colorRamp';
-import type { AxisDef, DType } from '../../types/kivi';
+import type { AxisDef, DType, ValueLookupTableDef } from '../../types/kivi';
+import { resolveWritableSyncPeers } from '../../lib/xdfParser';
 import {
   runChecksum,
   CHECKSUM_ALGORITHMS,
@@ -25,18 +25,6 @@ import {
   type InterpolatableMap,
   type MapInterpolationState,
 } from './mapInterpolation';
-import {
-  interpolate2D,
-  interpolateHorizontal,
-  interpolateVertical,
-  flipSelectionHorizontal,
-  flipSelectionVertical,
-  mirrorSelectionLeftToRight,
-  transposeSelectionSquare,
-  adjustSelection,
-  scaleSelection,
-  smooth3x3,
-} from '../../lib/interpolation';
 import { isAxisRomEditable } from '../../lib/matrixRom';
 import { getLinkedSlavesForMaster } from '../../lib/coupledMaps';
 import {
@@ -49,7 +37,6 @@ import {
   type TelemetryZChannel,
   type ZHistogramState,
 } from '../../lib/telemetryHistogram';
-import { bridgeInterpolateMapRegion } from '../../lib/workbenchBridge';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
 import { useMapStore } from '../../stores/useMapStore';
 import { useTelemetryStore } from '../../stores/useTelemetryStore';
@@ -57,13 +44,10 @@ import {
   resolveCorrelatedCell,
   type CellCoordinate,
 } from '../../lib/crosshairModel';
-import {
-  applyPasteSpecial,
-  applyTsvPaste,
-  formatHeatmapCellValue,
-  serializeSelectionToTsv,
-} from './heatmap/heatmapClipboard';
+import { formatHeatmapCellValue } from './heatmap/heatmapClipboard';
+import { validateCellCommitValue } from './heatmap/heatmapEditorModel';
 import type { HeatmapTableHandle } from './heatmap/heatmapCommands';
+import { parseFlexibleNumericInput } from './scalarFlagModel';
 import { HeatmapAnalysisBar } from './heatmap/HeatmapAnalysisBar';
 import { HeatmapToolbar } from './heatmap/HeatmapToolbar';
 import { HeatmapFooterBar } from './heatmap/HeatmapFooterBar';
@@ -71,6 +55,13 @@ import { HeatmapDialogs } from './heatmap/HeatmapDialogs';
 import { AxisRescaleDialog } from './heatmap/AxisRescaleDialog';
 import { HeatmapRow, rowSelectionProps } from './heatmap/HeatmapRow';
 import { CurveProfileChart } from './heatmap/CurveProfileChart';
+import {
+  HeatmapColumnHeaders,
+  HeatmapSetConstantDialog,
+  HeatmapSyncConfirmBanner,
+} from './heatmap/HeatmapTableExtras';
+import { useHeatmapActions } from './heatmap/useHeatmapActions';
+import { useHeatmapKeyboard } from './heatmap/useHeatmapKeyboard';
 import {
   createHitTracerState,
   recordCellHit,
@@ -105,6 +96,11 @@ export interface HeatmapTableProps {
   unit?: string;
   decimals?: number;
   readOnly?: boolean;
+  fineStep?: number | null;
+  coarseStep?: number | null;
+  mapUniqueId?: string | null;
+  lookupTable?: ValueLookupTableDef | null;
+  disableArbitraryInput?: boolean;
   selectedRange?: SelectionRange | null;
   onSelectRange?: (range: SelectionRange | null) => void;
   onChangeMatrix: (newMatrix: number[][]) => void;
@@ -165,6 +161,11 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   unit = 'Raw',
   decimals = 1,
   readOnly = false,
+  fineStep = null,
+  coarseStep = null,
+  mapUniqueId = null,
+  lookupTable = null,
+  disableArbitraryInput = false,
   selectedRange: propSelectedRange,
   onSelectRange,
   onChangeMatrix,
@@ -191,13 +192,49 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   const workspaceRomLoaded = useMapStore((s) => s.romLoaded);
   const coupledLinks = useMapStore((s) => s.coupledLinks);
   const workspaceMaps = useMapStore((s) => s.maps);
+  const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
+  const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
+  const setPromptBeforeSyncGroup = useMapStore((s) => s.setPromptBeforeSyncGroup);
   const telemetryLatestFrame = useTelemetryStore((s) => s.latestFrame);
   const telemetryHistory = useTelemetryStore((s) => s.history);
+
+  const activeMapMeta = useMemo(
+    () => (tableId ? workspaceMaps.find((m) => m.id === tableId) ?? null : null),
+    [workspaceMaps, tableId]
+  );
 
   const coupledCount = useMemo(() => {
     if (!tableId) return 0;
     return getLinkedSlavesForMaster(coupledLinks, tableId, workspaceMaps).length;
   }, [coupledLinks, tableId, workspaceMaps]);
+
+  const syncPeerInfo = useMemo(
+    () =>
+      resolveWritableSyncPeers(
+        xdfSyncGroups,
+        workspaceMaps,
+        tableId,
+        mapUniqueId,
+        numRows,
+        numCols
+      ),
+    [xdfSyncGroups, workspaceMaps, tableId, mapUniqueId, numRows, numCols]
+  );
+
+  const [syncConfirmed, setSyncConfirmed] = useState(false);
+  const [pendingSyncAction, setPendingSyncAction] = useState<(() => void) | null>(null);
+
+  const runWithSyncConfirmation = useCallback(
+    (fn: () => void) => {
+      if (readOnly) return;
+      if (syncPeerInfo.count > 0 && promptBeforeSyncGroup && !syncConfirmed) {
+        setPendingSyncAction(() => fn);
+        return;
+      }
+      fn();
+    },
+    [readOnly, syncPeerInfo.count, promptBeforeSyncGroup, syncConfirmed]
+  );
 
   const activeCorrelatedCell: CellCoordinate | null = useMemo(() => {
     if (propCorrelatedCell !== undefined) {
@@ -268,6 +305,8 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     setPreviewState(null);
     setPreviewEnabled(false);
     previewRequestRef.current += 1;
+    setSyncConfirmed(false);
+    setPendingSyncAction(null);
   }, [tableId]);
 
   useEffect(() => {
@@ -309,22 +348,38 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
 
   const [viewTransposed, setViewTransposed] = useState<boolean>(false);
   const [stepMode, setStepMode] = useState<'eng' | 'lsb'>('eng');
-  const [engStep, setEngStep] = useState<number>(() => (decimals >= 2 ? 0.25 : 1));
+  const [engStep, setEngStep] = useState<number>(() =>
+    fineStep && fineStep > 0 ? fineStep : decimals >= 2 ? 0.25 : 1
+  );
   const [lsbStep, setLsbStep] = useState<number>(1);
   const stepInitRef = useRef<string>('');
 
+  const engStepPresets = useMemo(() => {
+    const base = [0.1, 0.25, 0.5, 1, 2, 5, 10];
+    if (fineStep && fineStep > 0) base.push(fineStep);
+    if (coarseStep && coarseStep > 0) base.push(coarseStep);
+    return Array.from(new Set(base)).sort((a, b) => a - b);
+  }, [fineStep, coarseStep]);
+
+  const coarseMultiplier = useMemo(() => {
+    if (fineStep && fineStep > 0 && coarseStep && coarseStep > 0) {
+      return Math.max(1, coarseStep / fineStep);
+    }
+    return 10;
+  }, [fineStep, coarseStep]);
+
   useEffect(() => {
-    const key = `${tableId ?? ''}:${decimals}`;
+    const key = `${tableId ?? ''}:${decimals}:${fineStep ?? ''}`;
     if (stepInitRef.current !== key) {
       stepInitRef.current = key;
-      setEngStep(decimals >= 2 ? 0.25 : 1);
+      setEngStep(fineStep && fineStep > 0 ? fineStep : decimals >= 2 ? 0.25 : 1);
       setStepMode('eng');
       setViewTransposed(false);
       setEditingHeader(null);
       setIsAxisRescaleOpen(false);
       regionOpSeqRef.current += 1;
     }
-  }, [tableId, decimals]);
+  }, [tableId, decimals, fineStep]);
 
   const [showSliceChart, setShowSliceChart] = useState<boolean>(false);
   const [hitTraceEnabled, setHitTraceEnabled] = useState<boolean>(true);
@@ -475,25 +530,43 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         rawVal = Number.parseFloat(trimmed);
       }
       if (Number.isFinite(rawVal)) {
-        onPatchRawCells([{ row: r, col: c, value: rawVal }], `Raw edit ${title} [${r},${c}]`);
+        runWithSyncConfirmation(() =>
+          onPatchRawCells([{ row: r, col: c, value: rawVal }], `Raw edit ${title} [${r},${c}]`)
+        );
       }
       setEditingCell(null);
       return;
     }
 
-    const parsed = parseFloat(trimmed);
-    if (!isNaN(parsed)) {
+    const parsed = parseFlexibleNumericInput(trimmed);
+    if (parsed !== null) {
       const rounded = Number(parsed.toFixed(decimals));
-      if (onPatchCells) {
-        onPatchCells([{ row: r, col: c, value: rounded }], `Edit ${title} [${r},${c}]`);
-      } else {
-        const next = matrix.map((row) => [...row]);
-        next[r][c] = rounded;
-        onChangeMatrix(next);
+      const validated = validateCellCommitValue(rounded, {
+        minVal: activeMapMeta?.min_val,
+        maxVal: activeMapMeta?.max_val,
+        useLowRange: activeMapMeta?.use_low_range,
+        useHighRange: activeMapMeta?.use_high_range,
+        disableArbitraryInput: Boolean(disableArbitraryInput || activeMapMeta?.disable_arbitrary_input),
+        lookupEntries: lookupTable?.entries,
+      });
+      if (!validated.accepted) {
+        showToast('Value restricted to XDF lookup options');
+        setEditingCell(null);
+        return;
       }
+      const nextValue = Number(validated.value.toFixed(decimals));
+      runWithSyncConfirmation(() => {
+        if (onPatchCells) {
+          onPatchCells([{ row: r, col: c, value: nextValue }], `Edit ${title} [${r},${c}]`);
+        } else {
+          const next = matrix.map((row) => [...row]);
+          next[r][c] = nextValue;
+          onChangeMatrix(next);
+        }
+      });
     }
     setEditingCell(null);
-  }, [editingCell, readOnly, displayMode, dtype, onPatchRawCells, matrix, decimals, onChangeMatrix, onPatchCells, title]);
+  }, [editingCell, readOnly, displayMode, dtype, onPatchRawCells, matrix, decimals, activeMapMeta, disableArbitraryInput, lookupTable, showToast, onChangeMatrix, onPatchCells, runWithSyncConfirmation, title]);
 
   const toCanon = useCallback(
     (dr: number, dc: number) => (viewTransposed ? { r: dc, c: dr } : { r: dr, c: dc }),
@@ -668,589 +741,110 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     containerRef.current?.focus();
   }, [numRows, numCols, setSelection]);
 
-  const emitMatrixDiff = useCallback(
-    (next: number[][], label: string) => {
-      if (onPatchCells) {
-        const edits: Array<{ row: number; col: number; value: number }> = [];
-        for (let r = 0; r < numRows; r++) {
-          for (let c = 0; c < numCols; c++) {
-            const v = next[r]?.[c];
-            if (v !== undefined && v !== matrix[r]?.[c]) {
-              edits.push({ row: r, col: c, value: v });
-            }
-          }
-        }
-        if (edits.length > 0) {
-          onPatchCells(edits, label);
-        }
-        return;
-      }
-      onChangeMatrix(next);
-    },
-    [onPatchCells, onChangeMatrix, numRows, numCols, matrix]
-  );
-
-  const canUseLsbStep = Boolean(onPatchRawCells && rawMatrix && dtype !== 'f32');
-  const activeStepSize = stepMode === 'lsb' && canUseLsbStep ? lsbStep : engStep;
-  const handleStepAdjust = useCallback(
-    (direction: 1 | -1, multiplier = 1) => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
-      const sel = activeSelection;
-      if (stepMode === 'lsb' && canUseLsbStep && onPatchRawCells && rawMatrix) {
-        const rawDelta = direction * Math.max(1, Math.round(lsbStep)) * multiplier;
-        const edits: Array<{ row: number; col: number; value: number }> = [];
-        for (let r = sel.minR; r <= sel.maxR; r++) {
-          for (let c = sel.minC; c <= sel.maxC; c++) {
-            const curRaw = rawMatrix[r]?.[c];
-            if (curRaw !== undefined && Number.isFinite(curRaw)) {
-              edits.push({ row: r, col: c, value: curRaw + rawDelta });
-            }
-          }
-        }
-        if (edits.length > 0) {
-          onPatchRawCells(edits, `LSB Step ${title} (${rawDelta >= 0 ? '+' : ''}${rawDelta})`);
-        }
-        return;
-      }
-      const delta = direction * engStep * multiplier;
-      const next = adjustSelection(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, delta, decimals);
-      emitMatrixDiff(next, `Step ${title} (${delta >= 0 ? '+' : ''}${delta})`);
-    },
-    [
-      readOnly,
-      numRows,
-      numCols,
-      activeSelection,
-      stepMode,
-      canUseLsbStep,
-      onPatchRawCells,
-      rawMatrix,
-      lsbStep,
-      engStep,
-      matrix,
-      decimals,
-      emitMatrixDiff,
-      title,
-    ]
-  );
-
-  const handleOuterInterpolate = useCallback(
-    async (mode: 'Linear' | 'CubicCatmullRom') => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
-      const seq = ++regionOpSeqRef.current;
-      const targetTable = tableId;
-      const sel = activeSelection;
-      const baseSnapshot = matrix;
-      try {
-        const res = await bridgeInterpolateMapRegion(
-          baseSnapshot,
-          {
-            row_start: sel.minR,
-            row_end: sel.maxR,
-            col_start: sel.minC,
-            col_end: sel.maxC,
-          },
-          {
-            mode,
-            axes: 'AllFourSides',
-            allow_extrapolation: true,
-            fallback_all_sides: true,
-          }
-        );
-        if (!res || seq !== regionOpSeqRef.current || targetTable !== tableId) return;
-        const factor = Math.pow(10, Math.max(0, Math.min(6, decimals)));
-        const rounded = res.matrix.map((row, r) =>
-          row.map((val, c) =>
-            r >= sel.minR && r <= sel.maxR && c >= sel.minC && c <= sel.maxC
-              ? Math.round(val * factor) / factor
-              : val
-          )
-        );
-        const modeLabel = res.applied_mode === 'CubicCatmullRom' ? 'Cubic' : 'Outer Linear';
-        emitMatrixDiff(rounded, `${modeLabel} Interp ${title}`);
-        showToast(`${modeLabel} interpolated (${res.applied_axes})`);
-      } catch {
-        if (seq !== regionOpSeqRef.current) return;
-        showToast('Select interior cells or leave >= 2 border cells for outer interpolation');
-      }
-    },
-    [readOnly, numRows, numCols, tableId, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
-  );
-
-  const emitTransformedDispMatrix = useCallback(
-    (transformedDisp: number[][], opLabel: string) => {
-      const canonNext = viewTransposed ? transposeGrid(transformedDisp) : transformedDisp;
-      emitMatrixDiff(canonNext, `${opLabel} ${title}`);
-      showToast(`${opLabel} applied`);
-    },
-    [viewTransposed, emitMatrixDiff, title, showToast]
-  );
-
-  const handleFlipH = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
-    const nextDisp = flipSelectionHorizontal(
-      dispMatrix,
-      range.minR,
-      range.maxR,
-      range.minC,
-      range.maxC
-    );
-    emitTransformedDispMatrix(nextDisp, 'Flip Horizontal');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
-
-  const handleFlipV = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
-    const nextDisp = flipSelectionVertical(
-      dispMatrix,
-      range.minR,
-      range.maxR,
-      range.minC,
-      range.maxC
-    );
-    emitTransformedDispMatrix(nextDisp, 'Flip Vertical');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
-
-  const handleMirrorLR = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
-    const nextDisp = mirrorSelectionLeftToRight(
-      dispMatrix,
-      range.minR,
-      range.maxR,
-      range.minC,
-      range.maxC
-    );
-    emitTransformedDispMatrix(nextDisp, 'Mirror L->R');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
-
-  const canTransposeSelection = useMemo(() => {
-    const sel = activeSelection;
-    const sr = sel.maxR - sel.minR;
-    const sc = sel.maxC - sel.minC;
-    return sr > 0 && sr === sc;
-  }, [activeSelection]);
-
-  const handleTransposeSelection = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    const res = transposeSelectionSquare(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC);
-    if (!res.transposed) {
-      showToast('Select a square multi-cell region to transpose');
-      return;
-    }
-    emitMatrixDiff(res.matrix, `Transpose Selection ${title}`);
-    showToast('Transposed square selection');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
-
-  const handleInterpolate2D = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    emitMatrixDiff(
-      interpolate2D(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate 2D ${title}`
-    );
-    showToast(`Bilinear interpolated ${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells`);
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
-
-  const handleInterpolateHorizontal = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    emitMatrixDiff(
-      interpolateHorizontal(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate Horizontal ${title}`
-    );
-    showToast('Horizontal interpolated rows');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
-
-  const handleInterpolateVertical = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    emitMatrixDiff(
-      interpolateVertical(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate Vertical ${title}`
-    );
-    showToast('Vertical interpolated columns');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
-
-  const handleSmooth3x3 = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    emitMatrixDiff(
-      smooth3x3(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, decimals),
-      `Smooth 3x3 ${title}`
-    );
-    showToast(`Smoothed 3x3 on selection (${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells)`);
-  }, [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]);
-
-  const handleApplyPercentage = useCallback(
-    (pct: number) => {
-      if (readOnly || numRows === 0 || numCols === 0 || isNaN(pct)) return;
-      const sel = activeSelection;
-      emitMatrixDiff(
-        scaleSelection(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, pct, decimals),
-        `Scale ${title} (${pct > 0 ? '+' : ''}${pct}%)`
-      );
-      setIsPercentModalOpen(false);
-      showToast(`Adjusted selection by ${pct > 0 ? '+' : ''}${pct}%`);
-    },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
-  );
-
-  const handleCopyTSV = useCallback(async () => {
-    if (numRows === 0 || numCols === 0) return;
-    const text = serializeSelectionToTsv(matrix, activeSelection, decimals);
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(
-        `Copied ${activeSelection.maxR - activeSelection.minR + 1}x${activeSelection.maxC - activeSelection.minC + 1} cells (TSV)`
-      );
-    } catch {
-      showToast('Clipboard copy failed');
-    }
-  }, [numRows, numCols, activeSelection, matrix, decimals, showToast]);
-
-  const handlePasteTSV = useCallback(
-    async (clipboardText?: string) => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
-      let text = clipboardText;
-      if (!text) {
-        try {
-          text = await navigator.clipboard.readText();
-        } catch {
-          showToast('Clipboard read failed');
-          return;
-        }
-      }
-      const res = applyTsvPaste(matrix, activeSelection, decimals, text);
-      if (!res) return;
-      emitMatrixDiff(res.next, `Paste ${res.pastedCount} cell(s) to ${title}`);
-      setSelection(res.range);
-      showToast(`Pasted ${res.pastedCount} cells from clipboard`);
-    },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, setSelection, showToast]
-  );
-
-  const handlePasteSpecial = useCallback(
-    async (mode: 'add' | 'multiply', explicitText?: string) => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
-      let text = explicitText;
-      if (!text) {
-        try {
-          text = await navigator.clipboard.readText();
-        } catch {
-          showToast('Clipboard read failed');
-          return;
-        }
-      }
-      if (!text || text.trim() === '') {
-        showToast('Clipboard is empty');
-        return;
-      }
-      const res = applyPasteSpecial(matrix, activeSelection, decimals, mode, text);
-      if (!res) return;
-      emitMatrixDiff(res.next, `Paste Special (${mode}) ${title}`);
-      setIsPasteSpecialOpen(false);
-      showToast(
-        `Paste Special (${mode === 'add' ? 'Added' : 'Multiplied'}) ${res.modifiedCount} cells`
-      );
-    },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
-  );
-
-  const handleApplySetConstant = useCallback(
-    (constantVal: number) => {
-      if (readOnly || numRows === 0 || numCols === 0 || !Number.isFinite(constantVal)) return;
-      const rounded = Number(constantVal.toFixed(decimals));
-      const sel = activeSelection;
-      const next = matrix.map((row, r) =>
-        row.map((val, c) =>
-          r >= sel.minR && r <= sel.maxR && c >= sel.minC && c <= sel.maxC ? rounded : val
-        )
-      );
-      const count = (sel.maxR - sel.minR + 1) * (sel.maxC - sel.minC + 1);
-      emitMatrixDiff(next, `Set Constant (${rounded}) on ${title}`);
-      setIsSetConstantOpen(false);
-      showToast(`Assigned ${rounded} to ${count} cells`);
-    },
-    [readOnly, numRows, numCols, decimals, activeSelection, matrix, emitMatrixDiff, title, showToast]
-  );
-
-  const handleRevertSelection = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
-    if (onRevertToOriginal) {
-      onRevertToOriginal(selection ?? activeSelection);
-      return;
-    }
-    if (!baseMatrix) {
-      showToast('No stock baseline loaded for revert');
-      return;
-    }
-    const sel = activeSelection;
-    const edits: Array<{ row: number; col: number; value: number }> = [];
-    const next = matrix.map((row, r) =>
-      row.map((val, c) => {
-        if (r >= sel.minR && r <= sel.maxR && c >= sel.minC && c <= sel.maxC) {
-          const stock = baseMatrix[r]?.[c];
-          if (stock !== undefined && stock !== val) {
-            edits.push({ row: r, col: c, value: stock });
-            return stock;
-          }
-        }
-        return val;
-      })
-    );
-    if (edits.length === 0) {
-      showToast('Selection already matches stock');
-      return;
-    }
-    if (onPatchCells) {
-      onPatchCells(edits, `Revert ${edits.length} cell(s) on ${title}`);
-    } else {
-      onChangeMatrix(next);
-    }
-    showToast(`Reverted ${edits.length} cell(s) to stock`);
-  }, [readOnly, numRows, numCols, onRevertToOriginal, selection, activeSelection, baseMatrix, matrix, onPatchCells, onChangeMatrix, title, showToast]);
-
-  const handleInvertSelection = useCallback(() => {
-    if (numRows === 0 || numCols === 0) return;
-    const sel = activeSelection;
-    const coversAll =
-      sel.minR === 0 && sel.maxR === numRows - 1 && sel.minC === 0 && sel.maxC === numCols - 1;
-    if (coversAll) {
-      const target = cursorCell || anchorCell || { r: 0, c: 0 };
-      setSelection({ minR: target.r, maxR: target.r, minC: target.c, maxC: target.c });
-      return;
-    }
-    if (sel.minR > 0) {
-      setSelection({ minR: 0, maxR: sel.minR - 1, minC: 0, maxC: numCols - 1 });
-    } else if (sel.maxR < numRows - 1) {
-      setSelection({ minR: sel.maxR + 1, maxR: numRows - 1, minC: 0, maxC: numCols - 1 });
-    } else if (sel.minC > 0) {
-      setSelection({ minR: 0, maxR: numRows - 1, minC: 0, maxC: sel.minC - 1 });
-    } else if (sel.maxC < numCols - 1) {
-      setSelection({ minR: 0, maxR: numRows - 1, minC: sel.maxC + 1, maxC: numCols - 1 });
-    }
-  }, [numRows, numCols, activeSelection, cursorCell, anchorCell, setSelection]);
-
-  useImperativeHandle(
+  const {
+    canUseLsbStep,
+    activeStepSize,
+    handleStepAdjust,
+    handleOuterInterpolate,
+    handleFlipH,
+    handleFlipV,
+    handleMirrorLR,
+    canTransposeSelection,
+    handleTransposeSelection,
+    handleInterpolate2D,
+    handleInterpolateHorizontal,
+    handleInterpolateVertical,
+    handleSmooth3x3,
+    handleApplyPercentage,
+    handleCopyTSV,
+    handlePasteTSV,
+    handlePasteSpecial,
+    handleApplySetConstant,
+    handleRevertSelection,
+  } = useHeatmapActions({
+    title,
+    tableId,
+    matrix,
+    baseMatrix,
+    rawMatrix,
+    dtype,
+    numRows,
+    numCols,
+    dispRows,
+    dispCols,
+    dispMatrix,
+    dispSelection,
+    viewTransposed,
+    readOnly,
+    decimals,
+    selection,
+    activeSelection,
+    anchorCell,
+    cursorCell,
+    stepMode,
+    engStep,
+    lsbStep,
+    regionOpSeqRef,
     actionRef,
-    () => ({
-      copySelection: () => void handleCopyTSV(),
-      pasteSelection: () => void handlePasteTSV(),
-      pasteSpecial: (mode) => {
-        if (mode === 'multiply' || mode === 'add') {
-          setPasteSpecialMode(mode);
-          setIsPasteSpecialOpen(true);
-        } else {
-          setDisplayMode('raw_hex');
-        }
-      },
-      selectAll: handleSelectAll,
-      invertSelection: handleInvertSelection,
-      clearSelection: () => {
-        setAnchorCell(null);
-        setCursorCell(null);
-        setSelection(null);
-      },
-      openMathDialog: () => setIsPercentModalOpen(true),
-      applySmooth3x3: handleSmooth3x3,
-      applyInterpolate: (mode) => {
-        if (mode === 'horizontal') handleInterpolateHorizontal();
-        else if (mode === 'vertical') handleInterpolateVertical();
-        else handleInterpolate2D();
-      },
-      revertSelectionToOriginal: handleRevertSelection,
-    }),
-    [
-      handleCopyTSV,
-      handlePasteTSV,
-      setDisplayMode,
-      handleSelectAll,
-      handleInvertSelection,
-      setSelection,
-      handleSmooth3x3,
-      handleInterpolateHorizontal,
-      handleInterpolateVertical,
-      handleInterpolate2D,
-      handleRevertSelection,
-    ]
-  );
+    toCanon,
+    setSelection,
+    setAnchorCell,
+    setCursorCell,
+    setDisplayMode,
+    setIsPercentModalOpen,
+    setIsPasteSpecialOpen,
+    setPasteSpecialMode,
+    setPasteSpecialValue,
+    setIsSetConstantOpen,
+    handleSelectAll,
+    showToast,
+    runWithSyncConfirmation,
+    onChangeMatrix,
+    onPatchCells,
+    onPatchRawCells,
+    onRevertToOriginal,
+  });
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (isPercentModalOpen || isPasteSpecialOpen || isSetConstantOpen) {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        setIsPercentModalOpen(false);
-        setIsPasteSpecialOpen(false);
-        setIsSetConstantOpen(false);
-      }
-      return;
-    }
-    if (editingCell) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        commitEdit();
-        if (editingCell.r < numRows - 1) {
-          const nextR = editingCell.r + 1;
-          setAnchorCell({ r: nextR, c: editingCell.c });
-          setCursorCell({ r: nextR, c: editingCell.c });
-          setSelection({ minR: nextR, maxR: nextR, minC: editingCell.c, maxC: editingCell.c });
-        }
-      } else if (e.key === 'Escape') {
-        e.preventDefault();
-        setEditingCell(null);
-      }
-      return;
-    }
-
-    const noModifier = !e.ctrlKey && !e.metaKey && !e.altKey;
-
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
-      e.preventDefault();
-      handleCopyTSV();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
-      e.preventDefault();
-      if (e.shiftKey) setIsPasteSpecialOpen(true);
-      else handlePasteTSV();
-      return;
-    }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
-      e.preventDefault();
-      handleSelectAll();
-      return;
-    }
-    if (e.key === '+' || (e.key === '=' && e.shiftKey)) {
-      e.preventDefault();
-      handleStepAdjust(1, 1);
-      return;
-    }
-    if (e.key === 'PageUp') {
-      e.preventDefault();
-      handleStepAdjust(1, 10);
-      return;
-    }
-    if (e.key === '=' && noModifier && !e.shiftKey) {
-      e.preventDefault();
-      const target = cursorCell || anchorCell || { r: activeSelection.minR, c: activeSelection.minC };
-      const currentVal = matrix[target.r]?.[target.c] ?? 0;
-      setConstantInput(currentVal.toFixed(decimals));
-      setIsSetConstantOpen(true);
-      return;
-    }
-    if (e.key === '*') {
-      e.preventDefault();
-      setPasteSpecialMode('multiply');
-      setIsPasteSpecialOpen(true);
-      return;
-    }
-    if (e.key === '-' || e.key === '_') {
-      e.preventDefault();
-      handleStepAdjust(-1, 1);
-      return;
-    }
-    if (e.key === 'PageDown') {
-      e.preventDefault();
-      handleStepAdjust(-1, 10);
-      return;
-    }
-    if ((e.key === 'Backspace' || e.key === 'Delete') && noModifier) {
-      e.preventDefault();
-      handleRevertSelection();
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      handleSmooth3x3();
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 'i') {
-      e.preventDefault();
-      handleInterpolate2D();
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 'h') {
-      e.preventDefault();
-      handleInterpolateHorizontal();
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 'v') {
-      e.preventDefault();
-      handleInterpolateVertical();
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 'o') {
-      e.preventDefault();
-      void handleOuterInterpolate('Linear');
-      return;
-    }
-    if (noModifier && e.key.toLowerCase() === 'c') {
-      e.preventDefault();
-      void handleOuterInterpolate('CubicCatmullRom');
-      return;
-    }
-    if (noModifier && (e.key.toLowerCase() === 'p' || e.key === '%')) {
-      e.preventDefault();
-      setIsPercentModalOpen(true);
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const target = cursorCell || anchorCell || { r: activeSelection.minR, c: activeSelection.minC };
-      const currentVal = matrix[target.r]?.[target.c] ?? 0;
-      setEditingCell({
-        r: target.r,
-        c: target.c,
-        value: formatInitialEditValue(target.r, target.c, currentVal),
-      });
-      return;
-    }
-
-    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-      e.preventDefault();
-      const canonAnchor = anchorCell || { r: activeSelection.minR, c: activeSelection.minC };
-      const canonCurrent = e.shiftKey ? (cursorCell || canonAnchor) : canonAnchor;
-      const dispCur = viewTransposed
-        ? { r: canonCurrent.c, c: canonCurrent.r }
-        : canonCurrent;
-      let nextDispR = dispCur.r;
-      let nextDispC = dispCur.c;
-      if (e.key === 'ArrowUp') nextDispR = Math.max(0, dispCur.r - 1);
-      if (e.key === 'ArrowDown') nextDispR = Math.min(dispRows - 1, dispCur.r + 1);
-      if (e.key === 'ArrowLeft') nextDispC = Math.max(0, dispCur.c - 1);
-      if (e.key === 'ArrowRight') nextDispC = Math.min(dispCols - 1, dispCur.c + 1);
-      const { r: newR, c: newC } = toCanon(nextDispR, nextDispC);
-      if (e.shiftKey) {
-        if (!anchorCell) setAnchorCell(canonAnchor);
-        setCursorCell({ r: newR, c: newC });
-        setSelection({
-          minR: Math.min(canonAnchor.r, newR),
-          maxR: Math.max(canonAnchor.r, newR),
-          minC: Math.min(canonAnchor.c, newC),
-          maxC: Math.max(canonAnchor.c, newC),
-        });
-      } else {
-        setAnchorCell({ r: newR, c: newC });
-        setCursorCell({ r: newR, c: newC });
-        setSelection({ minR: newR, maxR: newR, minC: newC, maxC: newC });
-      }
-    }
-  };
-
-  const handleContainerPaste = (e: React.ClipboardEvent) => {
-    if (editingCell) return;
-    const text = e.clipboardData.getData('text');
-    if (text) {
-      e.preventDefault();
-      handlePasteTSV(text);
-    }
-  };
+  const { handleKeyDown, handleContainerPaste } = useHeatmapKeyboard({
+    onRestoreFocus: () => containerRef.current?.focus({ preventScroll: true }),
+    isPercentModalOpen,
+    isPasteSpecialOpen,
+    isSetConstantOpen,
+    editingCell,
+    readOnly,
+    numRows,
+    dispRows,
+    dispCols,
+    viewTransposed,
+    coarseMultiplier,
+    matrix,
+    decimals,
+    anchorCell,
+    cursorCell,
+    activeSelection,
+    toCanon,
+    formatInitialEditValue,
+    commitEdit,
+    setIsPercentModalOpen,
+    setIsPasteSpecialOpen,
+    setPasteSpecialMode,
+    setIsSetConstantOpen,
+    setConstantInput,
+    setEditingCell,
+    setAnchorCell,
+    setCursorCell,
+    setSelection,
+    handleCopyTSV,
+    handlePasteTSV,
+    handleSelectAll,
+    handleStepAdjust,
+    handleRevertSelection,
+    handleSmooth3x3,
+    handleInterpolate2D,
+    handleInterpolateHorizontal,
+    handleInterpolateVertical,
+    handleOuterInterpolate,
+  });
 
   const handleComputeChecksum = useCallback(async () => {
     if ((!checksumRom || checksumRom.length === 0) && !workspaceRomLoaded) {
@@ -1477,7 +1071,10 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         unit={unit}
         numRows={dispRows}
         numCols={dispCols}
+        readOnly={readOnly}
         coupledCount={coupledCount}
+        syncPeerCount={syncPeerInfo.count}
+        lookupTitle={lookupTable?.title || lookupTable?.id || null}
         histogramMode={histogramMode}
         histogramChannel={histogramChannel}
         histogramTotalSamples={histogramState.totalSamples}
@@ -1490,6 +1087,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         stepSize={activeStepSize}
         stepMode={stepMode}
         canUseLsbStep={canUseLsbStep}
+        engStepPresets={engStepPresets}
         onToggleStepMode={() => setStepMode((m) => (m === 'eng' ? 'lsb' : 'eng'))}
         onChangeStepSize={(nextStep) => {
           if (!Number.isFinite(nextStep) || nextStep <= 0) return;
@@ -1525,12 +1123,16 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onFlipV={handleFlipV}
         onMirrorLR={handleMirrorLR}
         onTransposeSelection={handleTransposeSelection}
-        onOpenPercentModal={() => setIsPercentModalOpen(true)}
+        onOpenPercentModal={() => {
+          if (!readOnly) setIsPercentModalOpen(true);
+        }}
         onRevertToOriginal={handleRevertSelection}
         onEditMapProperties={onEditMapProperties}
         onCopyTSV={handleCopyTSV}
         onPasteTSV={() => handlePasteTSV()}
-        onOpenPasteSpecial={() => setIsPasteSpecialOpen(true)}
+        onOpenPasteSpecial={() => {
+          if (!readOnly) setIsPasteSpecialOpen(true);
+        }}
         onChangeDisplayMode={setDisplayMode}
         onChangePalette={setPalette}
       />
@@ -1549,20 +1151,70 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
             onPatchPoint={(idx, nextVal) => {
               const targetR = numCols === 1 && numRows > 1 ? idx : activeSliceRowIdx;
               const targetC = numCols === 1 && numRows > 1 ? 0 : idx;
-              if (onPatchCells) {
-                onPatchCells(
-                  [{ row: targetR, col: targetC, value: nextVal }],
-                  `Curve point [${targetR},${targetC}]`
-                );
-              } else {
-                const next = matrix.map((r) => [...r]);
-                if (next[targetR]?.[targetC] !== undefined) {
-                  next[targetR][targetC] = nextVal;
-                  onChangeMatrix(next);
+              runWithSyncConfirmation(() => {
+                if (onPatchCells) {
+                  onPatchCells(
+                    [{ row: targetR, col: targetC, value: nextVal }],
+                    `Curve point [${targetR},${targetC}]`
+                  );
+                } else {
+                  const next = matrix.map((r) => [...r]);
+                  if (next[targetR]?.[targetC] !== undefined) {
+                    next[targetR][targetC] = nextVal;
+                    onChangeMatrix(next);
+                  }
                 }
-              }
+              });
             }}
           />
+        </div>
+      )}
+
+      {lookupTable && lookupTable.entries.length > 0 && (disableArbitraryInput || activeMapMeta?.disable_arbitrary_input) && (
+        <div
+          data-testid="heatmap-lookup-strip"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviBg/60 px-2.5 py-1.5 text-[11px]"
+        >
+          <span className="font-mono text-kiviSecondary">
+            Lookup Enum ({lookupTable.title || lookupTable.id}) — arbitrary entry disabled:
+          </span>
+          <select
+            aria-label="Apply lookup entry to selection"
+            data-testid="table-lookup-select"
+            disabled={readOnly}
+            value=""
+            onChange={(e) => {
+              const num = parseFlexibleNumericInput(e.target.value);
+              if (num === null) return;
+              const val = Number(num.toFixed(decimals));
+              runWithSyncConfirmation(() => {
+                const edits: Array<{ row: number; col: number; value: number }> = [];
+                for (let r = activeSelection.minR; r <= activeSelection.maxR; r++) {
+                  for (let c = activeSelection.minC; c <= activeSelection.maxC; c++) {
+                    edits.push({ row: r, col: c, value: val });
+                  }
+                }
+                if (edits.length === 0) return;
+                if (onPatchCells) {
+                  onPatchCells(edits, `Lookup ${title}`);
+                } else {
+                  const next = matrix.map((row) => [...row]);
+                  for (const ed of edits) {
+                    if (next[ed.row]?.[ed.col] !== undefined) next[ed.row][ed.col] = ed.value;
+                  }
+                  onChangeMatrix(next);
+                }
+              });
+            }}
+            className="h-7 rounded border border-kiviBorder bg-kiviSurface px-2 font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+          >
+            <option value="">Pick enum value for selection...</option>
+            {lookupTable.entries.map((entry, idx) => (
+              <option key={`${entry.input}-${idx}`} value={entry.input}>
+                {entry.output} ({entry.input})
+              </option>
+            ))}
+          </select>
         </div>
       )}
 
@@ -1588,67 +1240,18 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
                   <span className="text-[9px] text-kiviMuted">\ {dispXAxisName}</span>
                 </div>
               </th>
-              {Array.from({ length: dispCols }).map((_, colIdx) => {
-                const label = dispXLabels?.[colIdx] ?? `${colIdx}`;
-                const isColInSelection =
-                  dispSelection && colIdx >= dispSelection.minC && colIdx <= dispSelection.maxC;
-                const isEditingHdr = editingHeader?.axis === 'x' && editingHeader.index === colIdx;
-                return (
-                  <th
-                    key={colIdx}
-                    onClick={() => {
-                      if (!isEditingHdr) handleColHeaderClick(colIdx);
-                    }}
-                    onDoubleClick={() => {
-                      if (canEditDispX) {
-                        headerCommittedRef.current = false;
-                        setEditingHeader({ axis: 'x', index: colIdx, value: String(label) });
-                      }
-                    }}
-                    title={
-                      canEditDispX
-                        ? `Column ${colIdx} (${dispXAxisName}): Click select column, Double-Click edit ROM axis`
-                        : `Column ${colIdx} (${dispXAxisName}): Click to select column`
-                    }
-                    className={`sticky top-0 z-20 min-w-[56px] whitespace-nowrap border border-kiviBorder px-2 py-1 cursor-pointer tabular-nums transition-colors ${
-                      isColInSelection
-                        ? 'bg-kiviAccent/20 text-kiviAccent font-semibold'
-                        : 'bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
-                    }`}
-                  >
-                    <span className={isEditingHdr ? 'invisible' : ''}>{label}</span>
-                    {isEditingHdr && (
-                      <input
-                        type="text"
-                        size={1}
-                        autoFocus
-                        aria-label={`Edit X axis breakpoint ${colIdx}`}
-                        value={editingHeader.value}
-                        onChange={(e) =>
-                          setEditingHeader((prev) => (prev ? { ...prev, value: e.target.value } : null))
-                        }
-                        onFocus={(e) => e.currentTarget.select()}
-                        onMouseDown={(e) => e.stopPropagation()}
-                        onDoubleClick={(e) => e.stopPropagation()}
-                        onBlur={() => void commitAxisHeaderEdit()}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            void commitAxisHeaderEdit();
-                          } else if (e.key === 'Escape') {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            headerCommittedRef.current = true;
-                            setEditingHeader(null);
-                          }
-                        }}
-                        className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-mono text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
-                      />
-                    )}
-                  </th>
-                );
-              })}
+              <HeatmapColumnHeaders
+                dispCols={dispCols}
+                dispXLabels={dispXLabels}
+                dispXAxisName={dispXAxisName}
+                dispSelection={dispSelection}
+                editingHeader={editingHeader}
+                setEditingHeader={setEditingHeader}
+                headerCommittedRef={headerCommittedRef}
+                canEditDispX={canEditDispX}
+                handleColHeaderClick={handleColHeaderClick}
+                commitAxisHeaderEdit={commitAxisHeaderEdit}
+              />
             </tr>
           </thead>
 
@@ -1736,6 +1339,14 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         </table>
       </div>
 
+      <HeatmapSyncConfirmBanner
+        syncPeerInfo={syncPeerInfo}
+        pendingSyncAction={pendingSyncAction}
+        setSyncConfirmed={setSyncConfirmed}
+        setPendingSyncAction={setPendingSyncAction}
+        setPromptBeforeSyncGroup={setPromptBeforeSyncGroup}
+      />
+
       <HeatmapFooterBar
         selectionStats={selectionStats}
         decimals={decimals}
@@ -1786,60 +1397,14 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onClose={() => setIsAxisRescaleOpen(false)}
       />
 
-      {setConstantPresence.mounted && (
-        <div
-          className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${
-            setConstantPresence.state === 'closing'
-              ? 'kivi-anim-backdrop-out'
-              : 'kivi-anim-backdrop-in'
-          }`}
-          role="dialog"
-          aria-modal="true"
-          aria-label="Set Constant Cell Value"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setIsSetConstantOpen(false);
-          }}
-        >
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              handleApplySetConstant(Number.parseFloat(constantInput));
-            }}
-            className={`w-full max-w-xs space-y-3 rounded-2xl kivi-floating-window bg-kiviSurface p-4 text-xs text-kiviInk ${
-              setConstantPresence.state === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
-            }`}
-          >
-            <h4 className="text-sm font-semibold">Set Constant Value (=)</h4>
-            <p className="text-[11px] text-kiviSecondary">
-              Assign value to {selectionStats?.count ?? 1} selected cell(s):
-            </p>
-            <input
-              type="number"
-              step="any"
-              autoFocus
-              aria-label="Constant cell value"
-              value={constantInput}
-              onChange={(e) => setConstantInput(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsSetConstantOpen(false)}
-                className="rounded border border-kiviBorder bg-kiviBg px-3 py-1 text-kiviSecondary hover:text-kiviInk"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded bg-kiviAccent px-3 py-1 font-semibold text-kiviAccentFg"
-              >
-                Apply
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <HeatmapSetConstantDialog
+        setConstantPresence={setConstantPresence}
+        setIsSetConstantOpen={setIsSetConstantOpen}
+        handleApplySetConstant={handleApplySetConstant}
+        constantInput={constantInput}
+        setConstantInput={setConstantInput}
+        selectedCount={selectionStats?.count ?? 1}
+      />
     </div>
   );
 });

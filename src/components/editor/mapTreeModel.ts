@@ -15,7 +15,10 @@
  * place between sessions.
  */
 
-import type { MapDef, MapOrigin } from '../../types/kivi.ts';
+import type { MapDef, MapOrigin, VisFilterMode } from '../../types/kivi.ts';
+import { buildSearchPredicate, mapToSearchableItem } from './searchSyntax.ts';
+
+export type { VisFilterMode };
 
 /** Origin filter separating Definition files (`definition`), Blind scans (`blind_scan`), and Custom/Diff maps (`custom`). */
 export type MapSourceFilter = 'all' | MapOrigin;
@@ -145,12 +148,34 @@ export function groupMapsByCategory(maps: MapDef[]): MapTreeGroup[] {
  * dropped so the tree does not show empty branches.
  */
 export function filterMapTree(groups: MapTreeGroup[], query: string): MapTreeGroup[] {
-  const q = query.trim().toLowerCase();
-  if (q === '') return groups;
+  const trimmed = query.trim();
+  if (trimmed === '') return groups;
 
+  const matches = buildSearchPredicate(trimmed);
   const out: MapTreeGroup[] = [];
   for (const g of groups) {
-    const hits = g.maps.filter((m) => m.name.toLowerCase().includes(q));
+    const hits = g.maps.filter((m) => matches(mapToSearchableItem(m)));
+    if (hits.length > 0) {
+      out.push({ category: g.category, maps: hits });
+    }
+  }
+  return out;
+}
+
+/** Filters grouped tree by XDF visibility level (`all`, `exact`, or `max` <= level), dropping empty branches. */
+export function filterMapTreeByVisibility(
+  groups: MapTreeGroup[],
+  mode: VisFilterMode,
+  level: number
+): MapTreeGroup[] {
+  if (mode === 'all') return groups;
+  const target = Math.max(0, Math.min(10, Math.trunc(level)));
+  const out: MapTreeGroup[] = [];
+  for (const g of groups) {
+    const hits = g.maps.filter((m) => {
+      const vis = m.vis_level ?? 0;
+      return mode === 'exact' ? vis === target : vis <= target;
+    });
     if (hits.length > 0) {
       out.push({ category: g.category, maps: hits });
     }

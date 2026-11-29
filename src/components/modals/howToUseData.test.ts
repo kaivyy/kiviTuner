@@ -5,10 +5,12 @@ import {
   filterTutorialChapters,
   resolveAdjacentChapterId,
 } from './howToUseData.ts';
+import { buildFallbackEcuCapabilityMatrix } from '../../lib/bridge/ecuCapabilitiesBridge.ts';
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u;
 const PROPRIETARY_BRAND_RE =
   /\b(winols|tunerpro|tunerstudio|pcmflash|romraider|ecuflash|haltech|motec|mmcflash|alientech|hptuners|efilive|dimsport|swiftec|bflash|cmdflash|bootmod3)\b/i;
+const EXTERNAL_VERSION_RE = /\b(v5|v6)\b/i;
 
 test('howToUseData exposes 8 ordered chapters with clean copy and sequential callouts', () => {
   assert.equal(TUTORIAL_CHAPTERS.length, 8);
@@ -53,8 +55,26 @@ test('howToUseData exposes 8 ordered chapters with clean copy and sequential cal
         !PROPRIETARY_BRAND_RE.test(text),
         `proprietary brand name forbidden in tutorial copy: "${text}"`
       );
+      assert.ok(
+        !EXTERNAL_VERSION_RE.test(text),
+        `external tool version label forbidden in tutorial copy: "${text}"`
+      );
     }
   });
+
+  const capMatrix = buildFallbackEcuCapabilityMatrix();
+  for (const profile of capMatrix.profiles) {
+    for (const dom of profile.domains) {
+      assert.ok(
+        !PROPRIETARY_BRAND_RE.test(dom.summary),
+        `proprietary brand name forbidden in capability summary: "${dom.summary}"`
+      );
+      assert.ok(
+        !EXTERNAL_VERSION_RE.test(dom.summary),
+        `external version label forbidden in capability summary: "${dom.summary}"`
+      );
+    }
+  }
 });
 
 test('filterTutorialChapters matches real workflows and handles empty/missing queries', () => {
@@ -78,6 +98,10 @@ test('filterTutorialChapters matches real workflows and handles empty/missing qu
 
   const checksum = filterTutorialChapters(TUTORIAL_CHAPTERS, 'checksum');
   assert.ok(checksum.some((c) => c.id === 'diff-checksum'));
+
+  assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'phf').some((c) => c.id === 'workspace'));
+  assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'capability').some((c) => c.id === 'telemetry-ecu'));
+  assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'adx').some((c) => c.id === 'telemetry-ecu'));
 
   const hexdump = filterTutorialChapters(TUTORIAL_CHAPTERS, 'hexdump');
   assert.ok(hexdump.some((c) => c.id === 'hex-reverse'));

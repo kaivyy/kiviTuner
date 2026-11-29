@@ -1,347 +1,69 @@
 import type {
-  AxisDef,
   ConstantDef,
-  DType,
-  Endian,
+  Definitions,
   FlagDef,
-  FunctionDef,
-  MapDef,
   MathVarDef,
+  PatchDef,
+  PatchEntryDef,
   ScopedEquation,
+  ValueLookupEntry,
+  ValueLookupTableDef,
+  XdfChecksumDef,
 } from '../types/kivi.ts';
-import { tryEvalEquation } from './equationEval.ts';
-import { axisElementByteOffset, dtypeByteSize, readRawValue } from './matrixRom.ts';
+import {
+  applyBaseOffset,
+  applyBaseOffsetCheckedTs,
+  checkEncryptedXdfBytes,
+  createAxisDraft,
+  decodeHexBytes,
+  decodeXmlEntities,
+  finalizeAxis,
+  MAX_AXIS_POINTS,
+  MAX_TABLE_CELLS,
+  normalizeChecksumBits,
+  normalizeChecksumExactBits,
+  normalizeUniqueId,
+  parseAttributes,
+  parseFloatOpt,
+  parseIntXdf,
+  parsePatchOp,
+  parseTypeFlags,
+  parseUsizeXdf,
+  resolveJoinedCategory,
+  type AxisDraft,
+  type XdfWorkspacePayload,
+} from './xdf/xdfHelpers.ts';
+import {
+  definitionsToWorkspaceMaps,
+  findSyncGroupPeersTs,
+  hydrateMapsAxesFromRom,
+  resolveLinkedAxes,
+  resolveLookupTableForMap,
+  resolveWritableSyncPeers,
+} from './xdf/xdfHydrate.ts';
 
-export type { ConstantDef, FlagDef };
-
-export const MAX_TABLE_CELLS = 65536;
-export const MAX_AXIS_POINTS = 4096;
-export const MAX_LINK_DEPTH = 4;
-
-export interface PatchEntryDef {
-  name: string;
-  address: number;
-  patch_data: number[];
-  base_data: number[];
-}
-
-export interface PatchDef {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  entries: PatchEntryDef[];
-}
-
-export interface XdfChecksumDef {
-  id: string;
-  name: string;
-  start_address: number;
-  end_address: number;
-  store_address: number;
-  data_bits: number;
-  sum_bits: number;
-  little_endian: boolean;
-  calculation_method: string;
-}
-
-export interface Definitions {
-  maps: MapDef[];
-  constants: ConstantDef[];
-  flags: FlagDef[];
-  patches: PatchDef[];
-  checksums: XdfChecksumDef[];
-  functions: FunctionDef[];
-}
-
-export interface XdfWorkspacePayload {
-  maps: MapDef[];
-  patches: PatchDef[];
-  checksums: XdfChecksumDef[];
-  functions: FunctionDef[];
-}
-
-function parseIntXdf(s: string): number | null {
-  const trimmed = s.trim();
-  if (!trimmed) return null;
-  const neg = trimmed.startsWith('-');
-  const body = (neg ? trimmed.slice(1) : trimmed).trim();
-  if (!body) return null;
-  let val: number;
-  if (body.startsWith('0x') || body.startsWith('0X')) {
-    val = Number.parseInt(body.slice(2), 16);
-  } else if (/^\d+$/.test(body)) {
-    val = Number.parseInt(body, 10);
-  } else if (/^[0-9a-fA-F]+$/.test(body)) {
-    val = Number.parseInt(body, 16);
-  } else {
-    return null;
-  }
-  if (!Number.isFinite(val)) return null;
-  return neg ? -val : val;
-}
-
-function parseUsizeXdf(s: string): number | null {
-  const v = parseIntXdf(s);
-  return v === null ? null : Math.max(0, Math.trunc(v));
-}
-
-function parseFloatOpt(s: string): number | null {
-  const trimmed = s.trim();
-  if (!trimmed) return null;
-  const n = Number(trimmed);
-  return Number.isFinite(n) ? n : null;
-}
-
-function normalizeUniqueId(s: string): string {
-  const trimmed = s.trim();
-  if (!trimmed) return '';
-  if (trimmed.startsWith('0x') || trimmed.startsWith('0X')) {
-    const n = Number.parseInt(trimmed.slice(2), 16);
-    if (Number.isFinite(n)) return `0x${n.toString(16)}`;
-  }
-  if (/^\d+$/.test(trimmed)) {
-    const n = Number.parseInt(trimmed, 10);
-    if (Number.isFinite(n)) return `0x${n.toString(16)}`;
-  }
-  if (/^[0-9a-fA-F]+$/.test(trimmed)) {
-    const n = Number.parseInt(trimmed, 16);
-    if (Number.isFinite(n)) return `0x${n.toString(16)}`;
-  }
-  return trimmed.toLowerCase();
-}
-
-function decodeXmlEntities(str: string): string {
-  return str
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number.parseInt(d, 10)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
-}
-
-function parseAttributes(attrText: string): Record<string, string> {
-  const attrs: Record<string, string> = {};
-  const re = /([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(attrText)) !== null) {
-    attrs[m[1].toUpperCase()] = decodeXmlEntities(m[2] ?? m[3] ?? '');
-  }
-  return attrs;
-}
-
-function parseTypeFlags(flags: number, bits: number): {
-  dtype: DType;
-  endian: Endian;
-  columnMajor: boolean;
-} {
-  const signed = (flags & 0x01) !== 0;
-  const littleEndian = (flags & 0x02) !== 0;
-  const columnMajor = (flags & 0x04) !== 0;
-  const isFloat = (flags & 0x10000) !== 0;
-  const endian: Endian = littleEndian ? 'little' : 'big';
-
-  let dtype: DType;
-  if (isFloat && bits === 32) {
-    dtype = 'f32';
-  } else if (bits === 16) {
-    dtype = signed ? 'i16' : 'u16';
-  } else if (bits === 32) {
-    dtype = signed ? 'i32' : 'u32';
-  } else {
-    dtype = signed ? 'i8' : 'u8';
-  }
-
-  return { dtype, endian, columnMajor };
-}
-
-function applyBaseOffset(addr: number, offset: number, subtract: number): number {
-  const v = subtract !== 0 ? addr - offset : addr + offset;
-  return Math.max(0, Math.trunc(v));
-}
-
-function decodeHexBytes(hexStr: string): number[] {
-  const clean = hexStr.replace(/[^0-9a-fA-F]/g, '');
-  const out: number[] = [];
-  for (let i = 0; i + 1 < clean.length; i += 2) {
-    out.push(Number.parseInt(clean.slice(i, i + 2), 16));
-  }
-  return out;
-}
-
-function normalizeChecksumBits(raw: number): number {
-  if (raw === 1 || raw === 2 || raw === 4) return raw * 8;
-  if (raw === 8 || raw === 16 || raw === 32 || raw === 64) return raw;
-  return 8;
-}
-
-function extractAxisBreakpoints(
-  labels: Array<{ idx: number; val: string }>,
-  indexcount: number | null
-): number[] {
-  if (indexcount === null || indexcount < 2 || indexcount > MAX_AXIS_POINTS) return [];
-  if (labels.length !== indexcount) return [];
-  const ordered: Array<number | null> = new Array(indexcount).fill(null);
-  for (const { idx, val } of labels) {
-    if (idx < 0 || idx >= indexcount || ordered[idx] !== null) return [];
-    const parsed = Number(val.trim());
-    if (!Number.isFinite(parsed)) return [];
-    ordered[idx] = parsed;
-  }
-  if (ordered.some((v) => v === null)) return [];
-  const values = ordered as number[];
-  for (let i = 1; i < values.length; i++) {
-    if (values[i] <= values[i - 1]) return [];
-  }
-  return values;
-}
-
-function buildLiteralAxisLabels(
-  labels: Array<{ idx: number; val: string }>,
-  len: number
-): string[] {
-  if (labels.length === 0) return [];
-  const maxIdx = labels.reduce((m, l) => Math.max(m, l.idx), 0);
-  const targetLen = Math.min(MAX_AXIS_POINTS, Math.max(len, maxIdx + 1));
-  const out = new Array<string>(targetLen).fill('');
-  for (const { idx, val } of labels) {
-    if (idx >= 0 && idx < targetLen) out[idx] = val.trim();
-  }
-  while (out.length > Math.max(len, 1) && out[out.length - 1] === '') {
-    out.pop();
-  }
-  return out.some((s) => s !== '') ? out : [];
-}
-
-function resolveJoinedCategory(catMems: Array<{ level: number; name: string }>, fallback: string): string {
-  if (catMems.length > 0) {
-    const sorted = [...catMems].sort((a, b) => a.level - b.level);
-    const parts: string[] = [];
-    for (const item of sorted) {
-      const clean = item.name.trim();
-      if (clean && !parts.includes(clean)) parts.push(clean);
-    }
-    if (parts.length > 0) return parts.join(' / ');
-  }
-  return fallback.trim() || 'Other';
-}
-
-interface AxisDraft {
-  id: string;
-  address: number;
-  addressExplicit: boolean;
-  rows: number;
-  cols: number;
-  rowsExplicit: boolean;
-  colsExplicit: boolean;
-  bits: number;
-  flags: number;
-  majorStrideBits: number;
-  minorStrideBits: number;
-  equation: string;
-  unit: string;
-  decimals: number;
-  hasEmbeddedData: boolean;
-  labels: Array<{ idx: number; val: string }>;
-  indexcount: number | null;
-  embedType: number | null;
-  linkObjId: string;
-  daLinkId: string;
-  outputType: number;
-  minVal: number | null;
-  maxVal: number | null;
-}
-
-function createAxisDraft(id: string): AxisDraft {
-  return {
-    id,
-    address: 0,
-    addressExplicit: false,
-    rows: 1,
-    cols: 1,
-    rowsExplicit: false,
-    colsExplicit: false,
-    bits: 8,
-    flags: 0,
-    majorStrideBits: 0,
-    minorStrideBits: 0,
-    equation: 'X',
-    unit: '',
-    decimals: 2,
-    hasEmbeddedData: false,
-    labels: [],
-    indexcount: null,
-    embedType: null,
-    linkObjId: '',
-    daLinkId: '',
-    outputType: 1,
-    minVal: null,
-    maxVal: null,
-  };
-}
-
-function finalizeAxis(
-  axis: AxisDraft,
-  fallbackLen: number,
-  baseOffset: number,
-  baseSubtract: number
-): AxisDef {
-  const { dtype, endian } = parseTypeFlags(axis.flags, axis.bits);
-  const rawLen =
-    axis.cols > 1
-      ? axis.cols
-      : axis.rows > 1
-        ? axis.rows
-        : axis.indexcount !== null
-          ? Math.max(1, axis.indexcount)
-          : Math.max(1, fallbackLen);
-  const length = Math.min(MAX_AXIS_POINTS, rawLen);
-
-  let source: AxisDef['source'] = 'external';
-  if (axis.embedType === 1) source = 'internal_pure';
-  else if (axis.embedType === 2) source = 'linked_function';
-  else if (axis.embedType === 3) source = 'linked_table';
-  else if (axis.labels.length === 0 && axis.addressExplicit) source = 'internal_pure';
-
-  const address =
-    axis.hasEmbeddedData && axis.addressExplicit
-      ? applyBaseOffset(axis.address, baseOffset, baseSubtract)
-      : axis.address;
-
-  return {
-    address,
-    length,
-    dtype,
-    endian,
-    scaling: {
-      equation: axis.equation,
-      unit: axis.unit,
-      decimals: axis.decimals,
-    },
-    values: extractAxisBreakpoints(axis.labels, axis.indexcount),
-    source,
-    link_obj_id: axis.linkObjId || null,
-    major_stride_bits: axis.majorStrideBits === axis.bits ? 0 : axis.majorStrideBits,
-    minor_stride_bits: axis.minorStrideBits === axis.bits ? 0 : axis.minorStrideBits,
-    labels: buildLiteralAxisLabels(axis.labels, length),
-    output_type: axis.outputType,
-    min_val: axis.minVal,
-    max_val: axis.maxVal,
-    use_low_range: false,
-    use_high_range: false,
-    da_link_id: axis.daLinkId || null,
-  };
-}
-
-export function checkEncryptedXdfBytes(bytes: Uint8Array): void {
-  if (bytes.length >= 2 && bytes[0] === 0x05 && bytes[1] === 0x22) {
-    throw new Error(
-      'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
-    );
-  }
-}
+export type {
+  ConstantDef,
+  Definitions,
+  FlagDef,
+  PatchDef,
+  PatchEntryDef,
+  XdfChecksumDef,
+  XdfWorkspacePayload,
+};
+export {
+  MAX_TABLE_CELLS,
+  MAX_AXIS_POINTS,
+  MAX_LINK_DEPTH,
+} from './xdf/xdfHelpers.ts';
+export { checkEncryptedXdfBytes } from './xdf/xdfHelpers.ts';
+export {
+  hydrateMapsAxesFromRom,
+  definitionsToWorkspaceMaps,
+  findSyncGroupPeersTs,
+  resolveLookupTableForMap,
+  resolveWritableSyncPeers,
+};
 
 export function parseXdfBytesFull(bytes: Uint8Array): Definitions {
   checkEncryptedXdfBytes(bytes);
@@ -366,14 +88,29 @@ export function parseXdfFull(xmlContent: string): Definitions {
     patches: [],
     checksums: [],
     functions: [],
+    header: {
+      title: '',
+      description: '',
+      author: '',
+      base_offset: 0,
+      base_subtract: false,
+    },
+    lookup_tables: [],
+    sync_groups: [],
+    includes: [],
+    include_overrides: [],
+    merges: [],
   };
 
   let baseOffset = 0;
   let baseSubtract = 0;
+  let inXdfHeader = false;
 
   type TableDraft = {
     uniqueId: string;
     flags: number;
+    baseFlags: number;
+    visLevel: number;
     title: string;
     category: string;
     catMems: Array<{ level: number; name: string }>;
@@ -383,16 +120,27 @@ export function parseXdfFull(xmlContent: string): Definitions {
     cellEquations: ScopedEquation[];
     mathVars: MathVarDef[];
     daLinkId: string;
+    lookupRefId: string | null;
+    inlineLookup: ValueLookupTableDef | null;
+    disableArbitraryInput: boolean;
   };
   type FuncDraft = {
     uniqueId: string;
+    baseFlags: number;
+    visLevel: number;
     title: string;
+    description: string;
     category: string;
     catMems: Array<{ level: number; name: string }>;
     axes: Record<string, AxisDraft>;
   };
   type ConstDraft = {
+    uniqueId: string;
+    itemFlags: number;
+    baseFlags: number;
+    visLevel: number;
     title: string;
+    description: string;
     category: string;
     catMems: Array<{ level: number; name: string }>;
     address: number;
@@ -401,8 +149,23 @@ export function parseXdfFull(xmlContent: string): Definitions {
     equation: string;
     unit: string;
     decimals: number;
+    fineStep: number | null;
+    coarseStep: number | null;
+    dataType: number | null;
+    unitType: number | null;
+    daLinkId: string;
+    lookupRefId: string | null;
+    inlineLookup: ValueLookupTableDef | null;
+    disableArbitraryInput: boolean;
+    outputType: number;
+    minVal: number | null;
+    maxVal: number | null;
+    mathVars: MathVarDef[];
   };
   type FlagDraft = {
+    uniqueId: string;
+    baseFlags: number;
+    visLevel: number;
     title: string;
     category: string;
     catMems: Array<{ level: number; name: string }>;
@@ -413,15 +176,16 @@ export function parseXdfFull(xmlContent: string): Definitions {
   };
   type PatchDraft = {
     id: string;
+    flags: number;
+    baseFlags: number;
+    visLevel: number;
     title: string;
     category: string;
     catMems: Array<{ level: number; name: string }>;
     description: string;
     entries: PatchEntryDef[];
   };
-  type ChecksumDraft = {
-    id: string;
-    title: string;
+  type ChecksumRegionDraft = {
     startAddress: number;
     endAddress: number;
     storeAddress: number;
@@ -429,7 +193,31 @@ export function parseXdfFull(xmlContent: string): Definitions {
     sumBits: number;
     littleEndian: boolean;
     calculationMethod: string;
-    inRegion: boolean;
+  };
+  type ChecksumDraft = {
+    id: string;
+    title: string;
+    pluginModuleId: string | null;
+    filename: string | null;
+    regions: ChecksumRegionDraft[];
+    activeRegion: ChecksumRegionDraft | null;
+  };
+  type LookupDraft = {
+    id: string;
+    title: string;
+    flags: number;
+    entries: ValueLookupEntry[];
+  };
+  type SyncGroupDraft = {
+    name: string;
+    description: string;
+    flags: number;
+    memberIds: string[];
+  };
+  type MergeDraft = {
+    file: string;
+    guid: string;
+    maps: Array<{ kind: number; from: string; to: string }>;
   };
 
   let currentTable: TableDraft | null = null;
@@ -439,6 +227,9 @@ export function parseXdfFull(xmlContent: string): Definitions {
   let currentFlag: FlagDraft | null = null;
   let currentPatch: PatchDraft | null = null;
   let currentChecksum: ChecksumDraft | null = null;
+  let currentLookup: LookupDraft | null = null;
+  let currentSyncGroup: SyncGroupDraft | null = null;
+  let currentMerge: MergeDraft | null = null;
   let currentLabel: { idx: number; val: string } | null = null;
   let inTableMath = false;
   let textTarget: string | null = null;
@@ -522,7 +313,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
   };
 
   const handleVar = (attrs: Record<string, string>) => {
-    if (!inTableMath || !currentTable) return;
+    if (!inTableMath) return;
     const id = (attrs.ID ?? '').trim().toUpperCase();
     if (!id || id === 'X') return;
     const kind = (attrs.TYPE ?? 'this').trim().toLowerCase();
@@ -531,18 +322,35 @@ export function parseXdfFull(xmlContent: string): Definitions {
       rawAddr !== undefined
         ? applyBaseOffset(parseUsizeXdf(rawAddr) ?? 0, baseOffset, baseSubtract)
         : null;
-    const sizeBits = Math.max(8, Math.min(32, parseUsizeXdf(attrs.SIZEINBITS ?? attrs.MMEDELEMENTSIZEBITS ?? '8') ?? 8));
+    const sizeBits = Math.max(
+      8,
+      Math.min(
+        32,
+        parseUsizeXdf(
+          attrs.SIZEINBITS ?? attrs.SIZEBITS ?? attrs.DATASIZEINBITS ?? attrs.MMEDELEMENTSIZEBITS ?? '8'
+        ) ?? 8
+      )
+    );
     const flags = parseUsizeXdf(attrs.FLAGS ?? attrs.MMEDTYPEFLAGS ?? '0') ?? 0;
     const linkNorm = normalizeUniqueId(attrs.LINKOBJID ?? attrs.LINKID ?? '');
-    if (!currentTable.mathVars.some((v) => v.id === id)) {
-      currentTable.mathVars.push({
-        id,
-        kind,
-        address,
-        size_bits: sizeBits,
-        flags,
-        link_id: linkNorm || null,
-      });
+    const mathVar: MathVarDef = {
+      id,
+      kind,
+      address,
+      size_bits: sizeBits,
+      flags,
+      link_id: linkNorm || null,
+    };
+    const targetList =
+      currentAxis && currentAxis.id.toLowerCase() !== 'z'
+        ? currentAxis.mathVars
+        : currentConst
+          ? currentConst.mathVars
+          : currentTable
+            ? currentTable.mathVars
+            : currentAxis?.mathVars;
+    if (targetList && !targetList.some((v) => v.id === id)) {
+      targetList.push(mathVar);
     }
   };
 
@@ -556,16 +364,39 @@ export function parseXdfFull(xmlContent: string): Definitions {
     switch (textTarget) {
       case 'BASEOFFSET': {
         const v = parseIntXdf(text);
-        if (v !== null) baseOffset = v;
+        if (v !== null) {
+          baseOffset = v;
+          if (defs.header) defs.header.base_offset = v;
+        }
         break;
       }
+      case 'FILEVERSION':
+        if (inXdfHeader && defs.header && text.trim()) defs.header.file_version = text.trim();
+        break;
+      case 'DEFGUID':
+        if (inXdfHeader && defs.header && text.trim()) defs.header.def_guid = text.trim();
+        break;
+      case 'OPENPASSWORD':
+        if (inXdfHeader && defs.header && text.trim()) defs.header.has_open_password = true;
+        break;
+      case 'MODIFYPASSWORD':
+        if (inXdfHeader && defs.header && text.trim()) defs.header.has_modify_password = true;
+        break;
       case 'TITLE':
-        if (currentTable) currentTable.title += text;
+        if (currentLookup) currentLookup.title += text;
+        else if (currentTable) currentTable.title += text;
         else if (currentFunc) currentFunc.title += text;
         else if (currentConst) currentConst.title += text;
         else if (currentFlag) currentFlag.title += text;
         else if (currentPatch) currentPatch.title += text;
         else if (currentChecksum) currentChecksum.title += text;
+        else if (inXdfHeader && defs.header) defs.header.title = (defs.header.title ?? '') + text;
+        break;
+      case 'DEFTITLE':
+        if (inXdfHeader && defs.header) defs.header.title = (defs.header.title ?? '') + text;
+        break;
+      case 'AUTHOR':
+        if (inXdfHeader && defs.header) defs.header.author = (defs.header.author ?? '') + text;
         break;
       case 'CATEGORY':
         if (currentTable) currentTable.category = text;
@@ -575,8 +406,12 @@ export function parseXdfFull(xmlContent: string): Definitions {
         else if (currentPatch) currentPatch.category = text;
         break;
       case 'DESCRIPTION':
-        if (currentPatch) currentPatch.description += text;
+        if (currentSyncGroup) currentSyncGroup.description += text;
+        else if (currentPatch) currentPatch.description += text;
+        else if (currentFunc) currentFunc.description += text;
+        else if (currentConst) currentConst.description += text;
         else if (currentTable) currentTable.description += text;
+        else if (inXdfHeader && defs.header) defs.header.description = (defs.header.description ?? '') + text;
         break;
       case 'UNITS':
         if (currentAxis) currentAxis.unit += text;
@@ -597,38 +432,95 @@ export function parseXdfFull(xmlContent: string): Definitions {
         break;
       case 'OUTPUTTYPE':
         if (currentAxis) currentAxis.outputType = Math.min(255, parseUsizeXdf(text) ?? 1);
+        else if (currentConst) currentConst.outputType = Math.min(255, parseUsizeXdf(text) ?? 1);
         break;
       case 'MIN':
         if (currentAxis) currentAxis.minVal = parseFloatOpt(text);
+        else if (currentConst) currentConst.minVal = parseFloatOpt(text);
         break;
       case 'MAX':
         if (currentAxis) currentAxis.maxVal = parseFloatOpt(text);
+        else if (currentConst) currentConst.maxVal = parseFloatOpt(text);
+        break;
+      case 'FINESTEP':
+        if (currentAxis) currentAxis.fineStep = parseFloatOpt(text);
+        else if (currentConst) currentConst.fineStep = parseFloatOpt(text);
+        break;
+      case 'COARSESTEP':
+        if (currentAxis) currentAxis.coarseStep = parseFloatOpt(text);
+        else if (currentConst) currentConst.coarseStep = parseFloatOpt(text);
+        break;
+      case 'DATATYPE':
+        if (currentAxis) currentAxis.dataType = parseUsizeXdf(text);
+        else if (currentConst) currentConst.dataType = parseUsizeXdf(text);
+        break;
+      case 'UNITTYPE':
+        if (currentAxis) currentAxis.unitType = parseUsizeXdf(text);
+        else if (currentConst) currentConst.unitType = parseUsizeXdf(text);
         break;
       case 'MASK':
         if (currentFlag) currentFlag.mask = parseUsizeXdf(text) ?? 1;
         break;
       case 'DATASTART':
-        if (currentChecksum) currentChecksum.startAddress = parseUsizeXdf(text) ?? 0;
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.startAddress = parseUsizeXdf(text) ?? 0;
+        }
         break;
       case 'DATAEND':
-        if (currentChecksum) currentChecksum.endAddress = parseUsizeXdf(text) ?? 0;
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.endAddress = parseUsizeXdf(text) ?? 0;
+        }
         break;
       case 'STOREADDRESS':
-        if (currentChecksum) currentChecksum.storeAddress = parseUsizeXdf(text) ?? 0;
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.storeAddress = parseUsizeXdf(text) ?? 0;
+        }
         break;
       case 'DATASIZE':
-        if (currentChecksum) currentChecksum.dataBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 8);
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.dataBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 8);
+        }
         break;
+      case 'DATASIZEBITS': {
+        const b = normalizeChecksumExactBits(parseUsizeXdf(text) ?? 0);
+        if (currentChecksum?.activeRegion && b !== null) {
+          currentChecksum.activeRegion.dataBits = b;
+        }
+        break;
+      }
       case 'SUMSIZE':
-        if (currentChecksum) currentChecksum.sumBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 16);
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.sumBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 16);
+        }
         break;
+      case 'STORESIZEBITS': {
+        const b = normalizeChecksumExactBits(parseUsizeXdf(text) ?? 0);
+        if (currentChecksum?.activeRegion && b !== null) {
+          currentChecksum.activeRegion.sumBits = b;
+        }
+        break;
+      }
       case 'CHECKSUMFLAGS':
-        if (currentChecksum && ((parseIntXdf(text) ?? 0) & 0x02) !== 0) {
-          currentChecksum.littleEndian = true;
+        if (currentChecksum?.activeRegion && ((parseIntXdf(text) ?? 0) & 0x02) !== 0) {
+          currentChecksum.activeRegion.littleEndian = true;
         }
         break;
       case 'CALCMETHOD':
-        if (currentChecksum) currentChecksum.calculationMethod = text;
+        if (currentChecksum?.activeRegion) {
+          currentChecksum.activeRegion.calculationMethod = text;
+        }
+        break;
+      case 'PLUGINMODULEID':
+        if (currentChecksum) {
+          const v = text.trim();
+          if (v) currentChecksum.pluginModuleId = v;
+        }
+        break;
+      case 'FILENAME':
+        if (currentChecksum) {
+          const v = text.trim();
+          if (v) currentChecksum.filename = v;
+        }
         break;
     }
   };
@@ -677,10 +569,102 @@ export function parseXdfFull(xmlContent: string): Definitions {
 
     const processStart = () => {
       switch (tag) {
+        case 'XDFHEADER':
+          inXdfHeader = !selfClosing;
+          if (defs.header) {
+            if (attrs.FILEVERSION) defs.header.file_version = attrs.FILEVERSION;
+            if (attrs.DEFGUID) defs.header.def_guid = attrs.DEFGUID;
+            if (attrs.CODEPAGE) defs.header.code_page = parseUsizeXdf(attrs.CODEPAGE);
+            if (attrs.OPENPASSWORD) defs.header.has_open_password = true;
+            if (attrs.MODIFYPASSWORD || attrs.EDITPASSWORD) defs.header.has_modify_password = true;
+          }
+          break;
         case 'BASEOFFSET': {
           if (attrs.OFFSET !== undefined) baseOffset = parseIntXdf(attrs.OFFSET) ?? 0;
           else if (!selfClosing) textTarget = 'BASEOFFSET';
           if (attrs.SUBTRACT !== undefined) baseSubtract = parseIntXdf(attrs.SUBTRACT) ?? 0;
+          if (defs.header) {
+            defs.header.base_offset = baseOffset;
+            defs.header.base_subtract = baseSubtract !== 0;
+          }
+          break;
+        }
+        case 'INCLUDE':
+          if (attrs.PATH) {
+            defs.includes?.push({
+              path: attrs.PATH,
+              flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            });
+          }
+          break;
+        case 'INCLUDEOVERRIDE':
+          if (attrs.PATH || attrs.ID || attrs.SRCID) {
+            defs.include_overrides?.push({
+              path: attrs.PATH ?? '',
+              id: normalizeUniqueId(attrs.ID ?? ''),
+              source_id: normalizeUniqueId(attrs.SRCID ?? ''),
+            });
+          }
+          break;
+        case 'SYNCGROUP':
+          currentSyncGroup = {
+            name: attrs.NAME ?? '',
+            description: attrs.DESC ?? attrs.DESCRIPTION ?? '',
+            flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            memberIds: [],
+          };
+          break;
+        case 'SYNCEDITEM': {
+          const itemId = normalizeUniqueId(attrs.ID ?? attrs.UNIQUEID ?? '');
+          if (currentSyncGroup && itemId && !currentSyncGroup.memberIds.includes(itemId)) {
+            currentSyncGroup.memberIds.push(itemId);
+          }
+          break;
+        }
+        case 'MERGE':
+          currentMerge = {
+            file: attrs.FILE ?? '',
+            guid: attrs.GUID ?? '',
+            maps: [],
+          };
+          break;
+        case 'MAP':
+          if (currentMerge) {
+            currentMerge.maps.push({
+              kind: parseUsizeXdf(attrs.KIND ?? '0') ?? 0,
+              from: normalizeUniqueId(attrs.FROM ?? ''),
+              to: normalizeUniqueId(attrs.TO ?? ''),
+            });
+          }
+          break;
+        case 'XDFLOOKUPTABLE':
+          currentLookup = {
+            id: normalizeUniqueId(attrs.ID ?? attrs.UNIQUEID ?? ''),
+            title: attrs.TITLE ?? '',
+            flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            entries: [],
+          };
+          break;
+        case 'TABLEENTRY':
+        case 'ROW':
+          if (currentLookup) {
+            currentLookup.entries.push({
+              input: attrs.VAL ?? attrs.INPUT ?? attrs.INDEX ?? '',
+              output: attrs.TEXT ?? attrs.OUTPUT ?? attrs.VALUE ?? '',
+            });
+          }
+          break;
+        case 'VALUELOOKUPREF': {
+          const lref = normalizeUniqueId(attrs.ID ?? attrs.LOOKUPID ?? '');
+          const lflags = parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0;
+          const dis = (lflags & 0x04) !== 0;
+          if (currentConst) {
+            if (lref) currentConst.lookupRefId = lref;
+            currentConst.disableArbitraryInput = currentConst.disableArbitraryInput || dis;
+          } else if (currentTable) {
+            if (lref) currentTable.lookupRefId = lref;
+            currentTable.disableArbitraryInput = currentTable.disableArbitraryInput || dis;
+          }
           break;
         }
         case 'CATEGORY': {
@@ -700,6 +684,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
           currentTable = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
             flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
+            visLevel: Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0),
             title: '',
             category: '',
             catMems: [],
@@ -709,12 +695,18 @@ export function parseXdfFull(xmlContent: string): Definitions {
             cellEquations: [],
             mathVars: [],
             daLinkId: '',
+            lookupRefId: null,
+            inlineLookup: null,
+            disableArbitraryInput: false,
           };
           break;
         case 'XDFFUNCTION':
           currentFunc = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
+            baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
+            visLevel: Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0),
             title: '',
+            description: '',
             category: '',
             catMems: [],
             axes: {},
@@ -722,6 +714,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
           break;
         case 'XDFAXIS':
           currentAxis = createAxisDraft((attrs.ID ?? '').trim().toLowerCase());
+          currentAxis.baseFlags = parseUsizeXdf(attrs.BASEFLAGS ?? '0') ?? 0;
+          currentAxis.visLevel = Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0);
           break;
         case 'EMBEDINFO':
           if (currentAxis) {
@@ -736,7 +730,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
             ? normalizeUniqueId(rawDa.trim())
             : (attrs.INDEX ?? '').trim();
           if (normDa) {
-            if (currentAxis) currentAxis.daLinkId = normDa;
+            if (currentConst) currentConst.daLinkId = normDa;
+            else if (currentAxis) currentAxis.daLinkId = normDa;
             else if (currentTable) currentTable.daLinkId = normDa;
           }
           break;
@@ -755,7 +750,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
           }
           break;
         case 'MATH':
-          if (!selfClosing && (currentTable || currentAxis)) inTableMath = true;
+          if (!selfClosing && (currentTable || currentAxis || currentConst)) inTableMath = true;
           handleMath(attrs);
           break;
         case 'VAR':
@@ -763,7 +758,12 @@ export function parseXdfFull(xmlContent: string): Definitions {
           break;
         case 'XDFCONSTANT':
           currentConst = {
+            uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
+            itemFlags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
+            visLevel: Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0),
             title: '',
+            description: '',
             category: '',
             catMems: [],
             address: 0,
@@ -772,10 +772,25 @@ export function parseXdfFull(xmlContent: string): Definitions {
             equation: 'X',
             unit: '',
             decimals: 2,
+            fineStep: null,
+            coarseStep: null,
+            dataType: null,
+            unitType: null,
+            daLinkId: '',
+            lookupRefId: null,
+            inlineLookup: null,
+            disableArbitraryInput: false,
+            outputType: 1,
+            minVal: null,
+            maxVal: null,
+            mathVars: [],
           };
           break;
         case 'XDFFLAG':
           currentFlag = {
+            uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
+            baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
+            visLevel: Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0),
             title: '',
             category: '',
             catMems: [],
@@ -788,6 +803,9 @@ export function parseXdfFull(xmlContent: string): Definitions {
         case 'XDFPATCH':
           currentPatch = {
             id: attrs.UNIQUEID ?? '',
+            flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
+            baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? '0') ?? 0,
+            visLevel: Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0),
             title: '',
             category: '',
             catMems: [],
@@ -806,6 +824,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
                 address: addr,
                 patch_data: patchData,
                 base_data: baseData,
+                op: parsePatchOp(attrs.OP ?? attrs.OPERATION),
               });
             }
           }
@@ -814,42 +833,51 @@ export function parseXdfFull(xmlContent: string): Definitions {
           currentChecksum = {
             id: attrs.UNIQUEID ?? '',
             title: '',
-            startAddress: 0,
-            endAddress: 0,
-            storeAddress: 0,
-            dataBits: 8,
-            sumBits: 16,
-            littleEndian: false,
-            calculationMethod: '',
-            inRegion: false,
+            pluginModuleId: attrs.PLUGINMODULEID ?? null,
+            filename: attrs.FILENAME ?? null,
+            regions: [],
+            activeRegion: null,
           };
           break;
         case 'REGION':
           if (currentChecksum) {
-            currentChecksum.inRegion = !selfClosing;
-            if (attrs.DATASTART ?? attrs.STARTADDRESS) {
-              currentChecksum.startAddress = parseUsizeXdf(attrs.DATASTART ?? attrs.STARTADDRESS ?? '0') ?? 0;
-            }
-            if (attrs.DATAEND ?? attrs.ENDADDRESS) {
-              currentChecksum.endAddress = parseUsizeXdf(attrs.DATAEND ?? attrs.ENDADDRESS ?? '0') ?? 0;
-            }
-            if (attrs.STOREADDRESS) {
-              currentChecksum.storeAddress = parseUsizeXdf(attrs.STOREADDRESS) ?? 0;
-            }
-            if (attrs.DATASIZE) {
-              currentChecksum.dataBits = normalizeChecksumBits(parseUsizeXdf(attrs.DATASIZE) ?? 8);
-            }
-            if (attrs.SUMSIZE) {
-              currentChecksum.sumBits = normalizeChecksumBits(parseUsizeXdf(attrs.SUMSIZE) ?? 16);
-            }
-            if (attrs.CALCULATIONMETHOD) currentChecksum.calculationMethod = attrs.CALCULATIONMETHOD.trim();
             const fAttr = attrs.MMEDTYPEFLAGS ?? attrs.FLAGS;
-            if (fAttr !== undefined && ((parseUsizeXdf(fAttr) ?? 0) & 0x02) !== 0) {
-              currentChecksum.littleEndian = true;
+            const exactDataBits =
+              attrs.DATASIZEBITS !== undefined
+                ? normalizeChecksumExactBits(parseUsizeXdf(attrs.DATASIZEBITS) ?? 0)
+                : null;
+            const exactSumBits =
+              (attrs.STORESIZEBITS ?? attrs.SUMSIZEBITS) !== undefined
+                ? normalizeChecksumExactBits(parseUsizeXdf(attrs.STORESIZEBITS ?? attrs.SUMSIZEBITS ?? '0') ?? 0)
+                : null;
+            const reg: ChecksumRegionDraft = {
+              startAddress: parseUsizeXdf(attrs.DATASTART ?? attrs.STARTADDRESS ?? '0') ?? 0,
+              endAddress: parseUsizeXdf(attrs.DATAEND ?? attrs.ENDADDRESS ?? '0') ?? 0,
+              storeAddress: parseUsizeXdf(attrs.STOREADDRESS ?? '0') ?? 0,
+              dataBits:
+                exactDataBits ??
+                (attrs.DATASIZE !== undefined ? normalizeChecksumBits(parseUsizeXdf(attrs.DATASIZE) ?? 8) : 8),
+              sumBits:
+                exactSumBits ??
+                (attrs.SUMSIZE !== undefined ? normalizeChecksumBits(parseUsizeXdf(attrs.SUMSIZE) ?? 16) : 16),
+              littleEndian: fAttr !== undefined && ((parseUsizeXdf(fAttr) ?? 0) & 0x02) !== 0,
+              calculationMethod: (attrs.CALCULATIONMETHOD ?? '').trim(),
+            };
+            if (selfClosing) {
+              currentChecksum.regions.push(reg);
+            } else {
+              currentChecksum.activeRegion = reg;
             }
           }
           break;
+        case 'FILEVERSION': if (inXdfHeader && !selfClosing) textTarget = 'FILEVERSION'; break;
+        case 'DEFGUID': if (inXdfHeader && !selfClosing) textTarget = 'DEFGUID'; break;
+        case 'OPENPASSWORD': if (inXdfHeader && !selfClosing) textTarget = 'OPENPASSWORD'; break;
+        case 'MODIFYPASSWORD':
+        case 'EDITPASSWORD': if (inXdfHeader && !selfClosing) textTarget = 'MODIFYPASSWORD'; break;
         case 'TITLE': if (!selfClosing) textTarget = 'TITLE'; break;
+        case 'DEFTITLE': if (!selfClosing) textTarget = 'DEFTITLE'; break;
+        case 'AUTHOR': if (!selfClosing) textTarget = 'AUTHOR'; break;
         case 'DESCRIPTION': if (!selfClosing) textTarget = 'DESCRIPTION'; break;
         case 'UNITS': if (!selfClosing) textTarget = 'UNITS'; break;
         case 'DECIMALPL': if (!selfClosing) textTarget = 'DECIMALPL'; break;
@@ -859,30 +887,84 @@ export function parseXdfFull(xmlContent: string): Definitions {
         case 'RANGELOW': if (!selfClosing) textTarget = 'MIN'; break;
         case 'MAX':
         case 'RANGEHIGH': if (!selfClosing) textTarget = 'MAX'; break;
+        case 'FINESTEP': if (!selfClosing) textTarget = 'FINESTEP'; break;
+        case 'COARSESTEP': if (!selfClosing) textTarget = 'COARSESTEP'; break;
+        case 'DATATYPE': if (!selfClosing) textTarget = 'DATATYPE'; break;
+        case 'UNITTYPE': if (!selfClosing) textTarget = 'UNITTYPE'; break;
         case 'MASK': if (!selfClosing) textTarget = 'MASK'; break;
         case 'DATASTART':
-        case 'STARTADDRESS': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'DATASTART'; break;
+        case 'STARTADDRESS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'DATASTART'; break;
         case 'DATAEND':
-        case 'ENDADDRESS': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'DATAEND'; break;
-        case 'STOREADDRESS': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'STOREADDRESS'; break;
-        case 'DATASIZE': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'DATASIZE'; break;
-        case 'SUMSIZE': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'SUMSIZE'; break;
+        case 'ENDADDRESS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'DATAEND'; break;
+        case 'STOREADDRESS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'STOREADDRESS'; break;
+        case 'DATASIZE': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'DATASIZE'; break;
+        case 'DATASIZEBITS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'DATASIZEBITS'; break;
+        case 'SUMSIZE': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'SUMSIZE'; break;
+        case 'STORESIZEBITS':
+        case 'SUMSIZEBITS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'STORESIZEBITS'; break;
         case 'FLAGS':
-        case 'MMEDTYPEFLAGS': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'CHECKSUMFLAGS'; break;
-        case 'CALCULATIONMETHOD': if (!selfClosing && currentChecksum?.inRegion) textTarget = 'CALCMETHOD'; break;
+        case 'MMEDTYPEFLAGS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'CHECKSUMFLAGS'; break;
+        case 'CALCULATIONMETHOD': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'CALCMETHOD'; break;
+        case 'PLUGINMODULEID': if (!selfClosing && currentChecksum) textTarget = 'PLUGINMODULEID'; break;
+        case 'FILENAME': if (!selfClosing && currentChecksum) textTarget = 'FILENAME'; break;
       }
     };
 
     const processEnd = () => {
-      if (
-        tag === 'BASEOFFSET' || tag === 'TITLE' || tag === 'CATEGORY' || tag === 'DESCRIPTION' ||
+      if (tag === 'BASEOFFSET') {
+        if (defs.header) {
+          defs.header.base_offset = baseOffset;
+          defs.header.base_subtract = baseSubtract !== 0;
+        }
+        textTarget = null;
+      } else if (
+        tag === 'FILEVERSION' || tag === 'DEFGUID' || tag === 'OPENPASSWORD' ||
+        tag === 'MODIFYPASSWORD' || tag === 'EDITPASSWORD' ||
+        tag === 'TITLE' || tag === 'DEFTITLE' || tag === 'AUTHOR' ||
+        tag === 'CATEGORY' || tag === 'DESCRIPTION' ||
         tag === 'UNITS' || tag === 'DECIMALPL' || tag === 'INDEXCOUNT' || tag === 'OUTPUTTYPE' ||
         tag === 'MIN' || tag === 'RANGELOW' || tag === 'MAX' || tag === 'RANGEHIGH' ||
+        tag === 'FINESTEP' || tag === 'COARSESTEP' || tag === 'DATATYPE' || tag === 'UNITTYPE' ||
         tag === 'MASK' || tag === 'DATASTART' || tag === 'STARTADDRESS' || tag === 'DATAEND' ||
-        tag === 'ENDADDRESS' || tag === 'STOREADDRESS' || tag === 'DATASIZE' ||
-        tag === 'SUMSIZE' || tag === 'FLAGS' || tag === 'MMEDTYPEFLAGS' || tag === 'CALCULATIONMETHOD'
+        tag === 'ENDADDRESS' || tag === 'STOREADDRESS' || tag === 'DATASIZE' || tag === 'DATASIZEBITS' ||
+        tag === 'SUMSIZE' || tag === 'STORESIZEBITS' || tag === 'SUMSIZEBITS' ||
+        tag === 'FLAGS' || tag === 'MMEDTYPEFLAGS' || tag === 'CALCULATIONMETHOD' ||
+        tag === 'PLUGINMODULEID' || tag === 'FILENAME'
       ) {
         textTarget = null;
+      } else if (tag === 'XDFHEADER') {
+        inXdfHeader = false;
+      } else if (tag === 'SYNCGROUP' && currentSyncGroup) {
+        defs.sync_groups?.push({
+          name: currentSyncGroup.name.trim() || `SyncGroup_${(defs.sync_groups?.length ?? 0) + 1}`,
+          description: currentSyncGroup.description.trim(),
+          flags: currentSyncGroup.flags,
+          member_ids: currentSyncGroup.memberIds,
+        });
+        currentSyncGroup = null;
+      } else if (tag === 'MERGE' && currentMerge) {
+        defs.merges?.push(currentMerge);
+        currentMerge = null;
+      } else if (tag === 'XDFLOOKUPTABLE' && currentLookup) {
+        const lid = currentLookup.id || `lkp_${(defs.lookup_tables?.length ?? 0) + 1}`;
+        const tbl: ValueLookupTableDef = {
+          id: lid,
+          title: currentLookup.title.trim(),
+          flags: currentLookup.flags,
+          entries: currentLookup.entries,
+        };
+        if (currentConst) {
+          currentConst.disableArbitraryInput =
+            currentConst.disableArbitraryInput || (tbl.flags! & 0x04) !== 0;
+          currentConst.inlineLookup = tbl;
+        } else if (currentTable) {
+          currentTable.disableArbitraryInput =
+            currentTable.disableArbitraryInput || (tbl.flags! & 0x04) !== 0;
+          currentTable.inlineLookup = tbl;
+        } else {
+          defs.lookup_tables?.push(tbl);
+        }
+        currentLookup = null;
       } else if (tag === 'LABEL') {
         if (currentLabel && currentAxis) currentAxis.labels.push(currentLabel);
         currentLabel = null;
@@ -895,20 +977,22 @@ export function parseXdfFull(xmlContent: string): Definitions {
         }
         currentAxis = null;
       } else if (tag === 'XDFFUNCTION' && currentFunc) {
-        const id = currentFunc.uniqueId || `func_${defs.functions.length + 1}`;
-        const xDraft = currentFunc.axes.x;
-        const yDraft = currentFunc.axes.y;
-        defs.functions.push({
+        const id = currentFunc.uniqueId || `func_${(defs.functions?.length ?? 0) + 1}`;
+        defs.functions?.push({
           id,
           unique_id: id,
           name: currentFunc.title.trim() || `Function_${id}`,
           category: resolveJoinedCategory(currentFunc.catMems, currentFunc.category),
-          x_axis: xDraft
-            ? finalizeAxis(xDraft, Math.max(1, xDraft.cols, xDraft.rows), baseOffset, baseSubtract)
+          x_axis: currentFunc.axes.x
+            ? finalizeAxis(currentFunc.axes.x, Math.max(1, currentFunc.axes.x.cols, currentFunc.axes.x.rows), baseOffset, baseSubtract)
             : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 } },
-          y_axis: yDraft
-            ? finalizeAxis(yDraft, Math.max(1, yDraft.rows, yDraft.cols), baseOffset, baseSubtract)
+          y_axis: currentFunc.axes.y
+            ? finalizeAxis(currentFunc.axes.y, Math.max(1, currentFunc.axes.y.rows, currentFunc.axes.y.cols), baseOffset, baseSubtract)
             : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 } },
+          base_flags: currentFunc.baseFlags,
+          description: currentFunc.description.trim(),
+          read_only: (currentFunc.baseFlags & 0x02) !== 0,
+          vis_level: currentFunc.visLevel,
         });
         currentFunc = null;
       } else if (tag === 'XDFTABLE' && currentTable) {
@@ -936,11 +1020,11 @@ export function parseXdfFull(xmlContent: string): Definitions {
             Boolean(ax && (ax.hasEmbeddedData || ax.labels.length > 0 || ax.linkObjId || ax.daLinkId || (ax.embedType !== null && [1, 2, 3].includes(ax.embedType))));
           const useLowRange = (currentTable.flags & 0x10) !== 0;
           const useHighRange = (currentTable.flags & 0x20) !== 0;
-
           const baseId = `map_${addr.toString(16)}`;
           const uniqueId = currentTable.uniqueId || null;
           const collided = defs.maps.some((m) => m.id === baseId);
           const id = collided ? `${baseId}_${uniqueId ?? defs.maps.length + 1}` : baseId;
+          const readOnly = (currentTable.baseFlags & 0x02) !== 0 || (z.baseFlags & 0x02) !== 0;
 
           defs.maps.push({
             id,
@@ -974,6 +1058,16 @@ export function parseXdfFull(xmlContent: string): Definitions {
             math_vars: currentTable.mathVars,
             da_link_id: currentTable.daLinkId || null,
             origin: 'definition',
+            base_flags: currentTable.baseFlags,
+            read_only: readOnly,
+            vis_level: currentTable.visLevel || z.visLevel,
+            fine_step: z.fineStep,
+            coarse_step: z.coarseStep,
+            data_type: z.dataType,
+            unit_type: z.unitType,
+            lookup_ref_id: currentTable.lookupRefId,
+            inline_lookup: currentTable.inlineLookup,
+            disable_arbitrary_input: currentTable.disableArbitraryInput,
           });
         }
         currentTable = null;
@@ -992,6 +1086,25 @@ export function parseXdfFull(xmlContent: string): Definitions {
             unit: currentConst.unit,
             decimals: currentConst.decimals,
           },
+          unique_id: currentConst.uniqueId || null,
+          description: currentConst.description.trim(),
+          base_flags: currentConst.baseFlags,
+          read_only: (currentConst.baseFlags & 0x02) !== 0,
+          vis_level: currentConst.visLevel,
+          fine_step: currentConst.fineStep,
+          coarse_step: currentConst.coarseStep,
+          data_type: currentConst.dataType,
+          unit_type: currentConst.unitType,
+          da_link_id: currentConst.daLinkId || null,
+          lookup_ref_id: currentConst.lookupRefId,
+          inline_lookup: currentConst.inlineLookup,
+          disable_arbitrary_input: currentConst.disableArbitraryInput,
+          output_type: currentConst.outputType,
+          min_val: currentConst.minVal,
+          max_val: currentConst.maxVal,
+          use_low_range: (currentConst.itemFlags & 0x10) !== 0,
+          use_high_range: (currentConst.itemFlags & 0x20) !== 0,
+          math_vars: currentConst.mathVars,
         });
         currentConst = null;
       } else if (tag === 'XDFFLAG' && currentFlag) {
@@ -1005,13 +1118,20 @@ export function parseXdfFull(xmlContent: string): Definitions {
           dtype,
           mask: currentFlag.mask,
           endian,
+          unique_id: currentFlag.uniqueId || null,
+          base_flags: currentFlag.baseFlags,
+          read_only: (currentFlag.baseFlags & 0x02) !== 0,
+          vis_level: currentFlag.visLevel,
         });
         currentFlag = null;
       } else if (tag === 'REGION' && currentChecksum) {
-        currentChecksum.inRegion = false;
+        if (currentChecksum.activeRegion) {
+          currentChecksum.regions.push(currentChecksum.activeRegion);
+          currentChecksum.activeRegion = null;
+        }
       } else if (tag === 'XDFPATCH' && currentPatch) {
-        const id = currentPatch.id.trim() || `patch_${defs.patches.length + 1}`;
-        defs.patches.push({
+        const id = currentPatch.id.trim() || `patch_${(defs.patches?.length ?? 0) + 1}`;
+        defs.patches?.push({
           id,
           name: currentPatch.title.trim() || `Patch_${id}`,
           category: resolveJoinedCategory(currentPatch.catMems, currentPatch.category),
@@ -1020,20 +1140,47 @@ export function parseXdfFull(xmlContent: string): Definitions {
             ...e,
             address: applyBaseOffset(e.address, baseOffset, baseSubtract),
           })),
+          flags: currentPatch.flags,
+          base_flags: currentPatch.baseFlags,
+          read_only: (currentPatch.baseFlags & 0x02) !== 0,
+          vis_level: currentPatch.visLevel,
+          is_default_signature: (currentPatch.flags & 0x01) !== 0,
         });
         currentPatch = null;
       } else if (tag === 'XDFCHECKSUM' && currentChecksum) {
-        const id = currentChecksum.id.trim() || `checksum_${defs.checksums.length + 1}`;
-        defs.checksums.push({
-          id,
-          name: currentChecksum.title.trim() || `Checksum_${id}`,
-          start_address: applyBaseOffset(currentChecksum.startAddress, baseOffset, baseSubtract),
-          end_address: applyBaseOffset(currentChecksum.endAddress, baseOffset, baseSubtract),
-          store_address: applyBaseOffset(currentChecksum.storeAddress, baseOffset, baseSubtract),
-          data_bits: currentChecksum.dataBits || 8,
-          sum_bits: currentChecksum.sumBits || 16,
-          little_endian: currentChecksum.littleEndian,
-          calculation_method: currentChecksum.calculationMethod,
+        const baseId = currentChecksum.id.trim() || `checksum_${(defs.checksums?.length ?? 0) + 1}`;
+        const baseTitle = currentChecksum.title.trim() || `Checksum_${baseId}`;
+        const sub = baseSubtract !== 0;
+        const regions =
+          currentChecksum.regions.length > 0
+            ? currentChecksum.regions
+            : [
+                {
+                  startAddress: 0,
+                  endAddress: 0,
+                  storeAddress: 0,
+                  dataBits: 8,
+                  sumBits: 16,
+                  littleEndian: false,
+                  calculationMethod: '',
+                },
+              ];
+        regions.forEach((reg, idx) => {
+          const regionId = regions.length > 1 ? `${baseId}#${idx + 1}` : baseId;
+          const regionName = regions.length > 1 ? `${baseTitle} [${idx + 1}]` : baseTitle;
+          defs.checksums?.push({
+            id: regionId,
+            name: regionName,
+            start_address: applyBaseOffsetCheckedTs(reg.startAddress, baseOffset, sub),
+            end_address: applyBaseOffsetCheckedTs(reg.endAddress, baseOffset, sub),
+            store_address: applyBaseOffsetCheckedTs(reg.storeAddress, baseOffset, sub),
+            data_bits: reg.dataBits || 8,
+            sum_bits: reg.sumBits || 16,
+            little_endian: reg.littleEndian,
+            calculation_method: reg.calculationMethod,
+            plugin_module_id: currentChecksum!.pluginModuleId,
+            filename: currentChecksum!.filename,
+          });
         });
         currentChecksum = null;
       }
@@ -1047,174 +1194,3 @@ export function parseXdfFull(xmlContent: string): Definitions {
   return defs;
 }
 
-function resolveLinkedAxes(defs: Definitions): void {
-  const tableLookup = new Map<string, MapDef>();
-  for (const m of defs.maps) {
-    if (m.unique_id) tableLookup.set(m.unique_id, m);
-  }
-  const funcLookup = new Map<string, AxisDef>();
-  for (const f of defs.functions) {
-    const chosen = f.y_axis.address > 0 || (f.y_axis.labels?.length ?? 0) > 0 ? f.y_axis : f.x_axis;
-    funcLookup.set(f.unique_id, chosen);
-  }
-
-  for (let pass = 0; pass < MAX_LINK_DEPTH; pass++) {
-    let changed = false;
-    for (const m of defs.maps) {
-      const slots: Array<[AxisDef | null | undefined, number]> = [
-        [m.x_axis, m.cols],
-        [m.y_axis, m.rows],
-      ];
-      for (const [axis, fallbackLen] of slots) {
-        if (!axis) continue;
-        if (axis.source === 'linked_table') {
-          const target = axis.link_obj_id ? tableLookup.get(axis.link_obj_id) : undefined;
-          if (!target) {
-            axis.source = 'external';
-            continue;
-          }
-          const targetLen = Math.min(MAX_AXIS_POINTS, Math.max(target.rows, target.cols));
-          const nextLen =
-            axis.length > 1
-              ? Math.min(MAX_AXIS_POINTS, axis.length)
-              : targetLen > 0
-                ? targetLen
-                : Math.min(MAX_AXIS_POINTS, Math.max(1, fallbackLen));
-          if (axis.address !== target.address || axis.length !== nextLen) changed = true;
-          axis.address = target.address;
-          axis.length = nextLen;
-          axis.dtype = target.dtype;
-          axis.endian = target.endian;
-          axis.major_stride_bits = target.major_stride_bits ?? 0;
-          axis.minor_stride_bits = target.minor_stride_bits ?? 0;
-          axis.scaling = { ...target.scaling };
-        } else if (axis.source === 'linked_function') {
-          const fAx = axis.link_obj_id ? funcLookup.get(axis.link_obj_id) : undefined;
-          if (!fAx) {
-            axis.source = 'external';
-            continue;
-          }
-          const nextLen = Math.min(
-            MAX_AXIS_POINTS,
-            axis.length > 1 ? axis.length : Math.max(1, fAx.length, fallbackLen)
-          );
-          if (axis.address !== fAx.address || axis.length !== nextLen) changed = true;
-          axis.address = fAx.address;
-          axis.length = nextLen;
-          axis.dtype = fAx.dtype;
-          axis.endian = fAx.endian;
-          axis.major_stride_bits = fAx.major_stride_bits ?? 0;
-          axis.minor_stride_bits = fAx.minor_stride_bits ?? 0;
-          axis.scaling = { ...fAx.scaling };
-          if (fAx.labels && fAx.labels.length > 0 && (!axis.labels || axis.labels.length === 0)) {
-            axis.labels = [...fAx.labels];
-          }
-          if (fAx.values && fAx.values.length > 0 && (!axis.values || axis.values.length === 0)) {
-            axis.values = [...fAx.values];
-          }
-        }
-      }
-    }
-    if (!changed) break;
-  }
-}
-
-function hydrateSingleAxis(axis: AxisDef, rom: Uint8Array): void {
-  const romBacked =
-    axis.source === 'internal_pure' ||
-    axis.source === 'linked_function' ||
-    axis.source === 'linked_table' ||
-    (axis.source === 'external' && axis.address > 0);
-  if (!romBacked) {
-    return;
-  }
-  if (!axis.length || axis.length <= 0 || axis.length > MAX_AXIS_POINTS) return;
-  const elemBytes = dtypeByteSize(axis.dtype);
-  const scaledVals: number[] = [];
-
-  for (let i = 0; i < axis.length; i++) {
-    const off = axisElementByteOffset(axis, i);
-    if (off < 0 || off + elemBytes > rom.length) return;
-    const raw = readRawValue(rom, off, axis.dtype, axis.endian);
-    const eq = axis.scaling.equation.trim();
-    const scaled = !eq || eq === 'X' || eq === 'x' ? raw : tryEvalEquation(eq, raw);
-    if (scaled === null || !Number.isFinite(scaled)) return;
-    scaledVals.push(scaled);
-  }
-
-  const dec = Math.max(0, Math.min(6, axis.scaling.decimals ?? 0));
-  axis.labels = scaledVals.map((v) => {
-    const factor = Math.pow(10, dec);
-    const r = Math.round(v * factor) / factor;
-    return (Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
-  });
-
-  const strictlyInc =
-    scaledVals.length >= 2 && scaledVals.every((v, idx) => idx === 0 || v > scaledVals[idx - 1]);
-  const strictlyDec =
-    scaledVals.length >= 2 && scaledVals.every((v, idx) => idx === 0 || v < scaledVals[idx - 1]);
-  if (strictlyInc || strictlyDec) {
-    axis.values = scaledVals;
-  } else {
-    axis.values = [];
-  }
-}
-
-export function hydrateMapsAxesFromRom(maps: MapDef[], rom: Uint8Array): MapDef[] {
-  return maps.map((m) => {
-    const clone: MapDef = {
-      ...m,
-      x_axis: m.x_axis ? { ...m.x_axis, scaling: { ...m.x_axis.scaling } } : m.x_axis,
-      y_axis: m.y_axis ? { ...m.y_axis, scaling: { ...m.y_axis.scaling } } : m.y_axis,
-    };
-    if (clone.x_axis) hydrateSingleAxis(clone.x_axis, rom);
-    if (clone.y_axis) hydrateSingleAxis(clone.y_axis, rom);
-    return clone;
-  });
-}
-
-export function definitionsToWorkspaceMaps(defs: Definitions): MapDef[] {
-  const tables: MapDef[] = defs.maps.map((m) => ({
-    ...m,
-    kind: 'table',
-    origin: m.origin ?? 'definition',
-  }));
-  const constants: MapDef[] = defs.constants.map((c) => ({
-    id: c.id,
-    name: c.name,
-    category: c.category,
-    origin: 'definition',
-    address: c.address,
-    rows: 1,
-    cols: 1,
-    dtype: c.dtype,
-    endian: c.endian,
-    column_major: false,
-    major_stride_bits: 0,
-    minor_stride_bits: 0,
-    scaling: c.scaling,
-    x_axis: null,
-    y_axis: null,
-    kind: 'constant',
-  }));
-  const flags: MapDef[] = defs.flags.map((f) => ({
-    id: f.id,
-    name: f.name,
-    category: f.category,
-    origin: 'definition',
-    address: f.address,
-    rows: 1,
-    cols: 1,
-    dtype: f.dtype,
-    endian: f.endian ?? 'little',
-    column_major: false,
-    major_stride_bits: 0,
-    minor_stride_bits: 0,
-    scaling: { equation: 'X', unit: '', decimals: 0 },
-    x_axis: null,
-    y_axis: null,
-    kind: 'flag',
-    bit_mask: f.mask,
-  }));
-  return [...tables, ...constants, ...flags];
-}

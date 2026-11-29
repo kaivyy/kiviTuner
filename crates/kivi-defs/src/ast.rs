@@ -10,6 +10,9 @@ use std::collections::HashMap;
 pub const MAX_TOKENS: usize = 1024;
 pub const MAX_AST_DEPTH: usize = 128;
 
+pub type RomReadCallback<'a> = &'a dyn Fn(usize, u8, bool, bool) -> Result<f64, String>;
+pub type ThatReadCallback<'a> = &'a dyn Fn(&str, usize, usize, bool, usize) -> Result<f64, String>;
+
 /// Evaluation context passed into equation evaluation for XDF scoped `<MATH>` and `<VAR>`.
 #[derive(Default)]
 pub struct EvalContext<'a> {
@@ -18,21 +21,31 @@ pub struct EvalContext<'a> {
     pub rows: usize,
     pub cols: usize,
     pub cell_address: usize,
+    pub base_offset: i64,
+    pub eval_depth: usize,
     /// Uppercase variable name -> bound numeric value (`X` is passed explicitly via `x_val`).
     pub vars: Option<&'a HashMap<String, f64>>,
     /// Callback `(row, col, use_raw)` for `THIS(dr, dc)` / `CELL(r, c[, raw])`.
     pub cell_reader: Option<&'a dyn Fn(usize, usize, bool) -> Result<f64, String>>,
+    /// Callback `(addr, size_bits, lsb_first, signed)` for `ADDRESS(addr; sizebits; lsbfirst; signed)`.
+    pub rom_reader: Option<RomReadCallback<'a>>,
+    /// Callback `(uid_or_name, row, col, precalc, next_depth)` for `THAT(id; row; col; precalc)`.
+    pub that_reader: Option<ThatReadCallback<'a>>,
 }
+
+pub const MAX_THAT_DEPTH: usize = 8;
 
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     Number(f64),
+    Str(String),
     Ident(String),
     LParen,
     RParen,
     LBracket,
     RBracket,
     Comma,
+    Semicolon,
     Question,
     Colon,
     Plus,
@@ -45,6 +58,8 @@ enum Token {
     Tilde,
     Amp,
     Pipe,
+    BitNand,
+    BitNor,
     AndAnd,
     OrOr,
     Shl,
@@ -71,6 +86,35 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         }
         if tokens.len() >= MAX_TOKENS {
             return Err(format!("Equation exceeds maximum token limit ({MAX_TOKENS})"));
+        }
+
+        // Quoted string literal "..." or '...' (used e.g. for THAT("0x200"; ...))
+        if ch == '"' || ch == '\'' {
+            let quote = ch;
+            i += 1;
+            let mut s = String::new();
+            let mut closed = false;
+            while i < len {
+                let c = bytes[i] as char;
+                if c == '\\' && i + 1 < len {
+                    i += 1;
+                    s.push(bytes[i] as char);
+                    i += 1;
+                    continue;
+                }
+                if c == quote {
+                    i += 1;
+                    closed = true;
+                    break;
+                }
+                s.push(c);
+                i += 1;
+            }
+            if !closed {
+                return Err("Unterminated string literal in equation".to_string());
+            }
+            tokens.push(Token::Str(s));
+            continue;
         }
 
         // Hex literal 0x... or 0X...
@@ -160,6 +204,8 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                 ">=" => Some(Token::Ge),
                 "==" => Some(Token::EqEq),
                 "!=" | "<>" => Some(Token::NotEq),
+                "!|" => Some(Token::BitNor),
+                "!&" => Some(Token::BitNand),
                 "&&" => Some(Token::AndAnd),
                 "||" => Some(Token::OrOr),
                 _ => None,
@@ -178,6 +224,7 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             '[' => Token::LBracket,
             ']' => Token::RBracket,
             ',' => Token::Comma,
+            ';' => Token::Semicolon,
             '?' => Token::Question,
             ':' => Token::Colon,
             '+' => Token::Plus,
@@ -200,6 +247,20 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
     }
 
     Ok(tokens)
+}
+
+enum CallArg {
+    Num(f64),
+    Str(String),
+}
+
+impl CallArg {
+    fn as_num(&self) -> Result<f64, String> {
+        match self {
+            CallArg::Num(n) => Ok(*n),
+            CallArg::Str(s) => Err(format!("Unexpected string argument '{s}'")),
+        }
+    }
 }
 
 struct Parser<'a> {
@@ -269,20 +330,40 @@ impl<'a> Parser<'a> {
 
     fn parse_bit_or(&mut self, depth: usize) -> Result<f64, String> {
         let mut lhs = self.parse_bit_and(depth)?;
-        while matches!(self.peek(), Some(Token::Pipe)) {
-            self.next();
-            let rhs = self.parse_bit_and(depth)?;
-            lhs = ((lhs as i64) | (rhs as i64)) as f64;
+        loop {
+            match self.peek() {
+                Some(Token::Pipe) => {
+                    self.next();
+                    let rhs = self.parse_bit_and(depth)?;
+                    lhs = ((lhs as i64) | (rhs as i64)) as f64;
+                }
+                Some(Token::BitNor) => {
+                    self.next();
+                    let rhs = self.parse_bit_and(depth)?;
+                    lhs = (!((lhs as i64) | (rhs as i64))) as f64;
+                }
+                _ => break,
+            }
         }
         Ok(lhs)
     }
 
     fn parse_bit_and(&mut self, depth: usize) -> Result<f64, String> {
         let mut lhs = self.parse_eq(depth)?;
-        while matches!(self.peek(), Some(Token::Amp)) {
-            self.next();
-            let rhs = self.parse_eq(depth)?;
-            lhs = ((lhs as i64) & (rhs as i64)) as f64;
+        loop {
+            match self.peek() {
+                Some(Token::Amp) => {
+                    self.next();
+                    let rhs = self.parse_eq(depth)?;
+                    lhs = ((lhs as i64) & (rhs as i64)) as f64;
+                }
+                Some(Token::BitNand) => {
+                    self.next();
+                    let rhs = self.parse_eq(depth)?;
+                    lhs = (!((lhs as i64) & (rhs as i64))) as f64;
+                }
+                _ => break,
+            }
         }
         Ok(lhs)
     }
@@ -471,18 +552,24 @@ impl<'a> Parser<'a> {
             Some(Token::Ident(name)) => {
                 if matches!(self.peek(), Some(Token::LParen)) {
                     self.next();
-                    let mut args = Vec::new();
+                    let mut args: Vec<CallArg> = Vec::new();
                     if !matches!(self.peek(), Some(Token::RParen)) {
                         loop {
-                            args.push(self.parse_expr(depth + 1)?);
+                            let arg = if let Some(Token::Str(s)) = self.peek().cloned() {
+                                self.next();
+                                CallArg::Str(s)
+                            } else {
+                                CallArg::Num(self.parse_expr(depth + 1)?)
+                            };
+                            args.push(arg);
                             match self.peek() {
-                                Some(Token::Comma) => {
+                                Some(Token::Comma | Token::Semicolon) => {
                                     self.next();
                                 }
                                 Some(Token::RParen) => break,
                                 _ => {
                                     return Err(format!(
-                                        "Expected ',' or ')' in call to {name}"
+                                        "Expected ',', ';' or ')' in call to {name}"
                                     ));
                                 }
                             }
@@ -499,12 +586,16 @@ impl<'a> Parser<'a> {
                     match name.as_str() {
                         "PI" => Ok(std::f64::consts::PI),
                         "E" => Ok(std::f64::consts::E),
+                        "TRUE" => Ok(1.0),
+                        "FALSE" => Ok(0.0),
                         _ => Err(format!("Unknown variable '{name}'")),
                     }
                 } else {
                     match name.as_str() {
                         "PI" => Ok(std::f64::consts::PI),
                         "E" => Ok(std::f64::consts::E),
+                        "TRUE" => Ok(1.0),
+                        "FALSE" => Ok(0.0),
                         _ => Err(format!("Unknown variable '{name}'")),
                     }
                 }
@@ -514,7 +605,56 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn eval_function(&self, name: &str, args: &[f64]) -> Result<f64, String> {
+    fn eval_function(&self, name: &str, raw_args: &[CallArg]) -> Result<f64, String> {
+        if name == "THAT" {
+            if raw_args.is_empty() || raw_args.len() > 4 {
+                return Err(format!("THAT() expects 1..=4 arguments, got {}", raw_args.len()));
+            }
+            if self.ctx.eval_depth >= MAX_THAT_DEPTH {
+                return Err(format!(
+                    "THAT() recursion depth limit ({MAX_THAT_DEPTH}) exceeded"
+                ));
+            }
+            let Some(reader) = self.ctx.that_reader else {
+                return Err("Linked object reader unavailable for THAT(...)".to_string());
+            };
+            let uid = match &raw_args[0] {
+                CallArg::Str(s) => s.trim().to_string(),
+                CallArg::Num(n) => {
+                    if !n.is_finite() || *n < 0.0 {
+                        return Err(format!("THAT() invalid object id: {n}"));
+                    }
+                    format!("{}", n.round() as u64)
+                }
+            };
+            let row = raw_args
+                .get(1)
+                .map(CallArg::as_num)
+                .transpose()?
+                .unwrap_or(0.0)
+                .max(0.0)
+                .round() as usize;
+            let col = raw_args
+                .get(2)
+                .map(CallArg::as_num)
+                .transpose()?
+                .unwrap_or(0.0)
+                .max(0.0)
+                .round() as usize;
+            let precalc = raw_args
+                .get(3)
+                .map(CallArg::as_num)
+                .transpose()?
+                .unwrap_or(0.0)
+                != 0.0;
+            return check_finite(reader(&uid, row, col, precalc, self.ctx.eval_depth + 1)?);
+        }
+
+        let args: Vec<f64> = raw_args
+            .iter()
+            .map(CallArg::as_num)
+            .collect::<Result<Vec<_>, _>>()?;
+
         let expect_arity = |n: usize| -> Result<(), String> {
             if args.len() != n {
                 Err(format!("{name}() expects {n} argument(s), got {}", args.len()))
@@ -545,6 +685,10 @@ impl<'a> Parser<'a> {
                 }
                 args[0].sqrt()
             }
+            "SQR" => {
+                expect_arity(1)?;
+                args[0] * args[0]
+            }
             "POW" => {
                 expect_arity(2)?;
                 args[0].powf(args[1])
@@ -565,7 +709,7 @@ impl<'a> Parser<'a> {
                     if args[0] <= 0.0 {
                         return Err("LOG() domain error".to_string());
                     }
-                    args[0].log10()
+                    args[0].ln()
                 } else if args.len() == 2 {
                     if args[0] <= 0.0 || args[1] <= 0.0 || (args[1] - 1.0).abs() < 1e-12 {
                         return Err("LOG() base/value domain error".to_string());
@@ -795,10 +939,31 @@ impl<'a> Parser<'a> {
                 expect_arity(0)?;
                 self.ctx.rows.saturating_mul(self.ctx.cols) as f64
             }
-            "ADDRESS" => {
-                expect_arity(0)?;
-                self.ctx.cell_address as f64
-            }
+            "ADDRESS" => match args.len() {
+                0 => self.ctx.cell_address as f64,
+                1..=4 => {
+                    let Some(reader) = self.ctx.rom_reader else {
+                        return Err("ROM reader unavailable for ADDRESS(...)".to_string());
+                    };
+                    let raw_addr = args[0];
+                    if !raw_addr.is_finite() || raw_addr < 0.0 {
+                        return Err(format!("ADDRESS() invalid address {raw_addr}"));
+                    }
+                    let eff_addr = (raw_addr.round() as i64).saturating_add(self.ctx.base_offset);
+                    if eff_addr < 0 {
+                        return Err("ADDRESS() resolves to negative ROM offset".to_string());
+                    }
+                    let size_bits = args.get(1).copied().unwrap_or(8.0).round() as i64;
+                    let bits: u8 = match size_bits {
+                        8 | 16 | 32 => size_bits as u8,
+                        _ => return Err(format!("ADDRESS() unsupported sizebits {size_bits}")),
+                    };
+                    let lsb_first = args.get(2).copied().unwrap_or(1.0) != 0.0;
+                    let signed = args.get(3).copied().unwrap_or(0.0) != 0.0;
+                    reader(eff_addr as usize, bits, lsb_first, signed)?
+                }
+                n => return Err(format!("ADDRESS() expects 0..=4 arguments, got {n}")),
+            },
             "THIS" => match args.len() {
                 0 => self.x_val,
                 1 => {
@@ -929,8 +1094,33 @@ mod tests {
             cell_address: 0x1000,
             vars: Some(&vars),
             cell_reader: Some(&|r, c, _| Ok((r * 10 + c) as f64)),
+            ..Default::default()
         };
         let v = eval_equation_with_context("X * A + ROW() + CELL(1, 2)", 4.0, &ctx).unwrap();
         assert!((v - 34.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn evaluates_nor_nand_and_semicolon_separators() {
+        // 0b1010 !& 0b1100 = !(0b1000) in i64 = -9; verify exact integer bit identity via `& 0x0F`
+        let nand_low = eval_calibration_equation("(10 !& 12) & 15", 0.0).unwrap();
+        assert_eq!(nand_low, 7.0); // ~(10 & 12) & 0xF = ~8 & 0xF = 7
+
+        let nor_low = eval_calibration_equation("(10 !| 12) & 15", 0.0).unwrap();
+        assert_eq!(nor_low, 1.0); // ~(10 | 12) & 0xF = ~14 & 0xF = 1
+
+        // Semicolon multi-argument separator parity:
+        assert!((eval_calibration_equation("MROUND(14.3; 0.5)", 0.0).unwrap() - 14.5).abs() < 1e-12);
+        let ctx = EvalContext {
+            row: 0,
+            col: 0,
+            rows: 4,
+            cols: 4,
+            cell_address: 0,
+            vars: None,
+            cell_reader: Some(&|r, c, _| Ok((r * 10 + c) as f64)),
+            ..Default::default()
+        };
+        assert_eq!(eval_equation_with_context("CELL(2; 3)", 0.0, &ctx).unwrap(), 23.0);
     }
 }

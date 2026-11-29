@@ -13,3 +13,6 @@ thiserror = "2.0"
 rayon = "1.12"
 miniz_oxide = "0.8"
 sha2 = "0.10"
+
+[dev-dependencies]
+kivi-formats = { path = "../kivi-formats" }

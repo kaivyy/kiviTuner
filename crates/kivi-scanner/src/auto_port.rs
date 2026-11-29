@@ -670,6 +670,13 @@ pub fn auto_port_definitions(
         patches: source_defs.patches.clone(),
         checksums: source_defs.checksums.clone(),
         functions: source_defs.functions.clone(),
+        header: source_defs.header.clone(),
+        lookup_tables: source_defs.lookup_tables.clone(),
+        sync_groups: source_defs.sync_groups.clone(),
+        includes: source_defs.includes.clone(),
+        include_overrides: source_defs.include_overrides.clone(),
+        merges: source_defs.merges.clone(),
+        categories: source_defs.categories.clone(),
     };
 
     let verify_specs = specs_from_map_defs(&ported_definitions.maps);

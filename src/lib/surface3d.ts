@@ -523,12 +523,49 @@ export function computeVertexDragDelta(
   effectiveYScaling: number,
   fineMode: boolean = false
 ): number {
-  const rawProjScale = -effectiveYScaling * cam.scale * Math.cos(cam.pitch);
-  const signedScale =
-    Math.abs(rawProjScale) < 0.25
-      ? -Math.max(0.25, effectiveYScaling * cam.scale * 0.5)
-      : rawProjScale;
+  const minPitchCos = 0.2;
+  const cosPitch = Math.cos(cam.pitch);
+  const effectiveCos = Math.abs(cosPitch) < minPitchCos ? minPitchCos : cosPitch;
+  const signedScale = -effectiveYScaling * cam.scale * effectiveCos;
+  if (!Number.isFinite(signedScale) || Math.abs(signedScale) < 1e-9) return 0;
   const delta = dyPixels / signedScale;
   if (!Number.isFinite(delta)) return 0;
   return fineMode ? delta * 0.2 : delta;
+}
+
+export function resolve3DStepAction(
+  key: string,
+  _shiftKey: boolean,
+  altKey: boolean,
+  baseStep: number
+): { delta: number } | null {
+  const coarse = altKey ? 10 : 1;
+  switch (key) {
+    case '+':
+    case '=':
+      return { delta: baseStep * coarse };
+    case '-':
+    case '_':
+      return { delta: -baseStep * coarse };
+    case 'PageUp':
+      return { delta: baseStep * 10 };
+    case 'PageDown':
+      return { delta: -baseStep * 10 };
+    default:
+      return null;
+  }
+}
+
+export function shouldAutoFitSurfaceCamera(
+  hasMeasured: boolean,
+  userInteracted: boolean,
+  prevSig: string,
+  nextSig: string
+): boolean {
+  if (!hasMeasured) return false;
+  const prevTable = prevSig.split(':').slice(0, 2).join(':');
+  const nextTable = nextSig.split(':').slice(0, 2).join(':');
+  if (prevTable !== nextTable) return true;
+  if (prevSig !== nextSig && !userInteracted) return true;
+  return false;
 }

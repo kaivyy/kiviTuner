@@ -5,7 +5,7 @@ export interface HeatmapTableHandle {
   selectAll: () => void;
   invertSelection: () => void;
   clearSelection: () => void;
-  openMathDialog: () => void;
+  openMathDialog: (op?: 'add' | 'subtract' | 'scale' | 'set') => void;
   applySmooth3x3: () => void;
   applyInterpolate: (mode: 'bilinear' | 'horizontal' | 'vertical') => void;
   revertSelectionToOriginal: () => void;

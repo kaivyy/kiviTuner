@@ -129,3 +129,41 @@ export function applyCoupledWritesToRom(
   }
   return nextRom;
 }
+
+/**
+ * Computes diffs between `masterBefore` and `masterAfter` and propagates matching
+ * edits onto coupled slave maps inside `targetRom` (when master was already written).
+ */
+export function propagateMasterMatrixDiffToSlavesRom(
+  prevRom: Uint8Array,
+  masterUpdatedRom: Uint8Array,
+  masterMap: MapDef,
+  targets: CoupledSlaveTarget[]
+): Uint8Array {
+  if (targets.length === 0) return masterUpdatedRom;
+  const masterBefore = extractMatrixFromRom(prevRom, masterMap);
+  const masterAfter = extractMatrixFromRom(masterUpdatedRom, masterMap);
+  const edits: CellWriteInput[] = [];
+  for (let r = 0; r < masterBefore.length; r++) {
+    for (let c = 0; c < masterBefore[r].length; c++) {
+      if (Math.abs(masterBefore[r][c] - masterAfter[r][c]) > 1e-12) {
+        edits.push({ row: r, col: c, value: masterAfter[r][c] });
+      }
+    }
+  }
+  if (edits.length === 0) return masterUpdatedRom;
+  let out = masterUpdatedRom;
+  for (const target of targets) {
+    const slaveBefore = extractMatrixFromRom(prevRom, target.mapDef);
+    const { slaveEdits } = computeCoupledSlaveMatrix(
+      masterBefore,
+      slaveBefore,
+      edits,
+      target.mode
+    );
+    if (slaveEdits.length > 0) {
+      out = writeCellsToRom(out, target.mapDef, slaveEdits);
+    }
+  }
+  return out;
+}

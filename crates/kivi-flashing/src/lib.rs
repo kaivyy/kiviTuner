@@ -88,6 +88,7 @@ pub mod device;
 pub mod doip_device;
 pub mod doip_transport;
 pub mod dtc;
+pub mod ecu_capabilities;
 pub mod dtc_dictionary;
 pub mod elm_device;
 pub mod ecu_cloning;

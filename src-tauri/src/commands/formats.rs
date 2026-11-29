@@ -9,9 +9,9 @@ use kivi_core::types::{DType, Endian};
 use kivi_defs::ecu_ini::{export_ecu_ini, parse_ecu_ini};
 use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml};
 use kivi_defs::model::{
-    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind, Scaling,
+    AxisDef, AxisSource, Definitions, MapDef, MapKind, Scaling,
 };
-use kivi_defs::xdf::hydrate_maps_axes_from_rom;
+use kivi_defs::xdf::{hydrate_maps_axes_from_rom, maps_to_definitions};
 use kivi_defs::xdf_export::export_xdf_definitions;
 use kivi_formats::bmw_spdaten::{
     export_intel_hex, export_motorola_s3, parse_hex_or_srec, HexSegment,
@@ -670,7 +670,7 @@ pub fn pack_frf_odx_cmd(
     frf_pack_odx(odx_xml.as_bytes(), &entry_name, &key)
 }
 
-fn resolve_export_definitions(
+pub(crate) fn resolve_export_definitions(
     maps: Option<Vec<MapDef>>,
     state: &AppState,
 ) -> Result<Definitions, String> {
@@ -678,31 +678,25 @@ fn resolve_export_definitions(
         Some(m) => m,
         None => super::lock_or_err(&state.maps, "maps")?.clone(),
     };
-    let mut defs = Definitions::default();
-    for m in resolved_maps {
-        match m.kind {
-            MapKind::Constant => defs.constants.push(ConstantDef {
-                id: m.id,
-                name: m.name,
-                category: m.category,
-                address: m.address,
-                dtype: m.dtype,
-                endian: m.endian,
-                scaling: m.scaling,
-            }),
-            MapKind::Flag => defs.flags.push(FlagDef {
-                id: m.id,
-                name: m.name,
-                category: m.category,
-                address: m.address,
-                dtype: m.dtype,
-                mask: m.bit_mask.unwrap_or(1),
-                endian: m.endian,
-            }),
-            MapKind::Table | MapKind::Function => defs.maps.push(m),
-        }
+    let xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    if let Some(ref stored) = *xdf_defs_guard {
+        let mut merged = stored.clone();
+        super::rom::merge_workspace_maps_into_definitions(&mut merged, resolved_maps);
+        return Ok(merged);
     }
-    Ok(defs)
+    Ok(maps_to_definitions(resolved_maps))
+}
+
+pub fn export_xdf_xml_inner(
+    title: Option<&str>,
+    maps: Option<Vec<MapDef>>,
+    state: &AppState,
+) -> Result<String, String> {
+    let defs = resolve_export_definitions(maps, state)?;
+    Ok(export_xdf_definitions(
+        &defs,
+        title.unwrap_or("kiviTuner Calibration Export"),
+    ))
 }
 
 #[tauri::command]
@@ -711,11 +705,7 @@ pub fn export_xdf_xml_cmd(
     maps: Option<Vec<MapDef>>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let defs = resolve_export_definitions(maps, &state)?;
-    Ok(export_xdf_definitions(
-        &defs,
-        title.as_deref().unwrap_or("kiviTuner Calibration Export"),
-    ))
+    export_xdf_xml_inner(title.as_deref(), maps, &state)
 }
 
 #[tauri::command]
@@ -741,4 +731,38 @@ pub fn export_kp_ar_cmd(
 ) -> Result<String, String> {
     let defs = resolve_export_definitions(maps, &state)?;
     Ok(export_kp_ar_text(&defs, ecu_id.as_deref()))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BslLayoutDto {
+    pub name: String,
+    pub block_size: usize,
+    pub output_size: usize,
+    pub fill_byte: u8,
+    pub end_justify: bool,
+    pub slots: usize,
+}
+
+#[tauri::command]
+pub fn parse_bsl_layout_cmd(bsl_text: String) -> Result<BslLayoutDto, String> {
+    let layout = kivi_physics::bin_stacker::parse_bsl_layout(&bsl_text)?;
+    Ok(BslLayoutDto {
+        name: layout.name,
+        block_size: layout.block_size,
+        output_size: layout.output_size,
+        fill_byte: layout.fill_byte,
+        end_justify: layout.end_justify,
+        slots: layout.slots,
+    })
+}
+
+#[tauri::command]
+pub fn stack_bins_with_bsl_cmd(
+    bsl_text: String,
+    bins: Vec<Vec<u8>>,
+) -> Result<Vec<u8>, String> {
+    let layout = kivi_physics::bin_stacker::parse_bsl_layout(&bsl_text)?;
+    let slices: Vec<&[u8]> = bins.iter().map(Vec::as_slice).collect();
+    kivi_physics::bin_stacker::BinStacker::stack_with_bsl(&slices, &layout)
+        .map_err(|e| e.to_string())
 }

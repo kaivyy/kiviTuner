@@ -125,7 +125,7 @@ pub fn verify_rolling_checksum(
 
 /// Sum every byte across several address ranges.
 ///
-/// NefMoto's `MultiRangeChecksum` shape: one stored value covers a set of
+/// Multi-range byte sum shape: one stored value covers a set of
 /// non-contiguous regions, and the value is the plain byte sum of all of them.
 /// ME7 uses this where the protected data is split by tables that are not
 /// checksummed.

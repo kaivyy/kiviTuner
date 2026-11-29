@@ -1,50 +1,40 @@
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import {
-  Box,
-  Compass,
-  Layers,
-  MoveVertical,
-  RotateCcw,
-  Sliders,
-  ZoomIn,
-  ZoomOut,
-} from 'lucide-react';
+import { Box } from 'lucide-react';
 import type { SelectionRange } from './HeatmapTable';
+import { Surface3DOverlayHud } from './surface3d/Surface3DOverlayHud';
 import {
-  ViewportIconMenu,
-  ViewportIconPopover,
-} from './surface3d/ViewportOverlayControls';
+  renderSurface3DCanvas,
+  type CameraPresetKey,
+  type SurfaceRenderMode,
+} from './surface3d/surface3dCanvasRenderer';
 import {
   CAMERA_PRESETS,
   buildQuads,
   calculateAutoYScaling,
   calculateMatrixCenter,
-  computeAxisTickIndices,
-  computeQuadShade,
   computeVertexDragDelta,
   findClosestCell,
   getMatrixExtremes,
   getPaletteColor,
-  getShadedPaletteColor,
   normalizeMatrixFor3D,
-  projectPoint,
-  sortQuadsByDepth,
+  resolve3DStepAction,
+  shouldAutoFitSurfaceCamera,
   type CameraState,
   type Point3D,
   type SurfacePalette,
 } from '../../lib/surface3d';
 import { adjustSelection, scaleSelection } from '../../lib/interpolation';
+import { resolveWritableSyncPeers } from '../../lib/xdfParser';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
+import { useMapStore } from '../../stores/useMapStore';
 import { useThemeStore } from '../../stores/useThemeStore';
-import {
-  resolveCorrelatedCell,
-  get3DSurfaceCrosshairGeometry,
-  type CellCoordinate,
-} from '../../lib/crosshairModel';
+import { resolveCorrelatedCell, type CellCoordinate } from '../../lib/crosshairModel';
+import { HeatmapSyncConfirmBanner } from './heatmap/HeatmapTableExtras';
 
 export interface Surface3DViewProps {
   title?: string;
   tableId?: string;
+  tableUniqueId?: string | null;
   correlatedCell?: CellCoordinate | null;
   matrix: number[][];
   baseMatrix?: number[][];
@@ -63,29 +53,10 @@ export interface Surface3DViewProps {
   headerActions?: React.ReactNode;
 }
 
-type SurfaceRenderMode = 'shaded' | 'smooth' | 'wireframe';
-type CameraPresetKey = keyof typeof CAMERA_PRESETS;
-
-function formatCompactTick(val: number, decimals: number): string {
-  if (!Number.isFinite(val)) return '0';
-  if (Math.abs(val) >= 1000 && decimals === 0) return Math.round(val).toString();
-  const fixed = val.toFixed(Math.min(decimals, 2));
-  return fixed.replace(/\.00$/, '');
-}
-
-function drawPolygon(ctx: CanvasRenderingContext2D, pts: Array<{ x: number; y: number }>): void {
-  if (pts.length === 0) return;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) {
-    ctx.lineTo(pts[i].x, pts[i].y);
-  }
-  ctx.closePath();
-}
-
 export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   title,
   tableId,
+  tableUniqueId = null,
   correlatedCell: propCorrelatedCell,
   matrix,
   baseMatrix,
@@ -110,7 +81,13 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   );
   const hoverRafRef = useRef<number | null>(null);
   const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
+  const hasMeasuredRef = useRef(false);
+  const userInteractedRef = useRef(false);
   const theme = useThemeStore((s) => s.theme);
+  const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
+  const workspaceMaps = useMapStore((s) => s.maps);
+  const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
+  const setPromptBeforeSyncGroup = useMapStore((s) => s.setPromptBeforeSyncGroup);
 
   const [dragPreview, setDragPreview] = useState<{
     anchor: { r: number; c: number };
@@ -144,6 +121,38 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const origCols = displayMatrix?.[0]?.length ?? 0;
   const numRows = renderMatrix.length;
   const numCols = renderMatrix[0]?.length ?? 0;
+
+  const syncPeerInfo = useMemo(
+    () =>
+      resolveWritableSyncPeers(
+        xdfSyncGroups,
+        workspaceMaps,
+        tableId,
+        tableUniqueId,
+        origRows,
+        origCols
+      ),
+    [xdfSyncGroups, workspaceMaps, tableId, tableUniqueId, origRows, origCols]
+  );
+  const [syncConfirmed, setSyncConfirmed] = useState(false);
+  const [pendingSyncAction, setPendingSyncAction] = useState<(() => void) | null>(null);
+
+  useEffect(() => {
+    setSyncConfirmed(false);
+    setPendingSyncAction(null);
+  }, [tableId]);
+
+  const runWithSyncConfirmation = useCallback(
+    (fn: () => void) => {
+      if (readOnly) return;
+      if (syncPeerInfo.count > 0 && promptBeforeSyncGroup && !syncConfirmed) {
+        setPendingSyncAction(() => fn);
+        return;
+      }
+      fn();
+    },
+    [readOnly, syncPeerInfo.count, promptBeforeSyncGroup, syncConfirmed]
+  );
 
   // Map axis labels cleanly when 1D column curves are transposed into 2xN ribbons.
   const effectiveXLabels = useMemo(() => {
@@ -272,6 +281,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     };
 
     const updateSize = () => {
+      hasMeasuredRef.current = true;
       const w = Math.max(220, Math.min(4096, Math.floor(host.clientWidth)));
       const h = Math.max(130, Math.min(4096, Math.floor(host.clientHeight)));
       setDimensions((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
@@ -296,11 +306,25 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     };
   }, []);
 
-  // Re-fit scale on table dimension change or initial mount.
+  // Re-fit scale on table dimension change or initial real viewport measurement.
   const fitSignatureRef = useRef<string>('');
   useEffect(() => {
-    const sig = `${tableId ?? 'none'}:${numRows}x${numCols}`;
-    if (dimensions.width > 0 && dimensions.height > 0 && fitSignatureRef.current !== sig) {
+    const nextSig = `${tableId ?? 'none'}:${origRows}x${origCols}:${dimensions.width}x${dimensions.height}`;
+    const prevTable = fitSignatureRef.current.split(':').slice(0, 2).join(':');
+    const nextTable = nextSig.split(':').slice(0, 2).join(':');
+    if (prevTable !== nextTable) {
+      userInteractedRef.current = false;
+    }
+    if (
+      dimensions.width > 0 &&
+      dimensions.height > 0 &&
+      shouldAutoFitSurfaceCamera(
+        hasMeasuredRef.current,
+        userInteractedRef.current,
+        fitSignatureRef.current,
+        nextSig
+      )
+    ) {
       const initialScale = computeAutoFitScale(dimensions.width, dimensions.height);
       setCamera((prev) => ({
         ...prev,
@@ -308,11 +332,12 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
         panX: dimensions.width >= 340 ? 12 : 0,
         panY: 4,
       }));
-      fitSignatureRef.current = sig;
+      fitSignatureRef.current = nextSig;
     }
-  }, [tableId, numRows, numCols, dimensions, computeAutoFitScale]);
+  }, [tableId, origRows, origCols, dimensions, computeAutoFitScale]);
 
   const handleResetCamera = useCallback(() => {
+    userInteractedRef.current = false;
     const scale = computeAutoFitScale(dimensions.width, dimensions.height);
     setCamera({
       ...CAMERA_PRESETS.ISOMETRIC,
@@ -326,6 +351,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
 
   const applyPreset = useCallback(
     (presetKey: CameraPresetKey) => {
+      userInteractedRef.current = true;
       const preset = CAMERA_PRESETS[presetKey];
       setActivePreset(presetKey);
       setCamera((prev) => ({
@@ -340,6 +366,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   );
 
   const handleZoom = useCallback((factor: number) => {
+    userInteractedRef.current = true;
     setCamera((prev) => ({
       ...prev,
       scale: Math.max(4, Math.min(400, prev.scale * factor)),
@@ -380,441 +407,55 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     [normalized.is1DRibbon, normalized.transpose1D]
   );
 
+  const isScalarNonRenderable = origRows <= 1 && origCols <= 1;
+
   // Main Canvas Render
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || numRows < 2 || numCols < 2) return;
+    if (!canvas) return;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const { width, height } = dimensions;
-
-    const pixelW = Math.floor(width * dpr);
-    const pixelH = Math.floor(height * dpr);
-    if (canvas.width !== pixelW || canvas.height !== pixelH) {
-      canvas.width = pixelW;
-      canvas.height = pixelH;
+    if (numRows < 2 || numCols < 2 || isScalarNonRenderable) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      return;
     }
 
-    ctx.save();
-    ctx.scale(dpr, dpr);
-
-    const isLight = theme === 'light';
-    const bgColor = isLight ? '#F4F6F9' : '#0A0D12';
-    const plateFill = isLight ? 'rgba(226, 232, 240, 0.55)' : 'rgba(17, 22, 31, 0.72)';
-    const wallFill = isLight ? 'rgba(241, 245, 249, 0.72)' : 'rgba(15, 20, 29, 0.72)';
-    const cageBorder = isLight ? 'rgba(100, 116, 139, 0.55)' : 'rgba(71, 85, 105, 0.65)';
-    const gridMajor = isLight ? 'rgba(148, 163, 184, 0.45)' : 'rgba(51, 65, 85, 0.55)';
-    const labelColor = isLight ? '#334155' : '#94A3B8';
-    const accentColor = isLight ? '#0369A1' : '#38BDF8';
-    const warnColor = isLight ? '#B45309' : '#FBBF24';
-
-    ctx.fillStyle = bgColor;
-    ctx.fillRect(0, 0, width, height);
-
-    const maxC = numCols - 1;
-    const maxR = numRows - 1;
-    const midX = maxC / 2;
-    const midZ = maxR / 2;
-    const spanY = Math.max(maxVal - minVal, 1e-6);
-    const topBoxVal = minVal + spanY * 1.05;
-
-    const proj = (x: number, y: number, z: number) =>
-      projectPoint({ x, y, z }, center, camera, width, height, effectiveYScaling);
-
-    const maxTicks = width < 480 ? 5 : 7;
-    const xTicks = computeAxisTickIndices(numCols, Math.min(maxTicks, numCols));
-    const zTicks = computeAxisTickIndices(numRows, Math.min(maxTicks, numRows));
-
-    // Determine back vs front walls cleanly from projected zDepth so walls never occlude mesh.
-    const x0Depth = proj(0, minVal, midZ).zDepth;
-    const x1Depth = proj(maxC, minVal, midZ).zDepth;
-    const backX = x0Depth <= x1Depth ? 0 : maxC;
-    const frontX = backX === 0 ? maxC : 0;
-
-    const z0Depth = proj(midX, minVal, 0).zDepth;
-    const z1Depth = proj(midX, minVal, maxR).zDepth;
-    const backZ = z0Depth <= z1Depth ? 0 : maxR;
-    const frontZ = backZ === 0 ? maxR : 0;
-
-    // 1. 3D Calibration Cage (Floor + Camera-Aware Back Walls + Ticks)
-    if (showCage) {
-      const f00 = proj(0, minVal, 0);
-      const f10 = proj(maxC, minVal, 0);
-      const f11 = proj(maxC, minVal, maxR);
-      const f01 = proj(0, minVal, maxR);
-
-      let zMinLabelPos: { x: number; y: number } | null = null;
-
-      ctx.save();
-      drawPolygon(ctx, [f00, f10, f11, f01]);
-      ctx.fillStyle = plateFill;
-      ctx.fill();
-
-      // Back wall perpendicular to X (`x = backX`)
-      if (Math.abs(camera.pitch) < Math.PI / 2 - 0.14) {
-        const wA = proj(backX, minVal, 0);
-        const wB = proj(backX, minVal, maxR);
-        const wC = proj(backX, topBoxVal, maxR);
-        const wD = proj(backX, topBoxVal, 0);
-        drawPolygon(ctx, [wA, wB, wC, wD]);
-        ctx.fillStyle = wallFill;
-        ctx.fill();
-        ctx.strokeStyle = cageBorder;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-        // Back wall perpendicular to Z (`z = backZ`)
-        const zA = proj(0, minVal, backZ);
-        const zB = proj(maxC, minVal, backZ);
-        const zC = proj(maxC, topBoxVal, backZ);
-        const zD = proj(0, topBoxVal, backZ);
-        drawPolygon(ctx, [zA, zB, zC, zD]);
-        ctx.fillStyle = wallFill;
-        ctx.fill();
-        ctx.strokeStyle = cageBorder;
-        ctx.stroke();
-
-        // Z elevation gridlines + numeric labels on the leftmost outer cage vertical edge
-        ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-        const edgeA = proj(frontX, minVal, backZ);
-        const edgeB = proj(backX, minVal, frontZ);
-        const useEdgeA = edgeA.x <= edgeB.x;
-        const zRailX = useEdgeA ? frontX : backX;
-        const zRailZ = useEdgeA ? backZ : frontZ;
-        const steps = 4;
-        for (let s = 0; s <= steps; s++) {
-          const v = minVal + (spanY * s) / steps;
-          ctx.beginPath();
-          const a = proj(backX, v, 0);
-          const b = proj(backX, v, maxR);
-          const c = proj(0, v, backZ);
-          const d = proj(maxC, v, backZ);
-          ctx.moveTo(a.x, a.y);
-          ctx.lineTo(b.x, b.y);
-          ctx.moveTo(c.x, c.y);
-          ctx.lineTo(d.x, d.y);
-          ctx.strokeStyle = gridMajor;
-          ctx.lineWidth = s === 0 ? 1.1 : 0.75;
-          ctx.stroke();
-
-          if (width >= 300) {
-            const lp = proj(zRailX, v, zRailZ);
-            if (lp.x >= 26) {
-              const labelX = lp.x - 6;
-              const labelY = lp.y;
-              ctx.fillStyle = labelColor;
-              ctx.textAlign = 'right';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(formatCompactTick(v, decimals), labelX, labelY);
-              if (s === 0) {
-                zMinLabelPos = { x: labelX, y: labelY };
-              }
-            }
-          }
-        }
-      }
-
-      // Floor grid lines aligned with X & Z ticks
-      ctx.beginPath();
-      for (const cIdx of xTicks) {
-        const a = proj(cIdx, minVal, 0);
-        const b = proj(cIdx, minVal, maxR);
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-      }
-      for (const rIdx of zTicks) {
-        const a = proj(0, minVal, rIdx);
-        const b = proj(maxC, minVal, rIdx);
-        ctx.moveTo(a.x, a.y);
-        ctx.lineTo(b.x, b.y);
-      }
-      ctx.strokeStyle = gridMajor;
-      ctx.lineWidth = 0.75;
-      ctx.stroke();
-
-      // Floor outer outline
-      drawPolygon(ctx, [f00, f10, f11, f01]);
-      ctx.strokeStyle = cageBorder;
-      ctx.lineWidth = 1.1;
-      ctx.stroke();
-
-      // X-axis tick labels along frontZ (de-duped against Z-min label and nearby ticks)
-      const xSlopeDownRight = proj(maxC, minVal, frontZ).y >= proj(0, minVal, frontZ).y;
-      const xAlign: CanvasTextAlign = xSlopeDownRight ? 'right' : 'left';
-      const xTickDx = xSlopeDownRight ? -6 : 6;
-      ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle = labelColor;
-      ctx.textAlign = xAlign;
-      ctx.textBaseline = 'top';
-      let lastXLabelPos: { x: number; y: number } | null = null;
-      for (const cIdx of xTicks) {
-        const pTick = proj(cIdx, minVal, frontZ);
-        const lx = pTick.x + xTickDx;
-        const ly = pTick.y + 5;
-        if (zMinLabelPos && Math.hypot(lx - zMinLabelPos.x, ly - zMinLabelPos.y) < 26) continue;
-        if (lastXLabelPos && Math.hypot(lx - lastXLabelPos.x, ly - lastXLabelPos.y) < 22) continue;
-        const rawLbl = effectiveXLabels?.[cIdx] ?? cIdx;
-        ctx.fillText(String(rawLbl), lx, ly);
-        lastXLabelPos = { x: lx, y: ly };
-      }
-      if (effectiveXAxisName) {
-        const xTitlePos = proj(midX, minVal, frontZ);
-        ctx.fillStyle = accentColor;
-        ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
-        ctx.textAlign = xAlign;
-        ctx.fillText(
-          effectiveXAxisName,
-          xTitlePos.x + (xSlopeDownRight ? -26 : 26),
-          xTitlePos.y + 24
-        );
-      }
-
-      // Y/Row-axis tick labels along frontX (only for genuine 2D maps)
-      if (!normalized.is1DRibbon) {
-        const labelOnLeft = proj(frontX, minVal, midZ).x < width / 2;
-        const yAlign: CanvasTextAlign = labelOnLeft ? 'right' : 'left';
-        ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
-        ctx.fillStyle = labelColor;
-        ctx.textAlign = yAlign;
-        ctx.textBaseline = 'top';
-        let lastYLabelPos: { x: number; y: number } | null = null;
-        for (const rIdx of zTicks) {
-          const pTick = proj(frontX, minVal, rIdx);
-          const lx = pTick.x + (labelOnLeft ? -8 : 8);
-          const ly = pTick.y + 5;
-          if (zMinLabelPos && Math.hypot(lx - zMinLabelPos.x, ly - zMinLabelPos.y) < 26) continue;
-          if (lastYLabelPos && Math.hypot(lx - lastYLabelPos.x, ly - lastYLabelPos.y) < 22) continue;
-          const rawLbl = effectiveYLabels?.[rIdx] ?? rIdx;
-          ctx.fillText(String(rawLbl), lx, ly);
-          lastYLabelPos = { x: lx, y: ly };
-        }
-        if (effectiveYAxisName) {
-          const yTitlePos = proj(frontX, minVal, midZ);
-          ctx.fillStyle = accentColor;
-          ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
-          ctx.textAlign = yAlign;
-          ctx.fillText(
-            effectiveYAxisName,
-            yTitlePos.x + (labelOnLeft ? -26 : 26),
-            yTitlePos.y + 24
-          );
-        }
-      }
-      ctx.restore();
-    }
-
-    // 2. Base ROM Ghost Wireframe (if enabled)
-    if (showGhost && renderBaseMatrix) {
-      const bRows = renderBaseMatrix.length;
-      const bCols = renderBaseMatrix[0].length;
-      ctx.save();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = isLight ? 'rgba(71, 85, 105, 0.42)' : 'rgba(148, 163, 184, 0.42)';
-      ctx.lineWidth = 1;
-      for (let r = 0; r < bRows; r++) {
-        ctx.beginPath();
-        for (let c = 0; c < bCols; c++) {
-          const p = proj(c, renderBaseMatrix[r][c], r);
-          if (c === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        }
-        ctx.stroke();
-      }
-      for (let c = 0; c < bCols; c++) {
-        ctx.beginPath();
-        for (let r = 0; r < bRows; r++) {
-          const p = proj(c, renderBaseMatrix[r][c], r);
-          if (r === 0) ctx.moveTo(p.x, p.y);
-          else ctx.lineTo(p.x, p.y);
-        }
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 3. Subtle Base Skirt Walls along Front Perimeter (solid CAD volume anchor)
-    if (renderMode !== 'wireframe' && showCage) {
-      ctx.save();
-      const skirtFill = isLight ? 'rgba(100, 116, 139, 0.14)' : 'rgba(56, 189, 248, 0.10)';
-      const skirtEdge = isLight ? 'rgba(71, 85, 105, 0.28)' : 'rgba(56, 189, 248, 0.22)';
-      ctx.fillStyle = skirtFill;
-      ctx.strokeStyle = skirtEdge;
-      ctx.lineWidth = 0.8;
-
-      for (let c = 0; c < maxC; c++) {
-        const b0 = proj(c, minVal, frontZ);
-        const b1 = proj(c + 1, minVal, frontZ);
-        const t1 = proj(c + 1, renderMatrix[frontZ][c + 1], frontZ);
-        const t0 = proj(c, renderMatrix[frontZ][c], frontZ);
-        drawPolygon(ctx, [b0, b1, t1, t0]);
-        ctx.fill();
-        ctx.stroke();
-      }
-      for (let r = 0; r < maxR; r++) {
-        const b0 = proj(frontX, minVal, r);
-        const b1 = proj(frontX, minVal, r + 1);
-        const t1 = proj(frontX, renderMatrix[r + 1][frontX], r + 1);
-        const t0 = proj(frontX, renderMatrix[r][frontX], r);
-        drawPolygon(ctx, [b0, b1, t1, t0]);
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
-
-    // 4. Depth-Sorted Sculpted Surface Quads (Painter's Algorithm + Directional Lighting)
-    const sortedQuads = sortQuadsByDepth(quads, center, camera, effectiveYScaling);
-    for (const quad of sortedQuads) {
-      const p0 = projectPoint(quad.p0, center, camera, width, height, effectiveYScaling);
-      const p1 = projectPoint(quad.p1, center, camera, width, height, effectiveYScaling);
-      const p2 = projectPoint(quad.p2, center, camera, width, height, effectiveYScaling);
-      const p3 = projectPoint(quad.p3, center, camera, width, height, effectiveYScaling);
-
-      drawPolygon(ctx, [p0, p1, p2, p3]);
-
-      const origCorner = mapRenderToOrigCoord(quad.r, quad.c);
-      const isSelected = Boolean(
-        selectedRange &&
-          origCorner.r >= selectedRange.minR &&
-          origCorner.r <= selectedRange.maxR &&
-          origCorner.c >= selectedRange.minC &&
-          origCorner.c <= selectedRange.maxC
-      );
-
-      if (renderMode === 'wireframe') {
-        const strokeColor = getPaletteColor(
-          quad.avgValue,
-          minVal,
-          maxVal,
-          activePalette,
-          isSelected ? 1.0 : 0.9
-        );
-        ctx.strokeStyle = isSelected ? accentColor : strokeColor;
-        ctx.lineWidth = isSelected ? 1.8 : 1.15;
-        ctx.stroke();
-      } else {
-        const shade = computeQuadShade(quad, effectiveYScaling);
-        ctx.fillStyle = getShadedPaletteColor(
-          quad.avgValue,
-          minVal,
-          maxVal,
-          activePalette,
-          shade,
-          isSelected ? 0.98 : 0.92
-        );
-        ctx.fill();
-
-        if (isSelected) {
-          ctx.strokeStyle = accentColor;
-          ctx.lineWidth = 1.6;
-        } else if (renderMode === 'shaded') {
-          ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.32)' : 'rgba(10, 13, 18, 0.55)';
-          ctx.lineWidth = 0.8;
-        } else {
-          ctx.strokeStyle = isLight ? 'rgba(15, 23, 42, 0.12)' : 'rgba(255, 255, 255, 0.08)';
-          ctx.lineWidth = 0.45;
-        }
-        ctx.stroke();
-      }
-    }
-
-    // 5. Selected Range Vertex Markers
-    if (selectedRange) {
-      const rMin = Math.max(0, Math.min(selectedRange.minR, selectedRange.maxR));
-      const rMax = Math.min(origRows - 1, Math.max(selectedRange.minR, selectedRange.maxR));
-      const cMin = Math.max(0, Math.min(selectedRange.minC, selectedRange.maxC));
-      const cMax = Math.min(origCols - 1, Math.max(selectedRange.minC, selectedRange.maxC));
-      const selCount = (rMax - rMin + 1) * (cMax - cMin + 1);
-
-      for (let r = rMin; r <= rMax; r++) {
-        for (let c = cMin; c <= cMax; c++) {
-          const val = displayMatrix[r]?.[c];
-          if (val === undefined) continue;
-          const mapped = mapOrigToRenderCoord(r, c);
-          const projTop = proj(mapped.c, val, mapped.r);
-          const projBase = proj(mapped.c, minVal, mapped.r);
-
-          if (selCount <= 16) {
-            ctx.beginPath();
-            ctx.setLineDash([2, 3]);
-            ctx.strokeStyle = accentColor;
-            ctx.lineWidth = 1.1;
-            ctx.moveTo(projBase.x, projBase.y);
-            ctx.lineTo(projTop.x, projTop.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-          }
-
-          ctx.beginPath();
-          ctx.arc(projTop.x, projTop.y, selCount <= 4 ? 4.5 : 3.0, 0, Math.PI * 2);
-          ctx.fillStyle = isLight ? '#FFFFFF' : '#0A0D12';
-          ctx.fill();
-          ctx.strokeStyle = accentColor;
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-        }
-      }
-    }
-
-    // 6. Live Telemetry Crosshair Needle
-    if (activeCorrelatedCell) {
-      const mapped = mapOrigToRenderCoord(activeCorrelatedCell.r, activeCorrelatedCell.c);
-      const crosshairGeom = get3DSurfaceCrosshairGeometry({
-        r: mapped.r,
-        c: mapped.c,
-        matrix: renderMatrix,
-        minVal,
-        center,
-        camera,
-        width,
-        height,
-        effectiveYScaling,
-      });
-
-      if (crosshairGeom && crosshairGeom.isValid) {
-        const { topProj, baseProj } = crosshairGeom;
-        ctx.save();
-        ctx.beginPath();
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = warnColor;
-        ctx.lineWidth = 1.6;
-        ctx.moveTo(baseProj.x, baseProj.y);
-        ctx.lineTo(topProj.x, topProj.y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.beginPath();
-        ctx.arc(topProj.x, topProj.y, 6, 0, Math.PI * 2);
-        ctx.strokeStyle = warnColor;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(topProj.x, topProj.y, 2.2, 0, Math.PI * 2);
-        ctx.fillStyle = warnColor;
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
-    // 7. Hover Target Pin
-    if (hoveredCell) {
-      const hVal = displayMatrix[hoveredCell.r]?.[hoveredCell.c];
-      if (hVal !== undefined) {
-        const mapped = mapOrigToRenderCoord(hoveredCell.r, hoveredCell.c);
-        const hProj = proj(mapped.c, hVal, mapped.r);
-        ctx.beginPath();
-        ctx.arc(hProj.x, hProj.y, 5.5, 0, Math.PI * 2);
-        ctx.strokeStyle = accentColor;
-        ctx.lineWidth = 1.8;
-        ctx.stroke();
-      }
-    }
-
-    ctx.restore();
+    renderSurface3DCanvas({
+      canvas,
+      ctx,
+      dimensions,
+      displayMatrix,
+      renderMatrix,
+      renderBaseMatrix,
+      quads,
+      camera,
+      center,
+      minVal,
+      maxVal,
+      effectiveYScaling,
+      activePalette,
+      renderMode,
+      showCage,
+      showGhost,
+      selectedRange,
+      hoveredCell,
+      activeCorrelatedCell,
+      numRows,
+      numCols,
+      origRows,
+      origCols,
+      effectiveXLabels,
+      effectiveYLabels,
+      effectiveXAxisName,
+      effectiveYAxisName,
+      is1DRibbon: normalized.is1DRibbon,
+      decimals,
+      theme,
+      mapRenderToOrigCoord,
+      mapOrigToRenderCoord,
+    });
   }, [
     dimensions,
     displayMatrix,
@@ -965,6 +606,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       const dy = e.clientY - dragStartRef.current.y;
       if (Math.hypot(dx, dy) > 2) {
         hasMovedRef.current = true;
+        userInteractedRef.current = true;
         setActivePreset(null);
       }
       dragStartRef.current = {
@@ -1028,24 +670,26 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       }
       if (!readOnly && Math.abs(activeVDrag.currentDelta) > 1e-6) {
         const { targets, currentDelta } = activeVDrag;
-        if (onPatchCells) {
-          const edits = targets.map((t) => ({
-            row: t.r,
-            col: t.c,
-            value: Number((t.origVal + currentDelta).toFixed(decimals)),
-          }));
-          if (edits.length > 0) {
-            onPatchCells(edits, `3D Drag Z (${currentDelta >= 0 ? '+' : ''}${currentDelta.toFixed(decimals)})`);
-          }
-        } else if (onChangeMatrix) {
-          const next = matrix.map((r) => [...r]);
-          for (const t of targets) {
-            if (next[t.r]?.[t.c] !== undefined) {
-              next[t.r][t.c] = Number((t.origVal + currentDelta).toFixed(decimals));
+        runWithSyncConfirmation(() => {
+          if (onPatchCells) {
+            const edits = targets.map((t) => ({
+              row: t.r,
+              col: t.c,
+              value: Number((t.origVal + currentDelta).toFixed(decimals)),
+            }));
+            if (edits.length > 0) {
+              onPatchCells(edits, `3D Drag Z (${currentDelta >= 0 ? '+' : ''}${currentDelta.toFixed(decimals)})`);
             }
+          } else if (onChangeMatrix) {
+            const next = matrix.map((r) => [...r]);
+            for (const t of targets) {
+              if (next[t.r]?.[t.c] !== undefined) {
+                next[t.r][t.c] = Number((t.origVal + currentDelta).toFixed(decimals));
+              }
+            }
+            onChangeMatrix(next);
           }
-          onChangeMatrix(next);
-        }
+        });
       }
       return;
     }
@@ -1081,6 +725,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape' && vertexDragRef.current) {
       e.preventDefault();
+      e.stopPropagation();
+      e.nativeEvent.stopImmediatePropagation?.();
       vertexDragRef.current = null;
       setDragPreview(null);
       return;
@@ -1088,60 +734,41 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     if (readOnly || (!onChangeMatrix && !onPatchCells) || !selectedRange) return;
     const { minR, maxR, minC, maxC } = selectedRange;
     const baseStep = decimals > 0 ? 0.1 : 1;
-    const step = e.shiftKey ? baseStep * 10 : baseStep;
 
     const commitSelectionMatrix = (next: number[][], label: string) => {
-      if (onPatchCells) {
-        const edits: Array<{ row: number; col: number; value: number }> = [];
-        const r0 = Math.max(0, minR);
-        const r1 = Math.min(origRows - 1, maxR);
-        const c0 = Math.max(0, minC);
-        const c1 = Math.min(origCols - 1, maxC);
-        for (let r = r0; r <= r1; r++) {
-          for (let c = c0; c <= c1; c++) {
-            const v = next[r]?.[c];
-            if (v !== undefined && v !== matrix[r]?.[c]) {
-              edits.push({ row: r, col: c, value: v });
+      runWithSyncConfirmation(() => {
+        if (onPatchCells) {
+          const edits: Array<{ row: number; col: number; value: number }> = [];
+          const r0 = Math.max(0, minR);
+          const r1 = Math.min(origRows - 1, maxR);
+          const c0 = Math.max(0, minC);
+          const c1 = Math.min(origCols - 1, maxC);
+          for (let r = r0; r <= r1; r++) {
+            for (let c = c0; c <= c1; c++) {
+              const v = next[r]?.[c];
+              if (v !== undefined && v !== matrix[r]?.[c]) {
+                edits.push({ row: r, col: c, value: v });
+              }
             }
           }
+          if (edits.length > 0) onPatchCells(edits, label);
+        } else {
+          onChangeMatrix?.(next);
         }
-        if (edits.length > 0) onPatchCells(edits, label);
-      } else {
-        onChangeMatrix?.(next);
-      }
+      });
     };
 
+    const stepAct = resolve3DStepAction(e.key, e.shiftKey, e.altKey, baseStep);
+    if (stepAct) {
+      e.preventDefault();
+      commitSelectionMatrix(
+        adjustSelection(matrix, minR, maxR, minC, maxC, stepAct.delta, decimals),
+        stepAct.delta >= 0 ? '3D Step Up' : '3D Step Down'
+      );
+      return;
+    }
+
     switch (e.key) {
-      case '+':
-      case '=':
-        e.preventDefault();
-        commitSelectionMatrix(
-          adjustSelection(matrix, minR, maxR, minC, maxC, step, decimals),
-          '3D Step Up'
-        );
-        break;
-      case 'PageUp':
-        e.preventDefault();
-        commitSelectionMatrix(
-          adjustSelection(matrix, minR, maxR, minC, maxC, baseStep * 10, decimals),
-          '3D Step Up 10x'
-        );
-        break;
-      case '-':
-      case '_':
-        e.preventDefault();
-        commitSelectionMatrix(
-          adjustSelection(matrix, minR, maxR, minC, maxC, -step, decimals),
-          '3D Step Down'
-        );
-        break;
-      case 'PageDown':
-        e.preventDefault();
-        commitSelectionMatrix(
-          adjustSelection(matrix, minR, maxR, minC, maxC, -baseStep * 10, decimals),
-          '3D Step Down 10x'
-        );
-        break;
       case '%':
         e.preventDefault();
         commitSelectionMatrix(
@@ -1247,268 +874,51 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           }`}
         />
 
-        {/* Ultra-Compact Top-Left Cell Readout Pill */}
-        {activeCellCoord && activeCellValue !== null && activeCellValue !== undefined && (
-          <div
-            data-testid="surface3d-cell-pill"
-            className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-mono text-[11px] backdrop-blur-sm tabular-nums"
-          >
-            <span className="text-[10px] text-kiviMuted">
-              [{activeCellCoord.r},{activeCellCoord.c}]
-            </span>
-            <span className="font-semibold text-kiviAccent">
-              {typeof activeCellValue === 'number'
-                ? activeCellValue.toFixed(decimals)
-                : activeCellValue}
-              {unit ? <span className="ml-1 text-[10px] font-normal text-kiviSecondary">{unit}</span> : null}
-            </span>
-            <span className="text-[10px] text-kiviSecondary">
-              {xLabels?.[activeCellCoord.c] ?? activeCellCoord.c} &middot;{' '}
-              {yLabels?.[activeCellCoord.r] ?? activeCellCoord.r}
-            </span>
-            {activeDelta !== null && Math.abs(activeDelta) > 1e-6 && (
-              <span
-                className={`text-[10px] font-semibold ${
-                  activeDelta > 0 ? 'text-kiviGreen' : 'text-kiviRed'
-                }`}
-              >
-                {activeDelta > 0
-                  ? `+${activeDelta.toFixed(decimals)}`
-                  : activeDelta.toFixed(decimals)}
-              </span>
-            )}
+        <Surface3DOverlayHud
+          activeCellCoord={activeCellCoord}
+          activeCellValue={activeCellValue}
+          activeDelta={activeDelta}
+          decimals={decimals}
+          unit={unit}
+          xLabels={xLabels}
+          yLabels={yLabels}
+          readOnly={readOnly}
+          vertexDragMode={vertexDragMode}
+          setVertexDragMode={setVertexDragMode}
+          activePreset={activePreset}
+          applyPreset={applyPreset}
+          handleResetCamera={handleResetCamera}
+          renderMode={renderMode}
+          setRenderMode={setRenderMode}
+          showCage={showCage}
+          setShowCage={setShowCage}
+          renderBaseMatrix={renderBaseMatrix}
+          showGhost={showGhost}
+          setShowGhost={setShowGhost}
+          showColorScale={showColorScale}
+          setShowColorScale={setShowColorScale}
+          activePalette={activePalette}
+          setActivePalette={setActivePalette}
+          initialPalette={initialPalette}
+          elevationMultiplier={elevationMultiplier}
+          setElevationMultiplier={setElevationMultiplier}
+          extremes={{ min: minVal, max: maxVal }}
+          colorScaleGradient={colorScaleGradient}
+          handleZoom={handleZoom}
+        />
+        {isScalarNonRenderable && (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4 text-center text-xs text-kiviMuted">
+            1x1 scalar parameter cannot render as a 3D surface — switch to Scalar / 2D view.
           </div>
         )}
-
-        {/* Top-Right Craftlab Click-to-Expand 3D Controls */}
-        <div
-          data-testid="surface3d-overlay-controls"
-          className="absolute top-2 right-2 z-20 flex items-center gap-1"
-        >
-          <button
-            type="button"
-            disabled={readOnly}
-            aria-label="Drag Z Vertex Mode"
-            aria-pressed={vertexDragMode}
-            data-testid="surface3d-drag-toggle"
-            title="Drag surface vertices along Z axis (or hold Alt+Drag)"
-            onClick={() => setVertexDragMode((v) => !v)}
-            className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors disabled:opacity-40 ${
-              vertexDragMode
-                ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
-                : 'border-kiviBorder/70 bg-kiviSurface/90 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
-            }`}
-          >
-            <MoveVertical className="h-3.5 w-3.5" />
-          </button>
-
-          <ViewportIconMenu<CameraPresetKey>
-            testId="surface3d-camera-menu"
-            ariaLabel="3D Camera View"
-            headerLabel="Camera Angle"
-            icon={<Compass className="h-3.5 w-3.5" />}
-            value={activePreset}
-            onSelect={applyPreset}
-            extraAction={{ label: 'Reset View', onClick: handleResetCamera }}
-            items={[
-              { value: 'ISOMETRIC', label: 'Isometric', badge: 'Iso' },
-              { value: 'TOP_DOWN', label: 'Top Plan', badge: 'Top' },
-              { value: 'FRONT_RPM', label: 'Front Profile', badge: 'X' },
-              { value: 'SIDE_TPS', label: 'Side Profile', badge: 'Y' },
-            ]}
-          />
-
-          <ViewportIconPopover
-            testId="surface3d-layers-popover"
-            ariaLabel="3D Display Options"
-            headerLabel="3D Surface Options"
-            icon={<Layers className="h-3.5 w-3.5" />}
-            active={renderMode !== 'shaded' || !showCage || activePalette !== initialPalette || Math.abs(elevationMultiplier - 1.0) > 0.05}
-            popupWidth={238}
-          >
-            <div className="space-y-2.5 text-[11px]">
-              <div>
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
-                  Surface Mode
-                </div>
-                <div className="grid grid-cols-3 gap-1 rounded-md bg-kiviBg p-0.5">
-                  {(
-                    [
-                      { id: 'shaded', label: 'Mesh' },
-                      { id: 'smooth', label: 'Solid' },
-                      { id: 'wireframe', label: 'Wire' },
-                    ] as const
-                  ).map((mode) => (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => setRenderMode(mode.id)}
-                      className={`rounded py-1 font-medium transition-colors ${
-                        renderMode === mode.id
-                          ? 'bg-kiviAccent text-kiviAccentFg'
-                          : 'text-kiviSecondary hover:text-kiviInk'
-                      }`}
-                    >
-                      {mode.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
-                  Overlays
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  <button
-                    type="button"
-                    aria-pressed={showCage}
-                    onClick={() => setShowCage((v) => !v)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                      showCage
-                        ? 'bg-kiviAccent/15 text-kiviAccent'
-                        : 'bg-kiviBg text-kiviSecondary hover:text-kiviInk'
-                    }`}
-                  >
-                    Cage &amp; Axes
-                  </button>
-                  {renderBaseMatrix && (
-                    <button
-                      type="button"
-                      aria-pressed={showGhost}
-                      onClick={() => setShowGhost((v) => !v)}
-                      className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                        showGhost
-                          ? 'bg-kiviWarn/15 text-kiviWarn'
-                          : 'bg-kiviBg text-kiviSecondary hover:text-kiviInk'
-                      }`}
-                    >
-                      Base Ghost
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-pressed={showColorScale}
-                    onClick={() => setShowColorScale((v) => !v)}
-                    className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                      showColorScale
-                        ? 'bg-kiviAccent/15 text-kiviAccent'
-                        : 'bg-kiviBg text-kiviSecondary hover:text-kiviInk'
-                    }`}
-                  >
-                    Color Scale
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
-                  Color Palette
-                </div>
-                <div className="grid grid-cols-2 gap-1">
-                  {(
-                    [
-                      { id: 'classic', label: 'Classic' },
-                      { id: 'thermal', label: 'Thermal' },
-                      { id: 'spectrum', label: 'Spectrum' },
-                      { id: 'monochrome', label: 'Mono' },
-                    ] as const
-                  ).map((p) => (
-                    <button
-                      key={p.id}
-                      type="button"
-                      onClick={() => setActivePalette(p.id)}
-                      className={`rounded px-2 py-1 text-left font-medium transition-colors ${
-                        activePalette === p.id
-                          ? 'bg-kiviAccent/15 text-kiviAccent'
-                          : 'bg-kiviBg text-kiviSecondary hover:text-kiviInk'
-                      }`}
-                    >
-                      {p.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
-                  <span className="flex items-center gap-1">
-                    <Sliders className="h-3 w-3 text-kiviAccent" />
-                    <label htmlFor="surface3d-elevation">Z-Scale</label>
-                  </span>
-                  <span className="font-mono text-kiviAccent tabular-nums">
-                    {elevationMultiplier.toFixed(1)}&times;
-                  </span>
-                </div>
-                <input
-                  id="surface3d-elevation"
-                  type="range"
-                  min="0.2"
-                  max="3.0"
-                  step="0.1"
-                  value={elevationMultiplier}
-                  onChange={(e) => setElevationMultiplier(parseFloat(e.target.value))}
-                  className="h-1.5 w-full cursor-pointer appearance-none rounded-lg bg-kiviBorderStrong accent-kiviAccent"
-                />
-              </div>
-            </div>
-          </ViewportIconPopover>
-        </div>
-
-        {/* Bottom-Left Sleek Horizontal Color Scale Pill */}
-        {showColorScale && (
-          <div
-            data-testid="surface3d-color-scale"
-            className="kivi-panel-surface pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex items-center gap-2 rounded-md bg-kiviSurface/88 px-2 py-1 font-mono text-[10px] text-kiviSecondary backdrop-blur-sm tabular-nums"
-          >
-            <span>{formatCompactTick(extremes.min, decimals)}</span>
-            <div
-              className="h-1.5 w-20 rounded-full border border-kiviBorder/60"
-              style={{ background: colorScaleGradient }}
-            />
-            <span>
-              {formatCompactTick(extremes.max, decimals)}
-              {unit ? ` ${unit}` : ''}
-            </span>
-          </div>
-        )}
-
-        {/* Bottom-Right Map-Style Vertical Zoom & Reset Capsule */}
-        <div
-          data-testid="surface3d-zoom-capsule"
-          className="kivi-panel-surface absolute right-2.5 bottom-2.5 z-20 flex flex-col overflow-hidden rounded-lg border border-kiviBorder/70 bg-kiviSurface/92 backdrop-blur-sm"
-        >
-          <button
-            type="button"
-            aria-label="Zoom In"
-            title="Zoom In"
-            onClick={() => handleZoom(1.15)}
-            className="flex h-7 w-7 items-center justify-center text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
-          >
-            <ZoomIn className="h-3.5 w-3.5" />
-          </button>
-          <div className="h-px bg-kiviBorder/60" />
-          <button
-            type="button"
-            aria-label="Zoom Out"
-            title="Zoom Out"
-            onClick={() => handleZoom(0.85)}
-            className="flex h-7 w-7 items-center justify-center text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
-          >
-            <ZoomOut className="h-3.5 w-3.5" />
-          </button>
-          <div className="h-px bg-kiviBorder/60" />
-          <button
-            type="button"
-            aria-label="Reset Camera & Zoom"
-            title="Reset Camera & Zoom"
-            onClick={handleResetCamera}
-            className="flex h-7 w-7 items-center justify-center text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-          </button>
-        </div>
       </div>
+      <HeatmapSyncConfirmBanner
+        syncPeerInfo={syncPeerInfo}
+        pendingSyncAction={pendingSyncAction}
+        setSyncConfirmed={setSyncConfirmed}
+        setPendingSyncAction={setPendingSyncAction}
+        setPromptBeforeSyncGroup={setPromptBeforeSyncGroup}
+      />
     </div>
   );
 });

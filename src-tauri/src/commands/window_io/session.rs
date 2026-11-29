@@ -1,0 +1,761 @@
+use super::types::{
+    now_epoch_ms, RomDeltaCluster, RomDeltaLedgerSummary, RomDocumentEntry, RomDocumentStore,
+    RomDocumentSummary, RomSearchResult, RomSessionSummary, UndoRedoOutcome,
+    MAX_WAVEFORM_BUCKETS, MAX_WINDOW_READ_BYTES,
+};
+use crate::commands::rom::extract_matrix_from_mem;
+use crate::commands::{write_file_atomic, AppState, WorkspaceRevisions};
+use kivi_checksum::plugins::honda_keihin::compute_keihin_checksum_byte;
+use kivi_core::hash::BinaryHashes;
+use kivi_core::ingest::ingest_binary;
+use kivi_core::memory_map::MemoryMap;
+use kivi_core::undo_history::{BytePatch, UndoHistory, UndoStatus};
+use kivi_defs::model::MapDef;
+
+/// Coalesces contiguous differing regions between two equal-length buffers.
+pub(crate) fn compute_diff_patches(before: &[u8], after: &[u8]) -> Vec<BytePatch> {
+    let len = before.len().min(after.len());
+    let mut patches = Vec::new();
+    let mut i = 0;
+    while i < len {
+        if before[i] == after[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < len && before[i] != after[i] {
+            i += 1;
+        }
+        patches.push(BytePatch {
+            offset: start,
+            old_bytes: before[start..i].to_vec(),
+            new_bytes: after[start..i].to_vec(),
+        });
+    }
+    patches
+}
+
+/// Atomically reads, computes a repaired image, diffs, writes back, and pushes an undo entry
+/// under a single `(memory, undo)` lock acquisition.
+pub(crate) fn mutate_active_rom_with_undo<T>(
+    state: &AppState,
+    label: &str,
+    compute: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), String>,
+) -> Result<(Vec<u8>, BinaryHashes, UndoStatus, T), String> {
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mem = mem_guard
+        .as_mut()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    let (after, meta) = compute(mem.as_slice())?;
+    if after.len() != mem.len() {
+        return Err(format!(
+            "Repaired image length ({}) does not match active ROM length ({})",
+            after.len(),
+            mem.len()
+        ));
+    }
+    let patches = compute_diff_patches(mem.as_slice(), &after);
+    let hashes = if !patches.is_empty() {
+        for patch in &patches {
+            mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes)
+                .map_err(|e| e.to_string())?;
+        }
+        undo_guard.push(label.to_string(), now_epoch_ms(), patches);
+        state.bump_rom();
+        mem.recompute_hashes().clone()
+    } else {
+        mem.hashes().clone()
+    };
+    let undo = undo_guard.status();
+    Ok((after, hashes, undo, meta))
+}
+
+/// Applies `after` only if the active ROM document ID and pre-flash SHA-256 still match.
+/// Returns `Ok(None)` when the workspace switched documents or changed while hardware was flashing.
+pub(crate) fn apply_repaired_slice_if_unchanged(
+    state: &AppState,
+    after: &[u8],
+    expected_doc_id: Option<&str>,
+    expected_sha256: &str,
+    label: &str,
+) -> Result<Option<BinaryHashes>, String> {
+    let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    if docs_guard.active_id.as_deref() != expected_doc_id {
+        return Ok(None);
+    }
+    let Some(mem) = mem_guard.as_mut() else {
+        return Ok(None);
+    };
+    if mem.hashes().sha256 != expected_sha256 || after.len() != mem.len() {
+        return Ok(None);
+    }
+    let patches = compute_diff_patches(mem.as_slice(), after);
+    if !patches.is_empty() {
+        for patch in &patches {
+            mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes)
+                .map_err(|e| e.to_string())?;
+        }
+        undo_guard.push(label.to_string(), now_epoch_ms(), patches);
+        state.bump_rom();
+        return Ok(Some(mem.recompute_hashes().clone()));
+    }
+    Ok(Some(mem.hashes().clone()))
+}
+
+pub fn read_rom_window_inner(
+    offset: usize,
+    length: usize,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let capped = length.min(MAX_WINDOW_READ_BYTES);
+    Ok(mem.get_window(offset, capped).to_vec())
+}
+
+pub fn read_original_rom_window_inner(
+    offset: usize,
+    length: usize,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let orig = guard
+        .as_ref()
+        .ok_or_else(|| "No stock baseline binary loaded".to_string())?;
+    let capped = length.min(MAX_WINDOW_READ_BYTES);
+    Ok(orig.get_window(offset, capped).to_vec())
+}
+
+
+pub fn get_rom_delta_ledger_inner(
+    max_clusters: usize,
+    state: &AppState,
+) -> Result<RomDeltaLedgerSummary, String> {
+    // Same lock order (memory before original_memory) as revert_map_cells_to_original_inner.
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let (Some(mem), Some(orig)) = (mem_guard.as_ref(), orig_guard.as_ref()) else {
+        return Ok(RomDeltaLedgerSummary::default());
+    };
+    let cur = mem.as_slice();
+    let stock = orig.as_slice();
+    let len = cur.len().min(stock.len());
+    if len == 0 {
+        return Ok(RomDeltaLedgerSummary::default());
+    }
+    let cap = max_clusters.clamp(1, 256);
+    const CLUSTER_GAP: usize = 4;
+
+    let mut total_changed_bytes = 0usize;
+    let mut total_cluster_count = 0usize;
+    let mut clusters: Vec<RomDeltaCluster> = Vec::new();
+    let mut active: Option<RomDeltaCluster> = None;
+
+    for (i, (&cur_b, &orig_b)) in cur[..len].iter().zip(stock[..len].iter()).enumerate() {
+        if cur_b == orig_b {
+            continue;
+        }
+        total_changed_bytes += 1;
+        if let Some(ref mut act) = active {
+            if i - act.end <= CLUSTER_GAP {
+                act.end = i;
+                act.changed_bytes += 1;
+                continue;
+            }
+            if clusters.len() < cap {
+                clusters.push(act.clone());
+            }
+        }
+        total_cluster_count += 1;
+        active = Some(RomDeltaCluster {
+            start: i,
+            end: i,
+            changed_bytes: 1,
+            first_old: orig_b,
+            first_new: cur_b,
+        });
+    }
+    if let Some(last) = active {
+        if clusters.len() < cap {
+            clusters.push(last);
+        }
+    }
+
+    Ok(RomDeltaLedgerSummary {
+        total_changed_bytes,
+        total_cluster_count,
+        truncated: total_cluster_count > clusters.len(),
+        clusters,
+    })
+}
+
+pub fn build_waveform_buckets_bytes(
+    start_offset: Option<usize>,
+    end_offset: Option<usize>,
+    bucket_count: usize,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let data = mem.as_slice();
+    let total_len = data.len();
+    let start = start_offset.unwrap_or(0).min(total_len);
+    let end = end_offset.unwrap_or(total_len).clamp(start, total_len);
+    let view = &data[start..end];
+    let target_bins = bucket_count.clamp(1, MAX_WAVEFORM_BUCKETS);
+
+    let actual_bins = if view.is_empty() {
+        0
+    } else {
+        target_bins.min(view.len())
+    };
+    let mut out = Vec::with_capacity(16 + actual_bins * 3);
+    out.extend_from_slice(&(total_len as u32).to_le_bytes());
+    out.extend_from_slice(&(start as u32).to_le_bytes());
+    out.extend_from_slice(&(end as u32).to_le_bytes());
+    out.extend_from_slice(&(actual_bins as u32).to_le_bytes());
+
+    if actual_bins > 0 {
+        let span = view.len();
+        for b in 0..actual_bins {
+            let s = (b * span) / actual_bins;
+            let e = (((b + 1) * span) / actual_bins).max(s + 1).min(span);
+            let mut min_v = u8::MAX;
+            let mut max_v = 0u8;
+            let mut sum: u64 = 0;
+            for &byte in &view[s..e] {
+                if byte < min_v {
+                    min_v = byte;
+                }
+                if byte > max_v {
+                    max_v = byte;
+                }
+                sum += byte as u64;
+            }
+            let avg = (sum / ((e - s) as u64)) as u8;
+            out.push(min_v);
+            out.push(max_v);
+            out.push(avg);
+        }
+    }
+    Ok(out)
+}
+
+pub fn search_rom_pattern_inner(
+    pattern: &[u8],
+    start_offset: usize,
+    max_hits: usize,
+    state: &AppState,
+) -> Result<RomSearchResult, String> {
+    if pattern.is_empty() {
+        return Err("Search pattern cannot be empty".to_string());
+    }
+    if pattern.len() > 256 {
+        return Err("Search pattern is limited to 256 bytes".to_string());
+    }
+    let guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let capped = max_hits.clamp(1, 2000);
+    let mut offsets = mem.search_pattern(pattern, start_offset, capped + 1);
+    let truncated = offsets.len() > capped;
+    if truncated {
+        offsets.truncate(capped);
+    }
+    Ok(RomSearchResult {
+        offsets,
+        truncated,
+        total_len: mem.len(),
+    })
+}
+
+
+pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mem = mem_guard
+        .as_mut()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+
+    if !undo_guard.status().can_undo {
+        return Ok(UndoRedoOutcome {
+            applied: false,
+            description: None,
+            changed_offsets: Vec::new(),
+            hashes: mem.hashes().clone(),
+            undo: undo_guard.status(),
+        });
+    }
+
+    let outcome = undo_guard.undo(mem).map_err(|e| e.to_string())?;
+    state.bump_rom();
+    Ok(UndoRedoOutcome {
+        applied: true,
+        description: Some(outcome.applied_label),
+        changed_offsets: outcome.changed_offsets,
+        hashes: outcome.hashes,
+        undo: outcome.undo,
+    })
+}
+
+pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mem = mem_guard
+        .as_mut()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+
+    if !undo_guard.status().can_redo {
+        return Ok(UndoRedoOutcome {
+            applied: false,
+            description: None,
+            changed_offsets: Vec::new(),
+            hashes: mem.hashes().clone(),
+            undo: undo_guard.status(),
+        });
+    }
+
+    let outcome = undo_guard.redo(mem).map_err(|e| e.to_string())?;
+    state.bump_rom();
+    Ok(UndoRedoOutcome {
+        applied: true,
+        description: Some(outcome.applied_label),
+        changed_offsets: outcome.changed_offsets,
+        hashes: outcome.hashes,
+        undo: outcome.undo,
+    })
+}
+
+pub fn get_undo_status_inner(state: &AppState) -> Result<UndoStatus, String> {
+    Ok(crate::commands::lock_or_err(&state.undo, "undo")?.status())
+}
+
+pub fn save_bin_file_inner(
+    path: &str,
+    fix_keihin: bool,
+    state: &AppState,
+) -> Result<BinaryHashes, String> {
+    let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patch, mut out_bytes, pre_hashes) = {
+        let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+        let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+        let rom_rev = state.revisions().rom_revision;
+        let mem = mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?;
+        let mut bytes = mem.as_slice().to_vec();
+        let patch = if fix_keihin {
+            let len = bytes.len();
+            if len == 0 {
+                return Err("Cannot fix Keihin checksum on empty ROM".to_string());
+            }
+            let target = compute_keihin_checksum_byte(&bytes).map_err(|e| e.to_string())?;
+            let last_idx = len - 1;
+            let old = bytes[last_idx];
+            if old != target {
+                bytes[last_idx] = target;
+                Some((last_idx, vec![old], vec![target]))
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        (
+            docs_guard.active_id.clone(),
+            rom_rev,
+            mem.hashes().sha256.clone(),
+            patch,
+            bytes,
+            mem.hashes().clone(),
+        )
+    };
+
+    write_file_atomic(path, &out_bytes)?;
+    let _ = &mut out_bytes;
+
+    let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+
+    let saved_hashes = if let Some((last_idx, _old_bytes, ref new_bytes)) = keihin_patch {
+        if docs_guard.active_id == active_doc_id && state.revisions().rom_revision == pre_rom_rev {
+            if let Some(mem) = mem_guard.as_mut() {
+                if mem.hashes().sha256 == pre_sha256 {
+                    let (old_actual, new_actual) = mem
+                        .write_slice_deferred_hash(last_idx, new_bytes)
+                        .map_err(|e| e.to_string())?;
+                    if old_actual != new_actual {
+                        undo_guard.push(
+                            "Fix Keihin Checksum (Save)".to_string(),
+                            now_epoch_ms(),
+                            vec![BytePatch {
+                                offset: last_idx,
+                                old_bytes: old_actual,
+                                new_bytes: new_actual,
+                            }],
+                        );
+                        state.bump_rom();
+                        mem.recompute_hashes().clone()
+                    } else {
+                        mem.hashes().clone()
+                    }
+                } else {
+                    kivi_core::hash::compute_hashes(&out_bytes)
+                }
+            } else {
+                kivi_core::hash::compute_hashes(&out_bytes)
+            }
+        } else {
+            kivi_core::hash::compute_hashes(&out_bytes)
+        }
+    } else {
+        pre_hashes
+    };
+
+    if let Some(ref saved_id) = active_doc_id {
+        if let Some(entry) = docs_guard.docs.iter_mut().find(|d| &d.id == saved_id) {
+            entry.file_path = Some(path.to_string());
+        }
+    }
+    Ok(saved_hashes)
+}
+
+pub(super) fn summarize_docs_locked(
+    docs_guard: &RomDocumentStore,
+    mem_guard: &Option<MemoryMap>,
+    maps_guard: &[MapDef],
+    undo_guard: &UndoHistory,
+) -> Vec<RomDocumentSummary> {
+    docs_guard
+        .docs
+        .iter()
+        .map(|entry| {
+            let is_active = docs_guard.active_id.as_deref() == Some(entry.id.as_str());
+            if is_active {
+                let hashes = mem_guard.as_ref().map(|m| m.hashes());
+                RomDocumentSummary {
+                    id: entry.id.clone(),
+                    label: entry.label.clone(),
+                    file_path: entry.file_path.clone(),
+                    loaded: mem_guard.is_some(),
+                    size: mem_guard.as_ref().map_or(0, |m| m.len()),
+                    sha256: hashes.map(|h| h.sha256.clone()),
+                    md5: hashes.map(|h| h.md5.clone()),
+                    base_address: mem_guard.as_ref().and_then(|m| m.base_address()),
+                    map_count: maps_guard.len(),
+                    undo: undo_guard.status(),
+                    is_active: true,
+                }
+            } else {
+                let hashes = entry.memory.as_ref().map(|m| m.hashes());
+                RomDocumentSummary {
+                    id: entry.id.clone(),
+                    label: entry.label.clone(),
+                    file_path: entry.file_path.clone(),
+                    loaded: entry.memory.is_some(),
+                    size: entry.memory.as_ref().map_or(0, |m| m.len()),
+                    sha256: hashes.map(|h| h.sha256.clone()),
+                    md5: hashes.map(|h| h.md5.clone()),
+                    base_address: entry.memory.as_ref().and_then(|m| m.base_address()),
+                    map_count: entry.maps.len(),
+                    undo: entry.undo.status(),
+                    is_active: false,
+                }
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn build_session_summary_locked(
+    docs_guard: &RomDocumentStore,
+    mem_guard: &Option<MemoryMap>,
+    maps_guard: &[MapDef],
+    undo_guard: &UndoHistory,
+    revisions: WorkspaceRevisions,
+) -> RomSessionSummary {
+    let documents = summarize_docs_locked(docs_guard, mem_guard, maps_guard, undo_guard);
+    RomSessionSummary {
+        active_doc_id: docs_guard.active_id.clone(),
+        loaded: mem_guard.is_some(),
+        size: mem_guard.as_ref().map_or(0, |m| m.len()),
+        hashes: mem_guard.as_ref().map(|m| m.hashes().clone()),
+        base_address: mem_guard.as_ref().and_then(|m| m.base_address()),
+        map_count: maps_guard.len(),
+        undo: undo_guard.status(),
+        workspace_revision: revisions.workspace_revision,
+        rom_revision: revisions.rom_revision,
+        maps_revision: revisions.maps_revision,
+        documents,
+    }
+}
+
+pub fn get_rom_session_summary_inner(state: &AppState) -> Result<RomSessionSummary, String> {
+    let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    Ok(build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        state.revisions(),
+    ))
+}
+
+pub fn open_rom_document_bytes_inner(
+    doc_id: Option<&str>,
+    label: Option<&str>,
+    file_path: Option<&str>,
+    data: &[u8],
+    state: &AppState,
+) -> Result<RomSessionSummary, String> {
+    let mem = ingest_binary(data).map_err(|e| e.to_string())?;
+    let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+
+    docs_guard.park_active_into_slot(
+        &mut mem_guard,
+        &mut orig_guard,
+        &mut maps_guard,
+        &mut xdf_defs_guard,
+        &mut undo_guard,
+        &mut commits_guard,
+    );
+
+    let target_id = doc_id
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| docs_guard.alloc_doc_id());
+    let resolved_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("ROM {}", target_id));
+
+    if let Some(pos) = docs_guard.docs.iter().position(|d| d.id == target_id) {
+        let entry = &mut docs_guard.docs[pos];
+        entry.label = resolved_label;
+        entry.file_path = file_path.map(ToString::to_string);
+        entry.memory = None;
+        entry.original_memory = None;
+        entry.maps.clear();
+        entry.xdf_definitions = None;
+        entry.undo.clear();
+        entry.project_commits.clear();
+        *orig_guard = Some(mem.clone());
+        *mem_guard = Some(mem);
+        maps_guard.clear();
+        *xdf_defs_guard = None;
+        undo_guard.clear();
+        commits_guard.clear();
+    } else {
+        docs_guard.docs.push(RomDocumentEntry {
+            id: target_id.clone(),
+            label: resolved_label,
+            file_path: file_path.map(ToString::to_string),
+            memory: None,
+            original_memory: None,
+            maps: Vec::new(),
+            xdf_definitions: None,
+            undo: UndoHistory::default(),
+            project_commits: Vec::new(),
+        });
+        *orig_guard = Some(mem.clone());
+        *mem_guard = Some(mem);
+        maps_guard.clear();
+        *xdf_defs_guard = None;
+        undo_guard.clear();
+        commits_guard.clear();
+    }
+    docs_guard.active_id = Some(target_id);
+    let rev = state.bump_both();
+    Ok(build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        rev,
+    ))
+}
+
+pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSessionSummary, String> {
+    let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+
+    let switched = docs_guard.active_id.as_deref() != Some(doc_id);
+    if switched {
+        let target_idx = docs_guard
+            .docs
+            .iter()
+            .position(|d| d.id == doc_id)
+            .ok_or_else(|| format!("ROM document not found: {doc_id}"))?;
+        docs_guard.park_active_into_slot(
+            &mut mem_guard,
+            &mut orig_guard,
+            &mut maps_guard,
+            &mut xdf_defs_guard,
+            &mut undo_guard,
+            &mut commits_guard,
+        );
+        let target = &mut docs_guard.docs[target_idx];
+        *mem_guard = target.memory.take();
+        *orig_guard = target.original_memory.take();
+        *maps_guard = std::mem::take(&mut target.maps);
+        *xdf_defs_guard = target.xdf_definitions.take();
+        *undo_guard = std::mem::take(&mut target.undo);
+        *commits_guard = std::mem::take(&mut target.project_commits);
+        docs_guard.active_id = Some(doc_id.to_string());
+    }
+    let rev = if switched {
+        state.bump_both()
+    } else {
+        state.revisions()
+    };
+    Ok(build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        rev,
+    ))
+}
+
+pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSessionSummary, String> {
+    let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+
+    let pos = docs_guard
+        .docs
+        .iter()
+        .position(|d| d.id == doc_id)
+        .ok_or_else(|| format!("ROM document not found: {doc_id}"))?;
+    let was_active = docs_guard.active_id.as_deref() == Some(doc_id);
+    docs_guard.docs.remove(pos);
+
+    if was_active {
+        if let Some(next_idx) = if docs_guard.docs.is_empty() {
+            None
+        } else {
+            Some(pos.min(docs_guard.docs.len() - 1))
+        } {
+            let next_doc = &mut docs_guard.docs[next_idx];
+            let next_id = next_doc.id.clone();
+            *mem_guard = next_doc.memory.take();
+            *orig_guard = next_doc.original_memory.take();
+            *maps_guard = std::mem::take(&mut next_doc.maps);
+            *xdf_defs_guard = next_doc.xdf_definitions.take();
+            *undo_guard = std::mem::take(&mut next_doc.undo);
+            *commits_guard = std::mem::take(&mut next_doc.project_commits);
+            docs_guard.active_id = Some(next_id);
+        } else {
+            *mem_guard = None;
+            *orig_guard = None;
+            maps_guard.clear();
+            *xdf_defs_guard = None;
+            undo_guard.clear();
+            commits_guard.clear();
+            docs_guard.active_id = None;
+        }
+    }
+    let rev = if was_active {
+        state.bump_both()
+    } else {
+        state.revisions()
+    };
+    Ok(build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        rev,
+    ))
+}
+
+pub fn rename_rom_document_inner(
+    doc_id: &str,
+    label: &str,
+    state: &AppState,
+) -> Result<RomSessionSummary, String> {
+    let trimmed = label.trim();
+    if trimmed.is_empty() {
+        return Err("Document label cannot be empty".to_string());
+    }
+    let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
+    let entry = docs_guard
+        .docs
+        .iter_mut()
+        .find(|d| d.id == doc_id)
+        .ok_or_else(|| format!("ROM document not found: {doc_id}"))?;
+    entry.label = trimmed.to_string();
+    Ok(build_session_summary_locked(
+        &docs_guard,
+        &mem_guard,
+        &maps_guard,
+        &undo_guard,
+        state.revisions(),
+    ))
+}
+
+pub fn sync_workspace_maps_inner(maps: Vec<MapDef>, state: &AppState) -> Result<usize, String> {
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let count = maps.len();
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        crate::commands::rom::merge_workspace_maps_into_definitions(defs, maps.clone());
+    }
+    *maps_guard = maps;
+    state.bump_maps();
+    Ok(count)
+}
+
+pub fn get_workspace_maps_inner(state: &AppState) -> Result<Vec<MapDef>, String> {
+    let maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    Ok(maps_guard.clone())
+}
+
+
+pub fn extract_map_from_document_inner(
+    doc_id: &str,
+    map_def: &MapDef,
+    state: &AppState,
+) -> Result<Vec<Vec<f64>>, String> {
+    let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    if docs_guard.active_id.as_deref() == Some(doc_id) {
+        let mem = mem_guard
+            .as_ref()
+            .ok_or_else(|| "Active document has no loaded binary".to_string())?;
+        return extract_matrix_from_mem(map_def, mem);
+    }
+    let entry = docs_guard
+        .docs
+        .iter()
+        .find(|d| d.id == doc_id)
+        .ok_or_else(|| format!("ROM document not found: {doc_id}"))?;
+    let mem = entry
+        .memory
+        .as_ref()
+        .ok_or_else(|| format!("Document '{doc_id}' has no loaded binary"))?;
+    extract_matrix_from_mem(map_def, mem)
+}
+

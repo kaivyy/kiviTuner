@@ -819,9 +819,11 @@ pub fn is_monotonic(slice: &[f64]) -> bool {
             dec += 1;
         }
     }
-    let is_ordered = (inc >= slice.len() - 2
-        && slice.last().unwrap() > slice.first().unwrap())
-        || (dec >= slice.len() - 2 && slice.first().unwrap() > slice.last().unwrap());
+    let (Some(&first), Some(&last)) = (slice.first(), slice.last()) else {
+        return false;
+    };
+    let is_ordered = (inc >= slice.len() - 2 && last > first)
+        || (dec >= slice.len() - 2 && first > last);
     is_ordered && unique_steps >= (slice.len() * 6) / 10
 }
 

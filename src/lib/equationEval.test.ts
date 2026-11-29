@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  detectCircularReferencesTs,
   evalEquation,
   invertEquation,
   MAX_EQUATION_DEPTH,
   MAX_EQUATION_TOKENS,
   tryEvalEquation,
+  validateFloatRoundtripTs,
 } from './equationEval.ts';
 
 test('equationEval: handles float division, scientific notation, and brackets', () => {
@@ -45,4 +47,65 @@ test('equationEval: evaluates context vars and THIS/ROW/CELL callbacks', () => {
     cellReader: (r, c) => r * 10 + c,
   });
   assert.strictEqual(v, 34);
+});
+
+test('equationEval: evaluates NOR (!|), NAND (!&), semicolon separators, float roundtrip, and circular refs', () => {
+  assert.strictEqual(evalEquation('0 !| 0', 0), -1);
+  assert.strictEqual(evalEquation('(10 !| 12) & 15', 0), 1);
+  assert.strictEqual(evalEquation('(10 !& 12) & 15', 0), 7);
+  assert.strictEqual(evalEquation('(3 !& 1) & 1', 0), 0);
+  assert.strictEqual(evalEquation('IF(X > 2; 10; 20)', 5), 10);
+  assert.strictEqual(evalEquation('IF(X > 2; 10; 20)', 1), 20);
+
+  assert.strictEqual(validateFloatRoundtripTs('X * 0.5 + 10'), true);
+  assert.strictEqual(validateFloatRoundtripTs('1 / 0'), false);
+
+  const cycles = detectCircularReferencesTs([
+    { unique_id: '0x10', math_vars: [{ kind: 'link', link_id: '0x20' }] },
+    { unique_id: '0x20', x_axis: { link_obj_id: '0x10' } },
+  ]);
+  assert.ok(cycles.length > 0);
+});
+
+test('equationEval extended parity: LOG=ln, LOG10, SQR, TRUE/FALSE, non-finite bitwise safety, ADDRESS(4), THAT()', () => {
+  assert.ok(Math.abs(evalEquation('LOG(E)', 0) - 1) < 1e-12);
+  assert.ok(Math.abs(evalEquation('LOG(X)', Math.E * Math.E) - 2) < 1e-12);
+  assert.ok(Math.abs(evalEquation('LOG10(100)', 0) - 2) < 1e-12);
+  assert.strictEqual(evalEquation('SQR(5)', 0), 25);
+  assert.strictEqual(evalEquation('TRUE', 0), 1);
+  assert.strictEqual(evalEquation('FALSE', 0), 0);
+  assert.strictEqual(evalEquation('IF(TRUE; SQR(3); FALSE)', 0), 9);
+
+  // Non-finite inputs must throw clean finite error (not unhandled BigInt RangeError)
+  assert.throws(
+    () => evalEquation('XOR(X, 1)', Number.NaN),
+    (err: unknown) => err instanceof Error && !(err instanceof RangeError)
+  );
+  assert.throws(
+    () => evalEquation('GETBIT(X, 0)', Number.POSITIVE_INFINITY),
+    (err: unknown) => err instanceof Error && !(err instanceof RangeError)
+  );
+
+  const ctx = {
+    cellAddress: 0x1234,
+    baseOffset: 0x100,
+    evalDepth: 0,
+    romReader: (addr: number, bits: number, lsb: boolean, signed: boolean) => {
+      if (addr === 0x110 && bits === 16 && lsb && !signed) return 4660;
+      if (addr === 0x110 && bits === 16 && !lsb && signed) return -120;
+      return null;
+    },
+    thatReader: (uid: string, row: number, col: number, precalc: boolean, depth: number) => {
+      assert.strictEqual(depth, 1);
+      if (uid === '0x200' && row === 0 && col === 1 && !precalc) return 42.5;
+      if (uid === '512' && row === 1 && col === 0 && precalc) return 100;
+      return null;
+    },
+  };
+  assert.strictEqual(evalEquation('ADDRESS()', 0, ctx), 0x1234);
+  assert.strictEqual(evalEquation('ADDRESS(0x10; 16; TRUE; FALSE)', 0, ctx), 4660);
+  assert.strictEqual(evalEquation('ADDRESS(0x10; 16; FALSE; TRUE)', 0, ctx), -120);
+  assert.strictEqual(evalEquation('THAT("0x200"; 0; 1; FALSE)', 0, ctx), 42.5);
+  assert.strictEqual(evalEquation('THAT(512; 1; 0; TRUE)', 0, ctx), 100);
+  assert.throws(() => evalEquation('THAT("0x200"; 0; 1; FALSE)', 0, { ...ctx, evalDepth: 8 }));
 });

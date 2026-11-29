@@ -405,8 +405,25 @@ pub fn read_obd_live_snapshot(
         }
     };
 
+    let readings = poll_mode01_pids_single(device, proto, tx_can_id, &pids_to_poll);
+
+    Ok(ObdLiveSnapshot {
+        protocol: protocol_label(proto),
+        tx_can_id,
+        supported_pids,
+        readings,
+        notes,
+    })
+}
+
+fn poll_mode01_pids_single(
+    device: &mut dyn Device,
+    proto: ProtocolId,
+    tx_can_id: u32,
+    pids: &[u8],
+) -> Vec<ObdLivePidReading> {
     let mut readings = Vec::new();
-    for pid in pids_to_poll {
+    for &pid in pids {
         match exchange_diag_target(device, proto, tx_can_id, &[0x01, pid]) {
             Ok(resp) if resp.len() >= 3 && resp[0] == 0x41 && resp[1] == pid => {
                 if let Some(decoded) = decode_obd_pid_data(pid, &resp[2..]) {
@@ -417,6 +434,106 @@ pub fn read_obd_live_snapshot(
                 let _ = check_negative_response(&resp);
             }
             Err(_) => {}
+        }
+    }
+    readings
+}
+
+/// Decodes a CAN multi-PID Mode `0x41` response stream (`[0x41, pid1, data1..., pid2, data2...]`).
+fn parse_batched_mode01_response(resp: &[u8]) -> Option<Vec<ObdLivePidReading>> {
+    if resp.len() < 3 || resp[0] != 0x41 {
+        return None;
+    }
+    let mut readings = Vec::new();
+    let mut cursor = 1usize;
+    while cursor < resp.len() {
+        let pid = resp[cursor];
+        cursor += 1;
+        let spec = find_pid_spec(pid);
+        if cursor + spec.min_len > resp.len() {
+            return None;
+        }
+        let slice = &resp[cursor..cursor + spec.min_len];
+        if let Some(decoded) = decode_obd_pid_data(pid, slice) {
+            readings.push(decoded);
+        }
+        cursor += spec.min_len;
+    }
+    (!readings.is_empty()).then_some(readings)
+}
+
+/// Fast/slow Mode 01 PID schedule preventing slow sensors (CLT/IAT/Fuel%) from
+/// starving high-frequency channels (RPM/TPS/MAP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PidPollSchedule {
+    pub fast_pids: Vec<u8>,
+    pub slow_pids: Vec<u8>,
+    pub slow_divider: u64,
+}
+
+impl PidPollSchedule {
+    pub fn pids_for_tick(&self, tick: u64) -> Vec<u8> {
+        let mut out = self.fast_pids.clone();
+        let div = self.slow_divider.max(1);
+        if tick % div == 0 {
+            for &pid in &self.slow_pids {
+                if !out.contains(&pid) {
+                    out.push(pid);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Reads OBD Mode 01 PIDs batching up to 6 PIDs per ISO 15765-4 CAN request,
+/// falling back cleanly to 1-by-1 polling if the adapter or ECU NACKs multi-PID queries.
+pub fn read_obd_live_snapshot_batched(
+    device: &mut dyn Device,
+    tx_can_id: u32,
+    pids: &[u8],
+) -> Result<ObdLiveSnapshot, QuickDiagError> {
+    let proto = ensure_connected(device)?;
+    prepare_diag_target(device, proto, tx_can_id)?;
+    let supported_pids = query_supported_obd_pids(device, proto, tx_can_id);
+    let mut notes = Vec::new();
+
+    if !matches!(proto, ProtocolId::Iso15765 | ProtocolId::Can) || pids.len() <= 1 {
+        let readings = poll_mode01_pids_single(device, proto, tx_can_id, pids);
+        return Ok(ObdLiveSnapshot {
+            protocol: protocol_label(proto),
+            tx_can_id,
+            supported_pids,
+            readings,
+            notes,
+        });
+    }
+
+    let mut readings = Vec::new();
+    let mut clone_nack_fallback = false;
+    for chunk in pids.chunks(6) {
+        if clone_nack_fallback {
+            readings.extend(poll_mode01_pids_single(device, proto, tx_can_id, chunk));
+            continue;
+        }
+        let mut req = Vec::with_capacity(1 + chunk.len());
+        req.push(0x01);
+        req.extend_from_slice(chunk);
+        match exchange_diag_target(device, proto, tx_can_id, &req) {
+            Ok(resp) if resp.first().copied() == Some(0x41) => {
+                if let Some(batch) = parse_batched_mode01_response(&resp) {
+                    readings.extend(batch);
+                } else {
+                    clone_nack_fallback = true;
+                    notes.push("Adapter returned unparsed multi-PID response; fell back to single-PID polling.".to_string());
+                    readings.extend(poll_mode01_pids_single(device, proto, tx_can_id, chunk));
+                }
+            }
+            _ => {
+                clone_nack_fallback = true;
+                notes.push("Adapter/ECU declined batched Mode 01 request; fell back to single-PID polling.".to_string());
+                readings.extend(poll_mode01_pids_single(device, proto, tx_can_id, chunk));
+            }
         }
     }
 

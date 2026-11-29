@@ -236,7 +236,10 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
     }
 
     // Select target leaf rom (prefer last non-base or last rom in document)
-    let target = rom_nodes.last().unwrap().clone();
+    let target = rom_nodes
+        .last()
+        .ok_or_else(|| "No <rom> elements found in ECU XML".to_string())?
+        .clone();
     let rom_id = {
         let id = rom_id_of(&target);
         if id.is_empty() { "ROM".to_string() } else { id }
@@ -345,6 +348,7 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                 dtype,
                 endian,
                 scaling,
+                ..Default::default()
             });
             continue;
         }

@@ -747,3 +747,22 @@ pub fn match_stock_rom_registry_cmd(
 ) -> Result<kivi_scanner::stock_registry::StockRomMatchReport, String> {
     match_stock_rom_registry_inner(custom_pack_json.as_deref(), rom_data.as_deref(), &state)
 }
+
+#[tauri::command]
+pub fn discover_workspace_twin_maps_cmd(
+    min_pearson_r: Option<f64>,
+    max_nrmse: Option<f64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_scanner::similar_maps::ParallelMapGroup>, String> {
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    Ok(
+        kivi_scanner::similar_maps::discover_twin_map_candidates_in_defs(
+            mem.as_slice(),
+            maps_guard.as_slice(),
+            min_pearson_r.unwrap_or(0.92),
+            max_nrmse.unwrap_or(0.15),
+        ),
+    )
+}

@@ -15,6 +15,7 @@ import {
   filterMapTreeByParamType,
   filterMapTreeBySource,
   findFolderPathsForMap,
+  filterMapTreeByVisibility,
   groupFolderTreesBySource,
   groupMapsByCategory,
   splitCategoryPath,
@@ -227,4 +228,27 @@ test('classifyMapSource, countMapsBySource, filterMapTreeBySource, and groupFold
   );
   assert.equal(sections[0].folders[0].name, 'Fuel');
   assert.equal(sections[1].folders[0].name, 'Auto-Detected');
+});
+
+test('filterMapTree supports boolean expressions and filterMapTreeByVisibility filters vis_level cleanly', () => {
+  const m1: MapDef = { ...map('Main Fuel', 'Fuel / Main'), id: 'm1', address: 0x100, vis_level: 1 };
+  const m2: MapDef = { ...map('Idle Fuel', 'Fuel / Idle'), id: 'm2', address: 0x200, vis_level: 4 };
+  const m3: MapDef = { ...map('Ignition High', 'Ignition'), id: 'm3', address: 0x300, vis_level: 2 };
+  const tree = groupMapsByCategory([m1, m2, m3]);
+
+  const boolHits = filterMapTree(tree, '(fuel OR ignition) AND NOT idle');
+  assert.deepEqual(
+    boolHits.flatMap((g) => g.maps.map((m) => m.id)),
+    ['m1', 'm3']
+  );
+
+  assert.deepEqual(
+    filterMapTreeByVisibility(tree, 'max', 2).flatMap((g) => g.maps.map((m) => m.id)),
+    ['m1', 'm3']
+  );
+  assert.deepEqual(
+    filterMapTreeByVisibility(tree, 'exact', 4).flatMap((g) => g.maps.map((m) => m.id)),
+    ['m2']
+  );
+  assert.equal(filterMapTreeByVisibility(tree, 'all', 2).length, 3);
 });

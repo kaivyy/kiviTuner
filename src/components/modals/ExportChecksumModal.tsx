@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, Wrench, X } from 'lucide-react';
 import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
@@ -29,6 +29,18 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
   onCancel,
 }) => {
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !busyAction) {
+        e.preventDefault();
+        onCancel();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, busyAction, onCancel]);
 
   if (!mounted) return null;
 

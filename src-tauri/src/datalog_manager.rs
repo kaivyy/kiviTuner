@@ -332,13 +332,40 @@ impl DatalogManager {
         }
     }
 
-    /// Imports a datalog session from CSV string into memory.
+    /// Exports active or completed datalog session into `.xdl` XML format.
+    pub async fn export_xdl(&self) -> Result<String, String> {
+        let mut buf = self.buffer.lock().await;
+        if buf.state().is_recording() {
+            return Err("Cannot export XDL while recording is still active. Stop recording first.".to_string());
+        }
+        if buf.state().is_ready_to_save() || buf.state().is_saved() || buf.state().is_interrupted() {
+            let session = buf.build_session();
+            let xdl = session.to_xdl().map_err(|e| e.to_string())?;
+            if buf.state().is_ready_to_save() {
+                let _ = buf.mark_saved();
+            }
+            let status = buffer_recorder_status(&buf);
+            drop(buf);
+            *self.active_session.lock().await = Some(session);
+            let app_handle = self.app_handle.lock().await.clone();
+            if let Some(ref a) = app_handle {
+                let _ = a.emit("kivi://datalog-status", &status);
+            }
+            Ok(xdl)
+        } else if let Some(ref session) = *self.active_session.lock().await {
+            session.to_xdl().map_err(|e| e.to_string())
+        } else {
+            Err("No datalog session available to export".to_string())
+        }
+    }
+
+    /// Imports a datalog session from CSV or `.xdl` XML string into memory.
     pub async fn import_csv(&self, csv_content: &str, app: Option<AppHandle>) -> Result<SessionMetadata, String> {
         if let Some(ref a) = app {
             *self.app_handle.lock().await = Some(a.clone());
         }
 
-        let session = DatalogSession::from_csv_str(csv_content).map_err(|e| e.to_string())?;
+        let session = DatalogSession::from_log_str(csv_content).map_err(|e| e.to_string())?;
         let meta = session.metadata.clone();
 
         let mut buf = self.buffer.lock().await;
@@ -357,7 +384,7 @@ impl DatalogManager {
         }
 
         let session = if !csv_content.trim().is_empty() {
-            let s = DatalogSession::from_csv_str(csv_content).map_err(|e| e.to_string())?;
+            let s = DatalogSession::from_log_str(csv_content).map_err(|e| e.to_string())?;
             *self.active_session.lock().await = Some(s.clone());
             s
         } else if let Some(ref s) = *self.active_session.lock().await {
@@ -395,10 +422,13 @@ impl DatalogManager {
             *self.app_handle.lock().await = Some(a.clone());
         }
 
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let engine = {
+            let playback_guard = self.playback.lock().await;
+            playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?
+                .clone()
+        };
 
         if engine.status().state.is_playing() {
             return Ok(());
@@ -460,21 +490,23 @@ impl DatalogManager {
 
     /// Pauses playback streaming.
     pub async fn pause_playback(&self) -> Result<(), String> {
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let status = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
 
-        // Abort periodic status task so it stops ticking while paused
-        if let Ok(mut g) = self.playback_status_task.lock() {
-            if let Some(h) = g.take() {
-                h.abort();
+            // Abort periodic status task so it stops ticking while paused
+            if let Ok(mut g) = self.playback_status_task.lock() {
+                if let Some(h) = g.take() {
+                    h.abort();
+                }
             }
-        }
 
-        engine.pause().map_err(|e| e.to_string())?;
+            engine.pause().map_err(|e| e.to_string())?;
+            engine.status()
+        };
 
-        let status = engine.status();
         let app_handle = self.app_handle.lock().await.clone();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);
@@ -485,14 +517,16 @@ impl DatalogManager {
 
     /// Seeks playback cursor to a specific timestamp in milliseconds.
     pub async fn seek_playback(&self, target_ms: u64) -> Result<(), String> {
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let status = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
 
-        engine.seek_ms(target_ms).map_err(|e| e.to_string())?;
+            engine.seek_ms(target_ms).map_err(|e| e.to_string())?;
+            engine.status()
+        };
 
-        let status = engine.status();
         let app_handle = self.app_handle.lock().await.clone();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);
@@ -503,14 +537,16 @@ impl DatalogManager {
 
     /// Sets playback speed multiplier.
     pub async fn set_playback_speed(&self, speed: f32) -> Result<(), String> {
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let status = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
 
-        engine.set_speed(speed).map_err(|e| e.to_string())?;
+            engine.set_speed(speed).map_err(|e| e.to_string())?;
+            engine.status()
+        };
 
-        let status = engine.status();
         let app_handle = self.app_handle.lock().await.clone();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);
@@ -521,14 +557,16 @@ impl DatalogManager {
 
     /// Sets whether playback loops continuously.
     pub async fn set_playback_loop(&self, loop_enabled: bool) -> Result<(), String> {
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let status = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
 
-        engine.set_loop(loop_enabled);
+            engine.set_loop(loop_enabled);
+            engine.status()
+        };
 
-        let status = engine.status();
         let app_handle = self.app_handle.lock().await.clone();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);
@@ -539,16 +577,18 @@ impl DatalogManager {
 
     /// Stops playback and resets cursor to start.
     pub async fn stop_playback(&self) -> Result<(), String> {
-        let playback_guard = self.playback.lock().await;
-        let engine = playback_guard
-            .as_ref()
-            .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+        let status = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
 
-        self.abort_playback_tasks();
+            self.abort_playback_tasks();
 
-        engine.stop().map_err(|e| e.to_string())?;
+            engine.stop().map_err(|e| e.to_string())?;
+            engine.status()
+        };
 
-        let status = engine.status();
         let app_handle = self.app_handle.lock().await.clone();
         if let Some(ref a) = app_handle {
             let _ = a.emit("kivi://playback-status", &status);

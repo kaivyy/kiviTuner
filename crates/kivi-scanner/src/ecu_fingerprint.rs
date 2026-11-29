@@ -81,10 +81,14 @@ fn collect_token_matches<F: Fn(&str) -> bool>(runs: &[String], pred: F) -> Vec<S
     out
 }
 
+fn runs_contains(runs: &[String], needle: &str) -> bool {
+    runs.iter().any(|r| r.contains(needle))
+}
+
 /// Identifies ECU manufacturer, family, and calibration/HW/SW IDs from raw flash bytes.
 pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     let size = rom.len();
-    let runs = extract_ascii_runs(rom, 5, 4096);
+    let runs = extract_ascii_runs(rom, 4, 4096);
     let mut hw_numbers = extract_prefixed_digits(&runs, "0281", 10);
     for h in extract_prefixed_digits(&runs, "0261", 10) {
         if !hw_numbers.contains(&h) {
@@ -117,7 +121,7 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
             evidence: vec!["MS41 cal magic [4E 00 FF FF] + size match".to_string()],
         };
     }
-    if (size == 0x80000 || size == 0x10000) && contains_bytes(rom, b"MS43") {
+    if (size == 0x80000 || size == 0x10000) && runs_contains(&runs, "MS43") {
         let cals = collect_token_matches(&runs, |t| t.starts_with("4300") && t.len() >= 6);
         return EcuFingerprint {
             manufacturer: "Siemens".to_string(),
@@ -145,7 +149,7 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
             evidence: vec!["MS42 0110xx calibration ID pattern".to_string()],
         };
     }
-    if (size == 0x10000 && contains_bytes(rom, b"GS20")) || contains_bytes(rom, b"GS860") {
+    if (size == 0x10000 && runs_contains(&runs, "GS20")) || runs_contains(&runs, "GS860") {
         return EcuFingerprint {
             manufacturer: "Siemens / Bosch".to_string(),
             family: "BMW EGS/GS20 TCU".to_string(),
@@ -160,8 +164,8 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 2. Bosch TriCore / EDC17 / MED17
-    if contains_bytes(rom, b"EDC17") || contains_bytes(rom, b"MED17") {
-        let fam = if contains_bytes(rom, b"MED17") { "Bosch MED17" } else { "Bosch EDC17" };
+    if runs_contains(&runs, "EDC17") || runs_contains(&runs, "MED17") {
+        let fam = if runs_contains(&runs, "MED17") { "Bosch MED17" } else { "Bosch EDC17" };
         let vag = collect_token_matches(&runs, |t| {
             t.len() >= 9 && t.len() <= 12 && t.chars().take(3).all(|c| c.is_ascii_digit() || c.is_ascii_uppercase())
                 && (t.starts_with("03L") || t.starts_with("04L") || t.starts_with("8K") || t.starts_with("4G") || t.starts_with("06"))
@@ -180,17 +184,23 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 3. Bosch EDC15P / VM & EDC16
-    if contains_bytes(rom, b"0281") || contains_bytes(rom, b"EDC16") || contains_bytes(rom, b"EDC15") {
-        let has_v41 = contains_bytes(rom, &[0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, b'V', b'4', b'.', b'1']);
-        let fam = if has_v41 || contains_bytes(rom, b"EDC15") || contains_bytes(rom, b"038906019") {
+    if runs_contains(&runs, "0281") || runs_contains(&runs, "EDC16") || runs_contains(&runs, "EDC15") {
+        let has_v41 = size <= 0x10_0000
+            && contains_bytes(rom, &[0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, b'V', b'4', b'.', b'1']);
+        let fam = if has_v41 || runs_contains(&runs, "EDC15") || runs_contains(&runs, "038906019") {
             if size == 0x10_0000 { "Bosch EDC15VM+" } else { "Bosch EDC15P" }
-        } else if contains_bytes(rom, &[0xFA, 0xDE, 0xCA, 0xFE, 0xCA, 0xFE, 0xAF, 0xFE]) || contains_bytes(rom, b"EDC16") {
+        } else if runs_contains(&runs, "EDC16")
+            || contains_bytes(rom, &[0xFA, 0xDE, 0xCA, 0xFE, 0xCA, 0xFE, 0xAF, 0xFE])
+        {
             match size {
                 0x20_0000 => "Bosch EDC16U34",
                 0x10_0000 => "Bosch EDC16U31",
                 _ => "Bosch EDC16U1",
             }
         } else {
+            if let Some(ext) = crate::ecu_families_ext::identify_extended_ecu_from_runs(rom, &runs) {
+                return ext;
+            }
             "Bosch Diesel"
         };
         let vag = collect_token_matches(&runs, |t| {
@@ -210,10 +220,15 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 4. Bosch ME7 / MED9 / Continental Simos / DQ250 / DQ381
-    if contains_bytes(rom, b"ME7.") || contains_bytes(rom, b"MED9") || contains_bytes(rom, b"0261") {
-        let fam = if contains_bytes(rom, b"MED9") {
+    if runs_contains(&runs, "ME7.") || runs_contains(&runs, "MED9") || runs_contains(&runs, "0261") {
+        if runs_contains(&runs, "ME7.9") || (!runs_contains(&runs, "ME7.") && !runs_contains(&runs, "MED9")) {
+            if let Some(ext) = crate::ecu_families_ext::identify_extended_ecu_from_runs(rom, &runs) {
+                return ext;
+            }
+        }
+        let fam = if runs_contains(&runs, "MED9") {
             "Bosch MED9"
-        } else if contains_bytes(rom, b"ME7.") {
+        } else if runs_contains(&runs, "ME7.") {
             "Bosch ME7"
         } else {
             "Bosch Motronic Petrol"
@@ -230,12 +245,12 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
             evidence: vec![format!("Motronic string/HW signature ({fam})")],
         };
     }
-    if contains_bytes(rom, b"SIMOS") || contains_bytes(rom, b"DQ250") || contains_bytes(rom, b"DQ381") {
+    if runs_contains(&runs, "SIMOS") || runs_contains(&runs, "DQ250") || runs_contains(&runs, "DQ381") {
         return EcuFingerprint {
             manufacturer: "Siemens / Continental".to_string(),
-            family: if contains_bytes(rom, b"DQ381") {
+            family: if runs_contains(&runs, "DQ381") {
                 "VAG DQ381 TCU"
-            } else if contains_bytes(rom, b"DQ250") {
+            } else if runs_contains(&runs, "DQ250") {
                 "VAG DQ250 DSG"
             } else {
                 "VAG Simos"
@@ -252,7 +267,7 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 5. Suzuki Denso RH850 & SuperH motorcycles
-    if contains_bytes(rom, b"32990-") || contains_bytes(rom, b"ECM-010L0") {
+    if runs_contains(&runs, "32990-") || runs_contains(&runs, "ECM-010L0") {
         let parts = collect_token_matches(&runs, |t| t.starts_with("32990") || t.starts_with("32920"));
         let cals = collect_token_matches(&runs, |t| t.starts_with("ECM-"));
         return EcuFingerprint {
@@ -269,8 +284,8 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 6. Denso SH705x / SH725xx (Subaru/Toyota/Honda/Yamaha/Mazda/Suzuki)
-    if contains_bytes(rom, &[0x5A, 0xA5, 0xA5, 0x5A]) || contains_bytes(rom, b"32920-") {
-        let is_suzuki_sh = contains_bytes(rom, b"32920-");
+    if runs_contains(&runs, "32920-") || contains_bytes(rom, &[0x5A, 0xA5, 0xA5, 0x5A]) {
+        let is_suzuki_sh = runs_contains(&runs, "32920-");
         return EcuFingerprint {
             manufacturer: "Denso".to_string(),
             family: if is_suzuki_sh {
@@ -296,7 +311,7 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
     }
 
     // 6. Honda / Keihin
-    if contains_bytes(rom, b"38770") || contains_bytes(rom, b"KEIHIN") {
+    if runs_contains(&runs, "38770") || runs_contains(&runs, "KEIHIN") {
         return EcuFingerprint {
             manufacturer: "Keihin".to_string(),
             family: "Honda PGM-FI / Keihin".to_string(),
@@ -312,7 +327,7 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
 
     // 7. GM Delco P01/P59/E38/E92
     if matches!(size, 0x80000 | 0x10_0000 | 0x20_0000 | 0x30_0000 | 0x40_0000)
-        && contains_bytes(rom, b"Delco")
+        && runs_contains(&runs, "Delco")
     {
         return EcuFingerprint {
             manufacturer: "GM / Delco".to_string(),
@@ -334,15 +349,34 @@ pub fn identify_ecu_rom(rom: &[u8]) -> EcuFingerprint {
         };
     }
 
+    if let Some(ext) = crate::ecu_families_ext::identify_extended_ecu_from_runs(rom, &runs) {
+        return ext;
+    }
+
+    let arch_report = crate::mcu_arch::detect_mcu_arch(rom);
+    let mut evidence = Vec::new();
+    let variant = if arch_report.arch != crate::mcu_arch::McuArch::Unknown
+        && arch_report.confidence >= 0.45
+        && arch_report.reference_count >= 8
+    {
+        evidence.push(format!(
+            "MCU ISA opcode/xref hint: {:?} ({} refs, {} insns)",
+            arch_report.arch, arch_report.reference_count, arch_report.instruction_count
+        ));
+        Some(format!("{} KiB ({:?})", size / 1024, arch_report.arch))
+    } else {
+        Some(format!("{} KiB", size / 1024))
+    };
+
     EcuFingerprint {
         manufacturer: "Unknown".to_string(),
         family: "Unclassified Binary".to_string(),
-        variant: Some(format!("{} KiB", size / 1024)),
+        variant,
         cal_ids: Vec::new(),
         hw_numbers,
         sw_numbers,
         part_numbers: Vec::new(),
         confidence: 0.10,
-        evidence: Vec::new(),
+        evidence,
     }
 }

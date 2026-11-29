@@ -8,7 +8,19 @@ import type {
   TelemetryFrame,
 } from '../../types/telemetry.ts';
 import { parseDatalogSessionFromCsv, serializeDatalogSessionToCsv } from './datalogCsv.ts';
+import { parseDatalogSessionFromXdl, serializeDatalogSessionToXdl } from './datalogXdl.ts';
 import { isDesktopApp } from './romBridge.ts';
+
+function parseDatalogAuto(content: string): {
+  metadata: SessionMetadata;
+  frames: TelemetryFrame[];
+} {
+  const trimmed = content.trimStart();
+  if (trimmed.startsWith('<') && trimmed.includes('<XDLFORMAT')) {
+    return parseDatalogSessionFromXdl(content);
+  }
+  return parseDatalogSessionFromCsv(content);
+}
 import { clearLocalTelemetryState, emitLocalPlaybackFrame } from './telemetryBridge.ts';
 
 interface LocalDatalogSession {
@@ -176,11 +188,21 @@ export async function bridgeExportDatalogCsv(): Promise<string> {
   throw new Error('No datalog session available to export');
 }
 
+export async function bridgeExportDatalogXdl(): Promise<string> {
+  if (isDesktopApp()) {
+    return await invoke<string>('export_datalog_xdl');
+  }
+  if (localState.activeSession) {
+    return serializeDatalogSessionToXdl(localState.activeSession);
+  }
+  throw new Error('No datalog session available to export');
+}
+
 export async function bridgeImportDatalogCsv(csvContent: string): Promise<SessionMetadata> {
   if (isDesktopApp()) {
     return await invoke<SessionMetadata>('import_datalog_csv', { csvContent });
   }
-  const parsed = parseDatalogSessionFromCsv(csvContent);
+  const parsed = parseDatalogAuto(csvContent);
   localState.activeSession = parsed;
   return parsed.metadata;
 }
@@ -190,7 +212,7 @@ export async function bridgeLoadDatalogPlayback(csvContent: string): Promise<Ses
     return await invoke<SessionMetadata>('load_datalog_playback', { csvContent });
   }
   stopPlaybackTimer();
-  const parsed = parseDatalogSessionFromCsv(csvContent);
+  const parsed = parseDatalogAuto(csvContent);
   if (parsed.frames.length === 0) {
     throw new Error('Cannot load playback for empty datalog session');
   }

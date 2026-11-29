@@ -266,7 +266,10 @@ pub fn interpolate_map_at_inner(
             .ok_or_else(|| format!("Map not found: {}", map_id))?;
         let mut hydrated_pair = [map_def];
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut hydrated_pair, mem.as_slice());
-        map_def = hydrated_pair.into_iter().next().unwrap();
+        let Some(hydrated) = hydrated_pair.into_iter().next() else {
+            return Err("Map axis hydration produced no result".to_string());
+        };
+        map_def = hydrated;
         let matrix = super::rom::extract_matrix_from_mem(&map_def, mem)?;
         (map_def, matrix)
     };

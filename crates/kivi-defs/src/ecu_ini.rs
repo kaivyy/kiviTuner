@@ -1,4 +1,4 @@
-//! MegaTune / Speeduino / rusEFI `.ini` ECU definition parser.
+//! Standalone EMS (`Speeduino` / `rusEFI`) `.ini` ECU definition parser.
 //!
 //! Parses `[MegaTune]`, `[Constants]`, `[CurveEditor]`, and `[TableEditor]` sections
 //! and projects multi-page ECU constants, curves, and 2D tables onto a flat binary
@@ -143,6 +143,7 @@ impl EcuIni {
                     dtype: c.dtype,
                     mask,
                     endian,
+                    ..Default::default()
                 });
             } else if c.shape == (1, 1) {
                 defs.constants.push(ConstantDef {
@@ -153,6 +154,7 @@ impl EcuIni {
                     dtype: c.dtype,
                     endian,
                     scaling: scaling_from(c.scale, c.translate, &c.unit),
+                    ..Default::default()
                 });
             } else {
                 defs.maps.push(MapDef {
@@ -279,7 +281,7 @@ fn parse_bit_mask(tok: &str) -> Option<u32> {
     Some(mask)
 }
 
-/// Parses a MegaTune-style `.ini` ECU definition text using active `defines`.
+/// Parses a standalone EMS `.ini` ECU definition text using active `defines`.
 pub fn parse_ecu_ini(src: &str, active_defines: &[&str]) -> EcuIni {
     let mut ini = EcuIni {
         endianness: "little".to_string(),
@@ -564,7 +566,7 @@ fn bit_range_from_mask(mask: u32) -> (u32, u32) {
     (lo, (lo + width - 1).min(31))
 }
 
-/// Exports unified [`Definitions`] as a MegaTune-compatible `.ini` file.
+/// Exports unified [`Definitions`] as an `.ini` ECU definition file.
 pub fn export_ecu_ini(
     defs: &Definitions,
     signature: &str,
@@ -798,6 +800,7 @@ mod ini_export_tests {
                     unit: "RPM".to_string(),
                     decimals: 0,
                 },
+                ..Default::default()
             }],
             flags: vec![FlagDef {
                 id: "f".to_string(),

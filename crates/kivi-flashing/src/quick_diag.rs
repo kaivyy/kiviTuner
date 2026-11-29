@@ -455,9 +455,35 @@ pub fn read_dtcs_for_can_id(
         Err(err) => notes.push(format!("Pending DTC scan (Mode 07) unavailable: {err}")),
     }
 
+    let mut has_mode0a = false;
+    match exchange_diag_target(device, proto, tx_can_id, &[0x0A]) {
+        Ok(mode0a_resp) => match parse_obd_dtc_response(
+            &mode0a_resp,
+            0x4A,
+            0x20,
+            "permanent",
+            "obd_mode0a",
+        ) {
+            Ok(perm) => {
+                has_mode0a = true;
+                for rec in perm {
+                    if !dtcs.iter().any(|existing| existing.code == rec.code) {
+                        dtcs.push(rec);
+                    }
+                }
+            }
+            Err(err) => notes.push(format!("Permanent DTC scan (Mode 0A) skipped: {err}")),
+        },
+        Err(err) => notes.push(format!("Permanent DTC scan (Mode 0A) unavailable: {err}")),
+    }
+
     Ok(DtcReadOutcome {
         dtcs,
-        protocol_used: "OBD-II Mode 03/07".to_string(),
+        protocol_used: if has_mode0a {
+            "OBD-II Mode 03/07/0A".to_string()
+        } else {
+            "OBD-II Mode 03/07".to_string()
+        },
         notes,
     })
 }

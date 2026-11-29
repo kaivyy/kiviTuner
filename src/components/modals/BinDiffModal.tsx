@@ -9,6 +9,10 @@ import {
 } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
+import {
+  buildSearchPredicate,
+  diffRegionToSearchableItem,
+} from '../editor/searchSyntax';
 import type { DiffRegion } from '../../types/kivi';
 import {
   bridgeCompareRomBinariesWithAddress,
@@ -63,6 +67,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
 }) => {
   const [diffs, setDiffs] = useState<DiffRegion[]>(currentDiffs);
   const [filter, setFilter] = useState<DiffCategoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState<string>('');
   const [isComparing, setIsComparing] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
@@ -231,20 +236,25 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
 
   // Filtered diff regions
   const filteredDiffs = useMemo(() => {
+    const matchesSearch = buildSearchPredicate(searchQuery);
     return diffs.filter((d) => {
-      switch (filter) {
-        case 'table_2d':
-          return d.classification.type === 'Table2D';
-        case 'axis_1d':
-          return d.classification.type === 'Axis1D';
-        case 'scalar':
-          return d.classification.type === 'Scalar';
-        case 'all':
-        default:
-          return true;
-      }
+      const catOk = (() => {
+        switch (filter) {
+          case 'table_2d':
+            return d.classification.type === 'Table2D';
+          case 'axis_1d':
+            return d.classification.type === 'Axis1D';
+          case 'scalar':
+            return d.classification.type === 'Scalar';
+          case 'all':
+          default:
+            return true;
+        }
+      })();
+      if (!catOk) return false;
+      return searchQuery.trim() ? matchesSearch(diffRegionToSearchableItem(d)) : true;
     });
-  }, [diffs, filter]);
+  }, [diffs, filter, searchQuery]);
 
   // Upload Compare ROM file
   const handleUploadCompareRom = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -711,7 +721,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center justify-between border-b border-kiviBorder bg-kiviSurface px-5 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviSurface px-5 py-2">
           <div className="flex items-center gap-1 rounded-lg border border-kiviBorder bg-kiviSurface p-0.5 text-xs">
             <button
               type="button"
@@ -759,10 +769,20 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             </button>
           </div>
 
-          <span className="text-xs text-kiviMuted">
-            Showing <strong className="text-kiviInk">{filteredDiffs.length}</strong> of{' '}
-            {diffs.length} regions
-          </span>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              aria-label="Filter diff regions"
+              placeholder="Search (AND/OR/NOT, addr:0x..., kind:2d)"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-56 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+            />
+            <span className="text-xs text-kiviMuted">
+              Showing <strong className="text-kiviInk">{filteredDiffs.length}</strong> of{' '}
+              {diffs.length} regions
+            </span>
+          </div>
         </div>
 
         {/* Diff Regions List Table */}

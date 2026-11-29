@@ -1,6 +1,7 @@
 //! Workspace version control (`ProjectSession` checkpoints) and portable
 //! `.kiviproj` project bundle import/export commands.
 
+use super::rom::{build_xdf_workspace_payload, merge_workspace_maps_into_definitions, XdfWorkspacePayload};
 use super::window_io::{
     build_session_summary_locked, compute_diff_patches, now_epoch_ms, RomSessionSummary,
 };
@@ -8,7 +9,9 @@ use super::{lock_or_err, AppState, MAX_FILE_READ_BYTES};
 use kivi_core::hash::BinaryHashes;
 use kivi_core::ingest::ingest_binary;
 use kivi_core::undo_history::{UndoHistory, UndoStatus};
-use kivi_defs::model::MapDef;
+use kivi_defs::model::{Definitions, MapDef};
+use kivi_defs::patch::match_default_def_signatures;
+use kivi_defs::xdf::hydrate_definitions_axes_from_rom;
 use kivi_project::delta::{Commit, ProjectSession};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -57,6 +60,8 @@ pub struct KiviProjectManifest {
     pub maps: Vec<MapDef>,
     #[serde(default)]
     pub coupled_links: Vec<CoupledLinkRecord>,
+    #[serde(default)]
+    pub xdf_definitions: Option<Definitions>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -65,6 +70,8 @@ pub struct ImportedKiviProjectOutcome {
     pub commits: Vec<ProjectCommitSummary>,
     pub maps: Vec<MapDef>,
     pub coupled_links: Vec<CoupledLinkRecord>,
+    #[serde(default)]
+    pub xdf_details: Option<XdfWorkspacePayload>,
 }
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -277,6 +284,7 @@ pub fn export_kiviproj_bundle_inner(
     let mem_guard = lock_or_err(&state.memory, "memory")?;
     let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
     let maps_guard = lock_or_err(&state.maps, "maps")?;
+    let xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
 
     let mem = mem_guard
@@ -308,6 +316,12 @@ pub fn export_kiviproj_bundle_inner(
         history = session.history;
     }
 
+    let xdf_definitions = xdf_defs_guard.as_ref().map(|defs| {
+        let mut synced = defs.clone();
+        merge_workspace_maps_into_definitions(&mut synced, maps_guard.clone());
+        synced
+    });
+
     let manifest = KiviProjectManifest {
         format_version: KIVIPROJ_FORMAT_VERSION,
         rom_label: active_label,
@@ -316,6 +330,7 @@ pub fn export_kiviproj_bundle_inner(
         commits: history,
         maps: maps_guard.clone(),
         coupled_links,
+        xdf_definitions,
     };
     serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("Failed to serialize .kiviproj bundle: {e}"))
@@ -373,11 +388,19 @@ pub fn import_kiviproj_bundle_inner(
 
     let mut maps = manifest.maps;
     kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps, cur_mem.as_slice());
+    let mut restored_xdf = manifest.xdf_definitions;
+    let xdf_details = restored_xdf.as_mut().map(|defs| {
+        hydrate_definitions_axes_from_rom(defs, cur_mem.as_slice());
+        merge_workspace_maps_into_definitions(defs, maps.clone());
+        let sig = match_default_def_signatures(cur_mem.as_slice(), defs);
+        build_xdf_workspace_payload(defs, maps.clone(), Some(sig))
+    });
 
     let mut docs_guard = lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = lock_or_err(&state.memory, "memory")?;
     let mut orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
     let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
 
@@ -385,6 +408,7 @@ pub fn import_kiviproj_bundle_inner(
         &mut mem_guard,
         &mut orig_guard,
         &mut maps_guard,
+        &mut xdf_defs_guard,
         &mut undo_guard,
         &mut commits_guard,
     );
@@ -403,12 +427,14 @@ pub fn import_kiviproj_bundle_inner(
         memory: None,
         original_memory: None,
         maps: Vec::new(),
+        xdf_definitions: None,
         undo: UndoHistory::default(),
         project_commits: Vec::new(),
     });
     *orig_guard = Some(orig_mem);
     *mem_guard = Some(cur_mem);
     *maps_guard = maps.clone();
+    *xdf_defs_guard = restored_xdf;
     undo_guard.clear();
     *commits_guard = manifest.commits;
     docs_guard.active_id = Some(new_id);
@@ -428,6 +454,7 @@ pub fn import_kiviproj_bundle_inner(
         commits,
         maps,
         coupled_links: manifest.coupled_links,
+        xdf_details,
     })
 }
 

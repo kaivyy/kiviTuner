@@ -9,7 +9,9 @@
 //! and 0). Every expectation below is derived from that rule, not from running
 //! the implementation.
 
-use kivi_flashing::vid_block::VehicleIdentityBlockManager;
+use kivi_flashing::vid_block::{
+    decode_iso3779_vin, verify_iso3779_check_digit, VehicleIdentityBlockManager,
+};
 
 // ---------------------------------------------------------------------------
 // ISO 3779 VIN validation
@@ -111,4 +113,22 @@ fn validation_does_not_panic_on_arbitrary_bytes() {
         let _ = VehicleIdentityBlockManager::is_valid_iso3779_vin(&data);
         let _ = VehicleIdentityBlockManager::locate_vin(&data);
     }
+}
+
+#[test]
+fn iso3779_vin_check_digit_and_wmi_decode() {
+    assert!(verify_iso3779_check_digit("1HGCM82633A004352"));
+    assert!(!verify_iso3779_check_digit("1HGCM82693A004352"));
+
+    let honda = decode_iso3779_vin("1HGCM82633A004352").expect("decode Honda VIN");
+    assert_eq!(honda.wmi, "1HG");
+    assert!(honda.manufacturer.contains("Honda"));
+    assert_eq!(honda.region, "North America");
+    assert_eq!(honda.model_year, Some(2003));
+    assert!(honda.check_digit_valid);
+
+    let subaru = decode_iso3779_vin("JF1GD70645L512345").expect("decode Subaru WMI");
+    assert_eq!(subaru.wmi, "JF1");
+    assert!(subaru.manufacturer.contains("Subaru"));
+    assert_eq!(subaru.region, "Asia");
 }

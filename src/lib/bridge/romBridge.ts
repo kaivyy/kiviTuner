@@ -99,9 +99,16 @@ export async function bridgeLoadXdfWorkspace(
   const rawMaps = definitionsToWorkspaceMaps(defs);
   return {
     maps: romData ? hydrateMapsAxesFromRom(rawMaps, romData) : rawMaps,
-    patches: defs.patches,
-    checksums: defs.checksums,
-    functions: defs.functions,
+    patches: defs.patches ?? [],
+    checksums: defs.checksums ?? [],
+    functions: defs.functions ?? [],
+    header: defs.header,
+    lookup_tables: defs.lookup_tables,
+    sync_groups: defs.sync_groups,
+    includes: defs.includes,
+    include_overrides: defs.include_overrides,
+    merges: defs.merges,
+    signature_match: null,
   };
 }
 
@@ -533,12 +540,8 @@ export async function bridgeSaveBinData(
   romData: Uint8Array | null
 ): Promise<Uint8Array | null> {
   if (isDesktopApp()) {
-    try {
-      const buf = await invoke<ArrayBuffer>('save_bin_raw');
-      return new Uint8Array(buf);
-    } catch (err) {
-      console.warn('Tauri save_bin_raw IPC error, falling back:', err);
-    }
+    const buf = await invoke<ArrayBuffer>('save_bin_raw');
+    return new Uint8Array(buf);
   }
   return romData;
 }

@@ -37,6 +37,7 @@ import { computeSplitRatio } from '../layout/resizeModel';
 import { WorkspaceTabContent } from './WorkspaceTabContent';
 import { RomMemoryMapView } from './RomMemoryMapView';
 import { useMapStore } from '../../stores/useMapStore';
+import { resolveLookupTableForMap } from '../../lib/xdfParser';
 
 interface WorkspaceViewportProps {
   layoutPreset: LayoutPreset;
@@ -163,6 +164,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   onCloseSplit,
 }) => {
   const memoryMap = useMapStore((s) => s.memoryMap);
+  const xdfLookupTables = useMapStore((s) => s.xdfLookupTables);
   const refreshSafetyOverview = useMapStore((s) => s.refreshSafetyOverview);
   const [forceGridView, setForceGridView] = useState(false);
   const [split3dRatio, setSplit3dRatio] = useState<number>(0.52);
@@ -519,6 +521,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 <Surface3DView
                   title={`${selectedMap.name} (3D Full)`}
                   tableId={selectedMap.id}
+                  tableUniqueId={selectedMap.unique_id ?? null}
                   matrix={activeMatrix}
                   baseMatrix={baseMatrix || undefined}
                   xLabels={xLabels}
@@ -531,6 +534,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   onSelectCell={(r, c) => setTableSelection({ minR: r, maxR: r, minC: c, maxC: c })}
                   onChangeMatrix={onChangeMatrix}
                   onPatchCells={onPatchCells}
+                  readOnly={Boolean(selectedMap.read_only)}
                   palette={palette}
                 />
               </div>
@@ -566,6 +570,12 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     baseMatrix={baseMatrix || undefined}
                     rawMatrix={rawMatrix || undefined}
                     dtype={selectedMap.dtype}
+                    readOnly={Boolean(selectedMap.read_only)}
+                    fineStep={selectedMap.fine_step ?? null}
+                    coarseStep={selectedMap.coarse_step ?? null}
+                    mapUniqueId={selectedMap.unique_id ?? null}
+                    lookupTable={resolveLookupTableForMap(selectedMap, xdfLookupTables)}
+                    disableArbitraryInput={Boolean(selectedMap.disable_arbitrary_input)}
                     cellDisplayMode={displayMode}
                     palette={palette}
                     xLabels={xLabels}
@@ -628,6 +638,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   <Surface3DView
                     title={`${selectedMap.name} (3D)`}
                     tableId={selectedMap.id}
+                    tableUniqueId={selectedMap.unique_id ?? null}
                     matrix={activeMatrix}
                     baseMatrix={baseMatrix || undefined}
                     xLabels={xLabels}
@@ -640,6 +651,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     onSelectCell={(r, c) => setTableSelection({ minR: r, maxR: r, minC: c, maxC: c })}
                     onChangeMatrix={onChangeMatrix}
                     onPatchCells={onPatchCells}
+                    readOnly={Boolean(selectedMap.read_only)}
                     palette={palette}
                   />
                 </div>
@@ -671,6 +683,12 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     baseMatrix={baseMatrix || undefined}
                     rawMatrix={rawMatrix || undefined}
                     dtype={selectedMap.dtype}
+                    readOnly={Boolean(selectedMap.read_only)}
+                    fineStep={selectedMap.fine_step ?? null}
+                    coarseStep={selectedMap.coarse_step ?? null}
+                    mapUniqueId={selectedMap.unique_id ?? null}
+                    lookupTable={resolveLookupTableForMap(selectedMap, xdfLookupTables)}
+                    disableArbitraryInput={Boolean(selectedMap.disable_arbitrary_input)}
                     cellDisplayMode={displayMode}
                     palette={palette}
                     xLabels={xLabels}
@@ -759,6 +777,11 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     value={activeMatrix[0]?.[0] ?? 0}
                     baseValue={baseMatrix?.[0]?.[0] ?? null}
                     rawValue={rawMatrix?.[0]?.[0] ?? null}
+                    readOnly={Boolean(selectedMap.read_only)}
+                    fineStep={selectedMap.fine_step ?? null}
+                    coarseStep={selectedMap.coarse_step ?? null}
+                    lookupTable={resolveLookupTableForMap(selectedMap, xdfLookupTables)}
+                    disableArbitraryInput={Boolean(selectedMap.disable_arbitrary_input)}
                     onCommitValue={(nextVal) => {
                       if (onPatchCells) {
                         onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${selectedMap.name}`);
@@ -801,6 +824,12 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       baseMatrix={baseMatrix || undefined}
                       rawMatrix={rawMatrix || undefined}
                       dtype={selectedMap.dtype}
+                      readOnly={Boolean(selectedMap.read_only)}
+                      fineStep={selectedMap.fine_step ?? null}
+                      coarseStep={selectedMap.coarse_step ?? null}
+                      mapUniqueId={selectedMap.unique_id ?? null}
+                      lookupTable={resolveLookupTableForMap(selectedMap, xdfLookupTables)}
+                      disableArbitraryInput={Boolean(selectedMap.disable_arbitrary_input)}
                       cellDisplayMode={displayMode}
                       palette={palette}
                       xLabels={xLabels}

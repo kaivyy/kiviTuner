@@ -6,5 +6,6 @@ license.workspace = true
 
 [dependencies]
 kivi-checksum = { path = "../kivi-checksum" }
+kivi-core = { path = "../kivi-core" }
 miniz_oxide = "0.8"
 thiserror = "2.0"

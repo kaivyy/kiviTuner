@@ -558,6 +558,7 @@ impl KpBinaryFile {
                     dtype,
                     endian,
                     scaling,
+                    ..Default::default()
                 });
                 continue;
             }

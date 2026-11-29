@@ -21,6 +21,7 @@ use kivi_checksum::xdf_checksum::{
     parse_xdf_checksums, repair_xdf_checksums, verify_xdf_checksum, XdfChecksumResult,
     XdfChecksumSpec,
 };
+use kivi_flashing::ecu_capabilities::{build_ecu_capability_matrix, EcuCapabilityMatrix};
 use kivi_flashing::moto_ecu_db::{
     check_moto_write_boundaries, list_moto_ecu_profiles, MotoEcuProfile,
 };
@@ -516,6 +517,11 @@ pub fn check_moto_write_boundaries_cmd(
     check_moto_write_boundaries(&profile_id, write_start, write_len)
 }
 
+#[tauri::command]
+pub fn get_ecu_capability_matrix_cmd() -> EcuCapabilityMatrix {
+    build_ecu_capability_matrix()
+}
+
 // ---------------------------------------------------------------------------
 // Declarative JSON custom checksum plugins
 // ---------------------------------------------------------------------------
@@ -670,4 +676,125 @@ pub async fn ostrich_verify_active_rom_cmd(
         .verify_range(bank, base_addr.unwrap_or(0), &rom_bytes)
         .await
         .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------
+// ISO 3779 VIN Decoder
+// ---------------------------------------------------------------------------
+
+pub fn decode_vin_inner(vin: &str) -> Result<kivi_flashing::vid_block::VinDecodeInfo, String> {
+    kivi_flashing::vid_block::decode_iso3779_vin(vin).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn decode_vin_cmd(vin: String) -> Result<kivi_flashing::vid_block::VinDecodeInfo, String> {
+    decode_vin_inner(&vin)
+}
+
+// ---------------------------------------------------------------------------
+// Identity <-> MCU Architecture <-> Checksum Coherence Evaluation
+// ---------------------------------------------------------------------------
+
+pub fn check_ecu_coherence_inner(
+    data: Option<&[u8]>,
+    state: &AppState,
+) -> Result<kivi_scanner::coherence::CoherenceReport, String> {
+    with_workspace_rom(data, state, |bytes| {
+        let identity = kivi_scanner::ecu_fingerprint::identify_ecu_rom(bytes);
+        let arch = kivi_scanner::mcu_arch::detect_mcu_arch(bytes);
+        let checksum_obs: Vec<kivi_scanner::coherence::CoherenceChecksumObservation> =
+            auto_detect_oem_checksums(bytes)
+                .into_iter()
+                .map(|r| kivi_scanner::coherence::CoherenceChecksumObservation {
+                    detector: r.algorithm_id,
+                    family_hint: r.family,
+                    verified: r.all_ok,
+                })
+                .collect();
+        Ok(kivi_scanner::coherence::evaluate_coherence(
+            &identity,
+            &arch,
+            &checksum_obs,
+        ))
+    })
+}
+
+#[tauri::command]
+pub fn check_ecu_coherence_cmd(
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<kivi_scanner::coherence::CoherenceReport, String> {
+    check_ecu_coherence_inner(data.as_deref(), &state)
+}
+
+pub fn verify_bin_eof_crc32_inner(
+    little_endian: bool,
+    data: Option<&[u8]>,
+    state: &AppState,
+) -> Result<kivi_checksum::primitives::BinEofCrc32Report, String> {
+    with_workspace_rom(data, state, |bytes| {
+        kivi_checksum::primitives::verify_bin_eof_crc32(bytes, little_endian)
+    })
+}
+
+#[tauri::command]
+pub fn verify_bin_eof_crc32_cmd(
+    little_endian: Option<bool>,
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<kivi_checksum::primitives::BinEofCrc32Report, String> {
+    verify_bin_eof_crc32_inner(little_endian.unwrap_or(true), data.as_deref(), &state)
+}
+
+#[tauri::command]
+pub fn append_bin_eof_crc32_cmd(
+    little_endian: Option<bool>,
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    with_workspace_rom(data.as_deref(), &state, |bytes| {
+        Ok(kivi_checksum::primitives::append_bin_eof_crc32(
+            bytes,
+            little_endian.unwrap_or(true),
+        ))
+    })
+}
+
+#[cfg(test)]
+mod vin_cmd_tests {
+    use super::{check_ecu_coherence_inner, decode_vin_inner};
+
+    #[test]
+    fn decodes_valid_iso3779_vin_and_rejects_malformed_vin() {
+        let info = decode_vin_inner("1FA6P8CF2H5200001").expect("valid Mustang VIN");
+        assert_eq!(info.wmi, "1FA");
+        assert_eq!(info.manufacturer, "Ford");
+        assert!(info.check_digit_valid);
+
+        assert!(decode_vin_inner("BAD_VIN_123").is_err());
+    }
+
+    #[test]
+    fn evaluates_rom_coherence_status_for_synthetic_denso_sh() {
+        let mut rom = vec![0xFFu8; 4096];
+        rom[0..4].copy_from_slice(&0x0000_0200u32.to_be_bytes());
+        rom[4..8].copy_from_slice(&0xFFFF_F000u32.to_be_bytes());
+        for k in 0..24 {
+            let off = 0x200 + k * 16;
+            rom[off..off + 2].copy_from_slice(&0x4F22u16.to_be_bytes());
+            rom[off + 6..off + 8].copy_from_slice(&0x000Bu16.to_be_bytes());
+            rom[off + 8..off + 10].copy_from_slice(&0x0009u16.to_be_bytes());
+        }
+        rom[0x80..0x8B].copy_from_slice(b"275800-8812");
+        let state = crate::AppState::default();
+        let report = check_ecu_coherence_inner(Some(&rom), &state).expect("coherence");
+        assert_eq!(
+            report.detected_arch,
+            kivi_scanner::mcu_arch::McuArch::SuperH
+        );
+        assert_eq!(
+            report.expected_arch,
+            Some(kivi_scanner::mcu_arch::McuArch::SuperH)
+        );
+    }
 }

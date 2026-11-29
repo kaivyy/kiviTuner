@@ -10,9 +10,9 @@ Native hardware adapters (SAE J2534 with automatic Win64-to-Win32 bridging, Tact
 
 ## 2. Open a ROM and Load Map Definitions
 
-1. Press `Ctrl+O` or open `File -> Open ROM...` (on macOS, use the global menu bar next to the Apple icon) to load a firmware image (`.bin`, `.rom`, Intel `.hex`, Motorola `.s19`, or `.vbf`).
-2. Press `Ctrl+D` or open `Definition (XDF) -> Load XDF...` to import an existing definition file (`.xdf`, `.a2l`, `.kp`, `.ini`, or `.kivi.json`).
-3. Confirm the checksum indicator in the top menu bar reads green before making calibration edits.
+1. Press `Ctrl+O` or open `File -> Open ROM...` (on macOS, use the global menu bar next to the Apple icon) to load a firmware image (`.bin`, `.rom`, Intel `.hex`, Motorola `.s19`, `.vbf`, or Ford `.phf`).
+2. Press `Ctrl+D` or open `Definition (XDF) -> Load XDF...` (or use `Smart Open / Import...` / `Calibration Workbench -> Definitions`) to import and manage definition files (`.xdf` including `<INCLUDE>` / `<MERGE>`, `.csv`/`.tsv` XDF, `.adx` telemetry definitions, `.a2l`, `.kp`, `.ini`, or `.kivi.json`). XDF `Default Def Signature` patches, lookup tables, sync groups, includes, merges, visibility levels, and read-only locks load automatically.
+3. Confirm both the checksum indicator in the top menu bar and any `Def Signature` badge in `Map Explorer` / `Smart Import` show healthy status before making calibration edits.
 4. Open the Command Palette (`Ctrl+K`) at any time to run menu actions without searching through submenus. Any toolbar or tab strip with overflow buttons (`WorkspaceTabBar`, view modes, toolkit tools, and tutorial steps) supports mouse-wheel scrolling, slim horizontal scrollbars, and borderless chevron steppers, and individual studio tabs can be popped out into floating windows or standalone desktop OS windows (`?window=tab`) with live ROM sync.
 
 When a ROM loads, kiviTuner keeps an immutable snapshot of the original bytes (`original_memory` on desktop, `originalRomData` in browser mode) separate from the editable working buffer.
@@ -24,9 +24,11 @@ Use the `Map Explorer` sidebar on the left to locate tables inside your loaded d
 | Control | Purpose |
 |---|---|
 | Collapsible Category Folders | Organizes parameters into nested `/` folders (`Fuel / Main Injection`, `Auto-Detected / 2D Tables`, etc.) with `Expand all` and `Collapse all` buttons |
-| Search box | Filters tables by parameter name or category and auto-expands matching folders |
+| Search box | Filters tables with boolean/prefix syntax (`AND`, `OR`, `NOT`, `cat:`, `unit:`) and auto-expands matching folders |
+| `VIS` filter (`All` / `<=Lv` / `=Lv` + `0..10`) | Filters parameters by XDF `vis_level` (`0-10`) without hiding your active workspace |
 | `All` / `2D` / `1D` / `1x1` pills | Narrows the tree to 2D matrices, 1D curves, or single-value scalars/flags |
-| `+` button or `Definition (XDF) -> Create New...` | Creates a `Table 2D/3D`, `Axis 1D`, `1x1 Scalar`, or `Bitmask Flag` manually |
+| Read-Only Lock & `Def Signature` | Marks `baseflags 0x02` parameters with a padlock icon (blocking accidental edits) and displays `Default Def Signature` verification results |
+| `+` button or `Definition (XDF) -> Create New...` | Creates a `Table 2D/3D`, `Axis 1D`, `1x1 Scalar`, or `Bitmask Flag` manually with `unique_id`, `vis_level`, `fine_step`/`coarse_step`, and `lookup_ref_id` metadata |
 | `Candidate Regions` drawer | Lists heuristic and structural map candidates with jump-to-hex and one-click promote |
 
 Right-click or click the Split icon on any map in `Map Explorer` (or toggle Split View in `WorkspaceTabBar`) to inspect two independent maps side by side, or click the Detach icon on a tab to pop it out into a floating window or standalone OS window. Drag the vertical divider edge on `Map Explorer` or the right dock (`Inspector` / `Discovery Scanner`) to resize panels smoothly, drag past the narrow threshold to auto-collapse, or double-click any divider to restore its default width.
@@ -35,7 +37,7 @@ Right-click or click the Split icon on any map in `Map Explorer` (or toggle Spli
 
 If you open an undefined binary image, combine `Discovery Scanner`, `Hexdump Pro`, and `KiviWaveform`:
 
-1. Open `Discovery Scanner` from the left `ActivityRail` (`Ctrl+F`) to run `blind_v2` structural 2D/1D discovery (desktop), Heuristic scan, or the 16-bit Window scanner (`Discovery Scanner` and `Inspector` share the unified resizable right dock with smooth zero-overlap switching). Candidate addresses populate `Potential Maps`.
+1. Open `Discovery Scanner` from the left `ActivityRail` (`Ctrl+F`) to run `blind_v2` structural 2D/1D discovery (desktop) alongside MCU instruction-set architecture detection (`C166`, `MCS-51`, `MCS-96`, `TriCore`), Heuristic scan, or the 16-bit Window scanner (`Discovery Scanner` and `Inspector` share the unified resizable right dock with smooth zero-overlap switching). Candidate addresses populate `Potential Maps`.
 2. Switch to the `Hex` tab from `WorkspaceTabBar` or `ActivityRail` (or detach it into its own window).
 3. Toggle `8b` / `16b` word width and `Hex` / `Dec` display, double-click or press `Enter` on any hex cell for inline byte editing without column width shifts, and adjust column alignment with `-` / `+` (or `W` / `M`) until repeating row patterns line up vertically.
 4. Enable `Diff` to highlight bytes changed relative to stock in green, and press `F` / `Shift+F` to jump across amber `Potential Maps` blocks.
@@ -43,34 +45,35 @@ If you open an undefined binary image, combine `Discovery Scanner`, `Hexdump Pro
 
 ## 5. Edit Tables, 1D Curves, 3D Surfaces, and Scalars
 
-### 2D Matrices and 1D / 3D Views
+### 2D Matrices, Sync Groups, and 1D / 3D Views
 
-1. Select any 2D map or `1xN` / `Nx1` curve from `Map Explorer`.
+1. Select any 2D map or `1xN` / `Nx1` curve from `Map Explorer` (tables marked `Read-Only` lock all cell/axis/revert mutations automatically).
 2. Drag across cells (or use `Arrows` / `Shift+Arrows`) to select a working range.
-3. Modify values inline by double-clicking any cell (table column widths stay locked during editing), or with `Enter`, `+` / `-` (step increment), `=` (set constant), or `%` / `*` (percentage/factor scale), or use `Edit & Table Math` in the top menu bar.
-4. Smooth transitions with `S` (3x3 Gaussian smooth) or fill between boundary cells with `I` (bilinear), `H` (horizontal), or `V` (vertical).
+3. Modify values inline by double-clicking any cell (table column widths stay locked during editing), or with `Enter`, `+` / `-` (`fine_step`), `Shift + +/-` (`coarse_step`), `=` (set constant), or `%` / `*` (percentage/factor scale), or use `Edit & Table Math` / `Calibration Workbench -> Batch Tools` (`Shift Address`, `Set Visibility`, `Force RO`, `Check Circular Refs`). If a map belongs to an XDF `SYNCGROUP`, an inline confirmation banner prompts once before propagating edits atomically across writable peer maps.
+4. Smooth transitions with `S` (3x3 Gaussian smooth) or fill between boundary cells with `I` (bilinear), `H` (horizontal), or `V` (vertical). Equations support bitwise `!|` (`NOR`), `!&` (`NAND`), and semicolon (`;`) argument separators, plus float round-trip checks.
 5. Switch display modes between `Engineering`, `Raw Hex`, `Raw Dec`, `Delta`, and `% Delta` against the immutable stock baseline.
 6. Press `Ctrl+\` (or choose `Split 3D` / `Full 3D` in the workspace toolbar) to inspect a calibrated 3D surface mesh with floating click-to-expand Camera angle menu (`Iso` / `Top` / `Front` / `Side` / `Reset`), Layers popover (`Mesh` / `Solid` / `Wire`, `Cage`, `Ghost`, `Color Scale`, `Palette`, `Z-Scale`), vertical zoom capsule, and compact cell telemetry pill; drag split dividers to resize or click `2D Table` to switch right back. Maps sized `1xN` or `Nx1` automatically display the draggable `CurveProfileChart` with a dashed stock reference curve.
 
-### 1x1 Scalars and Bitmask Flags
+### 1x1 Scalars, Value Lookups, and Bitmask Flags
 
-Select a `1x1` scalar or bitmask entry to open `ScalarFlagEditor`, which keeps calibrated Engineering units, Raw Hex, and Binary bit switches (`Bit 0..Bit 7` or `16-bit`) synchronized. Click `Grid View` in the upper-right corner of the card if you prefer editing in single-cell table mode.
+Select a `1x1` scalar or bitmask entry to open `ScalarFlagEditor`, which keeps calibrated Engineering units, Raw Hex, Binary bit switches (`Bit 0..Bit 7` or `16-bit`), and any linked `<XDFLOOKUPTABLE>` dropdown synchronized. When flag `0x04` (`disable_arbitrary_input`) is set, freeform typing is locked to valid lookup entries (`Lookup Only`). Click `Grid View` in the upper-right corner of the card if you prefer editing in single-cell table mode.
 
 ### Undo, Redo, and Revert to Stock
 
-Use `Ctrl+Z` / `Ctrl+Y` to step through edit history. Press `Backspace` or `Delete` inside a selection to revert selected cells to their original stock values, or click `Revert Map to Stock` inside the `Inspector` sidebar to reset an entire map cleanly.
+Use `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) to step through edit history, `Ctrl+Shift+C` to record a named project delta checkpoint, and `Ctrl+Alt+Z` (`Edit -> Project History -> Rollback Changes`) to revert all modified calibration bytes back to stock. Press `Backspace` or `Delete` inside a selection to revert selected cells to their original stock values, or click `Revert Map to Stock` inside the `Inspector` sidebar to reset an entire map cleanly.
 
 ## 6. Inspect Diffs, Repair Checksums, and Save
 
 1. Open `InspectorSidebar` and review `Change Ledger (vs Original)` to inspect clustered modified byte ranges; click any ledger entry to jump straight to that address in Hex.
-2. Press `Ctrl+B` or open `Reverse Engineer -> Binary Diff Engine -> Open Diff Modal` to compare modified vs reference images and extract changed blocks as new definitions.
+2. Press `Ctrl+B` or open `Reverse Engineer -> Binary Diff Engine -> Open Diff Modal` to compare modified vs reference images, filter diff blocks with boolean/prefix queries (`AND`, `OR`, `NOT`, `addr:`, `cat:`), and extract changed blocks as new definitions.
 3. Verify and repair integrity blocks from the top status pill or `Reverse Engineer -> Checksum & Integrity -> Verify Checksum & Auto-Fix Checksum` (see [Checksum Engines & JSON Plugins](checksum-plugins.md)).
 4. Press `Ctrl+Shift+S` (`File -> Save As...`) to write your tuned file to a separate path so the original stock backup stays untouched.
 
 ## 7. Next Steps for Live Telemetry, Diagnostics & Hardware Flashing
 
-1. Open `Acquisition & ECU -> Live Telemetry & Auto-Tune -> Telemetry Dashboard (20Hz)` (press `F9` to record datalogs or load a CSV replay log, or pick `obd2:` serial / Bluetooth SPP `/ obd2_wifi:192.168.0.10:35000` with auto-baud probing).
-2. Open `Acquisition & ECU -> Flash ECU` and attach an interface (auto-detect or manual ELM327 USB/BT/Wi-Fi, Raw K-Line FTDI, OpenPort 2.0, SAE J2534, DoIP, or SocketCAN), then use **Probe Clone** on low-cost ELM327 dongles to verify `ATSH`/`ATCAF0`/`ATTP5` support.
+1. Open `Acquisition & ECU -> Driver Profile` and select `obd2:auto` (serial/Bluetooth SPP), `ini_serial`, `obd2_wifi`, or `adx_serial` (for imported `.adx` packet streams), then open `Telemetry Dashboard (20Hz)` (`F9` to record datalogs or replay CSV logs).
+2. Open `Calibration Workbench -> ECU Tools` to inspect the **12-Domain Multi-ECU Capability Matrix** and verify explicit support status across identification, parsing, discovery, XDF, checksum verify/repair, diagnostics, telemetry, read, flash planning, and offline physical flashing.
+3. Open `Acquisition & ECU -> Flash ECU` and attach an interface (auto-detect or manual ELM327 USB/BT/Wi-Fi, Raw K-Line FTDI, OpenPort 2.0, SAE J2534, DoIP, or SocketCAN), then use **Probe Clone** on low-cost ELM327 dongles to verify `ATSH`/`ATCAF0`/`ATTP5` support.
 3. Inside the **Diagnostics** tab, switch across the 5 sub-tabs:
    - **Overview & DTCs**: Scan multi-ECU addresses (`0x7E0..0x7E7` + 29-bit), read/clear DTCs with offline lookup descriptions, inspect I/M Readiness + Mode `0A` Permanent DTCs + Mode `02` Freeze Frames, or send UDS `0x11` ECU resets.
    - **Live OBD PIDs**: Poll 54+ supported SAE Mode `01` PIDs and Mode `06` on-board monitor tests.

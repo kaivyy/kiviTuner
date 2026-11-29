@@ -2,6 +2,7 @@ import type { DType } from '../types/kivi';
 
 export const MAX_EQUATION_TOKENS = 1024;
 export const MAX_EQUATION_DEPTH = 128;
+export const MAX_THAT_DEPTH = 8;
 
 export interface EquationContext {
   row?: number;
@@ -9,18 +10,41 @@ export interface EquationContext {
   rows?: number;
   cols?: number;
   cellAddress?: number;
+  baseOffset?: number;
+  evalDepth?: number;
   vars?: Record<string, number>;
   cellReader?: (row: number, col: number, useRaw: boolean) => number | null;
+  romReader?: (addr: number, sizeBits: number, lsbFirst: boolean, signed: boolean) => number | null;
+  thatReader?: (uidOrName: string, row: number, col: number, precalc: boolean, nextDepth: number) => number | null;
 }
 
 type Token =
   | { kind: 'num'; value: number }
+  | { kind: 'str'; value: string }
   | { kind: 'ident'; name: string }
   | { kind: 'op'; op: string };
 
-const TWO_CHAR_OPS = new Set(['<<', '>>', '<=', '>=', '==', '!=', '<>', '&&', '||']);
+type CallArg =
+  | { kind: 'num'; value: number }
+  | { kind: 'str'; value: string };
+
+function argAsNum(arg: CallArg): number {
+  if (arg.kind === 'str') {
+    throw new Error(`Unexpected string argument '${arg.value}'`);
+  }
+  return arg.value;
+}
+
+function toSafeBigInt(v: number): bigint {
+  if (!Number.isFinite(v)) {
+    throw new Error('Bitwise operation requires finite numeric operand');
+  }
+  return BigInt.asIntN(64, BigInt(Math.trunc(v)));
+}
+
+const TWO_CHAR_OPS = new Set(['<<', '>>', '<=', '>=', '==', '!=', '<>', '&&', '||', '!|', '!&']);
 const ONE_CHAR_OPS = new Set([
-  '(', ')', '[', ']', ',', '?', ':', '+', '-', '*', '/', '%', '^', '!', '~', '&', '|', '<', '>', '=',
+  '(', ')', '[', ']', ',', ';', '?', ':', '+', '-', '*', '/', '%', '^', '!', '~', '&', '|', '<', '>', '=',
 ]);
 
 function tokenize(input: string): Token[] {
@@ -79,6 +103,32 @@ function tokenize(input: string): Token[] {
       const val = Number(input.slice(start, i));
       if (!Number.isFinite(val)) throw new Error('Numeric literal out of range');
       tokens.push({ kind: 'num', value: val });
+      continue;
+    }
+
+    // Quoted string literal "..." or '...'
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      let val = '';
+      let closed = false;
+      while (i < len) {
+        const c = input[i];
+        if (c === '\\' && i + 1 < len) {
+          val += input[i + 1];
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          i++;
+          closed = true;
+          break;
+        }
+        val += c;
+        i++;
+      }
+      if (!closed) throw new Error('Unterminated string literal in equation');
+      tokens.push({ kind: 'str', value: val });
       continue;
     }
 
@@ -197,20 +247,38 @@ class Parser {
 
   private parseBitOr(depth: number): number {
     let lhs = this.parseBitAnd(depth);
-    while (this.peekOp() === '|') {
-      this.next();
-      const rhs = this.parseBitAnd(depth);
-      lhs = Number(BigInt(Math.trunc(lhs)) | BigInt(Math.trunc(rhs)));
+    while (true) {
+      const op = this.peekOp();
+      if (op === '|') {
+        this.next();
+        const rhs = this.parseBitAnd(depth);
+        lhs = Number(toSafeBigInt(lhs) | toSafeBigInt(rhs));
+      } else if (op === '!|') {
+        this.next();
+        const rhs = this.parseBitAnd(depth);
+        lhs = Number(~(toSafeBigInt(lhs) | toSafeBigInt(rhs)));
+      } else {
+        break;
+      }
     }
     return lhs;
   }
 
   private parseBitAnd(depth: number): number {
     let lhs = this.parseEq(depth);
-    while (this.peekOp() === '&') {
-      this.next();
-      const rhs = this.parseEq(depth);
-      lhs = Number(BigInt(Math.trunc(lhs)) & BigInt(Math.trunc(rhs)));
+    while (true) {
+      const op = this.peekOp();
+      if (op === '&') {
+        this.next();
+        const rhs = this.parseEq(depth);
+        lhs = Number(toSafeBigInt(lhs) & toSafeBigInt(rhs));
+      } else if (op === '!&') {
+        this.next();
+        const rhs = this.parseEq(depth);
+        lhs = Number(~(toSafeBigInt(lhs) & toSafeBigInt(rhs)));
+      } else {
+        break;
+      }
     }
     return lhs;
   }
@@ -264,11 +332,11 @@ class Parser {
       if (op === '<<') {
         this.next();
         const shift = validateShift(this.parseAdd(depth));
-        lhs = Number(BigInt.asIntN(64, BigInt(Math.trunc(lhs)) << BigInt(shift)));
+        lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) << BigInt(shift)));
       } else if (op === '>>') {
         this.next();
         const shift = validateShift(this.parseAdd(depth));
-        lhs = Number(BigInt.asIntN(64, BigInt(Math.trunc(lhs)) >> BigInt(shift)));
+        lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) >> BigInt(shift)));
       } else {
         break;
       }
@@ -336,7 +404,7 @@ class Parser {
     }
     if (op === '~') {
       this.next();
-      return Number(~BigInt(Math.trunc(this.parseUnary(depth + 1))));
+      return Number(~toSafeBigInt(this.parseUnary(depth + 1)));
     }
     return this.parsePower(depth);
   }
@@ -381,17 +449,23 @@ class Parser {
     if (tok.kind === 'ident') {
       if (this.peekOp() === '(') {
         this.next();
-        const args: number[] = [];
+        const args: CallArg[] = [];
         if (this.peekOp() !== ')') {
           while (true) {
-            args.push(this.parseExpr(depth + 1));
+            const nxt = this.peek();
+            if (nxt && nxt.kind === 'str') {
+              this.next();
+              args.push({ kind: 'str', value: nxt.value });
+            } else {
+              args.push({ kind: 'num', value: this.parseExpr(depth + 1) });
+            }
             const sep = this.peekOp();
-            if (sep === ',') {
+            if (sep === ',' || sep === ';') {
               this.next();
             } else if (sep === ')') {
               break;
             } else {
-              throw new Error(`Expected ',' or ')' in call to ${tok.name}`);
+              throw new Error(`Expected ',', ';', or ')' in call to ${tok.name}`);
             }
           }
         }
@@ -405,13 +479,48 @@ class Parser {
       }
       if (tok.name === 'PI') return Math.PI;
       if (tok.name === 'E') return Math.E;
+      if (tok.name === 'TRUE') return 1;
+      if (tok.name === 'FALSE') return 0;
       throw new Error(`Unknown variable '${tok.name}'`);
     }
 
     throw new Error('Unexpected token in equation');
   }
 
-  private evalFunction(name: string, args: number[]): number {
+  private evalFunction(name: string, rawArgs: CallArg[]): number {
+    if (name === 'THAT') {
+      if (rawArgs.length < 1 || rawArgs.length > 4) {
+        throw new Error(`THAT() expects 1..4 arguments, got ${rawArgs.length}`);
+      }
+      const depth = this.ctx.evalDepth ?? 0;
+      if (depth >= MAX_THAT_DEPTH) {
+        throw new Error(`THAT() recursion depth limit (${MAX_THAT_DEPTH}) exceeded`);
+      }
+      if (!this.ctx.thatReader) {
+        throw new Error('Linked object reader unavailable for THAT(...)');
+      }
+      const idArg = rawArgs[0];
+      let uidStr: string;
+      if (idArg.kind === 'str') {
+        uidStr = idArg.value.trim();
+      } else {
+        if (!Number.isFinite(idArg.value) || idArg.value < 0) {
+          throw new Error(`THAT() invalid object id: ${idArg.value}`);
+        }
+        uidStr = String(Math.round(idArg.value));
+      }
+      const r = rawArgs.length > 1 ? Math.max(0, Math.round(argAsNum(rawArgs[1]))) : 0;
+      const c = rawArgs.length > 2 ? Math.max(0, Math.round(argAsNum(rawArgs[2]))) : 0;
+      const precalc = rawArgs.length > 3 ? argAsNum(rawArgs[3]) !== 0 : false;
+      const res = this.ctx.thatReader(uidStr, r, c, precalc, depth + 1);
+      if (res === null || !Number.isFinite(res)) {
+        throw new Error(`THAT('${uidStr}', ${r}, ${c}) reference failed`);
+      }
+      return res;
+    }
+
+    const args = rawArgs.map(argAsNum);
+
     const check = (n: number) => {
       if (args.length !== n) throw new Error(`${name}() expects ${n} argument(s), got ${args.length}`);
     };
@@ -429,13 +538,14 @@ class Parser {
     switch (name) {
       case 'ABS': check(1); return Math.abs(args[0]);
       case 'SQRT': check(1); if (args[0] < 0) throw new Error('SQRT domain error'); return Math.sqrt(args[0]);
+      case 'SQR': check(1); return checkFinite(args[0] * args[0]);
       case 'POW': check(2); return checkFinite(Math.pow(args[0], args[1]));
       case 'EXP': check(1); return checkFinite(Math.exp(args[0]));
       case 'LN': check(1); if (args[0] <= 0) throw new Error('LN domain error'); return Math.log(args[0]);
       case 'LOG':
         if (args.length === 1) {
           if (args[0] <= 0) throw new Error('LOG domain error');
-          return Math.log10(args[0]);
+          return Math.log(args[0]);
         }
         if (args.length === 2) {
           if (args[0] <= 0 || args[1] <= 0 || Math.abs(args[1] - 1) < 1e-12) {
@@ -499,12 +609,12 @@ class Parser {
       case 'AVG': checkMin(1); return args.reduce((a, b) => a + b, 0) / args.length;
       case 'IF': check(3); return args[0] !== 0 ? args[1] : args[2];
       case 'CLAMP': check(3); return Math.max(Math.min(args[1], args[2]), Math.min(Math.max(args[1], args[2]), args[0]));
-      case 'XOR': check(2); return Number(BigInt(Math.trunc(args[0])) ^ BigInt(Math.trunc(args[1])));
+      case 'XOR': check(2); return Number(toSafeBigInt(args[0]) ^ toSafeBigInt(args[1]));
       case 'GETBIT':
       case 'TESTBIT': {
         check(2);
         const bit = validateShift(args[1]);
-        return ((BigInt(Math.trunc(args[0])) >> BigInt(bit)) & 1n) !== 0n ? 1 : 0;
+        return ((toSafeBigInt(args[0]) >> BigInt(bit)) & 1n) !== 0n ? 1 : 0;
       }
       case 'ROW': check(0); return this.ctx.row ?? 0;
       case 'COL': check(0); return this.ctx.col ?? 0;
@@ -514,7 +624,28 @@ class Parser {
         check(0);
         return (this.ctx.row ?? 0) * Math.max(this.ctx.cols ?? 1, 1) + (this.ctx.col ?? 0);
       case 'INDEXES': check(0); return (this.ctx.rows ?? 0) * (this.ctx.cols ?? 0);
-      case 'ADDRESS': check(0); return this.ctx.cellAddress ?? 0;
+      case 'ADDRESS': {
+        if (args.length === 0) return this.ctx.cellAddress ?? 0;
+        if (args.length > 4) throw new Error(`ADDRESS() expects 0..4 arguments, got ${args.length}`);
+        if (!this.ctx.romReader) throw new Error('ROM reader unavailable for ADDRESS(...)');
+        const rawAddr = args[0];
+        if (!Number.isFinite(rawAddr) || rawAddr < 0) {
+          throw new Error(`ADDRESS() invalid address ${rawAddr}`);
+        }
+        const effAddr = Math.round(rawAddr) + (this.ctx.baseOffset ?? 0);
+        if (effAddr < 0) throw new Error('ADDRESS() resolves to negative ROM offset');
+        const sizeBits = args.length > 1 ? Math.round(args[1]) : 8;
+        if (sizeBits !== 8 && sizeBits !== 16 && sizeBits !== 32) {
+          throw new Error(`ADDRESS() unsupported sizebits ${sizeBits}`);
+        }
+        const lsbFirst = (args[2] ?? 1) !== 0;
+        const signed = (args[3] ?? 0) !== 0;
+        const val = this.ctx.romReader(effAddr, sizeBits, lsbFirst, signed);
+        if (val === null || !Number.isFinite(val)) {
+          throw new Error(`ADDRESS(0x${effAddr.toString(16)}) out of ROM bounds`);
+        }
+        return val;
+      }
       case 'THIS':
         if (args.length === 0) return this.xVal;
         if (args.length === 1) {
@@ -762,4 +893,55 @@ export function invertEquation(
     }
   }
   return best;
+}
+
+export function validateFloatRoundtripTs(equation: string, samples?: number[]): boolean {
+  const eq = equation.trim();
+  if (!eq || eq === 'X' || eq === 'x' || eq === '[X]' || eq === '[x]') return true;
+  const points = samples && samples.length > 0 ? samples : [1, 10, 42.5, 100];
+  for (const raw of points) {
+    const phys = tryEvalEquation(eq, raw);
+    if (phys === null) return false;
+    const solved = invertEquation(eq, phys);
+    const tol = 1e-4 * (1 + Math.abs(raw));
+    if (Math.abs(solved - raw) > tol) return false;
+  }
+  return true;
+}
+
+export function detectCircularReferencesTs(
+  maps: Array<{
+    unique_id?: string | null;
+    math_vars?: Array<{ kind: string; link_id?: string | null }>;
+    x_axis?: { link_obj_id?: string | null } | null;
+    y_axis?: { link_obj_id?: string | null } | null;
+  }>
+): string[] {
+  const graph = new Map<string, string[]>();
+  for (const m of maps) {
+    if (!m.unique_id) continue;
+    const deps: string[] = [];
+    for (const v of m.math_vars ?? []) {
+      if (v.kind === 'link' && v.link_id) deps.push(v.link_id);
+    }
+    if (m.x_axis?.link_obj_id) deps.push(m.x_axis.link_obj_id);
+    if (m.y_axis?.link_obj_id) deps.push(m.y_axis.link_obj_id);
+    if (deps.length > 0) graph.set(m.unique_id, deps);
+  }
+  const cycles: string[] = [];
+  const visited = new Set<string>();
+  const active = new Set<string>();
+  const dfs = (node: string) => {
+    if (active.has(node)) {
+      if (!cycles.includes(node)) cycles.push(node);
+      return;
+    }
+    if (visited.has(node)) return;
+    visited.add(node);
+    active.add(node);
+    for (const next of graph.get(node) ?? []) dfs(next);
+    active.delete(node);
+  };
+  for (const k of graph.keys()) dfs(k);
+  return cycles;
 }

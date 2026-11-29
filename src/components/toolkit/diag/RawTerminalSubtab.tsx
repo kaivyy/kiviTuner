@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
 import { Cpu, Send, Terminal, Trash2 } from 'lucide-react';
 import {
+  runDecodeKw1281Hex,
+  runParseSlcanLine,
   runSendRawDiagCommand,
   type ElmCapabilityReport,
   type FlashState,
+  type Kw1281DecodedSummary,
+  type SlcanFrameDto,
 } from '../flashController';
 
 export interface RawTerminalSubtabProps {
@@ -33,6 +37,8 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
   const [commandInput, setCommandInput] = useState('ATI');
   const [sending, setSending] = useState(false);
   const [lines, setLines] = useState<TerminalLine[]>([]);
+  const [codecInput, setCodecInput] = useState('t7E83410C1AF8');
+  const [codecPreview, setCodecPreview] = useState<string | null>(null);
 
   const sendCommand = async (rawCmd?: string) => {
     const cmd = (rawCmd ?? commandInput).trim();
@@ -157,6 +163,69 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
             ))
           )}
         </div>
+      </section>
+
+      <section className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
+        <div className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+          Offline Frame Codec Analyzer (Read-Only KW1281 Hex / Lawicel SLCAN)
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <input
+            type="text"
+            aria-label="KW1281 hex or SLCAN frame"
+            value={codecInput}
+            onChange={(e) => setCodecInput(e.target.value)}
+            placeholder="SLCAN (t7E83410C1AF8) or KW1281 hex (0901F64B495649203103)"
+            className="min-w-[220px] flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[11px] text-kiviInk"
+          />
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() =>
+              void (async () => {
+                const res: FlashState<SlcanFrameDto> = await runParseSlcanLine(codecInput);
+                if (res.kind === 'ok') {
+                  const hexData = res.data.data.map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join(' ');
+                  setCodecPreview(`SLCAN ${res.data.extended ? '29b' : '11b'} ID=0x${res.data.id.toString(16).toUpperCase()} [${hexData}]`);
+                } else {
+                  setCodecPreview(res.message);
+                }
+              })()
+            }
+            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent"
+          >
+            Decode SLCAN
+          </button>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() =>
+              void (async () => {
+                const res: FlashState<Kw1281DecodedSummary> = await runDecodeKw1281Hex(codecInput);
+                if (res.kind === 'ok') {
+                  const s = res.data;
+                  setCodecPreview(
+                    `KW1281 title=0x${s.title.toString(16).toUpperCase()} ${s.read_only ? '[RO]' : ''}${
+                      s.ascii_id ? ` ID="${s.ascii_id}"` : ''
+                    }${s.dtcs.length ? ` DTCs=${s.dtcs.map((d) => d.vag_code).join(',')}` : ''}${
+                      s.readings.length ? ` Group=[${s.readings.map((r) => r.display).join(', ')}]` : ''
+                    }`
+                  );
+                } else {
+                  setCodecPreview(res.message);
+                }
+              })()
+            }
+            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent"
+          >
+            Decode KW1281
+          </button>
+        </div>
+        {codecPreview && (
+          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviSecondary">
+            {codecPreview}
+          </div>
+        )}
       </section>
     </div>
   );

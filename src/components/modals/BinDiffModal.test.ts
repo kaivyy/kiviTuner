@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { bridgeCompareRomBinaries, bridgeConvertDiffToMap } from '../../lib/tauriBridge.ts';
+import { buildSearchPredicate, diffRegionToSearchableItem } from '../editor/searchSyntax.ts';
 
 test('binary diff: clusters modified calibration table, axis, and scalar regions', async () => {
   const base = new Uint8Array(8192).fill(100);
@@ -23,4 +24,9 @@ test('binary diff: clusters modified calibration table, axis, and scalar regions
   const mapDef = await bridgeConvertDiffToMap(tableDiff);
   assert.ok(mapDef.name.includes('Table'));
   assert.strictEqual(mapDef.category, 'Diff Extract');
+
+  const onlyTable = buildSearchPredicate('kind:2d AND addr:0x1000');
+  const hits = diffs.filter((d) => onlyTable(diffRegionToSearchableItem(d)));
+  assert.strictEqual(hits.length, 1);
+  assert.strictEqual(hits[0].start_addr, 0x1000);
 });

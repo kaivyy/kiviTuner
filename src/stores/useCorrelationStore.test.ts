@@ -352,10 +352,13 @@ test('useCorrelationStore: asynchronous correlation with obsolete source_epoch i
   useCorrelationStore.getState().setSourceEpoch(1);
 
   // Mock correlateFrameWithBackend to resolve slowly with old epoch 1
-  let resolveSlow: ((val: any) => void) | null = null;
+  type CorrResult = Awaited<
+    ReturnType<ReturnType<typeof useCorrelationStore.getState>['correlateFrameWithBackend']>
+  >;
+  let resolveSlow: ((val: CorrResult) => void) | null = null;
   useCorrelationStore.setState({
     correlateFrameWithBackend: () =>
-      new Promise((resolve) => {
+      new Promise<CorrResult>((resolve) => {
         resolveSlow = resolve;
       }),
   });

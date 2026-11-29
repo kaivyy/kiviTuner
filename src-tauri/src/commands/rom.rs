@@ -12,10 +12,14 @@ use kivi_defs::ast::EvalContext;
 use kivi_defs::expr::{
     evaluate_scaling_with_context, invert_scaling_for_dtype, resolve_cell_equation,
 };
-use kivi_defs::model::{FunctionDef, MapDef, PatchDef, XdfChecksumDef};
+use kivi_defs::model::{
+    Definitions, FunctionDef, MapDef, PatchDef, SyncGroupDef, ValueLookupTableDef,
+    XdfChecksumDef, XdfHeaderMeta, XdfIncludeDef, XdfIncludeOverrideDef, XdfMergeDef,
+};
+use kivi_defs::patch::{match_default_def_signatures, SignatureMatchResult};
 use kivi_defs::xdf::{
     definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
-    parse_xdf, parse_xdf_full,
+    maps_to_definitions, parse_xdf_full,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -33,9 +37,13 @@ pub(crate) fn load_bin_data_with_meta(
     let mut mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = super::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = super::lock_or_err(&state.project_commits, "project_commits")?;
     docs_guard.ensure_active_metadata(label, file_path);
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
     if !maps_guard.is_empty() {
         hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         state.bump_both();
@@ -90,16 +98,59 @@ pub fn set_rom_base_address_inner(base: Option<u32>, state: &AppState) -> Result
     }
 }
 
+pub(crate) fn ensure_writable_map(map_def: &MapDef) -> Result<(), String> {
+    if map_def.read_only {
+        return Err(format!(
+            "Map '{}' is marked read-only and cannot be modified",
+            map_def.name
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn merge_workspace_maps_into_definitions(
+    defs: &mut Definitions,
+    workspace_maps: Vec<MapDef>,
+) {
+    let split = maps_to_definitions(workspace_maps);
+    defs.maps = split.maps;
+    defs.constants = split.constants;
+    defs.flags = split.flags;
+}
+
+pub(crate) fn build_xdf_workspace_payload(
+    defs: &Definitions,
+    workspace_maps: Vec<MapDef>,
+    signature_match: Option<SignatureMatchResult>,
+) -> XdfWorkspacePayload {
+    XdfWorkspacePayload {
+        maps: workspace_maps,
+        patches: defs.patches.clone(),
+        checksums: defs.checksums.clone(),
+        functions: defs.functions.clone(),
+        header: defs.header.clone(),
+        lookup_tables: defs.lookup_tables.clone(),
+        sync_groups: defs.sync_groups.clone(),
+        includes: defs.includes.clone(),
+        include_overrides: defs.include_overrides.clone(),
+        merges: defs.merges.clone(),
+        signature_match,
+    }
+}
+
 pub fn parse_xdf_content_inner(xml: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
-    let mut defs = parse_xdf(xml).map_err(|e| e.to_string())?;
+    let mut defs = parse_xdf_full(xml).map_err(|e| e.to_string())?;
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     if let Some(ref mem) = *mem_guard {
-        hydrate_maps_axes_from_rom(&mut defs, mem.as_slice());
+        hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    *maps_guard = defs.clone();
+    let maps = defs.maps.clone();
+    *maps_guard = maps.clone();
+    *xdf_defs_guard = Some(defs);
     state.bump_maps();
-    Ok(defs)
+    Ok(maps)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -108,6 +159,20 @@ pub struct XdfWorkspacePayload {
     pub patches: Vec<PatchDef>,
     pub checksums: Vec<XdfChecksumDef>,
     pub functions: Vec<FunctionDef>,
+    #[serde(default)]
+    pub header: XdfHeaderMeta,
+    #[serde(default)]
+    pub lookup_tables: Vec<ValueLookupTableDef>,
+    #[serde(default)]
+    pub sync_groups: Vec<SyncGroupDef>,
+    #[serde(default)]
+    pub includes: Vec<XdfIncludeDef>,
+    #[serde(default)]
+    pub include_overrides: Vec<XdfIncludeOverrideDef>,
+    #[serde(default)]
+    pub merges: Vec<XdfMergeDef>,
+    #[serde(default)]
+    pub signature_match: Option<SignatureMatchResult>,
 }
 
 pub fn load_xdf_workspace_inner(
@@ -117,18 +182,17 @@ pub fn load_xdf_workspace_inner(
     let mut defs = parse_xdf_full(xml_content).map_err(|e| e.to_string())?;
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
-    if let Some(ref mem) = *mem_guard {
+    let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let signature_match = mem_guard.as_ref().map(|mem| {
         hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
-    }
+        match_default_def_signatures(mem.as_slice(), &defs)
+    });
     let workspace_maps = definitions_to_workspace_maps(&defs);
     *maps_guard = workspace_maps.clone();
+    let payload = build_xdf_workspace_payload(&defs, workspace_maps, signature_match);
+    *xdf_defs_guard = Some(defs);
     state.bump_maps();
-    Ok(XdfWorkspacePayload {
-        maps: workspace_maps,
-        patches: defs.patches,
-        checksums: defs.checksums,
-        functions: defs.functions,
-    })
+    Ok(payload)
 }
 
 pub fn hydrate_workspace_axes_inner(
@@ -204,7 +268,59 @@ fn var_dtype_and_endian(size_bits: u8, flags: u32) -> (DType, Endian) {
     (dtype, endian)
 }
 
+fn normalize_uid_match_key(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(hex) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+        if let Ok(v) = u64::from_str_radix(hex, 16) {
+            return format!("num:{v}");
+        }
+    }
+    if !trimmed.is_empty() && trimmed.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(v) = trimmed.parse::<u64>() {
+            return format!("num:{v}");
+        }
+    }
+    format!("str:{}", trimmed.to_ascii_lowercase())
+}
+
+fn find_linked_map<'a>(all_maps: &'a [MapDef], uid_or_name: &str) -> Option<&'a MapDef> {
+    let key = normalize_uid_match_key(uid_or_name);
+    let trimmed = uid_or_name.trim();
+    all_maps.iter().find(|candidate| {
+        candidate
+            .unique_id
+            .as_deref()
+            .is_some_and(|u| normalize_uid_match_key(u) == key)
+            || candidate.id.eq_ignore_ascii_case(trimmed)
+            || candidate.name.eq_ignore_ascii_case(trimmed)
+    })
+}
+
+fn rom_reader_callback(
+    mem: &MemoryMap,
+    addr: usize,
+    bits: u8,
+    lsb_first: bool,
+    signed: bool,
+) -> Result<f64, String> {
+    let flags = u32::from(signed) | (u32::from(lsb_first) << 1);
+    let (dt, end) = var_dtype_and_endian(bits, flags);
+    mem.read_value(addr, dt, end).map_err(|e| e.to_string())
+}
+
 pub(crate) fn resolve_math_vars(map_def: &MapDef, mem: &MemoryMap) -> HashMap<String, f64> {
+    resolve_math_vars_for_cell(map_def, mem, &[], 0, 0, 0, 0)
+}
+
+fn resolve_math_vars_for_cell(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    all_maps: &[MapDef],
+    row: usize,
+    col: usize,
+    base_offset: i64,
+    depth: usize,
+) -> HashMap<String, f64> {
     let mut vars = HashMap::new();
     for v in &map_def.math_vars {
         if v.kind == "address" {
@@ -216,9 +332,91 @@ pub(crate) fn resolve_math_vars(map_def: &MapDef, mem: &MemoryMap) -> HashMap<St
                     }
                 }
             }
+        } else if v.kind == "link" && depth < 8 {
+            if let Some(ref link_id) = v.link_id {
+                if let Ok(val) = eval_linked_map_cell(
+                    all_maps,
+                    mem,
+                    link_id,
+                    row,
+                    col,
+                    false,
+                    base_offset,
+                    depth + 1,
+                ) {
+                    if val.is_finite() {
+                        vars.insert(v.id.clone(), val);
+                    }
+                }
+            }
         }
     }
     vars
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eval_linked_map_cell(
+    all_maps: &[MapDef],
+    mem: &MemoryMap,
+    uid_or_name: &str,
+    r: usize,
+    c: usize,
+    precalc: bool,
+    base_offset: i64,
+    depth: usize,
+) -> Result<f64, String> {
+    if depth > 8 {
+        return Err("THAT() recursion depth limit (8) exceeded".to_string());
+    }
+    let target = find_linked_map(all_maps, uid_or_name)
+        .ok_or_else(|| format!("Linked object '{uid_or_name}' not found"))?;
+    let rr = if target.rows <= 1 {
+        0
+    } else {
+        r.min(target.rows - 1)
+    };
+    let cc = if target.cols <= 1 {
+        0
+    } else {
+        c.min(target.cols - 1)
+    };
+    let elem_bytes = target.dtype.byte_size();
+    let offset = cell_offset(target, rr, cc, elem_bytes);
+    if offset < 0 {
+        return Err(format!("Linked cell ({rr},{cc}) resolves to negative offset"));
+    }
+    let off = offset as usize;
+    let raw = mem
+        .read_value(off, target.dtype, target.endian)
+        .map_err(|e| e.to_string())?;
+    if precalc {
+        return Ok(raw);
+    }
+    let vars = resolve_math_vars_for_cell(target, mem, all_maps, rr, cc, base_offset, depth);
+    let (eq, _) = resolve_cell_equation(target, rr, cc);
+    let cell_reader = |cr: usize, cc_idx: usize, use_raw: bool| {
+        resolve_cell_ref(target, mem, &vars, cr, cc_idx, use_raw)
+    };
+    let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
+        rom_reader_callback(mem, addr, bits, lsb, signed)
+    };
+    let that_reader = |sub_uid: &str, tr: usize, tc: usize, sub_pre: bool, next_depth: usize| {
+        eval_linked_map_cell(all_maps, mem, sub_uid, tr, tc, sub_pre, base_offset, next_depth)
+    };
+    let ctx = EvalContext {
+        row: rr,
+        col: cc,
+        rows: target.rows,
+        cols: target.cols,
+        cell_address: off,
+        base_offset,
+        eval_depth: depth,
+        vars: Some(&vars),
+        cell_reader: Some(&cell_reader),
+        rom_reader: Some(&rom_reader),
+        that_reader: Some(&that_reader),
+    };
+    evaluate_scaling_with_context(eq, raw, &ctx).map_err(|e| e.to_string())
 }
 
 pub(crate) fn resolve_cell_ref(
@@ -226,16 +424,16 @@ pub(crate) fn resolve_cell_ref(
     mem: &MemoryMap,
     vars: &HashMap<String, f64>,
     r: usize,
-    c: usize,
+    col: usize,
     use_raw: bool,
 ) -> Result<f64, String> {
-    if r >= map_def.rows || c >= map_def.cols {
-        return Err(format!("Cell ({r},{c}) out of bounds"));
+    if r >= map_def.rows || col >= map_def.cols {
+        return Err(format!("Cell ({r},{col}) out of bounds"));
     }
     let elem_bytes = map_def.dtype.byte_size();
-    let offset = cell_offset(map_def, r, c, elem_bytes);
+    let offset = cell_offset(map_def, r, col, elem_bytes);
     if offset < 0 {
-        return Err(format!("Cell ({r},{c}) resolves to negative offset"));
+        return Err(format!("Cell ({r},{col}) resolves to negative offset"));
     }
     let off = offset as usize;
     let raw = mem
@@ -244,15 +442,19 @@ pub(crate) fn resolve_cell_ref(
     if use_raw {
         return Ok(raw);
     }
-    let (eq, _) = resolve_cell_equation(map_def, r, c);
+    let (eq, _) = resolve_cell_equation(map_def, r, col);
+    let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
+        rom_reader_callback(mem, addr, bits, lsb, signed)
+    };
     let ctx = EvalContext {
         row: r,
-        col: c,
+        col,
         rows: map_def.rows,
         cols: map_def.cols,
         cell_address: off,
         vars: Some(vars),
-        cell_reader: None,
+        rom_reader: Some(&rom_reader),
+        ..Default::default()
     };
     evaluate_scaling_with_context(eq, raw, &ctx).map_err(|e| e.to_string())
 }
@@ -261,10 +463,20 @@ pub(crate) fn extract_matrix_from_mem(
     map_def: &MapDef,
     mem: &MemoryMap,
 ) -> Result<Vec<Vec<f64>>, String> {
+    extract_matrix_from_mem_with_context(map_def, mem, &[], 0)
+}
+
+pub(crate) fn extract_matrix_from_mem_with_context(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    all_maps: &[MapDef],
+    base_offset: i64,
+) -> Result<Vec<Vec<f64>>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
     let decimals = map_def.scaling.decimals as i32;
     let factor = 10f64.powi(decimals);
-    let vars = resolve_math_vars(map_def, mem);
+    let has_link_vars = map_def.math_vars.iter().any(|v| v.kind == "link");
+    let addr_vars = resolve_math_vars_for_cell(map_def, mem, &[], 0, 0, base_offset, 0);
 
     let mut matrix = Vec::with_capacity(map_def.rows);
     for r in 0..map_def.rows {
@@ -281,8 +493,22 @@ pub(crate) fn extract_matrix_from_mem(
                 .read_value(off, map_def.dtype, map_def.endian)
                 .map_err(|e| e.to_string())?;
             let (eq, _) = resolve_cell_equation(map_def, r, c);
+            let vars_holder;
+            let vars_ref = if has_link_vars {
+                vars_holder =
+                    resolve_math_vars_for_cell(map_def, mem, all_maps, r, c, base_offset, 0);
+                &vars_holder
+            } else {
+                &addr_vars
+            };
             let reader = |rr: usize, cc: usize, use_raw: bool| {
-                resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
+                resolve_cell_ref(map_def, mem, vars_ref, rr, cc, use_raw)
+            };
+            let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
+                rom_reader_callback(mem, addr, bits, lsb, signed)
+            };
+            let that_reader = |uid: &str, tr: usize, tc: usize, pre: bool, depth: usize| {
+                eval_linked_map_cell(all_maps, mem, uid, tr, tc, pre, base_offset, depth)
             };
             let ctx = EvalContext {
                 row: r,
@@ -290,8 +516,12 @@ pub(crate) fn extract_matrix_from_mem(
                 rows: map_def.rows,
                 cols: map_def.cols,
                 cell_address: off,
-                vars: Some(&vars),
+                base_offset,
+                eval_depth: 0,
+                vars: Some(vars_ref),
                 cell_reader: Some(&reader),
+                rom_reader: Some(&rom_reader),
+                that_reader: Some(&that_reader),
             };
             let scaled = evaluate_scaling_with_context(eq, raw, &ctx)
                 .map_err(|e| e.to_string())?;
@@ -342,13 +572,30 @@ pub fn extract_map_raw_matrix_inner(
     extract_raw_matrix_from_mem(map_def, mem)
 }
 
+fn state_eval_maps_and_base_offset(state: &AppState) -> Result<(Vec<MapDef>, i64), String> {
+    let maps = super::lock_or_err(&state.maps, "maps")?.clone();
+    let xdf_defs = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let base_offset = xdf_defs
+        .as_ref()
+        .map(|d| {
+            if d.header.base_subtract {
+                -d.header.base_offset
+            } else {
+                d.header.base_offset
+            }
+        })
+        .unwrap_or(0);
+    Ok((maps, base_offset))
+}
+
 pub fn extract_map_matrix_inner(
     map_def: &MapDef,
     state: &AppState,
 ) -> Result<Vec<Vec<f64>>, String> {
     let guard = super::lock_or_err(&state.memory, "memory")?;
     let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-    extract_matrix_from_mem(map_def, mem)
+    let (all_maps, base_offset) = state_eval_maps_and_base_offset(state)?;
+    extract_matrix_from_mem_with_context(map_def, mem, &all_maps, base_offset)
 }
 
 pub fn extract_original_map_matrix_inner(
@@ -357,7 +604,8 @@ pub fn extract_original_map_matrix_inner(
 ) -> Result<Vec<Vec<f64>>, String> {
     let orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
     if let Some(orig) = orig_guard.as_ref() {
-        return extract_matrix_from_mem(map_def, orig);
+        let (all_maps, base_offset) = state_eval_maps_and_base_offset(state)?;
+        return extract_matrix_from_mem_with_context(map_def, orig, &all_maps, base_offset);
     }
     drop(orig_guard);
     extract_map_matrix_inner(map_def, state)
@@ -367,10 +615,13 @@ fn plan_matrix_writes(
     map_def: &MapDef,
     matrix: &[Vec<f64>],
     mem: &MemoryMap,
+    all_maps: &[MapDef],
+    base_offset: i64,
 ) -> Result<Vec<(usize, f64)>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
     let rom_len = mem.len();
-    let vars = resolve_math_vars(map_def, mem);
+    let has_link_vars = map_def.math_vars.iter().any(|v| v.kind == "link");
+    let addr_vars = resolve_math_vars_for_cell(map_def, mem, &[], 0, 0, base_offset, 0);
     let mut planned = Vec::with_capacity(map_def.rows.saturating_mul(map_def.cols));
     for (r, row) in matrix.iter().enumerate().take(map_def.rows) {
         for (c, &scaled) in row.iter().enumerate().take(map_def.cols) {
@@ -388,8 +639,22 @@ fn plan_matrix_writes(
                 ));
             }
             let (eq, _) = resolve_cell_equation(map_def, r, c);
+            let vars_holder;
+            let vars_ref = if has_link_vars {
+                vars_holder =
+                    resolve_math_vars_for_cell(map_def, mem, all_maps, r, c, base_offset, 0);
+                &vars_holder
+            } else {
+                &addr_vars
+            };
             let reader = |rr: usize, cc: usize, use_raw: bool| {
-                resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
+                resolve_cell_ref(map_def, mem, vars_ref, rr, cc, use_raw)
+            };
+            let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
+                rom_reader_callback(mem, addr, bits, lsb, signed)
+            };
+            let that_reader = |uid: &str, tr: usize, tc: usize, pre: bool, depth: usize| {
+                eval_linked_map_cell(all_maps, mem, uid, tr, tc, pre, base_offset, depth)
             };
             let ctx = EvalContext {
                 row: r,
@@ -397,8 +662,12 @@ fn plan_matrix_writes(
                 rows: map_def.rows,
                 cols: map_def.cols,
                 cell_address: off,
-                vars: Some(&vars),
+                base_offset,
+                eval_depth: 0,
+                vars: Some(vars_ref),
                 cell_reader: Some(&reader),
+                rom_reader: Some(&rom_reader),
+                that_reader: Some(&that_reader),
             };
             let raw = invert_scaling_for_dtype(eq, scaled, map_def.dtype, Some(&ctx))
                 .map_err(|e| e.to_string())?;
@@ -413,12 +682,14 @@ pub fn update_map_matrix_inner(
     matrix: &[Vec<f64>],
     state: &AppState,
 ) -> Result<(), String> {
+    ensure_writable_map(map_def)?;
     let mut mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let (all_maps, base_offset) = state_eval_maps_and_base_offset(state)?;
     let mut undo_guard = super::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    let planned = plan_matrix_writes(map_def, matrix, mem)?;
+    let planned = plan_matrix_writes(map_def, matrix, mem, &all_maps, base_offset)?;
 
     let mut patches = Vec::new();
     for (off, raw) in planned {

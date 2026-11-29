@@ -9,6 +9,7 @@ import {
   type ZHistogramCellStats,
 } from '../../../lib/telemetryHistogram';
 import { formatHeatmapCellValue } from './heatmapClipboard';
+import { areHeatmapRowCallbacksEqual } from './heatmapEditorModel';
 import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
 
 export interface HeatmapRowProps {
@@ -273,6 +274,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
             {isEditing && (
               <input
                 type="text"
+                data-cell-editor="true"
                 size={1}
                 autoFocus
                 aria-label={`Edit cell row ${rIdx} column ${cIdx}`}
@@ -319,7 +321,8 @@ export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
     (!next.hitTraceEnabled || prev.hitTracer === next.hitTracer) &&
     prev.canEditYHeader === next.canEditYHeader &&
     prev.editingYHeader === next.editingYHeader &&
-    (!next.editingYHeader || prev.editingYHeaderValue === next.editingYHeaderValue)
+    (!next.editingYHeader || prev.editingYHeaderValue === next.editingYHeaderValue) &&
+    areHeatmapRowCallbacksEqual(prev, next)
   );
 });
 

@@ -1,44 +1,92 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { DiffRegion } from './tauriBridge';
-import { isDesktopApp } from './tauriBridge';
-import type { MapDef } from '../types/kivi';
+import type { DiffRegion } from './tauriBridge.ts';
+import { isDesktopApp } from './tauriBridge.ts';
+import type {
+  FunctionDef,
+  MapDef,
+  SyncGroupDef,
+  ValueLookupTableDef,
+  XdfHeaderMeta,
+  XdfIncludeDef,
+  XdfMergeDef,
+} from '../types/kivi.ts';
+import type { PatchDef, XdfChecksumDef } from './xdfParser.ts';
 
 const WORKSPACE_SYNC_EVENT = 'kivituner:workspace-sync';
 const WORKSPACE_SYNC_CHANNEL = 'kivituner-workspace-sync';
-const SENDER_ID =
+export const WORKSPACE_SYNC_SENDER_ID =
   typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
     ? crypto.randomUUID()
     : `win-${Math.random().toString(36).slice(2)}`;
+const SENDER_ID = WORKSPACE_SYNC_SENDER_ID;
+
+export interface WorkspaceSnapshotXdfMeta {
+  headerMeta?: XdfHeaderMeta | null;
+  lookupTables?: ValueLookupTableDef[];
+  syncGroups?: SyncGroupDef[];
+  checksums?: XdfChecksumDef[];
+  patches?: PatchDef[];
+  functions?: FunctionDef[];
+  includes?: XdfIncludeDef[];
+  merges?: XdfMergeDef[];
+}
 
 export type WorkspaceSyncEvent =
-  | { type: 'add-maps'; maps: MapDef[]; selectFirst?: boolean }
-  | { type: 'select-map'; mapId: string }
-  | { type: 'update-map-scaling'; mapId: string; equation: string }
-  | { type: 'jump-waveform'; startAddr: number; endAddr: number }
-  | { type: 'diffs-updated'; diffs: DiffRegion[] }
-  | { type: 'rom-updated'; checksumOk?: boolean; activeDocId?: string | null; revision?: number }
-  | { type: 'request-snapshot' }
-  | { type: 'workspace-snapshot'; maps: MapDef[]; selectedMapId: string | null; diffs: DiffRegion[] };
+  | { type: 'add-maps'; maps: MapDef[]; selectFirst?: boolean; sourceWindowId?: string }
+  | { type: 'select-map'; mapId: string; sourceWindowId?: string }
+  | { type: 'update-map-scaling'; mapId: string; equation: string; sourceWindowId?: string }
+  | { type: 'jump-waveform'; startAddr: number; endAddr: number; sourceWindowId?: string }
+  | { type: 'diffs-updated'; diffs: DiffRegion[]; sourceWindowId?: string }
+  | {
+      type: 'rom-updated';
+      checksumOk?: boolean;
+      activeDocId?: string | null;
+      revision?: number;
+      sourceWindowId?: string;
+    }
+  | { type: 'request-snapshot'; sourceWindowId?: string }
+  | {
+      type: 'workspace-snapshot';
+      maps: MapDef[];
+      selectedMapId: string | null;
+      diffs: DiffRegion[];
+      xdfMeta?: WorkspaceSnapshotXdfMeta;
+      sourceWindowId?: string;
+    };
 
 interface SyncEnvelope {
   senderId: string;
   payload: WorkspaceSyncEvent;
 }
 
-function unwrapSyncEnvelope(raw: unknown): WorkspaceSyncEvent | null {
+export function unwrapSyncEnvelope(
+  raw: unknown,
+  localWindowId: string = SENDER_ID
+): WorkspaceSyncEvent | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   if (typeof obj.senderId === 'string' && obj.payload && typeof obj.payload === 'object') {
-    if (obj.senderId === SENDER_ID) return null;
+    if (obj.senderId === localWindowId) return null;
     const payload = obj.payload as Record<string, unknown>;
-    return typeof payload.type === 'string' ? (payload as unknown as WorkspaceSyncEvent) : null;
+    if (typeof payload.sourceWindowId === 'string' && payload.sourceWindowId === localWindowId) {
+      return null;
+    }
+    return typeof payload.type === 'string'
+      ? ({ ...(payload as unknown as WorkspaceSyncEvent), sourceWindowId: (payload.sourceWindowId as string | undefined) ?? obj.senderId })
+      : null;
+  }
+  if (typeof obj.sourceWindowId === 'string' && obj.sourceWindowId === localWindowId) {
+    return null;
   }
   return typeof obj.type === 'string' ? (raw as WorkspaceSyncEvent) : null;
 }
 
 export async function emitWorkspaceSyncEvent(event: WorkspaceSyncEvent): Promise<void> {
-  const envelope: SyncEnvelope = { senderId: SENDER_ID, payload: event };
+  const payloadWithOrigin: WorkspaceSyncEvent = event.sourceWindowId
+    ? event
+    : { ...event, sourceWindowId: SENDER_ID };
+  const envelope: SyncEnvelope = { senderId: SENDER_ID, payload: payloadWithOrigin };
 
   if (isDesktopApp()) {
     try {

@@ -7,6 +7,7 @@ import {
   FileCode,
   Folder,
   FolderOpen,
+  Lock,
   Pencil,
   Plus,
   Radar,
@@ -24,11 +25,13 @@ import {
   filterMapTree,
   filterMapTreeByParamType,
   filterMapTreeBySource,
+  filterMapTreeByVisibility,
   findFolderPathsForMap,
   groupFolderTreesBySource,
   type MapFolderNode,
   type MapParamTypeFilter,
   type MapSourceFilter,
+  type VisFilterMode,
 } from '../editor';
 import type { DetailedContentVerdict, TableVerifyDiagnostic } from '../../lib/pairVerifyLocal';
 import { useMapStore } from '../../stores/useMapStore';
@@ -166,6 +169,7 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
                     : diag.status === 'flat_constant' || diag.status === 'axis_invalid'
                       ? 'bg-kiviWarn'
                       : 'bg-kiviRed';
+                const roSuffix = map.read_only ? ' [Read-Only]' : '';
                 return (
                   <li key={map.id} className="group flex items-center gap-0.5">
                     <button
@@ -173,8 +177,8 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
                       onClick={() => onSelectMap(map.id)}
                       title={
                         diag
-                          ? `${map.name} (${addrHex}, ${map.rows}x${map.cols}) - ${diag.reason}`
-                          : `${map.name} (${addrHex}, ${map.rows}x${map.cols})`
+                          ? `${map.name} (${addrHex}, ${map.rows}x${map.cols})${roSuffix} - ${diag.reason}`
+                          : `${map.name} (${addrHex}, ${map.rows}x${map.cols})${roSuffix}`
                       }
                       className={`flex min-w-0 flex-1 items-center justify-between gap-1 rounded px-2 py-1 text-left text-xs transition-colors ${
                         isSelected
@@ -187,6 +191,12 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
                           <span
                             aria-hidden="true"
                             className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`}
+                          />
+                        )}
+                        {map.read_only && (
+                          <Lock
+                            aria-label="Read-Only"
+                            className="h-2.5 w-2.5 shrink-0 text-kiviWarn"
                           />
                         )}
                         <span className="truncate">{map.name}</span>
@@ -271,6 +281,10 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   const [collapsedSections, setCollapsedSections] = useState<Set<string>>(() => new Set());
   const verificationVerdict = useMapStore((s) => s.verificationVerdict);
   const verifyWorkspaceDefinitions = useMapStore((s) => s.verifyWorkspaceDefinitions);
+  const visFilterMode = useMapStore((s) => s.visFilterMode);
+  const visLevelFilter = useMapStore((s) => s.visLevelFilter);
+  const setVisFilter = useMapStore((s) => s.setVisFilter);
+  const xdfSignatureMatch = useMapStore((s) => s.xdfSignatureMatch);
   const romLoaded = useMapStore((s) => s.romLoaded);
   const romData = useMapStore((s) => s.romData);
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
@@ -283,9 +297,13 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   );
   const sourceFlatMaps = useMemo(() => sourceTree.flatMap((g) => g.maps), [sourceTree]);
   const typeCounts = useMemo(() => countMapsByParamType(sourceFlatMaps), [sourceFlatMaps]);
-  const visibleTree = useMemo(
+  const typeTree = useMemo(
     () => filterMapTreeByParamType(sourceTree, paramTypeFilter),
     [sourceTree, paramTypeFilter]
+  );
+  const visibleTree = useMemo(
+    () => filterMapTreeByVisibility(typeTree, visFilterMode, visLevelFilter),
+    [typeTree, visFilterMode, visLevelFilter]
   );
   const folderTree = useMemo(() => buildMapFolderTree(visibleTree), [visibleTree]);
   const sourceSections = useMemo(() => groupFolderTreesBySource(visibleTree), [visibleTree]);
@@ -448,7 +466,8 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
         <input
           type="text"
           aria-label="Filter maps"
-          placeholder="Filter maps..."
+          placeholder="Filter (AND, OR, NOT, cat:, unit:, addr:)..."
+          title="Supports boolean expressions (AND, OR, NOT, -term, quotes) and prefixes: cat:, kind:, unit:, addr:"
           value={mapFilter}
           onChange={(e) => onChangeMapFilter(e.target.value)}
           className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent"
@@ -501,6 +520,48 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
               </button>
             );
           })}
+        </div>
+        <div
+          role="group"
+          data-testid="vis-level-filter"
+          aria-label="Filter by visibility level"
+          className="flex items-center gap-1 text-[10px]"
+        >
+          <span className="shrink-0 font-mono text-[9px] uppercase text-kiviMuted">Vis</span>
+          {(['all', 'max', 'exact'] as VisFilterMode[]).map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              onClick={() => setVisFilter(mode, visLevelFilter)}
+              className={`min-w-0 flex-1 rounded border px-1 py-0.5 font-mono transition-colors whitespace-nowrap ${
+                visFilterMode === mode
+                  ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
+                  : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
+              }`}
+              title={
+                mode === 'all'
+                  ? 'Show all visibility levels'
+                  : mode === 'max'
+                    ? 'Show levels <= target'
+                    : 'Show only exact level'
+              }
+            >
+              {mode === 'all' ? 'All' : mode === 'max' ? '<=Lv' : '=Lv'}
+            </button>
+          ))}
+          <select
+            aria-label="Visibility level threshold"
+            disabled={visFilterMode === 'all'}
+            value={visLevelFilter}
+            onChange={(e) => setVisFilter(visFilterMode, Number.parseInt(e.target.value, 10) || 0)}
+            className="h-5 w-11 shrink-0 rounded border border-kiviBorder bg-kiviBg px-1 font-mono text-[10px] text-kiviInk tabular-nums disabled:opacity-40"
+          >
+            {Array.from({ length: 11 }, (_, lv) => (
+              <option key={lv} value={lv}>
+                {lv}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -622,6 +683,28 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                 {verificationVerdict ? 'Re-verify' : 'Verify'}
               </button>
             </div>
+            {xdfSignatureMatch?.has_signatures && (
+              <div
+                data-testid="explorer-signature-badge"
+                title={
+                  xdfSignatureMatch.matched_patch_names.length > 0
+                    ? `Matched patches: ${xdfSignatureMatch.matched_patch_names.join(', ')}`
+                    : 'No default signature patch bytes matched this ROM'
+                }
+                className={`mt-1 flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                  xdfSignatureMatch.matched
+                    ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                    : 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
+                }`}
+              >
+                <span className="truncate">
+                  Def Signature: {xdfSignatureMatch.matched ? 'Matched' : 'Mismatch'}
+                </span>
+                <span className="shrink-0 tabular-nums">
+                  {xdfSignatureMatch.matched_patch_names.length} hit(s)
+                </span>
+              </div>
+            )}
           </div>
         )}
 

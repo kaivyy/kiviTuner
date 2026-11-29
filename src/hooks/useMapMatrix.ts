@@ -19,6 +19,7 @@ export interface UseMapMatrixResult {
   xAxisName: string;
   yAxisName: string;
   interpolationAxes: { x: number[] | null; y: number[] | null };
+  error: string | null;
   onChangeMatrix: (next: number[][]) => void;
   onPatchCells: (edits: CellWriteInput[], label?: string) => void;
   onPatchRawCells: (edits: CellWriteInput[], label?: string) => void;
@@ -56,6 +57,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     rawMatrix: number[][] | null;
   }>({ key: '', matrix: null, baseMatrix: null, rawMatrix: null });
 
+  const [matrixError, setMatrixError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
 
   const extractKey = mapDef
@@ -78,6 +80,11 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
 
   useEffect(() => {
     if (!mapDef || !hasRom || isPrimarySelected) {
+      if (!mapDef || !hasRom) {
+        reqSeqRef.current += 1;
+        setExtracted({ key: '', matrix: null, baseMatrix: null, rawMatrix: null });
+        setMatrixError(null);
+      }
       return;
     }
     const seq = ++reqSeqRef.current;
@@ -147,6 +154,14 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
   const onChangeMatrix = useCallback(
     (next: number[][]) => {
       if (!mapDef) return;
+      const prevSnap = !isPrimarySelected
+        ? {
+            key: extractKey,
+            matrix: resolvedMatrix,
+            baseMatrix: resolvedBaseMatrix,
+            rawMatrix: resolvedRawMatrix,
+          }
+        : null;
       if (!isPrimarySelected) {
         setExtracted({
           key: extractKey,
@@ -155,14 +170,30 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           rawMatrix: resolvedRawMatrix,
         });
       }
-      void useMapStore.getState().updateMatrix(mapDef, next);
+      setMatrixError(null);
+      void useMapStore
+        .getState()
+        .updateMatrix(mapDef, next)
+        .catch((err) => {
+          setMatrixError(err instanceof Error ? err.message : String(err));
+          if (prevSnap) setExtracted(prevSnap);
+        });
     },
-    [mapDef, isPrimarySelected, extractKey, resolvedBaseMatrix, resolvedRawMatrix]
+    [mapDef, isPrimarySelected, extractKey, resolvedMatrix, resolvedBaseMatrix, resolvedRawMatrix]
   );
 
   const onPatchCells = useCallback(
     (edits: CellWriteInput[], label?: string) => {
       if (!mapDef || edits.length === 0) return;
+      const prevSnap =
+        !isPrimarySelected && resolvedMatrix
+          ? {
+              key: extractKey,
+              matrix: resolvedMatrix,
+              baseMatrix: resolvedBaseMatrix,
+              rawMatrix: resolvedRawMatrix,
+            }
+          : null;
       if (!isPrimarySelected && resolvedMatrix) {
         const patched = resolvedMatrix.map((r) => [...r]);
         for (const edit of edits) {
@@ -182,7 +213,14 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           rawMatrix: resolvedRawMatrix,
         });
       }
-      void useMapStore.getState().patchActiveMapCells(mapDef, edits, label);
+      setMatrixError(null);
+      void useMapStore
+        .getState()
+        .patchActiveMapCells(mapDef, edits, label)
+        .catch((err) => {
+          setMatrixError(err instanceof Error ? err.message : String(err));
+          if (prevSnap) setExtracted(prevSnap);
+        });
     },
     [mapDef, isPrimarySelected, resolvedMatrix, extractKey, resolvedBaseMatrix, resolvedRawMatrix]
   );
@@ -190,6 +228,15 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
   const onPatchRawCells = useCallback(
     (edits: CellWriteInput[], label?: string) => {
       if (!mapDef || edits.length === 0) return;
+      const prevSnap =
+        !isPrimarySelected && resolvedRawMatrix
+          ? {
+              key: extractKey,
+              matrix: resolvedMatrix,
+              baseMatrix: resolvedBaseMatrix,
+              rawMatrix: resolvedRawMatrix,
+            }
+          : null;
       if (!isPrimarySelected && resolvedRawMatrix) {
         const patchedRaw = resolvedRawMatrix.map((r) => [...r]);
         for (const edit of edits) {
@@ -209,7 +256,14 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           rawMatrix: patchedRaw,
         });
       }
-      void useMapStore.getState().patchActiveMapRawCells(mapDef, edits, label);
+      setMatrixError(null);
+      void useMapStore
+        .getState()
+        .patchActiveMapRawCells(mapDef, edits, label)
+        .catch((err) => {
+          setMatrixError(err instanceof Error ? err.message : String(err));
+          if (prevSnap) setExtracted(prevSnap);
+        });
     },
     [mapDef, isPrimarySelected, resolvedMatrix, resolvedBaseMatrix, resolvedRawMatrix, extractKey]
   );
@@ -222,10 +276,16 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
       label?: string
     ): Promise<boolean> => {
       if (!mapDef) return false;
-      const ok = await useMapStore
-        .getState()
-        .patchMapAxis(mapDef, axisKind, newBreakpoints, resampleZ, label);
-      return ok;
+      setMatrixError(null);
+      try {
+        const ok = await useMapStore
+          .getState()
+          .patchMapAxis(mapDef, axisKind, newBreakpoints, resampleZ, label);
+        return ok;
+      } catch (err) {
+        setMatrixError(err instanceof Error ? err.message : String(err));
+        return false;
+      }
     },
     [mapDef]
   );
@@ -239,6 +299,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     xAxisName: axes.xAxisName,
     yAxisName: axes.yAxisName,
     interpolationAxes: axes.interpolationAxes,
+    error: matrixError,
     onChangeMatrix,
     onPatchCells,
     onPatchRawCells,

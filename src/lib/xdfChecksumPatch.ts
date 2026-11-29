@@ -3,6 +3,8 @@
  * matching crates/kivi-checksum/src/xdf_checksum.rs and crates/kivi-defs/src/patch.rs 1:1.
  */
 
+import type { PatchEntryOp, SignatureMatchResult } from '../types/kivi.ts';
+
 export interface XdfChecksumSpecInput {
   id: string;
   name: string;
@@ -13,6 +15,8 @@ export interface XdfChecksumSpecInput {
   sum_bits: number;
   little_endian: boolean;
   calculation_method: string;
+  plugin_module_id?: string | null;
+  filename?: string | null;
 }
 
 export interface XdfChecksumVerifyOutcome {
@@ -23,6 +27,8 @@ export interface XdfChecksumVerifyOutcome {
   store_address: number;
   stored: number;
   computed: number;
+  stored_hex?: string;
+  computed_hex?: string;
   width_bits: number;
   ok: boolean;
 }
@@ -32,6 +38,7 @@ export interface PatchEntryInput {
   address: number;
   patch_data: number[];
   base_data: number[];
+  op?: PatchEntryOp;
 }
 
 export interface PatchDefInput {
@@ -40,6 +47,11 @@ export interface PatchDefInput {
   category: string;
   description: string;
   entries: PatchEntryInput[];
+  flags?: number;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
+  is_default_signature?: boolean;
 }
 
 export type PatchStatus =
@@ -65,6 +77,7 @@ export function parseXdfCalcMethod(raw: string): XdfCalcMethod {
     case '0x0':
     case '0x00':
     case 'sum':
+    case 'sum1.0':
       return 'Sum';
     case '1':
     case '0x1':
@@ -73,6 +86,7 @@ export function parseXdfCalcMethod(raw: string): XdfCalcMethod {
     case 'twoscomplement':
     case '2s_complement':
     case 'twos':
+    case 'twoscomp1.0':
       return 'TwosComplement';
     case '2':
     case '0x2':
@@ -81,6 +95,7 @@ export function parseXdfCalcMethod(raw: string): XdfCalcMethod {
     case 'onescomplement':
     case '1s_complement':
     case 'ones':
+    case 'onescomp1.0':
       return 'OnesComplement';
     case '3':
     case '0x3':
@@ -112,65 +127,89 @@ export function parseXdfCalcMethod(raw: string): XdfCalcMethod {
   }
 }
 
-function maskForBits(bits: number): number {
-  if (bits === 8) return 0xff;
-  if (bits === 16) return 0xffff;
-  if (bits === 32) return 0xffffffff;
+const BUILTIN_PLUGIN_IDS = new Set([
+  '{910a3cf2-fcbb-4cc0-b3f6-1f0d724e7607}',
+  'builtin',
+  'built-in',
+  'sum1.0',
+  'twoscomp1.0',
+  'onescomp1.0',
+]);
+
+const BUILTIN_PLUGIN_FILENAMES = new Set([
+  'checksumbuiltin',
+  'checksumbuiltin.dll',
+  'tpchecksumplugin.dll',
+  'builtin',
+]);
+
+export function validateXdfChecksumPluginTs(
+  pluginModuleId?: string | null,
+  filename?: string | null
+): void {
+  const pid = pluginModuleId?.trim();
+  if (pid && !BUILTIN_PLUGIN_IDS.has(pid.toLowerCase())) {
+    throw new Error(
+      `External XDF checksum plugin '${pid}' is not natively supported in browser mode; choose an OEM engine in Checksums Workbench`
+    );
+  }
+  const fname = filename?.trim();
+  if (fname && !BUILTIN_PLUGIN_FILENAMES.has(fname.toLowerCase())) {
+    throw new Error(
+      `External XDF checksum plugin module '${fname}' cannot execute natively; choose an OEM engine in Checksums Workbench`
+    );
+  }
+}
+
+function maskForBitsBig(bits: number): bigint {
+  if (bits === 8) return 0xffn;
+  if (bits === 16) return 0xffffn;
+  if (bits === 32) return 0xffffffffn;
+  if (bits === 64) return 0xffffffffffffffffn;
   throw new Error(`unsupported sum_bits ${bits}`);
 }
 
-function readWord(buf: Uint8Array, off: number, bits: number, le: boolean): number {
-  const bytes = bits === 8 ? 1 : bits === 16 ? 2 : bits === 32 ? 4 : -1;
+function decodeWordChunkBig(
+  chunk: Uint8Array,
+  dataBytes: number,
+  le: boolean
+): bigint {
+  const padded = new Uint8Array(dataBytes);
+  if (le) {
+    padded.set(chunk, 0);
+    let val = 0n;
+    for (let i = dataBytes - 1; i >= 0; i--) {
+      val = (val << 8n) | BigInt(padded[i]);
+    }
+    return val;
+  }
+  padded.set(chunk, dataBytes - chunk.length);
+  let val = 0n;
+  for (let i = 0; i < dataBytes; i++) {
+    val = (val << 8n) | BigInt(padded[i]);
+  }
+  return val;
+}
+
+function readWordBig(buf: Uint8Array, off: number, bits: number, le: boolean): bigint {
+  const bytes = bits === 8 ? 1 : bits === 16 ? 2 : bits === 32 ? 4 : bits === 64 ? 8 : -1;
   if (bytes < 0) throw new Error(`unsupported XDF word width ${bits} bits`);
   if (off < 0 || off + bytes > buf.length) {
     throw new Error(`address 0x${off.toString(16).toUpperCase()} (${bytes} B) out of bounds for ROM length ${buf.length}`);
   }
-  if (bits === 8) return buf[off];
-  if (bits === 16) {
-    return le ? buf[off] | (buf[off + 1] << 8) : (buf[off] << 8) | buf[off + 1];
-  }
-  return le
-    ? ((buf[off] | (buf[off + 1] << 8) | (buf[off + 2] << 16) | (buf[off + 3] << 24)) >>> 0)
-    : (((buf[off] << 24) | (buf[off + 1] << 16) | (buf[off + 2] << 8) | buf[off + 3]) >>> 0);
+  return decodeWordChunkBig(buf.subarray(off, off + bytes), bytes, le);
 }
 
-function writeWord(buf: Uint8Array, off: number, bits: number, le: boolean, value: number): void {
-  const bytes = bits === 8 ? 1 : bits === 16 ? 2 : bits === 32 ? 4 : -1;
+function writeWordBig(buf: Uint8Array, off: number, bits: number, le: boolean, value: bigint): void {
+  const bytes = bits === 8 ? 1 : bits === 16 ? 2 : bits === 32 ? 4 : bits === 64 ? 8 : -1;
   if (bytes < 0) throw new Error(`unsupported XDF store width ${bits} bits`);
   if (off < 0 || off + bytes > buf.length) {
     throw new Error(`store address 0x${off.toString(16).toUpperCase()} out of bounds for ROM length ${buf.length}`);
   }
-  const u = value >>> 0;
-  if (bits === 8) {
-    buf[off] = u & 0xff;
-    return;
-  }
-  if (bits === 16) {
-    const b0 = u & 0xff;
-    const b1 = (u >>> 8) & 0xff;
-    if (le) {
-      buf[off] = b0;
-      buf[off + 1] = b1;
-    } else {
-      buf[off] = b1;
-      buf[off + 1] = b0;
-    }
-    return;
-  }
-  const b0 = u & 0xff;
-  const b1 = (u >>> 8) & 0xff;
-  const b2 = (u >>> 16) & 0xff;
-  const b3 = (u >>> 24) & 0xff;
-  if (le) {
-    buf[off] = b0;
-    buf[off + 1] = b1;
-    buf[off + 2] = b2;
-    buf[off + 3] = b3;
-  } else {
-    buf[off] = b3;
-    buf[off + 1] = b2;
-    buf[off + 2] = b1;
-    buf[off + 3] = b0;
+  const masked = value & maskForBitsBig(bits);
+  for (let i = 0; i < bytes; i++) {
+    const shift = BigInt((le ? i : bytes - 1 - i) * 8);
+    buf[off + i] = Number((masked >> shift) & 0xffn);
   }
 }
 
@@ -220,21 +259,27 @@ function crc32Ieee(data: Uint8Array): number {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-export function computeXdfChecksumTs(rom: Uint8Array, spec: XdfChecksumSpecInput): number {
+export function computeXdfChecksumBigInt(rom: Uint8Array, spec: XdfChecksumSpecInput): bigint {
+  validateXdfChecksumPluginTs(spec.plugin_module_id, spec.filename);
   if (spec.start_address > spec.end_address || spec.end_address >= rom.length || spec.start_address < 0) {
     throw new Error(
       `XDF checksum '${spec.name}' range 0x${spec.start_address.toString(16).toUpperCase()}..=0x${spec.end_address.toString(16).toUpperCase()} out of bounds for ${rom.length} B ROM`
     );
   }
   const method = parseXdfCalcMethod(spec.calculation_method);
-  const sumMask = maskForBits(spec.sum_bits);
-  if (spec.data_bits !== 8 && spec.data_bits !== 16 && spec.data_bits !== 32) {
+  const sumMask = maskForBitsBig(spec.sum_bits);
+  if (spec.data_bits !== 8 && spec.data_bits !== 16 && spec.data_bits !== 32 && spec.data_bits !== 64) {
     throw new Error(`unsupported data_bits ${spec.data_bits}`);
   }
   const dataBytes = spec.data_bits / 8;
   const storeBytes = spec.sum_bits / 8;
   const storeStart = spec.store_address;
   const storeEndExcl = storeStart + storeBytes;
+  if (storeStart < 0 || storeEndExcl > rom.length) {
+    throw new Error(
+      `XDF checksum '${spec.name}' store address 0x${storeStart.toString(16).toUpperCase()} (${storeBytes} B) out of bounds for ${rom.length} B ROM`
+    );
+  }
 
   if (method === 'Crc16Ccitt' || method === 'Crc16Arc' || method === 'Crc32Ieee') {
     const filtered: number[] = [];
@@ -243,43 +288,69 @@ export function computeXdfChecksumTs(rom: Uint8Array, spec: XdfChecksumSpecInput
       filtered.push(rom[addr]);
     }
     const bytes = new Uint8Array(filtered);
-    if (method === 'Crc16Ccitt') return (crc16Ccitt(bytes) & sumMask) >>> 0;
-    if (method === 'Crc16Arc') return (crc16Arc(bytes) & sumMask) >>> 0;
-    return (crc32Ieee(bytes) & sumMask) >>> 0;
+    let crc = 0n;
+    if (method === 'Crc16Ccitt') crc = BigInt(crc16Ccitt(bytes));
+    else if (method === 'Crc16Arc') crc = BigInt(crc16Arc(bytes));
+    else crc = BigInt(crc32Ieee(bytes));
+    return crc & sumMask;
   }
 
-  let acc = 0;
-  for (let addr = spec.start_address; addr + dataBytes - 1 <= spec.end_address; addr += dataBytes) {
-    if (addr + dataBytes > storeStart && addr < storeEndExcl) continue;
-    const word = readWord(rom, addr, spec.data_bits, spec.little_endian);
-    if (method === 'Xor') {
-      acc = (acc ^ word) >>> 0;
-    } else {
-      acc = (acc + word) >>> 0;
+  let acc = 0n;
+  const chunkBuf = new Uint8Array(dataBytes);
+  let addr = spec.start_address;
+  while (addr <= spec.end_address) {
+    const remaining = spec.end_address - addr + 1;
+    const take = Math.min(dataBytes, remaining);
+    let allStored = true;
+    for (let k = 0; k < take; k++) {
+      const byteAddr = addr + k;
+      if (byteAddr >= storeStart && byteAddr < storeEndExcl) {
+        chunkBuf[k] = 0;
+      } else {
+        chunkBuf[k] = rom[byteAddr];
+        allStored = false;
+      }
     }
+    if (!allStored) {
+      const word = decodeWordChunkBig(chunkBuf.subarray(0, take), dataBytes, spec.little_endian);
+      if (method === 'Xor') {
+        acc ^= word;
+      } else {
+        acc += word;
+      }
+    }
+    addr += dataBytes;
   }
-  const raw = (acc & sumMask) >>> 0;
-  if (method === 'TwosComplement') return ((~raw + 1) & sumMask) >>> 0;
-  if (method === 'OnesComplement') return (~raw & sumMask) >>> 0;
+
+  const raw = acc & sumMask;
+  if (method === 'TwosComplement') return (~raw + 1n) & sumMask;
+  if (method === 'OnesComplement') return (~raw) & sumMask;
   return raw;
+}
+
+export function computeXdfChecksumTs(rom: Uint8Array, spec: XdfChecksumSpecInput): number {
+  return Number(computeXdfChecksumBigInt(rom, spec));
 }
 
 export function verifyXdfChecksumTs(
   rom: Uint8Array,
   spec: XdfChecksumSpecInput
 ): XdfChecksumVerifyOutcome {
-  const computed = computeXdfChecksumTs(rom, spec);
-  const stored = readWord(rom, spec.store_address, spec.sum_bits, spec.little_endian);
+  const computedBig = computeXdfChecksumBigInt(rom, spec);
+  const storedBig = readWordBig(rom, spec.store_address, spec.sum_bits, spec.little_endian);
+  const hexWidth = spec.sum_bits / 4;
   return {
     id: spec.id,
     name: spec.name,
     start_address: spec.start_address,
     end_address: spec.end_address,
     store_address: spec.store_address,
-    stored,
-    computed,
+    stored: Number(storedBig),
+    computed: Number(computedBig),
+    stored_hex: `0x${storedBig.toString(16).toUpperCase().padStart(hexWidth, '0')}`,
+    computed_hex: `0x${computedBig.toString(16).toUpperCase().padStart(hexWidth, '0')}`,
     width_bits: spec.sum_bits,
-    ok: stored === computed,
+    ok: storedBig === computedBig,
   };
 }
 
@@ -289,8 +360,8 @@ export function repairXdfChecksumsTs(
 ): { repaired: Uint8Array; results: XdfChecksumVerifyOutcome[] } {
   const out = new Uint8Array(rom);
   for (const spec of specs) {
-    const computed = computeXdfChecksumTs(out, spec);
-    writeWord(out, spec.store_address, spec.sum_bits, spec.little_endian, computed);
+    const computed = computeXdfChecksumBigInt(out, spec);
+    writeWordBig(out, spec.store_address, spec.sum_bits, spec.little_endian, computed);
   }
   const results = specs.map((spec) => verifyXdfChecksumTs(out, spec));
   return { repaired: out, results };
@@ -299,6 +370,40 @@ export function repairXdfChecksumsTs(
 function bytesEqualSlice(buf: Uint8Array, offset: number, expected: number[]): boolean {
   for (let i = 0; i < expected.length; i++) {
     if (buf[offset + i] !== expected[i]) return false;
+  }
+  return true;
+}
+
+function entryIsAppliedTs(
+  rom: Uint8Array,
+  address: number,
+  patchData: number[],
+  baseData: number[],
+  op: PatchEntryOp = 'overwrite'
+): boolean {
+  if (patchData.length === 0 || address + patchData.length > rom.length) return false;
+  const hasBase = baseData.length === patchData.length && !patchData.every((v, i) => v === baseData[i]);
+  for (let i = 0; i < patchData.length; i++) {
+    const cur = rom[address + i];
+    const pat = patchData[i];
+    const base = baseData[i] ?? 0;
+    switch (op) {
+      case 'overwrite':
+        if (cur !== pat) return false;
+        break;
+      case 'lor':
+        if (hasBase ? cur !== (base | pat) : (cur & pat) !== pat) return false;
+        break;
+      case 'land':
+        if (hasBase ? cur !== (base & pat) : (cur & ~pat) !== 0) return false;
+        break;
+      case 'lxor':
+        if (!hasBase || cur !== (base ^ pat)) return false;
+        break;
+      case 'lclr':
+        if (hasBase ? cur !== (base & ~pat) : (cur & pat) !== 0) return false;
+        break;
+    }
   }
   return true;
 }
@@ -316,7 +421,9 @@ export function inspectPatchStatusTs(rom: Uint8Array, patch: PatchDefInput): Pat
     }
   }
   const allApplied = patch.entries.every(
-    (e) => e.patch_data.length > 0 && bytesEqualSlice(rom, e.address, e.patch_data)
+    (e) =>
+      e.patch_data.length > 0 &&
+      entryIsAppliedTs(rom, e.address, e.patch_data, e.base_data, e.op ?? 'overwrite')
   );
   if (allApplied) return 'Applied';
 
@@ -330,6 +437,9 @@ export function inspectPatchStatusTs(rom: Uint8Array, patch: PatchDefInput): Pat
 }
 
 export function applyPatchSafeTs(rom: Uint8Array, patch: PatchDefInput, revert: boolean): Uint8Array {
+  if (patch.read_only) {
+    throw new Error(`Patch '${patch.name}' is marked Read-Only and cannot be applied or reverted`);
+  }
   if (patch.entries.length === 0) {
     throw new Error(`Patch '${patch.name}' has no patch entries`);
   }
@@ -363,8 +473,43 @@ export function applyPatchSafeTs(rom: Uint8Array, patch: PatchDefInput, revert: 
     }
   } else {
     for (const entry of patch.entries) {
-      out.set(entry.patch_data, entry.address);
+      const op = entry.op ?? 'overwrite';
+      for (let i = 0; i < entry.patch_data.length; i++) {
+        const idx = entry.address + i;
+        const p = entry.patch_data[i] & 0xff;
+        if (op === 'lor') out[idx] = (out[idx] | p) & 0xff;
+        else if (op === 'land') out[idx] = (out[idx] & p) & 0xff;
+        else if (op === 'lxor') out[idx] = (out[idx] ^ p) & 0xff;
+        else if (op === 'lclr') out[idx] = (out[idx] & ~p) & 0xff;
+        else out[idx] = p;
+      }
     }
   }
   return out;
+}
+
+export function matchDefaultDefSignaturesTs(
+  rom: Uint8Array,
+  patches: PatchDefInput[]
+): SignatureMatchResult {
+  const sigPatches = patches.filter((p) => Boolean(p.is_default_signature) && p.entries.length > 0);
+  if (sigPatches.length === 0) {
+    return { has_signatures: false, matched: false, matched_patch_names: [] };
+  }
+  const matchedNames: string[] = [];
+  for (const patch of sigPatches) {
+    const ok = patch.entries.every(
+      (e) =>
+        e.patch_data.length > 0 &&
+        e.address >= 0 &&
+        e.address + e.patch_data.length <= rom.length &&
+        bytesEqualSlice(rom, e.address, e.patch_data)
+    );
+    if (ok) matchedNames.push(patch.name);
+  }
+  return {
+    has_signatures: true,
+    matched: matchedNames.length > 0,
+    matched_patch_names: matchedNames,
+  };
 }

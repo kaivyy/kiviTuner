@@ -1,6 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './romBridge.ts';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
+import type { XdfWorkspacePayload } from '../xdf/xdfHelpers.ts';
 import type {
   CoupledLinkRecord,
   ProjectCommitSummary,
@@ -21,6 +22,7 @@ export interface ImportedKiviProjectResult {
   commits: ProjectCommitSummary[];
   maps: MapDef[];
   coupled_links: CoupledLinkRecord[];
+  xdf_details?: XdfWorkspacePayload | null;
 }
 
 export async function bridgeProjectCommitSnapshot(

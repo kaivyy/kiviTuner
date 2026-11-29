@@ -16,6 +16,8 @@ pub mod gauges;
 pub mod catalog;
 pub mod definition;
 pub mod ast;
+pub mod bulk_edit;
+pub mod csv_import;
 pub mod expr;
 pub mod float_map;
 pub mod interp;

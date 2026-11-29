@@ -298,8 +298,7 @@ impl SimulatorInner {
             _ => false,
         };
 
-        let mut frame = if is_stale && state.last_frame.is_some() {
-            let mut f = state.last_frame.clone().unwrap();
+        let mut frame = if let (true, Some(mut f)) = (is_stale, state.last_frame.clone()) {
             f.timestamp_ms = timestamp_ms;
             f.sequence = step;
             f.status_flags.stale_sample = true;

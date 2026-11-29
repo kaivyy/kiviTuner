@@ -146,6 +146,7 @@ fn auto_port_across_shifted_synthetic_and_real_suzuki_roms() {
             dtype: DType::U16,
             endian: Endian::Little,
             scaling: Scaling::default(),
+            ..Default::default()
         }],
         flags: vec![FlagDef {
             id: "f_opt".to_string(),
@@ -155,6 +156,7 @@ fn auto_port_across_shifted_synthetic_and_real_suzuki_roms() {
             dtype: DType::U8,
             mask: 0x01,
             endian: Endian::Little,
+            ..Default::default()
         }],
         ..Default::default()
     };

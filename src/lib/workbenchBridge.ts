@@ -8,9 +8,30 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './tauriBridge.ts';
 import type { ScanProgressEvent, UndoStatus } from './bridge/windowBridge.ts';
-import type { ConstantDef, DType, Endian, FlagDef, MapDef } from '../types/kivi.ts';
-import { applyPatchSafeTs, inspectPatchStatusTs } from './xdfChecksumPatch.ts';
-import { parseXdfFull } from './xdfParser.ts';
+import type {
+  ConstantDef,
+  DType,
+  Endian,
+  FlagDef,
+  MapDef,
+  PatchDef,
+  PatchEntryDef,
+  SignatureMatchResult,
+  XdfChecksumDef,
+} from '../types/kivi.ts';
+import {
+  applyPatchSafeTs,
+  inspectPatchStatusTs,
+  matchDefaultDefSignaturesTs,
+} from './xdfChecksumPatch.ts';
+import {
+  definitionsToWorkspaceMaps,
+  parseXdfFull,
+  type XdfWorkspacePayload,
+} from './xdfParser.ts';
+import { bulkEditMapsTs, type BulkEditOp, type BulkEditReport } from './xdfBulkEdit.ts';
+import { parseDelimitedXdfTs } from './csvXdfImport.ts';
+import { detectCircularReferencesTs } from './equationEval.ts';
 import { interpolateMatrixRegionTs } from './interpolation.ts';
 
 export interface BlindAxis {
@@ -127,32 +148,7 @@ export interface DamosImportSummary {
   entries: DamosEntrySummary[];
 }
 
-export interface PatchEntryDef {
-  name: string;
-  address: number;
-  patch_data: number[];
-  base_data: number[];
-}
-
-export interface PatchDef {
-  id: string;
-  name: string;
-  category: string;
-  description: string;
-  entries: PatchEntryDef[];
-}
-
-export interface XdfChecksumDef {
-  id: string;
-  name: string;
-  start_address: number;
-  end_address: number;
-  store_address: number;
-  data_bits: number;
-  sum_bits: number;
-  little_endian: boolean;
-  calculation_method: string;
-}
+export type { PatchDef, PatchEntryDef, XdfChecksumDef };
 
 export interface XdfFullDefinitions {
   maps: MapDef[];
@@ -404,8 +400,8 @@ export async function bridgeParseXdfFullDetails(xml: string): Promise<XdfFullDef
       maps: defs.maps,
       constants: defs.constants,
       flags: defs.flags,
-      patches: defs.patches,
-      checksums: defs.checksums,
+      patches: defs.patches ?? [],
+      checksums: defs.checksums ?? [],
     };
   }
   return await invoke<XdfFullDefinitions>('parse_xdf_full_details', { xml });
@@ -596,4 +592,123 @@ export function bitsSignedToDtype(bits: number, signed: boolean): DType {
 
 export function littleBoolToEndian(little: boolean): Endian {
   return little ? 'little' : 'big';
+}
+
+export async function bridgeParseDelimitedXdf(
+  content: string,
+  delimiter?: string,
+  applyToWorkspace = true
+): Promise<XdfWorkspacePayload> {
+  if (isDesktopApp()) {
+    return await invoke<XdfWorkspacePayload>('parse_delimited_xdf_cmd', {
+      content,
+      delimiter: delimiter ?? null,
+      applyToWorkspace,
+    });
+  }
+  const defs = parseDelimitedXdfTs(content, delimiter);
+  const maps = definitionsToWorkspaceMaps(defs);
+  return {
+    maps,
+    patches: defs.patches ?? [],
+    checksums: defs.checksums ?? [],
+    functions: defs.functions ?? [],
+    header: defs.header,
+    lookup_tables: defs.lookup_tables,
+    sync_groups: defs.sync_groups,
+    includes: defs.includes,
+    include_overrides: defs.include_overrides,
+    merges: defs.merges,
+    signature_match: null,
+  };
+}
+
+export async function bridgeBulkEditMaps(
+  maps: MapDef[],
+  targetIds: string[] | null,
+  op: BulkEditOp,
+  forceReadOnly = false
+): Promise<{ report: BulkEditReport; maps: MapDef[] }> {
+  if (isDesktopApp()) {
+    return await invoke<{ report: BulkEditReport; maps: MapDef[]; maps_revision: number }>(
+      'bulk_edit_workspace_maps_cmd',
+      { targetIds, op, forceReadOnly }
+    );
+  }
+  return bulkEditMapsTs(maps, targetIds, op, forceReadOnly);
+}
+
+export async function bridgeDetectCircularRefs(maps: MapDef[]): Promise<string[]> {
+  if (isDesktopApp()) {
+    return await invoke<string[]>('detect_xdf_circular_refs_cmd', { maps });
+  }
+  return detectCircularReferencesTs(maps);
+}
+
+export interface AdxSummary {
+  title: string;
+  author: string;
+  baud: number;
+  commands: Array<{ id: string; title: string }>;
+  values: Array<{ id: string; title: string; units: string }>;
+  bitmasks: Array<{ id: string; title: string }>;
+  lookup_tables: Array<{ id: string; title: string; entries: Array<{ input: string; output: string }> }>;
+  state_trackers: Array<{ id: string; title: string }>;
+  trouble_code_tables: Array<{ id: string; title: string }>;
+}
+
+export function parseAdxLocalPreview(bytes: Uint8Array): AdxSummary {
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x05 &&
+    bytes[1] === 0x22 &&
+    bytes[2] === 0x97 &&
+    bytes[3] === 0x00
+  ) {
+    throw new Error('ADX definition is encrypted and cannot be parsed in plain XML mode');
+  }
+  const text =
+    bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe
+      ? new TextDecoder('utf-16le').decode(bytes.subarray(2))
+      : new TextDecoder('utf-8').decode(bytes);
+  const titleMatch = text.match(/<title>([\s\S]*?)<\/title>/i);
+  const authorMatch = text.match(/<author>([\s\S]*?)<\/author>/i);
+  const baudMatch = text.match(/<baud>(\d+)<\/baud>/i);
+  const countMatches = (tag: string) =>
+    Array.from(text.matchAll(new RegExp(`<${tag}\\b([^>]*)>`, 'gi'))).map((m, idx) => {
+      const attrs = m[1] ?? '';
+      const id = attrs.match(/\bid\s*=\s*"([^"]*)"/i)?.[1] ?? `${tag}_${idx + 1}`;
+      const title = attrs.match(/\btitle\s*=\s*"([^"]*)"/i)?.[1] ?? id;
+      const units = attrs.match(/\bunits\s*=\s*"([^"]*)"/i)?.[1] ?? '';
+      return { id, title, units };
+    });
+  return {
+    title: titleMatch?.[1]?.trim() || 'ADX Telemetry Definition',
+    author: authorMatch?.[1]?.trim() || '',
+    baud: baudMatch ? Number.parseInt(baudMatch[1], 10) || 0 : 0,
+    commands: countMatches('ADXCSENDCOMMAND'),
+    values: countMatches('ADXVALUE'),
+    bitmasks: countMatches('ADXBITMASK'),
+    lookup_tables: countMatches('ADXLOOKUPTABLE').map((t) => ({ ...t, entries: [] })),
+    state_trackers: countMatches('ADXSTATETRACKER'),
+    trouble_code_tables: countMatches('ADXTROUBLECODES'),
+  };
+}
+
+export async function bridgeParseAdxDefinition(bytes: Uint8Array): Promise<AdxSummary> {
+  if (isDesktopApp()) {
+    return await invoke<AdxSummary>('parse_adx_definition_cmd', {
+      bytes: Array.from(bytes),
+    });
+  }
+  return parseAdxLocalPreview(bytes);
+}
+
+export function checkLocalSignatureMatch(
+  romData: Uint8Array | null,
+  patches: PatchDef[]
+): SignatureMatchResult | null {
+  if (!romData || patches.length === 0) return null;
+  const res = matchDefaultDefSignaturesTs(romData, patches);
+  return res.has_signatures ? res : null;
 }

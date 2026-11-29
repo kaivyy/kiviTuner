@@ -7,7 +7,6 @@
 //! - `laplacian_energy`: 5-point discrete Laplacian curvature energy.
 //! - `delta_xy_ratio`: mixed second difference `Δxy` — **descriptor only, never a gate**.
 
-use crate::scan_metrics::smoothness as canonical_smoothness_fn;
 use serde::{Deserialize, Serialize};
 
 /// Regularity and separability descriptors for a 2-D matrix (`rows >= 2, cols >= 2`).
@@ -27,66 +26,80 @@ pub struct P23Descriptors {
     pub delta_xy_ratio: f64,
 }
 
-/// Computes all P2.3 finite-difference descriptors on a rectangular 2-D matrix.
-///
-/// Returns `None` if `rows < 2`, `cols < 2`, or any row length mismatches `cols`.
-pub fn compute_p23_descriptors(grid: &[Vec<f64>]) -> Option<P23Descriptors> {
-    let rows = grid.len();
-    if rows < 2 {
-        return None;
-    }
-    let cols = grid[0].len();
-    if cols < 2 || grid.iter().any(|r| r.len() != cols) {
+/// Computes all P2.3 finite-difference descriptors directly from a contiguous row-major slice
+/// (`vals.len() == rows * cols`) without nested per-row `Vec<f64>` allocations.
+pub fn compute_p23_descriptors_flat(
+    vals: &[f64],
+    rows: usize,
+    cols: usize,
+    grads_scratch: &mut Vec<f64>,
+) -> Option<P23Descriptors> {
+    if rows < 2 || cols < 2 || vals.len() != rows * cols {
         return None;
     }
 
-    let n = (rows * cols) as f64;
-    let sum: f64 = grid.iter().flat_map(|r| r.iter()).sum();
+    let n = vals.len() as f64;
+    let sum: f64 = vals.iter().sum();
     let mean = sum / n;
-    let var: f64 = grid
-        .iter()
-        .flat_map(|r| r.iter())
-        .map(|v| (v - mean) * (v - mean))
-        .sum::<f64>()
-        / n;
+    let var: f64 = vals.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / n;
     let denom = var.sqrt() + 1e-5;
 
-    let canonical_smoothness = canonical_smoothness_fn(grid);
+    let mut dx_sum = 0.0;
+    let mut dy_sum = 0.0;
+    for r in 0..rows {
+        let row = &vals[r * cols..(r + 1) * cols];
+        for c in 0..cols - 1 {
+            dx_sum += (row[c + 1] - row[c]).abs();
+        }
+    }
+    for r in 0..rows - 1 {
+        let r0 = &vals[r * cols..(r + 1) * cols];
+        let r1 = &vals[(r + 1) * cols..(r + 2) * cols];
+        for c in 0..cols {
+            dy_sum += (r1[c] - r0[c]).abs();
+        }
+    }
+    let dx_mean = dx_sum / ((rows * (cols - 1)) as f64);
+    let dy_mean = dy_sum / (((rows - 1) * cols) as f64);
+    let canonical_smoothness = (dx_mean + dy_mean) / denom;
 
-    // Gradient magnitude ||(Δx, Δy)||_2 on overlapping pairs [0..rows-1] x [0..cols-1].
-    let mut grads = Vec::with_capacity((rows - 1) * (cols - 1));
+    grads_scratch.clear();
+    let pair_cap = (rows - 1) * (cols - 1);
+    if grads_scratch.capacity() < pair_cap {
+        grads_scratch.reserve(pair_cap - grads_scratch.capacity());
+    }
     let mut dxy_sum = 0.0;
     for r in 0..rows - 1 {
+        let r0 = &vals[r * cols..(r + 1) * cols];
+        let r1 = &vals[(r + 1) * cols..(r + 2) * cols];
         for c in 0..cols - 1 {
-            let dx = grid[r][c + 1] - grid[r][c];
-            let dy = grid[r + 1][c] - grid[r][c];
-            grads.push((dx * dx + dy * dy).sqrt() / denom);
-            let dxy = (grid[r + 1][c + 1] - grid[r + 1][c]) - (grid[r][c + 1] - grid[r][c]);
+            let dx = r0[c + 1] - r0[c];
+            let dy = r1[c] - r0[c];
+            grads_scratch.push((dx * dx + dy * dy).sqrt() / denom);
+            let dxy = (r1[c + 1] - r1[c]) - dx;
             dxy_sum += dxy.abs();
         }
     }
-    let pair_count = grads.len() as f64;
-    let grad_mean = grads.iter().sum::<f64>() / pair_count;
+    let pair_count = grads_scratch.len() as f64;
+    let grad_mean = grads_scratch.iter().sum::<f64>() / pair_count;
     let delta_xy_ratio = (dxy_sum / pair_count) / denom;
 
-    grads.sort_by(|a, b| a.total_cmp(b));
-    let grad_max = *grads.last().unwrap_or(&0.0);
-    let p95_idx = ((grads.len() as f64 * 0.95).ceil() as usize)
+    grads_scratch.sort_by(|a, b| a.total_cmp(b));
+    let grad_max = *grads_scratch.last().unwrap_or(&0.0);
+    let p95_idx = ((grads_scratch.len() as f64 * 0.95).ceil() as usize)
         .saturating_sub(1)
-        .min(grads.len() - 1);
-    let grad_p95 = grads[p95_idx];
+        .min(grads_scratch.len() - 1);
+    let grad_p95 = grads_scratch[p95_idx];
 
-    // 5-point discrete Laplacian L[r,c] = M[r,c+1] + M[r,c-1] + M[r+1,c] + M[r-1,c] - 4*M[r,c].
     let laplacian_energy = if rows >= 3 && cols >= 3 {
         let mut lap_sum = 0.0;
         let interior = ((rows - 2) * (cols - 2)) as f64;
         for r in 1..rows - 1 {
+            let prev = &vals[(r - 1) * cols..r * cols];
+            let curr = &vals[r * cols..(r + 1) * cols];
+            let next = &vals[(r + 1) * cols..(r + 2) * cols];
             for c in 1..cols - 1 {
-                let lap = grid[r][c + 1]
-                    + grid[r][c - 1]
-                    + grid[r + 1][c]
-                    + grid[r - 1][c]
-                    - 4.0 * grid[r][c];
+                let lap = curr[c + 1] + curr[c - 1] + next[c] + prev[c] - 4.0 * curr[c];
                 lap_sum += lap.abs();
             }
         }
@@ -103,6 +116,27 @@ pub fn compute_p23_descriptors(grid: &[Vec<f64>]) -> Option<P23Descriptors> {
         laplacian_energy,
         delta_xy_ratio,
     })
+}
+
+/// Computes all P2.3 finite-difference descriptors on a rectangular 2-D matrix.
+///
+/// Returns `None` if `rows < 2`, `cols < 2`, or any row length mismatches `cols`.
+pub fn compute_p23_descriptors(grid: &[Vec<f64>]) -> Option<P23Descriptors> {
+    let rows = grid.len();
+    if rows < 2 {
+        return None;
+    }
+    let cols = grid[0].len();
+    if cols < 2 || grid.iter().any(|r| r.len() != cols) {
+        return None;
+    }
+
+    let mut flat = Vec::with_capacity(rows * cols);
+    for row in grid {
+        flat.extend_from_slice(row);
+    }
+    let mut scratch = Vec::new();
+    compute_p23_descriptors_flat(&flat, rows, cols, &mut scratch)
 }
 
 #[cfg(test)]

@@ -4,6 +4,27 @@ All notable changes to kiviTuner are documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Full extended XDF XML definition specification parity across Rust (`crates/kivi-defs`, `crates/kivi-checksum`) and TypeScript (`src/lib/xdfParser.ts`, `src/lib/exportHelpers.ts`, `src/stores/useMapStore.ts`): `<XDFLOOKUPTABLE>` (`<TABLEENTRY>`/`<ROW>`), `<VALUELOOKUPREF>` (including strict `Lookup Only` `0x04` lock), `<SYNCGROUP>`/`<SYNCEDITEM>`, `<INCLUDE>`/`<INCLUDEOVERRIDE>`, `<MERGE>`, `vis_level` (`0..10`), `fine_step`/`coarse_step`, `read_only` (`base_flags 0x02`), `PLUGINMODULEID`/`FILENAME` checksum metadata, `Default Def Signature` patch verification, and bitwise patch operations (`lor`/`land`/`lxor`/`lclr`).
+- Character-delimited CSV/TSV XDF importer and auto-detection (`crates/kivi-defs/src/csv_import.rs`, `src/lib/csvXdfImport.ts`) supporting canonical `ObjType` (`0` header reset, `5` Scalar, `6` Flag, `7` Table, `8` Function) and header aliases.
+- Full `.adx` definition parser, XML attribute unescaping, stream framer, auto-linking helper, and script evaluator (`crates/kivi-telemetry/src/adx` and local `src/lib/workbenchBridge.ts` preview), surfaced inside Calibration Workbench `DefinitionsTab`.
+- Boolean & prefix Map Explorer search engine (`src/components/editor/searchSyntax.ts`), interactive `Vis` filter (`All | <=Lv | =Lv` + `0..10`), atomic `SYNCGROUP` peer propagation with in-DOM confirmation banner across `HeatmapTable` & `ScalarFlagEditor`, `Fine`/`Coarse` step presets, Calibration Workbench `Batch Tools` (`Shift Address`, `Set Visibility`, `Set Endian`, `Set Signed`, `Set Category`, `Force RO`, `Check Circular Refs`), float round-trip check, and updated Chapters 1-4 of `How To Use` (`howToUseData.ts`).
+- Bitwise `NOR` (`!|`), `NAND` (`!&`), and semicolon (`;`) argument separator parity across both Rust (`crates/kivi-defs/src/ast.rs`) and TypeScript (`src/lib/equationEval.ts`).
+
+- Shared Ford `.phf` container parser in `crates/kivi-core/src/phf.rs` and `crates/kivi-formats/src/phf.rs` wired into `kivi-flashing` and `Smart Import` (`SmartFileKind::Phf`), removing duplicate binary record parsing.
+- MIT `openremap-core` MCU instruction-set architecture detector (`crates/kivi-scanner/src/mcu_arch.rs`: `C166` DPP/MOV/JMPR, `MCS-51` DPTR/LJMP/LCALL, `MCS-96` LDB/JBS) integrated into ECU fingerprinting alongside `TriCore` scoring.
+- Structured 12-Domain Multi-ECU Capability Matrix (`crates/kivi-flashing/src/ecu_capabilities.rs`, `get_ecu_capability_matrix_cmd`, `ecuCapabilitiesBridge.ts`, `EcuCapabilitiesPanel.tsx`) surfaced inside `Calibration Workbench -> ECU Tools` with explicit `BlockedHardwareUnavailable` gating for live physical flashing.
+- `XdfMergeControls` UI (`<INCLUDE>` / `<MERGE>` preview & apply) inside `Calibration Workbench -> DefinitionsTab`, case-exact `AND`/`OR`/`NOT` boolean search filter wired into `BinDiffModal`, and CSV importer support for `DType::F32` (`*FloatingPt`), scalar `X*` column fallback, and `ObjType == 0` headers.
+- Live `AdxDriver` (`src-tauri/src/adx_driver.rs`), extended `.adx` parser (`BYTESTRING`, `PORTDEF`, dashboard/list/histogram/monitor metadata, 32-bit `ADXCScript` `checksum(start, end, mode)`, 1-arg `text_append_num`, `text_append_hex`, `buf_save`), `SmartBatchImportOutcome.adx_links`, and browser preview support in `smartImport.ts`.
+
+### Improved
+
+- Refactored `TelemetryManager` (`src-tauri/src/telemetry_manager.rs`) and `DatalogManager` (`src-tauri/src/datalog_manager.rs`) to drop locks before async I/O or lock acquisitions, eliminated remaining runtime `.unwrap()` panics across backend crates, added generation-tracked inflight maps in `HexdumpView.tsx`, and cleared stale `zoomSlice` buffers on zoom-out in `KiviWaveform.tsx`.
+- Aligned `menuModel.ts` layout preset IDs (`standard`, `split_3d`, `split_waveform`, `full_waveform`, `full_3d`, `memory_map`), aligned ECU driver profile IDs (`obd2:auto`, `ini_serial`, `obd2_wifi`, `adx_serial`, `j2534`), wired `onCellMath(op)` operations (`add`/`subtract`/`scale`/`set`), wired global `Ctrl+Shift+C` (Commit Snapshot) & `Ctrl+Alt+Z` (Rollback Changes) shortcuts, and synced `howToUseData.ts`, `getting-started.md`, and detached `StandaloneWindowHost` XDF metadata.
+
+- Refactored all source files strictly exceeding 1,500 lines into cohesive submodules with unchanged formulas, algorithms, race-condition sequence guards, and re-exported public APIs across `useMapStore`, `xdf`, `App.tsx`, `window_io`, `HeatmapTable`, `flash_commands`, `scan_oem_structs`, `xdfParser`, `Surface3DView`, and `adx`.
+
 ## [0.1.3] - 2026-11-28
 
 Multi-document detachable studio tabs, resizable panels and split views, floating 3D HUD controls, horizontal scroll strips, and table/hex editing polish ([v0.1.3 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.3)).

@@ -1,5 +1,6 @@
 use crc32fast::Hasher;
 use kivi_core::types::Endian;
+use serde::{Deserialize, Serialize};
 
 /// Calculates sum of bytes modulo 256.
 pub fn sum_modulo_256(data: &[u8]) -> u8 {
@@ -166,4 +167,64 @@ pub fn crc8_maxim(data: &[u8], init: u8) -> u8 {
         }
     }
     crc
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BinEofCrc32Report {
+    pub payload_len: usize,
+    pub stored_crc32: u32,
+    pub computed_crc32: u32,
+    pub valid: bool,
+    pub little_endian: bool,
+}
+
+/// Verifies a trailing 4-byte IEEE 802.3 CRC32 footer over `data[..len - 4]`.
+pub fn verify_bin_eof_crc32(data: &[u8], little_endian: bool) -> Result<BinEofCrc32Report, String> {
+    if data.len() < 5 {
+        return Err("Binary must contain at least 5 bytes (payload + 4-byte EOF CRC32 trailer)".to_string());
+    }
+    let split = data.len() - 4;
+    let payload = &data[..split];
+    let tail = [data[split], data[split + 1], data[split + 2], data[split + 3]];
+    let stored_crc32 = if little_endian {
+        u32::from_le_bytes(tail)
+    } else {
+        u32::from_be_bytes(tail)
+    };
+    let computed_crc32 = compute_crc32(payload);
+    Ok(BinEofCrc32Report {
+        payload_len: split,
+        stored_crc32,
+        computed_crc32,
+        valid: stored_crc32 == computed_crc32,
+        little_endian,
+    })
+}
+
+/// Returns a new binary buffer with the 4-byte IEEE 802.3 CRC32 footer appended.
+pub fn append_bin_eof_crc32(data: &[u8], little_endian: bool) -> Vec<u8> {
+    let crc = compute_crc32(data);
+    let mut out = Vec::with_capacity(data.len() + 4);
+    out.extend_from_slice(data);
+    let bytes = if little_endian {
+        crc.to_le_bytes()
+    } else {
+        crc.to_be_bytes()
+    };
+    out.extend_from_slice(&bytes);
+    out
+}
+
+/// Recomputes and writes the trailing 4-byte IEEE 802.3 CRC32 footer in place.
+pub fn repair_bin_eof_crc32(data: &[u8], little_endian: bool) -> Result<Vec<u8>, String> {
+    let rep = verify_bin_eof_crc32(data, little_endian)?;
+    let mut out = data.to_vec();
+    let bytes = if little_endian {
+        rep.computed_crc32.to_le_bytes()
+    } else {
+        rep.computed_crc32.to_be_bytes()
+    };
+    let split = out.len() - 4;
+    out[split..].copy_from_slice(&bytes);
+    Ok(out)
 }

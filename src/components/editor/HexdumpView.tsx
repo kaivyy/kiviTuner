@@ -95,9 +95,9 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const pagesRef = useRef<Map<number, Uint8Array>>(new Map());
-  const inflightRef = useRef<Set<number>>(new Set());
+  const inflightRef = useRef<Map<number, number>>(new Map());
   const origPagesRef = useRef<Map<number, Uint8Array>>(new Map());
-  const origInflightRef = useRef<Set<number>>(new Set());
+  const origInflightRef = useRef<Map<number, number>>(new Map());
   const pageGenRef = useRef<number>(0);
   const searchSeqRef = useRef<number>(0);
   const committedEditRef = useRef<boolean>(false);
@@ -180,8 +180,8 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     }
 
     for (const pageIdx of neededPages) {
-      if (!pagesRef.current.has(pageIdx) && !inflightRef.current.has(pageIdx)) {
-        inflightRef.current.add(pageIdx);
+      if (!pagesRef.current.has(pageIdx) && inflightRef.current.get(pageIdx) !== gen) {
+        inflightRef.current.set(pageIdx, gen);
         const offset = pageIdx * PAGE_SIZE;
         const length = Math.min(PAGE_SIZE, effectiveLength - offset);
         void bridgeReadRomWindow(offset, length, data)
@@ -198,7 +198,9 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
             setCacheVersion((v) => v + 1);
           })
           .finally(() => {
-            inflightRef.current.delete(pageIdx);
+            if (inflightRef.current.get(pageIdx) === gen) {
+              inflightRef.current.delete(pageIdx);
+            }
           });
       }
 
@@ -207,9 +209,9 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
         romLoaded &&
         !originalRomData &&
         !origPagesRef.current.has(pageIdx) &&
-        !origInflightRef.current.has(pageIdx)
+        origInflightRef.current.get(pageIdx) !== gen
       ) {
-        origInflightRef.current.add(pageIdx);
+        origInflightRef.current.set(pageIdx, gen);
         const offset = pageIdx * PAGE_SIZE;
         const length = Math.min(PAGE_SIZE, effectiveLength - offset);
         void bridgeReadOriginalRomWindow(offset, length, null)
@@ -226,7 +228,9 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
             setCacheVersion((v) => v + 1);
           })
           .finally(() => {
-            origInflightRef.current.delete(pageIdx);
+            if (origInflightRef.current.get(pageIdx) === gen) {
+              origInflightRef.current.delete(pageIdx);
+            }
           });
       }
     }

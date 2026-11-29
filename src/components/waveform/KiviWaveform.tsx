@@ -184,6 +184,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     const samplesPerPixel = Math.max(1, zoom) / width;
 
     let cancelled = false;
+    setZoomSlice(null);
     void bridgeGetWaveformBuckets(
       startByte,
       endByte,
@@ -198,7 +199,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       void bridgeReadRomWindow(startByte, sliceLen, null).then((bytes) => {
         if (!cancelled) setZoomSlice({ start: startByte, bytes });
       });
-    } else if (data && data.length > 0) {
+    } else {
       setZoomSlice(null);
     }
 

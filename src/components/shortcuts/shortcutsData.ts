@@ -71,6 +71,27 @@ export const SHORTCUTS_REGISTRY: ShortcutItem[] = [
     description: 'Switch between single table, split 2D+3D, or full surface view',
   },
   {
+    id: 'nav-commit-project',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Shift', 'C'],
+    action: 'Commit Project Snapshot',
+    description: 'Record a named checkpoint of current binary byte deltas',
+  },
+  {
+    id: 'nav-rollback-project',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Alt', 'Z'],
+    action: 'Rollback Changes',
+    description: 'Revert modified calibration bytes back to original loaded ROM',
+  },
+  {
+    id: 'nav-redo',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Y'],
+    action: 'Redo Calibration Edit',
+    description: 'Reapply undone calibration changes (Ctrl+Shift+Z also supported)',
+  },
+  {
     id: 'nav-shortcuts',
     category: 'Navigation & Workspace',
     keys: ['F1'],

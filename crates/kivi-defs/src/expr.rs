@@ -290,6 +290,92 @@ pub fn dtype_numeric_bounds(dtype: DType) -> (f64, f64, bool) {
     }
 }
 
+/// Returns `Ok(true)` if inverting and re-evaluating `equation` on `dtype` samples
+/// round-trips accurately, or `Ok(false)` when edits may lose precision (e.g. non-invertible curves).
+pub fn validate_float_roundtrip(equation: &str, samples: &[f64]) -> Result<bool, ExprError> {
+    let eq = equation.trim();
+    if eq.is_empty() || eq.eq_ignore_ascii_case("x") || eq.eq_ignore_ascii_case("[x]") {
+        return Ok(true);
+    }
+    let test_points = if samples.is_empty() {
+        &[1.0_f64, 10.0, 42.5, 100.0][..]
+    } else {
+        samples
+    };
+    for &raw in test_points {
+        let phys = evaluate_scaling(eq, raw)?;
+        let solved = invert_scaling(eq, phys)?;
+        let tol = 1e-4 * (1.0 + raw.abs());
+        if (solved - raw).abs() > tol {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Detects circular variable or axis link references across `defs` (`id -> dependency`).
+pub fn detect_circular_references(defs: &crate::model::Definitions) -> Vec<String> {
+    use std::collections::{HashMap, HashSet};
+
+    let mut graph: HashMap<String, Vec<String>> = HashMap::new();
+    for m in &defs.maps {
+        let Some(ref uid) = m.unique_id else {
+            continue;
+        };
+        let mut deps = Vec::new();
+        for v in &m.math_vars {
+            if v.kind == "link" {
+                if let Some(ref target) = v.link_id {
+                    deps.push(target.clone());
+                }
+            }
+        }
+        for ax in [&m.x_axis, &m.y_axis].into_iter().flatten() {
+            if let Some(ref target) = ax.link_obj_id {
+                deps.push(target.clone());
+            }
+        }
+        if !deps.is_empty() {
+            graph.insert(uid.clone(), deps);
+        }
+    }
+
+    let mut cycles = Vec::new();
+    let mut visited = HashSet::new();
+    let mut active = HashSet::new();
+
+    fn dfs(
+        node: &str,
+        graph: &HashMap<String, Vec<String>>,
+        visited: &mut HashSet<String>,
+        active: &mut HashSet<String>,
+        cycles: &mut Vec<String>,
+    ) {
+        if active.contains(node) {
+            if !cycles.iter().any(|c| c == node) {
+                cycles.push(node.to_string());
+            }
+            return;
+        }
+        if visited.contains(node) {
+            return;
+        }
+        visited.insert(node.to_string());
+        active.insert(node.to_string());
+        if let Some(neighbors) = graph.get(node) {
+            for next in neighbors {
+                dfs(next, graph, visited, active, cycles);
+            }
+        }
+        active.remove(node);
+    }
+
+    for k in graph.keys() {
+        dfs(k, &graph, &mut visited, &mut active, &mut cycles);
+    }
+    cycles
+}
+
 /// Inverts `physical_value` into the closest valid raw representation for `dtype`.
 ///
 /// For `DType::F32` skips integer rounding. For integer types, clamps into
@@ -334,6 +420,36 @@ pub fn invert_scaling_for_dtype(
     Ok(best)
 }
 
+/// Extracts raw unscaled numeric cell values directly from `rom` using [`crate::model::cell_byte_offset`]
+/// and explicit signed stride bounds validation.
+pub fn extract_raw_matrix_from_bytes(rom: &[u8], map_def: &MapDef) -> Result<Vec<Vec<f64>>, String> {
+    let bytes_per_elem = map_def.dtype.byte_size();
+    let rows = map_def.rows.max(1);
+    let cols = map_def.cols.max(1);
+    let mut matrix = Vec::with_capacity(rows);
+    for r in 0..rows {
+        let mut row = Vec::with_capacity(cols);
+        for c in 0..cols {
+            let off = crate::model::cell_byte_offset(map_def, r, c, bytes_per_elem);
+            if off < 0 {
+                return Err(format!(
+                    "Map '{}' cell ({r},{c}) at offset {off} resolves before byte 0",
+                    map_def.name
+                ));
+            }
+            let val = kivi_core::xdf_primitives::decode_rom_raw_scalar(
+                rom,
+                off as usize,
+                map_def.dtype,
+                map_def.endian,
+            )?;
+            row.push(val);
+        }
+        matrix.push(row);
+    }
+    Ok(matrix)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,5 +467,46 @@ mod tests {
         // Zero-truncation bug in previous evalexpr `(1/128)*X` is fixed:
         assert!((evaluate_scaling("(1/128) * X", 256.0).unwrap() - 2.0).abs() < 1e-12);
         assert!((invert_scaling("(1/128) * X", 2.0).unwrap() - 256.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn validates_float_roundtrip_and_circular_refs() {
+        assert!(validate_float_roundtrip("X * 0.5 + 10", &[2.0, 20.0, 80.0]).unwrap());
+        // Constant non-invertible expression should fail or be caught cleanly:
+        assert!(validate_float_roundtrip("5", &[1.0, 2.0]).is_ok());
+
+        let defs = crate::model::Definitions {
+            maps: vec![
+                MapDef {
+                    id: "a".to_string(),
+                    unique_id: Some("0x10".to_string()),
+                    math_vars: vec![MathVarDef {
+                        id: "V1".to_string(),
+                        kind: "link".to_string(),
+                        address: None,
+                        size_bits: 8,
+                        flags: 0,
+                        link_id: Some("0x20".to_string()),
+                    }],
+                    ..Default::default()
+                },
+                MapDef {
+                    id: "b".to_string(),
+                    unique_id: Some("0x20".to_string()),
+                    math_vars: vec![MathVarDef {
+                        id: "V2".to_string(),
+                        kind: "link".to_string(),
+                        address: None,
+                        size_bits: 8,
+                        flags: 0,
+                        link_id: Some("0x10".to_string()),
+                    }],
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let cycles = detect_circular_references(&defs);
+        assert!(!cycles.is_empty(), "expected circular ref detection");
     }
 }

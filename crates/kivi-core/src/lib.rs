@@ -1,15 +1,18 @@
 pub mod address_translation;
 pub mod bin_export;
+pub mod dtc;
 pub mod flash_target;
 pub mod hash;
 pub mod hex_export;
 pub mod hex_ingest;
 pub mod ingest;
 pub mod memory_map;
+pub mod phf;
 pub mod sector;
 pub mod types;
 pub mod undo_history;
 pub mod verify;
+pub mod xdf_primitives;
 
 pub use flash_target::{
     describe_flash_target, is_block_write_safe, FlashBlockDescriptor, FlashBlockType,

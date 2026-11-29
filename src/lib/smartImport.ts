@@ -13,12 +13,21 @@ import { parseKiviProjectBundleJson } from './kiviProject.ts';
 import { isDesktopApp } from './bridge/romBridge.ts';
 import type { OemChecksumReport } from './bridge/ecuToolsBridge.ts';
 import type { RomSessionSummary } from './bridge/windowBridge.ts';
-import { definitionsToWorkspaceMaps, parseXdfFull } from './xdfParser.ts';
+import {
+  definitionsToWorkspaceMaps,
+  parseXdfFull,
+  type XdfWorkspacePayload,
+} from './xdfParser.ts';
+import { parseDelimitedXdfTs } from './csvXdfImport.ts';
+import { matchDefaultDefSignaturesTs } from './xdfChecksumPatch.ts';
+import { parseAdxLocalPreview, type AdxSummary } from './workbenchBridge.ts';
+import type { SignatureMatchResult } from '../types/kivi.ts';
 
 export type SmartFileKind =
   | 'raw_binary'
   | 'hex_srec'
   | 'xdf'
+  | 'csv_xdf'
   | 'a2l'
   | 'damos'
   | 'kp_pack'
@@ -26,10 +35,12 @@ export type SmartFileKind =
   | 'ecu_ini'
   | 'ols_project'
   | 'vbf'
+  | 'phf'
   | 'sgo'
   | 'frf_odx'
   | 'kivi_project'
   | 'datalog_csv'
+  | 'adx'
   | 'unknown';
 
 export type SmartFileCategory = 'rom' | 'definition' | 'project' | 'telemetry' | 'unknown';
@@ -81,6 +92,16 @@ export interface SmartBatchImportOutcome {
   localProjectJson?: string | null;
   /** Browser helper field holding CSV datalog text when imported locally. */
   localDatalogCsv?: string | null;
+  /** Browser helper field holding extended XDF metadata when imported locally. */
+  localXdfMeta?: Omit<XdfWorkspacePayload, 'maps'> | null;
+  /** Matched XDF Default Def Signature summary when supplied. */
+  signature_match?: SignatureMatchResult | null;
+  /** Desktop backend full XDF workspace payload (patches, checksums, functions, extended metadata). */
+  xdf_details?: XdfWorkspacePayload | null;
+  /** Parsed ADX telemetry acquisition definition summary when an .adx file is imported. */
+  adx_document?: AdxSummary | null;
+  /** Auto-linked XDF parameter -> ADX channel pairs derived from <DALINK>. */
+  adx_links?: Array<[string, string]>;
 }
 
 export type PortMethod =
@@ -160,10 +181,12 @@ export function categoryForKind(kind: SmartFileKind): SmartFileCategory {
     case 'raw_binary':
     case 'hex_srec':
     case 'vbf':
+    case 'phf':
     case 'sgo':
     case 'frf_odx':
       return 'rom';
     case 'xdf':
+    case 'csv_xdf':
     case 'a2l':
     case 'damos':
     case 'kp_pack':
@@ -174,6 +197,7 @@ export function categoryForKind(kind: SmartFileKind): SmartFileCategory {
     case 'kivi_project':
       return 'project';
     case 'datalog_csv':
+    case 'adx':
       return 'telemetry';
     case 'unknown':
       return 'unknown';
@@ -188,6 +212,10 @@ export function formatSmartFileKindLabel(kind: SmartFileKind): string {
       return 'Intel HEX / Motorola S-Record';
     case 'xdf':
       return 'XDF Calibration Definition';
+    case 'csv_xdf':
+      return 'Delimited CSV Parameter Table';
+    case 'adx':
+      return 'ADX Telemetry Acquisition Definition';
     case 'a2l':
       return 'ASAP2 / A2L Definition';
     case 'damos':
@@ -202,6 +230,8 @@ export function formatSmartFileKindLabel(kind: SmartFileKind): string {
       return 'OLS Project Container';
     case 'vbf':
       return 'VBF Flash Container';
+    case 'phf':
+      return 'Ford PHF Calibration Container';
     case 'sgo':
       return 'SGO Flash Container';
     case 'frf_odx':
@@ -402,6 +432,12 @@ export function sniffFileKindLocal(
     return { kind: 'xdf', confidence: 0.99, reason: 'Matched XDFFORMAT calibration definition header' };
   }
   if (
+    headLower.includes('<adxformat') ||
+    (ext === 'adx' && bytes.length >= 4 && bytes[0] === 0x05 && bytes[1] === 0x22)
+  ) {
+    return { kind: 'adx', confidence: 0.98, reason: 'Matched ADX telemetry acquisition definition' };
+  }
+  if (
     (headLower.includes('<rom') || headLower.includes('<ecuxml')) &&
     (headLower.includes('<table') || headLower.includes('<scaling') || headLower.includes('<romid'))
   ) {
@@ -433,11 +469,23 @@ export function sniffFileKindLocal(
   ) {
     return { kind: 'ecu_ini', confidence: 0.95, reason: 'Matched ECU INI configuration sections' };
   }
+  if (
+    (headLower.includes('objtype') && headLower.includes('zoffset')) ||
+    (['csv', 'tsv', 'txt'].includes(ext) && headLower.includes('zoffsethex') && headLower.includes('name'))
+  ) {
+    return {
+      kind: 'csv_xdf',
+      confidence: 0.95,
+      reason: 'Detected delimited CSV/TSV parameter table with ObjType/ZOffsetHex columns',
+    };
+  }
   if (['csv', 'tsv', 'log'].includes(ext)) {
     return { kind: 'datalog_csv', confidence: 0.85, reason: 'Detected delimited log file' };
   }
 
   switch (ext) {
+    case 'adx':
+      return { kind: 'adx', confidence: 0.85, reason: 'Identified ADX definition by extension' };
     case 'xdf':
       return { kind: 'xdf', confidence: 0.85, reason: 'Identified XDF definition by extension' };
     case 'a2l':
@@ -453,6 +501,8 @@ export function sniffFileKindLocal(
       return { kind: 'kivi_project', confidence: 0.88, reason: 'Identified kiviTuner project by extension' };
     case 'vbf':
       return { kind: 'vbf', confidence: 0.85, reason: 'Identified VBF archive by extension' };
+    case 'phf':
+      return { kind: 'phf', confidence: 0.85, reason: 'Identified Ford PHF container by extension' };
     case 'sgo':
       return { kind: 'sgo', confidence: 0.85, reason: 'Identified SGO archive by extension' };
     case 'frf':
@@ -510,6 +560,19 @@ export async function bridgeInspectFileSmart(
       const maps = definitionsToWorkspaceMaps(defs);
       detected_tables = defs.maps.length + defs.constants.length + defs.flags.length;
       summary_label = `${detected_tables} definitions`;
+      if (activeRom && activeRom.length > 0 && maps.length > 0) {
+        verification = verifyTablesDetailedLocal(activeRom, maps);
+      }
+    } catch {
+      // Leave unparsed count at 0 for caller warning
+    }
+  } else if (kind === 'csv_xdf' && raw.length > 0) {
+    try {
+      const csvText = decodeUtf8OrLatin1(raw);
+      const defs = parseDelimitedXdfTs(csvText);
+      const maps = definitionsToWorkspaceMaps(defs);
+      detected_tables = defs.maps.length + defs.constants.length + defs.flags.length;
+      summary_label = `${detected_tables} CSV definitions`;
       if (activeRom && activeRom.length > 0 && maps.length > 0) {
         verification = verifyTablesDetailedLocal(activeRom, maps);
       }
@@ -583,6 +646,10 @@ export async function bridgeImportFilesBatchSmart(
   let finalVerification: DetailedContentVerdict | null = null;
   let localProjectJson: string | null = null;
   let localDatalogCsv: string | null = null;
+  let localXdfMeta: Omit<XdfWorkspacePayload, 'maps'> | null = null;
+  let signatureMatch: SignatureMatchResult | null = null;
+  let adxDocument: AdxSummary | null = null;
+  let adxLinks: Array<[string, string]> = [];
   const warnings: string[] = [];
   const errors: string[] = [];
   const inspections: SmartFileInspection[] = [];
@@ -596,6 +663,19 @@ export async function bridgeImportFilesBatchSmart(
           localProjectJson = json;
           activeRom = bundle.currentRom;
           activeMaps = bundle.maps;
+          if (bundle.xdfMeta) {
+            localXdfMeta = {
+              patches: bundle.xdfMeta.xdfPatches ?? [],
+              checksums: bundle.xdfMeta.xdfChecksums ?? [],
+              functions: bundle.xdfMeta.xdfFunctions ?? [],
+              header: bundle.xdfMeta.xdfHeaderMeta ?? undefined,
+              lookup_tables: bundle.xdfMeta.xdfLookupTables ?? [],
+              sync_groups: bundle.xdfMeta.xdfSyncGroups ?? [],
+              includes: bundle.xdfMeta.xdfIncludes ?? [],
+              merges: bundle.xdfMeta.xdfMerges ?? [],
+              signature_match: bundle.xdfMeta.xdfSignatureMatch ?? null,
+            };
+          }
           loaded_project = true;
           loaded_rom = true;
           loaded_definitions = true;
@@ -650,6 +730,10 @@ export async function bridgeImportFilesBatchSmart(
           const xml = decodeUtf8OrLatin1(item.raw);
           const defs = parseXdfFull(xml);
           const parsedMaps = definitionsToWorkspaceMaps(defs);
+          if (activeRom && defs.patches && defs.patches.length > 0) {
+            const sig = matchDefaultDefSignaturesTs(activeRom, defs.patches);
+            if (sig.has_signatures) signatureMatch = sig;
+          }
           const verdict = activeRom ? verifyTablesDetailedLocal(activeRom, parsedMaps) : null;
           if (verdict) finalVerification = verdict;
           if (verdict?.match_level === 'mismatch' && !item.input.force_apply) {
@@ -661,6 +745,18 @@ export async function bridgeImportFilesBatchSmart(
           } else {
             activeMaps = parsedMaps;
             loaded_definitions = true;
+            localXdfMeta = {
+              patches: defs.patches ?? [],
+              checksums: defs.checksums ?? [],
+              functions: defs.functions ?? [],
+              header: defs.header,
+              lookup_tables: defs.lookup_tables,
+              sync_groups: defs.sync_groups,
+              includes: defs.includes,
+              include_overrides: defs.include_overrides,
+              merges: defs.merges,
+              signature_match: signatureMatch,
+            };
           }
           inspections.push({
             file_name: item.input.file_name,
@@ -677,24 +773,111 @@ export async function bridgeImportFilesBatchSmart(
         } catch (err) {
           errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
         }
+      } else if (item.kind === 'csv_xdf') {
+        try {
+          const text = decodeUtf8OrLatin1(item.raw);
+          const defs = parseDelimitedXdfTs(text);
+          const parsedMaps = definitionsToWorkspaceMaps(defs);
+          const verdict = activeRom ? verifyTablesDetailedLocal(activeRom, parsedMaps) : null;
+          if (verdict) finalVerification = verdict;
+          activeMaps = parsedMaps;
+          loaded_definitions = true;
+          inspections.push({
+            file_name: item.input.file_name,
+            kind: item.kind,
+            category: item.category,
+            confidence: item.confidence,
+            byte_size: item.raw.length,
+            reason: item.reason,
+            verification: verdict,
+            detected_tables: parsedMaps.length,
+            summary_label: `${parsedMaps.length} CSV definitions`,
+            needs_base_address: false,
+          });
+        } catch (err) {
+          errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
       } else {
         errors.push(`${item.input.file_name}: ${formatSmartFileKindLabel(item.kind)} parsing requires the desktop app`);
       }
     } else if (item.category === 'telemetry') {
-      localDatalogCsv = decodeUtf8OrLatin1(item.raw);
-      loaded_datalog = true;
-      inspections.push({
-        file_name: item.input.file_name,
-        kind: item.kind,
-        category: item.category,
-        confidence: item.confidence,
-        byte_size: item.raw.length,
-        reason: item.reason,
-        verification: null,
-        detected_tables: 0,
-        summary_label: null,
-        needs_base_address: false,
-      });
+      if (item.kind === 'adx') {
+        try {
+          const parsedAdx = parseAdxLocalPreview(item.raw);
+          adxDocument = parsedAdx;
+          loaded_datalog = true;
+          const links: Array<[string, string]> = [];
+          for (const m of activeMaps) {
+            if (m.da_link_id) {
+              const hit = parsedAdx.values.find(
+                (v) =>
+                  v.id.toLowerCase() === m.da_link_id!.toLowerCase() ||
+                  v.title.toLowerCase() === m.da_link_id!.toLowerCase()
+              );
+              if (hit) links.push([m.id, hit.id]);
+            }
+            for (const ax of [m.x_axis, m.y_axis]) {
+              if (ax?.da_link_id) {
+                const hit = parsedAdx.values.find(
+                  (v) =>
+                    v.id.toLowerCase() === ax.da_link_id!.toLowerCase() ||
+                    v.title.toLowerCase() === ax.da_link_id!.toLowerCase()
+                );
+                if (hit) links.push([`${m.id}:axis`, hit.id]);
+              }
+            }
+          }
+          adxLinks = links;
+          if (links.length > 0) {
+            warnings.push(
+              `Auto-linked ${links.length} XDF parameter(s) to ADX '${parsedAdx.title}'`
+            );
+          }
+          inspections.push({
+            file_name: item.input.file_name,
+            kind: item.kind,
+            category: item.category,
+            confidence: item.confidence,
+            byte_size: item.raw.length,
+            reason: item.reason,
+            verification: null,
+            detected_tables: parsedAdx.values.length,
+            summary_label: `${parsedAdx.values.length} values, ${parsedAdx.commands.length} commands`,
+            needs_base_address: false,
+          });
+        } catch (err) {
+          errors.push(
+            `${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`
+          );
+          inspections.push({
+            file_name: item.input.file_name,
+            kind: item.kind,
+            category: item.category,
+            confidence: item.confidence,
+            byte_size: item.raw.length,
+            reason: item.reason,
+            verification: null,
+            detected_tables: 0,
+            summary_label: null,
+            needs_base_address: false,
+          });
+        }
+      } else {
+        localDatalogCsv = decodeUtf8OrLatin1(item.raw);
+        loaded_datalog = true;
+        inspections.push({
+          file_name: item.input.file_name,
+          kind: item.kind,
+          category: item.category,
+          confidence: item.confidence,
+          byte_size: item.raw.length,
+          reason: item.reason,
+          verification: null,
+          detected_tables: 0,
+          summary_label: null,
+          needs_base_address: false,
+        });
+      }
     } else {
       errors.push(`Unrecognized file format: '${item.input.file_name}'`);
     }
@@ -736,6 +919,10 @@ export async function bridgeImportFilesBatchSmart(
     localRomBytes: loaded_rom ? activeRom : null,
     localProjectJson,
     localDatalogCsv,
+    localXdfMeta,
+    signature_match: signatureMatch,
+    adx_document: adxDocument,
+    adx_links: adxLinks,
   };
 }
 

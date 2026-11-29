@@ -58,6 +58,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     startRecording,
     stopRecording,
     exportDatalogCsv,
+    exportDatalogXdl,
     importDatalogCsv,
     startPlayback,
     pausePlayback,
@@ -102,21 +103,35 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     }
   };
 
+  const triggerTextDownload = (content: string, mime: string, filename: string) => {
+    const blob = new Blob([content], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   const handleExportCsv = async () => {
     try {
       const csv = await exportDatalogCsv();
       if (!csv) return;
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'kivi_datalog_session.csv';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      triggerTextDownload(csv, 'text/csv;charset=utf-8;', 'kivi_datalog_session.csv');
     } catch (err) {
       console.warn('Failed to export datalog CSV:', err);
+    }
+  };
+
+  const handleExportXdl = async () => {
+    try {
+      const xdl = await exportDatalogXdl();
+      if (!xdl) return;
+      triggerTextDownload(xdl, 'application/xml;charset=utf-8;', 'kivi_datalog_session.xdl');
+    } catch (err) {
+      console.warn('Failed to export datalog XDL:', err);
     }
   };
 
@@ -438,7 +453,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
               type="file"
               ref={csvFileInputRef}
               onChange={handleImportCsvFile}
-              accept=".csv"
+              accept=".csv,.xdl"
               className="hidden"
             />
 
@@ -484,7 +499,21 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
               <span>Export CSV</span>
             </button>
 
-            {/* Import CSV */}
+            {/* Export XDL */}
+            <button
+              onClick={handleExportXdl}
+              disabled={!toolbarStates.canExport}
+              className={`flex items-center gap-1.5 whitespace-nowrap rounded px-3 py-1 text-xs font-semibold transition-colors ${
+                toolbarStates.canExport
+                  ? 'border border-kiviAccent/50 bg-kiviAccent/15 text-kiviAccent hover:bg-kiviAccent/25'
+                  : 'bg-kiviBg text-kiviMuted border border-kiviBorder cursor-not-allowed opacity-50'
+              }`}
+            >
+              <Download className="h-3 w-3 shrink-0" />
+              <span>Export XDL</span>
+            </button>
+
+            {/* Import CSV / XDL */}
             <button
               onClick={() => csvFileInputRef.current?.click()}
               disabled={!toolbarStates.canImport}
@@ -495,7 +524,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
               }`}
             >
               <Upload className="h-3 w-3 shrink-0" />
-              <span>Import CSV</span>
+              <span>Import CSV/XDL</span>
             </button>
           </div>
 

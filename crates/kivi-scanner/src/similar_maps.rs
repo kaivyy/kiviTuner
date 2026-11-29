@@ -697,6 +697,18 @@ pub fn discover_parallel_map_groups(
     min_pearson_r: f64,
     max_nrmse: f64,
 ) -> Vec<ParallelMapGroup> {
+    let layouts: Vec<SimilarMapLayoutSpec> = maps.iter().copied().map(SimilarMapLayoutSpec::from).collect();
+    discover_parallel_map_layouts(rom, &layouts, min_pearson_r, max_nrmse)
+}
+
+/// Clusters compatible layout-complete maps (`F32`, `column_major`, bit-stride aware)
+/// into synchronized twin / parallel map groups.
+pub fn discover_parallel_map_layouts(
+    rom: &[u8],
+    maps: &[SimilarMapLayoutSpec],
+    min_pearson_r: f64,
+    max_nrmse: f64,
+) -> Vec<ParallelMapGroup> {
     #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
     struct BucketKey {
         rows: usize,
@@ -704,17 +716,19 @@ pub fn discover_parallel_map_groups(
         cell_bits: u16,
         little_endian: bool,
         is_signed: bool,
+        is_float: bool,
+        column_major: bool,
     }
 
     struct DecodedMap {
-        spec: SimilarMapSpec,
+        spec: SimilarMapLayoutSpec,
         vals: Vec<f64>,
         span: f64,
     }
 
     let mut buckets: BTreeMap<BucketKey, Vec<DecodedMap>> = BTreeMap::new();
     for &spec in maps {
-        let Some(vals) = decode_map_flat(rom, &spec) else {
+        let Some(vals) = decode_map_layout_flat(rom, &spec) else {
             continue;
         };
         if vals.len() < 2 {
@@ -729,6 +743,8 @@ pub fn discover_parallel_map_groups(
             cell_bits: spec.cell_bits,
             little_endian: spec.little_endian,
             is_signed: spec.is_signed,
+            is_float: spec.is_float,
+            column_major: spec.column_major,
         };
         buckets.entry(key).or_default().push(DecodedMap { spec, vals, span });
     }
@@ -801,6 +817,21 @@ pub fn discover_parallel_map_groups(
         g.group_id = idx + 1;
     }
     raw_groups
+}
+
+/// Discovers twin / parallel calibration map groups across full workspace `MapDef` entries (including IEEE F32 maps).
+pub fn discover_twin_map_candidates_in_defs(
+    rom: &[u8],
+    defs: &[kivi_defs::model::MapDef],
+    min_pearson_r: f64,
+    max_nrmse: f64,
+) -> Vec<ParallelMapGroup> {
+    let layouts: Vec<SimilarMapLayoutSpec> = defs
+        .iter()
+        .filter(|m| m.rows * m.cols >= 2)
+        .map(SimilarMapLayoutSpec::from)
+        .collect();
+    discover_parallel_map_layouts(rom, &layouts, min_pearson_r, max_nrmse)
 }
 
 /// Transfers calibration modifications from `source` onto `target_orig` using `mode`.

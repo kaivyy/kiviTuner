@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { Cpu, KeyRound, ShieldAlert, Search, FileCode2, ShieldCheck, Usb } from 'lucide-react';
 import {
   bridgeCheckMotoWriteBoundaries,
+  bridgeCheckEcuCoherence,
+  bridgeVerifyBinEofCrc32,
+  bridgeDiscoverWorkspaceTwinMaps,
   bridgeComputeOemSeedKey,
+  bridgeDecodeVin,
   bridgeExportIntelHex,
   bridgeExportSrec,
   bridgeFingerprintEcuRom,
@@ -16,6 +20,8 @@ import {
   bridgeScanDtcTables,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type {
+  BinEofCrc32Report,
+  CoherenceReport,
   DensoDescriptorMapHit,
   DtcTableCandidate,
   EcuFingerprint,
@@ -26,8 +32,11 @@ import type {
   SeedKeyEngineInfo,
   SeedKeyResult,
   StockRomMatchReport,
+  TwinMapGroup,
+  VinDecodeInfo,
 } from '../../../lib/bridge/ecuToolsBridge';
 import { useMapStore } from '../../../stores/useMapStore';
+import { EcuCapabilitiesPanel } from './EcuCapabilitiesPanel';
 
 export interface EcuToolsTabProps {
   rom: Uint8Array | null;
@@ -52,6 +61,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   }, [activeDocId]);
 
   const [fingerprint, setFingerprint] = useState<EcuFingerprint | null>(null);
+  const [coherence, setCoherence] = useState<CoherenceReport | null>(null);
   const [densoHits, setDensoHits] = useState<DensoDescriptorMapHit[]>([]);
   const [dtcTables, setDtcTables] = useState<DtcTableCandidate[]>([]);
 
@@ -81,6 +91,10 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const [ostrichVersion, setOstrichVersion] = useState<OstrichVersion | null>(null);
   const [ostrichTx, setOstrichTx] = useState<OstrichTransferSummary | null>(null);
   const [ostrichVerify, setOstrichVerify] = useState<OstrichVerifyReport | null>(null);
+  const [vinInput, setVinInput] = useState('');
+  const [vinDecoded, setVinDecoded] = useState<VinDecodeInfo | null>(null);
+  const [eofCrcReport, setEofCrcReport] = useState<BinEofCrc32Report | null>(null);
+  const [twinGroups, setTwinGroups] = useState<TwinMapGroup[]>([]);
 
   useEffect(() => {
     void (async () => {
@@ -130,7 +144,15 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         return;
       }
       setFingerprint(fp);
-      onInfo(`Identified ${fp.manufacturer} ${fp.family} (${Math.round(fp.confidence * 100)}%).`);
+      const coh = await bridgeCheckEcuCoherence(rom);
+      if (coh) setCoherence(coh);
+      const twins = await bridgeDiscoverWorkspaceTwinMaps(0.92, 0.15);
+      if (twins) setTwinGroups(twins);
+      onInfo(
+        `Identified ${fp.manufacturer} ${fp.family} (${Math.round(fp.confidence * 100)}%)${
+          coh ? ` · coherence: ${coh.status}` : ''
+        }${twins && twins.length > 0 ? ` · ${twins.length} twin groups` : ''}.`
+      );
     });
 
   const handleScanDensoAndDtc = () =>
@@ -150,6 +172,24 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       setDensoHits(sh);
       setDtcTables(dtcs);
       onInfo(`Found ${sh.length} Denso SH descriptor maps and ${dtcs.length} DTC table candidates.`);
+    });
+
+  const handleDecodeVin = () =>
+    runAction(async () => {
+      const cleaned = vinInput.trim().toUpperCase();
+      if (!cleaned) {
+        setError('Enter a 17-character ISO 3779 VIN to decode.');
+        return;
+      }
+      const decoded = await bridgeDecodeVin(cleaned);
+      if (!decoded) {
+        setError('Requires the kiviTuner desktop application.');
+        return;
+      }
+      setVinDecoded(decoded);
+      onInfo(
+        `VIN ${decoded.wmi}: ${decoded.manufacturer}${decoded.model_year ? ` (${decoded.model_year})` : ''}`
+      );
     });
 
   const handleSolveSeedKey = () =>
@@ -322,6 +362,54 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             {fingerprint.hw_numbers.length > 0 && <div>HW: {fingerprint.hw_numbers.join(', ')}</div>}
             {fingerprint.sw_numbers.length > 0 && <div>SW: {fingerprint.sw_numbers.join(', ')}</div>}
             {fingerprint.cal_ids.length > 0 && <div>CAL: {fingerprint.cal_ids.join(', ')}</div>}
+            {coherence && (
+              <div>
+                Coherence: <span className="text-kiviInk uppercase">{coherence.status}</span> · CPU:{' '}
+                {coherence.detected_arch}
+                {coherence.expected_arch ? ` (expected ${coherence.expected_arch})` : ''}
+              </div>
+            )}
+            {twinGroups.length > 0 && (
+              <div>
+                Twin map groups ({twinGroups.length}):{' '}
+                {twinGroups
+                  .slice(0, 4)
+                  .map(
+                    (g) =>
+                      `#${g.group_id} ${g.rows}x${g.cols}@0x${g.anchor_address.toString(16).toUpperCase()} (${g.member_addresses.length}x)`
+                  )
+                  .join(', ')}
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <input
+            type="text"
+            aria-label="ISO 3779 VIN"
+            placeholder="17-char VIN (e.g. 1FA6P8CF2H5200001)"
+            value={vinInput}
+            maxLength={24}
+            onChange={(e) => setVinInput(e.target.value)}
+            className="min-w-[220px] flex-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          />
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void handleDecodeVin()}
+            className="rounded border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-kiviInk disabled:opacity-50"
+          >
+            Decode VIN
+          </button>
+        </div>
+        {vinDecoded && (
+          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1.5 font-mono text-[10px] text-kiviSecondary">
+            <span className="text-kiviInk">{vinDecoded.manufacturer}</span> · {vinDecoded.region}
+            {vinDecoded.model_year ? ` · ${vinDecoded.model_year}` : ''} · WMI {vinDecoded.wmi} · Check digit:{' '}
+            <span className={vinDecoded.check_digit_valid ? 'text-kiviGreen' : 'text-kiviWarn'}>
+              {vinDecoded.check_digit_valid ? 'valid' : 'mismatch/non-NA'}
+            </span>
           </div>
         )}
 
@@ -516,8 +604,40 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             >
               Export Motorola S37
             </button>
+            <button
+              type="button"
+              disabled={busy || !hasRom}
+              onClick={() =>
+                void runAction(async () => {
+                  const rep = await bridgeVerifyBinEofCrc32(true, rom);
+                  if (!rep) {
+                    setError('Requires the kiviTuner desktop application.');
+                    return;
+                  }
+                  setEofCrcReport(rep);
+                  onInfo(
+                    rep.valid
+                      ? `BIN EOF CRC32 OK (0x${rep.computed_crc32.toString(16).toUpperCase()})`
+                      : `BIN EOF CRC32 mismatch: stored 0x${rep.stored_crc32.toString(16).toUpperCase()} != 0x${rep.computed_crc32.toString(16).toUpperCase()}`
+                  );
+                })
+              }
+              className="rounded border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-kiviInk disabled:opacity-50"
+            >
+              Verify EOF CRC32
+            </button>
           </div>
         </div>
+        {eofCrcReport && (
+          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[10px] text-kiviSecondary">
+            EOF CRC32 ({eofCrcReport.little_endian ? 'LE' : 'BE'}, payload {eofCrcReport.payload_len} B):{' '}
+            <span className={eofCrcReport.valid ? 'text-kiviGreen' : 'text-kiviWarn'}>
+              {eofCrcReport.valid ? 'VALID' : 'MISMATCH'}
+            </span>{' '}
+            · stored 0x{eofCrcReport.stored_crc32.toString(16).toUpperCase().padStart(8, '0')} · calc 0x
+            {eofCrcReport.computed_crc32.toString(16).toUpperCase().padStart(8, '0')}
+          </div>
+        )}
         {exportedPreview && (
           <pre className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviSecondary">
             {exportedPreview}
@@ -683,6 +803,8 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           )}
         </div>
       </section>
+
+      <EcuCapabilitiesPanel />
     </div>
   );
 };

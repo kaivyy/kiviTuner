@@ -3,6 +3,7 @@
 pub mod csv;
 pub mod playback;
 pub mod session;
+pub mod xdl;
 
 pub use csv::{
     export_session_to_csv, flags_from_hex, flags_to_hex, parse_session_from_csv,
@@ -13,3 +14,4 @@ pub use playback::{PlaybackEngine, PlaybackState, PlaybackStatus};
 pub use session::{
     BoundedDatalogBuffer, DatalogSession, RecordingState, SessionMetadata, DEFAULT_BUFFER_CAPACITY,
 };
+pub use xdl::{parse_xdl_from_str, serialize_xdl_to_string};

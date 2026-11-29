@@ -151,6 +151,22 @@ pub fn classify_rom_blocks_v2(rom: &[u8], block_size: usize) -> Vec<RomBlockStat
 }
 
 fn should_prune_v2(chunk: &[u8]) -> bool {
+    let n = chunk.len();
+    if n == 0 {
+        return true;
+    }
+    let mut counts = [0u16; 256];
+    let mut max_c = 0u16;
+    for &b in chunk {
+        let idx = b as usize;
+        counts[idx] += 1;
+        if counts[idx] > max_c {
+            max_c = counts[idx];
+        }
+    }
+    if (max_c as usize) * 100 > n * 92 {
+        return true;
+    }
     classify_rom_block_stats(0, chunk).should_prune
 }
 
@@ -161,6 +177,8 @@ pub(super) fn calibration_ranges_v2(rom: &[u8]) -> Vec<(usize, usize)> {
 
 /// Public 512 B 16-bit-aware calibration range detector shared with `code_xref` and `rom_memory_map`.
 pub fn calibration_ranges_v2_public(rom: &[u8]) -> Vec<(usize, usize)> {
+    use rayon::prelude::*;
+
     if rom.len() < 1024 {
         return if rom.is_empty() {
             Vec::new()
@@ -169,15 +187,19 @@ pub fn calibration_ranges_v2_public(rom: &[u8]) -> Vec<(usize, usize)> {
         };
     }
 
-    let total_blocks = rom.len().div_ceil(BLOCK_SIZE);
+    let pruned: Vec<bool> = if rom.len() >= 128 * 1024 {
+        rom.par_chunks(BLOCK_SIZE).map(should_prune_v2).collect()
+    } else {
+        rom.chunks(BLOCK_SIZE).map(should_prune_v2).collect()
+    };
+
     let mut kept = Vec::new();
     let mut in_run = false;
     let mut run_start = 0usize;
 
-    for i in 0..total_blocks {
+    for (i, &prune) in pruned.iter().enumerate() {
         let s = i * BLOCK_SIZE;
-        let e = (s + BLOCK_SIZE).min(rom.len());
-        if should_prune_v2(&rom[s..e]) {
+        if prune {
             if in_run {
                 in_run = false;
                 kept.push((run_start, s));

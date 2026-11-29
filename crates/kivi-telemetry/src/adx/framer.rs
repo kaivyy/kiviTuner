@@ -1,110 +1,4 @@
-//! Ported from `ecu_engine_rust::telemetry::adx`.
-//!
-//! Pure parsing/analysis logic. No socket, no serial port, no device access.
-//! Verified by unit tests with hand-derived expectations; **not** validated
-//! against live hardware.
-
-use kivi_defs::ast::eval_calibration_equation;
-
-/// ADX Packet Framing Mode.
-#[derive(Debug, Clone, PartialEq)]
-pub enum FramingMode {
-    StaticLength(usize),
-    HeaderFooter {
-        header: Vec<u8>,
-        footer: Vec<u8>,
-        body_length: usize,
-    },
-}
-
-/// ADX Checksum Mode on Serial Frame.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum FrameChecksumType {
-    None,
-    Sum8Modulo256,       // (Sum of body bytes) & 0xFF == LastByte
-    TwoComplementSum,    // (0x100 - (Sum & 0xFF)) & 0xFF == LastByte (Standard GM ALDL)
-    XorLrc,              // XOR of all bytes == LastByte
-}
-
-/// Telemetry Channel Definition.
-#[derive(Debug, Clone)]
-pub struct AdxValueChannel {
-    pub id: String,
-    pub title: String,
-    pub packet_offset: usize,
-    pub size_bits: usize, // 8, 16, or 32
-    pub is_little_endian: bool,
-    pub equation: String,
-}
-
-impl AdxValueChannel {
-    /// Extract channel engineering value from valid packet payload.
-    pub fn extract_value(&self, payload: &[u8]) -> Result<f64, String> {
-        let byte_len = self.size_bits / 8;
-        if byte_len == 0
-            || self
-                .packet_offset
-                .checked_add(byte_len)
-                .is_none_or(|end| end > payload.len())
-        {
-            return Err("Packet payload too short for channel offset".to_string());
-        }
-
-        let raw_int: f64 = match self.size_bits {
-            8 => payload[self.packet_offset] as f64,
-            16 => {
-                let b0 = payload[self.packet_offset] as u16;
-                let b1 = payload[self.packet_offset + 1] as u16;
-                let val = if self.is_little_endian {
-                    b0 | (b1 << 8)
-                } else {
-                    (b0 << 8) | b1
-                };
-                val as f64
-            }
-            32 => {
-                let b0 = payload[self.packet_offset] as u32;
-                let b1 = payload[self.packet_offset + 1] as u32;
-                let b2 = payload[self.packet_offset + 2] as u32;
-                let b3 = payload[self.packet_offset + 3] as u32;
-                let val = if self.is_little_endian {
-                    b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
-                } else {
-                    (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
-                };
-                val as f64
-            }
-            _ => return Err(format!("Unsupported bit size: {}", self.size_bits)),
-        };
-
-        eval_calibration_equation(&self.equation, raw_int)
-    }
-}
-
-/// Bitfield Channel Definition (Digital Switch/Lamp status).
-#[derive(Debug, Clone)]
-pub struct AdxBitmaskChannel {
-    pub id: String,
-    pub title: String,
-    pub packet_offset: usize,
-    pub bitmask: u8, // e.g. 0x80 for bit 7
-    pub active_high: bool,
-}
-
-impl AdxBitmaskChannel {
-    pub fn is_active(&self, payload: &[u8]) -> bool {
-        if self.packet_offset >= payload.len() {
-            return false;
-        }
-        let byte_val = payload[self.packet_offset];
-        let bit_set = (byte_val & self.bitmask) != 0;
-        if self.active_high {
-            bit_set
-        } else {
-            !bit_set
-        }
-    }
-}
+use super::model::{FrameChecksumType, FramingMode};
 
 /// Streaming Serial Packet Synchronizer & Decoder.
 pub struct AdxFramer {
@@ -141,7 +35,11 @@ impl AdxFramer {
                     None
                 }
             }
-            FramingMode::HeaderFooter { header, footer, body_length } => {
+            FramingMode::HeaderFooter {
+                header,
+                footer,
+                body_length,
+            } => {
                 let total_expected = header
                     .len()
                     .checked_add(*body_length)
@@ -216,3 +114,4 @@ impl AdxFramer {
         }
     }
 }
+

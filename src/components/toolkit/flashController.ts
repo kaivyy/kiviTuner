@@ -31,6 +31,10 @@ import {
   bridgeDiagReadMode06Monitors,
   bridgeDiagScanEcuModules,
   bridgeDiagSendRawCommand,
+  bridgeDiagDecodeKw1281Hex,
+  bridgeDiagParseSlcanLine,
+  type Kw1281DecodedSummary,
+  type SlcanFrameDto,
   bridgeDiagUdsEnterSession,
   bridgeDiagUdsIoControl,
   bridgeDiagUdsReadDids,
@@ -689,6 +693,28 @@ export function runSendRawDiagCommand(
     return Promise.resolve({ kind: 'error', message: 'Enter an AT or OBD hex command first.' });
   }
   return runDiagCall(() => fn(command));
+}
+
+export type { Kw1281DecodedSummary, SlcanFrameDto };
+
+export function runDecodeKw1281Hex(
+  hexStr: string,
+  fn: (hex: string) => Promise<Kw1281DecodedSummary | null> = bridgeDiagDecodeKw1281Hex
+): Promise<FlashState<Kw1281DecodedSummary>> {
+  if (hexStr.trim() === '') {
+    return Promise.resolve({ kind: 'error', message: 'Enter a KW1281 hex block first.' });
+  }
+  return runDiagCall(() => fn(hexStr));
+}
+
+export function runParseSlcanLine(
+  line: string,
+  fn: (raw: string) => Promise<SlcanFrameDto | null> = bridgeDiagParseSlcanLine
+): Promise<FlashState<SlcanFrameDto>> {
+  if (line.trim() === '') {
+    return Promise.resolve({ kind: 'error', message: 'Enter an SLCAN frame line first.' });
+  }
+  return runDiagCall(() => fn(line));
 }
 
 export function summariseEcuInfo(info: EcuIdentitySummary): string {

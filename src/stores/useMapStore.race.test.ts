@@ -167,3 +167,89 @@ test('importSmartFiles verifies matching ROM+XDF in batch and protects active ma
   assert.notEqual(s.selectedMapId, firstId);
   assert.ok(s.mapsRevision > revBeforeDelete);
 });
+
+test('useMapStore enforces read_only guard, propagates SYNCGROUP peer deltas atomically, and executes bulk edits', async () => {
+  useMapStore.getState().reset();
+  const rom = new Uint8Array(512);
+  rom[0x40] = 10;
+  rom[0x41] = 20;
+  rom[0x80] = 15;
+  rom[0x81] = 25;
+  rom[0xc0] = 55;
+
+  const bank1: MapDef = {
+    id: 'b1',
+    unique_id: '0x10',
+    name: 'Bank 1',
+    category: 'Fuel',
+    address: 0x40,
+    rows: 1,
+    cols: 2,
+    dtype: 'u8',
+    endian: 'little',
+    vis_level: 1,
+    scaling: { equation: 'X', unit: '%', decimals: 0 },
+  };
+  const bank2: MapDef = {
+    id: 'b2',
+    unique_id: '0x20',
+    name: 'Bank 2',
+    category: 'Fuel',
+    address: 0x80,
+    rows: 1,
+    cols: 2,
+    dtype: 'u8',
+    endian: 'little',
+    vis_level: 3,
+    scaling: { equation: 'X', unit: '%', decimals: 0 },
+  };
+  const locked: MapDef = {
+    id: 'ro',
+    unique_id: '0x30',
+    name: 'Locked Map',
+    category: 'Fuel',
+    address: 0xc0,
+    rows: 1,
+    cols: 1,
+    dtype: 'u8',
+    endian: 'little',
+    read_only: true,
+    scaling: { equation: 'X', unit: '%', decimals: 0 },
+  };
+
+  await useMapStore.getState().loadRomBuffer(rom, undefined, { label: 'Sync.bin' });
+  useMapStore.getState().setMaps([bank1, bank2, locked]);
+  useMapStore.getState().setXdfMetadata([], [], undefined, {
+    xdfSyncGroups: [{ name: 'DualBank', description: '', flags: 1, member_ids: ['0x10', '0x20', '0x30'] }],
+  });
+
+  // Read-only write guard rejects mutation across all entry points
+  await assert.rejects(
+    async () => await useMapStore.getState().patchActiveMapCells(locked, [{ row: 0, col: 0, value: 99 }]),
+    /Read-Only/i
+  );
+  assert.equal(useMapStore.getState().romData?.[0xc0], 55);
+
+  // Sync group delta propagation updates Bank 2 when Bank 1 changes (+5 -> Bank 2 goes 15 -> 20)
+  await useMapStore.getState().patchActiveMapCells(bank1, [{ row: 0, col: 0, value: 15 }]);
+  assert.equal(useMapStore.getState().romData?.[0x40], 15);
+  assert.equal(useMapStore.getState().romData?.[0x80], 20);
+  // Locked peer inside sync group must stay untouched
+  assert.equal(useMapStore.getState().romData?.[0xc0], 55);
+
+  // Atomic single undo reverts both Bank 1 and Bank 2
+  await useMapStore.getState().undoEdit();
+  assert.equal(useMapStore.getState().romData?.[0x40], 10);
+  assert.equal(useMapStore.getState().romData?.[0x80], 15);
+
+  // Visibility filter & bulk edit report
+  useMapStore.getState().setVisFilter('max', 2);
+  assert.equal(useMapStore.getState().visFilterMode, 'max');
+  assert.equal(useMapStore.getState().visLevelFilter, 2);
+
+  const report = await useMapStore.getState().applyBulkEdit(null, { shift_address: 0x10 }, false);
+  assert.equal(report.updated_count, 2);
+  assert.equal(report.skipped_read_only, 1);
+  assert.equal(useMapStore.getState().maps[0].address, 0x50);
+  assert.equal(useMapStore.getState().maps[2].address, 0xc0);
+});

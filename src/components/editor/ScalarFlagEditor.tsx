@@ -1,11 +1,16 @@
-import React, { useEffect, useState } from 'react';
-import { Binary, Check, Grid, Minus, Plus, RotateCcw, Settings2, Sliders, ToggleLeft } from 'lucide-react';
-import type { MapDef } from '../../types/kivi';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Binary, Check, Grid, Lock, Minus, Plus, RotateCcw, Settings2, Sliders, ToggleLeft } from 'lucide-react';
+import type { MapDef, ValueLookupTableDef } from '../../types/kivi';
+import { resolveWritableSyncPeers } from '../../lib/xdfParser';
+import { useMapStore } from '../../stores/useMapStore';
+import { validateCellCommitValue } from './heatmap/heatmapEditorModel';
 import {
+  canMutateScalarOrFlagBits,
   decodeBitmask,
   dtypeBitWidth,
   formatRawRepresentations,
   isBitmaskFlagMap,
+  parseFlexibleNumericInput,
   toggleBitValue,
   toggleMaskBits,
 } from './scalarFlagModel';
@@ -16,6 +21,10 @@ export interface ScalarFlagEditorProps {
   baseValue?: number | null;
   rawValue?: number | null;
   readOnly?: boolean;
+  fineStep?: number | null;
+  coarseStep?: number | null;
+  lookupTable?: ValueLookupTableDef | null;
+  disableArbitraryInput?: boolean;
   onCommitValue: (nextValue: number) => void;
   onCommitRawValue?: (nextRaw: number) => void;
   onRevert?: () => void;
@@ -33,6 +42,10 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   baseValue = null,
   rawValue = null,
   readOnly = false,
+  fineStep = null,
+  coarseStep = null,
+  lookupTable = null,
+  disableArbitraryInput = false,
   onCommitValue,
   onCommitRawValue,
   onRevert,
@@ -43,16 +56,51 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   const unit = mapDef.scaling.unit || 'raw';
   const flagWidth = dtypeBitWidth(mapDef.dtype);
   const preferFlags = isBitmaskFlagMap(mapDef);
+  const effectiveReadOnly = Boolean(readOnly || mapDef.read_only);
+  const hasLookup = Boolean(lookupTable && lookupTable.entries.length > 0);
+  const canFlipBits = canMutateScalarOrFlagBits({
+    readOnly: effectiveReadOnly,
+    disableArbitraryInput: Boolean(disableArbitraryInput || mapDef.disable_arbitrary_input),
+    hasLookup,
+  });
+  const lookupOnlyLocked = !canFlipBits;
   const hasExplicitMask =
     mapDef.bit_mask !== null && mapDef.bit_mask !== undefined && mapDef.bit_mask !== 0;
   const effectiveRaw =
     rawValue !== null && rawValue !== undefined && Number.isFinite(rawValue) ? rawValue : value;
   const rawFormats = formatRawRepresentations(effectiveRaw, mapDef.dtype);
-  const stepSize = decimals > 0 ? Number((1 / Math.pow(10, Math.min(2, decimals))).toFixed(2)) : 1;
+  const defaultFine = decimals > 0 ? Number((1 / Math.pow(10, Math.min(2, decimals))).toFixed(2)) : 1;
+  const stepSize = fineStep && fineStep > 0 ? fineStep : mapDef.fine_step && mapDef.fine_step > 0 ? mapDef.fine_step : defaultFine;
+  const coarseDelta = coarseStep && coarseStep > 0 ? coarseStep : mapDef.coarse_step && mapDef.coarse_step > 0 ? mapDef.coarse_step : stepSize * 10;
 
+  const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
+  const workspaceMaps = useMapStore((s) => s.maps);
+  const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
+  const setPromptBeforeSyncGroup = useMapStore((s) => s.setPromptBeforeSyncGroup);
+
+  const syncPeerInfo = useMemo(
+    () =>
+      resolveWritableSyncPeers(
+        xdfSyncGroups,
+        workspaceMaps,
+        mapDef.id,
+        mapDef.unique_id,
+        mapDef.rows,
+        mapDef.cols
+      ),
+    [xdfSyncGroups, workspaceMaps, mapDef.id, mapDef.unique_id, mapDef.rows, mapDef.cols]
+  );
+
+  const [syncConfirmed, setSyncConfirmed] = useState(false);
+  const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
   const [draft, setDraft] = useState(() => value.toFixed(decimals));
   const [rawHexDraft, setRawHexDraft] = useState(() => rawFormats.hex);
   const [showBitmaskPanel, setShowBitmaskPanel] = useState<boolean>(preferFlags || flagWidth <= 16);
+
+  useEffect(() => {
+    setSyncConfirmed(false);
+    setPendingAction(null);
+  }, [mapDef.id]);
 
   useEffect(() => {
     setDraft(Number.isFinite(value) ? value.toFixed(decimals) : '0');
@@ -80,25 +128,49 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
       ? (delta / Math.abs(baseValue)) * 100
       : null;
 
-  const commitRawOrScaled = (nextRaw: number) => {
-    if (onCommitRawValue) {
-      onCommitRawValue(nextRaw);
-    } else {
-      onCommitValue(nextRaw);
+  const runWithSyncConfirm = (fn: () => void) => {
+    if (effectiveReadOnly) return;
+    if (syncPeerInfo.count > 0 && promptBeforeSyncGroup && !syncConfirmed) {
+      setPendingAction(() => fn);
+      return;
     }
+    fn();
+  };
+
+  const commitScaledGuarded = (nextValue: number) => {
+    const validated = validateCellCommitValue(nextValue, {
+      minVal: mapDef.min_val,
+      maxVal: mapDef.max_val,
+      useLowRange: mapDef.use_low_range,
+      useHighRange: mapDef.use_high_range,
+      disableArbitraryInput: Boolean(disableArbitraryInput || mapDef.disable_arbitrary_input),
+      lookupEntries: lookupTable?.entries,
+    });
+    if (!validated.accepted) return;
+    runWithSyncConfirm(() => onCommitValue(Number(validated.value.toFixed(decimals))));
+  };
+
+  const commitRawOrScaled = (nextRaw: number) => {
+    runWithSyncConfirm(() => {
+      if (onCommitRawValue) {
+        onCommitRawValue(nextRaw);
+      } else {
+        onCommitValue(nextRaw);
+      }
+    });
   };
 
   const handleApplyInput = (e: React.FormEvent) => {
     e.preventDefault();
-    if (readOnly) return;
-    const parsed = Number.parseFloat(draft);
-    if (!Number.isFinite(parsed)) return;
-    onCommitValue(Number(parsed.toFixed(decimals)));
+    if (lookupOnlyLocked) return;
+    const parsed = parseFlexibleNumericInput(draft);
+    if (parsed === null) return;
+    commitScaledGuarded(Number(parsed.toFixed(decimals)));
   };
 
   const handleApplyRawHex = (e: React.FormEvent) => {
     e.preventDefault();
-    if (readOnly) return;
+    if (lookupOnlyLocked) return;
     const clean = rawHexDraft.trim().replace(/^0x/i, '');
     if (!/^[0-9a-fA-F]+$/.test(clean)) return;
     const parsedInt = Number.parseInt(clean, 16);
@@ -116,6 +188,16 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
     const signedVal = isSigned ? Number(BigInt.asIntN(flagWidth, uBig)) : Number(uBig);
     commitRawOrScaled(signedVal);
   };
+
+  const matchedLookupEntry = useMemo(() => {
+    if (!lookupTable) return null;
+    return (
+      lookupTable.entries.find((entry) => {
+        const num = parseFlexibleNumericInput(entry.input);
+        return num !== null && Math.abs(num - value) < 1e-4;
+      }) ?? null
+    );
+  }, [lookupTable, value]);
 
   return (
     <div
@@ -139,11 +221,29 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <span className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-2 py-0.5 text-[10px] font-semibold text-kiviAccent">
                 {unit}
               </span>
+              {effectiveReadOnly && (
+                <span
+                  data-testid="scalar-readonly-badge"
+                  className="inline-flex items-center gap-1 rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-0.5 text-[10px] font-semibold text-kiviWarn"
+                >
+                  <Lock className="h-3 w-3 shrink-0" />
+                  <span>Read-Only</span>
+                </span>
+              )}
+              {syncPeerInfo.count > 0 && (
+                <span
+                  title={`Sync groups: ${syncPeerInfo.names.join(', ')}`}
+                  className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-2 py-0.5 text-[10px] font-semibold text-kiviAccent"
+                >
+                  Sync: {syncPeerInfo.count}
+                </span>
+              )}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-3 text-[11px] text-kiviMuted tabular-nums">
               <span>Offset: 0x{mapDef.address.toString(16).toUpperCase().padStart(6, '0')}</span>
               <span>Type: {mapDef.dtype.toUpperCase()} ({mapDef.endian})</span>
               <span>Eq: {mapDef.scaling.equation || 'X'}</span>
+              <span>Step: {stepSize} / {coarseDelta}</span>
             </div>
           </div>
         </div>
@@ -152,8 +252,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           {onRevert && (
             <button
               type="button"
-              disabled={readOnly || baseValue === null}
-              onClick={onRevert}
+              disabled={effectiveReadOnly || baseValue === null}
+              onClick={() => runWithSyncConfirm(onRevert)}
               className="inline-flex items-center gap-1 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 text-[11px] font-medium text-kiviWarn transition-colors hover:bg-kiviWarn/20 disabled:opacity-40"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
@@ -181,6 +281,51 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
         </div>
       </div>
 
+      {pendingAction && (
+        <div
+          data-testid="scalar-sync-confirm-banner"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kiviAccent/50 bg-kiviAccent/10 px-3 py-2 text-[11px] text-kiviInk"
+        >
+          <span>
+            Editing synced group ({syncPeerInfo.names.join(', ')}) updates {syncPeerInfo.count} peer parameter(s).
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                const fn = pendingAction;
+                setSyncConfirmed(true);
+                setPendingAction(null);
+                fn();
+              }}
+              className="rounded bg-kiviAccent px-2.5 py-1 font-semibold text-kiviAccentFg"
+            >
+              Confirm & Sync
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const fn = pendingAction;
+                setPromptBeforeSyncGroup(false);
+                setSyncConfirmed(true);
+                setPendingAction(null);
+                fn();
+              }}
+              className="rounded border border-kiviAccent/50 bg-kiviSurface px-2 py-1 text-kiviAccent hover:bg-kiviElevated"
+            >
+              Always Auto-Sync
+            </button>
+            <button
+              type="button"
+              onClick={() => setPendingAction(null)}
+              className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviSecondary hover:text-kiviInk"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Dedicated XDF Flag Mask Banner */}
       {hasExplicitMask && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-kiviAccent/40 bg-kiviBg px-3.5 py-2.5">
@@ -197,7 +342,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           </div>
           <button
             type="button"
-            disabled={readOnly}
+            disabled={lookupOnlyLocked}
             aria-pressed={maskFlagActive}
             data-testid="flag-mask-toggle"
             onClick={() => {
@@ -228,12 +373,52 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             </span>
           </div>
 
+          {hasLookup && lookupTable && (
+            <div className="space-y-1">
+              <div className="flex items-center justify-between gap-2 text-[10px] text-kiviSecondary">
+                <span>Lookup: {lookupTable.title || lookupTable.id}</span>
+                {lookupOnlyLocked && !effectiveReadOnly && (
+                  <span className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-1.5 py-0.5 font-semibold text-kiviWarn">
+                    Lookup Only
+                  </span>
+                )}
+              </div>
+              <select
+                aria-label="Lookup value option"
+                data-testid="scalar-lookup-select"
+                disabled={effectiveReadOnly}
+                value={matchedLookupEntry ? matchedLookupEntry.input : ''}
+                onChange={(e) => {
+                  const num = parseFlexibleNumericInput(e.target.value);
+                  if (num !== null) {
+                    commitScaledGuarded(Number(num.toFixed(decimals)));
+                  }
+                }}
+                className="h-9 w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 font-mono text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+              >
+                {!matchedLookupEntry && (
+                  <option value="">-- Custom value ({value.toFixed(decimals)}) --</option>
+                )}
+                {lookupTable.entries.map((entry, idx) => (
+                  <option key={`${entry.input}-${idx}`} value={entry.input}>
+                    {entry.output} ({entry.input})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <form onSubmit={handleApplyInput} className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={readOnly}
+              disabled={lookupOnlyLocked}
               aria-label="Decrement scalar value"
-              onClick={() => onCommitValue(Number((value - stepSize).toFixed(decimals)))}
+              title={`Decrement (-${stepSize}, Shift for -${coarseDelta})`}
+              onClick={(e) =>
+                commitScaledGuarded(
+                  Number((value - (e.shiftKey ? coarseDelta : stepSize)).toFixed(decimals))
+                )
+              }
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-kiviBorder/70 bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
             >
               <Minus className="h-3.5 w-3.5 text-kiviRed" />
@@ -242,7 +427,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             <input
               type="number"
               step="any"
-              disabled={readOnly}
+              disabled={lookupOnlyLocked}
               aria-label="Scalar parameter value"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -251,9 +436,14 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
 
             <button
               type="button"
-              disabled={readOnly}
+              disabled={lookupOnlyLocked}
               aria-label="Increment scalar value"
-              onClick={() => onCommitValue(Number((value + stepSize).toFixed(decimals)))}
+              title={`Increment (+${stepSize}, Shift for +${coarseDelta})`}
+              onClick={(e) =>
+                commitScaledGuarded(
+                  Number((value + (e.shiftKey ? coarseDelta : stepSize)).toFixed(decimals))
+                )
+              }
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-kiviBorder/70 bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5 text-kiviGreen" />
@@ -261,7 +451,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
 
             <button
               type="submit"
-              disabled={readOnly}
+              disabled={lookupOnlyLocked}
               className="inline-flex h-9 items-center gap-1.5 rounded bg-kiviAccent px-3 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5 shrink-0" />
@@ -276,17 +466,17 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <div className="mt-0.5 flex items-center gap-1">
                 <input
                   type="text"
-                  disabled={readOnly}
+                  disabled={lookupOnlyLocked}
                   aria-label="Raw hex byte value"
                   value={rawHexDraft}
                   onChange={(e) => setRawHexDraft(e.target.value)}
-                  className="w-full min-w-0 bg-transparent font-mono font-semibold text-kiviAccent outline-none"
+                  className="w-full min-w-0 bg-transparent font-mono font-semibold text-kiviAccent outline-none disabled:opacity-50"
                 />
                 {onCommitRawValue && (
                   <button
                     type="submit"
-                    disabled={readOnly}
-                    className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 text-[9px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                    disabled={lookupOnlyLocked}
+                    className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 text-[9px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-40"
                   >
                     Set
                   </button>
@@ -360,7 +550,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                 <button
                   key={item.bit}
                   type="button"
-                  disabled={readOnly}
+                  disabled={lookupOnlyLocked}
                   aria-pressed={item.enabled}
                   aria-label={`Bit ${item.bit} (${item.maskHex})`}
                   onClick={() => {

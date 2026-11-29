@@ -20,6 +20,19 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
   onCopied,
 }) => {
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const romDocuments = useMapStore((s) => s.romDocuments);
   const activeDocId = useMapStore((s) => s.activeDocId);
   const activeMatrix = useMapStore((s) => s.activeMatrix);

@@ -43,6 +43,104 @@ export interface MathVarDef {
   link_id?: string | null;
 }
 
+export interface ValueLookupEntry {
+  input: string;
+  output: string;
+}
+
+export interface ValueLookupTableDef {
+  id: string;
+  title?: string;
+  flags?: number;
+  entries: ValueLookupEntry[];
+}
+
+export interface SyncGroupDef {
+  name: string;
+  description?: string;
+  flags?: number;
+  member_ids: string[];
+}
+
+export interface XdfIncludeDef {
+  path: string;
+  flags?: number;
+}
+
+export interface XdfIncludeOverrideDef {
+  path: string;
+  id: string;
+  source_id: string;
+}
+
+export interface XdfMergeMapDef {
+  kind: number;
+  from: string;
+  to: string;
+}
+
+export interface XdfMergeDef {
+  file: string;
+  guid?: string;
+  maps: XdfMergeMapDef[];
+}
+
+export interface XdfHeaderMeta {
+  file_version?: string | null;
+  def_guid?: string | null;
+  title?: string;
+  description?: string;
+  author?: string;
+  code_page?: number | null;
+  base_offset?: number;
+  base_subtract?: boolean;
+  has_open_password?: boolean;
+  has_modify_password?: boolean;
+}
+
+export type PatchEntryOp = 'overwrite' | 'lor' | 'land' | 'lxor' | 'lclr';
+
+export interface PatchEntryDef {
+  name: string;
+  address: number;
+  patch_data: number[];
+  base_data: number[];
+  op?: PatchEntryOp;
+}
+
+export interface PatchDef {
+  id: string;
+  name: string;
+  category: string;
+  description: string;
+  entries: PatchEntryDef[];
+  flags?: number;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
+  is_default_signature?: boolean;
+}
+
+export interface SignatureMatchResult {
+  has_signatures: boolean;
+  matched: boolean;
+  matched_patch_names: string[];
+}
+
+export interface XdfChecksumDef {
+  id: string;
+  name: string;
+  start_address: number;
+  end_address: number;
+  store_address: number;
+  data_bits: number;
+  sum_bits: number;
+  little_endian: boolean;
+  calculation_method: string;
+  plugin_module_id?: string | null;
+  filename?: string | null;
+}
+
 export interface FunctionDef {
   id: string;
   unique_id: string;
@@ -50,6 +148,10 @@ export interface FunctionDef {
   category: string;
   x_axis: AxisDef;
   y_axis: AxisDef;
+  description?: string;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
 }
 
 export interface AxisDef {
@@ -70,6 +172,14 @@ export interface AxisDef {
   use_low_range?: boolean;
   use_high_range?: boolean;
   da_link_id?: string | null;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
+  fine_step?: number | null;
+  coarse_step?: number | null;
+  data_type?: number | null;
+  unit_type?: number | null;
+  math_vars?: MathVarDef[];
 }
 
 export interface MapDef {
@@ -100,6 +210,16 @@ export interface MapDef {
   math_vars?: MathVarDef[];
   da_link_id?: string | null;
   origin?: MapOrigin;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
+  fine_step?: number | null;
+  coarse_step?: number | null;
+  data_type?: number | null;
+  unit_type?: number | null;
+  lookup_ref_id?: string | null;
+  inline_lookup?: ValueLookupTableDef | null;
+  disable_arbitrary_input?: boolean;
 }
 
 export interface ConstantDef {
@@ -110,6 +230,25 @@ export interface ConstantDef {
   dtype: DType;
   endian: Endian;
   scaling: Scaling;
+  unique_id?: string | null;
+  description?: string;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
+  fine_step?: number | null;
+  coarse_step?: number | null;
+  data_type?: number | null;
+  unit_type?: number | null;
+  da_link_id?: string | null;
+  lookup_ref_id?: string | null;
+  inline_lookup?: ValueLookupTableDef | null;
+  disable_arbitrary_input?: boolean;
+  output_type?: number;
+  min_val?: number | null;
+  max_val?: number | null;
+  use_low_range?: boolean;
+  use_high_range?: boolean;
+  math_vars?: MathVarDef[];
 }
 
 export interface FlagDef {
@@ -120,12 +259,25 @@ export interface FlagDef {
   dtype: DType;
   mask: number;
   endian?: Endian;
+  unique_id?: string | null;
+  base_flags?: number;
+  read_only?: boolean;
+  vis_level?: number;
 }
 
 export interface Definitions {
   maps: MapDef[];
   constants: ConstantDef[];
   flags: FlagDef[];
+  patches?: PatchDef[];
+  checksums?: XdfChecksumDef[];
+  functions?: FunctionDef[];
+  header?: XdfHeaderMeta;
+  lookup_tables?: ValueLookupTableDef[];
+  sync_groups?: SyncGroupDef[];
+  includes?: XdfIncludeDef[];
+  include_overrides?: XdfIncludeOverrideDef[];
+  merges?: XdfMergeDef[];
 }
 
 export interface CellDelta {
@@ -175,3 +327,4 @@ export interface DetectedMapCandidate {
   y_axis_addr?: number | null;
 }
 
+export type VisFilterMode = 'all' | 'exact' | 'max';

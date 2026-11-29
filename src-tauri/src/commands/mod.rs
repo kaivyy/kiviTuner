@@ -101,6 +101,7 @@ pub struct AppState {
     pub memory: Mutex<Option<MemoryMap>>,
     pub original_memory: Mutex<Option<MemoryMap>>,
     pub maps: Mutex<Vec<MapDef>>,
+    pub xdf_definitions: Mutex<Option<kivi_defs::model::Definitions>>,
     pub undo: Mutex<UndoHistory>,
     pub project_commits: Mutex<Vec<kivi_project::delta::Commit>>,
     pub documents: Mutex<window_io::RomDocumentStore>,
@@ -167,6 +168,7 @@ impl Default for AppState {
             memory: Mutex::new(None),
             original_memory: Mutex::new(None),
             maps: Mutex::new(Vec::new()),
+            xdf_definitions: Mutex::new(None),
             undo: Mutex::new(UndoHistory::default()),
             project_commits: Mutex::new(Vec::new()),
             documents: Mutex::new(window_io::RomDocumentStore::default()),
@@ -187,6 +189,7 @@ pub mod project;
 pub mod rom;
 pub mod scanner;
 pub mod smart_import;
+pub mod smart_import_xdf;
 pub mod telemetry;
 pub mod window_io;
 
@@ -198,5 +201,6 @@ pub use project::*;
 pub use rom::*;
 pub use scanner::*;
 pub use smart_import::*;
+pub use smart_import_xdf::*;
 pub use telemetry::*;
 pub use window_io::*;

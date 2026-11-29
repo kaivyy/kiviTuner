@@ -86,6 +86,38 @@ export function toggleMaskBits(value: number, mask: number, bitWidth: 8 | 16 | 3
   return Number(BigInt.asUintN(bitWidth, nextBig));
 }
 
+/**
+ * Parses a numeric scalar or lookup entry value supporting decimal floats and `0x`/`-0x` hex literals.
+ */
+export function parseFlexibleNumericInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^-?0x[0-9a-f]+$/i.test(trimmed)) {
+    const neg = trimmed.startsWith('-');
+    const hex = trimmed.replace(/^-?0x/i, '');
+    const mag = Number.parseInt(hex, 16);
+    if (!Number.isFinite(mag)) return null;
+    return neg ? -mag : mag;
+  }
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Returns whether manual scalar/flag bitmask buttons may mutate the ROM parameter.
+ * When `disableArbitraryInput` (`0x04`) is paired with a `VALUELOOKUP` table, direct
+ * unvalidated bit toggling is locked to prevent non-enumerated values.
+ */
+export function canMutateScalarOrFlagBits(options: {
+  readOnly: boolean;
+  disableArbitraryInput: boolean;
+  hasLookup: boolean;
+}): boolean {
+  if (options.readOnly) return false;
+  if (options.disableArbitraryInput && options.hasLookup) return false;
+  return true;
+}
+
 /** Formats a numeric value across synchronized Hex, Decimal, and Binary representations. */
 export function formatRawRepresentations(value: number, dtype: DType): RawValueFormats {
   if (!Number.isFinite(value)) {

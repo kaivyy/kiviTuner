@@ -168,6 +168,7 @@ fn test_kivi_json_serde() {
             unit: "RPM".to_string(),
             decimals: 0,
         },
+        ..Default::default()
     });
 
     defs.flags.push(FlagDef {

@@ -9,6 +9,8 @@ pub mod faults;
 pub mod model;
 pub mod obd;
 pub mod ostrich;
+pub mod kw1281;
+pub mod slcan;
 pub mod session;
 #[cfg(any(test, feature = "test-doubles"))]
 pub mod simulator;

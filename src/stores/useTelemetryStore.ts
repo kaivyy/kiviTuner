@@ -19,6 +19,7 @@ import {
   bridgeStopDatalogRecording,
   bridgeGetDatalogStatus,
   bridgeExportDatalogCsv,
+  bridgeExportDatalogXdl,
   bridgeLoadDatalogPlayback,
   bridgeStartDatalogPlayback,
   bridgePauseDatalogPlayback,
@@ -62,6 +63,7 @@ export interface TelemetryState {
   startRecording: (notes?: string) => Promise<void>;
   stopRecording: () => Promise<SessionMetadata | null>;
   exportDatalogCsv: () => Promise<string>;
+  exportDatalogXdl: () => Promise<string>;
   importDatalogCsv: (csvContent: string) => Promise<SessionMetadata>;
   startPlayback: () => Promise<void>;
   pausePlayback: () => Promise<void>;
@@ -311,6 +313,10 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
   exportDatalogCsv: async () => {
     return await bridgeExportDatalogCsv();
+  },
+
+  exportDatalogXdl: async () => {
+    return await bridgeExportDatalogXdl();
   },
 
   importDatalogCsv: async (csvContent: string) => {

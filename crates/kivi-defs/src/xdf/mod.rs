@@ -1,0 +1,15 @@
+mod attrs;
+mod finalize;
+mod hydrate;
+mod merge;
+mod parser;
+mod types;
+
+pub use finalize::{definitions_to_workspace_maps, maps_to_definitions};
+pub use hydrate::{hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom};
+pub use merge::{
+    apply_xdf_merge, find_sync_group_peers, preview_xdf_merge, resolve_xdf_includes,
+    XdfMergeAction, XdfMergePreviewEntry,
+};
+pub use parser::{parse_xdf, parse_xdf_full, parse_xdf_full_bytes};
+pub use types::{XdfError, MAX_AXIS_POINTS, MAX_LINK_DEPTH, MAX_TABLE_CELLS};

@@ -4,11 +4,13 @@ import type {
   DetailedContentVerdict,
   TableVerifyStatus,
 } from '../../lib/pairVerifyLocal';
+import type { SignatureMatchResult } from '../../types/kivi';
 
 export interface SmartImportConfirmationModalProps {
   isOpen: boolean;
   fileName: string | null;
   verdict: DetailedContentVerdict | null;
+  signatureMatch?: SignatureMatchResult | null;
   busy?: boolean;
   onCancel: () => void;
   onOpenScanner: () => void;
@@ -59,6 +61,7 @@ export const SmartImportConfirmationModal: React.FC<
   isOpen,
   fileName,
   verdict,
+  signatureMatch = null,
   busy = false,
   onCancel,
   onOpenScanner,
@@ -141,6 +144,24 @@ export const SmartImportConfirmationModal: React.FC<
               tables instead of the intended calibration maps.
             </p>
           </div>
+
+          {signatureMatch?.has_signatures && (
+            <div
+              data-testid="smart-confirm-signature-banner"
+              className={`rounded-lg border px-3 py-2 font-mono text-[11px] ${
+                signatureMatch.matched
+                  ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                  : 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+              }`}
+            >
+              Default Def Signature Check:{' '}
+              <strong>
+                {signatureMatch.matched
+                  ? `Matched (${signatureMatch.matched_patch_names.join(', ')})`
+                  : 'Mismatch against loaded ROM signature bytes'}
+              </strong>
+            </div>
+          )}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-md border border-kiviBorder bg-kiviBg p-2.5">

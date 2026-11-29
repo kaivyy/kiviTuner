@@ -1,7 +1,31 @@
-import type { BinaryHashes, MapDef } from '../types/kivi.ts';
+import type {
+  BinaryHashes,
+  FunctionDef,
+  MapDef,
+  PatchDef,
+  SignatureMatchResult,
+  SyncGroupDef,
+  ValueLookupTableDef,
+  XdfChecksumDef,
+  XdfHeaderMeta,
+  XdfIncludeDef,
+  XdfMergeDef,
+} from '../types/kivi.ts';
 import type { CoupledLink } from './coupledMaps.ts';
 
 export const KIVIPROJ_FORMAT_VERSION = 1;
+
+export interface KiviProjectXdfMeta {
+  xdfPatches: PatchDef[];
+  xdfChecksums: XdfChecksumDef[];
+  xdfFunctions: FunctionDef[];
+  xdfHeaderMeta: XdfHeaderMeta | null;
+  xdfLookupTables: ValueLookupTableDef[];
+  xdfSyncGroups: SyncGroupDef[];
+  xdfIncludes: XdfIncludeDef[];
+  xdfMerges: XdfMergeDef[];
+  xdfSignatureMatch: SignatureMatchResult | null;
+}
 
 export interface ProjectByteDelta {
   address: number;
@@ -38,6 +62,7 @@ export interface KiviProjectBundle {
   commits: ProjectCommitRecord[];
   maps: MapDef[];
   coupled_links: CoupledLinkRecord[];
+  xdf_meta?: KiviProjectXdfMeta | null;
 }
 
 export interface ProjectSnapshotResult {
@@ -175,6 +200,7 @@ export function buildKiviProjectBundleJson(args: {
   commits: ProjectCommitRecord[];
   maps: MapDef[];
   coupledLinks: CoupledLink[];
+  xdfMeta?: KiviProjectXdfMeta | null;
 }): string {
   const lastCommitted =
     args.commits.length > 0
@@ -203,6 +229,7 @@ export function buildKiviProjectBundleJson(args: {
     commits: commitsToSave,
     maps: args.maps,
     coupled_links: serializeCoupledLinks(args.coupledLinks),
+    ...(args.xdfMeta ? { xdf_meta: args.xdfMeta } : {}),
   };
   return JSON.stringify(bundle, null, 2);
 }
@@ -215,6 +242,7 @@ export function parseKiviProjectBundleJson(jsonStr: string): {
   commits: ProjectCommitRecord[];
   maps: MapDef[];
   coupledLinks: CoupledLink[];
+  xdfMeta: KiviProjectXdfMeta | null;
 } {
   const parsed = JSON.parse(jsonStr) as Partial<KiviProjectBundle>;
   if (parsed.format_version !== KIVIPROJ_FORMAT_VERSION) {
@@ -245,6 +273,7 @@ export function parseKiviProjectBundleJson(jsonStr: string): {
     commits,
     maps: Array.isArray(parsed.maps) ? parsed.maps : [],
     coupledLinks: deserializeCoupledLinks(parsed.coupled_links),
+    xdfMeta: parsed.xdf_meta ?? null,
   };
 }
 

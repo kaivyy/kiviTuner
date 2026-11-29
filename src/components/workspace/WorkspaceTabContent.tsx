@@ -4,6 +4,7 @@ import type { WorkspaceTab } from '../../stores/useWorkspaceTabsStore';
 import { useMapStore } from '../../stores/useMapStore';
 import { useMapMatrix } from '../../hooks/useMapMatrix';
 import type { DetectedMapCandidate, DiffRegion } from '../../lib/tauriBridge';
+import { resolveLookupTableForMap } from '../../lib/xdfParser';
 import {
   HeatmapTable,
   HexdumpView,
@@ -83,6 +84,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
   const activeDocId = useMapStore((s) => s.activeDocId);
   const memoryMap = useMapStore((s) => s.memoryMap);
   const maps = useMapStore((s) => s.maps);
+  const xdfLookupTables = useMapStore((s) => s.xdfLookupTables);
   const refreshSafetyOverview = useMapStore((s) => s.refreshSafetyOverview);
 
   const [localDisplayMode, setLocalDisplayMode] = useState<CellDisplayMode>('engineering');
@@ -206,6 +208,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         <Surface3DView
           title={mapDef.name}
           tableId={mapDef.id}
+          tableUniqueId={mapDef.unique_id ?? null}
           matrix={matrix}
           baseMatrix={baseMatrix || undefined}
           xLabels={xLabels}
@@ -218,6 +221,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           onSelectCell={(r, c) => setLocalSelection({ minR: r, maxR: r, minC: c, maxC: c })}
           onChangeMatrix={onChangeMatrix}
           onPatchCells={onPatchCells}
+          readOnly={Boolean(mapDef.read_only)}
           palette={effectivePalette}
         />
       </div>
@@ -244,6 +248,12 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             baseMatrix={baseMatrix || undefined}
             rawMatrix={rawMatrix || undefined}
             dtype={mapDef.dtype}
+            readOnly={Boolean(mapDef.read_only)}
+            fineStep={mapDef.fine_step ?? null}
+            coarseStep={mapDef.coarse_step ?? null}
+            mapUniqueId={mapDef.unique_id ?? null}
+            lookupTable={resolveLookupTableForMap(mapDef, xdfLookupTables)}
+            disableArbitraryInput={Boolean(mapDef.disable_arbitrary_input)}
             cellDisplayMode={effectiveDisplayMode}
             palette={effectivePalette}
             xLabels={xLabels}
@@ -301,6 +311,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           <Surface3DView
             title={`${mapDef.name} (3D)`}
             tableId={mapDef.id}
+            tableUniqueId={mapDef.unique_id ?? null}
             matrix={matrix}
             baseMatrix={baseMatrix || undefined}
             xLabels={xLabels}
@@ -313,6 +324,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             onSelectCell={(r, c) => setLocalSelection({ minR: r, maxR: r, minC: c, maxC: c })}
             onChangeMatrix={onChangeMatrix}
             onPatchCells={onPatchCells}
+            readOnly={Boolean(mapDef.read_only)}
             palette={effectivePalette}
           />
         </div>
@@ -328,6 +340,11 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           value={matrix[0]?.[0] ?? 0}
           baseValue={baseMatrix?.[0]?.[0] ?? null}
           rawValue={rawMatrix?.[0]?.[0] ?? null}
+          readOnly={Boolean(mapDef.read_only)}
+          fineStep={mapDef.fine_step ?? null}
+          coarseStep={mapDef.coarse_step ?? null}
+          lookupTable={resolveLookupTableForMap(mapDef, xdfLookupTables)}
+          disableArbitraryInput={Boolean(mapDef.disable_arbitrary_input)}
           onCommitValue={(nextVal) =>
             onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${mapDef.name}`)
           }
@@ -356,6 +373,12 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         baseMatrix={baseMatrix || undefined}
         rawMatrix={rawMatrix || undefined}
         dtype={mapDef.dtype}
+        readOnly={Boolean(mapDef.read_only)}
+        fineStep={mapDef.fine_step ?? null}
+        coarseStep={mapDef.coarse_step ?? null}
+        mapUniqueId={mapDef.unique_id ?? null}
+        lookupTable={resolveLookupTableForMap(mapDef, xdfLookupTables)}
+        disableArbitraryInput={Boolean(mapDef.disable_arbitrary_input)}
         cellDisplayMode={effectiveDisplayMode}
         palette={effectivePalette}
         xLabels={xLabels}

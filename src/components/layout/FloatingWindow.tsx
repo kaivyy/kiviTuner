@@ -252,7 +252,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   useEffect(() => {
     if (!isOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (!standalone && getTopFloatingWindowId() !== windowId) return;
       e.preventDefault();
       requestClose();

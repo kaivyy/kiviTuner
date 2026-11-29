@@ -227,3 +227,58 @@ test('extractRawMatrixFromRom, writeCellsToRom, writeRawCellsToRom, and revertMa
   const reverted = revertMapCellsBytes(rawEdited, stockRom, mapDef, null);
   assert.deepStrictEqual(Array.from(reverted), Array.from(stockRom));
 });
+
+test('extractMatrixFromRom & writeMatrixToRom honor cell_equations, <VAR> address/link, ADDRESS(4), and THAT()', () => {
+  const rom = new Uint8Array(64);
+  // Linked scalar constant at 0x20 = raw 10 -> physical 5 (X * 0.5)
+  rom[0x20] = 10;
+  // Direct address var at 0x30 (u8) = 2
+  rom[0x30] = 2;
+  // Main 1x2 table at 0x00: cells [4, 6]
+  rom[0x00] = 4;
+  rom[0x01] = 6;
+
+  const linkedConst: MapDef = {
+    id: 'const_20',
+    unique_id: '0x200',
+    name: 'Linked Factor',
+    category: 'Fuel',
+    address: 0x20,
+    rows: 1,
+    cols: 1,
+    dtype: 'u8',
+    endian: 'little',
+    kind: 'constant',
+    scaling: { equation: 'X * 0.5', unit: '', decimals: 1 },
+  };
+
+  const mainTable: MapDef = {
+    id: 'main_tbl',
+    unique_id: '0x300',
+    name: 'Main Table',
+    category: 'Fuel',
+    address: 0x00,
+    rows: 1,
+    cols: 2,
+    dtype: 'u8',
+    endian: 'little',
+    scaling: { equation: 'X * L + A', unit: '', decimals: 1 },
+    cell_equations: [{ row: 0, col: 1, equation: 'X * THAT("0x200"; 0; 0; FALSE)' }],
+    math_vars: [
+      { id: 'L', kind: 'link', address: null, size_bits: 8, flags: 0, link_id: '0x200' },
+      { id: 'A', kind: 'address', address: 0x30, size_bits: 8, flags: 0, link_id: null },
+    ],
+  };
+
+  const allMaps = [linkedConst, mainTable];
+  const mat = extractMatrixFromRom(rom, mainTable, allMaps);
+  // Cell (0,0): 4 * 5 + 2 = 22
+  // Cell (0,1): 6 * 5 = 30
+  assert.deepStrictEqual(mat, [[22, 30]]);
+
+  // Modify matrix cleanly using writeMatrixToRom (must invert per-cell equation & math_vars!)
+  const updatedRom = writeMatrixToRom(rom, mainTable, [[42, 45]], allMaps);
+  // (42 - 2) / 5 = 8; 45 / 5 = 9
+  assert.strictEqual(updatedRom[0x00], 8);
+  assert.strictEqual(updatedRom[0x01], 9);
+});

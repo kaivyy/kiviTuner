@@ -166,4 +166,12 @@ test('bridgeImportFilesBatchSmart loads ROM before XDF in browser fallback and g
   assert.equal(forced.loaded_definitions, true);
   assert.equal(forced.awaiting_confirmation, false);
   assert.equal(forced.maps.length, 4);
+
+  const adxXml = `<ADXFORMAT version="2.10"><ADXHEADER><title>Bench ADX</title><baud>38400</baud></ADXHEADER><ADXVALUE id="RPM" title="RPM" units="rpm" /></ADXFORMAT>`;
+  const adxOut = await bridgeImportFilesBatchSmart([
+    { file_name: 'bench.adx', bytes: enc.encode(adxXml) },
+  ]);
+  assert.equal(adxOut.localDatalogCsv, null);
+  assert.equal(adxOut.adx_document?.title, 'Bench ADX');
+  assert.equal(adxOut.inspections[0].summary_label, '1 values, 0 commands');
 });

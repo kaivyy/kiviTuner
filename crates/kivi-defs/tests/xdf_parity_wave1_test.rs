@@ -228,6 +228,7 @@ fn reciprocal_fraction_scoped_math_vars_and_workspace_flattening() {
         cell_address: 0x102,
         vars: Some(&vars),
         cell_reader: None,
+        ..Default::default()
     };
     assert!((eval_equation_with_context(eq01, 10.0, &ctx).unwrap() - 30.0).abs() < 1e-12);
 
@@ -250,4 +251,92 @@ fn reciprocal_fraction_scoped_math_vars_and_workspace_flattening() {
     assert!(xml_out.contains("<CATEGORYMEM index=\"0\" category=\"1\" />"));
     let re_parsed = parse_xdf_full(&xml_out).expect("reparse exported");
     assert_eq!(re_parsed.flags[0].endian, Endian::Little);
+}
+
+#[test]
+fn xdf_extended_metadata_lookups_sync_groups_includes_and_merges() {
+    let inc_xml = r#"
+    <XDFFORMAT version="1.80">
+      <XDFHEADER><deftitle>Child Inc</deftitle></XDFHEADER>
+      <XDFCONSTANT uniqueid="0x900" baseflags="0x02" vislevel="3">
+        <title>Included RO Const</title>
+        <EMBEDDEDDATA mmedaddress="0x300" mmedelementsizebits="8" />
+        <MATH equation="X" />
+      </XDFCONSTANT>
+    </XDFFORMAT>"#;
+
+    let root_xml = r#"
+    <XDFFORMAT version="1.80">
+      <XDFHEADER fileversion="2.0" defguid="{11111111-2222-3333-4444-555555555555}" codepage="1252">
+        <deftitle>Root Calibration</deftitle>
+        <author>kiviTuner Test</author>
+        <INCLUDE path="child.xdf" flags="0x1" />
+        <SYNCGROUP name="DualBank" flags="0x01">
+          <SYNCEDITEM ID="0x100" />
+          <SYNCEDITEM ID="0x200" />
+        </SYNCGROUP>
+      </XDFHEADER>
+      <XDFLOOKUPTABLE id="0x50" title="Gear Modes" flags="0x01">
+        <ROW val="0" text="Neutral" />
+        <ROW val="1" text="First" />
+      </XDFLOOKUPTABLE>
+      <XDFTABLE uniqueid="0x100" baseflags="0x02" vislevel="2">
+        <title>Bank 1 Fuel</title>
+        <VALUELOOKUPREF id="0x50" flags="0x05" />
+        <XDFAXIS id="z">
+          <EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="2" />
+          <finestep>0.5</finestep>
+          <coarsestep>5.0</coarsestep>
+          <datatype>1</datatype>
+          <unittype>2</unittype>
+          <MATH equation="X" />
+        </XDFAXIS>
+      </XDFTABLE>
+      <XDFTABLE uniqueid="0x200">
+        <title>Bank 2 Fuel</title>
+        <XDFAXIS id="z">
+          <EMBEDDEDDATA mmedaddress="0x200" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="2" />
+          <MATH equation="X" />
+        </XDFAXIS>
+      </XDFTABLE>
+    </XDFFORMAT>"#;
+
+    let (mut defs, warnings) = kivi_defs::xdf::resolve_xdf_includes(root_xml, |p| {
+        if p == "child.xdf" {
+            Ok(inc_xml.to_string())
+        } else {
+            Err("not found".to_string())
+        }
+    })
+    .expect("resolve includes");
+    assert!(warnings.is_empty());
+    assert_eq!(defs.header.file_version.as_deref(), Some("2.0"));
+    assert_eq!(defs.header.code_page, Some(1252));
+    assert_eq!(defs.lookup_tables.len(), 1);
+    assert_eq!(defs.constants.len(), 1);
+    assert!(defs.constants[0].read_only);
+    assert_eq!(defs.constants[0].vis_level, 3);
+
+    let bank1 = &defs.maps[0];
+    assert!(bank1.read_only);
+    assert_eq!(bank1.vis_level, 2);
+    assert_eq!(bank1.fine_step, Some(0.5));
+    assert_eq!(bank1.coarse_step, Some(5.0));
+    assert_eq!(bank1.lookup_ref_id.as_deref(), Some("0x50"));
+    assert!(bank1.disable_arbitrary_input);
+
+    let peers = kivi_defs::xdf::find_sync_group_peers(&defs, "0x100");
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].0, "DualBank");
+    assert_eq!(peers[0].1, vec!["0x200".to_string()]);
+
+    let preview = kivi_defs::xdf::preview_xdf_merge(&defs, &defs);
+    assert!(!preview.is_empty());
+    let exported = export_xdf_definitions(&defs, "Root Export");
+    let reparsed = parse_xdf_full(&exported).expect("reparse exported xdf");
+    assert!(reparsed.maps[0].read_only);
+    assert!(reparsed.maps[0].disable_arbitrary_input);
+    assert_eq!(reparsed.sync_groups.len(), 1);
+    let _ = kivi_defs::xdf::apply_xdf_merge(&mut defs, &reparsed, "exported.xdf", None, true);
+    assert!(!defs.merges.is_empty());
 }

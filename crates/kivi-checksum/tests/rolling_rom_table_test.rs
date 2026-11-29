@@ -146,7 +146,7 @@ fn the_table_is_read_little_endian() {
 }
 
 // ---------------------------------------------------------------------------
-// Multi-range byte sum (NefMoto `MultiRangeChecksum`)
+// Multi-range byte sum (`MultiRangeChecksum` layout)
 // ---------------------------------------------------------------------------
 
 #[test]

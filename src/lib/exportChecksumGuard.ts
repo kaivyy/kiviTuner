@@ -100,3 +100,21 @@ export function assessExportChecksum(
     exportNoticeTone: 'warning',
   };
 }
+
+export interface ExportSaveDecision {
+  canSaveDirect: boolean;
+  requiresGuardModal: boolean;
+}
+
+export function resolveExportSaveDecision(
+  hasRom: boolean,
+  assessment: ExportChecksumAssessment
+): ExportSaveDecision {
+  if (!hasRom) {
+    return { canSaveDirect: false, requiresGuardModal: false };
+  }
+  return {
+    canSaveDirect: !assessment.requiresConfirmation,
+    requiresGuardModal: assessment.requiresConfirmation,
+  };
+}

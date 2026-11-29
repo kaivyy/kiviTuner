@@ -1,6 +1,6 @@
 # Checksum Engines and JSON Plugins
 
-`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides 32 registered OEM engines, XDF checksum block evaluation, and declarative JSON custom checksum plugins so you can support additional ROM layouts without recompiling Rust.
+`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides 32 registered OEM engines, XDF `<XDFCHECKSUM>` block evaluation (including `PLUGINMODULEID`, `FILENAME`, and legacy `SUM1.0` / `TWOSCOMP1.0` / `ONESCOMP1.0` aliases), and declarative JSON custom checksum plugins so you can support additional ROM layouts without recompiling Rust.
 
 ## 1. Built-In OEM Checksum Engines
 

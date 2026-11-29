@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { assessExportChecksum } from './exportChecksumGuard.ts';
+import { assessExportChecksum, resolveExportSaveDecision } from './exportChecksumGuard.ts';
 
 test('assessExportChecksum distinguishes valid, partial, invalid, and unchecked export states', () => {
   const valid = assessExportChecksum({
@@ -57,4 +57,21 @@ test('assessExportChecksum distinguishes valid, partial, invalid, and unchecked 
   assert.equal(unchecked.exportNoticeTone, 'warning');
   assert.match(unchecked.detail, /3 langkah edit/);
   assert.match(unchecked.exportNoticeMessage('tune.bin'), /BELUM DICEK/);
+
+  assert.deepEqual(resolveExportSaveDecision(false, valid), {
+    canSaveDirect: false,
+    requiresGuardModal: false,
+  });
+  assert.deepEqual(resolveExportSaveDecision(true, valid), {
+    canSaveDirect: true,
+    requiresGuardModal: false,
+  });
+  assert.deepEqual(resolveExportSaveDecision(true, partial), {
+    canSaveDirect: false,
+    requiresGuardModal: true,
+  });
+  assert.deepEqual(resolveExportSaveDecision(true, invalid), {
+    canSaveDirect: false,
+    requiresGuardModal: true,
+  });
 });

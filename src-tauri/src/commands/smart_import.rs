@@ -1,41 +1,39 @@
 //! Content-first smart file inspection, atomic batch import, workspace definition
 //! verification, ROM memory map layout analysis, and 1-click cross-ROM definition porting.
 
-use super::definitions::{
-    import_a2l_definitions_inner, import_damos_definitions_inner, parse_a2l_content_inner,
-    parse_damos_content_inner,
-};
-use super::ecu_tools::{auto_detect_oem_checksums_inner, list_oem_checksum_engines_inner};
+use super::definitions::{import_a2l_definitions_inner, import_damos_definitions_inner};
 use super::formats::{
     import_ols_project_inner, parse_ecu_ini_inner, parse_ecu_xml_inner, parse_kp_file_inner,
 };
 use super::project::import_kiviproj_bundle_inner;
-use super::rom::{load_bin_data_with_meta, parse_xdf_content_inner, set_rom_base_address_inner};
+use super::rom::{
+    build_xdf_workspace_payload, load_bin_data_with_meta, set_rom_base_address_inner,
+    XdfWorkspacePayload,
+};
+use super::smart_import_xdf::inspect_bytes_against_optional_rom;
 use super::telemetry::import_datalog_csv_inner;
 use super::window_io::{get_rom_session_summary_inner, open_rom_document_bytes_inner, RomSessionSummary};
 use super::{lock_or_err, read_bounded_file_bytes, AppState, MAX_FILE_READ_BYTES};
 use kivi_core::hash::BinaryHashes;
 use kivi_core::hex_ingest::{ingest_firmware, sniff_valid_hex_or_srec, FirmwareFormat};
 use kivi_core::ingest::ingest_binary;
-use kivi_defs::model::{ConstantDef, Definitions, FlagDef, MapDef, MapKind};
+use kivi_defs::model::MapDef;
 use kivi_defs::xdf::{
-    definitions_to_workspace_maps, hydrate_maps_axes_from_rom, parse_xdf_full_bytes,
+    definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
+    maps_to_definitions, parse_xdf_full_bytes,
 };
 use kivi_formats::container::SgoContainer;
 use kivi_formats::odx_flash::parse_odx_flash;
 use kivi_formats::ols_project::parse_ols;
+use kivi_formats::phf::{looks_like_ford_phf, parse_ford_phf};
 use kivi_formats::sgo_frf_pack::frf_unpack_odx;
 use kivi_formats::vbf::parse_vbf_segments;
-use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::auto_port::{auto_port_definitions, AutoPortOptions, AutoPortReport};
-use kivi_scanner::damos_parse::parse_damos;
-use kivi_scanner::kp_parse::{parse_kp_any, KpParsedAny};
+use kivi_scanner::kp_parse::parse_kp_any;
 use kivi_scanner::pair_verify::{
-    specs_from_a2l, specs_from_damos, specs_from_map_defs, specs_from_parsed_xdf,
-    verify_tables_detailed, DetailedContentVerdict, MatchLevel,
+    specs_from_map_defs, verify_tables_detailed, DetailedContentVerdict, MatchLevel,
 };
 use kivi_scanner::rom_memory_map::{analyze_rom_memory_map, RomMemoryMap};
-use kivi_scanner::xdf_parse::parse_xdf_xml;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
@@ -47,6 +45,7 @@ pub enum SmartFileKind {
     RawBinary,
     HexSrec,
     Xdf,
+    CsvXdf,
     A2l,
     Damos,
     KpPack,
@@ -54,10 +53,14 @@ pub enum SmartFileKind {
     EcuIni,
     OlsProject,
     Vbf,
+    Phf,
     Sgo,
     FrfOdx,
     KiviProject,
+    BinStackerLayout,
     DatalogCsv,
+    DatalogXdl,
+    Adx,
     Unknown,
 }
 
@@ -114,6 +117,14 @@ pub struct SmartBatchImportOutcome {
     pub verification: Option<DetailedContentVerdict>,
     pub warnings: Vec<String>,
     pub errors: Vec<String>,
+    #[serde(default)]
+    pub adx_document: Option<kivi_telemetry::adx::AdxDocument>,
+    #[serde(default)]
+    pub adx_links: Vec<(String, String)>,
+    #[serde(default)]
+    pub signature_match: Option<kivi_defs::patch::SignatureMatchResult>,
+    #[serde(default)]
+    pub xdf_details: Option<XdfWorkspacePayload>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,7 +163,7 @@ fn file_extension_lower(file_name: &str) -> String {
         .unwrap_or_default()
 }
 
-fn decode_utf8_or_latin1(bytes: &[u8]) -> String {
+pub(crate) fn decode_utf8_or_latin1(bytes: &[u8]) -> String {
     if bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE {
         let units: Vec<u16> = bytes[2..]
             .as_chunks::<2>()
@@ -177,21 +188,23 @@ fn decode_utf8_or_latin1(bytes: &[u8]) -> String {
     }
 }
 
-fn category_for_kind(kind: SmartFileKind) -> SmartFileCategory {
+pub(crate) fn category_for_kind(kind: SmartFileKind) -> SmartFileCategory {
     match kind {
         SmartFileKind::RawBinary
         | SmartFileKind::HexSrec
         | SmartFileKind::Vbf
+        | SmartFileKind::Phf
         | SmartFileKind::Sgo
         | SmartFileKind::FrfOdx => SmartFileCategory::Rom,
         SmartFileKind::Xdf
+        | SmartFileKind::CsvXdf
         | SmartFileKind::A2l
         | SmartFileKind::Damos
         | SmartFileKind::KpPack
         | SmartFileKind::EcuXml
         | SmartFileKind::EcuIni => SmartFileCategory::Definition,
-        SmartFileKind::OlsProject | SmartFileKind::KiviProject => SmartFileCategory::Project,
-        SmartFileKind::DatalogCsv => SmartFileCategory::Telemetry,
+        SmartFileKind::OlsProject | SmartFileKind::KiviProject | SmartFileKind::BinStackerLayout => SmartFileCategory::Project,
+        SmartFileKind::DatalogCsv | SmartFileKind::DatalogXdl | SmartFileKind::Adx => SmartFileCategory::Telemetry,
         SmartFileKind::Unknown => SmartFileCategory::Unknown,
     }
 }
@@ -269,6 +282,13 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             "Matched OLS binary project signature".to_string(),
         );
     }
+    if looks_like_ford_phf(bytes) {
+        return (
+            SmartFileKind::Phf,
+            0.98,
+            "Matched Ford .phf '$' header and verified binary ':' record".to_string(),
+        );
+    }
 
     // 2. Text / XML / structured ASCII signatures (sample first 16 KiB).
     let sample_len = bytes.len().min(16 * 1024);
@@ -292,6 +312,16 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             SmartFileKind::Xdf,
             0.99,
             "Matched XDFFORMAT calibration definition header".to_string(),
+        );
+    }
+
+    if head_lower.contains("<adxformat")
+        || (ext == "adx" && bytes.starts_with(&[0x05, 0x22, 0x97, 0x00]))
+    {
+        return (
+            SmartFileKind::Adx,
+            0.98,
+            "Matched ADX telemetry acquisition definition".to_string(),
         );
     }
 
@@ -376,6 +406,34 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
         );
     }
 
+    if head_lower.contains("<xdlformat") {
+        return (
+            SmartFileKind::DatalogXdl,
+            0.99,
+            "Matched <XDLFORMAT> XML datalog session".to_string(),
+        );
+    }
+
+    if head_lower.contains("[binstacker]") && (ext == "bsl" || head_lower.contains("blocksize")) {
+        return (
+            SmartFileKind::BinStackerLayout,
+            0.96,
+            "Matched [BinStacker] multi-bank layout (.bsl)".to_string(),
+        );
+    }
+
+    if (head_lower.contains("objtype") && head_lower.contains("zoffset"))
+        || (matches!(ext.as_str(), "csv" | "tsv" | "txt")
+            && head_lower.contains("zoffsethex")
+            && head_lower.contains("name"))
+    {
+        return (
+            SmartFileKind::CsvXdf,
+            0.95,
+            "Detected delimited CSV/TSV parameter table with ObjType/ZOffsetHex columns".to_string(),
+        );
+    }
+
     if looks_like_datalog_csv(&head, &ext) {
         return (
             SmartFileKind::DatalogCsv,
@@ -400,6 +458,11 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             SmartFileKind::Vbf,
             0.85,
             "Identified VBF flash file by extension".to_string(),
+        ),
+        "phf" => (
+            SmartFileKind::Phf,
+            0.85,
+            "Identified Ford PHF flash file by extension".to_string(),
         ),
         "sgo" => (
             SmartFileKind::Sgo,
@@ -455,6 +518,21 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             SmartFileKind::DatalogCsv,
             0.72,
             "Identified delimited log file by extension".to_string(),
+        ),
+        "xdl" => (
+            SmartFileKind::DatalogXdl,
+            0.82,
+            "Identified XML datalog session (.xdl) by extension".to_string(),
+        ),
+        "bsl" => (
+            SmartFileKind::BinStackerLayout,
+            0.80,
+            "Identified Bin Stacker Layout (.bsl) by extension".to_string(),
+        ),
+        "adx" => (
+            SmartFileKind::Adx,
+            0.85,
+            "Identified ADX telemetry definition by extension".to_string(),
         ),
         _ => (
             SmartFileKind::RawBinary,
@@ -529,200 +607,6 @@ fn resolve_input_bytes(file: &SmartImportFileInput) -> Result<Vec<u8>, String> {
     ))
 }
 
-fn verify_specs_against_rom_bytes(
-    kind: SmartFileKind,
-    bytes: &[u8],
-    rom: &[u8],
-    base_address: Option<u32>,
-) -> Option<DetailedContentVerdict> {
-    match kind {
-        SmartFileKind::Xdf => {
-            if let Ok(defs) = parse_xdf_full_bytes(bytes) {
-                let maps = definitions_to_workspace_maps(&defs);
-                let specs = specs_from_map_defs(&maps);
-                if !specs.is_empty() {
-                    return Some(verify_tables_detailed(rom, &specs));
-                }
-            }
-            let text = decode_utf8_or_latin1(bytes);
-            if let Ok(parsed) = parse_xdf_xml(&text) {
-                let specs = specs_from_parsed_xdf(&parsed);
-                if !specs.is_empty() {
-                    return Some(verify_tables_detailed(rom, &specs));
-                }
-            }
-            None
-        }
-        SmartFileKind::A2l => {
-            let text = decode_utf8_or_latin1(bytes);
-            let doc = parse_a2l(&text).ok()?;
-            let translator = base_address
-                .filter(|&b| b > 0)
-                .map(|base| kivi_core::address_translation::MemoryAddressTranslator {
-                    segments: vec![kivi_core::address_translation::MemorySegmentRule {
-                        name: format!("A2L Base @0x{base:08X}"),
-                        cpu_start_address: base,
-                        cpu_end_address: u32::MAX,
-                        raw_file_offset: 0,
-                    }],
-                })
-                .or_else(|| doc.build_translator_for_rom(rom.len()));
-            let specs = specs_from_a2l(&doc, translator.as_ref());
-            Some(verify_tables_detailed(rom, &specs))
-        }
-        SmartFileKind::Damos => {
-            let text = decode_utf8_or_latin1(bytes);
-            let doc = parse_damos(&text).ok()?;
-            let specs = specs_from_damos(&doc, base_address);
-            Some(verify_tables_detailed(rom, &specs))
-        }
-        SmartFileKind::KpPack => {
-            if let Ok(KpParsedAny::Binary(bin)) = parse_kp_any(bytes) {
-                let maps = definitions_to_workspace_maps(&bin.to_definitions());
-                let specs = specs_from_map_defs(&maps);
-                return Some(verify_tables_detailed(rom, &specs));
-            }
-            None
-        }
-        SmartFileKind::EcuXml => {
-            let text = decode_utf8_or_latin1(bytes);
-            let res = kivi_defs::ecu_xml::parse_ecu_xml(&text).ok()?;
-            let specs = specs_from_map_defs(&res.definitions.maps);
-            Some(verify_tables_detailed(rom, &specs))
-        }
-        SmartFileKind::EcuIni => {
-            let text = decode_utf8_or_latin1(bytes);
-            let parsed = kivi_defs::ecu_ini::parse_ecu_ini(&text, &[]);
-            let specs = specs_from_map_defs(&parsed.to_definitions().maps);
-            Some(verify_tables_detailed(rom, &specs))
-        }
-        _ => None,
-    }
-}
-
-fn inspect_bytes_against_optional_rom(
-    file_name: &str,
-    bytes: &[u8],
-    active_rom: Option<&[u8]>,
-    base_address: Option<u32>,
-) -> SmartFileInspection {
-    let (kind, confidence, reason) = sniff_file_kind(file_name, bytes);
-    let category = category_for_kind(kind);
-
-    let mut detected_tables = 0usize;
-    let mut summary_label: Option<String> = None;
-    let mut needs_base_address = false;
-
-    match kind {
-        SmartFileKind::Xdf => {
-            if let Ok(defs) = parse_xdf_full_bytes(bytes) {
-                detected_tables = defs.maps.len() + defs.constants.len() + defs.flags.len();
-                summary_label = Some(format!("{} definitions", detected_tables));
-            }
-        }
-        SmartFileKind::A2l => {
-            let text = decode_utf8_or_latin1(bytes);
-            if let Ok(summary) = parse_a2l_content_inner(&text) {
-                detected_tables = summary.characteristic_count;
-                summary_label = Some(format!("{} characteristics", detected_tables));
-                needs_base_address =
-                    summary.ecu_base_suggestions.is_empty() && base_address.is_none();
-            }
-        }
-        SmartFileKind::Damos => {
-            let text = decode_utf8_or_latin1(bytes);
-            if let Ok(summary) = parse_damos_content_inner(&text) {
-                detected_tables = summary.spz_total_count + summary.ump_count;
-                let ecu_name = summary.ecu.as_deref().unwrap_or("DAMOS");
-                summary_label = Some(format!("{ecu_name} ({detected_tables} entries)"));
-                needs_base_address = summary.base_address.is_none() && base_address.is_none();
-            }
-        }
-        SmartFileKind::OlsProject => {
-            if let Ok(proj) = parse_ols(bytes) {
-                detected_tables = proj.maps.len();
-                summary_label = Some(format!(
-                    "{} versions, {} maps",
-                    proj.versions.len(),
-                    proj.maps.len()
-                ));
-            }
-        }
-        SmartFileKind::KpPack => {
-            if let Ok(parsed) = parse_kp_any(bytes) {
-                match parsed {
-                    KpParsedAny::Binary(b) => {
-                        detected_tables = b.maps.len();
-                        summary_label = Some(format!("{} ({} maps)", b.project_name, detected_tables));
-                    }
-                    KpParsedAny::PlaintextAr(p) => {
-                        detected_tables = p.maps.len();
-                        summary_label = Some(format!("{} map entries", detected_tables));
-                    }
-                }
-            }
-        }
-        SmartFileKind::RawBinary => {
-            needs_base_address = base_address.is_none();
-        }
-        _ => {}
-    }
-
-    let verification = active_rom
-        .and_then(|rom| verify_specs_against_rom_bytes(kind, bytes, rom, base_address));
-
-    SmartFileInspection {
-        file_name: file_name.to_string(),
-        kind,
-        category,
-        confidence,
-        byte_size: bytes.len(),
-        reason,
-        verification,
-        detected_tables,
-        summary_label,
-        needs_base_address,
-    }
-}
-
-pub fn inspect_file_smart_inner(
-    file_name: &str,
-    path: Option<&str>,
-    bytes: Option<&[u8]>,
-    state: &AppState,
-) -> Result<SmartFileInspection, String> {
-    let owned_bytes;
-    let raw: &[u8] = match bytes {
-        Some(b) => b,
-        None => {
-            let p = path.ok_or_else(|| "Either bytes or path must be provided".to_string())?;
-            owned_bytes = read_bounded_file_bytes(p, MAX_FILE_READ_BYTES)?;
-            &owned_bytes
-        }
-    };
-    let active_rom = {
-        let guard = lock_or_err(&state.memory, "memory")?;
-        guard.as_ref().map(|m| (m.as_slice().to_vec(), m.base_address()))
-    };
-    let (rom_slice, base_addr) = match active_rom.as_ref() {
-        Some((buf, base)) => (Some(buf.as_slice()), *base),
-        None => (None, None),
-    };
-    Ok(inspect_bytes_against_optional_rom(
-        file_name, raw, rom_slice, base_addr,
-    ))
-}
-
-#[tauri::command]
-pub fn inspect_file_smart_cmd(
-    file_name: String,
-    path: Option<String>,
-    bytes: Option<Vec<u8>>,
-    state: State<'_, AppState>,
-) -> Result<SmartFileInspection, String> {
-    inspect_file_smart_inner(&file_name, path.as_deref(), bytes.as_deref(), &state)
-}
-
 fn load_rom_container_into_workspace(
     kind: SmartFileKind,
     file: &SmartImportFileInput,
@@ -741,6 +625,16 @@ fn load_rom_container_into_workspace(
             let spans: Vec<(u32, &[u8])> =
                 segs.iter().map(|s| (s.start_address, s.data.as_slice())).collect();
             let (buf, base) = assemble_sparse_segments(&spans, "VBF contains no flash segments")?;
+            (buf, file.base_address.or(base))
+        }
+        SmartFileKind::Phf => {
+            let parsed = parse_ford_phf(bytes)?;
+            let spans: Vec<(u32, &[u8])> = parsed
+                .segments
+                .iter()
+                .map(|(addr, data)| (*addr, data.as_slice()))
+                .collect();
+            let (buf, base) = assemble_sparse_segments(&spans, "PHF contains no binary segments")?;
             (buf, file.base_address.or(base))
         }
         SmartFileKind::Sgo => {
@@ -863,6 +757,10 @@ pub async fn import_files_batch_smart_inner(
     let mut final_verification: Option<DetailedContentVerdict> = None;
     let mut warnings: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
+    let mut adx_document: Option<kivi_telemetry::adx::AdxDocument> = None;
+    let mut adx_links: Vec<(String, String)> = Vec::new();
+    let mut signature_match: Option<kivi_defs::patch::SignatureMatchResult> = None;
+    let mut xdf_details: Option<XdfWorkspacePayload> = None;
     let mut inspections: Vec<SmartFileInspection> = Vec::with_capacity(resolved.len());
 
     let existing_doc_count = {
@@ -877,10 +775,16 @@ pub async fn import_files_batch_smart_inner(
                     SmartFileKind::KiviProject => {
                         let json = decode_utf8_or_latin1(&item.bytes);
                         match import_kiviproj_bundle_inner(&json, state) {
-                            Ok(_) => {
+                            Ok(out) => {
                                 loaded_project = true;
                                 loaded_rom = true;
                                 loaded_definitions = true;
+                                if let Some(details) = out.xdf_details {
+                                    if details.signature_match.as_ref().is_some_and(|s| s.has_signatures) {
+                                        signature_match = details.signature_match.clone();
+                                    }
+                                    xdf_details = Some(details);
+                                }
                             }
                             Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
                         }
@@ -895,7 +799,26 @@ pub async fn import_files_batch_smart_inner(
                                 if !out.maps.is_empty() {
                                     loaded_definitions = true;
                                 }
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
                                 warnings.extend(out.summary.warnings);
+                            }
+                            Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
+                        }
+                    }
+                    SmartFileKind::BinStackerLayout => {
+                        let text = decode_utf8_or_latin1(&item.bytes);
+                        match kivi_physics::bin_stacker::parse_bsl_layout(&text) {
+                            Ok(layout) => {
+                                warnings.push(format!(
+                                    "Parsed .bsl layout '{}' ({} slots × {} B -> {} B, fill 0x{:02X}{})",
+                                    layout.name,
+                                    layout.slots,
+                                    layout.block_size,
+                                    layout.output_size,
+                                    layout.fill_byte,
+                                    if layout.end_justify { ", end-justified" } else { "" }
+                                ));
                             }
                             Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
                         }
@@ -975,34 +898,73 @@ pub async fn import_files_batch_smart_inner(
                 let text = decode_utf8_or_latin1(&item.bytes);
                 let res: Result<(), String> = match item.kind {
                     SmartFileKind::Xdf => {
-                        let defs = parse_xdf_full_bytes(&item.bytes).map_err(|e| e.to_string())?;
-                        let mut workspace_maps = definitions_to_workspace_maps(&defs);
-                        if workspace_maps.is_empty() {
-                            parse_xdf_content_inner(&text, state).map(|_| ())
-                        } else {
-                            let mem_guard = lock_or_err(&state.memory, "memory")?;
-                            let mut maps_guard = lock_or_err(&state.maps, "maps")?;
-                            if let Some(mem) = mem_guard.as_ref() {
-                                hydrate_maps_axes_from_rom(&mut workspace_maps, mem.as_slice());
+                        let mut defs = parse_xdf_full_bytes(&item.bytes).map_err(|e| e.to_string())?;
+                        let mem_guard = lock_or_err(&state.memory, "memory")?;
+                        let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+                        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+                        let sig_opt = mem_guard.as_ref().map(|mem| {
+                            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+                            kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
+                        });
+                        if let Some(ref sig) = sig_opt {
+                            if sig.has_signatures {
+                                signature_match = Some(sig.clone());
                             }
-                            *maps_guard = workspace_maps;
-                            state.bump_maps();
-                            Ok(())
                         }
+                        let workspace_maps = definitions_to_workspace_maps(&defs);
+                        *maps_guard = workspace_maps.clone();
+                        xdf_details = Some(build_xdf_workspace_payload(
+                            &defs,
+                            workspace_maps,
+                            sig_opt,
+                        ));
+                        *xdf_defs_guard = Some(defs);
+                        state.bump_maps();
+                        Ok(())
+                    }
+                    SmartFileKind::CsvXdf => {
+                        let mut defs = kivi_defs::csv_import::parse_delimited_xdf(&text, None)?;
+                        let mem_guard = lock_or_err(&state.memory, "memory")?;
+                        let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+                        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+                        let sig_opt = mem_guard.as_ref().map(|mem| {
+                            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+                            kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
+                        });
+                        let workspace_maps = definitions_to_workspace_maps(&defs);
+                        *maps_guard = workspace_maps.clone();
+                        xdf_details = Some(build_xdf_workspace_payload(
+                            &defs,
+                            workspace_maps,
+                            sig_opt,
+                        ));
+                        *xdf_defs_guard = Some(defs);
+                        state.bump_maps();
+                        Ok(())
                     }
                     SmartFileKind::A2l => {
+                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                        xdf_details = None;
                         import_a2l_definitions_inner(&text, base_opt, true, state).map(|_| ())
                     }
                     SmartFileKind::Damos => {
+                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                        xdf_details = None;
                         import_damos_definitions_inner(&text, base_opt, true, state).map(|_| ())
                     }
                     SmartFileKind::KpPack => {
+                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                        xdf_details = None;
                         parse_kp_file_inner(&item.bytes, true, state).map(|_| ())
                     }
                     SmartFileKind::EcuXml => {
+                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                        xdf_details = None;
                         parse_ecu_xml_inner(&text, true, state).map(|_| ())
                     }
                     SmartFileKind::EcuIni => {
+                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                        xdf_details = None;
                         parse_ecu_ini_inner(&text, &[], true, state).map(|_| ())
                     }
                     _ => Err(format!("Unsupported definition format for '{}'", item.input.file_name)),
@@ -1021,10 +983,31 @@ pub async fn import_files_batch_smart_inner(
                 inspections.push(inspection);
             }
             SmartFileCategory::Telemetry => {
-                let text = decode_utf8_or_latin1(&item.bytes);
-                match import_datalog_csv_inner(text, app.clone(), state).await {
-                    Ok(_) => loaded_datalog = true,
-                    Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
+                if item.kind == SmartFileKind::Adx {
+                    match kivi_telemetry::adx::parse_adx_bytes(&item.bytes) {
+                        Ok(doc) => {
+                            let ws_maps = lock_or_err(&state.maps, "maps")?.clone();
+                            let links = kivi_telemetry::adx::auto_link_xdf_to_adx(&ws_maps, &doc);
+                            if !links.is_empty() {
+                                warnings.push(format!(
+                                    "Auto-linked {} XDF parameters to ADX '{}' channels",
+                                    links.len(),
+                                    doc.title
+                                ));
+                            }
+                            adx_links = links;
+                            state.telemetry.set_active_adx(Some(doc.clone())).await;
+                            adx_document = Some(doc);
+                            loaded_datalog = true;
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
+                    }
+                } else {
+                    let text = decode_utf8_or_latin1(&item.bytes);
+                    match import_datalog_csv_inner(text, app.clone(), state).await {
+                        Ok(_) => loaded_datalog = true,
+                        Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
+                    }
                 }
                 inspections.push(inspect_bytes_against_optional_rom(
                     &item.input.file_name,
@@ -1070,6 +1053,10 @@ pub async fn import_files_batch_smart_inner(
         verification: final_verification,
         warnings,
         errors,
+        adx_document,
+        adx_links,
+        signature_match,
+        xdf_details,
     })
 }
 
@@ -1174,34 +1161,6 @@ pub fn analyze_workspace_memory_map_cmd(
     state: State<'_, AppState>,
 ) -> Result<RomMemoryMap, String> {
     analyze_workspace_memory_map_inner(doc_id.as_deref(), &state)
-}
-
-fn maps_to_definitions(maps: Vec<MapDef>) -> Definitions {
-    let mut defs = Definitions::default();
-    for m in maps {
-        match m.kind {
-            MapKind::Constant => defs.constants.push(ConstantDef {
-                id: m.id,
-                name: m.name,
-                category: m.category,
-                address: m.address,
-                dtype: m.dtype,
-                endian: m.endian,
-                scaling: m.scaling,
-            }),
-            MapKind::Flag => defs.flags.push(FlagDef {
-                id: m.id,
-                name: m.name,
-                category: m.category,
-                address: m.address,
-                dtype: m.dtype,
-                mask: m.bit_mask.unwrap_or(1),
-                endian: m.endian,
-            }),
-            MapKind::Table | MapKind::Function => defs.maps.push(m),
-        }
-    }
-    defs
 }
 
 pub fn port_definitions_across_roms_inner(
@@ -1348,75 +1307,4 @@ pub fn port_definitions_across_roms_cmd(
     state: State<'_, AppState>,
 ) -> Result<PortAcrossRomsOutcome, String> {
     port_definitions_across_roms_inner(&request, &state)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WorkspaceSafetyOverview {
-    pub revisions: super::WorkspaceRevisions,
-    pub checksum_engines_total: usize,
-    pub checksum_matches: Vec<kivi_checksum::oem::OemChecksumReport>,
-    pub checksum_coverage: kivi_checksum::ChecksumCoverage,
-    pub flasher_may_be_required: bool,
-    pub verification: Option<DetailedContentVerdict>,
-    pub memory_map: Option<RomMemoryMap>,
-}
-
-fn summarize_checksum_coverage(
-    matches: &[kivi_checksum::oem::OemChecksumReport],
-) -> (kivi_checksum::ChecksumCoverage, bool) {
-    use kivi_checksum::ChecksumCoverage;
-    if matches.is_empty() {
-        return (ChecksumCoverage::Unverified, false);
-    }
-    let flasher_req = matches.iter().any(|m| m.flasher_may_be_required);
-    if matches.iter().any(|m| m.coverage == ChecksumCoverage::Experimental) {
-        return (ChecksumCoverage::Experimental, flasher_req);
-    }
-    if matches.iter().any(|m| m.coverage == ChecksumCoverage::Partial) {
-        return (ChecksumCoverage::Partial, flasher_req);
-    }
-    if matches.iter().all(|m| m.coverage == ChecksumCoverage::Full) {
-        return (ChecksumCoverage::Full, flasher_req);
-    }
-    (ChecksumCoverage::Unverified, flasher_req)
-}
-
-pub fn get_workspace_safety_overview_inner(
-    state: &AppState,
-) -> Result<WorkspaceSafetyOverview, String> {
-    let revisions = state.revisions();
-    let has_rom = lock_or_err(&state.memory, "memory")?.is_some();
-    let checksum_engines_total = list_oem_checksum_engines_inner().len();
-    if !has_rom {
-        return Ok(WorkspaceSafetyOverview {
-            revisions,
-            checksum_engines_total,
-            checksum_matches: Vec::new(),
-            checksum_coverage: kivi_checksum::ChecksumCoverage::Unverified,
-            flasher_may_be_required: false,
-            verification: None,
-            memory_map: None,
-        });
-    }
-    let checksum_matches = auto_detect_oem_checksums_inner(None, state)?;
-    let (checksum_coverage, flasher_may_be_required) =
-        summarize_checksum_coverage(&checksum_matches);
-    let verification = verify_workspace_definitions_inner(state).ok();
-    let memory_map = analyze_workspace_memory_map_inner(None, state).ok();
-    Ok(WorkspaceSafetyOverview {
-        revisions,
-        checksum_engines_total,
-        checksum_matches,
-        checksum_coverage,
-        flasher_may_be_required,
-        verification,
-        memory_map,
-    })
-}
-
-#[tauri::command]
-pub fn get_workspace_safety_overview_cmd(
-    state: State<'_, AppState>,
-) -> Result<WorkspaceSafetyOverview, String> {
-    get_workspace_safety_overview_inner(&state)
 }

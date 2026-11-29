@@ -539,6 +539,7 @@ impl A2lDocument {
                         dtype,
                         endian,
                         scaling,
+                        ..Default::default()
                     });
                 }
                 A2lCharacteristicType::Curve | A2lCharacteristicType::Map | A2lCharacteristicType::ValBlk => {

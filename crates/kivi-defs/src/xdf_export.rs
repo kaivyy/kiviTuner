@@ -1,9 +1,56 @@
 //! Standalone XDF 1.70 exporter for unified [`Definitions`]
 //! (maps, axes, constants, flags, patches, and XDF checksum blocks).
 
-use crate::model::{AxisDef, Definitions, Scaling};
+use crate::model::{AxisDef, Definitions, Scaling, ValueLookupTableDef};
 use kivi_core::types::{DType, Endian};
 use std::fmt::Write as _;
+
+fn write_lookup_table_xml(out: &mut String, indent: &str, tbl: &ValueLookupTableDef, as_inline: bool) {
+    let id_attr = if tbl.id.trim().is_empty() {
+        String::new()
+    } else if as_inline {
+        format!(" id=\"{}\"", xml_escape(&tbl.id))
+    } else {
+        format!(" uniqueid=\"{}\"", xml_escape(&tbl.id))
+    };
+    let _ = writeln!(out, "{indent}<XDFLOOKUPTABLE{id_attr} flags=\"0x{:X}\">", tbl.flags);
+    if !tbl.title.trim().is_empty() {
+        let _ = writeln!(out, "{indent}  <title>{}</title>", xml_escape(&tbl.title));
+    }
+    for entry in &tbl.entries {
+        let _ = writeln!(
+            out,
+            "{indent}  <tableentry input=\"{}\" output=\"{}\" />",
+            xml_escape(&entry.input),
+            xml_escape(&entry.output)
+        );
+    }
+    let _ = writeln!(out, "{indent}</XDFLOOKUPTABLE>");
+}
+
+fn effective_base_flags(base_flags: u32, read_only: bool) -> u32 {
+    if read_only {
+        base_flags | 0x02
+    } else {
+        base_flags & !0x02
+    }
+}
+
+fn write_item_extended_meta(
+    out: &mut String,
+    indent: &str,
+    base_flags: u32,
+    read_only: bool,
+    vis_level: u8,
+) {
+    let bf = effective_base_flags(base_flags, read_only);
+    if bf != 0 {
+        let _ = writeln!(out, "{indent}<baseflags>0x{bf:X}</baseflags>");
+    }
+    if vis_level > 0 {
+        let _ = writeln!(out, "{indent}<vislevel>{vis_level}</vislevel>");
+    }
+}
 
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -46,6 +93,42 @@ struct AxisXmlSpec<'a> {
     scaling: &'a Scaling,
     axis: Option<&'a AxisDef>,
     math_vars: &'a [crate::model::MathVarDef],
+    fine_step: Option<f64>,
+    coarse_step: Option<f64>,
+    data_type: Option<u32>,
+    unit_type: Option<u32>,
+}
+
+fn write_math_tag(
+    out: &mut String,
+    indent: &str,
+    equation: &str,
+    math_vars: &[crate::model::MathVarDef],
+) {
+    let eq = if equation.trim().is_empty() {
+        "X"
+    } else {
+        equation.trim()
+    };
+    let _ = writeln!(out, "{indent}<MATH equation=\"{}\">", xml_escape(eq));
+    let _ = writeln!(out, "{indent}  <VAR id=\"X\" />");
+    for v in math_vars {
+        let mut attrs = format!(
+            "id=\"{}\" type=\"{}\" flags=\"0x{:X}\" sizebits=\"{}\"",
+            xml_escape(&v.id),
+            xml_escape(&v.kind),
+            v.flags,
+            v.size_bits.max(8)
+        );
+        if let Some(addr) = v.address {
+            let _ = write!(attrs, " address=\"0x{addr:X}\"");
+        }
+        if let Some(ref link) = v.link_id {
+            let _ = write!(attrs, " linkid=\"{}\"", xml_escape(link));
+        }
+        let _ = writeln!(out, "{indent}  <VAR {attrs} />");
+    }
+    let _ = writeln!(out, "{indent}</MATH>");
 }
 
 fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
@@ -147,33 +230,23 @@ fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
     {
         let _ = writeln!(out, "      <DALINK objid=\"{}\" />", xml_escape(da_id));
     }
-    let eq = if spec.scaling.equation.trim().is_empty() {
-        "X"
-    } else {
-        spec.scaling.equation.trim()
-    };
-    let _ = writeln!(out, "      <MATH equation=\"{}\">", xml_escape(eq));
-    if spec.axis_id == "z" && !spec.math_vars.is_empty() {
-        for v in spec.math_vars {
-            let mut attrs = format!(
-                "id=\"{}\" type=\"{}\" flags=\"0x{:X}\" datasizeinbits=\"{}\"",
-                xml_escape(&v.id),
-                xml_escape(&v.kind),
-                v.flags,
-                v.size_bits.max(8)
-            );
-            if let Some(addr) = v.address {
-                let _ = write!(attrs, " address=\"0x{addr:X}\"");
-            }
-            if let Some(ref link) = v.link_id {
-                let _ = write!(attrs, " linkid=\"{}\"", xml_escape(link));
-            }
-            let _ = writeln!(out, "        <VAR {attrs} />");
-        }
-    } else {
-        let _ = writeln!(out, "        <VAR id=\"X\" />");
+    let eff_fine = spec.fine_step.or_else(|| spec.axis.and_then(|a| a.fine_step));
+    let eff_coarse = spec.coarse_step.or_else(|| spec.axis.and_then(|a| a.coarse_step));
+    let eff_dt = spec.data_type.or_else(|| spec.axis.and_then(|a| a.data_type));
+    let eff_ut = spec.unit_type.or_else(|| spec.axis.and_then(|a| a.unit_type));
+    if let Some(step) = eff_fine.filter(|v| *v > 0.0) {
+        let _ = writeln!(out, "      <finestep>{step}</finestep>");
     }
-    let _ = writeln!(out, "      </MATH>");
+    if let Some(step) = eff_coarse.filter(|v| *v > 0.0) {
+        let _ = writeln!(out, "      <coarsestep>{step}</coarsestep>");
+    }
+    if let Some(dt) = eff_dt {
+        let _ = writeln!(out, "      <datatype>{dt}</datatype>");
+    }
+    if let Some(ut) = eff_ut {
+        let _ = writeln!(out, "      <unittype>{ut}</unittype>");
+    }
+    write_math_tag(out, "      ", &spec.scaling.equation, spec.math_vars);
     let _ = writeln!(out, "    </XDFAXIS>");
 }
 
@@ -206,12 +279,107 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     }
 
     let mut out = String::with_capacity(8192);
-    let _ = writeln!(out, "<XDFFORMAT version=\"1.70\">");
+    let cp_attr = defs
+        .header
+        .code_page
+        .map(|cp| format!(" codepage=\"{cp}\""))
+        .unwrap_or_else(|| " codepage=\"65001\"".to_string());
+    let _ = writeln!(out, "<XDFFORMAT version=\"1.70\"{cp_attr}>");
     let _ = writeln!(out, "  <XDFHEADER>");
     let _ = writeln!(out, "    <flags>0x1</flags>");
-    let _ = writeln!(out, "    <deftitle>{}</deftitle>", xml_escape(title));
-    let _ = writeln!(out, "    <author>kiviTuner</author>");
-    let _ = writeln!(out, "    <BASEOFFSET offset=\"0\" subtract=\"0\" />");
+    if let Some(ref fv) = defs.header.file_version {
+        let _ = writeln!(out, "    <fileversion>{}</fileversion>", xml_escape(fv));
+    }
+    if let Some(ref guid) = defs.header.def_guid {
+        let _ = writeln!(out, "    <defguid>{}</defguid>", xml_escape(guid));
+    }
+    let effective_title = if !title.trim().is_empty() {
+        title.trim()
+    } else if !defs.header.title.trim().is_empty() {
+        defs.header.title.trim()
+    } else {
+        "kiviTuner Calibration Export"
+    };
+    let effective_author = if defs.header.author.trim().is_empty() {
+        "kiviTuner"
+    } else {
+        defs.header.author.trim()
+    };
+    let _ = writeln!(out, "    <deftitle>{}</deftitle>", xml_escape(effective_title));
+    if !defs.header.description.trim().is_empty() {
+        let _ = writeln!(
+            out,
+            "    <description>{}</description>",
+            xml_escape(&defs.header.description)
+        );
+    }
+    let _ = writeln!(out, "    <author>{}</author>", xml_escape(effective_author));
+    let sub_flag = i32::from(defs.header.base_subtract);
+    let _ = writeln!(
+        out,
+        "    <BASEOFFSET offset=\"{}\" subtract=\"{sub_flag}\" />",
+        defs.header.base_offset
+    );
+    for inc in &defs.includes {
+        let _ = writeln!(
+            out,
+            "    <INCLUDE path=\"{}\" flags=\"0x{:X}\" />",
+            xml_escape(&inc.path),
+            inc.flags
+        );
+    }
+    for ov in &defs.include_overrides {
+        let _ = writeln!(
+            out,
+            "    <INCLUDEOVERRIDE path=\"{}\" id=\"{}\" srcid=\"{}\" />",
+            xml_escape(&ov.path),
+            xml_escape(&ov.id),
+            xml_escape(&ov.source_id)
+        );
+    }
+    for mg in &defs.merges {
+        if mg.maps.is_empty() {
+            let _ = writeln!(
+                out,
+                "    <MERGE file=\"{}\" guid=\"{}\" />",
+                xml_escape(&mg.file),
+                xml_escape(&mg.guid)
+            );
+        } else {
+            let _ = writeln!(
+                out,
+                "    <MERGE file=\"{}\" guid=\"{}\">",
+                xml_escape(&mg.file),
+                xml_escape(&mg.guid)
+            );
+            for mm in &mg.maps {
+                let _ = writeln!(
+                    out,
+                    "      <MAP kind=\"{}\" from=\"{}\" to=\"{}\" />",
+                    mm.kind,
+                    xml_escape(&mm.from),
+                    xml_escape(&mm.to)
+                );
+            }
+            let _ = writeln!(out, "    </MERGE>");
+        }
+    }
+    for lt in &defs.lookup_tables {
+        write_lookup_table_xml(&mut out, "    ", lt, false);
+    }
+    for sg in &defs.sync_groups {
+        let _ = writeln!(
+            out,
+            "    <SYNCGROUP name=\"{}\" desc=\"{}\" flags=\"0x{:X}\">",
+            xml_escape(&sg.name),
+            xml_escape(&sg.description),
+            sg.flags
+        );
+        for mid in &sg.member_ids {
+            let _ = writeln!(out, "      <SYNCEDITEM ID=\"{}\" />", xml_escape(mid));
+        }
+        let _ = writeln!(out, "    </SYNCGROUP>");
+    }
     for (idx, cat) in categories.iter().enumerate() {
         let _ = writeln!(
             out,
@@ -224,8 +392,23 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     for (idx, c) in defs.constants.iter().enumerate() {
         let cat_idx = categories.iter().position(|x| x == &c.category).unwrap_or(0) + 1;
         let (bits, flags) = dtype_to_flags(c.dtype, c.endian, false);
-        let _ = writeln!(out, "  <XDFCONSTANT uniqueid=\"0x{:X}\">", 0x100 + idx);
+        let uid = c
+            .unique_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("0x{:X}", 0x100 + idx));
+        let item_flags = (u32::from(c.use_low_range) * 0x10) | (u32::from(c.use_high_range) * 0x20);
+        let _ = writeln!(
+            out,
+            "  <XDFCONSTANT uniqueid=\"{}\" flags=\"0x{item_flags:X}\">",
+            xml_escape(&uid)
+        );
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&c.name));
+        if !c.description.trim().is_empty() {
+            let _ = writeln!(out, "    <description>{}</description>", xml_escape(&c.description));
+        }
+        write_item_extended_meta(&mut out, "    ", c.base_flags, c.read_only, c.vis_level);
         let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
         let _ = writeln!(
             out,
@@ -233,21 +416,58 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
             c.address
         );
         let _ = writeln!(out, "    <units>{}</units>", xml_escape(&c.scaling.unit));
+        let _ = writeln!(out, "    <outputtype>{}</outputtype>", c.output_type.max(1));
         let _ = writeln!(out, "    <decimalpl>{}</decimalpl>", c.scaling.decimals);
-        let eq = if c.scaling.equation.trim().is_empty() {
-            "X"
-        } else {
-            c.scaling.equation.trim()
-        };
-        let _ = writeln!(out, "    <MATH equation=\"{}\"><VAR id=\"X\" /></MATH>", xml_escape(eq));
+        if let Some(lo) = c.min_val {
+            let _ = writeln!(out, "    <rangelow>{lo}</rangelow>");
+        }
+        if let Some(hi) = c.max_val {
+            let _ = writeln!(out, "    <rangehigh>{hi}</rangehigh>");
+        }
+        if let Some(step) = c.fine_step.filter(|v| *v > 0.0) {
+            let _ = writeln!(out, "    <finestep>{step}</finestep>");
+        }
+        if let Some(step) = c.coarse_step.filter(|v| *v > 0.0) {
+            let _ = writeln!(out, "    <coarsestep>{step}</coarsestep>");
+        }
+        if let Some(dt) = c.data_type {
+            let _ = writeln!(out, "    <datatype>{dt}</datatype>");
+        }
+        if let Some(ut) = c.unit_type {
+            let _ = writeln!(out, "    <unittype>{ut}</unittype>");
+        }
+        if let Some(ref da) = c.da_link_id {
+            let _ = writeln!(out, "    <DALINK objid=\"{}\" />", xml_escape(da));
+        }
+        write_math_tag(&mut out, "    ", &c.scaling.equation, &c.math_vars);
+        if let Some(ref lref) = c.lookup_ref_id {
+            let lflags = 0x01 | (u32::from(c.disable_arbitrary_input) * 0x04);
+            let _ = writeln!(
+                out,
+                "    <VALUELOOKUPREF id=\"{}\" flags=\"0x{lflags:X}\" />",
+                xml_escape(lref)
+            );
+        }
+        if let Some(ref inline_lt) = c.inline_lookup {
+            let mut copy = inline_lt.clone();
+            copy.flags |= 0x02 | (u32::from(c.disable_arbitrary_input) * 0x04);
+            write_lookup_table_xml(&mut out, "    ", &copy, true);
+        }
         let _ = writeln!(out, "  </XDFCONSTANT>");
     }
 
     for (idx, f) in defs.flags.iter().enumerate() {
         let cat_idx = categories.iter().position(|x| x == &f.category).unwrap_or(0) + 1;
         let (bits, flags) = dtype_to_flags(f.dtype, f.endian, false);
-        let _ = writeln!(out, "  <XDFFLAG uniqueid=\"0x{:X}\">", 0x800 + idx);
+        let uid = f
+            .unique_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("0x{:X}", 0x800 + idx));
+        let _ = writeln!(out, "  <XDFFLAG uniqueid=\"{}\">", xml_escape(&uid));
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&f.name));
+        write_item_extended_meta(&mut out, "    ", f.base_flags, f.read_only, f.vis_level);
         let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
         let _ = writeln!(
             out,
@@ -260,8 +480,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
 
     for (idx, p) in defs.patches.iter().enumerate() {
         let cat_idx = categories.iter().position(|x| x == &p.category).unwrap_or(0) + 1;
-        let _ = writeln!(out, "  <XDFPATCH uniqueid=\"0x{:X}\">", 0x1000 + idx);
+        let p_flags = p.flags | u32::from(p.is_default_signature);
+        let _ = writeln!(out, "  <XDFPATCH uniqueid=\"0x{:X}\" flags=\"0x{p_flags:X}\">", 0x1000 + idx);
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&p.name));
+        write_item_extended_meta(&mut out, "    ", p.base_flags, p.read_only, p.vis_level);
         if !p.description.trim().is_empty() {
             let _ = writeln!(out, "    <description>{}</description>", xml_escape(&p.description));
         }
@@ -269,9 +491,14 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         for entry in &p.entries {
             let patch_hex: String = entry.patch_data.iter().map(|b| format!("{b:02X}")).collect();
             let base_hex: String = entry.base_data.iter().map(|b| format!("{b:02X}")).collect();
+            let op_attr = entry
+                .op
+                .to_xdf_code()
+                .map(|c| format!(" op=\"{c}\""))
+                .unwrap_or_default();
             let _ = writeln!(
                 out,
-                "    <XDFPATCHENTRY name=\"{}\" address=\"0x{:X}\" datasize=\"{}\" patchdata=\"{patch_hex}\" basedata=\"{base_hex}\" />",
+                "    <XDFPATCHENTRY name=\"{}\"{op_attr} address=\"0x{:X}\" datasize=\"{}\" patchdata=\"{patch_hex}\" basedata=\"{base_hex}\" />",
                 xml_escape(&entry.name),
                 entry.address,
                 entry.patch_data.len(),
@@ -283,12 +510,18 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
     for (idx, cs) in defs.checksums.iter().enumerate() {
         let _ = writeln!(out, "  <XDFCHECKSUM uniqueid=\"0x{:X}\">", 0x2000 + idx);
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&cs.name));
+        if let Some(ref pid) = cs.plugin_module_id {
+            let _ = writeln!(out, "    <pluginmoduleid>{}</pluginmoduleid>", xml_escape(pid));
+        }
+        if let Some(ref fname) = cs.filename {
+            let _ = writeln!(out, "    <filename>{}</filename>", xml_escape(fname));
+        }
         let _ = writeln!(out, "    <REGION>");
         let _ = writeln!(out, "      <datastart>0x{:X}</datastart>", cs.start_address);
         let _ = writeln!(out, "      <dataend>0x{:X}</dataend>", cs.end_address);
         let _ = writeln!(out, "      <storeaddress>0x{:X}</storeaddress>", cs.store_address);
-        let _ = writeln!(out, "      <datasize>{}</datasize>", cs.data_bits / 8);
-        let _ = writeln!(out, "      <sumsize>{}</sumsize>", cs.sum_bits / 8);
+        let _ = writeln!(out, "      <datasizebits>{}</datasizebits>", cs.data_bits);
+        let _ = writeln!(out, "      <storesizebits>{}</storesizebits>", cs.sum_bits);
         let flags = if cs.little_endian { 0x02 } else { 0x00 };
         let _ = writeln!(out, "      <flags>0x{flags:X}</flags>");
         let _ = writeln!(out, "      <calculationmethod>{}</calculationmethod>", xml_escape(&cs.calculation_method));
@@ -305,6 +538,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         };
         let _ = writeln!(out, "  <XDFFUNCTION uniqueid=\"{}\">", xml_escape(&uid));
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&fn_def.name));
+        if !fn_def.description.trim().is_empty() {
+            let _ = writeln!(out, "    <description>{}</description>", xml_escape(&fn_def.description));
+        }
+        write_item_extended_meta(&mut out, "    ", fn_def.base_flags, fn_def.read_only, fn_def.vis_level);
         let _ = writeln!(out, "    <CATEGORYMEM index=\"0\" category=\"{cat_idx}\" />");
         write_axis_tag(
             &mut out,
@@ -323,7 +560,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 max_val: fn_def.x_axis.max_val,
                 scaling: &fn_def.x_axis.scaling,
                 axis: Some(&fn_def.x_axis),
-                math_vars: &[],
+                math_vars: &fn_def.x_axis.math_vars,
+                fine_step: None,
+                coarse_step: None,
+                data_type: None,
+                unit_type: None,
             },
         );
         write_axis_tag(
@@ -343,7 +584,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 max_val: fn_def.y_axis.max_val,
                 scaling: &fn_def.y_axis.scaling,
                 axis: Some(&fn_def.y_axis),
-                math_vars: &[],
+                math_vars: &fn_def.y_axis.math_vars,
+                fine_step: None,
+                coarse_step: None,
+                data_type: None,
+                unit_type: None,
             },
         );
         let _ = writeln!(out, "  </XDFFUNCTION>");
@@ -358,8 +603,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
             .filter(|s| !s.is_empty())
             .map(|s| s.to_string())
             .unwrap_or_else(|| format!("0x{:X}", 0x3000 + idx));
-        let _ = writeln!(out, "  <XDFTABLE uniqueid=\"{}\" flags=\"0x0\">", xml_escape(&table_uid));
+        let tflags = (u32::from(m.use_low_range) * 0x10) | (u32::from(m.use_high_range) * 0x20);
+        let _ = writeln!(out, "  <XDFTABLE uniqueid=\"{}\" flags=\"0x{tflags:X}\">", xml_escape(&table_uid));
         let _ = writeln!(out, "    <title>{}</title>", xml_escape(&m.name));
+        write_item_extended_meta(&mut out, "    ", m.base_flags, m.read_only, m.vis_level);
         if !m.description.trim().is_empty() {
             let _ = writeln!(out, "    <description>{}</description>", xml_escape(&m.description));
         }
@@ -371,6 +618,19 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
             .filter(|s| !s.is_empty())
         {
             let _ = writeln!(out, "    <DALINK objid=\"{}\" />", xml_escape(da_id));
+        }
+        if let Some(ref lref) = m.lookup_ref_id {
+            let lflags = 0x01 | (u32::from(m.disable_arbitrary_input) * 0x04);
+            let _ = writeln!(
+                out,
+                "    <VALUELOOKUPREF id=\"{}\" flags=\"0x{lflags:X}\" />",
+                xml_escape(lref)
+            );
+        }
+        if let Some(ref inline_lt) = m.inline_lookup {
+            let mut copy = inline_lt.clone();
+            copy.flags |= 0x02 | (u32::from(m.disable_arbitrary_input) * 0x04);
+            write_lookup_table_xml(&mut out, "    ", &copy, true);
         }
 
         if let Some(ref x) = m.x_axis {
@@ -399,7 +659,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     max_val: x.max_val,
                     scaling: &x.scaling,
                     axis: Some(x),
-                    math_vars: &[],
+                    math_vars: &x.math_vars,
+                    fine_step: None,
+                    coarse_step: None,
+                    data_type: None,
+                    unit_type: None,
                 },
             );
         } else {
@@ -422,6 +686,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     scaling: &default_scaling,
                     axis: None,
                     math_vars: &[],
+                    fine_step: None,
+                    coarse_step: None,
+                    data_type: None,
+                    unit_type: None,
                 },
             );
         }
@@ -452,7 +720,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     max_val: y.max_val,
                     scaling: &y.scaling,
                     axis: Some(y),
-                    math_vars: &[],
+                    math_vars: &y.math_vars,
+                    fine_step: None,
+                    coarse_step: None,
+                    data_type: None,
+                    unit_type: None,
                 },
             );
         } else {
@@ -475,6 +747,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                     scaling: &default_scaling,
                     axis: None,
                     math_vars: &[],
+                    fine_step: None,
+                    coarse_step: None,
+                    data_type: None,
+                    unit_type: None,
                 },
             );
         }
@@ -497,6 +773,10 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 scaling: &m.scaling,
                 axis: None,
                 math_vars: &m.math_vars,
+                fine_step: m.fine_step,
+                coarse_step: m.coarse_step,
+                data_type: m.data_type,
+                unit_type: m.unit_type,
             },
         );
         let _ = writeln!(out, "  </XDFTABLE>");
@@ -560,6 +840,7 @@ mod tests {
                     unit: "RPM".to_string(),
                     decimals: 0,
                 },
+                ..Default::default()
             }],
             flags: vec![FlagDef {
                 id: "f1".to_string(),
@@ -580,7 +861,9 @@ mod tests {
                     address: 0x200,
                     patch_data: vec![0xEA, 0x00],
                     base_data: vec![0x01, 0x02],
+                    ..Default::default()
                 }],
+                ..Default::default()
             }],
             checksums: vec![],
             ..Default::default()

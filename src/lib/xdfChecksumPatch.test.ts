@@ -4,6 +4,8 @@ import {
   applyPatchSafeTs,
   computeXdfChecksumTs,
   inspectPatchStatusTs,
+  matchDefaultDefSignaturesTs,
+  parseXdfCalcMethod,
   repairXdfChecksumsTs,
   verifyXdfChecksumTs,
   type PatchDefInput,
@@ -138,4 +140,102 @@ test('xdfChecksumPatch inspects, applies, reverts, and guards Conflict/OutOfBoun
   assert.deepStrictEqual(inspectPatchStatusTs(rom, oobPatch), {
     OutOfBounds: { entry_index: 0, address: 10 },
   });
+});
+
+test('xdfChecksumPatch handles bitwise ops (lor/land/lxor/lclr), read-only lock, Default Def Signature, and SUM1.0 aliases', () => {
+  assert.equal(parseXdfCalcMethod('SUM1.0'), 'Sum');
+  assert.equal(parseXdfCalcMethod('TWOSCOMP1.0'), 'TwosComplement');
+  assert.equal(parseXdfCalcMethod('ONESCOMP1.0'), 'OnesComplement');
+
+  const rom = new Uint8Array([0b1010_0000, 0x11, 0x22, 0x00, 0x00, 0x00]);
+  const bitwisePatch: PatchDefInput = {
+    id: 'p_bit',
+    name: 'Mask Flags',
+    category: 'Flags',
+    description: 'Bitwise ops',
+    entries: [
+      { name: 'OR bit0', address: 0, base_data: [0b1010_0000], patch_data: [0b0000_0001], op: 'lor' },
+      { name: 'CLR bit4', address: 1, base_data: [0x11], patch_data: [0x01], op: 'lclr' },
+      { name: 'XOR bit1', address: 2, base_data: [0x22], patch_data: [0x02], op: 'lxor' },
+    ],
+  };
+  const applied = applyPatchSafeTs(rom, bitwisePatch, false);
+  assert.equal(applied[0], 0b1010_0001);
+  assert.equal(applied[1], 0x10);
+  assert.equal(applied[2], 0x20);
+  const reverted = applyPatchSafeTs(applied, bitwisePatch, true);
+  assert.deepStrictEqual(Array.from(reverted), Array.from(rom));
+
+  const roPatch: PatchDefInput = {
+    ...bitwisePatch,
+    id: 'p_ro',
+    read_only: true,
+  };
+  assert.throws(() => applyPatchSafeTs(rom, roPatch, false), /read-only/i);
+
+  const sigPatch: PatchDefInput = {
+    id: 'p_sig',
+    name: 'ECU ID Sig',
+    category: 'Header',
+    description: '',
+    is_default_signature: true,
+    entries: [{ name: 'Magic', address: 1, base_data: [], patch_data: [0x11, 0x22] }],
+  };
+  const sigRes = matchDefaultDefSignaturesTs(rom, [sigPatch]);
+  assert.equal(sigRes.has_signatures, true);
+  assert.equal(sigRes.matched, true);
+  assert.deepStrictEqual(sigRes.matched_patch_names, ['ECU ID Sig']);
+});
+
+test('xdfChecksumPatch handles 64-bit sums, exact byte-skip when data_bits > sum_bits, unaligned tails, and rejects external plugins', () => {
+  const rom = new Uint8Array(64);
+  for (let i = 0; i < 48; i++) rom[i] = (i * 19 + 7) & 0xff;
+
+  const spec64 = makeSpec({
+    id: 'u64_cs',
+    start_address: 0,
+    end_address: 63,
+    store_address: 56,
+    data_bits: 64,
+    sum_bits: 64,
+    little_endian: true,
+    calculation_method: 'SUM1.0',
+  });
+  const { repaired, results } = repairXdfChecksumsTs(rom, [spec64]);
+  assert.equal(results[0].ok, true);
+  assert.equal(results[0].width_bits, 64);
+  assert.equal(verifyXdfChecksumTs(repaired, spec64).ok, true);
+
+  // Exact byte-skip when data_bits=32 and sum_bits=16 + unaligned tail byte (BE puts 0x0A..0x0B in LSB!)
+  const buf = new Uint8Array(32);
+  for (let i = 0; i < buf.length; i++) buf[i] = i + 1;
+  const skipSpec = makeSpec({
+    start_address: 0,
+    end_address: 0x11,
+    store_address: 0x08,
+    data_bits: 32,
+    sum_bits: 16,
+    little_endian: false,
+    calculation_method: 'Sum',
+  });
+  const baseVal = computeXdfChecksumTs(buf, skipSpec);
+  const adj = new Uint8Array(buf);
+  adj[0x0a] ^= 0x55;
+  assert.notEqual(computeXdfChecksumTs(adj, skipSpec), baseVal);
+  const tail = new Uint8Array(buf);
+  tail[0x11] ^= 0x33;
+  assert.notEqual(computeXdfChecksumTs(tail, skipSpec), baseVal);
+
+  // External plugin must throw explicitly instead of evaluating Sum
+  assert.throws(
+    () =>
+      computeXdfChecksumTs(
+        buf,
+        makeSpec({
+          plugin_module_id: '{AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE}',
+          filename: 'ExternalVendorPlugin.dll',
+        })
+      ),
+    /plugin/i
+  );
 });

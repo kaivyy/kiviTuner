@@ -198,3 +198,37 @@ fn an_xdf_with_no_header_is_rejected() {
     let no_header = REAL_FORMAT.replace("<XDFHEADER>", "<NOTHEADER>");
     assert!(parse_xdf_xml(&no_header).is_err());
 }
+
+#[test]
+fn malformed_xml_never_panics_and_matches_canonical_kivi_defs() {
+    let malformed = "<XDFFORMAT><XDFHEADER><deftitle>Broken</XDFHEADER><XDFTABLE><XDFAXIS id=\"z\"><EMBEDDEDDATA mmedaddress=\"bad\"";
+    let _ = parse_xdf_xml(malformed);
+
+    let parity_xdf = r#"<?xml version="1.0" encoding="utf-8"?>
+<XDFFORMAT version="1.70">
+  <XDFHEADER>
+    <deftitle>Parity Fixture</deftitle>
+    <author>QA</author>
+    <BASEOFFSET offset="0x100" subtract="0" />
+    <CATEGORY index="0x0" name="Fuel" />
+  </XDFHEADER>
+  <XDFTABLE uniqueid="0x42" flags="0x0">
+    <title>Spark</title>
+    <CATEGORYMEM index="0" category="1" />
+    <XDFAXIS id="x"><EMBEDDEDDATA mmedaddress="0x10" mmedelementsizebits="16" mmedtypeflags="0x02" /><indexcount>3</indexcount><MATH equation="X * 0.5" /></XDFAXIS>
+    <XDFAXIS id="y"><EMBEDDEDDATA mmedaddress="0x20" mmedelementsizebits="8" mmedtypeflags="0x00" /><indexcount>2</indexcount><MATH equation="X" /></XDFAXIS>
+    <XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x40" mmedelementsizebits="16" mmedtypeflags="0x02" mmedrowcount="2" mmedcolcount="3" mmedmajorstridebits="64" /><MATH equation="X * 0.75" /></XDFAXIS>
+  </XDFTABLE>
+</XDFFORMAT>"#;
+
+    let scanned = parse_xdf_xml(parity_xdf).expect("scanner parse");
+    let canonical = kivi_defs::xdf::parse_xdf_full(parity_xdf).expect("kivi_defs parse");
+    assert_eq!(scanned.tables.len(), canonical.maps.len());
+    assert_eq!(scanned.tables[0].z_axis.address, canonical.maps[0].address);
+    assert_eq!(scanned.tables[0].z_axis.major_stride_bits, canonical.maps[0].major_stride_bits);
+    assert_eq!(scanned.tables[0].x_axis.as_ref().unwrap().address, canonical.maps[0].x_axis.as_ref().unwrap().address);
+
+    // Ensure shared DTC module exists in kivi-core and re-exports identically in flashing/physics
+    let code: kivi_core::dtc::DtcCode = kivi_core::dtc::DtcCode::parse("P0420").unwrap();
+    assert_eq!(code.to_string(), "P0420");
+}

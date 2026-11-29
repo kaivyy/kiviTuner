@@ -166,6 +166,26 @@ impl DatalogSession {
     pub fn from_csv_str(csv_str: &str) -> Result<Self, ProtocolError> {
         super::csv::parse_session_from_str(csv_str)
     }
+
+    /// Exports this datalog session to XML `.xdl` format.
+    pub fn to_xdl(&self) -> Result<String, ProtocolError> {
+        super::xdl::serialize_xdl_to_string(self)
+    }
+
+    /// Parses a datalog session from an XML `.xdl` payload.
+    pub fn from_xdl_str(xdl_str: &str) -> Result<Self, ProtocolError> {
+        super::xdl::parse_xdl_from_str(xdl_str)
+    }
+
+    /// Parses either `.xdl` XML or CSV v1.0 datalog content automatically.
+    pub fn from_log_str(content: &str) -> Result<Self, ProtocolError> {
+        let trimmed = content.trim_start();
+        if trimmed.starts_with('<') && trimmed.contains("<XDLFORMAT") {
+            Self::from_xdl_str(content)
+        } else {
+            Self::from_csv_str(content)
+        }
+    }
 }
 
 /// Bounded in-memory circular buffer for high-frequency telemetry recording.

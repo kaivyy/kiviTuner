@@ -333,7 +333,7 @@ function varDTypeEndianTs(sizeBits = 8, flags = 0): { dtype: DType; endian: Endi
   return { dtype, endian };
 }
 
-function resolveMathVarsTs(map: MapDef, rom: Uint8Array): Record<string, number> {
+function resolveAddressMathVarsTs(map: MapDef, rom: Uint8Array): Record<string, number> {
   const vars: Record<string, number> = {};
   for (const v of map.math_vars ?? []) {
     if (v.kind === 'address' && v.address !== null && v.address !== undefined) {
@@ -345,43 +345,114 @@ function resolveMathVarsTs(map: MapDef, rom: Uint8Array): Record<string, number>
   return vars;
 }
 
-function makeCellReaderTs(
-  map: MapDef,
+function normalizeUidMatchKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^0x[0-9a-f]+$/i.test(trimmed)) return `num:${Number.parseInt(trimmed, 16)}`;
+  if (/^\d+$/.test(trimmed)) return `num:${Number.parseInt(trimmed, 10)}`;
+  return `str:${trimmed.toLowerCase()}`;
+}
+
+function findLinkedMapTs(allMaps: MapDef[] | undefined, uidOrName: string): MapDef | null {
+  if (!allMaps || allMaps.length === 0) return null;
+  const key = normalizeUidMatchKey(uidOrName);
+  const rawLower = uidOrName.trim().toLowerCase();
+  for (const candidate of allMaps) {
+    if (candidate.unique_id && normalizeUidMatchKey(candidate.unique_id) === key) return candidate;
+    if (candidate.id.toLowerCase() === rawLower || candidate.name.toLowerCase() === rawLower) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+function makeRomReaderTs(rom: Uint8Array): (addr: number, sizeBits: number, lsbFirst: boolean, signed: boolean) => number | null {
+  return (addr: number, sizeBits: number, lsbFirst: boolean, signed: boolean) => {
+    const flags = (signed ? 0x01 : 0) | (lsbFirst ? 0x02 : 0);
+    const { dtype, endian } = varDTypeEndianTs(sizeBits, flags);
+    const byteLen = dtypeByteSize(dtype);
+    if (addr < 0 || addr + byteLen > rom.length) return null;
+    return readRawValue(rom, addr, dtype, endian);
+  };
+}
+
+function buildCellEvalContextTs(
   rom: Uint8Array,
-  vars: Record<string, number>
-): (rr: number, cc: number, useRaw: boolean) => number | null {
+  map: MapDef,
+  allMaps: MapDef[] | undefined,
+  addrVars: Record<string, number>,
+  r: number,
+  c: number,
+  cellAddress: number,
+  depth = 0
+): EquationContext {
+  const romReader = makeRomReaderTs(rom);
+  const thatReader = (uidOrName: string, tr: number, tc: number, precalc: boolean, nextDepth: number): number | null => {
+    if (nextDepth > 8) return null;
+    const target = findLinkedMapTs(allMaps, uidOrName);
+    if (!target) return null;
+    const rr = target.rows <= 1 ? 0 : Math.min(Math.max(0, tr), target.rows - 1);
+    const cc = target.cols <= 1 ? 0 : Math.min(Math.max(0, tc), target.cols - 1);
+    const tBytes = dtypeByteSize(target.dtype);
+    const tOff = cellByteOffset(target, rr, cc, tBytes);
+    if (tOff < 0 || tOff + tBytes > rom.length) return null;
+    const raw = readRawValue(rom, tOff, target.dtype, target.endian);
+    if (precalc) return raw;
+    const targetVars = resolveAddressMathVarsTs(target, rom);
+    const targetCtx = buildCellEvalContextTs(rom, target, allMaps, targetVars, rr, cc, tOff, nextDepth);
+    return tryEvalEquation(resolveCellEquationTs(target, rr, cc), raw, targetCtx);
+  };
+
+  let vars = addrVars;
+  const linkVars = (map.math_vars ?? []).filter((v) => v.kind === 'link' && v.link_id);
+  if (linkVars.length > 0 && depth < 8) {
+    const merged: Record<string, number> = { ...addrVars };
+    for (const v of linkVars) {
+      if (!v.link_id) continue;
+      const val = thatReader(v.link_id, r, c, false, depth + 1);
+      if (val !== null && Number.isFinite(val)) {
+        merged[v.id.toUpperCase()] = val;
+      }
+    }
+    vars = merged;
+  }
+
   const elemBytes = dtypeByteSize(map.dtype);
-  return (rr: number, cc: number, useRaw: boolean) => {
+  const cellReader = (rr: number, cc: number, useRaw: boolean): number | null => {
     if (rr < 0 || rr >= map.rows || cc < 0 || cc >= map.cols) return null;
     const off = cellByteOffset(map, rr, cc, elemBytes);
     if (off < 0 || off + elemBytes > rom.length) return null;
     const raw = readRawValue(rom, off, map.dtype, map.endian);
     if (useRaw) return raw;
-    const eq = resolveCellEquationTs(map, rr, cc);
-    return tryEvalEquation(eq, raw, {
-      row: rr,
-      col: cc,
-      rows: map.rows,
-      cols: map.cols,
-      cellAddress: off,
-      vars,
-    });
+    const subCtx = buildCellEvalContextTs(rom, map, allMaps, addrVars, rr, cc, off, depth + 1);
+    return tryEvalEquation(resolveCellEquationTs(map, rr, cc), raw, subCtx);
+  };
+
+  return {
+    row: r,
+    col: c,
+    rows: map.rows,
+    cols: map.cols,
+    cellAddress,
+    evalDepth: depth,
+    vars,
+    cellReader,
+    romReader,
+    thatReader,
   };
 }
 
 /**
  * Extracts a 2D matrix of numbers from ROM data for a given MapDef.
  */
-export function extractMatrixFromRom(rom: Uint8Array, map: MapDef): number[][] {
+export function extractMatrixFromRom(rom: Uint8Array, map: MapDef, allMaps?: MapDef[]): number[][] {
   const bytesPerElem = dtypeByteSize(map.dtype);
   const matrix: number[][] = [];
   const decimals = map.scaling.decimals ?? 1;
-  const vars = resolveMathVarsTs(map, rom);
+  const addrVars = resolveAddressMathVarsTs(map, rom);
   const hasScopedOrVars =
     Boolean(map.cell_equations && map.cell_equations.length > 0) ||
     Boolean(map.math_vars && map.math_vars.length > 0) ||
-    /THIS|ROW|COL|CELL|ADDRESS|INDEX/i.test(map.scaling.equation);
-  const cellReader = hasScopedOrVars ? makeCellReaderTs(map, rom, vars) : undefined;
+    /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(map.scaling.equation);
 
   for (let r = 0; r < map.rows; r++) {
     const row: number[] = [];
@@ -390,16 +461,8 @@ export function extractMatrixFromRom(rom: Uint8Array, map: MapDef): number[][] {
       const raw = readRawValue(rom, offset, map.dtype, map.endian);
       const eq = resolveCellEquationTs(map, r, c);
       let scaled: number | null;
-      if (hasScopedOrVars) {
-        const ctx: EquationContext = {
-          row: r,
-          col: c,
-          rows: map.rows,
-          cols: map.cols,
-          cellAddress: offset,
-          vars,
-          cellReader,
-        };
+      if (hasScopedOrVars || /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(eq)) {
+        const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0);
         scaled = tryEvalEquation(eq, raw, ctx);
       } else {
         scaled = evaluateScaling(raw, eq);
@@ -417,17 +480,24 @@ export function extractMatrixFromRom(rom: Uint8Array, map: MapDef): number[][] {
 export function writeMatrixToRom(
   rom: Uint8Array,
   map: MapDef,
-  matrix: number[][]
+  matrix: number[][],
+  allMaps?: MapDef[]
 ): Uint8Array {
   const nextRom = new Uint8Array(rom);
   const bytesPerElem = dtypeByteSize(map.dtype);
-  const preserveFloat = map.dtype === 'f32';
+  const addrVars = resolveAddressMathVarsTs(map, rom);
 
   for (let r = 0; r < Math.min(map.rows, matrix.length); r++) {
     for (let c = 0; c < Math.min(map.cols, matrix[r].length); c++) {
       const offset = cellByteOffset(map, r, c, bytesPerElem);
-      const scaled = matrix[r][c];
-      const raw = invertScaling(scaled, map.scaling.equation, preserveFloat, map.dtype);
+      if (offset < 0 || offset + bytesPerElem > nextRom.length) {
+        throw new Error(
+          `Cell (${r},${c}) offset 0x${offset.toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${nextRom.length} B)`
+        );
+      }
+      const eq = resolveCellEquationTs(map, r, c);
+      const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0);
+      const raw = invertEquation(eq, matrix[r][c], map.dtype, ctx);
       writeRawValue(nextRom, offset, raw, map.dtype, map.endian);
     }
   }
@@ -457,12 +527,12 @@ export function extractRawMatrixFromRom(rom: Uint8Array, map: MapDef): number[][
 export function writeCellsToRom(
   rom: Uint8Array,
   map: MapDef,
-  edits: Array<{ row: number; col: number; value: number }>
+  edits: Array<{ row: number; col: number; value: number }>,
+  allMaps?: MapDef[]
 ): Uint8Array {
   const nextRom = new Uint8Array(rom);
   const bytesPerElem = dtypeByteSize(map.dtype);
-  const vars = resolveMathVarsTs(map, rom);
-  const cellReader = makeCellReaderTs(map, rom, vars);
+  const addrVars = resolveAddressMathVarsTs(map, rom);
 
   for (const edit of edits) {
     if (edit.row < 0 || edit.row >= map.rows || edit.col < 0 || edit.col >= map.cols) continue;
@@ -473,15 +543,8 @@ export function writeCellsToRom(
       );
     }
     const eq = resolveCellEquationTs(map, edit.row, edit.col);
-    const raw = invertEquation(eq, edit.value, map.dtype, {
-      row: edit.row,
-      col: edit.col,
-      rows: map.rows,
-      cols: map.cols,
-      cellAddress: offset,
-      vars,
-      cellReader,
-    });
+    const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, edit.row, edit.col, offset, 0);
+    const raw = invertEquation(eq, edit.value, map.dtype, ctx);
     writeRawValue(nextRom, offset, raw, map.dtype, map.endian);
   }
   return nextRom;

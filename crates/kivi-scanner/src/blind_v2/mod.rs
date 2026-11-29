@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::axis_anchored::AxisKind;
 use crate::blind_automap::default_shapes;
-use crate::p23_descriptors::{compute_p23_descriptors, P23Descriptors};
+use crate::p23_descriptors::P23Descriptors;
 
 mod axes;
 pub mod gates;
@@ -23,6 +23,7 @@ pub mod prefilter;
 mod scan_32bit;
 mod scan_anchored;
 mod scan_curves_v2;
+mod scan_oem_denso;
 mod scan_oem_structs;
 mod scan_pointer_stride;
 mod scan_prefiltered;
@@ -181,24 +182,26 @@ pub fn attach_curves_v2(
     attach_curves_v2_in_ranges(rom, &kept_ranges, accepted_2d, &axis_pool, include_8bit, false)
 }
 
-/// Populates P2.3 descriptors for surviving non-flat 2-D tables.
+/// Populates P2.3 descriptors for surviving non-flat 2-D tables reusing flat per-thread scratch buffers.
 fn populate_p23_descriptors(rom: &[u8], kept: &mut [BlindV2Candidate]) {
     use rayon::prelude::*;
-    kept.par_iter_mut().for_each(|cand| {
-        if cand.is_curve || cand.is_flat || cand.p23.is_some() || cand.rows < 2 || cand.cols < 2 {
-            return;
-        }
-        let span = cand.rows.saturating_mul(cand.cols).saturating_mul(cand.elem_bytes);
-        if span == 0 || cand.address.saturating_add(span) > rom.len() {
-            return;
-        }
-        let is_float = cand.dtype_label.starts_with("f32");
-        let is_signed = cand.dtype_label.starts_with("i16") || cand.dtype_label == "i8";
-        let mut grid = Vec::with_capacity(cand.rows);
-        for r in 0..cand.rows {
-            let mut row = Vec::with_capacity(cand.cols);
-            for c in 0..cand.cols {
-                let off = cand.address + (r * cand.cols + c) * cand.elem_bytes;
+    kept.par_iter_mut().for_each_init(
+        || (Vec::<f64>::with_capacity(1024), Vec::<f64>::with_capacity(1024)),
+        |(flat, grads), cand| {
+            if cand.is_curve || cand.is_flat || cand.p23.is_some() || cand.rows < 2 || cand.cols < 2 {
+                return;
+            }
+            let cells = cand.rows.saturating_mul(cand.cols);
+            let span = cells.saturating_mul(cand.elem_bytes);
+            if span == 0 || cand.address.saturating_add(span) > rom.len() {
+                return;
+            }
+            let is_float = cand.dtype_label.starts_with("f32");
+            let is_signed = cand.dtype_label.starts_with("i16") || cand.dtype_label == "i8";
+            flat.clear();
+            flat.reserve(cells.saturating_sub(flat.len()));
+            for idx in 0..cells {
+                let off = cand.address + idx * cand.elem_bytes;
                 let v = match cand.elem_bytes {
                     1 if is_signed => (rom[off] as i8) as f64,
                     1 => rom[off] as f64,
@@ -211,12 +214,16 @@ fn populate_p23_descriptors(rom: &[u8], kept: &mut [BlindV2Candidate]) {
                     4 => axes::read_u32(rom, off, cand.little_endian).unwrap_or(0) as f64,
                     _ => 0.0,
                 };
-                row.push(v);
+                flat.push(v);
             }
-            grid.push(row);
-        }
-        cand.p23 = compute_p23_descriptors(&grid);
-    });
+            cand.p23 = crate::p23_descriptors::compute_p23_descriptors_flat(
+                flat,
+                cand.rows,
+                cand.cols,
+                grads,
+            );
+        },
+    );
 }
 
 fn nms_2d_candidates(mut all_2d: Vec<BlindV2Candidate>, rom_len: usize) -> (Vec<BlindV2Candidate>, Vec<bool>) {

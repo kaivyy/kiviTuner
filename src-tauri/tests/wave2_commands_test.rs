@@ -34,7 +34,9 @@ fn wave2_workspace_xdf_checksums_and_patches_with_undo() {
             address: 0x20,
             patch_data: vec![0xAA, 0xBB, 0xCC, 0xDD],
             base_data: vec![0x11, 0x22, 0x33, 0x44],
+            ..Default::default()
         }],
+        ..Default::default()
     };
     assert_eq!(
         inspect_xdf_patches_inner(std::slice::from_ref(&patch), None, &state).unwrap(),
@@ -58,6 +60,7 @@ fn wave2_workspace_xdf_checksums_and_patches_with_undo() {
         sum_bits: 16,
         little_endian: true,
         calculation_method: "0x0".to_string(),
+        ..Default::default()
     };
     let stale = verify_xdf_checksum_specs_inner(std::slice::from_ref(&cs_spec), None, &state).unwrap();
     assert!(!stale[0].ok);
@@ -232,6 +235,7 @@ fn wave2_import_a2l_damos_ols_without_caps_and_export_constants_flags() {
                 unit: "RPM".to_string(),
                 decimals: 0,
             },
+            ..Default::default()
         }],
         flags: vec![FlagDef {
             id: "f1".to_string(),
@@ -241,6 +245,7 @@ fn wave2_import_a2l_damos_ols_without_caps_and_export_constants_flags() {
             dtype: DType::U8,
             mask: 0x04,
             endian: Endian::Little,
+            ..Default::default()
         }],
         ..Default::default()
     };

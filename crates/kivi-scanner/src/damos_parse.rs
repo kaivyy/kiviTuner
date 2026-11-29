@@ -488,10 +488,12 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
         }
 
         // Sub-tag lines inside an open /SPZ block.
-        if let Some(ref mut obj) = current_spz {
-            apply_spz_subtag(obj, line);
+        if let Some(mut obj) = current_spz.take() {
+            apply_spz_subtag(&mut obj, line);
             if line.ends_with(';') {
-                doc.spz_objects.push(current_spz.take().unwrap());
+                doc.spz_objects.push(obj);
+            } else {
+                current_spz = Some(obj);
             }
         }
     }

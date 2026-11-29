@@ -1,19 +1,24 @@
 //! XDF `<XDFCHECKSUM>` parser and execution engine (verify & repair).
 //!
 //! Executes XDF checksum definitions against raw ROM binaries:
-//! - Inclusive `[start_address..=end_address]` range (skipping `store_address..store_address+width`
-//!   if the store address falls inside the summed range).
-//! - Data sizes: 8-bit, 16-bit, or 32-bit elements.
-//! - Sum sizes: 8-bit, 16-bit, or 32-bit big-endian or little-endian stored values.
-//! - Calculation methods: `0x0`/sum, two's complement, one's complement, XOR, CRC-16/CCITT,
+//! - Inclusive `[start_address..=end_address]` range (skipping `[store_address..store_address+width)`
+//!   at byte granularity when the store address falls inside the summed range).
+//! - Data widths: 8, 16, 32, or 64 bits (including unaligned tail bytes).
+//! - Store widths: 8, 16, 32, or 64 bits (big-endian or little-endian).
+//! - Calculation methods: `SUM1.0`/sum, two's complement, one's complement, XOR, CRC-16/CCITT,
 //!   CRC-16/ARC, CRC-32/IEEE.
+//! - Rejects unsupported external checksum plugin references explicitly instead of evaluating Sum.
 
 use crate::primitives::{compute_crc32, crc16_arc, crc16_ccitt};
+use kivi_core::xdf_primitives::{
+    apply_base_offset_checked, normalize_checksum_byte_or_bit_size, normalize_checksum_exact_bits,
+    parse_xdf_signed, parse_xdf_usize, validate_xdf_checksum_plugin,
+};
 use quick_xml::events::Event;
 use quick_xml::Reader;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XdfChecksumSpec {
     pub id: String,
     pub name: String,
@@ -24,6 +29,10 @@ pub struct XdfChecksumSpec {
     pub sum_bits: u8,
     pub little_endian: bool,
     pub calculation_method: String,
+    #[serde(default)]
+    pub plugin_module_id: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +44,10 @@ pub struct XdfChecksumResult {
     pub store_address: usize,
     pub stored: u32,
     pub computed: u32,
+    #[serde(default)]
+    pub stored_u64: u64,
+    #[serde(default)]
+    pub computed_u64: u64,
     pub width_bits: u8,
     pub ok: bool,
 }
@@ -54,13 +67,11 @@ impl XdfCalcMethod {
     pub fn parse(raw: &str) -> Result<Self, String> {
         let s = raw.trim().to_ascii_lowercase();
         match s.as_str() {
-            "" | "0" | "0x0" | "0x00" | "sum" => Ok(Self::Sum),
-            "1" | "0x1" | "0x01" | "twos_complement" | "twoscomplement" | "2s_complement" | "twos" => {
-                Ok(Self::TwosComplement)
-            }
-            "2" | "0x2" | "0x02" | "ones_complement" | "onescomplement" | "1s_complement" | "ones" => {
-                Ok(Self::OnesComplement)
-            }
+            "" | "0" | "0x0" | "0x00" | "sum" | "sum1.0" => Ok(Self::Sum),
+            "1" | "0x1" | "0x01" | "twos_complement" | "twoscomplement" | "2s_complement"
+            | "twos" | "twoscomp1.0" => Ok(Self::TwosComplement),
+            "2" | "0x2" | "0x02" | "ones_complement" | "onescomplement" | "1s_complement"
+            | "ones" | "onescomp1.0" => Ok(Self::OnesComplement),
             "3" | "0x3" | "0x03" | "xor" => Ok(Self::Xor),
             "4" | "0x4" | "0x04" | "crc16_ccitt" | "crc16ccitt" => Ok(Self::Crc16Ccitt),
             "5" | "0x5" | "0x05" | "crc16_arc" | "crc16arc" | "crc16" => Ok(Self::Crc16Arc),
@@ -70,52 +81,8 @@ impl XdfCalcMethod {
     }
 }
 
-fn parse_num(s: &str) -> Option<usize> {
-    let t = s.trim();
-    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        usize::from_str_radix(hex, 16).ok()
-    } else if let Some(hex) = t.strip_prefix('$') {
-        usize::from_str_radix(hex, 16).ok()
-    } else {
-        t.parse::<usize>().ok()
-    }
-}
-
-fn parse_signed(s: &str) -> Option<i64> {
-    let t = s.trim();
-    if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
-        i64::from_str_radix(hex, 16).ok()
-    } else {
-        t.parse::<i64>().ok()
-    }
-}
-
-fn apply_base_offset(addr: usize, offset: i64, subtract: bool) -> usize {
-    if offset == 0 {
-        return addr;
-    }
-    let adj = if subtract {
-        (addr as i64).saturating_sub(offset)
-    } else {
-        (addr as i64).saturating_add(offset)
-    };
-    adj.max(0) as usize
-}
-
-fn normalize_bits(raw: usize) -> u8 {
-    match raw {
-        8 | 16 | 32 => raw as u8,
-        1 => 8,
-        2 => 16,
-        4 => 32,
-        _ => 16,
-    }
-}
-
-#[derive(Default)]
-struct ParseState {
-    id: String,
-    name: String,
+#[derive(Clone)]
+struct RegionDraft {
     start_address: usize,
     end_address: usize,
     store_address: usize,
@@ -123,62 +90,188 @@ struct ParseState {
     sum_bits: u8,
     little_endian: bool,
     calculation_method: String,
-    in_region: bool,
+    invalid_width: Option<String>,
+}
+
+impl Default for RegionDraft {
+    fn default() -> Self {
+        Self {
+            start_address: 0,
+            end_address: 0,
+            store_address: 0,
+            data_bits: 8,
+            sum_bits: 16,
+            little_endian: false,
+            calculation_method: String::new(),
+            invalid_width: None,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ParseState {
+    id: String,
+    name: String,
+    plugin_module_id: String,
+    filename: String,
+    regions: Vec<RegionDraft>,
+    active_region: Option<RegionDraft>,
 }
 
 #[derive(Copy, Clone)]
 enum TextField {
+    BaseOffset,
     Title,
     DataStart,
     DataEnd,
     StoreAddress,
     DataSize,
+    DataSizeBits,
     SumSize,
+    StoreSizeBits,
     CalculationMethod,
     Flags,
+    PluginModuleId,
+    Filename,
 }
 
-fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, cs: &mut ParseState) {
+fn apply_base_offset_attrs(e: &quick_xml::events::BytesStart<'_>, offset: &mut i64, subtract: &mut bool) {
+    for a in e.attributes().flatten() {
+        let k = a.key.into_inner().to_ascii_uppercase();
+        let v = String::from_utf8_lossy(&a.value);
+        if k.as_slice() == b"OFFSET" {
+            if let Some(parsed) = parse_xdf_signed(&v) {
+                *offset = parsed;
+            }
+        } else if k.as_slice() == b"SUBTRACT" {
+            if let Some(parsed) = parse_xdf_usize(&v) {
+                *subtract = parsed != 0;
+            }
+        }
+    }
+}
+
+fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDraft) {
     for a in e.attributes().flatten() {
         let k = a.key.into_inner().to_ascii_uppercase();
         let v = String::from_utf8_lossy(&a.value);
         match k.as_slice() {
             b"DATASTART" | b"STARTADDRESS" => {
-                if let Some(x) = parse_num(&v) {
-                    cs.start_address = x;
+                if let Some(x) = parse_xdf_usize(&v) {
+                    reg.start_address = x;
                 }
             }
             b"DATAEND" | b"ENDADDRESS" => {
-                if let Some(x) = parse_num(&v) {
-                    cs.end_address = x;
+                if let Some(x) = parse_xdf_usize(&v) {
+                    reg.end_address = x;
                 }
             }
             b"STOREADDRESS" => {
-                if let Some(x) = parse_num(&v) {
-                    cs.store_address = x;
+                if let Some(x) = parse_xdf_usize(&v) {
+                    reg.store_address = x;
+                }
+            }
+            b"DATASIZEBITS" => {
+                match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
+                    Some(bits) => reg.data_bits = bits,
+                    None => {
+                        reg.invalid_width = Some(format!("unsupported datasizebits '{v}'"));
+                    }
+                }
+            }
+            b"STORESIZEBITS" => {
+                match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
+                    Some(bits) => reg.sum_bits = bits,
+                    None => {
+                        reg.invalid_width = Some(format!("unsupported storesizebits '{v}'"));
+                    }
                 }
             }
             b"DATASIZE" => {
-                if let Some(x) = parse_num(&v) {
-                    cs.data_bits = normalize_bits(x);
+                match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
+                    Some(bits) => reg.data_bits = bits,
+                    None => {
+                        reg.invalid_width = Some(format!("unsupported datasize '{v}'"));
+                    }
                 }
             }
             b"SUMSIZE" => {
-                if let Some(x) = parse_num(&v) {
-                    cs.sum_bits = normalize_bits(x);
+                match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
+                    Some(bits) => reg.sum_bits = bits,
+                    None => {
+                        reg.invalid_width = Some(format!("unsupported sumsize '{v}'"));
+                    }
                 }
             }
             b"CALCULATIONMETHOD" => {
-                cs.calculation_method = v.trim().to_string();
+                reg.calculation_method = v.trim().to_string();
             }
             b"FLAGS" | b"MMEDTYPEFLAGS" => {
-                if let Some(f) = parse_num(&v) {
-                    cs.little_endian = (f & 0x02) != 0;
+                if let Some(f) = parse_xdf_usize(&v) {
+                    reg.little_endian = (f & 0x02) != 0;
                 }
             }
             _ => {}
         }
     }
+}
+
+fn push_checksum_specs(
+    cs: ParseState,
+    base_offset: i64,
+    base_subtract: bool,
+    specs: &mut Vec<XdfChecksumSpec>,
+) -> Result<(), String> {
+    let base_idx = specs.len() + 1;
+    let base_id = if cs.id.is_empty() {
+        format!("checksum_{base_idx}")
+    } else {
+        cs.id
+    };
+    let base_name = if cs.name.trim().is_empty() {
+        format!("Checksum_{base_id}")
+    } else {
+        cs.name.trim().to_string()
+    };
+    let plugin_module_id = (!cs.plugin_module_id.is_empty()).then_some(cs.plugin_module_id);
+    let filename = (!cs.filename.is_empty()).then_some(cs.filename);
+
+    let regions = if cs.regions.is_empty() {
+        vec![RegionDraft::default()]
+    } else {
+        cs.regions
+    };
+    let multi = regions.len() > 1;
+    for (r_idx, reg) in regions.into_iter().enumerate() {
+        if let Some(err) = reg.invalid_width {
+            return Err(err);
+        }
+        let start_address = apply_base_offset_checked(reg.start_address, base_offset, base_subtract)?;
+        let end_address = apply_base_offset_checked(reg.end_address, base_offset, base_subtract)?;
+        let store_address = apply_base_offset_checked(reg.store_address, base_offset, base_subtract)?;
+        specs.push(XdfChecksumSpec {
+            id: if multi {
+                format!("{base_id}#{}", r_idx + 1)
+            } else {
+                base_id.clone()
+            },
+            name: if multi {
+                format!("{base_name} (Region {})", r_idx + 1)
+            } else {
+                base_name.clone()
+            },
+            start_address,
+            end_address,
+            store_address,
+            data_bits: reg.data_bits.max(8),
+            sum_bits: reg.sum_bits.max(8),
+            little_endian: reg.little_endian,
+            calculation_method: reg.calculation_method,
+            plugin_module_id: plugin_module_id.clone(),
+            filename: filename.clone(),
+        });
+    }
+    Ok(())
 }
 
 /// Parses `<XDFCHECKSUM>` elements directly from XDF XML text.
@@ -198,58 +291,77 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
                 let tag = e.name().into_inner().to_ascii_uppercase();
                 match tag.as_slice() {
                     b"BASEOFFSET" => {
-                        for a in e.attributes().flatten() {
-                            let k = a.key.into_inner().to_ascii_uppercase();
-                            let v = String::from_utf8_lossy(&a.value);
-                            if k.as_slice() == b"OFFSET" {
-                                base_offset = parse_signed(&v).unwrap_or(0);
-                            } else if k.as_slice() == b"SUBTRACT" {
-                                base_subtract = parse_num(&v).unwrap_or(0) != 0;
-                            }
-                        }
+                        apply_base_offset_attrs(e, &mut base_offset, &mut base_subtract);
+                        field = Some(TextField::BaseOffset);
                     }
                     b"XDFCHECKSUM" => {
                         let mut id = String::new();
+                        let mut plugin_module_id = String::new();
+                        let mut filename = String::new();
                         for a in e.attributes().flatten() {
-                            if a.key.into_inner().eq_ignore_ascii_case(b"uniqueid") {
-                                id = String::from_utf8_lossy(&a.value).trim().to_string();
+                            let k = a.key.into_inner().to_ascii_uppercase();
+                            let v = String::from_utf8_lossy(&a.value).trim().to_string();
+                            match k.as_slice() {
+                                b"UNIQUEID" => id = v,
+                                b"PLUGINMODULEID" => plugin_module_id = v,
+                                b"FILENAME" => filename = v,
+                                _ => {}
                             }
                         }
                         cur = Some(ParseState {
                             id,
-                            data_bits: 8,
-                            sum_bits: 16,
+                            plugin_module_id,
+                            filename,
                             ..Default::default()
                         });
                     }
                     b"REGION" => {
                         if let Some(ref mut cs) = cur {
-                            cs.in_region = true;
-                            apply_region_attrs(e, cs);
+                            let mut reg = RegionDraft::default();
+                            apply_region_attrs(e, &mut reg);
+                            cs.active_region = Some(reg);
                         }
                     }
                     b"TITLE" if cur.is_some() => field = Some(TextField::Title),
-                    b"DATASTART" | b"STARTADDRESS" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"DATASTART" | b"STARTADDRESS"
+                        if cur.as_ref().is_some_and(|c| c.active_region.is_some()) =>
+                    {
                         field = Some(TextField::DataStart);
                     }
-                    b"DATAEND" | b"ENDADDRESS" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"DATAEND" | b"ENDADDRESS"
+                        if cur.as_ref().is_some_and(|c| c.active_region.is_some()) =>
+                    {
                         field = Some(TextField::DataEnd);
                     }
-                    b"STOREADDRESS" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"STOREADDRESS" if cur.as_ref().is_some_and(|c| c.active_region.is_some()) => {
                         field = Some(TextField::StoreAddress);
                     }
-                    b"DATASIZE" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"DATASIZE" if cur.as_ref().is_some_and(|c| c.active_region.is_some()) => {
                         field = Some(TextField::DataSize);
                     }
-                    b"SUMSIZE" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"DATASIZEBITS" if cur.as_ref().is_some_and(|c| c.active_region.is_some()) => {
+                        field = Some(TextField::DataSizeBits);
+                    }
+                    b"SUMSIZE" if cur.as_ref().is_some_and(|c| c.active_region.is_some()) => {
                         field = Some(TextField::SumSize);
                     }
-                    b"CALCULATIONMETHOD" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"STORESIZEBITS"
+                        if cur.as_ref().is_some_and(|c| c.active_region.is_some()) =>
+                    {
+                        field = Some(TextField::StoreSizeBits);
+                    }
+                    b"CALCULATIONMETHOD"
+                        if cur.as_ref().is_some_and(|c| c.active_region.is_some()) =>
+                    {
                         field = Some(TextField::CalculationMethod);
                     }
-                    b"FLAGS" | b"MMEDTYPEFLAGS" if cur.as_ref().is_some_and(|c| c.in_region) => {
+                    b"FLAGS" | b"MMEDTYPEFLAGS"
+                        if cur.as_ref().is_some_and(|c| c.active_region.is_some()) =>
+                    {
                         field = Some(TextField::Flags);
                     }
+                    b"PLUGINMODULEID" if cur.is_some() => field = Some(TextField::PluginModuleId),
+                    b"FILENAME" if cur.is_some() => field = Some(TextField::Filename),
                     _ => {}
                 }
             }
@@ -257,118 +369,143 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
                 let tag = e.name().into_inner().to_ascii_uppercase();
                 match tag.as_slice() {
                     b"BASEOFFSET" => {
-                        for a in e.attributes().flatten() {
-                            let k = a.key.into_inner().to_ascii_uppercase();
-                            let v = String::from_utf8_lossy(&a.value);
-                            if k.as_slice() == b"OFFSET" {
-                                base_offset = parse_signed(&v).unwrap_or(0);
-                            } else if k.as_slice() == b"SUBTRACT" {
-                                base_subtract = parse_num(&v).unwrap_or(0) != 0;
-                            }
-                        }
+                        apply_base_offset_attrs(e, &mut base_offset, &mut base_subtract);
                     }
                     b"REGION" => {
                         if let Some(ref mut cs) = cur {
-                            apply_region_attrs(e, cs);
+                            let mut reg = RegionDraft::default();
+                            apply_region_attrs(e, &mut reg);
+                            cs.regions.push(reg);
                         }
                     }
                     _ => {}
                 }
             }
             Ok(Event::Text(ref e)) => {
-                if let (Some(ref mut cs), Some(f)) = (cur.as_mut(), field) {
-                    let txt = e.unescape().map_err(|err| err.to_string())?;
+                let Some(f) = field else {
+                    buf.clear();
+                    continue;
+                };
+                let txt = e.unescape().map_err(|err| err.to_string())?;
+                if matches!(f, TextField::BaseOffset) {
+                    if let Some(parsed) = parse_xdf_signed(&txt) {
+                        base_offset = parsed;
+                    }
+                    buf.clear();
+                    continue;
+                }
+                if let Some(ref mut cs) = cur {
                     match f {
                         TextField::Title => cs.name.push_str(&txt),
+                        TextField::PluginModuleId => cs.plugin_module_id = txt.trim().to_string(),
+                        TextField::Filename => cs.filename = txt.trim().to_string(),
                         TextField::DataStart => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.start_address = v;
+                            if let Some(ref mut reg) = cs.active_region {
+                                if let Some(v) = parse_xdf_usize(&txt) {
+                                    reg.start_address = v;
+                                }
                             }
                         }
                         TextField::DataEnd => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.end_address = v;
+                            if let Some(ref mut reg) = cs.active_region {
+                                if let Some(v) = parse_xdf_usize(&txt) {
+                                    reg.end_address = v;
+                                }
                             }
                         }
                         TextField::StoreAddress => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.store_address = v;
+                            if let Some(ref mut reg) = cs.active_region {
+                                if let Some(v) = parse_xdf_usize(&txt) {
+                                    reg.store_address = v;
+                                }
                             }
                         }
                         TextField::DataSize => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.data_bits = normalize_bits(v);
+                            if let Some(ref mut reg) = cs.active_region {
+                                match parse_xdf_usize(&txt).and_then(normalize_checksum_byte_or_bit_size) {
+                                    Some(bits) => reg.data_bits = bits,
+                                    None => reg.invalid_width = Some(format!("unsupported datasize '{txt}'")),
+                                }
+                            }
+                        }
+                        TextField::DataSizeBits => {
+                            if let Some(ref mut reg) = cs.active_region {
+                                match parse_xdf_usize(&txt).and_then(normalize_checksum_exact_bits) {
+                                    Some(bits) => reg.data_bits = bits,
+                                    None => {
+                                        reg.invalid_width = Some(format!("unsupported datasizebits '{txt}'"))
+                                    }
+                                }
                             }
                         }
                         TextField::SumSize => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.sum_bits = normalize_bits(v);
+                            if let Some(ref mut reg) = cs.active_region {
+                                match parse_xdf_usize(&txt).and_then(normalize_checksum_byte_or_bit_size) {
+                                    Some(bits) => reg.sum_bits = bits,
+                                    None => reg.invalid_width = Some(format!("unsupported sumsize '{txt}'")),
+                                }
                             }
                         }
-                        TextField::CalculationMethod => cs.calculation_method = txt.trim().to_string(),
+                        TextField::StoreSizeBits => {
+                            if let Some(ref mut reg) = cs.active_region {
+                                match parse_xdf_usize(&txt).and_then(normalize_checksum_exact_bits) {
+                                    Some(bits) => reg.sum_bits = bits,
+                                    None => {
+                                        reg.invalid_width = Some(format!("unsupported storesizebits '{txt}'"))
+                                    }
+                                }
+                            }
+                        }
+                        TextField::CalculationMethod => {
+                            if let Some(ref mut reg) = cs.active_region {
+                                reg.calculation_method = txt.trim().to_string();
+                            }
+                        }
                         TextField::Flags => {
-                            if let Some(v) = parse_num(&txt) {
-                                cs.little_endian = (v & 0x02) != 0;
+                            if let Some(ref mut reg) = cs.active_region {
+                                if let Some(v) = parse_xdf_usize(&txt) {
+                                    reg.little_endian = (v & 0x02) != 0;
+                                }
                             }
                         }
+                        TextField::BaseOffset => {}
                     }
                 }
             }
             Ok(Event::End(ref e)) => {
                 let tag = e.name().into_inner().to_ascii_uppercase();
                 match tag.as_slice() {
-                    b"TITLE"
+                    b"BASEOFFSET"
+                    | b"TITLE"
                     | b"DATASTART"
                     | b"STARTADDRESS"
                     | b"DATAEND"
                     | b"ENDADDRESS"
                     | b"STOREADDRESS"
                     | b"DATASIZE"
+                    | b"DATASIZEBITS"
                     | b"SUMSIZE"
+                    | b"STORESIZEBITS"
                     | b"CALCULATIONMETHOD"
                     | b"FLAGS"
-                    | b"MMEDTYPEFLAGS" => field = None,
+                    | b"MMEDTYPEFLAGS"
+                    | b"PLUGINMODULEID"
+                    | b"FILENAME" => field = None,
                     b"REGION" => {
+                        field = None;
                         if let Some(ref mut cs) = cur {
-                            cs.in_region = false;
+                            if let Some(reg) = cs.active_region.take() {
+                                cs.regions.push(reg);
+                            }
                         }
                     }
                     b"XDFCHECKSUM" => {
-                        if let Some(cs) = cur.take() {
-                            let idx = specs.len() + 1;
-                            let id = if cs.id.is_empty() {
-                                format!("checksum_{idx}")
-                            } else {
-                                cs.id
-                            };
-                            let name = if cs.name.trim().is_empty() {
-                                format!("Checksum_{id}")
-                            } else {
-                                cs.name.trim().to_string()
-                            };
-                            specs.push(XdfChecksumSpec {
-                                id,
-                                name,
-                                start_address: apply_base_offset(
-                                    cs.start_address,
-                                    base_offset,
-                                    base_subtract,
-                                ),
-                                end_address: apply_base_offset(
-                                    cs.end_address,
-                                    base_offset,
-                                    base_subtract,
-                                ),
-                                store_address: apply_base_offset(
-                                    cs.store_address,
-                                    base_offset,
-                                    base_subtract,
-                                ),
-                                data_bits: cs.data_bits.max(8),
-                                sum_bits: cs.sum_bits.max(8),
-                                little_endian: cs.little_endian,
-                                calculation_method: cs.calculation_method,
-                            });
+                        field = None;
+                        if let Some(mut cs) = cur.take() {
+                            if let Some(dangling) = cs.active_region.take() {
+                                cs.regions.push(dangling);
+                            }
+                            push_checksum_specs(cs, base_offset, base_subtract, &mut specs)?;
                         }
                     }
                     _ => {}
@@ -383,40 +520,98 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
     Ok(specs)
 }
 
-fn read_word(buf: &[u8], off: usize, bits: u8, le: bool) -> Result<u32, String> {
+fn read_word_u64(buf: &[u8], off: usize, bits: u8, le: bool) -> Result<u64, String> {
     let bytes = match bits {
         8 => 1,
         16 => 2,
         32 => 4,
+        64 => 8,
         other => return Err(format!("unsupported XDF word width {other} bits")),
     };
     if off.saturating_add(bytes) > buf.len() {
-        return Err(format!("address {off:#X} ({bytes} B) out of bounds for ROM length {}", buf.len()));
+        return Err(format!(
+            "address {off:#X} ({bytes} B) out of bounds for ROM length {}",
+            buf.len()
+        ));
     }
     Ok(match bits {
-        8 => buf[off] as u32,
+        8 => buf[off] as u64,
         16 => {
             if le {
-                u16::from_le_bytes([buf[off], buf[off + 1]]) as u32
+                u16::from_le_bytes([buf[off], buf[off + 1]]) as u64
             } else {
-                u16::from_be_bytes([buf[off], buf[off + 1]]) as u32
+                u16::from_be_bytes([buf[off], buf[off + 1]]) as u64
             }
         }
         32 => {
             if le {
-                u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+                u32::from_le_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as u64
             } else {
-                u32::from_be_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]])
+                u32::from_be_bytes([buf[off], buf[off + 1], buf[off + 2], buf[off + 3]]) as u64
+            }
+        }
+        64 => {
+            let mut arr = [0u8; 8];
+            arr.copy_from_slice(&buf[off..off + 8]);
+            if le {
+                u64::from_le_bytes(arr)
+            } else {
+                u64::from_be_bytes(arr)
             }
         }
         _ => unreachable!(),
     })
 }
 
-fn write_word(buf: &mut [u8], off: usize, bits: u8, le: bool, value: u32) -> Result<(), String> {
-    let bytes = (bits / 8) as usize;
+fn decode_word_chunk(chunk: &[u8], data_bytes: usize, le: bool) -> u64 {
+    let mut padded = [0u8; 8];
+    let take = chunk.len().min(data_bytes).min(8);
+    if le {
+        padded[..take].copy_from_slice(&chunk[..take]);
+    } else {
+        padded[data_bytes - take..data_bytes].copy_from_slice(&chunk[..take]);
+    }
+    match data_bytes {
+        1 => padded[0] as u64,
+        2 => {
+            if le {
+                u16::from_le_bytes([padded[0], padded[1]]) as u64
+            } else {
+                u16::from_be_bytes([padded[0], padded[1]]) as u64
+            }
+        }
+        4 => {
+            let b = [padded[0], padded[1], padded[2], padded[3]];
+            if le {
+                u32::from_le_bytes(b) as u64
+            } else {
+                u32::from_be_bytes(b) as u64
+            }
+        }
+        8 => {
+            if le {
+                u64::from_le_bytes(padded)
+            } else {
+                u64::from_be_bytes(padded)
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn write_word_u64(buf: &mut [u8], off: usize, bits: u8, le: bool, value: u64) -> Result<(), String> {
+    let bytes = match bits {
+        8 => 1,
+        16 => 2,
+        32 => 4,
+        64 => 8,
+        other => return Err(format!("unsupported XDF store width {other} bits")),
+    };
     if off.saturating_add(bytes) > buf.len() {
-        return Err(format!("store address {off:#X} out of bounds for ROM length {}", buf.len()));
+        return Err(format!(
+            "store address {off:#X} ({bytes} B) out of bounds for ROM length {}",
+            buf.len()
+        ));
     }
     match bits {
         8 => buf[off] = value as u8,
@@ -430,28 +625,56 @@ fn write_word(buf: &mut [u8], off: usize, bits: u8, le: bool, value: u32) -> Res
         }
         32 => {
             let b = if le {
+                (value as u32).to_le_bytes()
+            } else {
+                (value as u32).to_be_bytes()
+            };
+            buf[off..off + 4].copy_from_slice(&b);
+        }
+        64 => {
+            let b = if le {
                 value.to_le_bytes()
             } else {
                 value.to_be_bytes()
             };
-            buf[off..off + 4].copy_from_slice(&b);
+            buf[off..off + 8].copy_from_slice(&b);
         }
         other => return Err(format!("unsupported XDF store width {other} bits")),
     }
     Ok(())
 }
 
-fn mask_for_bits(bits: u8) -> Result<u32, String> {
+fn mask_for_bits_u64(bits: u8) -> Result<u64, String> {
     match bits {
         8 => Ok(0xFF),
         16 => Ok(0xFFFF),
         32 => Ok(0xFFFF_FFFF),
+        64 => Ok(u64::MAX),
         other => Err(format!("unsupported sum_bits {other}")),
     }
 }
 
-/// Computes the expected stored checksum value for `spec` over `rom`.
-pub fn compute_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u32, String> {
+fn collect_non_store_bytes(
+    rom: &[u8],
+    start: usize,
+    end: usize,
+    store_start: usize,
+    store_end_excl: usize,
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(end - start + 1);
+    for (idx, &b) in rom[start..=end].iter().enumerate() {
+        let addr = start + idx;
+        if addr >= store_start && addr < store_end_excl {
+            continue;
+        }
+        out.push(b);
+    }
+    out
+}
+
+/// Computes the expected stored 64-bit checksum value for `spec` over `rom`.
+pub fn compute_xdf_checksum_u64(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u64, String> {
+    validate_xdf_checksum_plugin(spec.plugin_module_id.as_deref(), spec.filename.as_deref())?;
     if spec.start_address > spec.end_address || spec.end_address >= rom.len() {
         return Err(format!(
             "XDF checksum '{}' range {:#X}..={:#X} out of bounds for {} B ROM",
@@ -462,51 +685,55 @@ pub fn compute_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u32, S
         ));
     }
     let method = XdfCalcMethod::parse(&spec.calculation_method)?;
-    let sum_mask = mask_for_bits(spec.sum_bits)?;
+    let sum_mask = mask_for_bits_u64(spec.sum_bits)?;
     let store_bytes = (spec.sum_bits / 8) as usize;
     let store_start = spec.store_address;
     let store_end_excl = store_start.saturating_add(store_bytes);
-    let data_bytes = (spec.data_bits / 8) as usize;
-    if !matches!(spec.data_bits, 8 | 16 | 32) {
+    if store_end_excl > rom.len() {
+        return Err(format!(
+            "store address {store_start:#X} ({store_bytes} B) out of bounds for ROM length {}",
+            rom.len()
+        ));
+    }
+    if !matches!(spec.data_bits, 8 | 16 | 32 | 64) {
         return Err(format!("unsupported data_bits {}", spec.data_bits));
     }
+    let data_bytes = (spec.data_bits / 8) as usize;
+    let payload = collect_non_store_bytes(
+        rom,
+        spec.start_address,
+        spec.end_address,
+        store_start,
+        store_end_excl,
+    );
 
-    // Build filtered data slice excluding stored checksum bytes when they fall inside [start..=end].
-    let compute_crc_input = || -> Vec<u8> {
-        let mut out = Vec::with_capacity(spec.end_address - spec.start_address + 1);
-        for (idx, &b) in rom[spec.start_address..=spec.end_address].iter().enumerate() {
-            let addr = spec.start_address + idx;
-            if addr >= store_start && addr < store_end_excl {
-                continue;
-            }
-            out.push(b);
-        }
-        out
-    };
-
-    let val = match method {
-        XdfCalcMethod::Crc16Ccitt => crc16_ccitt(&compute_crc_input()) as u32 & sum_mask,
-        XdfCalcMethod::Crc16Arc => crc16_arc(&compute_crc_input(), 0) as u32 & sum_mask,
-        XdfCalcMethod::Crc32Ieee => compute_crc32(&compute_crc_input()) & sum_mask,
+    let val: u64 = match method {
+        XdfCalcMethod::Crc16Ccitt => (crc16_ccitt(&payload) as u64) & sum_mask,
+        XdfCalcMethod::Crc16Arc => (crc16_arc(&payload, 0) as u64) & sum_mask,
+        XdfCalcMethod::Crc32Ieee => (compute_crc32(&payload) as u64) & sum_mask,
         XdfCalcMethod::Sum
         | XdfCalcMethod::TwosComplement
         | XdfCalcMethod::OnesComplement
         | XdfCalcMethod::Xor => {
             let mut acc: u64 = 0;
             let mut addr = spec.start_address;
-            while addr + data_bytes - 1 <= spec.end_address {
-                if addr + data_bytes > store_start && addr < store_end_excl {
-                    addr += data_bytes;
-                    continue;
+            while addr <= spec.end_address {
+                let chunk_len = (spec.end_address - addr + 1).min(data_bytes);
+                let mut tmp = [0u8; 8];
+                for (i, slot) in tmp.iter_mut().enumerate().take(chunk_len) {
+                    let b_addr = addr + i;
+                    if b_addr < store_start || b_addr >= store_end_excl {
+                        *slot = rom[b_addr];
+                    }
                 }
-                let word = read_word(rom, addr, spec.data_bits, spec.little_endian)? as u64;
+                let word = decode_word_chunk(&tmp[..chunk_len], data_bytes, spec.little_endian);
                 match method {
                     XdfCalcMethod::Xor => acc ^= word,
                     _ => acc = acc.wrapping_add(word),
                 }
                 addr += data_bytes;
             }
-            let raw = (acc as u32) & sum_mask;
+            let raw = acc & sum_mask;
             match method {
                 XdfCalcMethod::TwosComplement => (!raw).wrapping_add(1) & sum_mask,
                 XdfCalcMethod::OnesComplement => (!raw) & sum_mask,
@@ -518,20 +745,27 @@ pub fn compute_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u32, S
     Ok(val)
 }
 
+/// Computes the expected stored checksum value (low 32 bits) for `spec` over `rom`.
+pub fn compute_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u32, String> {
+    compute_xdf_checksum_u64(rom, spec).map(|v| v as u32)
+}
+
 /// Verifies a single `<XDFCHECKSUM>` specification against `rom`.
 pub fn verify_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<XdfChecksumResult, String> {
-    let computed = compute_xdf_checksum(rom, spec)?;
-    let stored = read_word(rom, spec.store_address, spec.sum_bits, spec.little_endian)?;
+    let computed_u64 = compute_xdf_checksum_u64(rom, spec)?;
+    let stored_u64 = read_word_u64(rom, spec.store_address, spec.sum_bits, spec.little_endian)?;
     Ok(XdfChecksumResult {
         id: spec.id.clone(),
         name: spec.name.clone(),
         start_address: spec.start_address,
         end_address: spec.end_address,
         store_address: spec.store_address,
-        stored,
-        computed,
+        stored: stored_u64 as u32,
+        computed: computed_u64 as u32,
+        stored_u64,
+        computed_u64,
         width_bits: spec.sum_bits,
-        ok: stored == computed,
+        ok: stored_u64 == computed_u64,
     })
 }
 
@@ -542,12 +776,46 @@ pub fn repair_xdf_checksums(
 ) -> Result<(Vec<u8>, Vec<XdfChecksumResult>), String> {
     let mut out = rom.to_vec();
     for spec in specs {
-        let computed = compute_xdf_checksum(&out, spec)?;
-        write_word(&mut out, spec.store_address, spec.sum_bits, spec.little_endian, computed)?;
+        let computed = compute_xdf_checksum_u64(&out, spec)?;
+        write_word_u64(&mut out, spec.store_address, spec.sum_bits, spec.little_endian, computed)?;
     }
     let mut results = Vec::with_capacity(specs.len());
     for spec in specs {
         results.push(verify_xdf_checksum(&out, spec)?);
     }
     Ok((out, results))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_xdfchecksum_tags_and_repairs_sum10() {
+        let xml = r#"
+        <XDFFORMAT version="1.70">
+          <XDFCHECKSUM uniqueid="0xC1" pluginmoduleid="{910A3CF2-FCBB-4CC0-B3F6-1F0D724E7607}" filename="ChecksumBuiltin">
+            <title>Main ROM</title>
+            <REGION datastart="0x0" dataend="0x0F" storeaddress="0x0E" datasize="8" sumsize="16" mmedtypeflags="0x02" calculationmethod="SUM1.0" />
+          </XDFCHECKSUM>
+        </XDFFORMAT>
+        "#;
+        let specs = parse_xdf_checksums(xml).expect("parse xdfchecksum");
+        assert_eq!(specs.len(), 1);
+        assert_eq!(
+            specs[0].plugin_module_id.as_deref(),
+            Some("{910A3CF2-FCBB-4CC0-B3F6-1F0D724E7607}")
+        );
+        assert_eq!(specs[0].filename.as_deref(), Some("ChecksumBuiltin"));
+        assert_eq!(specs[0].data_bits, 8);
+        assert_eq!(specs[0].sum_bits, 16);
+        assert!(specs[0].little_endian);
+
+        let mut rom = vec![1u8; 16];
+        rom[0x0E] = 0xAA;
+        rom[0x0F] = 0xBB;
+        let (repaired, res) = repair_xdf_checksums(&rom, &specs).expect("repair");
+        assert!(res[0].ok);
+        assert_eq!(u16::from_le_bytes([repaired[0x0E], repaired[0x0F]]), 14);
+    }
 }

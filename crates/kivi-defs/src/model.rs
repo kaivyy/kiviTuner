@@ -90,6 +90,101 @@ fn default_var_bits() -> u8 {
     8
 }
 
+/// Axis breakpoint or display entry inside an XDF lookup table.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueLookupEntry {
+    pub input: String,
+    pub output: String,
+}
+
+/// Global or inline `<XDFLOOKUPTABLE>` mapping numeric keys to text/display strings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValueLookupTableDef {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub flags: u32,
+    #[serde(default)]
+    pub entries: Vec<ValueLookupEntry>,
+}
+
+/// Synchronized parameter group (`<SYNCGROUP><SYNCEDITEM ID="..." /></SYNCGROUP>`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncGroupDef {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub flags: u32,
+    #[serde(default)]
+    pub member_ids: Vec<String>,
+}
+
+/// Modular XDF `<INCLUDE path="..." flags="0x..." />` directive.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdfIncludeDef {
+    pub path: String,
+    #[serde(default)]
+    pub flags: u32,
+}
+
+/// Local override entry (`<INCLUDEOVERRIDE path="..." id="..." srcid="..." />`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdfIncludeOverrideDef {
+    pub path: String,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub source_id: String,
+}
+
+/// ID mapping entry inside a `<MERGE>` history block (`<MAP kind="..." from="..." to="..." />`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdfMergeMapDef {
+    #[serde(default)]
+    pub kind: u32,
+    #[serde(default)]
+    pub from: String,
+    #[serde(default)]
+    pub to: String,
+}
+
+/// Recorded `<MERGE file="..." guid="...">` ancestry block in `<XDFHEADER>`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdfMergeDef {
+    pub file: String,
+    #[serde(default)]
+    pub guid: String,
+    #[serde(default)]
+    pub maps: Vec<XdfMergeMapDef>,
+}
+
+/// Extended XDF header metadata (`<XDFHEADER>`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XdfHeaderMeta {
+    #[serde(default)]
+    pub file_version: Option<String>,
+    #[serde(default)]
+    pub def_guid: Option<String>,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub author: String,
+    #[serde(default)]
+    pub code_page: Option<u32>,
+    #[serde(default)]
+    pub base_offset: i64,
+    #[serde(default)]
+    pub base_subtract: bool,
+    #[serde(default)]
+    pub has_open_password: bool,
+    #[serde(default)]
+    pub has_modify_password: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AxisDef {
     pub address: usize,
@@ -122,6 +217,22 @@ pub struct AxisDef {
     pub use_high_range: bool,
     #[serde(default)]
     pub da_link_id: Option<String>,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
+    #[serde(default)]
+    pub fine_step: Option<f64>,
+    #[serde(default)]
+    pub coarse_step: Option<f64>,
+    #[serde(default)]
+    pub data_type: Option<u32>,
+    #[serde(default)]
+    pub unit_type: Option<u32>,
+    #[serde(default)]
+    pub math_vars: Vec<MathVarDef>,
 }
 
 impl Default for AxisDef {
@@ -144,6 +255,14 @@ impl Default for AxisDef {
             use_low_range: false,
             use_high_range: false,
             da_link_id: None,
+            base_flags: 0,
+            read_only: false,
+            vis_level: 0,
+            fine_step: None,
+            coarse_step: None,
+            data_type: None,
+            unit_type: None,
+            math_vars: Vec::new(),
         }
     }
 }
@@ -199,6 +318,26 @@ pub struct MapDef {
     pub da_link_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
+    #[serde(default)]
+    pub fine_step: Option<f64>,
+    #[serde(default)]
+    pub coarse_step: Option<f64>,
+    #[serde(default)]
+    pub data_type: Option<u32>,
+    #[serde(default)]
+    pub unit_type: Option<u32>,
+    #[serde(default)]
+    pub lookup_ref_id: Option<String>,
+    #[serde(default)]
+    pub inline_lookup: Option<ValueLookupTableDef>,
+    #[serde(default)]
+    pub disable_arbitrary_input: bool,
 }
 
 impl Default for MapDef {
@@ -231,6 +370,16 @@ impl Default for MapDef {
             math_vars: Vec::new(),
             da_link_id: None,
             origin: None,
+            base_flags: 0,
+            read_only: false,
+            vis_level: 0,
+            fine_step: None,
+            coarse_step: None,
+            data_type: None,
+            unit_type: None,
+            lookup_ref_id: None,
+            inline_lookup: None,
+            disable_arbitrary_input: false,
         }
     }
 }
@@ -250,6 +399,77 @@ pub struct ConstantDef {
     pub endian: Endian,
     #[serde(default)]
     pub scaling: Scaling,
+    #[serde(default)]
+    pub unique_id: Option<String>,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
+    #[serde(default)]
+    pub fine_step: Option<f64>,
+    #[serde(default)]
+    pub coarse_step: Option<f64>,
+    #[serde(default)]
+    pub data_type: Option<u32>,
+    #[serde(default)]
+    pub unit_type: Option<u32>,
+    #[serde(default)]
+    pub da_link_id: Option<String>,
+    #[serde(default)]
+    pub lookup_ref_id: Option<String>,
+    #[serde(default)]
+    pub inline_lookup: Option<ValueLookupTableDef>,
+    #[serde(default)]
+    pub disable_arbitrary_input: bool,
+    #[serde(default)]
+    pub output_type: u8,
+    #[serde(default)]
+    pub min_val: Option<f64>,
+    #[serde(default)]
+    pub max_val: Option<f64>,
+    #[serde(default)]
+    pub use_low_range: bool,
+    #[serde(default)]
+    pub use_high_range: bool,
+    #[serde(default)]
+    pub math_vars: Vec<MathVarDef>,
+}
+
+impl Default for ConstantDef {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            name: String::new(),
+            category: default_category(),
+            address: 0,
+            dtype: DType::U8,
+            endian: Endian::Big,
+            scaling: Scaling::default(),
+            unique_id: None,
+            description: String::new(),
+            base_flags: 0,
+            read_only: false,
+            vis_level: 0,
+            fine_step: None,
+            coarse_step: None,
+            data_type: None,
+            unit_type: None,
+            da_link_id: None,
+            lookup_ref_id: None,
+            inline_lookup: None,
+            disable_arbitrary_input: false,
+            output_type: 1,
+            min_val: None,
+            max_val: None,
+            use_low_range: false,
+            use_high_range: false,
+            math_vars: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,10 +483,18 @@ pub struct FlagDef {
     pub mask: u32,
     #[serde(default = "default_flag_endian")]
     pub endian: Endian,
+    #[serde(default)]
+    pub unique_id: Option<String>,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
 }
 
 fn default_flag_endian() -> Endian {
-    Endian::Big
+    Endian::Little
 }
 
 impl Default for FlagDef {
@@ -278,7 +506,11 @@ impl Default for FlagDef {
             address: 0,
             dtype: DType::U8,
             mask: 1,
-            endian: Endian::Big,
+            endian: Endian::Little,
+            unique_id: None,
+            base_flags: 0,
+            read_only: false,
+            vis_level: 0,
         }
     }
 }
@@ -295,26 +527,102 @@ pub struct FunctionDef {
     pub x_axis: AxisDef,
     #[serde(default)]
     pub y_axis: AxisDef,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl Default for FunctionDef {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            unique_id: String::new(),
+            name: String::new(),
+            category: default_category(),
+            x_axis: AxisDef::default(),
+            y_axis: AxisDef::default(),
+            description: String::new(),
+            base_flags: 0,
+            read_only: false,
+            vis_level: 0,
+        }
+    }
+}
+
+/// Patch write operation mode matching `<XDFPATCHENTRY op="..." />`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PatchEntryOp {
+    /// Replaces destination bytes verbatim (`op="1"`, default).
+    #[default]
+    Overwrite,
+    /// Bitwise OR onto existing ROM bytes (`op="2"` / `LOR`).
+    Lor,
+    /// Bitwise AND onto existing ROM bytes (`op="3"` / `LAND`).
+    Land,
+    /// Bitwise XOR onto existing ROM bytes (`op="4"` / `LXOR`).
+    Lxor,
+    /// Bitwise Clear (`dst &= !mask`) using `patch_data` bits (`op="5"` / `LCLR`).
+    Lclr,
+}
+
+impl PatchEntryOp {
+    pub fn from_xdf_attr(raw: &str) -> Self {
+        match raw.trim().to_ascii_uppercase().as_str() {
+            "2" | "LOR" | "OR" => Self::Lor,
+            "3" | "LAND" | "AND" => Self::Land,
+            "4" | "LXOR" | "XOR" => Self::Lxor,
+            "5" | "LCLR" | "CLR" | "CLEAR" => Self::Lclr,
+            _ => Self::Overwrite,
+        }
+    }
+
+    pub fn to_xdf_code(self) -> Option<u8> {
+        match self {
+            Self::Overwrite => None,
+            Self::Lor => Some(2),
+            Self::Land => Some(3),
+            Self::Lxor => Some(4),
+            Self::Lclr => Some(5),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchEntryDef {
     pub name: String,
     pub address: usize,
     pub patch_data: Vec<u8>,
     pub base_data: Vec<u8>,
+    #[serde(default)]
+    pub op: PatchEntryOp,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PatchDef {
     pub id: String,
     pub name: String,
     pub category: String,
     pub description: String,
     pub entries: Vec<PatchEntryDef>,
+    #[serde(default)]
+    pub flags: u32,
+    #[serde(default)]
+    pub base_flags: u32,
+    #[serde(default)]
+    pub read_only: bool,
+    #[serde(default)]
+    pub vis_level: u8,
+    #[serde(default)]
+    pub is_default_signature: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XdfChecksumDef {
     pub id: String,
     pub name: String,
@@ -325,6 +633,10 @@ pub struct XdfChecksumDef {
     pub sum_bits: u8,
     pub little_endian: bool,
     pub calculation_method: String,
+    #[serde(default)]
+    pub plugin_module_id: Option<String>,
+    #[serde(default)]
+    pub filename: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -341,6 +653,20 @@ pub struct Definitions {
     pub checksums: Vec<XdfChecksumDef>,
     #[serde(default)]
     pub functions: Vec<FunctionDef>,
+    #[serde(default)]
+    pub header: XdfHeaderMeta,
+    #[serde(default)]
+    pub lookup_tables: Vec<ValueLookupTableDef>,
+    #[serde(default)]
+    pub sync_groups: Vec<SyncGroupDef>,
+    #[serde(default)]
+    pub includes: Vec<XdfIncludeDef>,
+    #[serde(default)]
+    pub include_overrides: Vec<XdfIncludeOverrideDef>,
+    #[serde(default)]
+    pub merges: Vec<XdfMergeDef>,
+    #[serde(default)]
+    pub categories: Vec<(usize, String)>,
 }
 
 /// Single-source-of-truth byte offset of cell `(row, col)` inside `map_def`.

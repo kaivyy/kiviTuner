@@ -1,4 +1,10 @@
-import type { BinaryHashes, MapDef } from '../types/kivi.ts';
+import type {
+  BinaryHashes,
+  MapDef,
+  SyncGroupDef,
+  ValueLookupTableDef,
+  XdfHeaderMeta,
+} from '../types/kivi.ts';
 import { resolveDisplayAxisLabels } from './matrixRom.ts';
 
 export function downloadTextFile(
@@ -16,7 +22,7 @@ export function downloadBlob(blob: Blob, filename: string): void {
   link.href = url;
   link.download = filename;
   link.click();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export async function saveRomBytesToDisk(
@@ -162,7 +168,12 @@ function escapeXml(value: string): string {
 export function exportDefinitions(
   maps: MapDef[],
   format: 'xdf' | 'json' | 'ini' | 'kp',
-  romSize = 0
+  romSize = 0,
+  xdfMeta?: {
+    header?: XdfHeaderMeta;
+    lookupTables?: ValueLookupTableDef[];
+    syncGroups?: SyncGroupDef[];
+  }
 ): { content: string; filename: string; mime: string } {
   if (format === 'json') {
     return {
@@ -239,6 +250,26 @@ export function exportDefinitions(
   };
   maps.forEach((m) => getCatMemIdx(m.category));
 
+  const formatMathXml = (
+    indent: string,
+    equation: string,
+    mathVars?: MapDef['math_vars']
+  ): string[] => {
+    const eq = (equation || 'X').trim() || 'X';
+    if (!mathVars || mathVars.length === 0) {
+      return [`${indent}<MATH equation="${escapeXml(eq)}"><VAR id="X" /></MATH>`];
+    }
+    const lines = [`${indent}<MATH equation="${escapeXml(eq)}">`, `${indent}  <VAR id="X" />`];
+    for (const v of mathVars) {
+      let attrs = `id="${escapeXml(v.id)}" type="${escapeXml(v.kind)}" flags="0x${(v.flags ?? 0).toString(16)}" sizebits="${Math.max(8, v.size_bits ?? 8)}"`;
+      if (v.address !== null && v.address !== undefined) attrs += ` address="0x${v.address.toString(16)}"`;
+      if (v.link_id) attrs += ` linkid="${escapeXml(v.link_id)}"`;
+      lines.push(`${indent}  <VAR ${attrs} />`);
+    }
+    lines.push(`${indent}</MATH>`);
+    return lines;
+  };
+
   const formatAxisXml = (
     axisId: 'x' | 'y',
     ax: NonNullable<MapDef['x_axis']>,
@@ -270,9 +301,7 @@ export function exportDefinitions(
     if (ax.da_link_id && ax.da_link_id.trim()) {
       lines.push(`      <DALINK objid="${escapeXml(ax.da_link_id.trim())}" />`);
     }
-    lines.push(
-      `      <MATH equation="${escapeXml(ax.scaling.equation || 'X')}"><VAR id="X" /></MATH>`
-    );
+    lines.push(...formatMathXml('      ', ax.scaling.equation || 'X', ax.math_vars));
     lines.push(`    </XDFAXIS>`);
     return lines.join('\n');
   };
@@ -282,9 +311,19 @@ export function exportDefinitions(
       const catMem = getCatMemIdx(m.category);
       const bits = xdfBitSize(m.dtype);
       const flags = xdfTypeFlags(m.dtype, m.endian, Boolean(m.column_major));
+      const baseFlags = (m.base_flags ?? 0) | (m.read_only ? 0x02 : 0);
+      const metaAttrs = [
+        baseFlags ? ` baseflags="0x${baseFlags.toString(16)}"` : '',
+        m.vis_level ? ` vislevel="${m.vis_level}"` : '',
+      ].join('');
+      const metaTags: string[] = [];
+      if (m.fine_step !== null && m.fine_step !== undefined) metaTags.push(`      <finestep>${m.fine_step}</finestep>`);
+      if (m.coarse_step !== null && m.coarse_step !== undefined) metaTags.push(`      <coarsestep>${m.coarse_step}</coarsestep>`);
+      if (m.data_type !== null && m.data_type !== undefined) metaTags.push(`      <datatype>${m.data_type}</datatype>`);
+      if (m.unit_type !== null && m.unit_type !== undefined) metaTags.push(`      <unittype>${m.unit_type}</unittype>`);
       if (m.kind === 'flag') {
         return [
-          `  <XDFFLAG uniqueid="0x${(0x800 + idx).toString(16)}">`,
+          `  <XDFFLAG uniqueid="${escapeXml(m.unique_id || `0x${(0x800 + idx).toString(16)}`)}"${metaAttrs}>`,
           `    <title>${escapeXml(m.name)}</title>`,
           `    <CATEGORYMEM index="0" category="${catMem}" />`,
           `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
@@ -293,14 +332,20 @@ export function exportDefinitions(
         ].join('\n');
       }
       if (m.kind === 'constant') {
+        const lrefLine = m.lookup_ref_id
+          ? [`    <VALUELOOKUPREF id="${escapeXml(m.lookup_ref_id)}" flags="0x${(0x01 | (m.disable_arbitrary_input ? 0x04 : 0)).toString(16)}" />`]
+          : [];
         return [
-          `  <XDFCONSTANT uniqueid="0x${(0x100 + idx).toString(16)}">`,
+          `  <XDFCONSTANT uniqueid="${escapeXml(m.unique_id || `0x${(0x100 + idx).toString(16)}`)}"${metaAttrs}>`,
           `    <title>${escapeXml(m.name)}</title>`,
+          ...(m.description ? [`    <description>${escapeXml(m.description)}</description>`] : []),
           `    <CATEGORYMEM index="0" category="${catMem}" />`,
           `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
           `    <units>${escapeXml(m.scaling.unit || 'raw')}</units>`,
           `    <decimalpl>${m.scaling.decimals ?? 2}</decimalpl>`,
-          `    <MATH equation="${escapeXml(m.scaling.equation || 'X')}"><VAR id="X" /></MATH>`,
+          ...metaTags.map((t) => t.replace('      ', '    ')),
+          ...lrefLine,
+          ...formatMathXml('    ', m.scaling.equation || 'X', m.math_vars),
           `  </XDFCONSTANT>`,
         ].join('\n');
       }
@@ -309,11 +354,15 @@ export function exportDefinitions(
         m.minor_stride_bits ? ` mmedminorstridebits="${m.minor_stride_bits}"` : '',
       ].join('');
       const parts = [
-        `  <XDFTABLE uniqueid="0x${m.address.toString(16)}" flags="0x0">`,
+        `  <XDFTABLE uniqueid="${escapeXml(m.unique_id || `0x${m.address.toString(16)}`)}" flags="0x0"${metaAttrs}>`,
         `    <title>${escapeXml(m.name)}</title>`,
+        ...(m.description ? [`    <description>${escapeXml(m.description)}</description>`] : []),
         `    <CATEGORYMEM index="0" category="${catMem}" />`,
         ...(m.da_link_id && m.da_link_id.trim()
           ? [`    <DALINK objid="${escapeXml(m.da_link_id.trim())}" />`]
+          : []),
+        ...(m.lookup_ref_id
+          ? [`    <VALUELOOKUPREF id="${escapeXml(m.lookup_ref_id)}" flags="0x${(0x01 | (m.disable_arbitrary_input ? 0x04 : 0)).toString(16)}" />`]
           : []),
       ];
       if (m.x_axis) parts.push(formatAxisXml('x', m.x_axis, m.cols));
@@ -323,7 +372,8 @@ export function exportDefinitions(
         `      <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" mmedrowcount="${m.rows}" mmedcolcount="${m.cols}"${strides} />`,
         `      <units>${escapeXml(m.scaling.unit || 'raw')}</units>`,
         `      <decimalpl>${m.scaling.decimals ?? 2}</decimalpl>`,
-        `      <MATH equation="${escapeXml(m.scaling.equation || 'X')}"><VAR id="X" /></MATH>`,
+        ...metaTags,
+        ...formatMathXml('      ', m.scaling.equation || 'X', m.math_vars),
         `    </XDFAXIS>`,
         `  </XDFTABLE>`
       );
@@ -335,16 +385,43 @@ export function exportDefinitions(
     .map((cat, idx) => `    <CATEGORY index="${idx}" name="${escapeXml(cat)}" />`)
     .join('\n');
 
+  const syncGroupsXml = (xdfMeta?.syncGroups ?? [])
+    .map(
+      (sg) =>
+        `    <SYNCGROUP name="${escapeXml(sg.name)}" flags="0x${(sg.flags ?? 0).toString(16)}">\n` +
+        sg.member_ids.map((id) => `      <SYNCEDITEM ID="${escapeXml(id)}" />`).join('\n') +
+        `\n    </SYNCGROUP>`
+    )
+    .join('\n');
+
+  const lookupsXml = (xdfMeta?.lookupTables ?? [])
+    .map(
+      (lt) =>
+        `  <XDFLOOKUPTABLE id="${escapeXml(lt.id)}" title="${escapeXml(lt.title || lt.id)}" flags="0x${(lt.flags ?? 0).toString(16)}">\n` +
+        lt.entries.map((e) => `    <tableentry input="${escapeXml(e.input)}" output="${escapeXml(e.output)}" />`).join('\n') +
+        `\n  </XDFLOOKUPTABLE>`
+    )
+    .join('\n');
+
+  const hdrAttrs = [
+    xdfMeta?.header?.file_version ? ` fileversion="${escapeXml(xdfMeta.header.file_version)}"` : '',
+    xdfMeta?.header?.def_guid ? ` defguid="${escapeXml(xdfMeta.header.def_guid)}"` : '',
+    xdfMeta?.header?.code_page ? ` codepage="${xdfMeta.header.code_page}"` : '',
+  ].join('');
+
   const xdf = [
     `<!-- Written by kiviTuner -->`,
-    `<XDFFORMAT version="1.70">`,
-    `  <XDFHEADER>`,
-    `    <deftitle>kiviTuner Export</deftitle>`,
-    `    <BASEOFFSET offset="0" subtract="0" />`,
+    `<XDFFORMAT version="1.80">`,
+    `  <XDFHEADER${hdrAttrs}>`,
+    `    <deftitle>${escapeXml(xdfMeta?.header?.title || 'kiviTuner Export')}</deftitle>`,
+    ...(xdfMeta?.header?.author ? [`    <author>${escapeXml(xdfMeta.header.author)}</author>`] : []),
+    `    <BASEOFFSET offset="${xdfMeta?.header?.base_offset ?? 0}" subtract="${xdfMeta?.header?.base_subtract ? 1 : 0}" />`,
     `    <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="0" float="0" />`,
     `    <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x${Math.max(romSize, 0x10000).toString(16)}" regionflags="0x0" name="Binary File" desc="Exported from kiviTuner" />`,
     ...(categoryHeaderXml ? [categoryHeaderXml] : []),
+    ...(syncGroupsXml ? [syncGroupsXml] : []),
     `  </XDFHEADER>`,
+    ...(lookupsXml ? [lookupsXml] : []),
     itemsXml,
     `</XDFFORMAT>`,
   ].join('\n');

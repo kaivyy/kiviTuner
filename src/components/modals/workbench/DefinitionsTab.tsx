@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Download, Upload } from 'lucide-react';
+import { Download, Lock, Upload } from 'lucide-react';
 import type { MapDef } from '../../../types/kivi';
 import type {
   A2lImportSummary,
+  AdxSummary,
   DamosImportSummary,
   PatchDef,
   XdfFullDefinitions,
@@ -21,15 +22,29 @@ import {
   type EcuIniSummary,
 } from '../../../lib/bridge/ecuToolsBridge';
 import {
+  bridgeDetectCircularRefs,
   bridgeImportA2lDefinitions,
   bridgeImportDamosDefinitions,
+  bridgeParseAdxDefinition,
+  bridgeParseDelimitedXdf,
 } from '../../../lib/workbenchBridge';
 import { exportDefinitions } from '../../../lib/exportHelpers';
-import { definitionsToWorkspaceMaps, hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
+import { definitionsToWorkspaceMaps, hydrateMapsAxesFromRom, parseXdfFull } from '../../../lib/xdfParser';
+import { XdfMergeControls } from './XdfMergeControls';
+import type { BulkEditOp } from '../../../lib/xdfBulkEdit';
 import { a2lEntryToMapDef, damosEntryToMapDef } from '../calibrationWorkbenchController';
 import { useMapStore } from '../../../stores/useMapStore';
 
-export type DefFormat = 'a2l' | 'damos' | 'xdf' | 'ecu_xml' | 'ini' | 'kp' | 'ols';
+export type DefFormat =
+  | 'a2l'
+  | 'damos'
+  | 'xdf'
+  | 'csv_xdf'
+  | 'adx'
+  | 'ecu_xml'
+  | 'ini'
+  | 'kp'
+  | 'ols';
 
 export interface DefinitionsTabProps {
   busy: boolean;
@@ -78,6 +93,11 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
   const activeDocId = useMapStore((s) => s.activeDocId);
   const romRevision = useMapStore((s) => s.romRevision);
   const storeMaps = useMapStore((s) => s.maps);
+  const xdfHeaderMeta = useMapStore((s) => s.xdfHeaderMeta);
+  const xdfLookupTables = useMapStore((s) => s.xdfLookupTables);
+  const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
+  const xdfSignatureMatch = useMapStore((s) => s.xdfSignatureMatch);
+  const applyBulkEdit = useMapStore((s) => s.applyBulkEdit);
   const opSeqRef = useRef(0);
   const romEpochRef = useRef({ activeDocId, romRevision });
   romEpochRef.current = { activeDocId, romRevision };
@@ -87,6 +107,11 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
   const [extraDefSummary, setExtraDefSummary] = useState<DefinitionImportSummary | null>(null);
   const [iniSummary, setIniSummary] = useState<EcuIniSummary | null>(null);
   const [olsSummary, setOlsSummary] = useState<OlsProjectSummary | null>(null);
+  const [csvXdfMaps, setCsvXdfMaps] = useState<MapDef[] | null>(null);
+  const [adxSummary, setAdxSummary] = useState<AdxSummary | null>(null);
+  const [bulkOpKind, setBulkOpKind] = useState<'shift' | 'signed' | 'endian' | 'vis' | 'category'>('shift');
+  const [bulkOpValue, setBulkOpValue] = useState('0');
+  const [bulkForceRo, setBulkForceRo] = useState(false);
   const [extraError, setExtraError] = useState<string | null>(null);
   const [extraBusy, setExtraBusy] = useState(false);
 
@@ -97,6 +122,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
   }, [activeDocId]);
 
   const isExtendedFormat =
+    defFormat === 'csv_xdf' ||
+    defFormat === 'adx' ||
     defFormat === 'ecu_xml' ||
     defFormat === 'ini' ||
     defFormat === 'kp' ||
@@ -111,7 +138,28 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
     setExtraBusy(true);
     setExtraError(null);
     try {
-      if (defFormat === 'ecu_xml') {
+      if (defFormat === 'csv_xdf') {
+        const res = await bridgeParseDelimitedXdf(defText, undefined, false);
+        if (seq !== opSeqRef.current) return;
+        setCsvXdfMaps(res.maps);
+        setAdxSummary(null);
+        setExtraDefSummary(null);
+        setIniSummary(null);
+        setOlsSummary(null);
+        onInfo(`Parsed CSV XDF: ${res.maps.length} parameter(s).`);
+      } else if (defFormat === 'adx') {
+        const bytes = binaryFileBytes ?? new TextEncoder().encode(defText);
+        const res = await bridgeParseAdxDefinition(bytes);
+        if (seq !== opSeqRef.current) return;
+        setAdxSummary(res);
+        setCsvXdfMaps(null);
+        setExtraDefSummary(null);
+        setIniSummary(null);
+        setOlsSummary(null);
+        onInfo(
+          `Parsed ADX (${res.title}): ${res.values.length} value channel(s), ${res.commands.length} command(s).`
+        );
+      } else if (defFormat === 'ecu_xml') {
         const res = await bridgeParseEcuXml(defText, false);
         if (seq !== opSeqRef.current) return;
         if (!res) {
@@ -119,6 +167,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           return;
         }
         setExtraDefSummary(res);
+        setCsvXdfMaps(null);
+        setAdxSummary(null);
         setIniSummary(null);
         setOlsSummary(null);
         onInfo(`Parsed ECU XML (${res.label}): ${res.table_count} tables.`);
@@ -130,6 +180,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           return;
         }
         setIniSummary(res);
+        setCsvXdfMaps(null);
+        setAdxSummary(null);
         setExtraDefSummary(null);
         setOlsSummary(null);
         onInfo(`Parsed ECU INI (${res.signature}): ${res.table_count} tables.`);
@@ -142,6 +194,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           return;
         }
         setExtraDefSummary(res);
+        setCsvXdfMaps(null);
+        setAdxSummary(null);
         setIniSummary(null);
         setOlsSummary(null);
         onInfo(`Parsed KP map pack (${res.format}): ${res.table_count} maps.`);
@@ -158,6 +212,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         }
         setOlsSummary(res);
         setSelectedOlsVersion(0);
+        setCsvXdfMaps(null);
+        setAdxSummary(null);
         setExtraDefSummary(null);
         setIniSummary(null);
         onInfo(`Parsed .ols project (${res.make} ${res.model}): ${res.maps.length} maps.`);
@@ -167,6 +223,64 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
       setExtraError(err instanceof Error ? err.message : String(err));
     } finally {
       if (seq === opSeqRef.current) setExtraBusy(false);
+    }
+  };
+
+  const handleBulkEditApply = async () => {
+    if (storeMaps.length === 0) return;
+    let op: BulkEditOp;
+    if (bulkOpKind === 'shift') {
+      const n = Number.parseInt(bulkOpValue.trim(), 0);
+      if (!Number.isFinite(n)) {
+        setExtraError('Enter a valid integer or 0x... address shift offset.');
+        return;
+      }
+      op = { shift_address: n };
+    } else if (bulkOpKind === 'signed') {
+      op = { set_signed: bulkOpValue.trim().toLowerCase() !== 'false' && bulkOpValue.trim() !== '0' };
+    } else if (bulkOpKind === 'endian') {
+      op = { set_little_endian: bulkOpValue.trim().toLowerCase().startsWith('l') || bulkOpValue.trim() === '1' };
+    } else if (bulkOpKind === 'vis') {
+      const lv = Number.parseInt(bulkOpValue.trim(), 10);
+      if (!Number.isFinite(lv)) {
+        setExtraError('Enter visibility level 0-10.');
+        return;
+      }
+      op = { set_visibility_level: Math.max(0, Math.min(10, lv)) };
+    } else {
+      if (!bulkOpValue.trim()) {
+        setExtraError('Enter target category name.');
+        return;
+      }
+      op = { set_category: bulkOpValue.trim() };
+    }
+    setExtraBusy(true);
+    setExtraError(null);
+    try {
+      const report = await applyBulkEdit(null, op, bulkForceRo);
+      onInfo(`Bulk edit updated ${report.updated_count} map(s) (skipped ${report.skipped_read_only} read-only).`);
+    } catch (err) {
+      setExtraError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExtraBusy(false);
+    }
+  };
+
+  const handleCheckCircular = async () => {
+    if (storeMaps.length === 0) return;
+    setExtraBusy(true);
+    setExtraError(null);
+    try {
+      const cycles = await bridgeDetectCircularRefs(storeMaps);
+      if (cycles.length === 0) {
+        onInfo(`Checked ${storeMaps.length} workspace map(s): zero circular references detected.`);
+      } else {
+        setExtraError(`Circular reference cycle(s): ${cycles.join('; ')}`);
+      }
+    } catch (err) {
+      setExtraError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExtraBusy(false);
     }
   };
 
@@ -194,7 +308,18 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                       ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
                       : await bridgeExportKpAr('kiviTuner', storeMaps);
                   if (!text) {
-                    text = exportDefinitions(storeMaps, fmt, romSize || rom?.length || 0).content;
+                    text = exportDefinitions(
+                      storeMaps,
+                      fmt,
+                      romSize || rom?.length || 0,
+                      fmt === 'xdf'
+                        ? {
+                            header: xdfHeaderMeta ?? undefined,
+                            lookupTables: xdfLookupTables,
+                            syncGroups: xdfSyncGroups,
+                          }
+                        : undefined
+                    ).content;
                   }
                   const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
                   const url = URL.createObjectURL(blob);
@@ -220,6 +345,72 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         </div>
       </div>
 
+      {storeMaps.length > 0 && (
+        <div
+          data-testid="workbench-bulk-edit-bar"
+          className="flex flex-wrap items-center gap-2 rounded border border-kiviBorder bg-kiviSurface px-3 py-2 text-[11px]"
+        >
+          <span className="font-medium text-kiviSecondary">Batch Tools:</span>
+          <select
+            aria-label="Bulk edit operation"
+            value={bulkOpKind}
+            onChange={(e) => {
+              const next = e.target.value as 'shift' | 'signed' | 'endian' | 'vis' | 'category';
+              setBulkOpKind(next);
+              setBulkOpValue(
+                next === 'shift'
+                  ? '0'
+                  : next === 'signed'
+                    ? 'false'
+                    : next === 'endian'
+                      ? 'little'
+                      : next === 'vis'
+                        ? '0'
+                        : 'Fuel'
+              );
+            }}
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] text-kiviInk"
+          >
+            <option value="shift">Shift Address</option>
+            <option value="vis">Set Visibility (0-10)</option>
+            <option value="endian">Set Endian (little/big)</option>
+            <option value="signed">Set Signed (true/false)</option>
+            <option value="category">Set Category</option>
+          </select>
+          <input
+            type="text"
+            aria-label="Bulk edit value"
+            value={bulkOpValue}
+            onChange={(e) => setBulkOpValue(e.target.value)}
+            className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviInk"
+          />
+          <label className="flex items-center gap-1 text-[10px] text-kiviMuted">
+            <input
+              type="checkbox"
+              checked={bulkForceRo}
+              onChange={(e) => setBulkForceRo(e.target.checked)}
+            />
+            <span>Force RO</span>
+          </label>
+          <button
+            type="button"
+            disabled={extraBusy}
+            onClick={() => void handleBulkEditApply()}
+            className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-[10px] font-medium text-kiviAccent disabled:opacity-40"
+          >
+            Apply Bulk
+          </button>
+          <button
+            type="button"
+            disabled={extraBusy}
+            onClick={() => void handleCheckCircular()}
+            className="rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px] text-kiviSecondary hover:text-kiviInk disabled:opacity-40"
+          >
+            Check Circular Refs
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center gap-2 rounded border border-kiviBorder bg-kiviSurface p-3">
         <select
           aria-label="Definition format"
@@ -230,6 +421,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           <option value="a2l">ASAP2 / A2L</option>
           <option value="damos">DAMOS / OLS (.dam)</option>
           <option value="xdf">XDF Full (+Patches &amp; Checksums)</option>
+          <option value="csv_xdf">CSV / TSV Delimited XDF</option>
+          <option value="adx">ADX Telemetry Acquisition (.adx)</option>
           <option value="ecu_xml">ECU Definition XML</option>
           <option value="ini">Speeduino / MegaSquirt (.ini)</option>
           <option value="kp">KP Map-Pack (.kp binary / text)</option>
@@ -241,7 +434,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           <span>Load File</span>
           <input
             type="file"
-            accept=".a2l,.dam,.ols,.kp,.xdf,.xml,.ini,.txt"
+            accept=".a2l,.dam,.ols,.kp,.xdf,.csv,.tsv,.adx,.xml,.ini,.txt"
             className="hidden"
             onChange={(e) => {
               const file = e.target.files?.[0];
@@ -249,8 +442,14 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               void file.arrayBuffer().then((buf) => {
                 const bytes = new Uint8Array(buf);
                 setBinaryFileBytes(bytes);
-                if (!file.name.toLowerCase().endsWith('.ols') && !file.name.toLowerCase().endsWith('.kp')) {
+                if (
+                  !file.name.toLowerCase().endsWith('.ols') &&
+                  !file.name.toLowerCase().endsWith('.kp') &&
+                  !(bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe)
+                ) {
                   onSetDefText(new TextDecoder().decode(bytes));
+                } else if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+                  onSetDefText(new TextDecoder('utf-16le').decode(bytes.subarray(2)));
                 } else {
                   onSetDefText(`[Binary file loaded: ${file.name} (${bytes.length} bytes)]`);
                 }
@@ -482,18 +681,32 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               <button
                 type="button"
                 onClick={() => {
+                  let parsedXdf: ReturnType<typeof parseXdfFull> | null = null;
+                  let extMeta: Parameters<ReturnType<typeof useMapStore.getState>['setXdfMetadata']>[3];
+                  try {
+                    parsedXdf = parseXdfFull(defText);
+                    extMeta = {
+                      xdfHeaderMeta: parsedXdf.header ?? null,
+                      xdfLookupTables: parsedXdf.lookup_tables ?? [],
+                      xdfSyncGroups: parsedXdf.sync_groups ?? [],
+                      xdfIncludes: parsedXdf.includes ?? [],
+                      xdfMerges: parsedXdf.merges ?? [],
+                    };
+                  } catch {
+                    extMeta = undefined;
+                  }
                   const rawMaps = definitionsToWorkspaceMaps({
                     maps: xdfSummary.maps,
                     constants: xdfSummary.constants,
                     flags: xdfSummary.flags,
                     patches: xdfSummary.patches,
                     checksums: xdfSummary.checksums,
-                    functions: [],
+                    functions: parsedXdf?.functions ?? [],
                   });
                   const finalMaps = rom ? hydrateMapsAxesFromRom(rawMaps, rom) : rawMaps;
                   useMapStore
                     .getState()
-                    .setXdfMetadata(xdfSummary.patches, xdfSummary.checksums);
+                    .setXdfMetadata(xdfSummary.patches, xdfSummary.checksums, parsedXdf?.functions, extMeta);
                   onAddMaps(finalMaps, true);
                   onInfo(
                     `Loaded ${finalMaps.length} XDF items, ${xdfSummary.patches.length} patch(es), ${xdfSummary.checksums.length} checksum(s).`
@@ -506,6 +719,27 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             )}
           </div>
 
+          <XdfMergeControls
+            rom={rom}
+            defText={defText}
+            xdfSummary={xdfSummary}
+            onAddMaps={onAddMaps}
+            onInfo={onInfo}
+            onError={setExtraError}
+          />
+
+          {xdfSignatureMatch?.has_signatures && (
+            <div
+              className={`rounded border px-2.5 py-1 font-mono text-[10px] ${
+                xdfSignatureMatch.matched
+                  ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                  : 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+              }`}
+            >
+              Def Signature: {xdfSignatureMatch.matched ? 'Matched' : 'Mismatch'} ({xdfSignatureMatch.matched_patch_names.length} hit(s))
+            </div>
+          )}
+
           {xdfSummary.patches.length > 0 && (
             <div className="rounded border border-kiviBorder">
               <div className="border-b border-kiviBorder bg-kiviSurface px-3 py-1.5 font-semibold text-kiviInk">
@@ -517,23 +751,45 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                     <tr>
                       <th className="px-2 py-1">Patch</th>
                       <th className="px-2 py-1">Category</th>
-                      <th className="px-2 py-1">Entries</th>
+                      <th className="px-2 py-1">Entries / Ops</th>
                       <th className="px-2 py-1">Action</th>
                     </tr>
                   </thead>
                   <tbody className="text-kiviInk">
                     {xdfSummary.patches
                       .filter((p) => p.name.toLowerCase().includes(filterLower))
-                      .map((patch) => (
+                      .map((patch) => {
+                        const ops = Array.from(
+                          new Set(patch.entries.map((ent) => ent.op || 'overwrite'))
+                        ).join(', ');
+                        const patchLocked = Boolean(patch.read_only);
+                        return (
                         <tr key={patch.id} className="border-t border-kiviBorder">
-                          <td className="px-2 py-1">{patch.name}</td>
+                          <td className="px-2 py-1">
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span>{patch.name}</span>
+                              {patchLocked && (
+                                <span className="inline-flex items-center gap-0.5 rounded border border-kiviWarn/50 bg-kiviWarn/15 px-1 py-0.2 text-[9px] text-kiviWarn">
+                                  <Lock className="h-2.5 w-2.5" />
+                                  <span>RO</span>
+                                </span>
+                              )}
+                              {patch.is_default_signature && (
+                                <span className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1 text-[9px] text-kiviAccent">
+                                  Signature
+                                </span>
+                              )}
+                            </div>
+                          </td>
                           <td className="px-2 py-1">{patch.category}</td>
-                          <td className="px-2 py-1">{patch.entries.length}</td>
+                          <td className="px-2 py-1">
+                            {patch.entries.length} ({ops || 'overwrite'})
+                          </td>
                           <td className="px-2 py-1">
                             <div className="flex gap-1">
                               <button
                                 type="button"
-                                disabled={busy || !hasRom}
+                                disabled={busy || !hasRom || patchLocked}
                                 onClick={() => onTogglePatch(patch, false)}
                                 className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2 py-0.5 text-kiviGreen disabled:opacity-40"
                               >
@@ -541,7 +797,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                               </button>
                               <button
                                 type="button"
-                                disabled={busy || !hasRom}
+                                disabled={busy || !hasRom || patchLocked}
                                 onClick={() => onTogglePatch(patch, true)}
                                 className="rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-kiviSecondary disabled:opacity-40"
                               >
@@ -550,7 +806,8 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                             </div>
                           </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                   </tbody>
                 </table>
               </div>
@@ -568,6 +825,59 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                   {cs.end_address.toString(16).toUpperCase()} -&gt; store @ 0x
                   {cs.store_address.toString(16).toUpperCase()} ({cs.data_bits}b data /{' '}
                   {cs.sum_bits}b sum, method {cs.calculation_method || 'default'})
+                  {(cs.plugin_module_id || cs.filename) && (
+                    <span className="ml-1 text-kiviMuted">
+                      [{[cs.filename, cs.plugin_module_id].filter(Boolean).join(' / ')}]
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {csvXdfMaps && (
+        <div
+          data-testid="csv-xdf-summary"
+          className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface p-3 text-[11px] text-kiviSecondary"
+        >
+          <span>CSV / TSV XDF Parsed: {csvXdfMaps.length} parameter definition(s)</span>
+          {csvXdfMaps.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const finalMaps = rom ? hydrateMapsAxesFromRom(csvXdfMaps, rom) : csvXdfMaps;
+                onAddMaps(finalMaps, true);
+                onInfo(`Imported ${finalMaps.length} CSV/TSV definition(s).`);
+              }}
+              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent"
+            >
+              Import CSV Maps ({csvXdfMaps.length})
+            </button>
+          )}
+        </div>
+      )}
+
+      {adxSummary && (
+        <div
+          data-testid="adx-summary-card"
+          className="space-y-1.5 rounded border border-kiviBorder bg-kiviSurface p-3 font-mono text-[10px] text-kiviSecondary"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-xs font-semibold text-kiviInk">
+            <span>{adxSummary.title}</span>
+            <span>Baud: {adxSummary.baud || 'Default'}</span>
+          </div>
+          <div>
+            Commands: {adxSummary.commands.length} | Values: {adxSummary.values.length} | Bitmasks:{' '}
+            {adxSummary.bitmasks.length} | Lookups: {adxSummary.lookup_tables.length} | Trackers:{' '}
+            {adxSummary.state_trackers.length} | DTC Tables: {adxSummary.trouble_code_tables.length}
+          </div>
+          {adxSummary.values.length > 0 && (
+            <div className="max-h-36 overflow-y-auto rounded border border-kiviBorder bg-kiviBg p-2">
+              {adxSummary.values.slice(0, 40).map((v) => (
+                <div key={v.id} className="truncate">
+                  {v.title} ({v.id}) {v.units ? `[${v.units}]` : ''}
                 </div>
               ))}
             </div>

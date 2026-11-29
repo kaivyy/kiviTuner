@@ -991,3 +991,58 @@ export async function bridgeClearBusFlightLog(): Promise<number | null> {
   if (!isDesktopApp()) return null;
   return await invoke<number>('clear_bus_flight_log');
 }
+
+export interface Kw1281DtcEntry {
+  vag_code: number;
+  status: number;
+  description: string;
+}
+
+export interface Kw1281GroupReading {
+  formula: number;
+  raw_a: number;
+  raw_b: number;
+  value: number;
+  unit: string;
+  display: string;
+}
+
+export interface Kw1281DecodedSummary {
+  counter: number;
+  title: number;
+  read_only: boolean;
+  ascii_id: string | null;
+  dtcs: Kw1281DtcEntry[];
+  readings: Kw1281GroupReading[];
+}
+
+export interface SlcanFrameDto {
+  extended: boolean;
+  rtr: boolean;
+  id: number;
+  data: number[];
+  timestamp_ms: number | null;
+}
+
+export async function bridgeDiagReadLivePidsBatched(
+  pids: number[],
+  txCanId?: number
+): Promise<ObdLiveSnapshot | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<ObdLiveSnapshot>('diag_read_live_pids_batched', {
+    txCanId: txCanId ?? null,
+    pids,
+  });
+}
+
+export async function bridgeDiagDecodeKw1281Hex(
+  hexStr: string
+): Promise<Kw1281DecodedSummary | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<Kw1281DecodedSummary>('diag_decode_kw1281_hex', { hexStr });
+}
+
+export async function bridgeDiagParseSlcanLine(line: string): Promise<SlcanFrameDto | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<SlcanFrameDto>('diag_parse_slcan_line', { line });
+}

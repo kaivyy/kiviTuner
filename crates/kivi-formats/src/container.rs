@@ -134,7 +134,7 @@ impl SgoContainer {
                         .iter()
                         .enumerate()
                         .max_by_key(|&(_, count)| *count)
-                        .unwrap();
+                        .unwrap_or((0, &0));
                     candidate_key[pos] = (most_common_byte as u8) ^ fill_byte;
                 }
                 if (blob[0] ^ candidate_key[0]) == 0x1A
