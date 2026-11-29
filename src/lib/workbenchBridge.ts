@@ -712,3 +712,5 @@ export function checkLocalSignatureMatch(
   const res = matchDefaultDefSignaturesTs(romData, patches);
   return res.has_signatures ? res : null;
 }
+
+export * from './bridge/scannerV3Bridge.ts';

@@ -90,7 +90,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
         onClick={onRunScan}
         className="min-w-[192px] shrink-0 whitespace-nowrap rounded bg-kiviAccent/20 px-3 py-1 text-center font-medium text-kiviAccent hover:bg-kiviAccent/30 disabled:opacity-50"
       >
-        {busy ? 'Scanning...' : 'Run Auto-Scan + Classifier'}
+        {busy ? 'Scanning (V3)...' : 'Run Blind V3 Auto-Scan'}
       </button>
       {blindResults.length > 0 && (
         <button

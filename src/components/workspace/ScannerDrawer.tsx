@@ -6,14 +6,27 @@ import type {
   ScanProgressEvent,
 } from '../../lib/tauriBridge';
 import {
-  bridgeBlindAutomapV2Stream,
-  bridgeClassifyBlindTables,
   type BlindTable,
   type MapClassification,
 } from '../../lib/workbenchBridge';
+import {
+  blindExportToDownloadSpec,
+  bridgeBlindV3ScanWorkspaceStream,
+  bridgeClearCustomBlindRules,
+  bridgeExportBlindV3Definition,
+  bridgeGetBlindRulepackSummary,
+  bridgeLoadBlindV3IntoWorkspace,
+  bridgeTrainBlindRulesFromDefs,
+  type BlindAutoWorkspaceReport,
+  type BlindExportFormat,
+  type RulepackSummaryDto,
+  type TrainRulesPairInput,
+} from '../../lib/bridge/scannerV3Bridge';
+import { downloadBlob, downloadTextFile } from '../../lib/exportHelpers';
 import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
+import { BlindV3SummaryBar } from './BlindV3SummaryBar';
 import { useMapStore } from '../../stores/useMapStore';
 
 type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
@@ -80,6 +93,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const [isBlindRunning, setIsBlindRunning] = useState(false);
   const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
   const [blindResults, setBlindResults] = useState<ClassifiedBlindResult[]>([]);
+  const [blindV3Report, setBlindV3Report] = useState<BlindAutoWorkspaceReport | null>(null);
+  const [rulepackSummary, setRulepackSummary] = useState<RulepackSummaryDto | null>(null);
+  const [blindNotice, setBlindNotice] = useState<string | null>(null);
   const [blindError, setBlindError] = useState<string | null>(null);
   const [includeFlatBlind, setIncludeFlatBlind] = useState(false);
   const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
@@ -92,8 +108,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     setIsBlindRunning(false);
     setBlindProgress(null);
     setBlindResults([]);
+    setBlindV3Report(null);
+    setBlindNotice(null);
     setBlindError(null);
   }, [activeDocId, romSize, hasRomData]);
+
+  useEffect(() => {
+    if (!isDesktop || !isOpen) return;
+    void bridgeGetBlindRulepackSummary()
+      .then((res) => {
+        if (res) setRulepackSummary(res);
+      })
+      .catch(() => {});
+  }, [isDesktop, isOpen]);
 
   useEffect(() => {
     if (!isOpen || animState === 'closing') return;
@@ -107,10 +134,10 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, animState, onClose]);
 
-  const handleRunBlindV2 = async () => {
+  const handleRunBlindV3 = async () => {
     if (!hasRomData) return;
     if (!isDesktop) {
-      setBlindError('Blind V2 multi-brand scanner runs in the desktop Rust backend.');
+      setBlindError('Blind Auto V3 runs in the desktop Rust backend.');
       return;
     }
     const seq = ++blindSeqRef.current;
@@ -119,18 +146,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     let abortedStale = false;
     setIsBlindRunning(true);
     setBlindError(null);
-    setBlindProgress({ stage: 'starting', percent: 5, message: 'Scanning ECU binary...' });
+    setBlindNotice(null);
+    setBlindProgress({ stage: 'starting', percent: 5, message: 'Running Blind Auto V3...' });
 
     try {
       const maxTables =
-        scannerSensitivity === 'strict' ? 80 : scannerSensitivity === 'aggressive' ? 400 : 200;
-      const tables = await bridgeBlindAutomapV2Stream(
+        scannerSensitivity === 'strict' ? 80 : scannerSensitivity === 'aggressive' ? 400 : 250;
+      const report = await bridgeBlindV3ScanWorkspaceStream(
         {
-          includeCurves: true,
-          include8bit: true,
-          include32bit: true,
-          maxTables,
-          includeFlat: includeFlatBlind,
+          include_curves: true,
+          include_flat: includeFlatBlind,
+          max_tables: maxTables,
+          dtc_min_entries: 10,
+          run_checksum_sweep: true,
         },
         (ev) => {
           if (seq !== blindSeqRef.current) return;
@@ -139,7 +167,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
             blindSeqRef.current += 1;
             setIsBlindRunning(false);
             setBlindProgress(null);
-            setBlindError(ev.message || 'ROM changed during scan. Please run Auto-Scan again.');
+            setBlindError(ev.message || 'ROM changed during V3 scan. Please re-run Auto-Scan.');
             return;
           }
           setBlindProgress(ev);
@@ -153,31 +181,102 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       ) {
         return;
       }
-      if (!tables) {
-        setBlindError('Blind V2 returned no result.');
+      if (!report) {
+        setBlindError('Blind Auto V3 returned no result.');
         setBlindResults([]);
+        setBlindV3Report(null);
         return;
       }
-      const classes = await bridgeClassifyBlindTables(tables, romData, null);
-      if (
-        seq !== blindSeqRef.current ||
-        blindRomRef.current.activeDocId !== expectedDoc ||
-        blindRomRef.current.romSize !== expectedSize
-      ) {
-        return;
+      if (report.is_stale) {
+        setBlindError('ROM changed while Blind V3 was running; results belong to the previous ROM.');
       }
-      const merged: ClassifiedBlindResult[] = tables.map((table, i) => ({
-        table,
-        classification: classes?.[i] ?? null,
-      }));
-      setBlindResults(merged);
-      setBlindProgress({ stage: 'complete', percent: 100, message: `Detected ${merged.length} table(s)` });
+      setBlindV3Report(report);
+      setBlindResults(report.core.tables);
+      setBlindProgress({
+        stage: 'complete',
+        percent: 100,
+        message: `Blind V3: ${report.core.tables.length} maps (${report.core.classified_count} cls)`,
+      });
     } catch (err) {
       if (seq === blindSeqRef.current) {
         setBlindError(err instanceof Error ? err.message : String(err));
       }
     } finally {
       if (seq === blindSeqRef.current) setIsBlindRunning(false);
+    }
+  };
+
+  const handleLoadFullBlindProject = async () => {
+    if (!blindV3Report || !onAddMaps) return;
+    setBlindError(null);
+    try {
+      await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
+      const mapped = blindResults.map((r, i) => blindTableToMapDef(r, i));
+      onAddMaps(mapped, true);
+      setBlindNotice(`Loaded ${mapped.length} Blind V3 map(s) into Map Explorer.`);
+    } catch (err) {
+      setBlindError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportBlind = async (format: BlindExportFormat) => {
+    if (!blindV3Report) return;
+    setBlindError(null);
+    try {
+      const out = await bridgeExportBlindV3Definition(blindV3Report, format);
+      const spec = out ? blindExportToDownloadSpec(out) : null;
+      if (!spec) {
+        setBlindError('Failed to serialize Blind V3 export.');
+        return;
+      }
+      if (spec.kind === 'text') {
+        downloadTextFile(spec.content, spec.filename, spec.mime);
+      } else {
+        const buf = new ArrayBuffer(spec.bytes.byteLength);
+        new Uint8Array(buf).set(spec.bytes);
+        downloadBlob(new Blob([buf], { type: spec.mime }), spec.filename);
+      }
+      setBlindNotice(`Exported ${spec.filename}`);
+    } catch (err) {
+      setBlindError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleTrainRules = async (files: FileList) => {
+    setBlindError(null);
+    setBlindNotice(null);
+    try {
+      const pairs: TrainRulesPairInput[] = [];
+      const romArray = romData && romData.length > 0 ? Array.from(romData) : undefined;
+      for (const file of Array.from(files)) {
+        const buf = new Uint8Array(await file.arrayBuffer());
+        pairs.push({
+          def_name: file.name,
+          def_bytes: Array.from(buf),
+          rom_bytes: romArray,
+        });
+      }
+      const outcome = await bridgeTrainBlindRulesFromDefs(pairs, true);
+      if (!outcome) return;
+      setRulepackSummary(outcome.summary);
+      setBlindNotice(
+        `Distilled ${outcome.distill_report.rules_generated} custom rule(s) from ${pairs.length} file(s).`
+      );
+    } catch (err) {
+      setBlindError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleClearCustomRules = async () => {
+    setBlindError(null);
+    try {
+      const res = await bridgeClearCustomBlindRules();
+      if (res) {
+        setRulepackSummary(res);
+        setBlindNotice('Cleared custom local rulepack; using bundled Blind V3 + starter rules.');
+      }
+    } catch (err) {
+      setBlindError(err instanceof Error ? err.message : String(err));
     }
   };
 
@@ -229,7 +328,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 : 'text-kiviSecondary hover:text-kiviInk'
             }`}
           >
-            Auto-Scan
+            Auto-Scan V3
           </button>
           <button
             type="button"
@@ -287,12 +386,22 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
             <button
               type="button"
               disabled={!hasRomData || isBlindRunning}
-              onClick={() => void handleRunBlindV2()}
+              onClick={() => void handleRunBlindV3()}
               className="flex w-full items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               <Layers className="h-3.5 w-3.5" />
-              <span>{isBlindRunning ? 'Scanning ROM...' : 'Run Multi-Brand Auto-Scan'}</span>
+              <span>{isBlindRunning ? 'Scanning ROM (V3)...' : 'Run Blind V3 Auto-Scan'}</span>
             </button>
+            <BlindV3SummaryBar
+              report={blindV3Report}
+              rulepackSummary={rulepackSummary}
+              isBusy={isBlindRunning}
+              onLoadFullProject={() => void handleLoadFullBlindProject()}
+              onExport={(fmt) => void handleExportBlind(fmt)}
+              onTrainFiles={(files) => void handleTrainRules(files)}
+              onClearCustomRules={() => void handleClearCustomRules()}
+            />
+            {blindNotice && <p className="text-[10px] text-kiviGreen">{blindNotice}</p>}
             {blindProgress && (
               <div className="space-y-1 text-[10px]">
                 <div className="flex justify-between text-kiviSecondary">
