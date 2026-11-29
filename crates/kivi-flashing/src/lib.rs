@@ -131,6 +131,7 @@ pub mod tp20_transport;
 pub mod sa2_seed_key;
 pub mod seed_key_registry;
 pub mod serial_elm_device;
+pub mod simos_uds_protocol;
 pub mod socketcan_device;
 pub mod uds;
 pub mod uds_diagnostics;

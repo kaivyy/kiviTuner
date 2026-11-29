@@ -5,7 +5,7 @@
 //! against live hardware.
 
 /// On-Board Log Session Metadata.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OnboardLogSession {
     pub session_id: u16,
     pub sample_count: u32,

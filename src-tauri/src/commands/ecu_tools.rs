@@ -760,6 +760,155 @@ pub fn append_bin_eof_crc32_cmd(
     })
 }
 
+pub fn parse_onboard_flash_log_inner(
+    raw_bytes: &[u8],
+) -> Result<Vec<kivi_telemetry::onboard_logger::OnboardLogSession>, String> {
+    kivi_telemetry::onboard_logger::OnboardFlashLogParser::parse_flash_dump(raw_bytes)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn parse_onboard_flash_log_cmd(
+    raw_bytes: Vec<u8>,
+) -> Result<Vec<kivi_telemetry::onboard_logger::OnboardLogSession>, String> {
+    parse_onboard_flash_log_inner(&raw_bytes)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct XcpFrameBundle {
+    pub connect: Vec<u8>,
+    pub set_mta: Vec<u8>,
+    pub short_upload: Vec<u8>,
+    pub download: Option<Vec<u8>>,
+}
+
+pub fn build_xcp_session_frames_inner(
+    address: u32,
+    address_extension: u8,
+    read_len: u8,
+    write_data: Option<&[u8]>,
+    little_endian: bool,
+) -> Result<XcpFrameBundle, String> {
+    let session = kivi_telemetry::xcp::XcpSession {
+        is_little_endian: little_endian,
+        ..Default::default()
+    };
+    let download = match write_data {
+        Some(bytes) if !bytes.is_empty() => Some(
+            session
+                .build_download_cmd(bytes)
+                .map_err(|e| e.to_string())?,
+        ),
+        _ => None,
+    };
+    Ok(XcpFrameBundle {
+        connect: session.build_connect_cmd(),
+        set_mta: session.build_set_mta_cmd(address, address_extension),
+        short_upload: session.build_short_upload_cmd(read_len, address, address_extension),
+        download,
+    })
+}
+
+#[tauri::command]
+pub fn build_xcp_session_frames_cmd(
+    address: u32,
+    address_extension: Option<u8>,
+    read_len: Option<u8>,
+    write_data: Option<Vec<u8>>,
+    little_endian: Option<bool>,
+) -> Result<XcpFrameBundle, String> {
+    build_xcp_session_frames_inner(
+        address,
+        address_extension.unwrap_or(0),
+        read_len.unwrap_or(8),
+        write_data.as_deref(),
+        little_endian.unwrap_or(true),
+    )
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LiveEmulatorTraceReport {
+    pub read_bytes: Vec<u8>,
+    pub hit_counts: std::collections::BTreeMap<u32, u32>,
+    pub afterglow_by_addr: std::collections::BTreeMap<u32, f64>,
+}
+
+pub fn inspect_live_emulator_trace_inner(
+    reads: &[u32],
+    timestamps_ms: &[u64],
+    afterglow_ms: u64,
+    state: &AppState,
+) -> Result<LiveEmulatorTraceReport, String> {
+    let (orig_bytes, mod_bytes) = {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        let orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
+        let cur = mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?
+            .as_slice()
+            .to_vec();
+        let orig = orig_guard
+            .as_ref()
+            .map(|m| m.as_slice().to_vec())
+            .unwrap_or_else(|| cur.clone());
+        (orig, cur)
+    };
+
+    let mut emu = kivi_telemetry::live_emulator::LiveEmulator::new(orig_bytes, mod_bytes);
+    emu.afterglow_duration_ms = afterglow_ms.max(1);
+    emu.active_bank = kivi_telemetry::live_emulator::ActiveEmulationBank::BankModified;
+
+    let mut read_bytes = Vec::with_capacity(reads.len());
+    let mut latest_ts = 0u64;
+    for (idx, &addr) in reads.iter().enumerate() {
+        let ts = timestamps_ms.get(idx).copied().unwrap_or(latest_ts);
+        latest_ts = latest_ts.max(ts);
+        if let Some(b) = emu.ecu_read_byte(addr, ts) {
+            read_bytes.push(b);
+        }
+    }
+
+    let mut hit_counts = std::collections::BTreeMap::new();
+    let mut afterglow_by_addr = std::collections::BTreeMap::new();
+    for (&addr, entry) in &emu.address_hits {
+        hit_counts.insert(addr, entry.hit_count);
+        afterglow_by_addr.insert(addr, emu.get_afterglow_intensity(addr, latest_ts));
+    }
+
+    Ok(LiveEmulatorTraceReport {
+        read_bytes,
+        hit_counts,
+        afterglow_by_addr,
+    })
+}
+
+#[tauri::command]
+pub fn inspect_live_emulator_trace_cmd(
+    reads: Vec<u32>,
+    timestamps_ms: Vec<u64>,
+    afterglow_ms: Option<u64>,
+    state: State<'_, AppState>,
+) -> Result<LiveEmulatorTraceReport, String> {
+    inspect_live_emulator_trace_inner(&reads, &timestamps_ms, afterglow_ms.unwrap_or(2000), &state)
+}
+
+pub fn list_flash_modules_catalog_inner(
+    query: Option<&str>,
+) -> Vec<kivi_flashing::module_registry::FlashModuleDescriptor> {
+    let reg = kivi_flashing::module_registry::UnifiedFlashModuleRegistry::new_standard_catalog();
+    match query.map(str::trim).filter(|q| !q.is_empty()) {
+        Some(q) => reg.search_modules(q).into_iter().cloned().collect(),
+        None => reg.list_modules().to_vec(),
+    }
+}
+
+#[tauri::command]
+pub fn list_flash_modules_catalog_cmd(
+    query: Option<String>,
+) -> Vec<kivi_flashing::module_registry::FlashModuleDescriptor> {
+    list_flash_modules_catalog_inner(query.as_deref())
+}
+
 #[cfg(test)]
 mod vin_cmd_tests {
     use super::{check_ecu_coherence_inner, decode_vin_inner};
