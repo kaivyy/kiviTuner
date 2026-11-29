@@ -273,7 +273,8 @@ mod tests {
         rom[0x200..0x205].copy_from_slice(b"MED17");
         let priors = infer_blind_v3_priors(&rom);
         assert!(!priors.is_bike);
+        assert!(priors.preferred_include_8bit);
         assert!(priors.preferred_include_32bit);
-        assert!(priors.preferred_shapes.contains(&(16, 12)));
+        assert!(priors.preferred_shapes.is_empty());
     }
 }
