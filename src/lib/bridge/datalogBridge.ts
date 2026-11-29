@@ -370,6 +370,7 @@ export function bridgeSubscribeDatalogStatus(
     let unsubscribed = false;
 
     listen<DatalogRecorderStatus>('kivi://datalog-status', (event) => {
+      if (unsubscribed) return;
       callback(event.payload);
     })
       .then((unlisten) => {
@@ -398,6 +399,7 @@ export function bridgeSubscribePlaybackStatus(
     let unsubscribed = false;
 
     listen<PlaybackStatus>('kivi://playback-status', (event) => {
+      if (unsubscribed) return;
       callback(event.payload);
     })
       .then((unlisten) => {

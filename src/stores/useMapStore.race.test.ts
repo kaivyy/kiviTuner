@@ -253,3 +253,267 @@ test('useMapStore enforces read_only guard, propagates SYNCGROUP peer deltas ato
   assert.equal(useMapStore.getState().maps[0].address, 0x50);
   assert.equal(useMapStore.getState().maps[2].address, 0xc0);
 });
+
+test('importSmartFiles race with concurrent openRomDocument never leaks stale maps into new tab', async () => {
+  useMapStore.getState().reset();
+  const enc = new TextEncoder();
+  const romA = buildSmoothRom(8192, 0x200, 0x1000);
+  const romB = buildSmoothRom(8192, 0x400, 0x1200);
+  const xdfA = buildXdf('Doc A Smart Pack', 0x200, 0x1000);
+
+  await useMapStore.getState().openRomDocument(romA, { docId: 'doc-a', label: 'DocA.bin' });
+
+  const smartPromise = useMapStore.getState().importSmartFiles([
+    { file_name: 'pack-a.xdf', bytes: enc.encode(xdfA), force_apply: true },
+  ]);
+  await useMapStore.getState().openRomDocument(romB, { docId: 'doc-b', label: 'DocB.bin' });
+  await smartPromise;
+
+  const state = useMapStore.getState();
+  assert.equal(state.activeDocId, 'doc-b');
+  assert.equal(state.maps.length, 0, 'Doc A smart import must never leak into active Doc B');
+});
+
+async function withMockMapTauriDesktop(
+  invokeImpl: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
+  run: () => Promise<void>
+): Promise<void> {
+  const g = globalThis as unknown as { isTauri?: boolean; window?: Record<string, unknown> };
+  const prevIsTauri = g.isTauri;
+  const prevWindow = g.window;
+
+  g.isTauri = true;
+  g.window = {
+    __TAURI_INTERNALS__: {
+      transformCallback: () => 1,
+      invoke: async (cmd: string, args: Record<string, unknown> = {}) =>
+        await invokeImpl(cmd, args),
+    },
+  };
+
+  try {
+    await run();
+  } finally {
+    if (prevIsTauri === undefined) delete g.isTauri;
+    else g.isTauri = prevIsTauri;
+    if (prevWindow === undefined) delete g.window;
+    else g.window = prevWindow;
+  }
+}
+
+test('fixChecksum desktop catch does not clobber checksumStatus after concurrent document switch', async () => {
+  useMapStore.getState().reset();
+  let rejectRepair: ((err: Error) => void) | null = null;
+
+  await withMockMapTauriDesktop(
+    async (cmd, args) => {
+      if (cmd === 'open_rom_document_raw') {
+        return {
+          active_doc_id: 'doc-b',
+          loaded: true,
+          size: 1024,
+          hashes: { md5: 'b', sha1: 'b', sha256: 'b' },
+          base_address: null,
+          map_count: 0,
+          undo: { can_undo: false, can_redo: false, undo_count: 0, redo_count: 0, last_label: null, revision: 1 },
+          documents: [
+            {
+              id: 'doc-b',
+              label: 'DocB.bin',
+              file_path: null,
+              loaded: true,
+              size: 1024,
+              sha256: 'b',
+              md5: 'b',
+              base_address: null,
+              map_count: 0,
+              undo: { can_undo: false, can_redo: false, undo_count: 0, redo_count: 0, last_label: null, revision: 1 },
+              is_active: true,
+            },
+          ],
+        };
+      }
+      if (cmd === 'auto_detect_oem_checksums_cmd') {
+        return [
+          {
+            algorithm_id: 'denso_sh705x',
+            algorithm_name: 'Denso SH705x',
+            coverage: 'full',
+            all_ok: false,
+            flasher_may_be_required: false,
+          },
+        ];
+      }
+      if (cmd === 'repair_oem_checksum_cmd') {
+        return await new Promise((_, reject) => {
+          rejectRepair = reject;
+        });
+      }
+      if (cmd === 'verify_workspace_definitions_cmd' || cmd === 'get_workspace_safety_overview_cmd') {
+        return null;
+      }
+      void args;
+      return null;
+    },
+    async () => {
+      useMapStore.setState({
+        romLoaded: true,
+        activeDocId: 'doc-a',
+        checksumStatus: null,
+        checksumAlgorithmId: null,
+      });
+
+      const fixPromise = useMapStore.getState().fixChecksum();
+      await Promise.resolve();
+      await Promise.resolve();
+
+      await useMapStore.getState().openRomDocument(new Uint8Array(1024), {
+        docId: 'doc-b',
+        label: 'DocB.bin',
+      });
+      assert.equal(useMapStore.getState().activeDocId, 'doc-b');
+      assert.equal(useMapStore.getState().checksumStatus, null);
+
+      rejectRepair?.(new Error('repair failed on doc-a'));
+      const fixed = await fixPromise;
+      assert.equal(fixed, false);
+      assert.equal(
+        useMapStore.getState().checksumStatus,
+        null,
+        'stale fixChecksum catch must not mark newer document invalid'
+      );
+    }
+  );
+});
+
+test('patchActiveMapRawCells stops coupled slave writes if active document switches mid-loop', async () => {
+  useMapStore.getState().reset();
+  let resolveSlaveExtract: ((mat: number[][]) => void) | null = null;
+  let markSlaveExtractStarted: (() => void) | null = null;
+  const slaveExtractStarted = new Promise<void>((resolve) => {
+    markSlaveExtractStarted = resolve;
+  });
+  const slavePatches: string[] = [];
+
+  const master: MapDef = {
+    id: 'master-1',
+    name: 'Master',
+    category: 'Fuel',
+    address: 0x100,
+    rows: 1,
+    cols: 1,
+    dtype: 'u8',
+    endian: 'little',
+    scaling: { equation: 'X', unit: '%', decimals: 0 },
+  };
+  const slave: MapDef = {
+    ...master,
+    id: 'slave-1',
+    name: 'Slave',
+    address: 0x200,
+  };
+
+  let extractCount = 0;
+  await withMockMapTauriDesktop(
+    async (cmd, args) => {
+      if (cmd === 'extract_map_matrix') {
+        extractCount += 1;
+        if (extractCount === 1) return [[10]]; // masterBefore
+        if (extractCount === 2) return [[20]]; // masterAfter
+        if (extractCount === 3) {
+          return await new Promise<number[][]>((resolve) => {
+            resolveSlaveExtract = resolve;
+            markSlaveExtractStarted?.();
+          });
+        }
+        return [[20]];
+      }
+      if (cmd === 'patch_map_raw_cells') {
+        return {
+          hashes: { md5: 'a', sha1: 'a', sha256: 'a' },
+          applied_cells: 1,
+          changed_bytes: 1,
+          undo: { can_undo: true, can_redo: false, undo_count: 1, redo_count: 0, last_label: null, revision: 1 },
+        };
+      }
+      if (cmd === 'patch_map_cells') {
+        const def = args?.mapDef as MapDef | undefined;
+        slavePatches.push(def?.id ?? 'unknown');
+        return {
+          hashes: { md5: 's', sha1: 's', sha256: 's' },
+          applied_cells: 1,
+          changed_bytes: 1,
+          undo: { can_undo: true, can_redo: false, undo_count: 1, redo_count: 0, last_label: null, revision: 2 },
+        };
+      }
+      if (cmd === 'open_rom_document_raw') {
+        return {
+          active_doc_id: 'doc-b',
+          loaded: true,
+          size: 1024,
+          hashes: { md5: 'b', sha1: 'b', sha256: 'b' },
+          base_address: null,
+          map_count: 0,
+          undo: { can_undo: false, can_redo: false, undo_count: 0, redo_count: 0, last_label: null, revision: 1 },
+          documents: [],
+        };
+      }
+      return null;
+    },
+    async () => {
+      useMapStore.setState({
+        romLoaded: true,
+        activeDocId: 'doc-a',
+        maps: [master, slave],
+        selectedMapId: master.id,
+        rawMatrix: [[10]],
+        coupledLinks: [{ id: 'link-1', masterMapId: master.id, slaveMapId: slave.id, mode: 'delta' }],
+      });
+
+      const patchPromise = useMapStore.getState().patchActiveMapRawCells(master, [
+        { row: 0, col: 0, value: 20 },
+      ]);
+      await slaveExtractStarted;
+
+      await useMapStore.getState().openRomDocument(new Uint8Array(1024), {
+        docId: 'doc-b',
+        label: 'DocB.bin',
+      });
+      resolveSlaveExtract?.([[15]]);
+      await patchPromise;
+
+      assert.deepEqual(
+        slavePatches,
+        [],
+        'coupled slave patch must not run after active document switched'
+      );
+    }
+  );
+});
+
+test('importSmartFiles serializes cleanly with queued patchActiveMapCells without enqueueWrite deadlock', async () => {
+  useMapStore.getState().reset();
+  const enc = new TextEncoder();
+  const rom = buildSmoothRom(8192, 0x200, 0x1000);
+  const xdf = buildXdf('Queued Pack', 0x200, 0x1000);
+
+  await useMapStore.getState().importSmartFiles([
+    { file_name: 'pack.xdf', bytes: enc.encode(xdf) },
+    { file_name: 'ecu.bin', bytes: rom },
+  ]);
+  const map0 = useMapStore.getState().maps[0];
+  assert.ok(map0);
+
+  // Queue a cell edit and a subsequent smart ROM+XDF import concurrently; must serialize cleanly without deadlock
+  const editPromise = useMapStore.getState().patchActiveMapCells(map0, [{ row: 0, col: 0, value: 99 }]);
+  const rom2 = buildSmoothRom(8192, 0x300, 0x1100);
+  const xdf2 = buildXdf('Next Pack', 0x300, 0x1100);
+  const importPromise = useMapStore.getState().importSmartFiles([
+    { file_name: 'next.xdf', bytes: enc.encode(xdf2) },
+    { file_name: 'next.bin', bytes: rom2 },
+  ]);
+
+  await Promise.all([editPromise, importPromise]);
+  assert.equal(useMapStore.getState().romDocuments.length, 2);
+  assert.equal(useMapStore.getState().maps.length, 4);
+});

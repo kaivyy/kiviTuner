@@ -648,6 +648,8 @@ export function createDefsAndRomSlice(
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
     const mySeq = ++rt.checksumSeq;
+    const isStaleChecksumOp = () =>
+      mySeq !== rt.checksumSeq || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
 
     return await enqueueWrite(async () => {
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
@@ -662,11 +664,7 @@ export function createDefsAndRomSlice(
             state.romData,
             applyWorkspace
           );
-          if (
-            mySeq !== rt.checksumSeq ||
-            rt.docOpSeq !== targetDocSeq ||
-            get().activeDocId !== targetDocId
-          ) {
+          if (isStaleChecksumOp()) {
             return false;
           }
           if (xdfRes && xdfRes.results.length > 0) {
@@ -676,7 +674,7 @@ export function createDefsAndRomSlice(
               clearMatrixCache();
               const undoStatus = await bridgeGetUndoStatus();
               const summary = await bridgeGetRomSessionSummary();
-              if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+              if (isStaleChecksumOp()) return false;
               set((s) => ({
                 checksumStatus: allOk ? 'valid' : 'invalid',
                 checksumAlgorithmId: 'xdf_checksum',
@@ -732,11 +730,7 @@ export function createDefsAndRomSlice(
             }
           }
         } catch (err) {
-          if (
-            mySeq !== rt.checksumSeq ||
-            rt.docOpSeq !== targetDocSeq ||
-            get().activeDocId !== targetDocId
-          ) {
+          if (isStaleChecksumOp()) {
             return false;
           }
           set({
@@ -759,6 +753,9 @@ export function createDefsAndRomSlice(
         if (!algId) {
           try {
             const oemReports = await bridgeAutoDetectOemChecksums(state.romData);
+            if (isStaleChecksumOp()) {
+              return false;
+            }
             if (oemReports && oemReports.length > 0) {
               const target = oemReports.find((r) => !r.all_ok) ?? oemReports[0];
               algId = target.algorithm_id;
@@ -767,6 +764,9 @@ export function createDefsAndRomSlice(
               algFlasher = Boolean(target.flasher_may_be_required);
             }
           } catch {
+            if (isStaleChecksumOp()) {
+              return false;
+            }
             // Keep null so unrelated ROMs never receive Keihin tail-byte overwrite
           }
         }
@@ -774,17 +774,13 @@ export function createDefsAndRomSlice(
         if (algId && algId !== 'keihin_8bit') {
           try {
             const payload = await bridgeRepairOemChecksum(algId, state.romData, true);
-            if (
-              mySeq !== rt.checksumSeq ||
-              rt.docOpSeq !== targetDocSeq ||
-              get().activeDocId !== targetDocId
-            ) {
+            if (isStaleChecksumOp()) {
               return false;
             }
             if (payload && payload.report.all_ok) {
               const undoStatus = await bridgeGetUndoStatus();
               const summary = await bridgeGetRomSessionSummary();
-              if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+              if (isStaleChecksumOp()) return false;
               set((s) => ({
                 checksumStatus: 'valid',
                 checksumAlgorithmId: payload.report.algorithm_id,
@@ -816,6 +812,9 @@ export function createDefsAndRomSlice(
             saveDesktopDocMeta(get());
             return false;
           } catch (err) {
+            if (isStaleChecksumOp()) {
+              return false;
+            }
             set({
               checksumStatus: 'invalid',
               checksumNotice: err instanceof Error ? err.message : String(err),
@@ -839,17 +838,13 @@ export function createDefsAndRomSlice(
 
       const prevRom = state.romData;
       const res = await bridgeFixChecksum(prevRom);
-      if (
-        mySeq !== rt.checksumSeq ||
-        rt.docOpSeq !== targetDocSeq ||
-        get().activeDocId !== targetDocId
-      ) {
+      if (isStaleChecksumOp()) {
         return false;
       }
       if (res.ok) {
         if (isDesktopApp()) {
           const undoStatus = await bridgeGetUndoStatus();
-          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+          if (isStaleChecksumOp()) return false;
           set((s) => ({
             checksumStatus: 'valid',
             checksumAlgorithmId: 'keihin_8bit',

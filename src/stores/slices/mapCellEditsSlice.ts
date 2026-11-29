@@ -1,3 +1,4 @@
+import type { MapDef } from '../../types/kivi.ts';
 import {
   isDesktopApp,
   bridgeExtractMapMatrix,
@@ -18,6 +19,7 @@ import {
   bridgeGetUndoStatus,
   computeHashesLocal,
   type CoupledSlaveInput,
+  type PatchCommitOutcome,
 } from '../../lib/bridge/windowBridge.ts';
 import {
   applyCoupledWritesToRom,
@@ -52,6 +54,42 @@ import {
   type StoreGet,
   type StoreSet,
 } from '../mapStoreState.ts';
+
+/**
+ * Propagates master matrix changes to coupled slave maps over desktop IPC,
+ * aborting before any read or write if the active document changed.
+ */
+async function propagateDesktopCoupledSlaves(
+  mapDef: MapDef,
+  masterBefore: number[][],
+  coupledTargets: ReturnType<typeof collectSyncTargets>,
+  label: string | undefined,
+  initialOutcome: PatchCommitOutcome,
+  isStaleDoc: () => boolean
+): Promise<PatchCommitOutcome | null> {
+  if (isStaleDoc()) return null;
+  const masterAfter = await bridgeExtractMapMatrix(mapDef, null);
+  if (isStaleDoc()) return null;
+  const diffEdits = computeMatrixCellDiffs(masterBefore, masterAfter);
+  let outcome = initialOutcome;
+  for (const { link, target } of coupledTargets) {
+    if (diffEdits.length === 0) break;
+    if (isStaleDoc()) return null;
+    const slaveBefore = await bridgeExtractMapMatrix(target, null);
+    if (isStaleDoc()) return null;
+    const { slaveEdits } = computeCoupledSlaveMatrix(
+      masterBefore,
+      slaveBefore,
+      diffEdits,
+      link.mode
+    );
+    if (slaveEdits.length > 0) {
+      outcome = (await bridgePatchMapCells(target, slaveEdits, label)) ?? outcome;
+      if (isStaleDoc()) return null;
+    }
+  }
+  return outcome;
+}
 
 export function createCellEditsSlice(
   set: StoreSet,
@@ -295,26 +333,23 @@ export function createCellEditsSlice(
         );
 
         if (isDesktopApp()) {
+          const isStaleDoc = () => rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
           const masterBefore =
             coupledTargets.length > 0 ? await bridgeExtractMapMatrix(mapDef, null) : null;
+          if (isStaleDoc()) return;
           let outcome = await bridgePatchMapRawCells(mapDef, edits, label);
-          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+          if (isStaleDoc()) return;
           if (outcome && coupledTargets.length > 0 && masterBefore) {
-            const masterAfter = await bridgeExtractMapMatrix(mapDef, null);
-            const diffEdits = computeMatrixCellDiffs(masterBefore, masterAfter);
-            for (const { link, target } of coupledTargets) {
-              if (diffEdits.length === 0) break;
-              const slaveBefore = await bridgeExtractMapMatrix(target, null);
-              const { slaveEdits } = computeCoupledSlaveMatrix(
-                masterBefore,
-                slaveBefore,
-                diffEdits,
-                link.mode
-              );
-              if (slaveEdits.length > 0) {
-                outcome = (await bridgePatchMapCells(target, slaveEdits, label)) ?? outcome;
-              }
-            }
+            const propagated = await propagateDesktopCoupledSlaves(
+              mapDef,
+              masterBefore,
+              coupledTargets,
+              label,
+              outcome,
+              isStaleDoc
+            );
+            if (!propagated) return;
+            outcome = propagated;
           }
           const [refreshed, nextRaw] =
             get().selectedMapId === mapDef.id
@@ -323,7 +358,7 @@ export function createCellEditsSlice(
                   bridgeExtractMapRawMatrix(mapDef, null),
                 ])
               : [undefined, undefined];
-          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+          if (isStaleDoc()) return;
           if (outcome) {
             set((s) => ({
               hashes: outcome.hashes,
@@ -574,36 +609,33 @@ export function createCellEditsSlice(
       );
 
       if (desktop) {
+        const isStaleDoc = () => rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
         const masterBefore =
           coupledTargets.length > 0 ? await bridgeExtractMapMatrix(mapDef, null) : null;
+        if (isStaleDoc()) return false;
         let outcome = await bridgeRevertMapCellsToOriginal(mapDef, cells, label);
-        if (!outcome || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
+        if (!outcome || isStaleDoc()) {
           return false;
         }
         if (outcome.changed_bytes === 0) return false;
         if (coupledTargets.length > 0 && masterBefore) {
-          const masterAfter = await bridgeExtractMapMatrix(mapDef, null);
-          const diffEdits = computeMatrixCellDiffs(masterBefore, masterAfter);
-          for (const { link, target } of coupledTargets) {
-            if (diffEdits.length === 0) break;
-            const slaveBefore = await bridgeExtractMapMatrix(target, null);
-            const { slaveEdits } = computeCoupledSlaveMatrix(
-              masterBefore,
-              slaveBefore,
-              diffEdits,
-              link.mode
-            );
-            if (slaveEdits.length > 0) {
-              outcome = (await bridgePatchMapCells(target, slaveEdits, label)) ?? outcome;
-            }
-          }
+          const propagated = await propagateDesktopCoupledSlaves(
+            mapDef,
+            masterBefore,
+            coupledTargets,
+            label,
+            outcome,
+            isStaleDoc
+          );
+          if (!propagated) return false;
+          outcome = propagated;
         }
         const [refreshed, stockMatrix, nextRaw] = await Promise.all([
           bridgeExtractMapMatrix(mapDef, null),
           bridgeExtractOriginalMapMatrix(mapDef, null),
           bridgeExtractMapRawMatrix(mapDef, null),
         ]);
-        if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        if (isStaleDoc()) return false;
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,

@@ -22,7 +22,7 @@ import {
 } from '../lib/correlationBridge.ts';
 
 export type CorrelationStoreStatus = 'idle' | 'loading' | 'success' | 'unavailable' | 'error';
-export type AutoTuneStoreStatus = 'idle' | 'loading' | 'success' | 'error';
+export type AutoTuneStoreStatus = 'idle' | 'loading' | 'success' | 'unavailable' | 'error';
 
 export interface CorrelationStoreState {
   // Target Calibration Map
@@ -70,6 +70,24 @@ export interface CorrelationStoreState {
   invalidateOnSeek: () => void;
   invalidateOnDisconnect: () => void;
   reset: () => void;
+}
+
+function buildInvalidatedState(
+  state: CorrelationStoreState,
+  status: 'idle' | 'unavailable'
+) {
+  return {
+    requestGeneration: state.requestGeneration + 1,
+    autoTuneGeneration: state.autoTuneGeneration + 1,
+    activeCorrelation: null,
+    activeCorrelationResponse: null,
+    correlationStatus: status,
+    correlationError: null,
+    activeReport: null,
+    activeReportResponse: null,
+    autoTuneStatus: status,
+    autoTuneError: null,
+  };
 }
 
 export const useCorrelationStore = create<CorrelationStoreState>((set, get) => ({
@@ -252,33 +270,15 @@ export const useCorrelationStore = create<CorrelationStoreState>((set, get) => (
   },
 
   invalidateOnSourceChange: () => {
-    set((state) => ({
-      requestGeneration: state.requestGeneration + 1,
-      activeCorrelation: null,
-      activeCorrelationResponse: null,
-      correlationStatus: 'idle',
-      correlationError: null,
-    }));
+    set((state) => buildInvalidatedState(state, 'idle'));
   },
 
   invalidateOnSeek: () => {
-    set((state) => ({
-      requestGeneration: state.requestGeneration + 1,
-      activeCorrelation: null,
-      activeCorrelationResponse: null,
-      correlationStatus: 'idle',
-      correlationError: null,
-    }));
+    set((state) => buildInvalidatedState(state, 'idle'));
   },
 
   invalidateOnDisconnect: () => {
-    set((state) => ({
-      requestGeneration: state.requestGeneration + 1,
-      activeCorrelation: null,
-      activeCorrelationResponse: null,
-      correlationStatus: 'unavailable',
-      correlationError: null,
-    }));
+    set((state) => buildInvalidatedState(state, 'unavailable'));
   },
 
   reset: () => {

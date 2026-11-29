@@ -1,7 +1,88 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { useTelemetryStore } from './useTelemetryStore.ts';
-import { resetLocalDatalogState } from '../lib/tauriBridge.ts';
+import {
+  bridgeSubscribeDatalogStatus,
+  bridgeSubscribePlaybackStatus,
+  resetLocalDatalogState,
+} from '../lib/tauriBridge.ts';
+import type { DatalogRecorderStatus, EcuIdentity, PlaybackStatus, SessionMetadata } from '../types/telemetry.ts';
+
+interface TauriHarness {
+  emitEvent: (eventName: string, payload: unknown) => void;
+  listenerCount: (eventName: string) => number;
+}
+
+async function withMockTauriDesktop(
+  invokeImpl: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>,
+  run: (harness: TauriHarness) => Promise<void>
+): Promise<void> {
+  const g = globalThis as unknown as { isTauri?: boolean; window?: Record<string, unknown> };
+  const prevIsTauri = g.isTauri;
+  const prevWindow = g.window;
+
+  let nextHandlerId = 1;
+  let nextEventId = 1;
+  const callbacks = new Map<number, (event: { event: string; id: number; payload: unknown }) => void>();
+  const listenersByEvent = new Map<string, Map<number, number>>();
+
+  g.isTauri = true;
+  g.window = {
+    __TAURI_INTERNALS__: {
+      transformCallback: (
+        cb: (event: { event: string; id: number; payload: unknown }) => void
+      ): number => {
+        const id = nextHandlerId++;
+        callbacks.set(id, cb);
+        return id;
+      },
+      invoke: async (cmd: string, args: Record<string, unknown> = {}): Promise<unknown> => {
+        if (cmd === 'plugin:event|listen') {
+          const eventName = String(args.event);
+          const handlerId = Number(args.handler);
+          const eventId = nextEventId++;
+          const map = listenersByEvent.get(eventName) ?? new Map<number, number>();
+          map.set(eventId, handlerId);
+          listenersByEvent.set(eventName, map);
+          const result = await invokeImpl(cmd, args);
+          return result ?? eventId;
+        }
+        if (cmd === 'plugin:event|unlisten') {
+          const eventName = String(args.event);
+          const eventId = Number(args.eventId);
+          listenersByEvent.get(eventName)?.delete(eventId);
+          return undefined;
+        }
+        return await invokeImpl(cmd, args);
+      },
+    },
+    __TAURI_EVENT_PLUGIN_INTERNALS__: {
+      unregisterListener: (eventName: string, eventId: number) => {
+        listenersByEvent.get(eventName)?.delete(eventId);
+      },
+    },
+  };
+
+  try {
+    await run({
+      emitEvent: (eventName, payload) => {
+        const map = listenersByEvent.get(eventName);
+        if (!map) return;
+        for (const [eventId, handlerId] of map.entries()) {
+          callbacks.get(handlerId)?.({ event: eventName, id: eventId, payload });
+        }
+      },
+      listenerCount: (eventName) => listenersByEvent.get(eventName)?.size ?? 0,
+    });
+  } finally {
+    useTelemetryStore.getState().reset();
+    await new Promise((r) => setTimeout(r, 0));
+    if (prevIsTauri === undefined) delete g.isTauri;
+    else g.isTauri = prevIsTauri;
+    if (prevWindow === undefined) delete g.window;
+    else g.window = prevWindow;
+  }
+}
 
 test.beforeEach(() => {
   resetLocalDatalogState();
@@ -117,4 +198,172 @@ test('useTelemetryStore: datalog CSV import rejects invalid non-numeric column d
   await assert.rejects(async () => {
     await store.importDatalogCsv(invalidCsv);
   }, /invalid numeric data for tps/);
+});
+
+test('datalogBridge: unsubscribe before listen resolves drops incoming datalog and playback events', async () => {
+  let resolveListen: (() => void) | null = null;
+  const listenGate = new Promise<void>((resolve) => {
+    resolveListen = resolve;
+  });
+  const receivedDatalog: DatalogRecorderStatus[] = [];
+  const receivedPlayback: PlaybackStatus[] = [];
+
+  await withMockTauriDesktop(
+    async (cmd) => {
+      if (cmd === 'plugin:event|listen') {
+        await listenGate;
+        return undefined;
+      }
+      return undefined;
+    },
+    async (harness) => {
+      const unsubDatalog = bridgeSubscribeDatalogStatus((s) => receivedDatalog.push(s));
+      const unsubPlayback = bridgeSubscribePlaybackStatus((s) => receivedPlayback.push(s));
+
+      unsubDatalog();
+      unsubPlayback();
+
+      harness.emitEvent('kivi://datalog-status', {
+        state: { state: 'Recording' },
+        elapsed_ms: 100,
+        sample_count: 5,
+        dropped_count: 0,
+      } satisfies DatalogRecorderStatus);
+      harness.emitEvent('kivi://playback-status', {
+        state: 'Playing',
+        current_time_ms: 50,
+        total_duration_ms: 1000,
+        current_index: 1,
+        total_samples: 20,
+        speed: 1,
+        loop_playback: false,
+      } satisfies PlaybackStatus);
+
+      assert.strictEqual(receivedDatalog.length, 0);
+      assert.strictEqual(receivedPlayback.length, 0);
+
+      resolveListen?.();
+      await new Promise((r) => setTimeout(r, 0));
+      assert.strictEqual(harness.listenerCount('kivi://datalog-status'), 0);
+      assert.strictEqual(harness.listenerCount('kivi://playback-status'), 0);
+    }
+  );
+});
+
+test('useTelemetryStore: stale connect failure and callbacks after epoch change do not clobber newer connection', async () => {
+  let rejectFirstConnect: ((err: Error) => void) | null = null;
+  let connectCall = 0;
+
+  const ecuB: EcuIdentity = {
+    ecu_id: 'ECU-B',
+    software_version: '1.0',
+    hardware_version: 'rev2',
+    protocol_name: 'OBD2',
+    is_simulated: false,
+  };
+
+  await withMockTauriDesktop(
+    async (cmd) => {
+      if (cmd === 'connect_ecu') {
+        connectCall += 1;
+        if (connectCall === 1) {
+          return await new Promise<EcuIdentity>((_, reject) => {
+            rejectFirstConnect = reject;
+          });
+        }
+        return ecuB;
+      }
+      return undefined;
+    },
+    async (harness) => {
+      const firstConnect = useTelemetryStore.getState().connect('obd2:/dev/ttyUSB0');
+      await Promise.resolve();
+
+      await useTelemetryStore.getState().connect('obd2:/dev/ttyUSB1');
+      assert.strictEqual(useTelemetryStore.getState().connectionState.state, 'Connected');
+      assert.strictEqual(useTelemetryStore.getState().identity?.ecu_id, 'ECU-B');
+
+      rejectFirstConnect?.(new Error('port timeout'));
+      await assert.rejects(() => firstConnect, /port timeout/);
+
+      // Stale connect catch must NOT wipe the newer connection or subscriptions
+      const afterStaleReject = useTelemetryStore.getState();
+      assert.strictEqual(afterStaleReject.telemetrySource, 'live');
+      assert.strictEqual(afterStaleReject.connectionState.state, 'Connected');
+      assert.strictEqual(afterStaleReject.identity?.ecu_id, 'ECU-B');
+
+      // Newer connection's datalog status listener must still be active
+      harness.emitEvent('kivi://datalog-status', {
+        state: { state: 'Recording' },
+        elapsed_ms: 250,
+        sample_count: 10,
+        dropped_count: 0,
+      } satisfies DatalogRecorderStatus);
+      assert.strictEqual(useTelemetryStore.getState().isRecording, true);
+    }
+  );
+});
+
+test('useTelemetryStore: stale importDatalogCsv resolving after epoch change does not overwrite live source', async () => {
+  let resolveLoadPlayback: ((meta: SessionMetadata) => void) | null = null;
+  const ecuB: EcuIdentity = {
+    ecu_id: 'ECU-LIVE',
+    software_version: '2.0',
+    hardware_version: 'rev3',
+    protocol_name: 'OBD2',
+    is_simulated: false,
+  };
+  const staleMetadata: SessionMetadata = {
+    session_id: 'stale-csv-session',
+    schema_version: 1,
+    started_at_iso: '2026-11-29T00:00:00.000Z',
+    sample_rate_hz: 20,
+    total_samples_recorded: 2,
+    dropped_samples_count: 0,
+    notes: '',
+  };
+  const playbackStatus: PlaybackStatus = {
+    state: 'Stopped',
+    current_time_ms: 0,
+    total_duration_ms: 100,
+    current_index: 0,
+    total_samples: 2,
+    speed: 1,
+    loop_playback: false,
+  };
+
+  await withMockTauriDesktop(
+    async (cmd) => {
+      if (cmd === 'load_datalog_playback') {
+        return await new Promise<SessionMetadata>((resolve) => {
+          resolveLoadPlayback = resolve;
+        });
+      }
+      if (cmd === 'get_playback_status') {
+        return playbackStatus;
+      }
+      if (cmd === 'connect_ecu') {
+        return ecuB;
+      }
+      return undefined;
+    },
+    async () => {
+      const staleImport = useTelemetryStore.getState().importDatalogCsv('csv');
+      await Promise.resolve();
+
+      await useTelemetryStore.getState().connect('obd2:/dev/ttyUSB0');
+      assert.strictEqual(useTelemetryStore.getState().telemetrySource, 'live');
+      assert.strictEqual(useTelemetryStore.getState().connectionState.state, 'Connected');
+
+      resolveLoadPlayback?.(staleMetadata);
+      const returnedMeta = await staleImport;
+      assert.strictEqual(returnedMeta.session_id, 'stale-csv-session');
+
+      const state = useTelemetryStore.getState();
+      assert.strictEqual(state.telemetrySource, 'live');
+      assert.strictEqual(state.playbackSession, null);
+      assert.strictEqual(state.playbackStatus, null);
+      assert.strictEqual(state.connectionState.state, 'Connected');
+    }
+  );
 });

@@ -767,11 +767,17 @@ export function createSessionAndProjectSlice(
 
   importSmartFiles: async (files) => {
     clearMatrixCache();
+    const targetDocId = get().activeDocId;
+    const targetDocSeq = rt.docOpSeq;
     const stateBefore = get();
     const outcome = await bridgeImportFilesBatchSmart(files, {
       activeRom: stateBefore.romData,
       existingMaps: stateBefore.maps,
     });
+
+    if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
+      return outcome;
+    }
 
     const xdfPayloadSource = outcome.xdf_details ?? outcome.localXdfMeta;
     const smartXdfFields = xdfPayloadSource
@@ -783,95 +789,112 @@ export function createSessionAndProjectSlice(
         ? { xdfSignatureMatch: outcome.signature_match }
         : {};
 
-    if (isDesktopApp()) {
-      const myDocSeq = ++rt.docOpSeq;
-      const myDefSeq = ++rt.defOpSeq;
-      rt.extractSeq += 1;
-      rt.checksumSeq += 1;
-      rt.verifySeq += 1;
-      const selectedId =
-        outcome.maps.length > 0 ? outcome.maps[0].id : get().selectedMapId;
-      set((s) => ({
-        ...(outcome.loaded_rom || outcome.loaded_project ? EMPTY_ROM_FIELDS : {}),
-        ...applySessionSummaryState(outcome.session, selectedId),
-        maps: outcome.loaded_definitions || outcome.loaded_project || outcome.maps.length > 0 ? outcome.maps : s.maps,
-        ...smartXdfFields,
-        verificationVerdict: outcome.verification ?? s.verificationVerdict,
-        romRevision: s.romRevision + 1,
-        mapsRevision: s.mapsRevision + (outcome.loaded_definitions ? 1 : 0),
-        workspaceRevision: outcome.session.workspace_revision ?? s.workspaceRevision + 1,
-      }));
-      saveDesktopDocMeta(get());
-      void hydrateAndSyncMaps(get().maps, null, outcome.session.active_doc_id, myDocSeq, myDefSeq);
-      void get().refreshSafetyOverview();
-      return outcome;
-    }
+    return await enqueueWrite(async () => {
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
+        return outcome;
+      }
 
-    if (outcome.loaded_project && outcome.localProjectJson) {
-      await get().importKiviProject(outcome.localProjectJson);
-      if (outcome.verification) {
-        set({ verificationVerdict: outcome.verification });
+      if (isDesktopApp()) {
+        const myDocSeq = ++rt.docOpSeq;
+        const myDefSeq = ++rt.defOpSeq;
+        rt.extractSeq += 1;
+        rt.checksumSeq += 1;
+        rt.verifySeq += 1;
+        const selectedId =
+          outcome.maps.length > 0 ? outcome.maps[0].id : get().selectedMapId;
+        set((s) => ({
+          ...(outcome.loaded_rom || outcome.loaded_project ? EMPTY_ROM_FIELDS : {}),
+          ...applySessionSummaryState(outcome.session, selectedId),
+          maps: outcome.loaded_definitions || outcome.loaded_project || outcome.maps.length > 0 ? outcome.maps : s.maps,
+          ...smartXdfFields,
+          verificationVerdict: outcome.verification ?? s.verificationVerdict,
+          romRevision: s.romRevision + 1,
+          mapsRevision: s.mapsRevision + (outcome.loaded_definitions ? 1 : 0),
+          workspaceRevision: outcome.session.workspace_revision ?? s.workspaceRevision + 1,
+        }));
+        saveDesktopDocMeta(get());
+        void hydrateAndSyncMaps(get().maps, null, outcome.session.active_doc_id, myDocSeq, myDefSeq);
+        void get().refreshSafetyOverview();
+        return outcome;
+      }
+
+      if (outcome.loaded_project && outcome.localProjectJson) {
+        await get().importKiviProject(outcome.localProjectJson);
+        if (rt.docOpSeq !== targetDocSeq + 1) return outcome;
+        if (outcome.verification) {
+          set({ verificationVerdict: outcome.verification });
+        }
+        await get().refreshSafetyOverview();
+        return outcome;
+      }
+
+      let expectedDocSeq = targetDocSeq;
+      if (outcome.loaded_rom && outcome.localRomBytes) {
+        const romName =
+          files.find((f) => {
+            const ins = outcome.inspections.find((i) => i.file_name === f.file_name);
+            return ins?.category === 'rom';
+          })?.file_name ?? 'Imported ROM';
+        expectedDocSeq = targetDocSeq + 1;
+        if (get().romDocuments.length > 0) {
+          await get().openRomDocument(outcome.localRomBytes, { label: romName });
+        } else {
+          await get().loadRomBuffer(outcome.localRomBytes, undefined, { label: romName });
+        }
+        if (rt.docOpSeq !== expectedDocSeq) return outcome;
+      }
+
+      const activeDocId = get().activeDocId;
+      if (outcome.loaded_definitions && !outcome.awaiting_confirmation) {
+        const myDocSeq = rt.docOpSeq;
+        const myDefSeq = ++rt.defOpSeq;
+        const romBytes = get().romData;
+        const slot = getActiveBrowserSlot(activeDocId);
+        const localXdfPatches = outcome.localXdfMeta?.patches;
+        const localXdfChecksums = outcome.localXdfMeta?.checksums;
+        const localXdfFunctions = outcome.localXdfMeta?.functions;
+        if (slot) {
+          slot.maps = outcome.maps;
+          slot.selectedMapId = outcome.maps[0]?.id ?? null;
+          slot.verificationVerdict = outcome.verification;
+          if (localXdfPatches) slot.xdfPatches = localXdfPatches;
+          if (localXdfChecksums) slot.xdfChecksums = localXdfChecksums;
+          if (localXdfFunctions) slot.xdfFunctions = localXdfFunctions;
+          Object.assign(slot, smartXdfFields);
+        }
+        set((s) => ({
+          maps: outcome.maps,
+          selectedMapId: outcome.maps[0]?.id ?? s.selectedMapId,
+          verificationVerdict: outcome.verification,
+          ...(localXdfPatches ? { xdfPatches: localXdfPatches } : {}),
+          ...(localXdfChecksums ? { xdfChecksums: localXdfChecksums } : {}),
+          ...(localXdfFunctions ? { xdfFunctions: localXdfFunctions } : {}),
+          ...smartXdfFields,
+          mapsRevision: s.mapsRevision + 1,
+          workspaceRevision: s.workspaceRevision + 1,
+          activeMatrix: null,
+          baseMatrix: null,
+          rawMatrix: null,
+        }));
+        await hydrateAndSyncMaps(outcome.maps, romBytes, activeDocId, myDocSeq, myDefSeq);
+        if (rt.docOpSeq !== myDocSeq || get().activeDocId !== activeDocId) {
+          return outcome;
+        }
+      } else if (outcome.verification || outcome.signature_match !== undefined) {
+        set((s) => ({
+          verificationVerdict: outcome.verification ?? s.verificationVerdict,
+          ...(outcome.signature_match !== undefined
+            ? { xdfSignatureMatch: outcome.signature_match }
+            : {}),
+        }));
+      }
+
+      if (rt.docOpSeq !== expectedDocSeq || get().activeDocId !== activeDocId) {
+        return outcome;
       }
       await get().refreshSafetyOverview();
       return outcome;
-    }
-
-    if (outcome.loaded_rom && outcome.localRomBytes) {
-      const romName =
-        files.find((f) => {
-          const ins = outcome.inspections.find((i) => i.file_name === f.file_name);
-          return ins?.category === 'rom';
-        })?.file_name ?? 'Imported ROM';
-      if (get().romDocuments.length > 0) {
-        await get().openRomDocument(outcome.localRomBytes, { label: romName });
-      } else {
-        await get().loadRomBuffer(outcome.localRomBytes, undefined, { label: romName });
-      }
-    }
-
-    if (outcome.loaded_definitions && !outcome.awaiting_confirmation) {
-      const myDocSeq = rt.docOpSeq;
-      const myDefSeq = ++rt.defOpSeq;
-      const romBytes = get().romData;
-      const slot = getActiveBrowserSlot(get().activeDocId);
-      const localXdfPatches = outcome.localXdfMeta?.patches;
-      const localXdfChecksums = outcome.localXdfMeta?.checksums;
-      const localXdfFunctions = outcome.localXdfMeta?.functions;
-      if (slot) {
-        slot.maps = outcome.maps;
-        slot.selectedMapId = outcome.maps[0]?.id ?? null;
-        slot.verificationVerdict = outcome.verification;
-        if (localXdfPatches) slot.xdfPatches = localXdfPatches;
-        if (localXdfChecksums) slot.xdfChecksums = localXdfChecksums;
-        if (localXdfFunctions) slot.xdfFunctions = localXdfFunctions;
-        Object.assign(slot, smartXdfFields);
-      }
-      set((s) => ({
-        maps: outcome.maps,
-        selectedMapId: outcome.maps[0]?.id ?? s.selectedMapId,
-        verificationVerdict: outcome.verification,
-        ...(localXdfPatches ? { xdfPatches: localXdfPatches } : {}),
-        ...(localXdfChecksums ? { xdfChecksums: localXdfChecksums } : {}),
-        ...(localXdfFunctions ? { xdfFunctions: localXdfFunctions } : {}),
-        ...smartXdfFields,
-        mapsRevision: s.mapsRevision + 1,
-        workspaceRevision: s.workspaceRevision + 1,
-        activeMatrix: null,
-        baseMatrix: null,
-        rawMatrix: null,
-      }));
-      await hydrateAndSyncMaps(outcome.maps, romBytes, get().activeDocId, myDocSeq, myDefSeq);
-    } else if (outcome.verification || outcome.signature_match !== undefined) {
-      set((s) => ({
-        verificationVerdict: outcome.verification ?? s.verificationVerdict,
-        ...(outcome.signature_match !== undefined
-          ? { xdfSignatureMatch: outcome.signature_match }
-          : {}),
-      }));
-    }
-
-    await get().refreshSafetyOverview();
-    return outcome;
+    });
   },
 
   verifyWorkspaceDefinitions: async () => {

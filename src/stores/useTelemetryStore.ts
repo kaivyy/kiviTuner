@@ -222,6 +222,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     // Wire up status listener
     unlistenStatus = bridgeSubscribeEcuStatus((status) => {
+      if (currentEpoch !== sourceEpoch) return;
       set((state) => {
         let identity = state.identity;
         if (status.state === 'Connected') {
@@ -238,6 +239,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     // Wire up datalog recorder status listener
     unlistenDatalogStatus = bridgeSubscribeDatalogStatus((status) => {
+      if (currentEpoch !== sourceEpoch) return;
       set({
         recordingStatus: status,
         isRecording: status.state.state === 'Recording',
@@ -252,6 +254,9 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
         connectionState: { state: 'Connected', details: { identity } },
       });
     } catch (err) {
+      if (currentEpoch !== sourceEpoch) {
+        throw err;
+      }
       cleanupSubscriptions();
       const message = err instanceof Error ? err.message : String(err);
       set({
@@ -265,15 +270,18 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
   disconnect: async () => {
     cleanupSubscriptions();
+    const currentEpoch = sourceEpoch;
     try {
       await bridgeDisconnectEcu();
     } finally {
-      set({
-        connectionState: { state: 'Disconnected' },
-        identity: null,
-        telemetrySource: 'none',
-        isRecording: false,
-      });
+      if (currentEpoch === sourceEpoch) {
+        set({
+          connectionState: { state: 'Disconnected' },
+          identity: null,
+          telemetrySource: 'none',
+          isRecording: false,
+        });
+      }
     }
   },
 
@@ -327,7 +335,9 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
     const currentEpoch = bumpEpoch();
 
     const metadata = await bridgeLoadDatalogPlayback(csvContent);
+    if (currentEpoch !== sourceEpoch) return metadata;
     const status = await bridgeGetPlaybackStatus();
+    if (currentEpoch !== sourceEpoch) return metadata;
 
     unlistenPlaybackStatus = bridgeSubscribePlaybackStatus((newStatus) => {
       if (currentEpoch !== sourceEpoch) return;

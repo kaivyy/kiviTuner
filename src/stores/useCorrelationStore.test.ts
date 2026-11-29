@@ -396,3 +396,104 @@ test('useCorrelationStore: asynchronous correlation with obsolete source_epoch i
   const state = useCorrelationStore.getState();
   assert.equal(state.activeCorrelation, null);
 });
+
+test('useCorrelationStore: disconnect and source switch invalidate activeReport and bump autoTuneGeneration', async () => {
+  useCorrelationStore.getState().reset();
+  useCorrelationStore.setState({
+    autoTuneGeneration: 1,
+    autoTuneStatus: 'success',
+    activeReport: {
+      recommendations: [],
+      tableId: 't1',
+      summary: { totalCells: 0, recommendedCells: 0, averageConfidence: 0 },
+    } as never,
+  });
+  useCorrelationStore.getState().invalidateOnDisconnect();
+  const s1 = useCorrelationStore.getState();
+  assert.equal(s1.autoTuneGeneration, 2);
+  assert.equal(s1.activeReport, null);
+  assert.equal(s1.activeReportResponse, null);
+  assert.equal(s1.autoTuneError, null);
+  assert.equal(s1.autoTuneStatus, 'unavailable');
+
+  useCorrelationStore.setState({
+    autoTuneStatus: 'success',
+    activeReport: {
+      recommendations: [],
+      tableId: 't1',
+      summary: { totalCells: 0, recommendedCells: 0, averageConfidence: 0 },
+    } as never,
+  });
+  useCorrelationStore.getState().invalidateOnSourceChange();
+  const s2 = useCorrelationStore.getState();
+  assert.equal(s2.autoTuneGeneration, 3);
+  assert.equal(s2.activeReport, null);
+  assert.equal(s2.activeReportResponse, null);
+  assert.equal(s2.autoTuneError, null);
+  assert.equal(s2.autoTuneStatus, 'idle');
+
+  useCorrelationStore.setState({
+    autoTuneStatus: 'success',
+    activeReport: {
+      recommendations: [],
+      tableId: 't1',
+      summary: { totalCells: 0, recommendedCells: 0, averageConfidence: 0 },
+    } as never,
+  });
+  useCorrelationStore.getState().invalidateOnSeek();
+  const s3 = useCorrelationStore.getState();
+  assert.equal(s3.autoTuneGeneration, 4);
+  assert.equal(s3.activeReport, null);
+  assert.equal(s3.activeReportResponse, null);
+  assert.equal(s3.autoTuneError, null);
+  assert.equal(s3.autoTuneStatus, 'idle');
+});
+
+test('useCorrelationStore: in-flight computeAutoTuneRecommendations is discarded after disconnect or source switch', async () => {
+  const map = createTestMap();
+  useCorrelationStore.getState().setTargetTable(map.id, map);
+
+  type TuneResp = Awaited<
+    ReturnType<ReturnType<typeof useCorrelationStore.getState>['computeAutoTuneWithBackend']>
+  >;
+  let resolveSlow: ((val: TuneResp) => void) | null = null;
+  useCorrelationStore.setState({
+    computeAutoTuneWithBackend: () =>
+      new Promise<TuneResp>((resolve) => {
+        resolveSlow = resolve;
+      }),
+  });
+
+  const pending = useCorrelationStore.getState().computeAutoTuneRecommendations({
+    frames: [createTestFrame()],
+  });
+  useCorrelationStore.getState().invalidateOnDisconnect();
+
+  resolveSlow!({
+    request_id: 'tune-stale',
+    table_id: map.id,
+    source_provenance: 'provided',
+    report: {
+      table_id: map.id,
+      total_frames_scanned: 1,
+      eligible_frames_used: 1,
+      rejections: {
+        rejected_cold_engine: 0,
+        rejected_transient_throttle: 0,
+        rejected_fuel_cut: 0,
+        rejected_sensor_out_of_range: 0,
+        rejected_non_finite: 0,
+        rejected_out_of_bounds: 0,
+        rejected_stale: 0,
+        rejected_fault: 0,
+      },
+      cells: [],
+      blocker_reason: null,
+    },
+  });
+  await pending;
+
+  const state = useCorrelationStore.getState();
+  assert.equal(state.activeReport, null);
+  assert.equal(state.autoTuneStatus, 'unavailable');
+});

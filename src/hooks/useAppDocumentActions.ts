@@ -325,6 +325,7 @@ export function useAppDocumentActions({
   );
 
   const runSmartDropRef = useRef(handleRunSmartImportBatch);
+  const windowScannerOpSeqRef = useRef(0);
   runSmartDropRef.current = handleRunSmartImportBatch;
 
   useEffect(() => {
@@ -852,7 +853,7 @@ export function useAppDocumentActions({
       setWindowScanError('Load a ROM first.');
       return;
     }
-    const seq = ++scannerOpSeqRef.current;
+    const seq = ++windowScannerOpSeqRef.current;
     const expectedDoc = activeDocId;
     const expectedRev = romRevision;
     setIsWindowScanning(true);
@@ -861,7 +862,7 @@ export function useAppDocumentActions({
       const results = await bridgeScanRomHeuristicWindows(romData, [16, 12, 8], 6, 16, true);
       const cur = useMapStore.getState();
       if (
-        seq !== scannerOpSeqRef.current ||
+        seq !== windowScannerOpSeqRef.current ||
         cur.activeDocId !== expectedDoc ||
         cur.romRevision !== expectedRev
       ) {
@@ -874,11 +875,11 @@ export function useAppDocumentActions({
       }
       setWindowCandidates(results);
     } catch (err) {
-      if (seq !== scannerOpSeqRef.current) return;
+      if (seq !== windowScannerOpSeqRef.current) return;
       setWindowScanError(err instanceof Error ? err.message : String(err));
       setWindowCandidates([]);
     } finally {
-      if (seq === scannerOpSeqRef.current) setIsWindowScanning(false);
+      if (seq === windowScannerOpSeqRef.current) setIsWindowScanning(false);
     }
   }, [hasRom, activeDocId, romRevision, romData]);
 
