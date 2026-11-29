@@ -48,7 +48,7 @@ impl Default for BlindV3ScanOptions {
             include_32bit: None,
             include_flat: false,
             max_tables: Some(250),
-            dtc_min_entries: 4,
+            dtc_min_entries: 10,
             custom_rules_json: None,
         }
     }
@@ -98,27 +98,11 @@ fn family_contains_any(fp: &EcuFingerprint, needles: &[&str]) -> bool {
 }
 
 fn preferred_shapes_for_family(fp: &EcuFingerprint, is_bike: bool, rom_len: usize) -> Vec<(usize, usize)> {
-    let mut shapes = Vec::new();
-    if is_bike || rom_len <= 131_072 {
-        shapes.extend([
-            (17, 12),
-            (17, 15),
-            (15, 12),
-            (12, 10),
-            (16, 12),
-            (50, 30),
-            (50, 26),
-        ]);
+    // Keep extra_shapes minimal so NMS never lets huge speculative grids suppress smaller maps.
+    if is_bike && rom_len <= 131_072 && !family_contains_any(fp, &["bosch", "me7", "denso"]) {
+        return vec![(17, 12), (15, 12)];
     }
-    if family_contains_any(fp, &["bosch", "me7", "med17", "edc17", "edc16", "motronic"]) {
-        shapes.extend([(16, 12), (12, 16), (8, 16), (11, 11), (10, 10), (16, 14)]);
-    }
-    if rom_len <= 65_536 {
-        shapes.push((16, 16));
-    }
-    shapes.sort_unstable();
-    shapes.dedup();
-    shapes
+    Vec::new()
 }
 
 /// Derives hardware/endianness/shape priors from `ecu_fingerprint` and `code_xref`.
@@ -138,9 +122,9 @@ pub fn infer_blind_v3_priors(rom: &[u8]) -> BlindV3Priors {
         CpuArch::None => !family_contains_any(&fingerprint, &["superh", "sh70", "keihin", "m68"]),
     };
 
-    let preferred_include_8bit = rom.len() <= 524_288
-        || matches!(xref.arch, CpuArch::M68k | CpuArch::C166)
-        || family_contains_any(&fingerprint, &["me7", "m3.", "m5.", "m1.", "ms4", "keihin", "denso", "digifant"]);
+    // 8-bit tables still appear in 512KB-2MB Honda, Bosch ME7/MED17, and GM ROMs,
+    // so keep 8-bit enabled by default unless the caller explicitly disables it.
+    let preferred_include_8bit = true;
 
     let preferred_include_32bit = rom.len() >= 262_144
         || matches!(

@@ -45,6 +45,13 @@ const HELDOUT_SHAS: &[&str] = &[
     "5dc6dbdbb388295540f3da3cf3cde4685f270353b01e1f636404e2756ec8ea7e",
     "88132fda39d9d4227e1a276dfc26d722b2a9ca92dbd91c887a1005a5a002f149",
     "32d5fba464a5899eb8620a6d273df274deb421bfc28688826f40ae2443f027bd",
+    // Swapped plaintext XML held-out pairs (Yamaha MT15, WR155, GM Silverado P01)
+    "ab5eaee5e784389a9560e625b27b4c318d70664add1cbd51fd47f551f3c5385a",
+    "467a0dd0c004324d45ac6a803373ccfef2b96e5f66e2b60cba77d7132fb5e66c",
+    "e4ff426aa05932c9539168fe3ca91183642a9613e4ce7663afd0c7af0f576c81",
+    "7801a096050852fb5a13d6bc4625b08e9c1b7f36ac20655a6bebce6909c7285e",
+    "52b14bd4e7683571cdfef6419eb6d7d84f17baa0ec408dd20ce4d4e2f0b42cfc",
+    "9e76a0cafd7cf0760f93aceb0a15ac15a2a832fa9f5de907eac66a8272c38a05",
 ];
 
 const TRAIN_XDF_PAIRS: &[(&str, &str)] = &[
