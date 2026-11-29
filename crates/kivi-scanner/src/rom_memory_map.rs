@@ -178,6 +178,28 @@ fn classify_single_block(
 /// Analyzes `rom` into semantic flash regions (boot vectors, executable code,
 /// calibration data, pointer descriptors, trailer/checksum, erased/zero padding, and
 /// encrypted segments) optionally overlaid with `(start, end)` mapped table spans.
+/// Extracts Mini-Ghidra CPU architecture, flash base, and code cross-references using
+/// pre-computed 512 B block telemetry (excluding blank/high-entropy pruned windows).
+pub fn analyze_code_xrefs_from_stats(rom: &[u8], raw_stats: &[RomBlockStats]) -> CodeXrefReport {
+    let cal_ranges: Vec<(usize, usize)> = raw_stats
+        .iter()
+        .filter(|b| !b.should_prune)
+        .map(|b| (b.offset, b.offset + b.size))
+        .collect();
+    analyze_code_xrefs(rom, &cal_ranges)
+}
+
+/// Runs Mini-Ghidra CPU architecture detection and code cross-reference extraction for a raw ROM.
+pub fn analyze_code_xrefs_for_rom(rom: &[u8]) -> CodeXrefReport {
+    if rom.is_empty() {
+        return CodeXrefReport::empty();
+    }
+    let raw_stats = classify_rom_blocks_v2(rom, 512);
+    analyze_code_xrefs_from_stats(rom, &raw_stats)
+}
+
+/// Classifies a full ROM into structural regions (`boot_vectors`, `code`, `calibration`, `blank_*`,
+/// encrypted segments) optionally overlaid with `(start, end)` mapped table spans.
 pub fn analyze_rom_memory_map(rom: &[u8], mapped_spans: &[(usize, usize)]) -> RomMemoryMap {
     analyze_rom_memory_map_with_xref(rom, mapped_spans, None)
 }

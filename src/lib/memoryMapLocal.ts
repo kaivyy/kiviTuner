@@ -18,6 +18,8 @@ export type CpuArch =
   | 'super_h'
   | 'rh850_v850'
   | 'c166'
+  | 'arm_cortex'
+  | 'm68k'
   | 'none';
 
 export interface RomMemoryRegion {
@@ -161,6 +163,8 @@ function detectCpuArchLocal(rom: Uint8Array, windows: Array<[number, number]>): 
   let superhPcrel = 0;
   let v850 = 0;
   let c166 = 0;
+  let armCortex = 0;
+  let m68k = 0;
 
   for (const [start, end] of windows) {
     let off = (start + 1) & ~1;
@@ -262,6 +266,30 @@ function detectCpuArchLocal(rom: Uint8Array, windows: Array<[number, number]>): 
         c166 += 1;
       }
 
+      if (off + 8 <= end) {
+        const mw0 = u16Le(rom, off);
+        const mw1 = u16Le(rom, off + 2);
+        const mt0 = u16Le(rom, off + 4);
+        const mt1 = u16Le(rom, off + 6);
+        if (
+          (mw0 & 0xfbf0) === 0xf240 &&
+          (mw1 & 0x8000) === 0 &&
+          (mt0 & 0xfbf0) === 0xf2c0 &&
+          (mt1 & 0x8000) === 0 &&
+          ((mw1 >>> 8) & 0xf) === ((mt1 >>> 8) & 0xf)
+        ) {
+          armCortex += 1;
+        }
+        const m68 = (rom[off] << 8) | rom[off + 1];
+        if ((m68 & 0xf1ff) === 0x41f9 || (m68 & 0xf1ff) === 0x207c || m68 === 0x4eb9 || m68 === 0x4ef9) {
+          const ptr = u32Be(rom, off + 2);
+          const nextHw = (rom[off + 6] << 8) | rom[off + 7];
+          if (ptr >= 0x100 && ptr < Math.max(rom.length, 0x00400000) && (ptr & 1) === 0 && ((nextHw & 0xf1ff) === 0x41f9 || (nextHw & 0xf1ff) === 0x207c || nextHw === 0x4e75 || nextHw === 0x4eb9)) {
+            m68k += 1;
+          }
+        }
+      }
+
       off += 2;
     }
   }
@@ -277,6 +305,8 @@ function detectCpuArchLocal(rom: Uint8Array, windows: Array<[number, number]>): 
     ['super_h', superhVotes],
     ['rh850_v850', v850],
     ['c166', c166],
+    ['arm_cortex', armCortex],
+    ['m68k', m68k],
   ];
 
   let bestArch: CpuArch = 'none';

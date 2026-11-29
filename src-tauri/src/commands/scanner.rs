@@ -766,3 +766,21 @@ pub fn discover_workspace_twin_maps_cmd(
         ),
     )
 }
+
+/// Runs Mini-Ghidra CPU architecture identification, flash base resolution, and
+/// code cross-reference extraction on the target (or active) workspace ROM.
+pub fn inspect_code_xref_inner(
+    doc_id: Option<&str>,
+    state: &AppState,
+) -> Result<kivi_scanner::code_xref::CodeXrefReport, String> {
+    let (rom_bytes, _maps) = super::smart_import::snapshot_doc_rom_and_maps(doc_id, state)?;
+    Ok(kivi_scanner::rom_memory_map::analyze_code_xrefs_for_rom(&rom_bytes))
+}
+
+#[tauri::command]
+pub fn inspect_code_xref_cmd(
+    doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<kivi_scanner::code_xref::CodeXrefReport, String> {
+    inspect_code_xref_inner(doc_id.as_deref(), &state)
+}

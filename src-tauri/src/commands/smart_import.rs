@@ -1168,34 +1168,39 @@ pub(crate) fn analyze_rom_memory_map_with_maps(
     analyze_rom_memory_map(rom_bytes, &spans)
 }
 
+pub(crate) fn snapshot_doc_rom_and_maps(
+    doc_id: Option<&str>,
+    state: &AppState,
+) -> Result<(Vec<u8>, Vec<MapDef>), String> {
+    let docs_guard = lock_or_err(&state.documents, "documents")?;
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let maps_guard = lock_or_err(&state.maps, "maps")?;
+
+    match doc_id {
+        Some(id) if docs_guard.active_id.as_deref() != Some(id) => {
+            let doc = docs_guard
+                .docs
+                .iter()
+                .find(|d| d.id == id)
+                .ok_or_else(|| format!("ROM document not found: {id}"))?;
+            let mem = doc
+                .memory
+                .as_ref()
+                .ok_or_else(|| format!("ROM document '{id}' has no binary loaded"))?;
+            Ok((mem.as_slice().to_vec(), doc.maps.clone()))
+        }
+        _ => {
+            let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+            Ok((mem.as_slice().to_vec(), maps_guard.clone()))
+        }
+    }
+}
+
 pub fn analyze_workspace_memory_map_inner(
     doc_id: Option<&str>,
     state: &AppState,
 ) -> Result<RomMemoryMap, String> {
-    let (rom_bytes, maps) = {
-        let docs_guard = lock_or_err(&state.documents, "documents")?;
-        let mem_guard = lock_or_err(&state.memory, "memory")?;
-        let maps_guard = lock_or_err(&state.maps, "maps")?;
-
-        match doc_id {
-            Some(id) if docs_guard.active_id.as_deref() != Some(id) => {
-                let doc = docs_guard
-                    .docs
-                    .iter()
-                    .find(|d| d.id == id)
-                    .ok_or_else(|| format!("ROM document not found: {id}"))?;
-                let mem = doc
-                    .memory
-                    .as_ref()
-                    .ok_or_else(|| format!("ROM document '{id}' has no binary loaded"))?;
-                (mem.as_slice().to_vec(), doc.maps.clone())
-            }
-            _ => {
-                let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-                (mem.as_slice().to_vec(), maps_guard.clone())
-            }
-        }
-    };
+    let (rom_bytes, maps) = snapshot_doc_rom_and_maps(doc_id, state)?;
     Ok(analyze_rom_memory_map_with_maps(&rom_bytes, &maps))
 }
 

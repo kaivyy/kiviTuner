@@ -30,6 +30,10 @@ export function formatCpuArchLabel(arch: CpuArch): string {
       return 'Renesas RH850 / V850';
     case 'c166':
       return 'Infineon C166 / ST10';
+    case 'arm_cortex':
+      return 'ARM Cortex-M/R Thumb-2';
+    case 'm68k':
+      return 'Motorola 68000 / ColdFire';
     case 'none':
       return 'Generic / Unidentified Arch';
   }

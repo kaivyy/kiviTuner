@@ -22,6 +22,8 @@ pub enum CpuArch {
     SuperH,
     Rh850V850,
     C166,
+    ArmCortex,
+    M68k,
     None,
 }
 
@@ -34,6 +36,8 @@ impl CpuArch {
             Self::SuperH => "Renesas SuperH",
             Self::Rh850V850 => "Renesas V850 / RH850",
             Self::C166 => "Infineon C166/C167",
+            Self::ArmCortex => "ARM Cortex-M/R Thumb-2",
+            Self::M68k => "Motorola 68000 / ColdFire",
             Self::None => "Calibration-only / Unidentified",
         }
     }
@@ -98,6 +102,59 @@ struct ArchPairVotes {
     superh_pcrel: usize,
     v850: usize,
     c166: usize,
+    arm_cortex: usize,
+    m68k: usize,
+}
+
+#[inline]
+fn is_m68k_abs32_loader(hw: u16) -> bool {
+    (hw & 0xF1FF) == 0x41F9 || (hw & 0xF1FF) == 0x207C || hw == 0x4EB9 || hw == 0x4EF9
+}
+
+#[inline]
+fn decode_thumb2_movw_movt(hw0: u16, hw1: u16) -> Option<(u8, u16, bool)> {
+    if (hw1 & 0x8000) != 0 {
+        return None;
+    }
+    let is_movw = (hw0 & 0xFBF0) == 0xF240;
+    let is_movt = (hw0 & 0xFBF0) == 0xF2C0;
+    if !is_movw && !is_movt {
+        return None;
+    }
+    let rd = ((hw1 >> 8) & 0xF) as u8;
+    if rd == 13 || rd == 15 {
+        return None;
+    }
+    let imm4 = hw0 & 0xF;
+    let i = (hw0 >> 10) & 0x1;
+    let imm3 = (hw1 >> 12) & 0x7;
+    let imm8 = hw1 & 0xFF;
+    let imm16 = (imm4 << 12) | (i << 11) | (imm3 << 8) | imm8;
+    Some((rd, imm16, is_movt))
+}
+
+#[inline]
+fn extract_thumb2_movw_movt_va(rom: &[u8], off: usize, end: usize) -> Option<u32> {
+    if off + 8 > end {
+        return None;
+    }
+    let (rd_lo, imm_lo, false) =
+        decode_thumb2_movw_movt(u16_le(rom, off), u16_le(rom, off + 2))?
+    else {
+        return None;
+    };
+    for delta in [4usize, 6] {
+        if off + delta + 4 <= end {
+            if let Some((rd_hi, imm_hi, true)) =
+                decode_thumb2_movw_movt(u16_le(rom, off + delta), u16_le(rom, off + delta + 2))
+            {
+                if rd_lo == rd_hi {
+                    return Some(((imm_hi as u32) << 16) | (imm_lo as u32));
+                }
+            }
+        }
+    }
+    None
 }
 
 #[inline]
@@ -291,6 +348,46 @@ fn vote_arch_in_window(rom: &[u8], start: usize, end: usize) -> ArchPairVotes {
             v.c166 += 1;
         }
 
+        // 7. Motorola 68000 / ColdFire (BE): abs.l load/jump followed by valid M68k instruction
+        if off + 8 <= end && is_m68k_abs32_loader(u16_be(rom, off)) {
+            let ptr = u32_be(rom, off + 2);
+            let next_hw = u16_be(rom, off + 6);
+            if (0x100..rom_len.max(0x0040_0000) as u32).contains(&ptr)
+                && ptr.is_multiple_of(2)
+                && (is_m68k_abs32_loader(next_hw)
+                    || matches!(next_hw, 0x4E75 | 0x4E73 | 0x4E56 | 0x4E5E)
+                    || (next_hw & 0xFF00) == 0x6100
+                    || (next_hw & 0xF1F8) == 0x3010
+                    || (next_hw & 0xF1F8) == 0x1010)
+            {
+                v.m68k += 1;
+            }
+        }
+
+        // 8. ARM Cortex-M/R Thumb-2 (LE): MOVW Rd + MOVT Rd on matching register, or PC-rel LDR
+        if extract_thumb2_movw_movt_va(rom, off, end).is_some() {
+            v.arm_cortex += 1;
+        }
+        if off + 4 <= end {
+            let hw = u16_le(rom, off);
+            if (hw >> 11) == 0b01001 {
+                let lit = ((off + 4) & !3) + (hw & 0xFF) as usize * 4;
+                if lit + 4 <= rom_len {
+                    let target = u32_le(rom, lit);
+                    let next_hw = u16_le(rom, off + 2);
+                    let looks_flash = (0x0800_0000..0x0900_0000).contains(&target)
+                        || (0x400..rom_len).contains(&(target as usize));
+                    if looks_flash
+                        && (next_hw == 0x4770
+                            || (next_hw & 0xFF00) == 0xB500
+                            || (next_hw & 0xFBF0) == 0xF240)
+                    {
+                        v.arm_cortex += 1;
+                    }
+                }
+            }
+        }
+
         off += 2;
     }
     v
@@ -313,6 +410,8 @@ pub fn detect_cpu_arch(rom: &[u8], code_windows: &[(usize, usize)]) -> (CpuArch,
             a.superh_pcrel += b.superh_pcrel;
             a.v850 += b.v850;
             a.c166 += b.c166;
+            a.arm_cortex += b.arm_cortex;
+            a.m68k += b.m68k;
             a
         });
 
@@ -330,6 +429,8 @@ pub fn detect_cpu_arch(rom: &[u8], code_windows: &[(usize, usize)]) -> (CpuArch,
         (CpuArch::SuperH, superh_votes),
         (CpuArch::Rh850V850, total.v850),
         (CpuArch::C166, total.c166),
+        (CpuArch::ArmCortex, total.arm_cortex),
+        (CpuArch::M68k, total.m68k),
     ];
 
     let min_threshold = if rom.len() < 65_536 { 4usize } else { 20usize };
@@ -472,6 +573,29 @@ fn extract_raw_va_candidates(
                                 let dpp = (u16_le(rom, off - 2) as u32) & 0x03FF;
                                 let full = (dpp << 14) | (imm & 0x3FFF);
                                 local.push(full);
+                            }
+                        }
+                    }
+                    CpuArch::ArmCortex => {
+                        if let Some(va) = extract_thumb2_movw_movt_va(rom, off, end) {
+                            local.push(va);
+                        }
+                        let hw = u16_le(rom, off);
+                        if (hw >> 11) == 0b01001 {
+                            let lit = ((off + 4) & !3) + (hw & 0xFF) as usize * 4;
+                            if lit + 4 <= rom.len() {
+                                let target = u32_le(rom, lit);
+                                if (0x400..0x1000_0000).contains(&target) {
+                                    local.push(target);
+                                }
+                            }
+                        }
+                    }
+                    CpuArch::M68k => {
+                        if off + 6 <= end && is_m68k_abs32_loader(u16_be(rom, off)) {
+                            let ptr = u32_be(rom, off + 2);
+                            if (0x100..0x4000_0000).contains(&ptr) && ptr.is_multiple_of(2) {
+                                local.push(ptr);
                             }
                         }
                     }
@@ -682,7 +806,10 @@ pub fn analyze_code_xrefs(rom: &[u8], cal_ranges: &[(usize, usize)]) -> CodeXref
 
     let mut virtual_pointer_arrays = Vec::new();
     if base > 0 {
-        let le = matches!(arch, CpuArch::Tricore | CpuArch::Rh850V850 | CpuArch::C166);
+        let le = matches!(
+            arch,
+            CpuArch::Tricore | CpuArch::Rh850V850 | CpuArch::C166 | CpuArch::ArmCortex
+        );
         virtual_pointer_arrays = scan_virtual_pointer_arrays(rom, base, le, 3);
     }
 

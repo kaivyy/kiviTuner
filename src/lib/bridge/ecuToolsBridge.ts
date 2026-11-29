@@ -7,6 +7,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
+import type { CpuArch } from '../memoryMapLocal.ts';
 import type { ChecksumCoverage } from '../exportChecksumGuard.ts';
 import type { PatchDef, PatchStatus, XdfChecksumDef } from '../workbenchBridge.ts';
 import {
@@ -983,4 +984,19 @@ export async function bridgeDiscoverWorkspaceTwinMaps(
     minPearsonR,
     maxNrmse,
   });
+}
+
+export interface CodeXrefReport {
+  arch: CpuArch;
+  confidence_pairs: number;
+  inferred_flash_base: number;
+  target_offsets: number[];
+  virtual_pointer_arrays: Array<[number, number, boolean]>;
+  code_bytes_scanned: number;
+  elapsed_ms: number;
+}
+
+export async function bridgeInspectCodeXref(docId?: string | null): Promise<CodeXrefReport | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<CodeXrefReport>('inspect_code_xref_cmd', { docId: docId ?? null });
 }

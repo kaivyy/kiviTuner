@@ -177,6 +177,48 @@ pub fn elm_can_protocol_cmd(baud_rate: u32, is_29bit: bool) -> &'static str {
     }
 }
 
+pub const fn elm_atdpn_command() -> &'static str {
+    "ATDPN"
+}
+
+pub const fn elm_adaptive_timing_command(mode: u8) -> &'static str {
+    match mode {
+        0 => "ATAT0",
+        1 => "ATAT1",
+        _ => "ATAT2",
+    }
+}
+
+/// Decodes ELM327 `ATDPN` reply characters (optionally prefixed with `'A'` for auto-search).
+pub fn parse_elm_dpn_protocol(reply: &str) -> &'static str {
+    let cleaned = reply
+        .trim()
+        .trim_end_matches('>')
+        .trim()
+        .to_ascii_uppercase();
+    let code = cleaned
+        .strip_prefix("ATDPN")
+        .unwrap_or(&cleaned)
+        .trim();
+    let proto_char = code.strip_prefix('A').unwrap_or(code).trim();
+    match proto_char {
+        "0" => "Automatic Protocol Search",
+        "1" => "SAE J1850 PWM (41.6k)",
+        "2" => "SAE J1850 VPW (10.4k)",
+        "3" => "ISO 9141-2 (5 baud init)",
+        "4" => "ISO 14230-4 KWP (5 baud init)",
+        "5" => "ISO 14230-4 KWP (fast init)",
+        "6" => "ISO 15765-4 CAN (11-bit 500k)",
+        "7" => "ISO 15765-4 CAN (29-bit 500k)",
+        "8" => "ISO 15765-4 CAN (11-bit 250k)",
+        "9" => "ISO 15765-4 CAN (29-bit 250k)",
+        "A" => "SAE J1939 CAN (29-bit 250k)",
+        "B" => "User1 CAN (11-bit 125k)",
+        "C" => "User2 CAN (11-bit 50k)",
+        _ => "Unknown ELM327 Protocol",
+    }
+}
+
 pub fn elm_header_commands(tx_id: u32) -> Vec<String> {
     if tx_id > 0x7FF {
         vec![

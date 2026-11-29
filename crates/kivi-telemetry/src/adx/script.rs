@@ -6,7 +6,7 @@ const ADX_SCRIPT_MAX_INSTRUCTIONS: usize = 10_000;
 
 /// Safe, bounded ADX scripting interpreter supporting variables, `if (...)`, buffers (`<= 4 MiB`),
 /// checksums, parameter injection, and formatted output strings.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AdxScriptEngine {
     pub vars: HashMap<String, f64>,
     pub buffers: HashMap<String, Vec<u8>>,
@@ -19,7 +19,48 @@ pub struct AdxScriptEngine {
     instructions: usize,
 }
 
+impl Default for AdxScriptEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AdxScriptEngine {
+    pub fn new() -> Self {
+        let mut engine = Self {
+            vars: HashMap::new(),
+            buffers: HashMap::new(),
+            read_only_buffers: Vec::new(),
+            saved_buffers: HashMap::new(),
+            params: HashMap::new(),
+            logs: Vec::new(),
+            display_text: None,
+            text_buf: String::new(),
+            instructions: 0,
+        };
+        engine.seed_reserved_context_vars();
+        engine
+    }
+
+    pub fn seed_reserved_context_vars(&mut self) {
+        for key in ["MACROITER", "ENTRYITER", "REPLYLEN", "RESULT"] {
+            self.vars.entry(key.to_string()).or_insert(0.0);
+        }
+    }
+
+    pub fn set_execution_context(
+        &mut self,
+        macro_iter: usize,
+        entry_iter: usize,
+        reply_len: usize,
+        result: f64,
+    ) {
+        self.set_context_var("MACROITER", macro_iter as f64);
+        self.set_context_var("ENTRYITER", entry_iter as f64);
+        self.set_context_var("REPLYLEN", reply_len as f64);
+        self.set_context_var("RESULT", result);
+    }
+
     pub fn set_context_var(&mut self, name: &str, value: f64) {
         self.vars.insert(name.to_ascii_uppercase(), value);
     }
@@ -420,5 +461,23 @@ fn parse_call_args(raw: &str) -> Vec<String> {
     }
     out.push(raw[start..].trim().to_string());
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AdxScriptEngine;
+
+    #[test]
+    fn seeds_reserved_execution_context_variables() {
+        let mut engine = AdxScriptEngine::default();
+        for key in ["MACROITER", "ENTRYITER", "REPLYLEN", "RESULT"] {
+            assert_eq!(engine.vars.get(key).copied(), Some(0.0), "missing reserved var {key}");
+        }
+        engine.set_execution_context(3, 12, 24, 98.5);
+        assert_eq!(engine.vars.get("MACROITER").copied(), Some(3.0));
+        assert_eq!(engine.vars.get("ENTRYITER").copied(), Some(12.0));
+        assert_eq!(engine.vars.get("REPLYLEN").copied(), Some(24.0));
+        assert_eq!(engine.vars.get("RESULT").copied(), Some(98.5));
+    }
 }
 

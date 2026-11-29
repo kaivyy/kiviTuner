@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   Binary,
@@ -10,6 +10,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
+import { bridgeInspectCodeXref, type CodeXrefReport } from '../../lib/bridge/ecuToolsBridge';
 import {
   regionKindLabel,
   type RomMemoryMap,
@@ -22,6 +23,7 @@ export interface RomMemoryMapViewProps {
   romData: Uint8Array | null;
   romLoaded: boolean;
   romSize: number;
+  activeDocId?: string | null;
   memoryMap: RomMemoryMap | null;
   maps: MapDef[];
   onRefreshMemoryMap: () => void;
@@ -58,6 +60,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
   romData,
   romLoaded,
   romSize,
+  activeDocId = null,
   memoryMap,
   maps,
   onRefreshMemoryMap,
@@ -70,8 +73,54 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
   const [pageSizeMode, setPageSizeMode] = useState<'default10' | 'custom'>('default10');
   const [customPageSizeText, setCustomPageSizeText] = useState<string>('15');
   const [page, setPage] = useState<number>(1);
+  const [xrefReport, setXrefReport] = useState<CodeXrefReport | null>(null);
+  const [xrefLoading, setXrefLoading] = useState(false);
+  const [xrefError, setXrefError] = useState<string | null>(null);
+  const [xrefQuery, setXrefQuery] = useState('');
+  const xrefSeqRef = useRef(0);
 
   const hasRom = romLoaded || Boolean(romData && romData.length > 0) || romSize > 0;
+
+  const refreshCodeXrefs = useCallback(async () => {
+    if (!hasRom) {
+      setXrefReport(null);
+      setXrefError(null);
+      return;
+    }
+    const seq = ++xrefSeqRef.current;
+    setXrefLoading(true);
+    setXrefError(null);
+    try {
+      const report = await bridgeInspectCodeXref(activeDocId);
+      if (xrefSeqRef.current !== seq) return;
+      setXrefReport(report);
+    } catch (err) {
+      if (xrefSeqRef.current !== seq) return;
+      setXrefError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (xrefSeqRef.current === seq) {
+        setXrefLoading(false);
+      }
+    }
+  }, [hasRom, activeDocId]);
+
+  useEffect(() => {
+    if (hasRom && memoryMap) {
+      void refreshCodeXrefs();
+    } else {
+      xrefSeqRef.current += 1;
+      setXrefReport(null);
+    }
+  }, [hasRom, memoryMap, refreshCodeXrefs]);
+
+  const filteredXrefOffsets = useMemo(() => {
+    const list = xrefReport?.target_offsets ?? [];
+    const q = xrefQuery.trim().toLowerCase().replace(/^0x/, '');
+    if (!q) return list.slice(0, 120);
+    return list
+      .filter((addr) => addr.toString(16).toLowerCase().includes(q))
+      .slice(0, 120);
+  }, [xrefReport, xrefQuery]);
 
   const filteredRegions = useMemo(
     () =>
@@ -479,6 +528,90 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
             </button>
           </div>
         </div>
+      </div>
+
+      <div
+        data-testid="code-xref-explorer"
+        className="flex shrink-0 flex-col gap-2 rounded-lg border border-kiviBorder bg-kiviSurface p-2.5 sm:p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-semibold text-kiviInk">
+              Code Cross-References
+            </h3>
+            {xrefReport && (
+              <span className="font-mono text-[10px] tabular-nums text-kiviMuted">
+                {xrefReport.target_offsets.length} targets ·{' '}
+                {xrefReport.virtual_pointer_arrays.length} ptr tables ·{' '}
+                {xrefReport.confidence_pairs} pairs ({xrefReport.elapsed_ms} ms)
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              value={xrefQuery}
+              onChange={(e) => setXrefQuery(e.target.value)}
+              placeholder="Filter hex e.g. 4A00"
+              aria-label="Filter cross-reference offset"
+              className="w-36 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+            />
+            <button
+              type="button"
+              data-testid="refresh-code-xrefs-btn"
+              onClick={() => void refreshCodeXrefs()}
+              disabled={xrefLoading}
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviAccent/60 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3 w-3 shrink-0 ${xrefLoading ? 'animate-spin' : ''}`} />
+              <span>{xrefLoading ? 'Scanning…' : 'Scan Xrefs'}</span>
+            </button>
+          </div>
+        </div>
+
+        {xrefError ? (
+          <p className="text-[11px] text-kiviDanger">{xrefError}</p>
+        ) : !xrefReport ? (
+          <p className="text-[11px] text-kiviMuted">
+            Native disassembly cross-references are available in desktop workspace sessions.
+          </p>
+        ) : filteredXrefOffsets.length === 0 && xrefReport.virtual_pointer_arrays.length === 0 ? (
+          <p className="text-[11px] text-kiviMuted">
+            No matching cross-references found in executable code windows.
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {filteredXrefOffsets.length > 0 && (
+              <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+                {filteredXrefOffsets.map((addr) => (
+                  <button
+                    key={addr}
+                    type="button"
+                    onClick={() => onJumpToHex(addr)}
+                    className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    0x{addr.toString(16).toUpperCase().padStart(6, '0')}
+                  </button>
+                ))}
+              </div>
+            )}
+            {xrefReport.virtual_pointer_arrays.length > 0 && (
+              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto border-t border-kiviBorder/50 pt-1.5">
+                {xrefReport.virtual_pointer_arrays.slice(0, 40).map(([target, stride, le]) => (
+                  <button
+                    key={`${target}-${stride}`}
+                    type="button"
+                    onClick={() => onJumpToHex(target)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    <span>PtrArray 0x{target.toString(16).toUpperCase()}</span>
+                    <span className="text-kiviMuted">+{stride}B ({le ? 'LE' : 'BE'})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

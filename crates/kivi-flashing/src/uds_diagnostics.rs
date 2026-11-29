@@ -179,13 +179,78 @@ const MODE01_SPECS: &[PidSpec] = &[
     PidSpec { pid: 0x4E, name: "Time Since DTC Clear", category: "Electrical & MIL", unit: "min", min_len: 2 },
     PidSpec { pid: 0x52, name: "Ethanol Fuel Percentage", category: "Fuel & Ignition", unit: "%", min_len: 1 },
     PidSpec { pid: 0x5A, name: "Relative Accelerator Pedal", category: "Airflow & Throttle", unit: "%", min_len: 1 },
+    PidSpec { pid: 0x5B, name: "Hybrid Battery Pack Remaining", category: "Electrical & MIL", unit: "%", min_len: 1 },
     PidSpec { pid: 0x5C, name: "Engine Oil Temp", category: "Temperatures", unit: "C", min_len: 1 },
     PidSpec { pid: 0x5D, name: "Fuel Injection Timing", category: "Fuel & Ignition", unit: "deg", min_len: 2 },
     PidSpec { pid: 0x5E, name: "Engine Fuel Rate", category: "Fuel & Ignition", unit: "L/h", min_len: 2 },
     PidSpec { pid: 0x61, name: "Driver Demand Torque", category: "Engine & Load", unit: "%", min_len: 1 },
     PidSpec { pid: 0x62, name: "Actual Engine Torque", category: "Engine & Load", unit: "%", min_len: 1 },
     PidSpec { pid: 0x63, name: "Engine Reference Torque", category: "Engine & Load", unit: "Nm", min_len: 2 },
+    PidSpec { pid: 0x64, name: "Engine Percent Torque Data", category: "Engine & Load", unit: "%", min_len: 5 },
+    PidSpec { pid: 0x65, name: "Auxiliary Input / Output", category: "Electrical & MIL", unit: "raw", min_len: 2 },
+    PidSpec { pid: 0x66, name: "Mass Air Flow Sensors", category: "Airflow & Throttle", unit: "g/s", min_len: 5 },
+    PidSpec { pid: 0x67, name: "Engine Coolant Temp Sensors", category: "Temperatures", unit: "C", min_len: 3 },
+    PidSpec { pid: 0x68, name: "Intake Air Temp Sensors", category: "Temperatures", unit: "C", min_len: 3 },
+    PidSpec { pid: 0x69, name: "Commanded EGR & Error", category: "Airflow & Throttle", unit: "%", min_len: 7 },
+    PidSpec { pid: 0x6A, name: "Diesel Intake Air Flow Control", category: "Airflow & Throttle", unit: "%", min_len: 5 },
+    PidSpec { pid: 0x6B, name: "EGR Temperature Sensors", category: "Temperatures", unit: "C", min_len: 5 },
+    PidSpec { pid: 0x6C, name: "Throttle Actuator Control", category: "Airflow & Throttle", unit: "%", min_len: 5 },
+    PidSpec { pid: 0x6D, name: "Fuel Pressure Control System", category: "Fuel & Ignition", unit: "kPa", min_len: 11 },
+    PidSpec { pid: 0x6E, name: "Injection Pressure Control", category: "Fuel & Ignition", unit: "kPa", min_len: 9 },
+    PidSpec { pid: 0x6F, name: "Turbo Compressor Inlet Press", category: "Airflow & Throttle", unit: "kPa", min_len: 3 },
+    PidSpec { pid: 0x70, name: "Boost Pressure Control", category: "Airflow & Throttle", unit: "kPa", min_len: 10 },
+    PidSpec { pid: 0x71, name: "VGT Turbo Control", category: "Airflow & Throttle", unit: "%", min_len: 6 },
+    PidSpec { pid: 0x72, name: "Wastegate Control", category: "Airflow & Throttle", unit: "%", min_len: 5 },
+    PidSpec { pid: 0x73, name: "Exhaust Pressure", category: "Airflow & Throttle", unit: "kPa", min_len: 5 },
+    PidSpec { pid: 0x74, name: "Turbocharger RPM", category: "Engine & Load", unit: "RPM", min_len: 5 },
+    PidSpec { pid: 0x75, name: "Turbocharger Temp Bank 1", category: "Temperatures", unit: "C", min_len: 7 },
+    PidSpec { pid: 0x76, name: "Turbocharger Temp Bank 2", category: "Temperatures", unit: "C", min_len: 7 },
+    PidSpec { pid: 0x77, name: "Charge Air Cooler Temp", category: "Temperatures", unit: "C", min_len: 5 },
+    PidSpec { pid: 0x78, name: "EGT Bank 1", category: "Temperatures", unit: "C", min_len: 9 },
+    PidSpec { pid: 0x79, name: "EGT Bank 2", category: "Temperatures", unit: "C", min_len: 9 },
+    PidSpec { pid: 0x7A, name: "DPF Differential Pressure", category: "Airflow & Throttle", unit: "kPa", min_len: 7 },
+    PidSpec { pid: 0x7B, name: "DPF Pressure", category: "Airflow & Throttle", unit: "kPa", min_len: 7 },
+    PidSpec { pid: 0x7C, name: "DPF Temperature", category: "Temperatures", unit: "C", min_len: 9 },
+    PidSpec { pid: 0x7D, name: "NOx NTE Control Area Status", category: "Electrical & MIL", unit: "raw", min_len: 1 },
+    PidSpec { pid: 0x7E, name: "PM NTE Control Area Status", category: "Electrical & MIL", unit: "raw", min_len: 1 },
+    PidSpec { pid: 0x7F, name: "Engine Run Time", category: "Electrical & MIL", unit: "s", min_len: 13 },
+    PidSpec { pid: 0x81, name: "Engine Run Time AECD #1-#5", category: "Electrical & MIL", unit: "s", min_len: 21 },
+    PidSpec { pid: 0x82, name: "Engine Run Time AECD #6-#10", category: "Electrical & MIL", unit: "s", min_len: 21 },
+    PidSpec { pid: 0x83, name: "NOx Sensor", category: "Fuel & Ignition", unit: "ppm", min_len: 5 },
+    PidSpec { pid: 0x84, name: "Manifold Surface Temperature", category: "Temperatures", unit: "C", min_len: 1 },
+    PidSpec { pid: 0x85, name: "NOx Reagent System", category: "Fuel & Ignition", unit: "%", min_len: 10 },
+    PidSpec { pid: 0x86, name: "Particulate Matter Sensor", category: "Fuel & Ignition", unit: "ug/m3", min_len: 5 },
+    PidSpec { pid: 0x87, name: "Intake Manifold Abs Pressure", category: "Airflow & Throttle", unit: "kPa", min_len: 5 },
+    PidSpec { pid: 0x88, name: "SCR Induce System", category: "Electrical & MIL", unit: "raw", min_len: 13 },
+    PidSpec { pid: 0x89, name: "Run Time AECD #11-#15", category: "Electrical & MIL", unit: "s", min_len: 41 },
+    PidSpec { pid: 0x8A, name: "Run Time AECD #16-#20", category: "Electrical & MIL", unit: "s", min_len: 41 },
+    PidSpec { pid: 0x8B, name: "Diesel Aftertreatment", category: "Fuel & Ignition", unit: "raw", min_len: 7 },
+    PidSpec { pid: 0x8C, name: "Wide Range O2 Sensor", category: "Fuel & Ignition", unit: "lambda", min_len: 17 },
+    PidSpec { pid: 0x8D, name: "Throttle Position G", category: "Airflow & Throttle", unit: "%", min_len: 1 },
+    PidSpec { pid: 0x8E, name: "Engine Friction Torque", category: "Engine & Load", unit: "%", min_len: 1 },
+    PidSpec { pid: 0x8F, name: "PM Sensor Bank 1 & 2", category: "Fuel & Ignition", unit: "ug/m3", min_len: 5 },
+    PidSpec { pid: 0x90, name: "WWH-OBD System Info", category: "Electrical & MIL", unit: "min", min_len: 3 },
+    PidSpec { pid: 0x91, name: "WWH-OBD ECU Info", category: "Electrical & MIL", unit: "min", min_len: 5 },
+    PidSpec { pid: 0x92, name: "Fuel System Control", category: "Fuel & Ignition", unit: "raw", min_len: 2 },
+    PidSpec { pid: 0x93, name: "WWH-OBD Counters Support", category: "Electrical & MIL", unit: "raw", min_len: 3 },
+    PidSpec { pid: 0x94, name: "NOx Warning & Inducement", category: "Electrical & MIL", unit: "raw", min_len: 12 },
+    PidSpec { pid: 0x98, name: "Exhaust Gas Temp Sensor 1", category: "Temperatures", unit: "C", min_len: 9 },
+    PidSpec { pid: 0x99, name: "Exhaust Gas Temp Sensor 2", category: "Temperatures", unit: "C", min_len: 9 },
+    PidSpec { pid: 0x9A, name: "Hybrid/EV System Voltage", category: "Electrical & MIL", unit: "V", min_len: 6 },
+    PidSpec { pid: 0x9B, name: "DEF Sensor Data", category: "Fuel & Ignition", unit: "%", min_len: 4 },
+    PidSpec { pid: 0x9C, name: "O2 Sensor Data", category: "Fuel & Ignition", unit: "lambda", min_len: 17 },
+    PidSpec { pid: 0x9D, name: "Engine Fuel Rate (Multi)", category: "Fuel & Ignition", unit: "g/s", min_len: 4 },
+    PidSpec { pid: 0x9E, name: "Engine Exhaust Flow Rate", category: "Airflow & Throttle", unit: "kg/h", min_len: 2 },
+    PidSpec { pid: 0x9F, name: "Fuel System Percentage Use", category: "Fuel & Ignition", unit: "%", min_len: 9 },
 ];
+
+pub fn list_supported_mode01_pids() -> Vec<u8> {
+    MODE01_SPECS.iter().map(|s| s.pid).collect()
+}
+
+pub fn decode_obd_pid_data_public(pid: u8, data: &[u8]) -> Option<ObdLivePidReading> {
+    decode_obd_pid_data(pid, data)
+}
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes
@@ -232,13 +297,29 @@ fn decode_obd_pid_data(pid: u8, data: &[u8]) -> Option<ObdLivePidReading> {
     } else {
         0.0
     };
+    let byte_f = |idx: usize| -> f32 { data.get(idx).copied().map(f32::from).unwrap_or(0.0) };
+    let u16_at = |idx: usize| -> f32 {
+        if data.len() >= idx + 2 {
+            f32::from((u16::from(data[idx]) << 8) | u16::from(data[idx + 1]))
+        } else {
+            0.0
+        }
+    };
+    let u32_at = |idx: usize| -> f32 {
+        if data.len() >= idx + 4 {
+            u32::from_be_bytes([data[idx], data[idx + 1], data[idx + 2], data[idx + 3]]) as f32
+        } else {
+            0.0
+        }
+    };
 
     let (value, display) = match pid {
-        0x04 | 0x11 | 0x2C | 0x2E | 0x2F | 0x45 | 0x47 | 0x49 | 0x4A | 0x4C | 0x52 | 0x5A => {
+        0x04 | 0x11 | 0x2C | 0x2E | 0x2F | 0x45 | 0x47 | 0x49 | 0x4A | 0x4C | 0x52 | 0x5A
+        | 0x5B | 0x8D => {
             let v = (a * 100.0) / 255.0;
             (v, format!("{v:.1} %"))
         }
-        0x05 | 0x0F | 0x46 | 0x5C => {
+        0x05 | 0x0F | 0x46 | 0x5C | 0x84 => {
             let v = a - 40.0;
             (v, format!("{v:.1} C"))
         }
@@ -320,9 +401,94 @@ fn decode_obd_pid_data(pid: u8, data: &[u8]) -> Option<ObdLivePidReading> {
             let v = ab / 20.0;
             (v, format!("{v:.2} L/h"))
         }
-        0x61 | 0x62 => {
+        0x61 | 0x62 | 0x8E => {
             let v = a - 125.0;
             (v, format!("{v:+.0} %"))
+        }
+        0x64 => {
+            let v = byte_f(1) - 125.0;
+            (v, format!("{v:+.0} %"))
+        }
+        0x66 => {
+            let v = u16_at(1) / 32.0;
+            (v, format!("{v:.2} g/s"))
+        }
+        0x67 | 0x68 | 0x6B | 0x77 => {
+            let v = byte_f(1) - 40.0;
+            (v, format!("{v:.1} C"))
+        }
+        0x75 | 0x76 => {
+            let v = byte_f(2) - 40.0;
+            (v, format!("{v:.1} C"))
+        }
+        0x69 | 0x6A | 0x6C | 0x71 | 0x72 => {
+            let v = (byte_f(2) * 100.0) / 255.0;
+            (v, format!("{v:.1} %"))
+        }
+        0x6D | 0x6E => {
+            let v = u16_at(3) * 10.0;
+            (v, format!("{v:.0} kPa"))
+        }
+        0x6F => {
+            let v = byte_f(1);
+            (v, format!("{v:.0} kPa"))
+        }
+        0x70 => {
+            let v = u16_at(3) * 0.03125;
+            (v, format!("{v:.2} kPa"))
+        }
+        0x73 | 0x7A | 0x7B => {
+            let v = u16_at(1) * 0.01;
+            (v, format!("{v:.2} kPa"))
+        }
+        0x74 | 0x83 | 0x8F => {
+            let v = u16_at(1);
+            (v, format!("{v:.0} {}", spec.unit))
+        }
+        0x78 | 0x79 | 0x7C | 0x98 | 0x99 => {
+            let v = u16_at(1) * 0.1 - 40.0;
+            (v, format!("{v:.1} C"))
+        }
+        0x7F | 0x81 | 0x82 | 0x89 | 0x8A => {
+            let v = u32_at(1);
+            (v, format!("{v:.0} s"))
+        }
+        0x85 => {
+            let v = (byte_f(5) * 100.0) / 255.0;
+            (v, format!("{v:.1} %"))
+        }
+        0x86 => {
+            let v = u16_at(1) * 0.0125;
+            (v, format!("{v:.3} ug/m3"))
+        }
+        0x87 => {
+            let v = u16_at(1) * 0.03125;
+            (v, format!("{v:.2} kPa"))
+        }
+        0x8C | 0x9C => {
+            let v = u16_at(1) / 32768.0;
+            (v, format!("{v:.3} lambda"))
+        }
+        0x90 | 0x91 => (ab, format!("{ab:.0} min")),
+        0x9A => {
+            let v = u16_at(2) * 0.1;
+            (v, format!("{v:.1} V"))
+        }
+        0x9B => {
+            let v = (byte_f(3) * 100.0) / 255.0;
+            (v, format!("{v:.1} %"))
+        }
+        0x9D => {
+            let v = ab * 0.02;
+            (v, format!("{v:.2} g/s"))
+        }
+        0x9E => {
+            let v = ab * 0.2;
+            (v, format!("{v:.1} kg/h"))
+        }
+        0x9F => {
+            let v = byte_f(1);
+            (v, format!("{v:.1} %"))
         }
         _ => (a, to_hex(data)),
     };
@@ -363,7 +529,7 @@ fn query_supported_obd_pids(
     tx_can_id: u32,
 ) -> Vec<u8> {
     let mut supported = Vec::new();
-    for base in [0x00u8, 0x20, 0x40, 0x60] {
+    for base in [0x00u8, 0x20, 0x40, 0x60, 0x80] {
         let Ok(resp) = exchange_diag_target(device, proto, tx_can_id, &[0x01, base]) else {
             break;
         };

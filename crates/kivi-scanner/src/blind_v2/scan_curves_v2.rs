@@ -994,7 +994,13 @@ pub(super) fn scan_xref_seeded_short_curves(
     if xrefs.target_offsets.is_empty() || rom.len() < 64 {
         return Vec::new();
     }
-    let dom_le = !matches!(xrefs.arch, crate::code_xref::CpuArch::PowerPcVle | crate::code_xref::CpuArch::PowerPcBookE | crate::code_xref::CpuArch::SuperH);
+    let dom_le = !matches!(
+        xrefs.arch,
+        crate::code_xref::CpuArch::PowerPcVle
+            | crate::code_xref::CpuArch::PowerPcBookE
+            | crate::code_xref::CpuArch::SuperH
+            | crate::code_xref::CpuArch::M68k
+    );
     let tries: &[(usize, bool, bool)] = if include_8bit {
         &[(2, false, false), (2, true, false), (1, false, false)]
     } else {

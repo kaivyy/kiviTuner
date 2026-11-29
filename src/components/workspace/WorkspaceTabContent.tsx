@@ -182,6 +182,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           romData={romData}
           romLoaded={romLoaded}
           romSize={romSize}
+          activeDocId={activeDocId}
           memoryMap={memoryMap}
           maps={maps}
           onRefreshMemoryMap={() => void refreshSafetyOverview()}

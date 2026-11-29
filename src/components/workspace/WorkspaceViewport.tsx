@@ -506,6 +506,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 romData={romData ?? null}
                 romLoaded={romLoaded}
                 romSize={romSize}
+                activeDocId={activeDocId}
                 memoryMap={memoryMap}
                 maps={maps}
                 onRefreshMemoryMap={() => void refreshSafetyOverview()}

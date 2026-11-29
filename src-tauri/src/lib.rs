@@ -309,6 +309,7 @@ pub fn run() {
             commands::classify_blind_tables_workspace,
             commands::find_migrated_maps_workspace_raw,
             commands::discover_workspace_twin_maps_cmd,
+            commands::inspect_code_xref_cmd,
             commands::compute_workspace_checksum,
             commands::compare_loaded_rom_raw,
             commands::plan_differential_flash_raw,
