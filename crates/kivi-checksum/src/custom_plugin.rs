@@ -10,6 +10,11 @@ use kivi_core::types::Endian;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_CUSTOM_PLUGIN_BLOCKS: usize = 64;
+pub const KIVI_CHECKSUM_PLUGIN_SCHEMA_V1: &str = "kivi-checksum-plugin-v1";
+
+fn default_schema_version() -> String {
+    KIVI_CHECKSUM_PLUGIN_SCHEMA_V1.to_string()
+}
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 pub enum CustomEndianness {
@@ -61,6 +66,8 @@ pub struct CustomChecksumBlock {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CustomChecksumPlugin {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: String,
     pub id: String,
     pub name: String,
     pub family: String,
@@ -71,6 +78,39 @@ pub struct CustomChecksumPlugin {
     #[serde(default)]
     pub max_rom_size: Option<usize>,
     pub blocks: Vec<CustomChecksumBlock>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CustomChecksumPluginContractV1 {
+    pub schema_version: &'static str,
+    pub accepted_versions: Vec<&'static str>,
+    pub max_blocks: usize,
+    pub supported_widths: Vec<u8>,
+    pub supported_algorithms: Vec<&'static str>,
+    pub native_dll_execution_allowed: bool,
+}
+
+/// Returns cross-platform `kivi-checksum-plugin-v1` capability & safety contract metadata.
+pub fn describe_checksum_plugin_contract_v1() -> CustomChecksumPluginContractV1 {
+    CustomChecksumPluginContractV1 {
+        schema_version: KIVI_CHECKSUM_PLUGIN_SCHEMA_V1,
+        accepted_versions: vec![KIVI_CHECKSUM_PLUGIN_SCHEMA_V1, "1.0"],
+        max_blocks: MAX_CUSTOM_PLUGIN_BLOCKS,
+        supported_widths: vec![8, 16, 32],
+        supported_algorithms: vec![
+            "Sum",
+            "TwosComplement",
+            "OnesComplement",
+            "Xor",
+            "Crc8Maxim",
+            "Crc16Ccitt",
+            "Crc16Arc",
+            "Crc32Ieee",
+            "Crc32Castagnoli",
+            "Crc32Simos",
+        ],
+        native_dll_execution_allowed: false,
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -97,6 +137,7 @@ pub struct CustomChecksumReport {
 /// Returns a self-contained example plugin suitable for loading in the workbench UI.
 pub fn sample_custom_checksum_plugin_json() -> String {
     serde_json::to_string_pretty(&CustomChecksumPlugin {
+        schema_version: default_schema_version(),
         id: "example_dual_block_v1".into(),
         name: "Example Dual-Block ECU Plugin".into(),
         family: "Generic 16-bit + CRC32".into(),
@@ -135,8 +176,22 @@ pub fn sample_custom_checksum_plugin_json() -> String {
 
 /// Parses and validates a JSON declarative checksum plugin definition.
 pub fn parse_custom_checksum_plugin(json: &str) -> Result<CustomChecksumPlugin, String> {
-    let plugin: CustomChecksumPlugin =
+    let mut plugin: CustomChecksumPlugin =
         serde_json::from_str(json).map_err(|e| format!("Invalid custom checksum JSON: {e}"))?;
+    let ver = plugin.schema_version.trim();
+    if ver != KIVI_CHECKSUM_PLUGIN_SCHEMA_V1 && ver != "1.0" {
+        return Err(format!(
+            "Unsupported plugin schema_version '{ver}' (expected '{KIVI_CHECKSUM_PLUGIN_SCHEMA_V1}' or '1.0')"
+        ));
+    }
+    plugin.schema_version = KIVI_CHECKSUM_PLUGIN_SCHEMA_V1.to_string();
+    if let (Some(min_sz), Some(max_sz)) = (plugin.min_rom_size, plugin.max_rom_size) {
+        if min_sz > max_sz {
+            return Err(format!(
+                "Plugin min_rom_size ({min_sz}) exceeds max_rom_size ({max_sz})"
+            ));
+        }
+    }
     if plugin.id.trim().is_empty() {
         return Err("Plugin 'id' cannot be empty".to_string());
     }
@@ -556,6 +611,7 @@ mod tests {
     #[test]
     fn target_magic_balance_word_keeps_total_sum_constant() {
         let plugin = CustomChecksumPlugin {
+            schema_version: default_schema_version(),
             id: "balance_16".into(),
             name: "Balance 16-bit".into(),
             family: "Generic".into(),
@@ -590,6 +646,7 @@ mod tests {
     #[test]
     fn supports_crc16_ccitt_and_crc32_castagnoli() {
         let plugin = CustomChecksumPlugin {
+            schema_version: default_schema_version(),
             id: "crc_mix".into(),
             name: "CRC Mix".into(),
             family: "Multi".into(),

@@ -1,51 +1,24 @@
-import React, { Suspense, lazy, useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useRef } from 'react';
 import { useMapStore } from './stores/useMapStore';
 import { useTelemetryStore } from './stores/useTelemetryStore';
-import { useCorrelationStore } from './stores/useCorrelationStore';
 import { useThemeStore, applyThemeToDocument } from './stores/useThemeStore';
 import { useWorkspaceTabsStore } from './stores/useWorkspaceTabsStore';
 import { useUpdateStore } from './stores/useUpdateStore';
-import {
-  groupMapsByCategory,
-  filterMapTree,
-  countMaps,
-  type SelectionRange,
-  type CellDisplayMode,
-  type TablePalette,
-  type HeatmapTableHandle,
-} from './components/editor';
-import { KiviMenuBar, type MenuBarCallbacks } from './components/layout';
+import type { HeatmapTableHandle } from './components/editor';
+import { KiviMenuBar } from './components/layout';
 import { openToolOrFloating } from './components/layout/toolWindowRegistry';
-import { clampDockedPanelWidths } from './components/layout/resizeModel';
 import { resolveEffectiveMapAxes } from './lib/matrixRom';
-import {
-  type DiffRegion,
-  type DetectedMapCandidate,
-  type ScanProgressEvent,
-  type DiscoveredWindowMap,
-} from './lib/tauriBridge';
-import type { MapDef, SignatureMatchResult } from './types/kivi';
-import type { SmartImportFileInput } from './lib/smartImport';
-import type { DetailedContentVerdict } from './lib/pairVerifyLocal';
-import { useGlobalShortcuts } from './hooks/useGlobalShortcuts';
-import { useAnimatedPresence } from './hooks/useAnimatedPresence';
 import { useAppWorkspaceNavigation } from './hooks/useAppWorkspaceNavigation';
-import { useAppDocumentActions } from './hooks/useAppDocumentActions';
-import { buildAppMenuCallbacks, buildAppPaletteActions } from './lib/appMenuCallbacks';
-import { subscribeNativeMenuEvents } from './lib/nativeMenuBridge';
-import {
-  resolveActiveRailItem,
-  type ActivityRailItemId,
-} from './components/workspace/activityRailModel';
-import {
-  resolveRightDockAnimState,
-  type RightDockPanel,
-} from './components/workspace/rightDockModel';
+import { useAppDocumentActionsBridge } from './hooks/useAppDocumentActionsBridge';
+import { useAppModalState } from './hooks/useAppModalState';
+import { useAppDockLayout } from './hooks/useAppDockLayout';
+import { useAppRomSyncEffects } from './hooks/useAppRomSyncEffects';
+import { useAppCommandAndMenu } from './hooks/useAppCommandAndMenu';
 import { WorkspaceViewport } from './components/workspace/WorkspaceViewport';
 import { StatusBar } from './components/workspace/StatusBar';
 import { WorkspaceTabBar } from './components/workspace/WorkspaceTabBar';
 import { MobileBottomNav } from './components/workspace/ActivityRail';
-import { CommandPalette, type CommandPaletteAction } from './components/workspace/CommandPalette';
+import { CommandPalette } from './components/workspace/CommandPalette';
 import { AppLeftDrawers, AppRightDrawers } from './components/workspace/AppWorkspaceDrawers';
 import {
   AppDetachedWindows,
@@ -89,7 +62,6 @@ export const App: React.FC = () => {
     checksumNotice,
     checksumCoverage,
     flasherMayBeRequired,
-    xdfChecksums,
     recentRoms,
     selectMap,
     addMaps,
@@ -98,29 +70,20 @@ export const App: React.FC = () => {
     clearMapsBySource,
     setActiveMatrix,
     loadRomBuffer,
-    loadXdfString,
     extractMatrix,
     updateMatrix,
-    patchActiveMapCells,
-    patchActiveMapRawCells,
-    patchMapAxis,
     patchRomBytes,
     revertMapToOriginal,
     undoEdit,
     redoEdit,
-    openRomDocument,
-    openRomDocumentFile,
     switchRomDocument,
     closeRomDocument,
     closeActiveRom,
     refreshRomSession,
     commitProjectSnapshot,
-    exportKiviProject,
-    importKiviProject,
     clearRecentRoms,
     verifyChecksum,
     fixChecksum,
-    exportRom,
     importSmartFiles,
     verifyWorkspaceDefinitions,
     refreshSafetyOverview,
@@ -143,14 +106,12 @@ export const App: React.FC = () => {
     activateTab,
     closeTab,
     togglePinTab,
-    setTabKind,
     detachTab,
     dockTab,
     closeDetachedTab,
     setDetachedTabKind,
     openInSplit,
     closeSplit,
-    toggleSplitView,
     setSplitRatio,
     syncMapTab,
   } = useWorkspaceTabsStore();
@@ -191,338 +152,147 @@ export const App: React.FC = () => {
   const scannerOpSeqRef = useRef<number>(0);
   const smartImportSeqRef = useRef<number>(0);
   const heatmapActionRef = useRef<HeatmapTableHandle | null>(null);
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const workspaceRowRef = useRef<HTMLDivElement | null>(null);
-  const explorerOriginXRef = useRef<number>(44);
-  const rightDockOriginXRef = useRef<number>(1440);
-  const explorerCollapseRef = useRef<boolean>(false);
-  const rightDockCollapseRef = useRef<boolean>(false);
   const remoteRomSyncRef = useRef<number | null>(null);
 
-  const EXPLORER_DEFAULT_W = 264;
-  const EXPLORER_MIN_W = 180;
-  const EXPLORER_MAX_W = 440;
-  const EXPLORER_COLLAPSE_THRESHOLD = 140;
+  const modals = useAppModalState();
+  const {
+    tableSelection,
+    setTableSelection,
+    displayMode,
+    setDisplayMode,
+    palette,
+    setPalette,
+    crosshairSync,
+    isShortcutsOpen,
+    setIsShortcutsOpen,
+    isHowToUseOpen,
+    setIsHowToUseOpen,
+    isDiffModalOpen,
+    setIsDiffModalOpen,
+    isMultiRomCompareOpen,
+    setIsMultiRomCompareOpen,
+    isToolkitOpen,
+    setIsToolkitOpen,
+    isFlashPanelOpen,
+    setIsFlashPanelOpen,
+    isCatalogueOpen,
+    setIsCatalogueOpen,
+    isWorkbenchOpen,
+    setIsWorkbenchOpen,
+    isAboutOpen,
+    setIsAboutOpen,
+    isCommandPaletteOpen,
+    setIsCommandPaletteOpen,
+    mapFilter,
+    setMapFilter,
+    isAutoTuneReviewOpen,
+    setIsAutoTuneReviewOpen,
+    mapPropsModal,
+    setMapPropsModal,
+    hexJumpAddress,
+    setHexJumpAddress,
+    pendingExportSave,
+    setPendingExportSave,
+    exportBusyAction,
+    setExportBusyAction,
+    exportGuardError,
+    setExportGuardError,
+    pendingSmartConfirm,
+    setPendingSmartConfirm,
+    smartConfirmBusy,
+    setSmartConfirmBusy,
+    isWindowDragActive,
+    setIsWindowDragActive,
+  } = modals;
 
-  const RIGHT_DOCK_DEFAULT_W = 280;
-  const RIGHT_DOCK_MIN_W = 220;
-  const RIGHT_DOCK_MAX_W = 480;
-  const RIGHT_DOCK_COLLAPSE_THRESHOLD = 160;
+  const dock = useAppDockLayout(maps, mapFilter);
+  const {
+    EXPLORER_DEFAULT_W,
+    EXPLORER_MIN_W,
+    EXPLORER_COLLAPSE_THRESHOLD,
+    RIGHT_DOCK_DEFAULT_W,
+    RIGHT_DOCK_MIN_W,
+    RIGHT_DOCK_COLLAPSE_THRESHOLD,
+    workspaceRowRef,
+    explorerOriginXRef,
+    rightDockOriginXRef,
+    explorerCollapseRef,
+    rightDockCollapseRef,
+    setExplorerWidth,
+    isResizingExplorer,
+    setIsResizingExplorer,
+    explorerCollapsePreview,
+    setExplorerCollapsePreview,
+    setRightDockWidth,
+    isResizingRightDock,
+    setIsResizingRightDock,
+    rightDockCollapsePreview,
+    setRightDockCollapsePreview,
+    layoutPreset,
+    setLayoutPreset,
+    showMapTree,
+    setShowMapTree,
+    activeRightPanel,
+    activeRightPanelRef,
+    setRightPanel,
+    showInspector,
+    isScannerDrawerOpen,
+    setFocusedRailItem,
+    isViewportResizing,
+    mapTree,
+    totalMaps,
+    mapTreePresence,
+    rightDockPresence,
+    drawerBackdropPresence,
+    clampedPanels,
+  } = dock;
 
-  const [explorerWidth, setExplorerWidth] = useState<number>(EXPLORER_DEFAULT_W);
-  const [isResizingExplorer, setIsResizingExplorer] = useState<boolean>(false);
-  const [explorerCollapsePreview, setExplorerCollapsePreview] = useState<boolean>(false);
-
-  const [rightDockWidth, setRightDockWidth] = useState<number>(RIGHT_DOCK_DEFAULT_W);
-  const [isResizingRightDock, setIsResizingRightDock] = useState<boolean>(false);
-  const [rightDockCollapsePreview, setRightDockCollapsePreview] = useState<boolean>(false);
-
-  const [layoutPreset, setLayoutPreset] = useState<LayoutPreset>('standard');
-  const [showMapTree, setShowMapTree] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
-  );
-  const [activeRightPanel, setActiveRightPanel] = useState<RightDockPanel | null>(() =>
-    typeof window !== 'undefined' && window.innerWidth >= 1400 ? 'inspector' : null
-  );
-  const [lastRightPanel, setLastRightPanel] = useState<RightDockPanel>('inspector');
-  const [wasRightPanelSwapped, setWasRightPanelSwapped] = useState<boolean>(false);
-  const activeRightPanelRef = useRef<RightDockPanel | null>(activeRightPanel);
-  activeRightPanelRef.current = activeRightPanel;
-
-  const setRightPanel = useCallback((next: RightDockPanel | null) => {
-    const prev = activeRightPanelRef.current;
-    if (prev === next) return;
-    activeRightPanelRef.current = next;
-    if (next !== null) {
-      setLastRightPanel(next);
-      setWasRightPanelSwapped(prev !== null && prev !== next);
-    } else {
-      setWasRightPanelSwapped(false);
-    }
-    setActiveRightPanel(next);
-  }, []);
-
-  const showInspector = activeRightPanel === 'inspector';
-  const isScannerDrawerOpen = activeRightPanel === 'scanner';
-  const [focusedRailItem, setFocusedRailItem] = useState<ActivityRailItemId | null>(null);
-
-  const [viewportWidth, setViewportWidth] = useState<number>(() =>
-    typeof window !== 'undefined' ? window.innerWidth : 1440
-  );
-  const [isViewportResizing, setIsViewportResizing] = useState<boolean>(false);
-  const viewportResizeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    let wasWide = window.innerWidth >= 1024;
-    const onResize = () => {
-      const nextW = window.innerWidth;
-      setViewportWidth(nextW);
-      setIsViewportResizing(true);
-      if (viewportResizeTimerRef.current) clearTimeout(viewportResizeTimerRef.current);
-      viewportResizeTimerRef.current = setTimeout(() => setIsViewportResizing(false), 180);
-
-      const isWide = nextW >= 1024;
-      if (wasWide && !isWide) {
-        setShowMapTree(false);
-        setRightPanel(null);
-      } else if (!wasWide && isWide) {
-        setShowMapTree(true);
-      }
-      wasWide = isWide;
-    };
-    window.addEventListener('resize', onResize);
-    return () => {
-      window.removeEventListener('resize', onResize);
-      if (viewportResizeTimerRef.current) clearTimeout(viewportResizeTimerRef.current);
-    };
-  }, [setRightPanel]);
-  const [tableSelection, setTableSelection] = useState<SelectionRange | null>(null);
-  const [displayMode, setDisplayMode] = useState<CellDisplayMode>('engineering');
-  const [palette, setPalette] = useState<TablePalette>('classic');
-  const [crosshairSync, setCrosshairSync] = useState<boolean>(true);
-
-  const [isShortcutsOpen, setIsShortcutsOpen] = useState<boolean>(false);
-  const [isHowToUseOpen, setIsHowToUseOpen] = useState<boolean>(false);
-  const [isDiffModalOpen, setIsDiffModalOpen] = useState<boolean>(false);
-  const [isMultiRomCompareOpen, setIsMultiRomCompareOpen] = useState<boolean>(false);
-  const [isToolkitOpen, setIsToolkitOpen] = useState<boolean>(false);
-  const [isFlashPanelOpen, setIsFlashPanelOpen] = useState<boolean>(false);
-  const [isCatalogueOpen, setIsCatalogueOpen] = useState<boolean>(false);
-  const [isWorkbenchOpen, setIsWorkbenchOpen] = useState<boolean>(false);
-  const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
-  const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
-  const [mapFilter, setMapFilter] = useState<string>('');
-  const [isAutoTuneReviewOpen, setIsAutoTuneReviewOpen] = useState<boolean>(false);
-  const [mapPropsModal, setMapPropsModal] = useState<{
-    open: boolean;
-    mode: 'create' | 'edit';
-    map: MapDef | null;
-    preset?: 'table' | 'axis' | 'scalar' | 'flag';
-  }>({ open: false, mode: 'create', map: null });
-  const [hexJumpAddress, setHexJumpAddress] = useState<number | null>(null);
-  const [appNotice, setAppNotice] = useState<{
-    message: string;
-    tone: 'info' | 'success' | 'warning';
-  } | null>(null);
-  const [pendingExportSave, setPendingExportSave] = useState<{ forcePicker: boolean } | null>(null);
-  const [exportBusyAction, setExportBusyAction] = useState<'verify' | 'fix' | null>(null);
-  const [exportGuardError, setExportGuardError] = useState<string | null>(null);
-  const [pendingSmartConfirm, setPendingSmartConfirm] = useState<{
-    inputs: SmartImportFileInput[];
-    fileName: string | null;
-    verdict: DetailedContentVerdict | null;
-    signatureMatch?: SignatureMatchResult | null;
-    passwordRequiredFileName?: string | null;
-  } | null>(null);
-  const [smartConfirmBusy, setSmartConfirmBusy] = useState<boolean>(false);
-  const [isWindowDragActive, setIsWindowDragActive] = useState<boolean>(false);
-
-  const notify = useCallback(
-    (message: string, tone: 'info' | 'success' | 'warning' = 'info') => {
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-      setAppNotice({ message, tone });
-      noticeTimerRef.current = setTimeout(() => setAppNotice(null), 3800);
-    },
-    []
-  );
-
-  useEffect(() => {
-    return () => {
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!isDesktop || !hasRom) return;
-    const onFocus = () => {
-      void refreshRomSession();
-    };
-    window.addEventListener('focus', onFocus);
-    return () => window.removeEventListener('focus', onFocus);
-  }, [isDesktop, hasRom, refreshRomSession]);
-
-  useEffect(() => {
-    if (!isDesktop) return;
-    const timer = setTimeout(() => {
-      void checkForUpdates(true);
-    }, 3500);
-    return () => clearTimeout(timer);
-  }, [isDesktop, checkForUpdates]);
-
-  const groupedMaps = useMemo(() => groupMapsByCategory(maps), [maps]);
-  const mapTree = useMemo(() => filterMapTree(groupedMaps, mapFilter), [groupedMaps, mapFilter]);
-  const totalMaps = useMemo(() => countMaps(groupedMaps), [groupedMaps]);
-
-  const presenceExitMs = isViewportResizing ? 0 : 120;
-  const mapTreePresence = useAnimatedPresence(showMapTree, presenceExitMs);
-  const rightDockPresence = useAnimatedPresence(activeRightPanel !== null, presenceExitMs);
-  const drawerBackdropPresence = useAnimatedPresence(
-    showMapTree || activeRightPanel !== null,
-    presenceExitMs
-  );
-
-  const clampedPanels = useMemo(
-    () =>
-      clampDockedPanelWidths({
-        viewportWidth,
-        railWidth: 44,
-        minMainWidth: 360,
-        explorerOpen: showMapTree && mapTreePresence.mounted,
-        explorerWidth,
-        explorerMin: EXPLORER_MIN_W,
-        explorerMax: EXPLORER_MAX_W,
-        explorerResizing: isResizingExplorer,
-        rightOpen: activeRightPanel !== null && rightDockPresence.mounted,
-        rightWidth: rightDockWidth,
-        rightMin: RIGHT_DOCK_MIN_W,
-        rightMax: RIGHT_DOCK_MAX_W,
-        rightResizing: isResizingRightDock,
-      }),
-    [
-      viewportWidth,
-      showMapTree,
-      mapTreePresence.mounted,
-      explorerWidth,
-      EXPLORER_MIN_W,
-      EXPLORER_MAX_W,
-      isResizingExplorer,
-      activeRightPanel,
-      rightDockPresence.mounted,
-      rightDockWidth,
-      RIGHT_DOCK_MIN_W,
-      RIGHT_DOCK_MAX_W,
-      isResizingRightDock,
-    ]
-  );
-
-  useEffect(() => {
-    if (!mapTreePresence.mounted || (showMapTree && !isResizingExplorer)) {
-      setExplorerCollapsePreview(false);
-      setExplorerWidth((w) => (w < EXPLORER_MIN_W ? EXPLORER_DEFAULT_W : w));
-    }
-  }, [mapTreePresence.mounted, showMapTree, isResizingExplorer]);
-
-  useEffect(() => {
-    if (!rightDockPresence.mounted || (activeRightPanel !== null && !isResizingRightDock)) {
-      setRightDockCollapsePreview(false);
-      setRightDockWidth((w) => (w < RIGHT_DOCK_MIN_W ? RIGHT_DOCK_DEFAULT_W : w));
-    }
-  }, [rightDockPresence.mounted, activeRightPanel, isResizingRightDock]);
-  const [isScanning, setIsScanning] = useState<boolean>(false);
-  const [scanProgress, setScanProgress] = useState<ScanProgressEvent | null>(null);
-  const [scannerSensitivity, setScannerSensitivity] = useState<
-    'strict' | 'balanced' | 'aggressive'
-  >('balanced');
-  const [detectedCandidates, setDetectedCandidates] = useState<DetectedMapCandidate[]>([]);
-  const hexMarks = useMemo(
-    () =>
-      detectedCandidates.map((c) => ({
-        name: c.name_hint,
-        start: c.start_addr,
-        end: c.end_addr + 1,
-      })),
-    [detectedCandidates]
-  );
-  const [windowCandidates, setWindowCandidates] = useState<DiscoveredWindowMap[]>([]);
-  const [isWindowScanning, setIsWindowScanning] = useState<boolean>(false);
-  const [windowScanError, setWindowScanError] = useState<string | null>(null);
-
-  const [diffRegions, setDiffRegions] = useState<DiffRegion[]>([]);
-  const [waveformPitch, setWaveformPitch] = useState<number>(16);
-  const [waveformIs16Bit, setWaveformIs16Bit] = useState<boolean>(false);
-  const [waveformIsBigEndian, setWaveformIsBigEndian] = useState<boolean>(false);
-  const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
-  const [romFileName, setRomFileName] = useState<string | undefined>(undefined);
-
-  const activeDocSummary = useMemo(
-    () => romDocuments.find((d) => d.id === activeDocId || d.is_active),
-    [romDocuments, activeDocId]
-  );
-  const activeDocLabel =
-    activeDocSummary?.label ?? romFileName ?? (hasRom ? 'loaded.bin' : undefined);
-
-  // Reset per-document transient views when active document switches or closes.
-  useEffect(() => {
-    setDiffRegions([]);
-    setDetectedCandidates([]);
-    setWindowCandidates([]);
-    setWindowScanError(null);
-    setSelectedRange(null);
-    setTableSelection(null);
-    setHexJumpAddress(null);
-  }, [activeDocId]);
-
-  useEffect(() => {
-    if (selectedMap) {
-      setWaveformPitch(selectedMap.cols);
-      setWaveformIs16Bit(selectedMap.dtype === 'u16' || selectedMap.dtype === 'i16');
-      setWaveformIsBigEndian(selectedMap.endian === 'big');
-    }
-  }, [selectedMap]);
-
-  const currentMapIdRef = useRef<string | null>(null);
-  const currentRevRef = useRef<number>(romRevision);
-  useEffect(() => {
-    if (selectedMap && hasRom) {
-      if (
-        currentMapIdRef.current !== selectedMap.id ||
-        currentRevRef.current !== romRevision ||
-        !activeMatrix
-      ) {
-        currentMapIdRef.current = selectedMap.id;
-        currentRevRef.current = romRevision;
-        void extractMatrix(selectedMap);
-      }
-    } else {
-      currentMapIdRef.current = null;
-      setActiveMatrix(null);
-    }
-  }, [selectedMap, hasRom, romRevision, activeMatrix, extractMatrix, setActiveMatrix]);
-
-  const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
-  const sourceEpoch = useTelemetryStore((s) => s.sourceEpoch);
-  const latestFrame = useTelemetryStore((s) => s.latestFrame);
-  const ecuConnectionState = useTelemetryStore((s) => s.connectionState);
-
-  useEffect(() => {
-    useCorrelationStore.getState().setSourceEpoch(sourceEpoch);
-  }, [sourceEpoch]);
-  useEffect(() => {
-    if (selectedMap) useCorrelationStore.getState().setTargetTable(selectedMap.id, selectedMap);
-    else useCorrelationStore.getState().setTargetTable(null, null);
-  }, [selectedMap]);
-  useEffect(() => {
-    if (latestFrame && crosshairSync) {
-      useCorrelationStore.getState().correlateFrame(latestFrame).catch(() => {});
-    }
-  }, [latestFrame, crosshairSync]);
-  useEffect(() => {
-    useCorrelationStore.getState().invalidateOnSourceChange(telemetrySource);
-  }, [telemetrySource]);
-  useEffect(() => {
-    if (ecuConnectionState.state !== 'Connected') {
-      useCorrelationStore.getState().invalidateOnDisconnect();
-    }
-  }, [ecuConnectionState.state]);
-
-
-  const handleSelectRange = (start: number, end: number) => setSelectedRange({ start, end });
-
-  const handleJumpToWaveform = useCallback(
-    (startAddr: number, endAddr: number) => {
-      setSelectedRange({ start: startAddr, end: endAddr });
-      setLayoutPreset('full_waveform');
-      void refreshSafetyOverview();
-      openTab({ id: 'tool:waveform', kind: 'waveform', title: '2D Waveform' });
-      setFocusedRailItem('waveform');
-      if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-        setShowMapTree(false);
-        setRightPanel(null);
-      }
-    },
-    [openTab, refreshSafetyOverview, setRightPanel]
-  );
+  const sync = useAppRomSyncEffects({
+    isDesktop,
+    hasRom,
+    romRevision,
+    activeDocId,
+    romDocuments,
+    selectedMap,
+    activeMatrix,
+    crosshairSync,
+    setTableSelection,
+    setHexJumpAddress,
+    setLayoutPreset,
+    setShowMapTree,
+    setFocusedRailItem,
+    setRightPanel,
+    extractMatrix,
+    setActiveMatrix,
+    refreshRomSession,
+    refreshSafetyOverview,
+    checkForUpdates,
+    openTab,
+  });
+  const {
+    appNotice,
+    setAppNotice,
+    notify,
+    isScanning,
+    scanProgress,
+    scannerSensitivity,
+    setScannerSensitivity,
+    detectedCandidates,
+    hexMarks,
+    windowCandidates,
+    isWindowScanning,
+    windowScanError,
+    diffRegions,
+    setDiffRegions,
+    waveformPitch,
+    setWaveformPitch,
+    waveformIs16Bit,
+    waveformIsBigEndian,
+    selectedRange,
+    activeDocLabel,
+    handleSelectRange,
+    handleJumpToWaveform,
+  } = sync;
 
   const nav = useAppWorkspaceNavigation({
     isDesktop,
@@ -573,7 +343,6 @@ export const App: React.FC = () => {
     handleOpenWorkbench,
     handleOpenDiff,
     handleOpenShortcuts,
-    handleOpenAutoTune,
     handleOpenHexTab,
     handleOpenWaveformTab,
     handleOpenMemoryMapTab,
@@ -589,87 +358,23 @@ export const App: React.FC = () => {
     return { x: selectedMap.x_axis?.values ?? null, y: selectedMap.y_axis?.values ?? null };
   }, [selectedMap]);
 
-  const docActions = useAppDocumentActions({
-    isDesktop,
+  const mapStore = useMapStore.getState();
+  const tabsStore = useWorkspaceTabsStore.getState();
+  const docActions = useAppDocumentActionsBridge({
     hasRom,
-    romSize,
-    romData,
-    romRevision,
-    activeDocId,
-    activeDocLabel,
-    romFileName,
-    romDocuments,
-    recentRoms,
-    hashes,
-    undoStatus,
-    checksumStatus,
-    checksumAlgorithmName,
-    checksumNotice,
-    checksumCoverage,
-    flasherMayBeRequired,
-    xdfChecksums,
-    maps,
     selectedMap,
-    activeMatrix,
-    baseMatrix,
     activeTab,
-    tabs,
-    selectedRange,
-    waveformPitch,
-    waveformIs16Bit,
-    waveformIsBigEndian,
-    scannerSensitivity,
+    mapStore,
+    tabsStore,
+    exportDatalogCsv,
     smartImportSeqRef,
     scannerOpSeqRef,
     binFileInputRef,
     heatmapActionRef,
-    notify,
-    setPendingSmartConfirm,
-    setIsWindowDragActive,
-    setRomFileName,
-    setLayoutPreset,
-    setExportGuardError,
-    setPendingExportSave,
-    setHexJumpAddress,
-    setMapPropsModal,
-    setIsScanning,
-    setScanProgress,
-    setDetectedCandidates,
-    setIsWindowScanning,
-    setWindowScanError,
-    setWindowCandidates,
-    setFocusedRailItem,
-    setRightPanel,
-    setDisplayMode,
-    setPalette,
-    closeOverlayDrawersIfCompact,
-    handleOpenWaveformTab,
-    handleOpenMemoryMapTab,
-    handleOpenDiff,
-    openTab,
-    activateTab,
-    closeTab,
-    setTabKind,
-    syncMapTab,
-    toggleSplitView,
-    selectMap,
-    addMaps,
-    importSmartFiles,
-    loadRomBuffer,
-    openRomDocument,
-    openRomDocumentFile,
-    switchRomDocument,
-    loadXdfString,
-    exportKiviProject,
-    importKiviProject,
-    exportRom,
-    setActiveMatrix,
-    updateMatrix,
-    patchActiveMapCells,
-    patchActiveMapRawCells,
-    patchMapAxis,
-    revertMapToOriginal,
-    exportDatalogCsv,
+    dock,
+    sync,
+    modals,
+    nav,
   });
 
   const {
@@ -689,11 +394,6 @@ export const App: React.FC = () => {
     handleImportDefFileSelected,
     executeSaveRomBytes,
     exportChecksumAssessment,
-    handleSaveRom,
-    handleExportCsv,
-    handleExportReport,
-    handleExportDef,
-    handleExportLogCsv,
     handleJumpToHex,
     handleCreateMapFromHex,
     handleExtractMap,
@@ -703,223 +403,55 @@ export const App: React.FC = () => {
     handleVbfLoadRom,
     handleRunWindowScanner,
     handleLoadCandidate,
-    handleQuickDiff,
     handleLayoutChange,
-    handleDisplayModeChange,
-    handlePaletteChange,
     handleRevertToOriginal,
-    handleOpenRecentRom,
-    runTableAction,
   } = docActions;
 
-  useGlobalShortcuts({
-    binFileInputRef,
-    xdfFileInputRef,
-    setLayoutPreset,
-    onToggleSplit3D: () =>
-      handleLayoutChange(layoutPreset === 'split_3d' ? 'standard' : 'split_3d'),
-    setIsWorkbenchOpen: (open) => {
-      if (open) handleOpenWorkbench();
-      else setIsWorkbenchOpen(false);
-    },
-    setIsDiffModalOpen: (open) => {
-      if (open) handleOpenDiff();
-      else setIsDiffModalOpen(false);
-    },
-    setIsShortcutsOpen: (open) => {
-      if (open) handleOpenShortcuts();
-      else setIsShortcutsOpen(false);
-    },
-    onRunScanner: handleRunScanner,
-    onSaveRom: () => void handleSaveRom(false),
-    onSaveAsRom: () => void handleSaveRom(true),
-    onOpenCommandPalette: () =>
-      setIsCommandPaletteOpen((v) => {
-        const next = !v;
-        if (next) {
-          setFocusedRailItem('palette');
-          closeOverlayDrawersIfCompact();
-        }
-        return next;
-      }),
-    onUndo: () => {
-      void undoEdit();
-    },
-    onRedo: () => {
-      void redoEdit();
-    },
-    onCommitProject: () => {
-      void commitProjectSnapshot('Checkpoint').then((c) =>
-        notify(c ? `Committed snapshot #${c.id} (${c.delta_count} byte deltas)` : 'Load a ROM to commit a snapshot')
-      );
-    },
-    onRollbackProject: () => {
-      void handleRevertToOriginal(null);
-    },
-    onCloseActiveTab: () => {
-      if (activeTabId) handleCloseWorkspaceTab(activeTabId);
-    },
-    onSmartImport: () => smartImportFileInputRef.current?.click(),
-  });
-
-
-  const paletteActions = useMemo<CommandPaletteAction[]>(
-    () =>
-      buildAppPaletteActions({
-        hasRom,
-        selectedMap,
-        undoStatus,
-        splitTabId,
-        mapsCount: maps.length,
-        theme,
-        smartImportFileInputRef,
-        binFileInputRef,
-        openDocFileInputRef,
-        handleSaveRom,
-        setMapPropsModal,
-        handleRevertToOriginal,
-        undoEdit,
-        redoEdit,
-        handleOpenHexTab,
-        handleJumpToHex,
-        handleOpenWaveformTab,
-        handleOpenMemoryMapTab,
-        verifyWorkspaceDefinitions,
-        notify,
-        handleOpenWorkbench,
-        handleToggleSplitView,
-        handleRunScanner,
-        setIsFlashPanelOpen,
-        handleOpenDiff,
-        fixChecksum,
-        handleExportDef,
-        toggleTheme,
-        setIsHowToUseOpen,
-        checkForUpdates,
-      }),
-    [
-      hasRom,
-      selectedMap,
-      undoStatus,
-      splitTabId,
-      maps.length,
-      theme,
-      handleSaveRom,
-      handleRevertToOriginal,
-      undoEdit,
-      redoEdit,
-      handleOpenHexTab,
-      handleJumpToHex,
-      handleOpenWaveformTab,
-      handleOpenMemoryMapTab,
-      verifyWorkspaceDefinitions,
-      notify,
-      handleOpenWorkbench,
-      handleToggleSplitView,
-      handleRunScanner,
-      handleOpenDiff,
-      fixChecksum,
-      handleExportDef,
-      toggleTheme,
-      checkForUpdates,
-    ]
-  );
-
-  const totalDeltaBytes = useMemo(
-    () => diffRegions.reduce((sum, r) => sum + r.changed_byte_count, 0),
-    [diffRegions]
-  );
-
-  const menuCallbacks: MenuBarCallbacks = buildAppMenuCallbacks({
+  const {
+    paletteActions,
+    totalDeltaBytes,
+    menuCallbacks,
+    activeRailItem,
+    displayedRightPanel,
+    rightDockAnimState,
+  } = useAppCommandAndMenu({
+    hasRom,
+    mapsCount: maps.length,
+    selectedMap,
+    undoStatus,
+    splitTabId,
+    activeTabId,
+    activeTabKind: activeTab?.kind ?? null,
+    theme,
+    toggleTheme,
     smartImportFileInputRef,
     binFileInputRef,
+    openDocFileInputRef,
     xdfFileInputRef,
     importDefInputRef,
-    selectedMap,
-    diffRegions,
-    EXPLORER_DEFAULT_W,
-    RIGHT_DOCK_DEFAULT_W,
-    notify,
-    handleOpenRecentRom,
-    clearRecentRoms,
-    handleOpenDiff,
-    setDiffRegions,
-    handleSaveRom,
-    handleExportCsv,
-    handleExportReport,
-    closeActiveRom,
-    verifyWorkspaceDefinitions,
-    handleOpenWorkbench,
-    handleExportDef,
-    setMapPropsModal,
     undoEdit,
     redoEdit,
     commitProjectSnapshot,
-    handleRevertToOriginal,
-    closeOverlayDrawersIfCompact,
-    setRightPanel,
-    setFocusedRailItem,
-    runTableAction,
-    handleLayoutChange,
-    handleDisplayModeChange,
-    handlePaletteChange,
-    handleToggleSplitView,
-    setIsCommandPaletteOpen,
-    toggleTheme,
-    closeSplit,
-    setExplorerWidth,
-    setRightDockWidth,
-    setSplitRatio,
-    handleExtractMap,
-    handleRunScanner,
-    setScannerSensitivity,
-    setDetectedCandidates,
-    handleQuickDiff,
-    handleExtractAllDiffTables,
+    verifyWorkspaceDefinitions,
+    closeActiveRom,
+    clearRecentRoms,
     verifyChecksum,
     fixChecksum,
-    setIsHowToUseOpen,
-    handleOpenShortcuts,
-    setDisplayMode,
-    setPalette,
-    setCrosshairSync,
+    closeSplit,
+    setSplitRatio,
     checkForUpdates,
-    setIsAboutOpen,
     selectEcuDriver,
     connectEcu,
     disconnectEcu,
     toggleTelemetryPanel,
-    handleOpenAutoTune,
     startRecording,
     stopRecording,
-    handleExportLogCsv,
-    setIsFlashPanelOpen,
-    setIsCatalogueOpen,
+    dock,
+    sync,
+    modals,
+    nav,
+    docActions,
   });
-
-  const activeRailItem = resolveActiveRailItem({
-    focusedItem: focusedRailItem,
-    showMapTree,
-    isScannerOpen: isScannerDrawerOpen,
-    showInspector,
-    activeTabKind: activeTab?.kind ?? null,
-    isWorkbenchOpen,
-    isFlashPanelOpen,
-    isDiffModalOpen,
-    isCommandPaletteOpen,
-  });
-
-  const menuCallbacksRef = useRef<MenuBarCallbacks>(menuCallbacks);
-  menuCallbacksRef.current = menuCallbacks;
-
-  useEffect(() => subscribeNativeMenuEvents(() => menuCallbacksRef.current), []);
-
-  const displayedRightPanel: RightDockPanel | null =
-    activeRightPanel ?? (rightDockPresence.mounted ? lastRightPanel : null);
-  const rightDockAnimState = resolveRightDockAnimState(
-    rightDockPresence.state,
-    wasRightPanelSwapped
-  );
 
   return (
     <div

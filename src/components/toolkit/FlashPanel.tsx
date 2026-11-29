@@ -19,34 +19,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import {
-  ChevronDown,
-  ChevronRight,
   HardDriveDownload,
-  HardDriveUpload,
-  Loader2,
   Plug,
-  ShieldAlert,
   Wrench,
 } from 'lucide-react';
 import {
-  runAttachDoIp,
-  runAttachElmWifi,
-  runAttachJ2534,
-  runAttachKLineSerial,
-  runAttachOpenPort2,
-  runAttachSerialConfigured,
-  runAttachSocketCan,
-  runAutoConnectTransport,
-  runClearDtcs,
-  runDetachTransport,
-  runEcuReset,
-  runProbeElmCapabilities,
-  runReadDtcs,
-  runReadEcuInfo,
-  runReconfigureTransport,
-  runSelectedTransport,
-  summariseDtcRead,
-  summariseEcuInfo,
   transportCanFlash,
   runDumpEcu,
   runFlashEcu,
@@ -54,13 +31,13 @@ import {
   runListSerialPorts,
   runDumpUds23,
   runListJ2534Drivers,
+  runSelectedTransport,
   summariseFlashResult,
   summariseUdsDump,
   type DiscoveredDriverView,
   type DtcClearOutcome,
   type DtcReadOutcome,
   type EcuIdentitySummary,
-  type EcuResetMode,
   type EcuResetOutcome,
   type ElmBusProfile,
   type ElmCapabilityReport,
@@ -71,8 +48,9 @@ import {
 } from './flashController';
 import { FlashTransportSection } from './FlashTransportSection';
 import { FlashSafetyFlightCard } from './FlashSafetyFlightCard';
-import { FlashSafetyChecklist } from './FlashSafetyChecklist';
 import { FlashDiagnosticsSection } from './FlashDiagnosticsSection';
+import { FlashReadWriteTab } from './FlashReadWriteTab';
+import { useFlashTransportHandlers } from './useFlashTransportHandlers';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
@@ -124,42 +102,6 @@ type FlashPanelTab = 'flash' | 'diagnostics';
 interface ProgressMilestoneState {
   lastStage: string;
   lastBucket: number;
-}
-
-const Field: React.FC<{
-  label: string;
-  hint?: string;
-  value: string;
-  onChange: (v: string) => void;
-  ariaLabel: string;
-}> = ({ label, hint, value, onChange, ariaLabel }) => (
-  <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
-    <span className="flex items-center gap-1.5">
-      <span>{label}</span>
-      {hint && <span className="font-mono text-[10px] text-kiviSecondary">{hint}</span>}
-    </span>
-    <input
-      type="text"
-      inputMode="text"
-      aria-label={ariaLabel}
-      value={value}
-      onChange={(e) => onChange(e.target.value)}
-      className="w-32 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviInk"
-    />
-  </label>
-);
-
-function StateLine<T>({
-  state,
-  render,
-}: {
-  state: FlashState<T> | null;
-  render: (d: T) => React.ReactNode;
-}) {
-  if (!state) return <p className="text-[11px] text-kiviMuted">No operation run yet.</p>;
-  if (state.kind === 'no-backend') return <p className="text-[11px] text-kiviWarn">{state.message}</p>;
-  if (state.kind === 'error') return <p className="text-[11px] text-kiviRed">{state.message}</p>;
-  return <div className="text-[11px] text-kiviInk">{render(state.data)}</div>;
 }
 
 export const FlashPanel: React.FC<FlashPanelProps> = ({
@@ -381,296 +323,46 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     [selectedPresetId]
   );
 
-  const attachOpenPort2 = useCallback(
-    async (overridePort?: string) => {
-      const targetPort = overridePort ?? serialPort;
-      if (overridePort) setSerialPort(overridePort);
-      const s = await runAttachOpenPort2(targetPort);
-      setTransport(s.choice);
-      setTransportError(s.error);
-      pushLog(
-        s.error ? 'error' : 'ok',
-        s.error ? `OpenPort 2.0 attach failed: ${s.error}` : `Attached OpenPort 2.0 on ${targetPort}.`
-      );
-      await refreshDevices();
-    },
-    [serialPort, refreshDevices, pushLog]
-  );
-
-  const attachJ2534 = useCallback(
-    async (path: string) => {
-      const s = await runAttachJ2534(path);
-      setTransport(s.choice);
-      setTransportError(s.error);
-      pushLog(
-        s.error ? 'error' : 'ok',
-        s.error ? `J2534 attach failed: ${s.error}` : `Attached J2534 driver: ${path}.`
-      );
-      await refreshDevices();
-    },
-    [refreshDevices, pushLog]
-  );
-
-  const attachSerial = useCallback(
-    async (overridePort?: string) => {
-      const targetPort = overridePort ?? serialPort;
-      if (overridePort) setSerialPort(overridePort);
-      setElmCapabilities(null);
-      const s = await runAttachSerialConfigured(targetPort, elmBaudRate, elmBusProfile);
-      setTransport(s.choice);
-      setTransportError(s.error);
-      pushLog(
-        s.error ? 'error' : 'ok',
-        s.error
-          ? `Serial attach failed: ${s.error}`
-          : `Attached ELM327 serial adapter on ${targetPort} (profile: ${elmBusProfile}, baud: ${elmBaudRate ?? 'auto'}).`
-      );
-      if (!s.error && s.choice === 'serial') {
-        setPanelTab('diagnostics');
-        pushLog('info', 'Switched to Diagnostics (ELM327 / OBD) tab for read-only ELM327 mode.');
-      }
-      await refreshDevices();
-    },
-    [serialPort, elmBaudRate, elmBusProfile, refreshDevices, pushLog]
-  );
-
-  const attachElmWifi = useCallback(async () => {
-    setElmCapabilities(null);
-    const s = await runAttachElmWifi(elmWifiEndpoint, elmBusProfile);
-    setTransport(s.choice);
-    setTransportError(s.error);
-    pushLog(
-      s.error ? 'error' : 'ok',
-      s.error
-        ? `ELM327 Wi-Fi attach failed: ${s.error}`
-        : `Attached ELM327 Wi-Fi adapter at ${elmWifiEndpoint} (profile: ${elmBusProfile}).`
-    );
-    if (!s.error && s.choice === 'elm_wifi') {
-      setPanelTab('diagnostics');
-    }
-    await refreshDevices();
-  }, [elmWifiEndpoint, elmBusProfile, refreshDevices, pushLog]);
-
-  const attachKLineSerial = useCallback(
-    async (overridePort?: string) => {
-      const targetPort = overridePort ?? serialPort;
-      if (overridePort) setSerialPort(overridePort);
-      setElmCapabilities(null);
-      const s = await runAttachKLineSerial(targetPort, klineBaudRate);
-      setTransport(s.choice);
-      setTransportError(s.error);
-      pushLog(
-        s.error ? 'error' : 'ok',
-        s.error
-          ? `Raw K-Line attach failed: ${s.error}`
-          : `Attached Raw K-Line USB cable on ${targetPort} @ ${klineBaudRate} bps.`
-      );
-      await refreshDevices();
-    },
-    [serialPort, klineBaudRate, refreshDevices, pushLog]
-  );
-
-  const handleProbeElmCapabilities = useCallback(async () => {
-    const res = await runProbeElmCapabilities();
-    setElmCapabilities(res);
-    if (res.kind === 'ok') {
-      pushLog(
-        'info',
-        `ELM probe: ${res.data.adapter_banner} [${res.data.chip_tier}] (ATSH:${res.data.supports_atsh}, CAF0:${res.data.supports_atcaf0}, KWP5:${res.data.supports_kline_atsp5}).`
-      );
-    } else {
-      pushLog('warn', `ELM probe: ${res.message}`);
-    }
-  }, [pushLog]);
-
-  const handleReconfigureTransport = useCallback(
-    async (
-      protocol: string,
-      baudRate: number,
-      txCanIdHex: string,
-      rxCanIdHex: string,
-      klineNoChecksum: boolean
-    ) => {
-      const txId = parseHexOrDec(txCanIdHex);
-      const rxId = parseHexOrDec(rxCanIdHex);
-      const err = await runReconfigureTransport(
-        protocol,
-        baudRate,
-        txId ?? undefined,
-        rxId ?? undefined,
-        klineNoChecksum
-      );
-      setTransportError(err);
-      pushLog(
-        err ? 'error' : 'ok',
-        err
-          ? `Protocol override failed: ${err}`
-          : `Reconfigured channel to ${protocol} @ ${baudRate} bps.`
-      );
-      await refreshDevices();
-    },
-    [pushLog, refreshDevices]
-  );
-
-  const handleAutoConnect = useCallback(async () => {
-    if (busyRef.current || autoConnecting) return;
-    setAutoConnecting(true);
-    pushLog(
-      'info',
-      'Starting auto-detection of OpenPort 2.0, J2534 (.dll/.so/.dylib), SocketCAN & ELM327 cables...'
-    );
-    try {
-      const res = await runAutoConnectTransport();
-      if (res.kind === 'no-backend') {
-        setTransportError(res.message);
-        pushLog('warn', res.message);
-        return;
-      }
-      if (res.kind === 'error') {
-        setTransportError(res.message);
-        pushLog('error', `Auto-detect failed: ${res.message}`);
-        return;
-      }
-      for (const note of res.data.attempts) {
-        pushLog(res.data.connected ? 'info' : 'warn', note);
-      }
-      setTransport(res.data.transport);
-      if (res.data.connected) {
-        setTransportError(null);
-        if (res.data.target && (res.data.transport === 'openport2' || res.data.transport === 'serial')) {
-          setSerialPort(res.data.target);
-        }
-        pushLog(
-          'ok',
-          `Auto-connected: ${res.data.device_name ?? res.data.transport ?? 'hardware device'}.`
-        );
-        if (res.data.transport === 'serial') {
-          setPanelTab('diagnostics');
-          pushLog('info', 'Detected ELM327 serial adapter; opened Diagnostics (ELM327 / OBD) tab.');
-        }
-      } else {
-        setTransportError(
-          res.data.attempts[0] ?? 'No compatible hardware cable or J2534 library found.'
-        );
-      }
-      await refreshDevices();
-    } finally {
-      setAutoConnecting(false);
-    }
-  }, [autoConnecting, pushLog, refreshDevices]);
-
-  const attachDoIp = useCallback(async () => {
-    const s = await runAttachDoIp(doipHost);
-    setTransport(s.choice);
-    setTransportError(s.error);
-    pushLog(
-      s.error ? 'error' : 'ok',
-      s.error ? `DoIP attach failed: ${s.error}` : `Attached DoIP gateway ${doipHost}.`
-    );
-    await refreshDevices();
-  }, [doipHost, refreshDevices, pushLog]);
-
-  const attachSocketCan = useCallback(async () => {
-    const s = await runAttachSocketCan(canIface);
-    setTransport(s.choice);
-    setTransportError(s.error);
-    pushLog(
-      s.error ? 'error' : 'ok',
-      s.error ? `SocketCAN attach failed: ${s.error}` : `Attached SocketCAN interface ${canIface}.`
-    );
-    await refreshDevices();
-  }, [canIface, refreshDevices, pushLog]);
-
-  const detachTransport = useCallback(async () => {
-    const s = await runDetachTransport();
-    setTransport(s.choice);
-    setTransportError(s.error);
-    setEcuInfoState(null);
-    setDtcReadState(null);
-    setDtcClearState(null);
-    setEcuResetState(null);
-    pushLog(s.error ? 'warn' : 'info', s.error ? `Detach error: ${s.error}` : 'Transport detached.');
-    await refreshDevices();
-  }, [refreshDevices, pushLog]);
-
-  const runDiagnosticAction = useCallback(
-    async <T,>(
-      startMsg: string,
-      action: () => Promise<FlashState<T>>,
-      setResult: React.Dispatch<React.SetStateAction<FlashState<T> | null>>,
-      summariseOk: (data: T) => string
-    ) => {
-      if (busyRef.current) return;
-      busyRef.current = true;
-      setActiveOp('diag');
-      pushLog('info', startMsg);
-      try {
-        const res = await action();
-        setResult(res);
-        if (res.kind === 'ok') {
-          pushLog('ok', summariseOk(res.data));
-        } else {
-          pushLog(res.kind === 'no-backend' ? 'warn' : 'error', res.message);
-        }
-      } catch (err) {
-        const msg = String(err);
-        setResult({ kind: 'error', message: msg });
-        pushLog('error', msg);
-      } finally {
-        busyRef.current = false;
-        setActiveOp('idle');
-      }
-    },
-    [pushLog]
-  );
-
-  const handleReadEcuInfo = useCallback(
-    (txCanId?: number) => {
-      void runDiagnosticAction(
-        'Scanning battery voltage & ECU identity...',
-        () => runReadEcuInfo(undefined, txCanId),
-        setEcuInfoState,
-        summariseEcuInfo
-      );
-    },
-    [runDiagnosticAction]
-  );
-
-  const handleReadDtcs = useCallback(
-    (txCanId?: number) => {
-      void runDiagnosticAction(
-        'Reading fault codes (DTCs) via UDS 0x19 / OBD Mode 03...',
-        () => runReadDtcs(undefined, txCanId),
-        setDtcReadState,
-        summariseDtcRead
-      );
-    },
-    [runDiagnosticAction]
-  );
-
-  const handleClearDtcs = useCallback(
-    (txCanId?: number) => {
-      void runDiagnosticAction(
-        'Clearing stored/pending DTCs (UDS 0x14 / OBD Mode 04)...',
-        () => runClearDtcs(undefined, txCanId),
-        setDtcClearState,
-        (res) => `DTCs cleared via ${res.protocol_used}.`
-      );
-    },
-    [runDiagnosticAction]
-  );
-
-  const handleEcuReset = useCallback(
-    (mode: EcuResetMode, txCanId?: number) => {
-      void runDiagnosticAction(
-        `Sending UDS 0x11 ECU Reset (${mode})...`,
-        () => runEcuReset(mode, undefined, txCanId),
-        setEcuResetState,
-        (res) => `ECU reset (${res.mode}) acknowledged.`
-      );
-    },
-    [runDiagnosticAction]
-  );
+  const {
+    attachOpenPort2,
+    attachJ2534,
+    attachSerial,
+    attachElmWifi,
+    attachKLineSerial,
+    handleProbeElmCapabilities,
+    handleReconfigureTransport,
+    handleAutoConnect,
+    attachDoIp,
+    attachSocketCan,
+    detachTransport,
+    handleReadEcuInfo,
+    handleReadDtcs,
+    handleClearDtcs,
+    handleEcuReset,
+  } = useFlashTransportHandlers({
+    serialPort,
+    setSerialPort,
+    elmBaudRate,
+    elmBusProfile,
+    elmWifiEndpoint,
+    klineBaudRate,
+    doipHost,
+    canIface,
+    autoConnecting,
+    setAutoConnecting,
+    busyRef,
+    setTransport,
+    setTransportError,
+    setElmCapabilities,
+    setPanelTab,
+    setActiveOp,
+    setEcuInfoState,
+    setDtcReadState,
+    setDtcClearState,
+    setEcuResetState,
+    pushLog,
+    refreshDevices,
+  });
 
   const handleConfigureSession = useCallback(async () => {
     const choice: SessionProtocolChoice =
@@ -1095,371 +787,52 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           </HorizontalScrollStrip>
 
           {panelTab === 'flash' ? (
-            <>
-              {/* ECU / ROM Target & Range ------------------------------------ */}
-              <section className="space-y-2.5 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
-                  ECU / ROM Target &amp; Range
-                </h3>
-                <p className="text-[10px] text-kiviMuted">
-                  Pick a vehicle or size preset to auto-fill flash memory boundaries safely.
-                </p>
-              </div>
-              <select
-                aria-label="ECU or ROM size preset"
-                value={selectedPresetId}
-                onChange={(e) => handleSelectPreset(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk sm:w-72"
-              >
-                {hasRom && activeRomBytes > 0 && (
-                  <optgroup label="Active Editor ROM">
-                    <option value="active_rom">
-                      Match Loaded ROM ({formatByteSize(activeRomBytes)})
-                    </option>
-                  </optgroup>
-                )}
-                <optgroup label="Standard ROM Sizes">
-                  {STANDARD_ROM_PRESETS.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.label}
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Motorcycle ECU Profiles (Bootloader Guarded)">
-                  {motoProfiles.map((m) => (
-                    <option key={m.id} value={`${MOTO_PRESET_PREFIX}${m.id}`}>
-                      {m.make} {m.model} ({formatByteSize(m.rom_size_bytes)}) [{m.part_number}]
-                    </option>
-                  ))}
-                </optgroup>
-                <optgroup label="Manual">
-                  <option value="custom">Custom (Manual Hex Range)</option>
-                </optgroup>
-              </select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px] sm:grid-cols-4">
-              <div>
-                <span className="block text-kiviMuted">Start</span>
-                <span className="text-kiviInk">
-                  {Number.isInteger(parsedStart) && parsedStart >= 0
-                    ? formatHexAddr(parsedStart, 5)
-                    : 'invalid'}
-                </span>
-              </div>
-              <div>
-                <span className="block text-kiviMuted">Length</span>
-                <span className="text-kiviInk tabular-nums">
-                  {Number.isInteger(parsedLen) && parsedLen > 0
-                    ? `${formatByteSize(parsedLen)} (${formatHexAddr(parsedLen, 4)})`
-                    : 'invalid'}
-                </span>
-              </div>
-              <div>
-                <span className="block text-kiviMuted">End</span>
-                <span className="text-kiviInk">
-                  {computedEnd !== null ? formatHexAddr(computedEnd, 5) : 'invalid'}
-                </span>
-              </div>
-              <div>
-                <span className="block text-kiviMuted">Block</span>
-                <span className="text-kiviInk tabular-nums">
-                  {Number.isInteger(parsedBlock) && parsedBlock > 0
-                    ? `${formatByteSize(parsedBlock)} (${formatHexAddr(parsedBlock, 2)})`
-                    : 'invalid'}
-                </span>
-              </div>
-            </div>
-
-            {selectedMotoProfile && (
-              <div className="space-y-1.5 rounded border border-kiviAccent/30 bg-kiviAccent/5 p-2.5 text-[11px]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 font-semibold text-kiviInk">
-                    <ShieldAlert className="h-3.5 w-3.5 text-kiviAccent" />
-                    <span>
-                      {selectedMotoProfile.make} {selectedMotoProfile.model}
-                    </span>
-                  </div>
-                  <span className="font-mono text-[10px] text-kiviMuted">
-                    {selectedMotoProfile.mcu} | {selectedMotoProfile.part_number}
-                  </span>
-                </div>
-                <div className="grid grid-cols-1 gap-1 font-mono text-[10px] text-kiviSecondary sm:grid-cols-2">
-                  <span>
-                    Read full ROM: 0x00000..={formatHexAddr(selectedMotoProfile.rom_size_bytes - 1, 5)}
-                  </span>
-                  <span className="text-kiviGreen">
-                    Safe write window: {formatHexAddr(selectedMotoProfile.writable_start, 5)}..=
-                    {formatHexAddr(selectedMotoProfile.writable_end_incl, 5)}
-                  </span>
-                  <span className="text-kiviWarn sm:col-span-2">
-                    Protected bootloader:{' '}
-                    {selectedMotoProfile.protected_ranges
-                      .map(([s, e]) => `${formatHexAddr(s, 5)}..=${formatHexAddr(e, 5)}`)
-                      .join(', ')}
-                    {selectedMotoProfile.checksum_offset !== null
-                      ? ` | Checksum @ ${formatHexAddr(selectedMotoProfile.checksum_offset, 5)}`
-                      : ''}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStartAddr('0x00000');
-                      setReadLen(formatHexAddr(selectedMotoProfile.rom_size_bytes, 5));
-                      pushLog('info', 'Range set to full ROM read (including protected bootloader).');
-                    }}
-                    className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[10px] text-kiviSecondary hover:bg-kiviElevated"
-                  >
-                    Use Full Read Range
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const safeLen =
-                        selectedMotoProfile.writable_end_incl - selectedMotoProfile.writable_start + 1;
-                      setStartAddr(formatHexAddr(selectedMotoProfile.writable_start, 5));
-                      setReadLen(formatHexAddr(safeLen, 5));
-                      pushLog(
-                        'info',
-                        `Range set to writable window ${formatHexAddr(selectedMotoProfile.writable_start, 5)}..=${formatHexAddr(selectedMotoProfile.writable_end_incl, 5)} (${formatByteSize(safeLen)}).`
-                      );
-                    }}
-                    className="rounded border border-kiviAccent/40 bg-kiviSurface px-2 py-0.5 text-[10px] text-kiviAccent hover:bg-kiviAccent/10"
-                  >
-                    Use Safe Write Window
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <div>
-              <button
-                type="button"
-                aria-expanded={advancedRangeOpen || !rangeValid}
-                onClick={() => setAdvancedRangeOpen((v) => !v)}
-                className="flex items-center gap-1 text-[11px] font-medium text-kiviSecondary hover:text-kiviInk"
-              >
-                {advancedRangeOpen || !rangeValid ? (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5" />
-                )}
-                <span>Advanced: Manual Hex Range</span>
-              </button>
-
-              {(advancedRangeOpen || !rangeValid) && (
-                <div className="mt-2 space-y-1.5 rounded border border-kiviBorder bg-kiviSurface p-2.5">
-                  <Field
-                    label="Start address"
-                    hint="hex 0x... or dec"
-                    value={startAddr}
-                    onChange={(v) => applyManualField(setStartAddr, v)}
-                    ariaLabel="Flash start address"
-                  />
-                  <Field
-                    label="Length (bytes)"
-                    hint={Number.isInteger(parsedLen) && parsedLen > 0 ? `= ${formatByteSize(parsedLen)}` : undefined}
-                    value={readLen}
-                    onChange={(v) => applyManualField(setReadLen, v)}
-                    ariaLabel="Flash read length"
-                  />
-                  <Field
-                    label="Block size"
-                    hint={Number.isInteger(parsedBlock) && parsedBlock > 0 ? `= ${formatByteSize(parsedBlock)}` : undefined}
-                    value={blockSize}
-                    onChange={(v) => applyManualField(setBlockSize, v)}
-                    ariaLabel="Flash block size"
-                  />
-                  {!rangeValid && (
-                    <p className="text-[10px] text-kiviRed">
-                      Enter valid non-negative Start address and positive Length / Block size.
-                    </p>
-                  )}
-                </div>
-              )}
-            </div>
-          </section>
-
-          {/* Session Protocol --------------------------------------------- */}
-          <section className="space-y-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
-              Kernel &amp; Session Protocol
-            </h3>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <select
-                aria-label="ECU kernel session protocol"
-                value={protocolKind}
-                onChange={(e) => setProtocolKind(e.target.value as SessionProtocolChoice['kind'])}
-                className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
-              >
-                <option value="uds_standard">ISO 14229 UDS Standard</option>
-                <option value="honda_keihin_k_line">Honda Keihin K-Line</option>
-                <option value="honda_shindengen_k_line">Honda Shindengen K-Line</option>
-                <option value="ram_kernel">RAM Resident Kernel</option>
-              </select>
-              {(protocolKind === 'honda_keihin_k_line' ||
-                protocolKind === 'honda_shindengen_k_line') && (
-                <label className="flex items-center gap-1 text-kiviSecondary">
-                  <input
-                    type="checkbox"
-                    checked={klineFastBaud}
-                    onChange={(e) => setKlineFastBaud(e.target.checked)}
-                  />
-                  <span>Fast K-Line Baud</span>
-                </label>
-              )}
-              <button
-                type="button"
-                disabled={isBusy}
-                onClick={() => void handleConfigureSession()}
-                className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Configure Session
-              </button>
-              {sessionStatus && (
-                <span className="font-mono text-[10px] text-kiviSecondary">{sessionStatus}</span>
-              )}
-            </div>
-          </section>
-
-          {/* Dump --------------------------------------------------------- */}
-          <section className="space-y-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
-              Read from ECU
-            </h3>
-            <button
-              type="button"
-              disabled={isBusy || !rangeValid}
-              onClick={() => void handleDump()}
-              className="inline-flex items-center gap-2 rounded bg-kiviAccent/20 px-3 py-1.5 text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {activeOp === 'dump' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <HardDriveDownload className="h-3.5 w-3.5" />
-              )}
-              <span>{activeOp === 'dump' ? 'Reading ECU...' : 'Read into editor'}</span>
-            </button>
-            <StateLine
-              state={dumpState}
-              render={(d) => (
-                <span>
-                  Read {d.bytes.length} bytes from {formatHexAddr(d.baseAddress, 8)} in {d.blocksRead}{' '}
-                  blocks. The kernel was shut down afterwards.
-                </span>
-              )}
+            <FlashReadWriteTab
+              hasRom={hasRom}
+              activeRomBytes={activeRomBytes}
+              selectedPresetId={selectedPresetId}
+              handleSelectPreset={handleSelectPreset}
+              motoProfiles={motoProfiles}
+              selectedMotoProfile={selectedMotoProfile}
+              parsedStart={parsedStart}
+              parsedLen={parsedLen}
+              parsedBlock={parsedBlock}
+              computedEnd={computedEnd}
+              rangeValid={rangeValid}
+              advancedRangeOpen={advancedRangeOpen}
+              setAdvancedRangeOpen={setAdvancedRangeOpen}
+              startAddr={startAddr}
+              setStartAddr={setStartAddr}
+              readLen={readLen}
+              setReadLen={setReadLen}
+              blockSize={blockSize}
+              setBlockSize={setBlockSize}
+              applyManualField={applyManualField}
+              protocolKind={protocolKind}
+              setProtocolKind={setProtocolKind}
+              klineFastBaud={klineFastBaud}
+              setKlineFastBaud={setKlineFastBaud}
+              sessionStatus={sessionStatus}
+              handleConfigureSession={handleConfigureSession}
+              isBusy={isBusy}
+              activeOp={activeOp}
+              handleDump={handleDump}
+              handleDumpUds23={handleDumpUds23}
+              dumpState={dumpState}
+              udsDumpState={udsDumpState}
+              writeBoundaryError={writeBoundaryError}
+              safetyKnownEcu={safetyKnownEcu}
+              safetyStockBackup={safetyStockBackup}
+              safetyChecksumEnabled={safetyChecksumEnabled}
+              safetyContextError={safetyContextError}
+              syncSafetyContext={syncSafetyContext}
+              confirmText={confirmText}
+              setConfirmText={setConfirmText}
+              canFlash={canFlash}
+              handleFlash={handleFlash}
+              flashState={flashState}
+              pushLog={pushLog}
             />
-
-            <div className="mt-2 border-t border-kiviBorder pt-2">
-              <button
-                type="button"
-                disabled={isBusy || !rangeValid}
-                onClick={() => void handleDumpUds23()}
-                className="inline-flex items-center gap-2 rounded bg-kiviGreen/15 px-3 py-1.5 text-[11px] text-kiviGreen hover:bg-kiviGreen/25 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {activeOp === 'uds23' ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <HardDriveDownload className="h-3.5 w-3.5" />
-                )}
-                <span>
-                  {activeOp === 'uds23' ? 'Reading UDS 0x23...' : 'Read via UDS 0x23 (no kernel)'}
-                </span>
-              </button>
-              <p className="mt-1 text-[10px] text-kiviMuted">
-                Works with a J2534 interface or an ELM327: no vendor kernel, no dongle. Not every
-                ECU answers 0x23; if it refuses, use Read into editor above.
-              </p>
-              <StateLine
-                state={udsDumpState}
-                render={(d) => <span className="text-kiviGreen">{summariseUdsDump(d)}</span>}
-              />
-            </div>
-          </section>
-
-          {/* Flash -------------------------------------------------------- */}
-          <section className="space-y-2">
-            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
-              Write to ECU
-            </h3>
-            <p className="text-[11px] text-kiviMuted">
-              {hasRom
-                ? `Active workspace holds ${formatByteSize(activeRomBytes)} (${activeRomBytes.toLocaleString()} bytes). It will be written from ${Number.isInteger(parsedStart) && parsedStart >= 0 ? formatHexAddr(parsedStart, 5) : 'start address'} and verified.`
-                : 'Load a ROM in the editor first. Nothing can be written without an image.'}
-            </p>
-            {writeBoundaryError && (
-              <div className="space-y-1.5 rounded border border-kiviRed/40 bg-kiviRed/10 p-2 text-[11px] text-kiviRed">
-                <p>{writeBoundaryError}</p>
-                {selectedMotoProfile && parsedStart !== selectedMotoProfile.writable_start && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStartAddr(formatHexAddr(selectedMotoProfile.writable_start, 5));
-                      pushLog(
-                        'info',
-                        `Adjusted Start address to ${formatHexAddr(selectedMotoProfile.writable_start, 5)} to avoid bootloader.`
-                      );
-                    }}
-                    className="rounded border border-kiviRed/50 bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviRed hover:bg-kiviElevated"
-                  >
-                    Set Start to Safe Write ({formatHexAddr(selectedMotoProfile.writable_start, 5)})
-                  </button>
-                )}
-              </div>
-            )}
-            <FlashSafetyChecklist
-              knownEcu={safetyKnownEcu}
-              stockBackup={safetyStockBackup}
-              checksumEnabled={safetyChecksumEnabled}
-              error={safetyContextError}
-              onUpdate={(known, stock, checksum) => {
-                void syncSafetyContext(known, stock, checksum);
-              }}
-            />
-            <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
-              <span>
-                Type <code className="rounded bg-kiviElevated px-1 font-mono">{CONFIRM_WORD}</code> to
-                enable
-              </span>
-              <input
-                type="text"
-                aria-label="Flash confirmation word"
-                value={confirmText}
-                onChange={(e) => setConfirmText(e.target.value)}
-                className="w-28 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviInk"
-              />
-            </label>
-            <button
-              type="button"
-              disabled={!canFlash}
-              onClick={() => void handleFlash()}
-              className={`inline-flex min-w-[164px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded px-3 py-1.5 text-[11px] ${
-                canFlash
-                  ? 'bg-kiviRed/15 text-kiviRed hover:bg-kiviRed/25'
-                  : 'cursor-not-allowed bg-kiviElevated text-kiviMuted'
-              }`}
-            >
-              {activeOp === 'flash' ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <HardDriveUpload className="h-3.5 w-3.5" />
-              )}
-              <span>{activeOp === 'flash' ? 'Flashing & Verifying...' : 'Write and verify'}</span>
-            </button>
-            <StateLine
-              state={flashState}
-              render={(d) => (
-                <span className={d.verified ? 'text-kiviGreen' : 'text-kiviRed'}>
-                  {summariseFlashResult(d)}
-                </span>
-              )}
-            />
-          </section>
-            </>
           ) : (
             <FlashDiagnosticsSection
               isBusy={isBusy}

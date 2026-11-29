@@ -4,6 +4,7 @@ mod finalize;
 mod hydrate;
 mod merge;
 mod parser;
+mod parser_end;
 mod types;
 
 pub use finalize::{definitions_to_workspace_maps, maps_to_definitions};

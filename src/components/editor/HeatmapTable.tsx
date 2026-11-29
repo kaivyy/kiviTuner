@@ -25,18 +25,8 @@ import {
   type InterpolatableMap,
   type MapInterpolationState,
 } from './mapInterpolation';
-import { isAxisRomEditable } from '../../lib/matrixRom';
 import { getLinkedSlavesForMaster } from '../../lib/coupledMaps';
-import {
-  batchBuildZHistogram,
-  createZHistogramState,
-  extractTelemetryZValue,
-  findNearestAxisIndex,
-  recordZHistogramCell,
-  type HistogramOverlayMode,
-  type TelemetryZChannel,
-  type ZHistogramState,
-} from '../../lib/telemetryHistogram';
+import { createZHistogramState } from '../../lib/telemetryHistogram';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
 import { useMapStore } from '../../stores/useMapStore';
 import { useTelemetryStore } from '../../stores/useTelemetryStore';
@@ -44,29 +34,18 @@ import {
   resolveCorrelatedCell,
   type CellCoordinate,
 } from '../../lib/crosshairModel';
-import { formatHeatmapCellValue } from './heatmap/heatmapClipboard';
-import { validateCellCommitValue } from './heatmap/heatmapEditorModel';
 import type { HeatmapTableHandle } from './heatmap/heatmapCommands';
-import { parseFlexibleNumericInput } from './scalarFlagModel';
 import { HeatmapAnalysisBar } from './heatmap/HeatmapAnalysisBar';
 import { HeatmapToolbar } from './heatmap/HeatmapToolbar';
-import { HeatmapFooterBar } from './heatmap/HeatmapFooterBar';
-import { HeatmapDialogs } from './heatmap/HeatmapDialogs';
-import { AxisRescaleDialog } from './heatmap/AxisRescaleDialog';
-import { HeatmapRow, rowSelectionProps } from './heatmap/HeatmapRow';
-import { CurveProfileChart } from './heatmap/CurveProfileChart';
-import {
-  HeatmapColumnHeaders,
-  HeatmapSetConstantDialog,
-  HeatmapSyncConfirmBanner,
-} from './heatmap/HeatmapTableExtras';
+import { HeatmapTableBody } from './heatmap/HeatmapTableBody';
+import { HeatmapModalStack } from './heatmap/HeatmapModalStack';
+import { useHeatmapStatsAndToast } from './heatmap/useHeatmapStatsAndToast';
+import { useHeatmapTelemetryHistogram } from './heatmap/useHeatmapTelemetryHistogram';
+import { useHeatmapDisplayView } from './heatmap/useHeatmapDisplayView';
+import { useHeatmapCellEdit } from './heatmap/useHeatmapCellEdit';
 import { useHeatmapActions } from './heatmap/useHeatmapActions';
 import { useHeatmapKeyboard } from './heatmap/useHeatmapKeyboard';
-import {
-  createHitTracerState,
-  recordCellHit,
-  type HitTracerState,
-} from '../../lib/hitTracerModel';
+import { createHitTracerState } from '../../lib/hitTracerModel';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
 
 export interface SelectionRange {
@@ -133,15 +112,6 @@ export interface HeatmapTableProps {
   onRevertToOriginal?: (selection?: SelectionRange | null) => void;
   onEditMapProperties?: () => void;
   fillHeight?: boolean;
-}
-
-function transposeGrid<T>(grid: T[][]): T[][] {
-  const rows = grid.length;
-  const cols = grid[0]?.length ?? 0;
-  if (rows === 0 || cols === 0) return grid;
-  return Array.from({ length: cols }, (_, c) =>
-    Array.from({ length: rows }, (_, r) => grid[r][c])
-  );
 }
 
 export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
@@ -353,20 +323,23 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   );
   const [lsbStep, setLsbStep] = useState<number>(1);
   const stepInitRef = useRef<string>('');
+  const containerRef = useRef<HTMLDivElement>(null);
 
-  const engStepPresets = useMemo(() => {
-    const base = [0.1, 0.25, 0.5, 1, 2, 5, 10];
-    if (fineStep && fineStep > 0) base.push(fineStep);
-    if (coarseStep && coarseStep > 0) base.push(coarseStep);
-    return Array.from(new Set(base)).sort((a, b) => a - b);
-  }, [fineStep, coarseStep]);
-
-  const coarseMultiplier = useMemo(() => {
-    if (fineStep && fineStep > 0 && coarseStep && coarseStep > 0) {
-      return Math.max(1, coarseStep / fineStep);
-    }
-    return 10;
-  }, [fineStep, coarseStep]);
+  const {
+    toastMessage,
+    showToast,
+    engStepPresets,
+    coarseMultiplier,
+    minVal,
+    maxVal,
+    selectionStats,
+    activeSelection,
+  } = useHeatmapStatsAndToast({
+    matrix,
+    selection,
+    fineStep,
+    coarseStep,
+  });
 
   useEffect(() => {
     const key = `${tableId ?? ''}:${decimals}:${fineStep ?? ''}`;
@@ -381,94 +354,53 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     }
   }, [tableId, decimals, fineStep]);
 
-  const [showSliceChart, setShowSliceChart] = useState<boolean>(false);
-  const [hitTraceEnabled, setHitTraceEnabled] = useState<boolean>(true);
-  const [hitTracer, setHitTracer] = useState<HitTracerState>(() => createHitTracerState());
-  const [histogramMode, setHistogramMode] = useState<HistogramOverlayMode>('off');
-  const [histogramChannel, setHistogramChannel] = useState<TelemetryZChannel>('afr');
-  const [histogramState, setHistogramState] = useState<ZHistogramState>(() =>
-    createZHistogramState(numRows, numCols)
+  const previewMatrix: number[][] | null =
+    previewEnabled && previewState?.kind === 'ok' && isPreviewRenderable(previewState.report.smoothed)
+      ? previewState.report.smoothed
+      : null;
+
+  const interpXAxis = useMemo(
+    () => resolveAxisBreakpoints(interpolationAxes?.x ?? null, numCols),
+    [interpolationAxes?.x, numCols]
   );
-  const lastHistFrameRef = useRef<typeof telemetryLatestFrame>(null);
-  const lastHistHistoryRef = useRef<number>(0);
-
-  useEffect(() => {
-    setHitTracer(createHitTracerState());
-    setHistogramState(createZHistogramState(numRows, numCols));
-    lastHistFrameRef.current = null;
-    lastHistHistoryRef.current = 0;
-  }, [tableId, numRows, numCols, histogramChannel]);
-
-  useEffect(() => {
-    if (!hitTraceEnabled || !activeCorrelatedCell) return;
-    setHitTracer((prev) =>
-      recordCellHit(prev, activeCorrelatedCell.r, activeCorrelatedCell.c)
-    );
-  }, [activeCorrelatedCell, hitTraceEnabled]);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    return () => {
-      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
-    };
-  }, []);
-
-  const showToast = useCallback((msg: string) => {
-    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
-    setToastMessage(msg);
-    toastTimeoutRef.current = setTimeout(() => setToastMessage(null), 2500);
-  }, []);
-
-  const { minVal, maxVal } = useMemo(() => {
-    let min = Infinity;
-    let max = -Infinity;
-    for (let r = 0; r < matrix.length; r++) {
-      for (let c = 0; c < matrix[r].length; c++) {
-        const v = matrix[r][c];
-        if (v < min) min = v;
-        if (v > max) max = v;
-      }
-    }
-    return {
-      minVal: Number.isFinite(min) ? min : 0,
-      maxVal: Number.isFinite(max) ? max : 100,
-    };
-  }, [matrix]);
-
-  const selectionStats = useMemo(() => {
-    if (!selection) return null;
-    let count = 0;
-    let sum = 0;
-    let min = Infinity;
-    let max = -Infinity;
-    for (let r = selection.minR; r <= selection.maxR; r++) {
-      for (let c = selection.minC; c <= selection.maxC; c++) {
-        const v = matrix[r]?.[c];
-        if (v !== undefined) {
-          count++;
-          sum += v;
-          if (v < min) min = v;
-          if (v > max) max = v;
-        }
-      }
-    }
-    if (count === 0) return null;
-    return {
-      count,
-      rows: selection.maxR - selection.minR + 1,
-      cols: selection.maxC - selection.minC + 1,
-      min,
-      max,
-      avg: sum / count,
-    };
-  }, [matrix, selection]);
-
-  const activeSelection: SelectionRange = useMemo(
-    () => selection ?? { minR: 0, maxR: 0, minC: 0, maxC: 0 },
-    [selection]
+  const interpYAxis = useMemo(
+    () => resolveAxisBreakpoints(interpolationAxes?.y ?? null, numRows),
+    [interpolationAxes?.y, numRows]
   );
+  const interpMapShape: InterpolatableMap = useMemo(
+    () => ({
+      rows: numRows,
+      cols: numCols,
+      xAxisValues: interpolationAxes?.x ?? null,
+      yAxisValues: interpolationAxes?.y ?? null,
+    }),
+    [numRows, numCols, interpolationAxes?.x, interpolationAxes?.y]
+  );
+
+  const {
+    showSliceChart,
+    setShowSliceChart,
+    hitTraceEnabled,
+    setHitTraceEnabled,
+    hitTracer,
+    setHitTracer,
+    histogramMode,
+    setHistogramMode,
+    histogramChannel,
+    setHistogramChannel,
+    histogramState,
+    setHistogramState,
+    lastHistHistoryRef,
+  } = useHeatmapTelemetryHistogram({
+    tableId,
+    numRows,
+    numCols,
+    activeCorrelatedCell,
+    telemetryLatestFrame,
+    telemetryHistory,
+    interpXValues: interpXAxis.values,
+    interpYValues: interpYAxis.values,
+  });
 
   useEffect(() => {
     const handleGlobalMouseUp = () => {
@@ -478,200 +410,78 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
   }, [isDragging]);
 
-  const formatInitialEditValue = useCallback(
-    (r: number, c: number, scaledVal: number): string => {
-      if (displayMode === 'raw_hex') {
-        return formatHeatmapCellValue(
-          scaledVal,
-          r,
-          c,
-          'raw_hex',
-          decimals,
-          undefined,
-          rawMatrix?.[r]?.[c],
-          dtype
-        );
-      }
-      if (displayMode === 'raw_dec') {
-        const raw = rawMatrix?.[r]?.[c];
-        return raw !== undefined && Number.isFinite(raw) ? String(raw) : String(Math.round(scaledVal));
-      }
-      return scaledVal.toFixed(decimals);
-    },
-    [displayMode, decimals, rawMatrix, dtype]
-  );
+  const {
+    toCanon,
+    dispRows,
+    dispCols,
+    dispMatrix,
+    dispBaseMatrix,
+    dispRawMatrix,
+    dispPreviewMatrix,
+    dispHistogramGrid,
+    dispXLabels,
+    dispYLabels,
+    dispXAxisName,
+    dispYAxisName,
+    dispSelection,
+    dispAnchorCell,
+    dispCorrelatedCell,
+    dispEditingCell,
+    xAxisEditable,
+    yAxisEditable,
+    canEditDispX,
+    canEditDispY,
+  } = useHeatmapDisplayView({
+    numRows,
+    numCols,
+    viewTransposed,
+    matrix,
+    baseMatrix,
+    rawMatrix,
+    previewMatrix,
+    histogramGrid: histogramState.grid,
+    xLabels,
+    yLabels,
+    xAxisName,
+    yAxisName,
+    selection,
+    anchorCell,
+    activeCorrelatedCell,
+    editingCell,
+    readOnly,
+    onPatchAxis,
+    xAxisDef,
+    yAxisDef,
+  });
 
-  const commitEdit = useCallback(() => {
-    if (!editingCell || readOnly) return;
-    const { r, c, value } = editingCell;
-    const trimmed = value.trim();
-
-    if ((displayMode === 'raw_hex' || displayMode === 'raw_dec') && onPatchRawCells) {
-      let rawVal = Number.NaN;
-      if (displayMode === 'raw_hex') {
-        const hexClean = trimmed.replace(/^0x/i, '');
-        if (/^[0-9a-fA-F]+$/.test(hexClean)) {
-          const parsedInt = Number.parseInt(hexClean, 16);
-          if (Number.isFinite(parsedInt)) {
-            if (dtype === 'f32') {
-              const buf = new ArrayBuffer(4);
-              const dv = new DataView(buf);
-              dv.setUint32(0, parsedInt >>> 0, false);
-              rawVal = dv.getFloat32(0, false);
-            } else if (dtype === 'i8' || dtype === 'i16' || dtype === 'i32') {
-              const bits = dtype === 'i8' ? 8 : dtype === 'i16' ? 16 : 32;
-              rawVal = Number(BigInt.asIntN(bits, BigInt.asUintN(bits, BigInt(parsedInt >>> 0))));
-            } else {
-              rawVal = parsedInt;
-            }
-          }
-        }
-      } else {
-        rawVal = Number.parseFloat(trimmed);
-      }
-      if (Number.isFinite(rawVal)) {
-        runWithSyncConfirmation(() =>
-          onPatchRawCells([{ row: r, col: c, value: rawVal }], `Raw edit ${title} [${r},${c}]`)
-        );
-      }
-      setEditingCell(null);
-      return;
-    }
-
-    const parsed = parseFlexibleNumericInput(trimmed);
-    if (parsed !== null) {
-      const rounded = Number(parsed.toFixed(decimals));
-      const validated = validateCellCommitValue(rounded, {
-        minVal: activeMapMeta?.min_val,
-        maxVal: activeMapMeta?.max_val,
-        useLowRange: activeMapMeta?.use_low_range,
-        useHighRange: activeMapMeta?.use_high_range,
-        disableArbitraryInput: Boolean(disableArbitraryInput || activeMapMeta?.disable_arbitrary_input),
-        lookupEntries: lookupTable?.entries,
-      });
-      if (!validated.accepted) {
-        showToast('Value restricted to XDF lookup options');
-        setEditingCell(null);
-        return;
-      }
-      const nextValue = Number(validated.value.toFixed(decimals));
-      runWithSyncConfirmation(() => {
-        if (onPatchCells) {
-          onPatchCells([{ row: r, col: c, value: nextValue }], `Edit ${title} [${r},${c}]`);
-        } else {
-          const next = matrix.map((row) => [...row]);
-          next[r][c] = nextValue;
-          onChangeMatrix(next);
-        }
-      });
-    }
-    setEditingCell(null);
-  }, [editingCell, readOnly, displayMode, dtype, onPatchRawCells, matrix, decimals, activeMapMeta, disableArbitraryInput, lookupTable, showToast, onChangeMatrix, onPatchCells, runWithSyncConfirmation, title]);
-
-  const toCanon = useCallback(
-    (dr: number, dc: number) => (viewTransposed ? { r: dc, c: dr } : { r: dr, c: dc }),
-    [viewTransposed]
-  );
-
-  const dispRows = viewTransposed ? numCols : numRows;
-  const dispCols = viewTransposed ? numRows : numCols;
-
-  const dispMatrix = useMemo(
-    () => (viewTransposed ? transposeGrid(matrix) : matrix),
-    [matrix, viewTransposed]
-  );
-  const dispBaseMatrix = useMemo(
-    () => (baseMatrix && viewTransposed ? transposeGrid(baseMatrix) : baseMatrix),
-    [baseMatrix, viewTransposed]
-  );
-  const dispRawMatrix = useMemo(
-    () => (rawMatrix && viewTransposed ? transposeGrid(rawMatrix) : rawMatrix),
-    [rawMatrix, viewTransposed]
-  );
-  const dispXLabels = viewTransposed ? yLabels : xLabels;
-  const dispYLabels = viewTransposed ? xLabels : yLabels;
-  const dispXAxisName = viewTransposed ? yAxisName : xAxisName;
-  const dispYAxisName = viewTransposed ? xAxisName : yAxisName;
-
-  const dispSelection: SelectionRange | null = useMemo(() => {
-    if (!selection) return null;
-    return viewTransposed
-      ? {
-          minR: selection.minC,
-          maxR: selection.maxC,
-          minC: selection.minR,
-          maxC: selection.maxR,
-        }
-      : selection;
-  }, [selection, viewTransposed]);
-
-  const dispAnchorCell = useMemo(() => {
-    if (!anchorCell) return null;
-    return viewTransposed ? { r: anchorCell.c, c: anchorCell.r } : anchorCell;
-  }, [anchorCell, viewTransposed]);
-
-  const dispCorrelatedCell = useMemo(() => {
-    if (!activeCorrelatedCell) return null;
-    return viewTransposed
-      ? { r: activeCorrelatedCell.c, c: activeCorrelatedCell.r }
-      : activeCorrelatedCell;
-  }, [activeCorrelatedCell, viewTransposed]);
-
-  const dispEditingCell = useMemo(() => {
-    if (!editingCell) return null;
-    return viewTransposed
-      ? { r: editingCell.c, c: editingCell.r, value: editingCell.value }
-      : editingCell;
-  }, [editingCell, viewTransposed]);
-
-  const xAxisEditable = useMemo(
-    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(xAxisDef)),
-    [readOnly, onPatchAxis, xAxisDef]
-  );
-  const yAxisEditable = useMemo(
-    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(yAxisDef)),
-    [readOnly, onPatchAxis, yAxisDef]
-  );
-  const canEditDispX = viewTransposed ? yAxisEditable : xAxisEditable;
-  const canEditDispY = viewTransposed ? xAxisEditable : yAxisEditable;
-
-  const commitAxisHeaderEdit = useCallback(async () => {
-    if (!editingHeader || headerCommittedRef.current || !onPatchAxis) return;
-    headerCommittedRef.current = true;
-    const { axis: dispAxis, index, value } = editingHeader;
-    setEditingHeader(null);
-    const parsed = Number.parseFloat(value.trim());
-    if (!Number.isFinite(parsed)) return;
-    const canonAxis: 'x' | 'y' = viewTransposed
-      ? dispAxis === 'x'
-        ? 'y'
-        : 'x'
-      : dispAxis;
-    const axisDef = canonAxis === 'x' ? xAxisDef : yAxisDef;
-    const srcLabels = canonAxis === 'x' ? xLabels : yLabels;
-    if (!axisDef || axisDef.length <= 0 || index < 0 || index >= axisDef.length) return;
-    const nextBreakpoints = Array.from({ length: axisDef.length }, (_, i) => {
-      if (i === index) return parsed;
-      if (axisDef.values && axisDef.values[i] !== undefined && Number.isFinite(axisDef.values[i])) {
-        return axisDef.values[i];
-      }
-      const parsedLbl = Number(String(srcLabels?.[i] ?? '').trim());
-      return Number.isFinite(parsedLbl) ? parsedLbl : i;
-    });
-    try {
-      const ok = await onPatchAxis(
-        canonAxis,
-        nextBreakpoints,
-        false,
-        `Edit ${title} ${canonAxis.toUpperCase()}[${index}]`
-      );
-      if (ok !== false) {
-        showToast(`Updated ${canonAxis.toUpperCase()} axis[${index}] = ${parsed}`);
-      }
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    }
-  }, [editingHeader, onPatchAxis, viewTransposed, xAxisDef, yAxisDef, xLabels, yLabels, title, showToast]);
+  const { formatInitialEditValue, commitEdit, commitAxisHeaderEdit } = useHeatmapCellEdit({
+    title,
+    matrix,
+    rawMatrix,
+    dtype,
+    displayMode,
+    decimals,
+    readOnly,
+    viewTransposed,
+    activeMapMeta,
+    disableArbitraryInput,
+    lookupTable,
+    xAxisDef,
+    yAxisDef,
+    xLabels,
+    yLabels,
+    editingCell,
+    setEditingCell,
+    editingHeader,
+    setEditingHeader,
+    headerCommittedRef,
+    showToast,
+    runWithSyncConfirmation,
+    onChangeMatrix,
+    onPatchCells,
+    onPatchRawCells,
+    onPatchAxis,
+  });
 
   const handleCellMouseDown = useCallback((dr: number, dc: number, e: React.MouseEvent) => {
     if (editingCell) commitEdit();
@@ -891,29 +701,6 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     [previewEnabled, runPreview]
   );
 
-  const previewMatrix: number[][] | null =
-    previewEnabled && previewState?.kind === 'ok' && isPreviewRenderable(previewState.report.smoothed)
-      ? previewState.report.smoothed
-      : null;
-
-  const interpXAxis = useMemo(
-    () => resolveAxisBreakpoints(interpolationAxes?.x ?? null, numCols),
-    [interpolationAxes?.x, numCols]
-  );
-  const interpYAxis = useMemo(
-    () => resolveAxisBreakpoints(interpolationAxes?.y ?? null, numRows),
-    [interpolationAxes?.y, numRows]
-  );
-  const interpMapShape: InterpolatableMap = useMemo(
-    () => ({
-      rows: numRows,
-      cols: numCols,
-      xAxisValues: interpolationAxes?.x ?? null,
-      yAxisValues: interpolationAxes?.y ?? null,
-    }),
-    [numRows, numCols, interpolationAxes?.x, interpolationAxes?.y]
-  );
-
   const handleRunInterpolation = useCallback(async () => {
     const x = Number(interpX);
     const y = Number(interpY);
@@ -940,60 +727,6 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-
-  const dispPreviewMatrix: number[][] | null = useMemo(
-    () => (previewMatrix && viewTransposed ? transposeGrid(previewMatrix) : previewMatrix),
-    [previewMatrix, viewTransposed]
-  );
-
-  const dispHistogramGrid = useMemo(
-    () => (viewTransposed ? transposeGrid(histogramState.grid) : histogramState.grid),
-    [histogramState.grid, viewTransposed]
-  );
-
-  useEffect(() => {
-    if (histogramMode === 'off') return;
-    if (telemetryHistory.length === 0) return;
-    if (lastHistHistoryRef.current === telemetryHistory.length) return;
-    lastHistHistoryRef.current = telemetryHistory.length;
-    setHistogramState(
-      batchBuildZHistogram(
-        interpYAxis.values,
-        interpXAxis.values,
-        telemetryHistory,
-        (f) => f.rpm,
-        (f) => f.map_kpa,
-        histogramChannel
-      )
-    );
-  }, [histogramMode, telemetryHistory, interpYAxis, interpXAxis, histogramChannel]);
-
-  useEffect(() => {
-    if (histogramMode === 'off' || !telemetryLatestFrame) return;
-    if (lastHistFrameRef.current === telemetryLatestFrame) return;
-    lastHistFrameRef.current = telemetryLatestFrame;
-    const zVal = extractTelemetryZValue(telemetryLatestFrame, histogramChannel);
-    if (zVal === null) return;
-    const coord =
-      activeCorrelatedCell ??
-      (numRows > 0 && numCols > 0
-        ? {
-            r: findNearestAxisIndex(interpYAxis.values, telemetryLatestFrame.rpm),
-            c: findNearestAxisIndex(interpXAxis.values, telemetryLatestFrame.map_kpa),
-          }
-        : null);
-    if (!coord) return;
-    setHistogramState((prev) => recordZHistogramCell(prev, coord.r, coord.c, zVal));
-  }, [
-    histogramMode,
-    telemetryLatestFrame,
-    activeCorrelatedCell,
-    histogramChannel,
-    interpYAxis,
-    interpXAxis,
-    numRows,
-    numCols,
-  ]);
 
   const virtualizeRows = dispRows > 48;
   const virtualStartRow = virtualizeRows ? Math.max(0, Math.floor(tableScrollTop / 28) - 8) : 0;
@@ -1137,273 +870,111 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onChangePalette={setPalette}
       />
 
-      {(is1D || showSliceChart) && curveValues.length > 1 && (
-        <div className="border-b border-kiviBorder p-2">
-          <CurveProfileChart
-            title={numCols === 1 && numRows > 1 ? `${title} (Column)` : is1D ? title : `${title} [Row ${yLabels?.[activeSliceRowIdx] ?? activeSliceRowIdx}]`}
-            values={curveValues}
-            baseValues={baseCurveValues}
-            xLabels={curveLabels}
-            xAxisName={numCols === 1 && numRows > 1 ? yAxisName : xAxisName}
-            unit={unit}
-            decimals={decimals}
-            readOnly={readOnly}
-            onPatchPoint={(idx, nextVal) => {
-              const targetR = numCols === 1 && numRows > 1 ? idx : activeSliceRowIdx;
-              const targetC = numCols === 1 && numRows > 1 ? 0 : idx;
-              runWithSyncConfirmation(() => {
-                if (onPatchCells) {
-                  onPatchCells(
-                    [{ row: targetR, col: targetC, value: nextVal }],
-                    `Curve point [${targetR},${targetC}]`
-                  );
-                } else {
-                  const next = matrix.map((r) => [...r]);
-                  if (next[targetR]?.[targetC] !== undefined) {
-                    next[targetR][targetC] = nextVal;
-                    onChangeMatrix(next);
-                  }
-                }
-              });
-            }}
-          />
-        </div>
-      )}
+      <HeatmapTableBody
+        title={title}
+        matrix={matrix}
+        numRows={numRows}
+        numCols={numCols}
+        is1D={is1D}
+        showSliceChart={showSliceChart}
+        curveValues={curveValues}
+        baseCurveValues={baseCurveValues}
+        curveLabels={curveLabels}
+        activeSliceRowIdx={activeSliceRowIdx}
+        xLabels={xLabels}
+        yLabels={yLabels}
+        xAxisName={xAxisName}
+        yAxisName={yAxisName}
+        unit={unit}
+        decimals={decimals}
+        readOnly={readOnly}
+        lookupTable={lookupTable}
+        disableLookupArbitrary={Boolean(disableArbitraryInput || activeMapMeta?.disable_arbitrary_input)}
+        activeSelection={activeSelection}
+        runWithSyncConfirmation={runWithSyncConfirmation}
+        onPatchCells={onPatchCells}
+        onChangeMatrix={onChangeMatrix}
+        tableScrollRef={tableScrollRef}
+        virtualizeRows={virtualizeRows}
+        setTableScrollTop={setTableScrollTop}
+        fillHeight={fillHeight}
+        handleSelectAll={handleSelectAll}
+        dispRows={dispRows}
+        dispCols={dispCols}
+        dispXLabels={dispXLabels}
+        dispYLabels={dispYLabels}
+        dispXAxisName={dispXAxisName}
+        dispYAxisName={dispYAxisName}
+        dispSelection={dispSelection}
+        editingHeader={editingHeader}
+        setEditingHeader={setEditingHeader}
+        headerCommittedRef={headerCommittedRef}
+        canEditDispX={canEditDispX}
+        canEditDispY={canEditDispY}
+        handleColHeaderClick={handleColHeaderClick}
+        commitAxisHeaderEdit={commitAxisHeaderEdit}
+        virtualStartRow={virtualStartRow}
+        virtualEndRow={virtualEndRow}
+        dispMatrix={dispMatrix}
+        dispBaseMatrix={dispBaseMatrix}
+        dispRawMatrix={dispRawMatrix}
+        dispPreviewMatrix={dispPreviewMatrix}
+        dispHistogramGrid={dispHistogramGrid}
+        histogramMode={histogramMode}
+        dtype={dtype}
+        dispAnchorCell={dispAnchorCell}
+        dispEditingCell={dispEditingCell}
+        dispCorrelatedCell={dispCorrelatedCell}
+        hitTraceEnabled={hitTraceEnabled}
+        hitTracer={hitTracer}
+        minVal={minVal}
+        maxVal={maxVal}
+        palette={palette}
+        displayMode={displayMode}
+        handleRowHeaderClick={handleRowHeaderClick}
+        handleCellMouseDown={handleCellMouseDown}
+        handleCellMouseEnter={handleCellMouseEnter}
+        toCanon={toCanon}
+        setEditingCell={setEditingCell}
+        formatInitialEditValue={formatInitialEditValue}
+        commitEdit={commitEdit}
+      />
 
-      {lookupTable && lookupTable.entries.length > 0 && (disableArbitraryInput || activeMapMeta?.disable_arbitrary_input) && (
-        <div
-          data-testid="heatmap-lookup-strip"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviBg/60 px-2.5 py-1.5 text-[11px]"
-        >
-          <span className="font-mono text-kiviSecondary">
-            Lookup Enum ({lookupTable.title || lookupTable.id}) — arbitrary entry disabled:
-          </span>
-          <select
-            aria-label="Apply lookup entry to selection"
-            data-testid="table-lookup-select"
-            disabled={readOnly}
-            value=""
-            onChange={(e) => {
-              const num = parseFlexibleNumericInput(e.target.value);
-              if (num === null) return;
-              const val = Number(num.toFixed(decimals));
-              runWithSyncConfirmation(() => {
-                const edits: Array<{ row: number; col: number; value: number }> = [];
-                for (let r = activeSelection.minR; r <= activeSelection.maxR; r++) {
-                  for (let c = activeSelection.minC; c <= activeSelection.maxC; c++) {
-                    edits.push({ row: r, col: c, value: val });
-                  }
-                }
-                if (edits.length === 0) return;
-                if (onPatchCells) {
-                  onPatchCells(edits, `Lookup ${title}`);
-                } else {
-                  const next = matrix.map((row) => [...row]);
-                  for (const ed of edits) {
-                    if (next[ed.row]?.[ed.col] !== undefined) next[ed.row][ed.col] = ed.value;
-                  }
-                  onChangeMatrix(next);
-                }
-              });
-            }}
-            className="h-7 rounded border border-kiviBorder bg-kiviSurface px-2 font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
-          >
-            <option value="">Pick enum value for selection...</option>
-            {lookupTable.entries.map((entry, idx) => (
-              <option key={`${entry.input}-${idx}`} value={entry.input}>
-                {entry.output} ({entry.input})
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
-      <div
-        ref={tableScrollRef}
-        onScroll={(e) => {
-          if (virtualizeRows) setTableScrollTop(e.currentTarget.scrollTop);
-        }}
-        className={`relative min-w-0 overflow-auto select-none p-1 ${
-          fillHeight ? 'min-h-0 flex-1' : 'max-h-[540px]'
-        }`}
-      >
-        <table className="w-max min-w-full border-collapse text-center font-mono text-xs">
-          <thead>
-            <tr>
-              <th
-                onClick={handleSelectAll}
-                title="Click to select entire matrix [Ctrl+A]"
-                className="sticky top-0 left-0 z-30 min-w-[68px] whitespace-nowrap border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[11px] text-kiviSecondary cursor-pointer hover:bg-kiviElevated hover:text-kiviInk transition-colors"
-              >
-                <div className="flex flex-col items-center leading-tight">
-                  <span className="text-[10px] text-kiviSecondary">{dispYAxisName}</span>
-                  <span className="text-[9px] text-kiviMuted">\ {dispXAxisName}</span>
-                </div>
-              </th>
-              <HeatmapColumnHeaders
-                dispCols={dispCols}
-                dispXLabels={dispXLabels}
-                dispXAxisName={dispXAxisName}
-                dispSelection={dispSelection}
-                editingHeader={editingHeader}
-                setEditingHeader={setEditingHeader}
-                headerCommittedRef={headerCommittedRef}
-                canEditDispX={canEditDispX}
-                handleColHeaderClick={handleColHeaderClick}
-                commitAxisHeaderEdit={commitAxisHeaderEdit}
-              />
-            </tr>
-          </thead>
-
-          <tbody>
-            {virtualizeRows && virtualStartRow > 0 && (
-              <tr aria-hidden="true">
-                <td colSpan={dispCols + 1} style={{ height: `${virtualStartRow * 28}px`, padding: 0, border: 0 }} />
-              </tr>
-            )}
-            {dispMatrix.slice(virtualStartRow, virtualEndRow + 1).map((row, sliceIdx) => {
-              const rIdx = virtualStartRow + sliceIdx;
-              const yLabel = dispYLabels?.[rIdx] ?? `${rIdx}`;
-              const selProps = rowSelectionProps(dispSelection, rIdx);
-              const isEditingYHdr = editingHeader?.axis === 'y' && editingHeader.index === rIdx;
-              return (
-                <HeatmapRow
-                  key={rIdx}
-                  row={row}
-                  baseRow={dispBaseMatrix?.[rIdx]}
-                  rawRow={dispRawMatrix?.[rIdx]}
-                  previewRow={dispPreviewMatrix?.[rIdx]}
-                  histogramRow={dispHistogramGrid[rIdx]}
-                  histogramMode={histogramMode}
-                  dtype={dtype}
-                  rIdx={rIdx}
-                  yLabel={yLabel}
-                  yAxisName={dispYAxisName}
-                  isRowInSelection={selProps.isRowInSelection}
-                  selectionMinC={selProps.selectionMinC}
-                  selectionMaxC={selProps.selectionMaxC}
-                  anchorCol={dispAnchorCell?.r === rIdx ? dispAnchorCell.c : null}
-                  editingCol={dispEditingCell?.r === rIdx ? dispEditingCell.c : null}
-                  editingValue={dispEditingCell?.r === rIdx ? dispEditingCell.value : ''}
-                  correlatedCol={dispCorrelatedCell?.r === rIdx ? dispCorrelatedCell.c : null}
-                  hitTraceEnabled={hitTraceEnabled}
-                  hitTracer={hitTracer}
-                  minVal={minVal}
-                  maxVal={maxVal}
-                  palette={palette}
-                  displayMode={displayMode}
-                  decimals={decimals}
-                  readOnly={readOnly}
-                  onRowHeaderClick={handleRowHeaderClick}
-                  onCellMouseDown={handleCellMouseDown}
-                  onCellMouseEnter={handleCellMouseEnter}
-                  onStartEdit={(dr, dc, v) => {
-                    const canon = toCanon(dr, dc);
-                    setEditingCell({
-                      r: canon.r,
-                      c: canon.c,
-                      value: formatInitialEditValue(canon.r, canon.c, v),
-                    });
-                  }}
-                  onChangeEditingValue={(value) =>
-                    setEditingCell((prev) => (prev ? { ...prev, value } : null))
-                  }
-                  onCommitEdit={commitEdit}
-                  canEditYHeader={canEditDispY}
-                  editingYHeader={isEditingYHdr}
-                  editingYHeaderValue={isEditingYHdr ? editingHeader.value : ''}
-                  onStartEditYHeader={(rowIdx, curLbl) => {
-                    headerCommittedRef.current = false;
-                    setEditingHeader({ axis: 'y', index: rowIdx, value: String(curLbl) });
-                  }}
-                  onChangeYHeaderValue={(value) =>
-                    setEditingHeader((prev) => (prev ? { ...prev, value } : null))
-                  }
-                  onCommitYHeader={() => void commitAxisHeaderEdit()}
-                  onCancelYHeader={() => {
-                    headerCommittedRef.current = true;
-                    setEditingHeader(null);
-                  }}
-                />
-              );
-            })}
-            {virtualizeRows && virtualEndRow < dispRows - 1 && (
-              <tr aria-hidden="true">
-                <td
-                  colSpan={dispCols + 1}
-                  style={{ height: `${(dispRows - 1 - virtualEndRow) * 28}px`, padding: 0, border: 0 }}
-                />
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-
-      <HeatmapSyncConfirmBanner
+      <HeatmapModalStack
+        title={title}
+        decimals={decimals}
+        toastMessage={toastMessage}
+        selectionStats={selectionStats}
         syncPeerInfo={syncPeerInfo}
         pendingSyncAction={pendingSyncAction}
         setSyncConfirmed={setSyncConfirmed}
         setPendingSyncAction={setPendingSyncAction}
         setPromptBeforeSyncGroup={setPromptBeforeSyncGroup}
-      />
-
-      <HeatmapFooterBar
-        selectionStats={selectionStats}
-        decimals={decimals}
-        toastMessage={toastMessage}
-      />
-
-      <HeatmapDialogs
         isPercentModalOpen={isPercentModalOpen}
         percentInput={percentInput}
-        selectedCellCount={selectionStats?.count ?? 1}
-        onChangePercentInput={setPercentInput}
-        onApplyPercentage={handleApplyPercentage}
-        onClosePercentModal={() => setIsPercentModalOpen(false)}
+        setPercentInput={setPercentInput}
+        handleApplyPercentage={handleApplyPercentage}
+        setIsPercentModalOpen={setIsPercentModalOpen}
         isPasteSpecialOpen={isPasteSpecialOpen}
         pasteSpecialMode={pasteSpecialMode}
         pasteSpecialValue={pasteSpecialValue}
-        onChangePasteSpecialMode={setPasteSpecialMode}
-        onChangePasteSpecialValue={setPasteSpecialValue}
-        onRunPasteSpecial={(mode, val) => void handlePasteSpecial(mode, val)}
-        onClosePasteSpecial={() => setIsPasteSpecialOpen(false)}
-      />
-
-      <AxisRescaleDialog
-        open={isAxisRescaleOpen}
-        mapTitle={title}
+        setPasteSpecialMode={setPasteSpecialMode}
+        setPasteSpecialValue={setPasteSpecialValue}
+        handlePasteSpecial={handlePasteSpecial}
+        setIsPasteSpecialOpen={setIsPasteSpecialOpen}
+        isAxisRescaleOpen={isAxisRescaleOpen}
         xAxisDef={xAxisDef}
         yAxisDef={yAxisDef}
         xLabels={xLabels}
         yLabels={yLabels}
-        onApply={async (axisKind, newBreakpoints, resampleZ) => {
-          if (!onPatchAxis) return;
-          const ok = await onPatchAxis(
-            axisKind,
-            newBreakpoints,
-            resampleZ,
-            resampleZ
-              ? `Rescale ${title} ${axisKind.toUpperCase()} + Resample Z`
-              : `Edit ${title} ${axisKind.toUpperCase()} Axis`
-          );
-          if (ok !== false) {
-            showToast(
-              resampleZ
-                ? `Rescaled ${axisKind.toUpperCase()} axis & resampled Z`
-                : `Updated ${axisKind.toUpperCase()} axis breakpoints`
-            );
-          }
-        }}
-        onClose={() => setIsAxisRescaleOpen(false)}
-      />
-
-      <HeatmapSetConstantDialog
+        onPatchAxis={onPatchAxis}
+        showToast={showToast}
+        setIsAxisRescaleOpen={setIsAxisRescaleOpen}
         setConstantPresence={setConstantPresence}
         setIsSetConstantOpen={setIsSetConstantOpen}
         handleApplySetConstant={handleApplySetConstant}
         constantInput={constantInput}
         setConstantInput={setConstantInput}
-        selectedCount={selectionStats?.count ?? 1}
       />
     </div>
   );
