@@ -474,6 +474,12 @@ fn validate_matrix_bounds(
     mem: &MemoryMap,
     bytes_per_elem: usize,
 ) -> Result<(), String> {
+    if map_def.rows > MAX_UI_MATRIX_CELLS || map_def.cols > MAX_UI_MATRIX_CELLS {
+        return Err(format!(
+            "Map dimensions {}x{} exceeds IPC limit {MAX_UI_MATRIX_CELLS}",
+            map_def.rows, map_def.cols
+        ));
+    }
     let total_cells = map_def
         .rows
         .checked_mul(map_def.cols)

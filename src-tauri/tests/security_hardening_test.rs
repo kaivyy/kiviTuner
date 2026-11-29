@@ -25,6 +25,18 @@ fn rejects_missing_or_mismatched_sha256_and_unsafe_filenames() {
     assert!(!is_allowed_release_url_strict(
         "https://release-assets.githubusercontent.com/unrelated/evil.exe"
     ));
+    assert!(!is_allowed_release_url_strict(
+        "https://github.com/kaivyy/kiviTuner/../../attacker/repo/releases/download/v1/evil.exe"
+    ));
+    assert!(!is_allowed_release_url_strict(
+        "https://github.com/kaivyy/kiviTuner@evil.com/evil.exe"
+    ));
+    assert!(!is_allowed_release_url_strict(
+        "https://github.com/kaivyy/kiviTuner/%2e%2e/attacker/evil.exe"
+    ));
+    assert!(!is_allowed_release_url_strict(
+        "https://github.com/kaivyy/kiviTuner\\evil.exe"
+    ));
     assert!(is_allowed_release_url_strict(
         "https://github.com/kaivyy/kiviTuner/releases/download/v0.1.3/kivituner_0.1.3_amd64.deb"
     ));
@@ -65,6 +77,34 @@ fn rejects_unbounded_ipc_map_dimensions_before_allocation() {
     };
     let err2 = extract_matrix_from_mem_with_context(&over_limit, &mem, &[], 0).unwrap_err();
     assert!(err2.contains("exceeds"), "got: {err2}");
+
+    let zero_col_huge = MapDef {
+        id: "dos_zero_col".into(),
+        name: "dos_zero_col".into(),
+        rows: 1_000_000,
+        cols: 0,
+        address: 0,
+        dtype: DType::U8,
+        endian: Endian::Little,
+        scaling: Scaling::default(),
+        ..Default::default()
+    };
+    let err_zero_col = extract_matrix_from_mem_with_context(&zero_col_huge, &mem, &[], 0).unwrap_err();
+    assert!(err_zero_col.contains("exceeds"), "got: {err_zero_col}");
+
+    let zero_row_huge = MapDef {
+        id: "dos_zero_row".into(),
+        name: "dos_zero_row".into(),
+        rows: 0,
+        cols: 1_000_000,
+        address: 0,
+        dtype: DType::U8,
+        endian: Endian::Little,
+        scaling: Scaling::default(),
+        ..Default::default()
+    };
+    let err_zero_row = extract_matrix_from_mem_with_context(&zero_row_huge, &mem, &[], 0).unwrap_err();
+    assert!(err_zero_row.contains("exceeds"), "got: {err_zero_row}");
 }
 
 #[test]

@@ -227,9 +227,29 @@ pub fn has_signed_updater_config(app: &AppHandle) -> bool {
 
 /// Restricts update downloads and manifests to official `kaivyy/kiviTuner` GitHub endpoints.
 pub fn is_allowed_release_url_strict(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let target = rest.split(['?', '#']).next().unwrap_or("");
+    if target.contains('@') || target.contains('\\') {
+        return false;
+    }
+    let Some((authority, path)) = target.split_once('/') else {
+        return false;
+    };
+    if authority.is_empty() {
+        return false;
+    }
+    let lower_target = target.to_ascii_lowercase();
+    if lower_target.contains("%2e") || lower_target.contains("%2f") || lower_target.contains("%5c")
+    {
+        return false;
+    }
+    if path.split('/').any(|seg| seg == ".." || seg == ".") {
+        return false;
+    }
     url.starts_with("https://github.com/kaivyy/kiviTuner/")
         || url.starts_with("https://api.github.com/repos/kaivyy/kiviTuner/")
-        || url.starts_with("https://github.com/kaivyy/kiviTuner/releases/download/")
 }
 
 /// Strips path components and rejects filenames outside `[A-Za-z0-9._-]`.
@@ -372,21 +392,30 @@ pub async fn download_and_install_update(
 
     let clean_name = sanitize_asset_filename_strict(&asset_name)
         .ok_or_else(|| "Invalid asset filename".to_string())?;
-    let update_dir = app
-        .path()
-        .app_cache_dir()
-        .unwrap_or_else(|_| {
-            std::env::temp_dir().join(format!("kivituner-updates-{}", std::process::id()))
-        })
-        .join("updates");
+    let (base_dir, used_temp_fallback) = match app.path().app_cache_dir() {
+        Ok(dir) => (dir, false),
+        Err(_) => (
+            std::env::temp_dir().join(format!("kivituner-updates-{}", std::process::id())),
+            true,
+        ),
+    };
+    let update_dir = base_dir.join("updates");
     std::fs::create_dir_all(&update_dir)
         .map_err(|e| format!("failed to prepare update directory: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        if used_temp_fallback {
+            std::fs::set_permissions(&base_dir, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| {
+                    format!("failed to restrict update parent directory permissions: {e}")
+                })?;
+        }
         std::fs::set_permissions(&update_dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("failed to restrict update directory permissions: {e}"))?;
     }
+    #[cfg(not(unix))]
+    let _ = used_temp_fallback;
     let dest_path = update_dir.join(&clean_name);
 
     let client = build_http_client(300)?;
@@ -408,6 +437,10 @@ pub async fn download_and_install_update(
     } else {
         None
     };
+    let expected_sha = expected_sha
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Update blocked: SHA-256 manifest is missing or unavailable".to_string())?;
 
     let resp = client
         .get(&asset_url)
@@ -445,7 +478,7 @@ pub async fn download_and_install_update(
     drop(file);
 
     let digest_hex = format!("{:x}", hasher.finalize());
-    if let Err(err) = verify_required_sha256(expected_sha.as_deref(), &digest_hex) {
+    if let Err(err) = verify_required_sha256(Some(&expected_sha), &digest_hex) {
         let _ = std::fs::remove_file(&part_path);
         return Err(err);
     }

@@ -300,17 +300,21 @@ pub fn revert_map_cells_to_original_inner(
         Some(list) if !list.is_empty() => list.to_vec(),
         Some(_) => Vec::new(),
         None => {
-            let total = map_def.rows.saturating_mul(map_def.cols).min(65_536);
-            let mut all = Vec::with_capacity(total);
-            'rows: for r in 0..map_def.rows {
-                for c in 0..map_def.cols {
-                    if all.len() >= 65_536 {
-                        break 'rows;
+            if map_def.rows == 0 || map_def.cols == 0 {
+                Vec::new()
+            } else {
+                let total = map_def.rows.saturating_mul(map_def.cols).min(65_536);
+                let mut all = Vec::with_capacity(total);
+                'rows: for r in 0..map_def.rows {
+                    for c in 0..map_def.cols {
+                        if all.len() >= 65_536 {
+                            break 'rows;
+                        }
+                        all.push((r, c));
                     }
-                    all.push((r, c));
                 }
+                all
             }
-            all
         }
     };
 
