@@ -10,12 +10,14 @@ fn min_max_pair(vals: &[f64]) -> Option<(f64, f64)> {
 
 fn read_u16_vec(slice: &[u8], be: bool) -> Vec<f64> {
     slice
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|c| {
             if be {
-                u16::from_be_bytes([c[0], c[1]]) as f64
+                u16::from_be_bytes(*c) as f64
             } else {
-                u16::from_le_bytes([c[0], c[1]]) as f64
+                u16::from_le_bytes(*c) as f64
             }
         })
         .collect()
@@ -70,20 +72,20 @@ pub fn pair_axes(rom: &[u8], table: &mut DiscoveredFullTable) {
                         (min_max_pair(&x_vals), min_max_pair(&y_vals))
                     {
                         let end_kind = if be { Endianness::BigEndian } else { Endianness::LittleEndian };
-                        let x_unit = if x_hi >= 4000.0 && x_hi <= 45000.0 {
+                        let x_unit = if (4000.0..=45000.0).contains(&x_hi) {
                             "Engine Speed (RPM)"
                         } else if (!be && x_hi > 35000.0) || (be && x_hi <= 20000.0) {
                             "Throttle Position / TPS (%)"
-                        } else if x_hi >= 30000.0 && x_lo >= 7000.0 && x_lo <= 8500.0 || (be && x_hi > 20000.0) {
+                        } else if x_hi >= 30000.0 && (7000.0..=8500.0).contains(&x_lo) || (be && x_hi > 20000.0) {
                             "Manifold Pressure / Vacuum (kPa)"
                         } else {
                             "Throttle / Load Axis"
                         };
-                        let y_unit = if y_hi >= 4000.0 && y_hi <= 45000.0 {
+                        let y_unit = if (4000.0..=45000.0).contains(&y_hi) {
                             "Engine Speed (RPM)"
                         } else if (!be && y_hi > 35000.0) || (be && y_hi <= 20000.0 && y_hi < 4000.0) {
                             "Throttle Position / TPS (%)"
-                        } else if (y_hi >= 30000.0 && y_lo >= 7000.0 && y_lo <= 8500.0) || (be && y_hi > 20000.0) {
+                        } else if (y_hi >= 30000.0 && (7000.0..=8500.0).contains(&y_lo)) || (be && y_hi > 20000.0) {
                             "Manifold Pressure / Vacuum (kPa)"
                         } else {
                             "Engine Speed / Row Axis"
@@ -238,7 +240,7 @@ pub fn pair_axes(rom: &[u8], table: &mut DiscoveredFullTable) {
                         continue;
                     }
                     let Some((y_lo, y_hi)) = min_max_pair(&y_vals) else { continue; };
-                    if !(y_hi >= 4000.0 && y_hi <= 20000.0 && (y_hi - y_lo) >= 2000.0) {
+                    if !((4000.0..=20000.0).contains(&y_hi) && (y_hi - y_lo) >= 2000.0) {
                         continue;
                     }
                     let x_cands = [
@@ -316,7 +318,7 @@ pub fn pair_axes(rom: &[u8], table: &mut DiscoveredFullTable) {
                 let vals = read_u16_vec(&rom[off..off + x_size_bytes], is_be);
                 if is_monotonic(&vals) {
                     if let Some((lo, hi)) = min_max_pair(&vals) {
-                        if (hi >= 400.0 && hi <= 10000.0 && (hi - lo) >= 500.0) || (hi >= 50.0 && hi <= 500.0) {
+                        if ((400.0..=10000.0).contains(&hi) && (hi - lo) >= 500.0) || (50.0..=500.0).contains(&hi) {
                             matched_x = Some(DiscoveredAxis {
                                 address: off,
                                 points_count: cols,
@@ -340,7 +342,7 @@ pub fn pair_axes(rom: &[u8], table: &mut DiscoveredFullTable) {
                 let vals = read_u16_vec(&rom[off..off + y_size_bytes], is_be);
                 if is_monotonic(&vals) {
                     if let Some((lo, hi)) = min_max_pair(&vals) {
-                        if (hi >= 500.0 && hi <= 45000.0 && (hi - lo) >= 500.0) || (hi >= 50.0 && hi <= 500.0) {
+                        if ((500.0..=45000.0).contains(&hi) && (hi - lo) >= 500.0) || (50.0..=500.0).contains(&hi) {
                             matched_y = Some(DiscoveredAxis {
                                 address: off,
                                 points_count: rows,

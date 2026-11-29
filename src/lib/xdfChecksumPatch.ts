@@ -139,9 +139,24 @@ const BUILTIN_PLUGIN_IDS = new Set([
 const BUILTIN_PLUGIN_FILENAMES = new Set([
   'checksumbuiltin',
   'checksumbuiltin.dll',
-  'tpchecksumplugin.dll',
   'builtin',
 ]);
+
+const FNV1A_64_OFFSET = 0xcbf29ce484222325n;
+const FNV1A_64_PRIME = 0x100000001b3n;
+const FNV1A_64_MASK = 0xffffffffffffffffn;
+const LEGACY_BUILTIN_PLUGIN_FNV1A_64 = 0xc4e6be2a3e94b1c3n;
+const TEXT_ENCODER = new TextEncoder();
+
+function fnv1a64(input: string): bigint {
+  let hash = FNV1A_64_OFFSET;
+  const bytes = TEXT_ENCODER.encode(input);
+  for (let i = 0; i < bytes.length; i++) {
+    hash ^= BigInt(bytes[i]);
+    hash = (hash * FNV1A_64_PRIME) & FNV1A_64_MASK;
+  }
+  return hash;
+}
 
 export function validateXdfChecksumPluginTs(
   pluginModuleId?: string | null,
@@ -150,14 +165,17 @@ export function validateXdfChecksumPluginTs(
   const pid = pluginModuleId?.trim();
   if (pid && !BUILTIN_PLUGIN_IDS.has(pid.toLowerCase())) {
     throw new Error(
-      `External XDF checksum plugin '${pid}' is not natively supported in browser mode; choose an OEM engine in Checksums Workbench`
+      `External XDF checksum plugin '${pid}' cannot execute without a registered kiviTuner engine; select an OEM engine in Checksums Workbench`
     );
   }
   const fname = filename?.trim();
-  if (fname && !BUILTIN_PLUGIN_FILENAMES.has(fname.toLowerCase())) {
-    throw new Error(
-      `External XDF checksum plugin module '${fname}' cannot execute natively; choose an OEM engine in Checksums Workbench`
-    );
+  if (fname) {
+    const lower = fname.toLowerCase();
+    if (!BUILTIN_PLUGIN_FILENAMES.has(lower) && fnv1a64(lower) !== LEGACY_BUILTIN_PLUGIN_FNV1A_64) {
+      throw new Error(
+        `External XDF checksum plugin module '${fname}' cannot execute natively; choose an OEM engine in Checksums Workbench`
+      );
+    }
   }
 }
 

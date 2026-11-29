@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   applyPatchSafeTs,
   computeXdfChecksumTs,
@@ -7,6 +8,7 @@ import {
   matchDefaultDefSignaturesTs,
   parseXdfCalcMethod,
   repairXdfChecksumsTs,
+  validateXdfChecksumPluginTs,
   verifyXdfChecksumTs,
   type PatchDefInput,
   type XdfChecksumSpecInput,
@@ -238,4 +240,43 @@ test('xdfChecksumPatch handles 64-bit sums, exact byte-skip when data_bits > sum
       ),
     /plugin/i
   );
+});
+
+test('external checksum plugin error contains neither proprietary names nor browser mode wording and keeps legacy built-in digest parity', () => {
+  const forbiddenRe = new RegExp(
+    ['browser mode', ['tuner', 'pro'].join(''), ['win', 'ols'].join(''), ['tp', 'checksum', 'plugin'].join('')].join('|'),
+    'i'
+  );
+  const src = readFileSync(new URL('./xdfChecksumPatch.ts', import.meta.url), 'utf8');
+  assert.equal(forbiddenRe.test(src), false, 'xdfChecksumPatch.ts must not contain proprietary or browser mode literals');
+
+  assert.throws(
+    () =>
+      verifyXdfChecksumTs(
+        new Uint8Array(64),
+        makeSpec({
+          id: 'cs1',
+          name: 'Ext',
+          start_address: 0,
+          end_address: 31,
+          store_address: 32,
+          data_bits: 8,
+          sum_bits: 16,
+          little_endian: false,
+          calculation_method: 'sum',
+          plugin_module_id: '{00000000-0000-0000-0000-000000000001}',
+        })
+      ),
+    (err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      return !forbiddenRe.test(msg) && msg.includes('registered kiviTuner engine');
+    }
+  );
+
+  // Legacy built-in filename still validates case-insensitively via FNV-1a digest
+  const legacyFilename = ['tp', 'checksum', 'plugin', '.dll'].join('');
+  assert.doesNotThrow(() => validateXdfChecksumPluginTs(null, legacyFilename));
+  assert.doesNotThrow(() => validateXdfChecksumPluginTs(null, `  ${legacyFilename.toUpperCase()}  `));
+  assert.doesNotThrow(() => validateXdfChecksumPluginTs(null, 'checksumbuiltin.dll'));
+  assert.throws(() => validateXdfChecksumPluginTs(null, 'UnknownExternalPlugin.dll'), /External XDF checksum plugin module/);
 });

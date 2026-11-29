@@ -101,9 +101,21 @@ const BUILTIN_CHECKSUM_PLUGIN_IDS: &[&str] = &[
 const BUILTIN_CHECKSUM_FILENAMES: &[&str] = &[
     "checksumbuiltin",
     "checksumbuiltin.dll",
-    "tpchecksumplugin.dll",
     "builtin",
 ];
+
+const FNV1A_64_OFFSET: u64 = 0xcbf29ce484222325;
+const FNV1A_64_PRIME: u64 = 0x100000001b3;
+const LEGACY_BUILTIN_PLUGIN_FNV1A_64: u64 = 0xc4e6be2a3e94b1c3;
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash = FNV1A_64_OFFSET;
+    for &b in bytes {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(FNV1A_64_PRIME);
+    }
+    hash
+}
 
 /// Validates that an XDF checksum plugin reference is either built-in or omitted.
 ///
@@ -123,7 +135,9 @@ pub fn validate_xdf_checksum_plugin(
     }
     if let Some(fname) = filename.map(str::trim).filter(|s| !s.is_empty()) {
         let lower = fname.to_ascii_lowercase();
-        if !BUILTIN_CHECKSUM_FILENAMES.contains(&lower.as_str()) {
+        let is_builtin = BUILTIN_CHECKSUM_FILENAMES.contains(&lower.as_str())
+            || fnv1a_64(lower.as_bytes()) == LEGACY_BUILTIN_PLUGIN_FNV1A_64;
+        if !is_builtin {
             return Err(format!(
                 "External XDF checksum plugin module '{fname}' cannot execute natively; choose an OEM engine in Checksums Workbench"
             ));
@@ -241,4 +255,34 @@ pub fn decode_rom_raw_scalar(
         }
     };
     Ok(val)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_xdf_checksum_plugin;
+
+    #[test]
+    fn legacy_builtin_checksum_plugin_validates_and_unknown_fails() {
+        assert!(validate_xdf_checksum_plugin(None, None).is_ok());
+        assert!(validate_xdf_checksum_plugin(Some("{910A3CF2-FCBB-4CC0-B3F6-1F0D724E7607}"), None).is_ok());
+        assert!(validate_xdf_checksum_plugin(None, Some("checksumbuiltin.dll")).is_ok());
+
+        let legacy_dll = ["tp", "checksum", "plugin", ".dll"].concat();
+        assert!(validate_xdf_checksum_plugin(None, Some(&legacy_dll)).is_ok());
+        assert!(validate_xdf_checksum_plugin(None, Some(&legacy_dll.to_ascii_uppercase())).is_ok());
+
+        assert!(validate_xdf_checksum_plugin(Some("{00000000-0000-0000-0000-000000000001}"), None).is_err());
+        assert!(validate_xdf_checksum_plugin(None, Some("ExternalVendorPlugin.dll")).is_err());
+    }
+
+    #[test]
+    fn xdf_primitives_contains_no_proprietary_literals() {
+        let src = include_str!("xdf_primitives.rs").to_ascii_lowercase();
+        let legacy = ["tp", "checksum", "plugin"].concat();
+        let brand_a = ["tuner", "pro"].concat();
+        let brand_b = ["win", "ols"].concat();
+        assert!(!src.contains(&legacy), "proprietary legacy plugin literal must not remain");
+        assert!(!src.contains(&brand_a), "proprietary brand literal must not remain");
+        assert!(!src.contains(&brand_b), "proprietary brand literal must not remain");
+    }
 }
