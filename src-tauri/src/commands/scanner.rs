@@ -236,10 +236,9 @@ pub fn blind_automap_v2_with_options_inner(
     include_flat: bool,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
     use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
-    use kivi_scanner::blind_v2::{
-        blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options,
-    };
-    use kivi_scanner::map_classifier::MapClassifierDb;
+    use kivi_scanner::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates};
+    use kivi_scanner::blind_v3::build_guided_blind_v2_options;
+    use kivi_scanner::rule_distiller::load_merged_v3_db;
 
     if rom.is_empty() {
         return Err("No ROM data to scan".to_string());
@@ -251,20 +250,16 @@ pub fn blind_automap_v2_with_options_inner(
         return Err("max_tables must be at least 1 when provided".to_string());
     }
 
-    let opts = BlindV2Options {
-        include_8bit,
-        include_32bit,
+    let (_, opts) = build_guided_blind_v2_options(
+        rom,
         include_curves,
-        ..Default::default()
-    };
+        Some(include_8bit),
+        Some(include_32bit),
+    );
     let discovered = blind_discover_v2(rom, &opts);
     let candidates = select_top_blind_v2_candidates(discovered, max_tables, include_flat);
-    let starter_db = MapClassifierDb::builtin_starter_db();
-    Ok(blind_v2_candidates_to_tables(
-        rom,
-        &candidates,
-        Some(&starter_db),
-    ))
+    let db = load_merged_v3_db(None);
+    Ok(blind_v2_candidates_to_tables(rom, &candidates, Some(&db)))
 }
 
 /// Runs the multi-width, bidirectional `Blind V2` scanner enriched with semantic classification.
@@ -326,6 +321,7 @@ pub fn blind_automap_v2_workspace(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn blind_automap_v2_stream(
     include_curves: bool,
     include_8bit: bool,
@@ -333,6 +329,7 @@ pub async fn blind_automap_v2_stream(
     max_tables: Option<usize>,
     include_flat: Option<bool>,
     on_progress: tauri::ipc::Channel<ScanProgressEvent>,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
     let (snapshot, start_rom_rev) = {
@@ -347,38 +344,41 @@ pub async fn blind_automap_v2_stream(
     if max_tables == Some(0) {
         return Err("max_tables must be at least 1 when provided".to_string());
     }
+    let custom_rules_json = super::scanner_v3::app_custom_rules_path(&app)
+        .ok()
+        .as_deref()
+        .and_then(super::scanner_v3::load_custom_rules_json_at);
     let _ = on_progress.send(ScanProgressEvent {
         stage: "discover".to_string(),
         percent: 20,
-        message: format!("Scanning {} bytes for maps and axes", snapshot.len()),
+        message: format!("Scanning {} bytes with Blind V3 priors", snapshot.len()),
     });
     let progress = on_progress.clone();
     let keep_flat = include_flat.unwrap_or(false);
     let tables = tauri::async_runtime::spawn_blocking(move || {
         use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
-        use kivi_scanner::blind_v2::{
-            blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options,
-        };
-        use kivi_scanner::map_classifier::MapClassifierDb;
+        use kivi_scanner::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates};
+        use kivi_scanner::blind_v3::build_guided_blind_v2_options;
+        use kivi_scanner::rule_distiller::load_merged_v3_db;
 
-        let opts = BlindV2Options {
-            include_8bit,
-            include_32bit,
+        let (_, opts) = build_guided_blind_v2_options(
+            &snapshot,
             include_curves,
-            ..Default::default()
-        };
+            Some(include_8bit),
+            Some(include_32bit),
+        );
         let discovered = blind_discover_v2(&snapshot, &opts);
         let candidates = select_top_blind_v2_candidates(discovered, max_tables, keep_flat);
         let _ = progress.send(ScanProgressEvent {
             stage: "classify".to_string(),
             percent: 75,
-            message: format!("Classifying {} candidate regions", candidates.len()),
+            message: format!("Classifying {} candidate regions (V3 rulepack)", candidates.len()),
         });
-        let starter_db = MapClassifierDb::builtin_starter_db();
-        blind_v2_candidates_to_tables(&snapshot, &candidates, Some(&starter_db))
+        let db = load_merged_v3_db(custom_rules_json.as_deref());
+        blind_v2_candidates_to_tables(&snapshot, &candidates, Some(&db))
     })
     .await
-    .map_err(|e| format!("Blind V2 scanner failed: {e}"))?;
+    .map_err(|e| format!("Blind V3 scanner failed: {e}"))?;
 
     let is_stale = state.revisions().rom_revision != start_rom_rev;
     let _ = on_progress.send(ScanProgressEvent {
@@ -585,11 +585,12 @@ pub fn classify_blind_tables_inner(
     rules_json: Option<&str>,
 ) -> Result<Vec<Option<kivi_scanner::map_classifier::MapClassification>>, String> {
     use kivi_scanner::map_classifier::{classify_blind_table, MapClassifierDb};
+    use kivi_scanner::rule_distiller::load_merged_v3_db;
 
     let db = match rules_json {
         Some(raw) => MapClassifierDb::from_json_str(raw)
             .map_err(|e| format!("Invalid map classifier rules JSON: {e}"))?,
-        None => MapClassifierDb::builtin_starter_db(),
+        None => load_merged_v3_db(None),
     };
     Ok(tables
         .iter()
@@ -611,14 +612,42 @@ pub fn classify_blind_tables_workspace(
     tables: Vec<kivi_scanner::blind_automap::BlindTable>,
     use_workspace_rom: Option<bool>,
     rules_json: Option<String>,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<Option<kivi_scanner::map_classifier::MapClassification>>, String> {
+    let custom_fallback;
+    let effective_rules = if rules_json.is_some() {
+        rules_json.as_deref()
+    } else {
+        custom_fallback = super::scanner_v3::app_custom_rules_path(&app)
+            .ok()
+            .as_deref()
+            .and_then(super::scanner_v3::load_custom_rules_json_at);
+        if custom_fallback.is_some() {
+            let db = kivi_scanner::rule_distiller::load_merged_v3_db(custom_fallback.as_deref());
+            let rom_guard = if use_workspace_rom.unwrap_or(true) {
+                Some(super::lock_or_err(&state.memory, "memory")?)
+            } else {
+                None
+            };
+            let rom_slice = rom_guard.as_ref().and_then(|g| g.as_ref().map(|m| m.as_slice()));
+            if use_workspace_rom.unwrap_or(true) && rom_slice.is_none() {
+                return Err("No binary loaded".to_string());
+            }
+            return Ok(tables
+                .iter()
+                .map(|t| kivi_scanner::map_classifier::classify_blind_table(t, rom_slice, &db))
+                .collect());
+        }
+        None
+    };
+
     if use_workspace_rom.unwrap_or(true) {
         let guard = super::lock_or_err(&state.memory, "memory")?;
         let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        return classify_blind_tables_inner(&tables, Some(mem.as_slice()), rules_json.as_deref());
+        return classify_blind_tables_inner(&tables, Some(mem.as_slice()), effective_rules);
     }
-    classify_blind_tables_inner(&tables, None, rules_json.as_deref())
+    classify_blind_tables_inner(&tables, None, effective_rules)
 }
 
 #[derive(serde::Deserialize)]
