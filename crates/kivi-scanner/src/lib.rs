@@ -12,6 +12,7 @@ pub mod axis_pair;
 pub mod axis_anchored;
 pub mod blind_automap;
 pub mod blind_v2;
+pub mod blind_v3;
 pub mod boundary_snap;
 pub mod calibration_script;
 pub mod code_xref;
