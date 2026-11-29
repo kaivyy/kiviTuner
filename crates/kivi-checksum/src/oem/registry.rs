@@ -2,7 +2,7 @@
 //! motorcycle engines (`multi_ecu::*`) without duplicating any implementation.
 
 use super::{
-    asia_and_trionic, bosch_edc15, bosch_edc16, gm_pcm, siemens_bmw, simos_vag_dsg,
+    asia_and_trionic, bosch_edc15, bosch_edc16, bosch_edc17, gm_pcm, siemens_bmw, simos_vag_dsg,
     subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo,
     OemChecksumBlock, OemChecksumReport,
 };
@@ -338,6 +338,15 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
         },
+        OemAlgorithmInfo {
+            id: "bosch_tricore_med17_auto".to_string(),
+            name: "Bosch TriCore MED17/EDC17 Block Auto-Scanner".to_string(),
+            family: "Bosch TriCore".to_string(),
+            supports_repair: false,
+            description: "Clean-room 0xDEADBEEF CRC block scan + RSA/TPROT protection warning".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
     ]);
     out
 }
@@ -372,6 +381,7 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         asia_and_trionic::auto_detect_simk4x(rom),
         asia_and_trionic::auto_detect_trionic5(rom),
         asia_and_trionic::auto_detect_isuzu_transtron(rom),
+        bosch_edc17::discover_and_verify_tricore_blocks(rom),
     ]
     .into_iter()
     .flatten()
@@ -417,6 +427,7 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         "hyundai_simk4x" => asia_and_trionic::verify_simk4x(rom),
         "saab_trionic5" => asia_and_trionic::verify_trionic5(rom),
         "isuzu_transtron" => asia_and_trionic::verify_isuzu_transtron(rom),
+        "bosch_tricore_med17_auto" => bosch_edc17::discover_and_verify_tricore_blocks(rom),
         other => return Err(format!("unknown OEM checksum algorithm '{other}'")),
     };
     opt.ok_or_else(|| format!("ROM does not match layout signature for '{algorithm_id}'"))
@@ -458,6 +469,10 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         "hyundai_simk4x" => asia_and_trionic::repair_simk4x(rom),
         "saab_trionic5" => asia_and_trionic::repair_trionic5(rom),
         "isuzu_transtron" => asia_and_trionic::repair_isuzu_transtron(rom),
+        "bosch_tricore_med17_auto" => Err(
+            "bosch_tricore_med17_auto: OEM RSA/TPROT signature zones require flasher boot/service unlock; repair individual calibration CRC-32C blocks via explicit descriptors."
+                .to_string(),
+        ),
         other => Err(format!("repair not supported or unknown algorithm '{other}'")),
     }
 }

@@ -18,6 +18,7 @@ import {
   bridgeOstrichVerifyActiveRom,
   bridgeScanDensoShDescriptors,
   bridgeScanDtcTables,
+  bridgeVerifyOemChecksum,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type {
   BinEofCrc32Report,
@@ -26,6 +27,7 @@ import type {
   DtcTableCandidate,
   EcuFingerprint,
   MotoEcuProfile,
+  OemChecksumReport,
   OstrichTransferSummary,
   OstrichVerifyReport,
   OstrichVersion,
@@ -58,9 +60,11 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
     actionSeqRef.current += 1;
     setBusy(false);
     setError(null);
+    setTricoreReport(null);
   }, [activeDocId]);
 
   const [fingerprint, setFingerprint] = useState<EcuFingerprint | null>(null);
+  const [tricoreReport, setTricoreReport] = useState<OemChecksumReport | null>(null);
   const [coherence, setCoherence] = useState<CoherenceReport | null>(null);
   const [densoHits, setDensoHits] = useState<DensoDescriptorMapHit[]>([]);
   const [dtcTables, setDtcTables] = useState<DtcTableCandidate[]>([]);
@@ -138,16 +142,24 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         setError('Load a ROM binary first.');
         return;
       }
+      const seq = actionSeqRef.current;
+      const expectedDoc = epochRef.current.activeDocId;
       const fp = await bridgeFingerprintEcuRom(rom);
+      if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       if (!fp) {
         setError('Requires the kiviTuner desktop application.');
         return;
       }
       setFingerprint(fp);
-      const coh = await bridgeCheckEcuCoherence(rom);
+      const [coh, twins, tricore] = await Promise.all([
+        bridgeCheckEcuCoherence(rom),
+        bridgeDiscoverWorkspaceTwinMaps(0.92, 0.15),
+        bridgeVerifyOemChecksum('bosch_tricore_med17_auto', rom).catch(() => null),
+      ]);
+      if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       if (coh) setCoherence(coh);
-      const twins = await bridgeDiscoverWorkspaceTwinMaps(0.92, 0.15);
       if (twins) setTwinGroups(twins);
+      setTricoreReport(tricore);
       onInfo(
         `Identified ${fp.manufacturer} ${fp.family} (${Math.round(fp.confidence * 100)}%)${
           coh ? ` · coherence: ${coh.status}` : ''
@@ -381,6 +393,25 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
                   .join(', ')}
               </div>
             )}
+          </div>
+        )}
+
+        {tricoreReport && (
+          <div
+            role="status"
+            className="rounded border border-kiviWarn/40 bg-kiviWarn/10 p-2 font-mono text-[10px] text-kiviWarn space-y-1"
+          >
+            <div className="flex items-center gap-1.5 font-semibold">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {tricoreReport.variant} ({tricoreReport.blocks.length} CRC block(s))
+              </span>
+            </div>
+            {tricoreReport.notes.map((note, idx) => (
+              <div key={idx} className="text-kiviInk">
+                {note}
+              </div>
+            ))}
           </div>
         )}
 

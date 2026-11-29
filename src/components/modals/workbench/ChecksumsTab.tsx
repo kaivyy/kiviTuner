@@ -405,13 +405,25 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                 </div>
                 <button
                   type="button"
-                  disabled={isBusy}
+                  disabled={
+                    isBusy ||
+                    (rep.blocks.length === 0
+                      ? rep.algorithm_id === 'bosch_tricore_med17_auto'
+                      : !rep.blocks.some((b) => b.correctable))
+                  }
                   onClick={() => void handleRepairOem(rep.algorithm_id)}
-                  className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2.5 py-1 text-[11px] text-kiviGreen"
+                  className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2.5 py-1 text-[11px] text-kiviGreen disabled:opacity-50"
                 >
                   Repair OEM Checksum
                 </button>
               </div>
+              {rep.notes.length > 0 && (
+                <div className="rounded border border-kiviWarn/30 bg-kiviWarn/10 px-2 py-1 text-[10px] text-kiviWarn space-y-0.5">
+                  {rep.notes.map((note, ni) => (
+                    <div key={ni}>{note}</div>
+                  ))}
+                </div>
+              )}
               <div className="space-y-1 font-mono text-[10px]">
                 {rep.blocks.map((blk, i) => (
                   <div key={i} className="flex justify-between border-t border-kiviBorder pt-1">

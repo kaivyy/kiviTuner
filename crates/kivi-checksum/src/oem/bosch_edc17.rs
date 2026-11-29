@@ -1,9 +1,169 @@
 //! Bosch TriCore EDC17/MED17 CRC-32C (Castagnoli) block verification/repair
 //! and OpenRemap parameterized native blind checksum sweep engine.
 
-use super::{u16_be, u16_le, u32_be, u32_le, write_u32_be, write_u32_le, ChecksumCoverage, OemChecksumBlock, OemChecksumReport, SweepMatch};
-use crate::primitives::{compute_crc32_with_initial, crc16_arc, crc16_ccitt, crc32_castagnoli, crc8_maxim};
+use super::{
+    find_subslice, u16_be, u16_le, u32_be, u32_le, write_u32_be, write_u32_le, ChecksumCoverage,
+    OemChecksumBlock, OemChecksumReport, SweepMatch,
+};
+use crate::primitives::{
+    compute_crc32, compute_crc32_with_initial, crc16_arc, crc16_ccitt, crc32_castagnoli,
+    crc8_maxim,
+};
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TricoreBlockDiscoveryReport {
+    pub crc_blocks: Vec<OemChecksumBlock>,
+    pub rsa_signature_zones: Vec<(usize, usize, String)>,
+    pub tprot_detected: bool,
+}
+
+fn translate_tricore_range(start_raw: u32, end_raw: u32, store_raw: u32, rom_len: usize) -> Option<(usize, usize, usize)> {
+    for base in [0u32, 0x8000_0000, 0xA000_0000, start_raw & 0xFFF0_0000] {
+        if start_raw < base || end_raw < start_raw || store_raw < base {
+            continue;
+        }
+        let s = (start_raw - base) as usize;
+        let e = (end_raw - base) as usize;
+        let st = (store_raw - base) as usize;
+        if e < rom_len && st.checked_add(4).is_some_and(|x| x <= rom_len) {
+            return Some((s, e, st));
+        }
+    }
+    None
+}
+
+fn compute_excluding_store(rom: &[u8], start: usize, end_incl: usize, store: usize) -> (u32, u32) {
+    let store_end = store.saturating_add(4);
+    let mut castagnoli_buf = Vec::new();
+    if start < store {
+        castagnoli_buf.extend_from_slice(&rom[start..=end_incl.min(store.saturating_sub(1))]);
+    }
+    if store_end <= end_incl {
+        castagnoli_buf.extend_from_slice(&rom[start.max(store_end)..=end_incl]);
+    }
+    (crc32_castagnoli(&castagnoli_buf), compute_crc32(&castagnoli_buf))
+}
+
+/// Clean-room Bosch TriCore (`MED17`/`EDC17`/`MEVD17`) descriptor block scanner and read-only
+/// RSA/TPROT signature zone detector. Zero private keys are bundled or forged.
+pub fn analyze_tricore_blocks_and_signatures(rom: &[u8]) -> Option<TricoreBlockDiscoveryReport> {
+    if rom.len() < 256 {
+        return None;
+    }
+
+    let family_tags: [&[u8]; 6] = [b"EDC17", b"MED17", b"MEVD17", b"MEDG17", b"MG1C", b"MD1C"];
+    let has_family = family_tags.iter().any(|t| find_subslice(rom, t, 0).is_some());
+
+    let mut tprot_detected = false;
+    let mut rsa_signature_zones: Vec<(usize, usize, String)> = Vec::new();
+
+    if let Some(tp_off) = find_subslice(rom, b"TPROT", 0) {
+        tprot_detected = true;
+        let tag_end = (tp_off + 12).min(rom.len());
+        let label = String::from_utf8_lossy(&rom[tp_off..tag_end])
+            .trim_end_matches(|c: char| !c.is_ascii_graphic())
+            .to_string();
+        rsa_signature_zones.push((tp_off, tag_end.saturating_sub(1), format!("TPROT guard ({label})")));
+    }
+
+    for sig_marker in [&b"RSA_SIG"[..], &b"SIGNATURE"[..]] {
+        let mut search_from = 0usize;
+        while let Some(off) = find_subslice(rom, sig_marker, search_from) {
+            let sig_start = off;
+            let sig_end = (off + 255).min(rom.len().saturating_sub(1));
+            rsa_signature_zones.push((
+                sig_start,
+                sig_end,
+                format!("{} RSA/Signature block @0x{off:X}", String::from_utf8_lossy(sig_marker)),
+            ));
+            if rsa_signature_zones.len() >= 16 {
+                break;
+            }
+            search_from = off + sig_marker.len();
+        }
+    }
+
+    let mut crc_blocks: Vec<OemChecksumBlock> = Vec::new();
+    let mut off = 0usize;
+    while off + 16 <= rom.len() && crc_blocks.len() < 32 {
+        let m_le = u32_le(rom, off);
+        let m_be = u32_be(rom, off);
+        if m_le == 0xDEAD_BEEF || m_be == 0xDEAD_BEEF {
+            let little = m_le == 0xDEAD_BEEF;
+            let (s_raw, e_raw, st_raw) = if little {
+                (u32_le(rom, off + 4), u32_le(rom, off + 8), u32_le(rom, off + 12))
+            } else {
+                (u32_be(rom, off + 4), u32_be(rom, off + 8), u32_be(rom, off + 12))
+            };
+            if let Some((start, end_incl, store)) = translate_tricore_range(s_raw, e_raw, st_raw, rom.len()) {
+                let (castagnoli, ieee) = compute_excluding_store(rom, start, end_incl, store);
+                let stored = if little { u32_le(rom, store) } else { u32_be(rom, store) };
+                let (computed, ok) = if stored == ieee {
+                    (ieee, true)
+                } else {
+                    (castagnoli, stored == castagnoli)
+                };
+                crc_blocks.push(OemChecksumBlock {
+                    label: format!("TriCore 0xDEADBEEF Block @0x{off:X}"),
+                    start,
+                    end: end_incl,
+                    store_offset: Some(store),
+                    stored: Some(stored),
+                    computed: Some(computed),
+                    width_bits: 32,
+                    correctable: false,
+                    ok,
+                    status: if ok { "ok" } else { "stale" }.to_string(),
+                });
+                off += 16;
+                continue;
+            }
+        }
+        off += 4;
+    }
+
+    if !has_family && !tprot_detected && rsa_signature_zones.is_empty() && crc_blocks.is_empty() {
+        return None;
+    }
+
+    Some(TricoreBlockDiscoveryReport {
+        crc_blocks,
+        rsa_signature_zones,
+        tprot_detected,
+    })
+}
+
+/// Discovers TriCore descriptors and flags read-only RSA/TPROT protection zones honestly.
+pub fn discover_and_verify_tricore_blocks(rom: &[u8]) -> Option<OemChecksumReport> {
+    let report = analyze_tricore_blocks_and_signatures(rom)?;
+    let all_ok = !report.crc_blocks.is_empty() && report.crc_blocks.iter().all(|b| b.ok);
+    let mut notes = vec![
+        "OEM RSA/TPROT signature blocks cannot be forged offline; flasher boot/service unlock required.".to_string(),
+    ];
+    if report.tprot_detected {
+        notes.push("TPROT tuning protection marker detected in firmware image.".to_string());
+    }
+    for (s, e, desc) in report.rsa_signature_zones.iter().take(6) {
+        notes.push(format!("Signature/TPROT zone [0x{s:X}..0x{e:X}]: {desc}"));
+    }
+
+    Some(OemChecksumReport {
+        algorithm_id: "bosch_tricore_med17_auto".to_string(),
+        algorithm_name: "Bosch TriCore MED17/EDC17 Block Auto-Scanner".to_string(),
+        family: "Bosch TriCore".to_string(),
+        variant: if report.tprot_detected {
+            "TriCore + TPROT/RSA Zone Guard".to_string()
+        } else {
+            "TriCore Descriptor Scan".to_string()
+        },
+        blocks: report.crc_blocks,
+        all_ok,
+        notes,
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
+    })
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TriCoreCrcBlockSpec {
