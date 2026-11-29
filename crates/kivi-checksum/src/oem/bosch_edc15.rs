@@ -101,9 +101,8 @@ fn tdi41_2002_calc(
             count += 1;
             let shift = var2 & 0xF;
             let var4 = if shift > 0 {
-                let top = var1 >> 15;
                 var1 = var1.rotate_left(shift as u32);
-                top
+                var1 & 1
             } else {
                 0
             };
@@ -166,13 +165,25 @@ pub fn detect_edc15_variant(rom: &[u8]) -> Option<Edc15Variant> {
     if sigs.iter().any(|&p| p == 0x58001 || p == 0x64001) {
         return Some(Edc15Variant::Tdi41V2);
     }
-    let mut store_addr = 0x4FFFBusize;
-    while store_addr + 16 < rom.len() {
-        if &rom[store_addr + 13..store_addr + 17] == b"V4.1" {
-            return Some(Edc15Variant::Tdi41_2002);
-        }
-        store_addr += 0x10000;
+
+    let v1_blocks = run_tdi41_array(rom, &TDI41_ADDRS, false);
+    let v2_blocks = run_tdi41_array(rom, &TDI41V2_ADDRS, true);
+    let c2002_blocks = run_tdi41_2002(rom);
+
+    let v1_ok = v1_blocks.iter().filter(|b| b.ok).count();
+    let v2_ok = v2_blocks.iter().filter(|b| b.ok).count();
+    let c2002_ok = c2002_blocks.iter().filter(|b| b.ok).count();
+
+    if c2002_ok > v1_ok && c2002_ok > v2_ok {
+        return Some(Edc15Variant::Tdi41_2002);
     }
+    if v2_ok > v1_ok && v2_ok >= c2002_ok {
+        return Some(Edc15Variant::Tdi41V2);
+    }
+    if v1_ok > 0 {
+        return Some(Edc15Variant::Tdi41);
+    }
+
     let v1_empty = [0x4C000usize, 0x5C000, 0x6C000]
         .iter()
         .filter(|&&a| a + 0x10000 <= rom.len() && is_empty_c3(rom, a, a + 0x10000))
@@ -188,7 +199,7 @@ pub fn detect_edc15_variant(rom: &[u8]) -> Option<Edc15Variant> {
     }
 }
 
-fn run_tdi41_array(buf: &mut [u8], addrs: &[usize], skip_c3: bool) -> Vec<OemChecksumBlock> {
+fn run_tdi41_array(buf: &[u8], addrs: &[usize], skip_c3: bool) -> Vec<OemChecksumBlock> {
     let mut seed_a = 0u16;
     let mut seed_b = 0u16;
     let mut first = true;
@@ -226,7 +237,7 @@ fn run_tdi41_array(buf: &mut [u8], addrs: &[usize], skip_c3: bool) -> Vec<OemChe
     blocks
 }
 
-fn run_tdi41_2002(buf: &mut [u8]) -> Vec<OemChecksumBlock> {
+fn run_tdi41_2002(buf: &[u8]) -> Vec<OemChecksumBlock> {
     let s1 = tdi41_2002_calc(buf, 0x14000, 0x4BFFE, 0x8631, 0xEFCD, 0, 0, true);
     let (s1_msb, s1_lsb) = (((s1 >> 16) & 0xFFFF) as u16, (s1 & 0xFFFF) as u16);
     let s2 = tdi41_2002_calc(buf, 0, 0x7FFE, 0, 0, 0, 0, true);
@@ -295,11 +306,10 @@ const TDI41V2_ADDRS: [usize; 8] = [
 
 pub fn verify_edc15(rom: &[u8]) -> Option<OemChecksumReport> {
     let variant = detect_edc15_variant(rom)?;
-    let mut copy = rom.to_vec();
     let (blocks, var_name) = match variant {
-        Edc15Variant::Tdi41 => (run_tdi41_array(&mut copy, &TDI41_ADDRS, false), "tdi41"),
-        Edc15Variant::Tdi41V2 => (run_tdi41_array(&mut copy, &TDI41V2_ADDRS, true), "tdi41v2"),
-        Edc15Variant::Tdi41_2002 => (run_tdi41_2002(&mut copy), "tdi41_2002"),
+        Edc15Variant::Tdi41 => (run_tdi41_array(rom, &TDI41_ADDRS, false), "tdi41"),
+        Edc15Variant::Tdi41V2 => (run_tdi41_array(rom, &TDI41V2_ADDRS, true), "tdi41v2"),
+        Edc15Variant::Tdi41_2002 => (run_tdi41_2002(rom), "tdi41_2002"),
     };
     let all_ok = !blocks.is_empty() && blocks.iter().all(|b| b.ok);
     Some(OemChecksumReport {
@@ -327,4 +337,39 @@ pub fn repair_edc15(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> 
     }
     let after = verify_edc15(&out).ok_or_else(|| "EDC15 post-repair verify failed".to_string())?;
     Ok((out, after))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tdi41_2002_rotate_carry_and_variant_detection() {
+        let mut rom = vec![0u8; 0x80000];
+        for (idx, b) in rom.iter_mut().enumerate() {
+            *b = ((idx.wrapping_mul(131) ^ (idx >> 3)) & 0xFF) as u8;
+        }
+        // Populate V4.1 signatures at 0x50001 and 0x70001
+        let sig = [0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x56, 0x34, 0x2E, 0x31];
+        rom[0x50001..0x5000C].copy_from_slice(&sig);
+        rom[0x70001..0x7000C].copy_from_slice(&sig);
+
+        // Compute & write all tdi41_2002 slots cleanly so Zone 1/2 + 0x4FFFC..0x7BFFC match 2002
+        let blocks = run_tdi41_2002(&rom);
+        assert_eq!(blocks.len(), 8);
+        for b in blocks {
+            if let (Some(off), Some(val)) = (b.store_offset, b.computed) {
+                write_u32_le(&mut rom, off, val);
+            }
+        }
+        let rep = verify_edc15(&rom).expect("detect tdi41_2002");
+        assert_eq!(rep.variant, "tdi41_2002");
+        assert!(rep.all_ok, "synthetic tdi41_2002 must verify 8/8: {rep:?}");
+        rom[0x52000] ^= 0x55;
+        assert!(!verify_edc15(&rom).unwrap().all_ok);
+        let (fixed, rep2) = repair_edc15(&rom).unwrap();
+        assert!(rep2.all_ok);
+        assert_eq!(rep2.variant, "tdi41_2002");
+        assert!(verify_edc15(&fixed).unwrap().all_ok);
+    }
 }

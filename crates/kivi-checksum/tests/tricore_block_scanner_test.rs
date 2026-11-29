@@ -62,3 +62,106 @@ fn parses_deadbeef_tricore_descriptors_bounds_safely_and_flags_rsa_zones() {
     let auto = auto_detect_oem_checksums(&rom);
     assert!(auto.iter().any(|r| r.algorithm_id == "bosch_tricore_med17_auto"));
 }
+
+#[test]
+fn repairs_medc17_fadecafe_crc32_add32_add16_with_carry_and_guards_blank_deadbeef() {
+    let mut rom = vec![0x3Cu8; 0x4000];
+    for (idx, b) in rom[0x0080..0x0100].iter_mut().enumerate() {
+        *b = (idx.wrapping_mul(37) & 0xFF) as u8;
+    }
+    // Force low-word near-overflow (0xFFFE) at last dword 0x00FC to verify ADD16 bit15->16 carry invariance.
+    rom[0x00FC..0x0100].copy_from_slice(&0x0001_FFFEu32.to_le_bytes());
+
+    // Helper to build a FADECAFE/CAFEAFFE block ending with 0xDEADBEEF at +size-4.
+    let write_hdr = |buf: &mut [u8], hdr: usize, id: u32, size: u32, block_end: u32, num_cs: u32| {
+        buf[hdr..hdr + 4].copy_from_slice(&id.to_le_bytes());
+        buf[hdr + 4..hdr + 8].copy_from_slice(&size.to_le_bytes());
+        buf[hdr + 12..hdr + 16].copy_from_slice(&block_end.to_le_bytes());
+        buf[hdr + 26..hdr + 36].copy_from_slice(b"1037999999");
+        buf[hdr + 0x2C..hdr + 0x30].copy_from_slice(&num_cs.to_le_bytes());
+        buf[hdr + 0x30..hdr + 0x34].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        let tail = hdr + size as usize - 4;
+        buf[tail..tail + 4].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+    };
+    let write_cs = |buf: &mut [u8], off: usize, s: u32, e: u32, algo: u16| {
+        buf[off + 4..off + 8].copy_from_slice(&s.to_le_bytes());
+        buf[off + 8..off + 12].copy_from_slice(&e.to_le_bytes());
+        buf[off + 12..off + 16].copy_from_slice(&0xFADE_CAFEu32.to_le_bytes());
+        buf[off + 16..off + 20].copy_from_slice(&0xCAFE_AFFEu32.to_le_bytes());
+        buf[off + 28..off + 30].copy_from_slice(&algo.to_le_bytes());
+    };
+
+    // Block 1 (Startup 0x10): 0x0000..=0x0FFF -> CRC32 (0x00) + inner ADD16 (0x10)
+    write_hdr(&mut rom, 0x0000, 0x10, 0x1000, 0x8000_0FFC, 2);
+    write_cs(&mut rom, 0x0034, 0x8000_0000, 0x8000_0FFB, 0x0000);
+    write_cs(&mut rom, 0x0054, 0x8000_0080, 0x8000_00FF, 0x0010);
+    rom[0x0074..0x0078].copy_from_slice(&0x1122_3344u32.to_le_bytes());
+
+    // Block 2 (Dataset #0 0x60 uncached alias 0xA0): 0x1000..=0x1FFF -> ADD32 (0x01)
+    write_hdr(&mut rom, 0x1000, 0x60, 0x1000, 0xA000_1FFC, 1);
+    write_cs(&mut rom, 0x1034, 0xA000_1000, 0xA000_1FFB, 0x0001);
+    rom[0x1054..0x1058].copy_from_slice(&0x5566_7788u32.to_le_bytes());
+
+    // Block 3 (Application #1 0x50): reserved/unprogrammed partition filled with 0xFF
+    rom[0x2000..0x3000].fill(0xFF);
+    write_hdr(&mut rom, 0x2000, 0x50, 0x1000, 0x8000_2FFC, 1);
+    write_cs(&mut rom, 0x2034, 0x8000_2000, 0x8000_2FFB, 0x0000);
+    // Keep adjust & tail checksum as 0xFFFFFFFF (unprogrammed sentinel)
+    rom[0x2030..0x2034].fill(0xFF);
+    rom[0x2054..0x2058].fill(0xFF);
+
+    // Plant degenerate [DEADBEEF, 0, 0, 0] trailer at 0x3100 to ensure it never triggers bogus blocks
+    rom[0x3100..0x3110].copy_from_slice(&[0xEF, 0xBE, 0xAD, 0xDE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+
+    let (repaired, rep) =
+        kivi_checksum::oem::registry::repair_oem_by_id(&rom, "bosch_tricore_med17_auto")
+            .expect("repair MEDC17 FADECAFE");
+    assert!(rep.all_ok, "expected all MEDC17 blocks valid after repair: {rep:?}");
+    assert_eq!(rep.blocks.len(), 4);
+    assert_eq!(rep.blocks[3].status, "unprogrammed");
+    assert_eq!(&repaired[0x2200..0x2400], &rom[0x2200..0x2400]);
+
+    // Mutate ADD16, ADD32, and CRC32 data ranges; verify catches all stale blocks & repairs cleanly.
+    let mut bad = repaired.clone();
+    bad[0x0090] ^= 0x11;
+    bad[0x0200] ^= 0x22;
+    bad[0x1200] ^= 0x33;
+    let stale = verify_oem_by_id(&bad, "bosch_tricore_med17_auto").unwrap();
+    assert!(!stale.all_ok);
+    assert!(stale.blocks.iter().filter(|b| !b.ok).count() >= 3);
+
+    let (fixed2, rep2) =
+        kivi_checksum::oem::registry::repair_oem_by_id(&bad, "bosch_tricore_med17_auto").unwrap();
+    assert!(rep2.all_ok);
+    assert!(verify_oem_by_id(&fixed2, "bosch_tricore_med17_auto").unwrap().all_ok);
+}
+
+#[test]
+fn real_medc17_repair_and_mg1_simos_non_false_positive_regression() {
+    let immo = "/root/ecu_master_database/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin";
+    if std::path::Path::new(immo).exists() {
+        let rom = std::fs::read(immo).unwrap();
+        let v = verify_oem_by_id(&rom, "bosch_tricore_med17_auto").unwrap();
+        assert!(!v.all_ok);
+        let (rep_bytes, rep) =
+            kivi_checksum::oem::registry::repair_oem_by_id(&rom, "bosch_tricore_med17_auto").unwrap();
+        assert!(rep.all_ok);
+        assert_eq!(rep.blocks.len(), 11);
+        assert!(verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap().all_ok);
+    }
+
+    for non_med17 in [
+        "/root/ecu_master_database/02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
+        "/root/ecu_master_database/02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
+        "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori",
+    ] {
+        if std::path::Path::new(non_med17).exists() {
+            let rom = std::fs::read(non_med17).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            assert!(
+                det.is_empty(),
+                "{non_med17} unexpectedly triggered auto_detect: {det:?}"
+            );
+        }
+    }
+}

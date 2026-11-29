@@ -18,7 +18,16 @@ pub struct TricoreBlockDiscoveryReport {
     pub tprot_detected: bool,
 }
 
-fn translate_tricore_range(start_raw: u32, end_raw: u32, store_raw: u32, rom_len: usize) -> Option<(usize, usize, usize)> {
+fn translate_tricore_range(
+    start_raw: u32,
+    end_raw: u32,
+    store_raw: u32,
+    rom_len: usize,
+) -> Option<(usize, usize, usize)> {
+    // Require non-trivial descriptor spans (>= 32 bytes) to suppress 0xDEADBEEF zero-tuple noise.
+    if end_raw <= start_raw || end_raw - start_raw < 31 || store_raw == start_raw {
+        return None;
+    }
     for base in [0u32, 0x8000_0000, 0xA000_0000, start_raw & 0xFFF0_0000] {
         if start_raw < base || end_raw < start_raw || store_raw < base {
             continue;
@@ -26,11 +35,277 @@ fn translate_tricore_range(start_raw: u32, end_raw: u32, store_raw: u32, rom_len
         let s = (start_raw - base) as usize;
         let e = (end_raw - base) as usize;
         let st = (store_raw - base) as usize;
-        if e < rom_len && st.checked_add(4).is_some_and(|x| x <= rom_len) {
+        if e - s >= 31 && st != s && st.is_multiple_of(4) && e < rom_len && st.checked_add(4).is_some_and(|x| x <= rom_len) {
             return Some((s, e, st));
         }
     }
     None
+}
+
+// ===========================================================================
+// Real Bosch MED17 / EDC17 / MEVD17 FADECAFE/CAFEAFFE Block Engine & GF(2) Solver
+// ===========================================================================
+
+const MEDC17_MAGIC_PAIR: [u8; 8] = [0xFE, 0xCA, 0xDE, 0xFA, 0xFE, 0xAF, 0xFE, 0xCA];
+
+#[derive(Clone, Debug)]
+struct Medc17CsStruct {
+    cs_start: u32,
+    cs_end: u32,
+    cs_start_val: u32,
+    cs_expected_val: u32,
+    cs_algorithm: u8,
+}
+
+#[derive(Clone, Debug)]
+struct Medc17Block {
+    bin_start: usize,
+    bin_end: usize,
+    block_start: u32,
+    block_name: &'static str,
+    is_unprogrammed: bool,
+    structures: Vec<Medc17CsStruct>,
+}
+
+fn medc17_block_name(type_id: u8) -> Option<&'static str> {
+    Some(match type_id {
+        0x10 => "Startup Block",
+        0x20 => "Tuning protection",
+        0x30 => "Customer Block",
+        0x40 => "Application software #0",
+        0x50 => "Application software #1",
+        0x60 => "Dataset #0",
+        0x70 => "Dataset #1",
+        0x80 => "Variant dataset",
+        0x90 => "Customer Tuning protection",
+        0xA0 => "Application software #2",
+        0xB0 => "Application software #3",
+        0xC0 => "Absolute constants #0",
+        0xD0 => "Emulation extension chip",
+        0xE0 => "Customer specific",
+        0xF0 => "Ramloader",
+        0xF1 => "Application Attestation",
+        _ => return None,
+    })
+}
+
+fn is_medc17_flash_addr(addr: u32) -> bool {
+    matches!(addr >> 28, 0x8 | 0xA)
+}
+
+fn medc17_canonical(addr: u32) -> i64 {
+    ((addr & 0x0FFF_FFFF) | 0x8000_0000) as i64
+}
+
+fn medc17_mem_to_file(mem_addr: u32, block_start_mem: u32, block_start_bin: usize, rom_len: usize) -> Option<usize> {
+    let off = medc17_canonical(mem_addr) - medc17_canonical(block_start_mem) + block_start_bin as i64;
+    if off < 0 {
+        return None;
+    }
+    let u = off as usize;
+    if u < rom_len {
+        Some(u)
+    } else {
+        None
+    }
+}
+
+fn is_medc17_blank(word: u32) -> bool {
+    matches!(word, 0xFFFF_FFFF | 0xAFAF_AFAF)
+}
+
+fn parse_medc17_blocks(rom: &[u8]) -> Vec<Medc17Block> {
+    let mut blocks = Vec::new();
+    let mut search = 0usize;
+    while let Some(pos) = find_subslice(rom, &MEDC17_MAGIC_PAIR, search) {
+        search = pos + 1;
+        if pos < 0x40 {
+            continue;
+        }
+        let hdr = pos - 0x40;
+        if hdr + 72 > rom.len() {
+            continue;
+        }
+        let Some(block_name) = medc17_block_name(rom[hdr]) else {
+            continue;
+        };
+        if rom[hdr + 1] != 0 || rom[hdr + 3] != 0 || !matches!(rom[hdr + 15], 0x80 | 0xA0) {
+            continue;
+        }
+        let size = u32_le(rom, hdr + 4) as usize;
+        let block_end = u32_le(rom, hdr + 12);
+        if size < 0x40 || size > rom.len() || hdr.checked_add(size).is_none_or(|e| e > rom.len()) {
+            continue;
+        }
+        let dead_off = hdr + size - 4;
+        if u32_le(rom, dead_off) != 0xDEAD_BEEF || !is_medc17_flash_addr(block_end) {
+            continue;
+        }
+        let num_cs = u32_le(rom, hdr + 0x2C) as usize;
+        if !(1..=8).contains(&num_cs) {
+            continue;
+        }
+        let tail_chk_off = hdr + 0x34 + num_cs * 32;
+        if tail_chk_off + 4 > rom.len() {
+            continue;
+        }
+        let block_start = block_end.wrapping_add(4).wrapping_sub(size as u32);
+        if !is_medc17_flash_addr(block_start) {
+            continue;
+        }
+        let checksum_adjust = u32_le(rom, hdr + 0x30);
+        let checksum = u32_le(rom, tail_chk_off);
+        let is_unprogrammed = is_medc17_blank(checksum) && is_medc17_blank(checksum_adjust);
+
+        let mut structures = Vec::with_capacity(num_cs);
+        for i in 0..num_cs {
+            let so = hdr + 0x34 + i * 32;
+            structures.push(Medc17CsStruct {
+                cs_start: u32_le(rom, so + 4),
+                cs_end: u32_le(rom, so + 8),
+                cs_start_val: u32_le(rom, so + 12),
+                cs_expected_val: u32_le(rom, so + 16),
+                cs_algorithm: (u16_le(rom, so + 28) & 0xFF) as u8,
+            });
+        }
+        blocks.push(Medc17Block {
+            bin_start: hdr,
+            bin_end: hdr + size - 1,
+            block_start,
+            block_name,
+            is_unprogrammed,
+            structures,
+        });
+    }
+    blocks.sort_by_key(|b| b.bin_start);
+    blocks
+}
+
+fn crc32_medc17_step_dword(mut crc: u32, mut dword: u32) -> u32 {
+    for _ in 0..32 {
+        let xor_bit = (dword ^ crc) & 1;
+        dword >>= 1;
+        crc >>= 1;
+        if xor_bit != 0 {
+            crc ^= 0xEDB8_8320;
+        }
+    }
+    crc
+}
+
+fn calc_medc17_crc32(rom: &[u8], start: usize, end_incl: usize, initial: u32) -> u32 {
+    if end_incl >= rom.len() || start + 3 > end_incl {
+        return 0;
+    }
+    let mut crc = initial;
+    let mut pos = start;
+    while pos + 3 <= end_incl {
+        crc = crc32_medc17_step_dword(crc, u32_le(rom, pos));
+        pos += 4;
+    }
+    crc
+}
+
+fn calc_medc17_add32(rom: &[u8], start: usize, end_incl: usize, initial: u32) -> u32 {
+    if end_incl >= rom.len() || start + 3 > end_incl {
+        return 0;
+    }
+    let mut sum = initial;
+    let mut pos = start;
+    while pos + 3 <= end_incl {
+        sum = sum.wrapping_add(u32_le(rom, pos));
+        pos += 4;
+    }
+    sum
+}
+
+fn calc_medc17_add16(rom: &[u8], start: usize, end_incl: usize, initial: u32) -> u32 {
+    if end_incl >= rom.len() || start + 3 > end_incl {
+        return 0;
+    }
+    let mut sum = initial;
+    let mut pos = start;
+    while pos + 2 <= end_incl {
+        sum = sum.wrapping_add(u16_le(rom, pos) as u32);
+        pos += 2;
+    }
+    if pos < end_incl {
+        sum = sum.wrapping_add((u16_le(rom, pos) as u32) << 16);
+    }
+    sum
+}
+
+fn gf2_gauss_solve_32(matrix: &[u32; 32], target: u32) -> Option<u32> {
+    let mut aug_row = *matrix;
+    let mut aug_rhs = [0u8; 32];
+    for (i, rhs) in aug_rhs.iter_mut().enumerate() {
+        *rhs = ((target >> i) & 1) as u8;
+    }
+    for col in 0..32 {
+        let Some(pivot) = (col..32).find(|&r| ((aug_row[r] >> col) & 1) != 0) else {
+            continue;
+        };
+        if pivot != col {
+            aug_row.swap(col, pivot);
+            aug_rhs.swap(col, pivot);
+        }
+        let piv_mask = aug_row[col];
+        let piv_rhs = aug_rhs[col];
+        for r in 0..32 {
+            if r != col && ((aug_row[r] >> col) & 1) != 0 {
+                aug_row[r] ^= piv_mask;
+                aug_rhs[r] ^= piv_rhs;
+            }
+        }
+    }
+    let mut sol = 0u32;
+    for r in 0..32 {
+        let mask = aug_row[r];
+        if mask == 0 {
+            if aug_rhs[r] != 0 {
+                return None;
+            }
+            continue;
+        }
+        let col = mask.trailing_zeros();
+        if aug_rhs[r] != 0 {
+            sol |= 1u32 << col;
+        }
+    }
+    Some(sol)
+}
+
+fn solve_medc17_crc32_gf2(
+    rom: &[u8],
+    start: usize,
+    end_incl: usize,
+    patch_offset: usize,
+    initial: u32,
+    target_crc: u32,
+) -> Option<u32> {
+    if patch_offset < start || patch_offset + 3 > end_incl || end_incl >= rom.len() {
+        return None;
+    }
+    let intermediate = if patch_offset > start {
+        calc_medc17_crc32(rom, start, patch_offset - 1, initial)
+    } else {
+        initial
+    };
+    let baseline = crc32_medc17_step_dword(intermediate, 0);
+    let mut matrix = [0u32; 32];
+    for in_bit in 0..32 {
+        let effect = crc32_medc17_step_dword(intermediate, 1u32 << in_bit) ^ baseline;
+        for (out_bit, row) in matrix.iter_mut().enumerate() {
+            if ((effect >> out_bit) & 1) != 0 {
+                *row |= 1u32 << in_bit;
+            }
+        }
+    }
+    let mut zeroed = rom[start..=end_incl].to_vec();
+    let rel_patch = patch_offset - start;
+    zeroed[rel_patch..rel_patch + 4].copy_from_slice(&0u32.to_le_bytes());
+    let crc_zero = calc_medc17_crc32(&zeroed, 0, zeroed.len() - 1, initial);
+    gf2_gauss_solve_32(&matrix, target_crc ^ crc_zero)
 }
 
 fn compute_excluding_store(rom: &[u8], start: usize, end_incl: usize, store: usize) -> (u32, u32) {
@@ -52,7 +327,7 @@ pub fn analyze_tricore_blocks_and_signatures(rom: &[u8]) -> Option<TricoreBlockD
         return None;
     }
 
-    let family_tags: [&[u8]; 6] = [b"EDC17", b"MED17", b"MEVD17", b"MEDG17", b"MG1C", b"MD1C"];
+    let family_tags: [&[u8]; 4] = [b"EDC17", b"MED17", b"MEVD17", b"MEDG17"];
     let has_family = family_tags.iter().any(|t| find_subslice(rom, t, 0).is_some());
 
     let mut tprot_detected = false;
@@ -85,42 +360,185 @@ pub fn analyze_tricore_blocks_and_signatures(rom: &[u8]) -> Option<TricoreBlockD
     }
 
     let mut crc_blocks: Vec<OemChecksumBlock> = Vec::new();
-    let mut off = 0usize;
-    while off + 16 <= rom.len() && crc_blocks.len() < 32 {
-        let m_le = u32_le(rom, off);
-        let m_be = u32_be(rom, off);
-        if m_le == 0xDEAD_BEEF || m_be == 0xDEAD_BEEF {
-            let little = m_le == 0xDEAD_BEEF;
-            let (s_raw, e_raw, st_raw) = if little {
-                (u32_le(rom, off + 4), u32_le(rom, off + 8), u32_le(rom, off + 12))
-            } else {
-                (u32_be(rom, off + 4), u32_be(rom, off + 8), u32_be(rom, off + 12))
-            };
-            if let Some((start, end_incl, store)) = translate_tricore_range(s_raw, e_raw, st_raw, rom.len()) {
-                let (castagnoli, ieee) = compute_excluding_store(rom, start, end_incl, store);
-                let stored = if little { u32_le(rom, store) } else { u32_be(rom, store) };
-                let (computed, ok) = if stored == ieee {
-                    (ieee, true)
-                } else {
-                    (castagnoli, stored == castagnoli)
+    let medc_blocks = parse_medc17_blocks(rom);
+    if !medc_blocks.is_empty() {
+        for (bi, blk) in medc_blocks.iter().enumerate() {
+            let epilog_adjust = blk.bin_end.saturating_sub(7);
+            for (ci, cs) in blk.structures.iter().enumerate() {
+                let Some(start) = medc17_mem_to_file(cs.cs_start, blk.block_start, blk.bin_start, rom.len()) else {
+                    crc_blocks.push(OemChecksumBlock {
+                        label: format!("{} #{}.{} (OOB start)", blk.block_name, bi + 1, ci + 1),
+                        start: 0,
+                        end: 0,
+                        store_offset: None,
+                        stored: None,
+                        computed: None,
+                        width_bits: 32,
+                        correctable: false,
+                        ok: blk.is_unprogrammed,
+                        status: if blk.is_unprogrammed { "unprogrammed" } else { "out_of_range" }.to_string(),
+                    });
+                    continue;
                 };
-                crc_blocks.push(OemChecksumBlock {
-                    label: format!("TriCore 0xDEADBEEF Block @0x{off:X}"),
-                    start,
-                    end: end_incl,
-                    store_offset: Some(store),
-                    stored: Some(stored),
-                    computed: Some(computed),
-                    width_bits: 32,
-                    correctable: false,
-                    ok,
-                    status: if ok { "ok" } else { "stale" }.to_string(),
-                });
-                off += 16;
-                continue;
+                let Some(end_incl) = medc17_mem_to_file(cs.cs_end, blk.block_start, blk.bin_start, rom.len()) else {
+                    crc_blocks.push(OemChecksumBlock {
+                        label: format!("{} #{}.{} (OOB end)", blk.block_name, bi + 1, ci + 1),
+                        start,
+                        end: start,
+                        store_offset: None,
+                        stored: None,
+                        computed: None,
+                        width_bits: 32,
+                        correctable: false,
+                        ok: blk.is_unprogrammed,
+                        status: if blk.is_unprogrammed { "unprogrammed" } else { "out_of_range" }.to_string(),
+                    });
+                    continue;
+                };
+                if start + 3 > end_incl || end_incl >= rom.len() {
+                    crc_blocks.push(OemChecksumBlock {
+                        label: format!("{} #{}.{}", blk.block_name, bi + 1, ci + 1),
+                        start,
+                        end: end_incl,
+                        store_offset: None,
+                        stored: None,
+                        computed: None,
+                        width_bits: 32,
+                        correctable: false,
+                        ok: blk.is_unprogrammed,
+                        status: if blk.is_unprogrammed { "unprogrammed" } else { "out_of_range" }.to_string(),
+                    });
+                    continue;
+                }
+                if blk.is_unprogrammed {
+                    crc_blocks.push(OemChecksumBlock {
+                        label: format!("{} #{}.{} (Reserved)", blk.block_name, bi + 1, ci + 1),
+                        start,
+                        end: end_incl,
+                        store_offset: None,
+                        stored: Some(cs.cs_expected_val),
+                        computed: None,
+                        width_bits: 32,
+                        correctable: false,
+                        ok: true,
+                        status: "unprogrammed".to_string(),
+                    });
+                    continue;
+                }
+                match cs.cs_algorithm {
+                    0x00 => {
+                        let target = !cs.cs_expected_val;
+                        let computed = calc_medc17_crc32(rom, start, end_incl, cs.cs_start_val);
+                        let ok = computed == target;
+                        let has_adj = epilog_adjust >= start
+                            && epilog_adjust + 3 <= end_incl
+                            && (epilog_adjust - start).is_multiple_of(4);
+                        let store_off = if has_adj { Some(epilog_adjust) } else { None };
+                        let stored_adj = store_off.map(|o| u32_le(rom, o));
+                        crc_blocks.push(OemChecksumBlock {
+                            label: format!("{} #{}.{} CRC32", blk.block_name, bi + 1, ci + 1),
+                            start,
+                            end: end_incl,
+                            store_offset: store_off,
+                            stored: stored_adj.or(Some(target)),
+                            computed: Some(computed),
+                            width_bits: 32,
+                            correctable: has_adj,
+                            ok,
+                            status: if ok { "ok" } else { "stale" }.to_string(),
+                        });
+                    }
+                    0x01 => {
+                        let computed = calc_medc17_add32(rom, start, end_incl, cs.cs_start_val);
+                        let ok = computed == cs.cs_expected_val;
+                        let adj_off = end_incl - 3;
+                        crc_blocks.push(OemChecksumBlock {
+                            label: format!("{} #{}.{} ADD32", blk.block_name, bi + 1, ci + 1),
+                            start,
+                            end: end_incl,
+                            store_offset: Some(adj_off),
+                            stored: Some(u32_le(rom, adj_off)),
+                            computed: Some(computed),
+                            width_bits: 32,
+                            correctable: true,
+                            ok,
+                            status: if ok { "ok" } else { "stale" }.to_string(),
+                        });
+                    }
+                    0x10 => {
+                        let computed = calc_medc17_add16(rom, start, end_incl, cs.cs_start_val);
+                        let ok = computed == cs.cs_expected_val;
+                        let adj_off = end_incl - 3;
+                        crc_blocks.push(OemChecksumBlock {
+                            label: format!("{} #{}.{} ADD16", blk.block_name, bi + 1, ci + 1),
+                            start,
+                            end: end_incl,
+                            store_offset: Some(adj_off),
+                            stored: Some(u32_le(rom, adj_off)),
+                            computed: Some(computed),
+                            width_bits: 32,
+                            correctable: true,
+                            ok,
+                            status: if ok { "ok" } else { "stale" }.to_string(),
+                        });
+                    }
+                    other => {
+                        crc_blocks.push(OemChecksumBlock {
+                            label: format!("{} #{}.{} Algo0x{other:02X}", blk.block_name, bi + 1, ci + 1),
+                            start,
+                            end: end_incl,
+                            store_offset: None,
+                            stored: Some(cs.cs_expected_val),
+                            computed: None,
+                            width_bits: 32,
+                            correctable: false,
+                            ok: false,
+                            status: format!("unsupported_algo_0x{other:02X}"),
+                        });
+                    }
+                }
             }
         }
-        off += 4;
+    } else {
+        let mut off = 0usize;
+        while off + 16 <= rom.len() && crc_blocks.len() < 32 {
+            let m_le = u32_le(rom, off);
+            let m_be = u32_be(rom, off);
+            if m_le == 0xDEAD_BEEF || m_be == 0xDEAD_BEEF {
+                let little = m_le == 0xDEAD_BEEF;
+                let (s_raw, e_raw, st_raw) = if little {
+                    (u32_le(rom, off + 4), u32_le(rom, off + 8), u32_le(rom, off + 12))
+                } else {
+                    (u32_be(rom, off + 4), u32_be(rom, off + 8), u32_be(rom, off + 12))
+                };
+                if let Some((start, end_incl, store)) = translate_tricore_range(s_raw, e_raw, st_raw, rom.len()) {
+                    let stored = if little { u32_le(rom, store) } else { u32_be(rom, store) };
+                    if !(stored == 0 && u32_le(rom, start) == 0) {
+                        let (castagnoli, ieee) = compute_excluding_store(rom, start, end_incl, store);
+                        let (computed, ok) = if stored == ieee {
+                            (ieee, true)
+                        } else {
+                            (castagnoli, stored == castagnoli)
+                        };
+                        crc_blocks.push(OemChecksumBlock {
+                            label: format!("TriCore 0xDEADBEEF Block @0x{off:X}"),
+                            start,
+                            end: end_incl,
+                            store_offset: Some(store),
+                            stored: Some(stored),
+                            computed: Some(computed),
+                            width_bits: 32,
+                            correctable: false,
+                            ok,
+                            status: if ok { "ok" } else { "stale" }.to_string(),
+                        });
+                        off += 16;
+                        continue;
+                    }
+                }
+            }
+            off += 4;
+        }
     }
 
     if !has_family && !tprot_detected && rsa_signature_zones.is_empty() && crc_blocks.is_empty() {
@@ -138,9 +556,12 @@ pub fn analyze_tricore_blocks_and_signatures(rom: &[u8]) -> Option<TricoreBlockD
 pub fn discover_and_verify_tricore_blocks(rom: &[u8]) -> Option<OemChecksumReport> {
     let report = analyze_tricore_blocks_and_signatures(rom)?;
     let all_ok = !report.crc_blocks.is_empty() && report.crc_blocks.iter().all(|b| b.ok);
-    let mut notes = vec![
-        "OEM RSA/TPROT signature blocks cannot be forged offline; flasher boot/service unlock required.".to_string(),
-    ];
+    let has_medc = !parse_medc17_blocks(rom).is_empty();
+    let mut notes = vec![if has_medc {
+        "Verified Bosch MED17/EDC17 FADECAFE/CAFEAFFE block CRCs & ADD sums; OEM RSA/TPROT signature zones cannot be forged offline — flasher service/boot unlock may still be required.".to_string()
+    } else {
+        "OEM RSA/TPROT signature blocks cannot be forged offline; flasher boot/service unlock required.".to_string()
+    }];
     if report.tprot_detected {
         notes.push("TPROT tuning protection marker detected in firmware image.".to_string());
     }
@@ -152,7 +573,13 @@ pub fn discover_and_verify_tricore_blocks(rom: &[u8]) -> Option<OemChecksumRepor
         algorithm_id: "bosch_tricore_med17_auto".to_string(),
         algorithm_name: "Bosch TriCore MED17/EDC17 Block Auto-Scanner".to_string(),
         family: "Bosch TriCore".to_string(),
-        variant: if report.tprot_detected {
+        variant: if has_medc {
+            if report.tprot_detected {
+                "MED17/EDC17 FADECAFE + TPROT Guard".to_string()
+            } else {
+                "MED17/EDC17 FADECAFE Blocks".to_string()
+            }
+        } else if report.tprot_detected {
             "TriCore + TPROT/RSA Zone Guard".to_string()
         } else {
             "TriCore Descriptor Scan".to_string()
@@ -163,6 +590,100 @@ pub fn discover_and_verify_tricore_blocks(rom: &[u8]) -> Option<OemChecksumRepor
         coverage: ChecksumCoverage::Partial,
         flasher_may_be_required: true,
     })
+}
+
+/// Auto-detect wrapper that avoids emitting 0-block marker stubs on non-MED17 binaries (e.g., MG1/MD1).
+pub fn auto_detect_tricore_med17(rom: &[u8]) -> Option<OemChecksumReport> {
+    let rep = discover_and_verify_tricore_blocks(rom)?;
+    if rep.blocks.is_empty() {
+        None
+    } else {
+        Some(rep)
+    }
+}
+
+/// Repairs Bosch MED17/EDC17 `ADD32`, `ADD16`, and `CRC32` (GF(2) matrix) block integrity.
+/// Keeps OEM RSA/TPROT signature bytes untouched; `ChecksumCoverage::Partial` remains in effect.
+pub fn repair_medc17_blocks(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
+    let blocks = parse_medc17_blocks(rom);
+    if blocks.is_empty() {
+        return Err(
+            "bosch_tricore_med17_auto: no repairable Bosch FADECAFE/CAFEAFFE checksum structures found; OEM RSA/TPROT or external TriCore descriptors require explicit CRC specs or flasher unlock."
+                .to_string(),
+        );
+    }
+    let mut out = rom.to_vec();
+
+    // Pass 1: ADD32 / ADD16 ordered innermost-first so inner sub-block adjustments settle before outer block sums.
+    let mut add_jobs: Vec<(usize, usize, usize, u8, u32, u32)> = Vec::new();
+    for blk in &blocks {
+        if blk.is_unprogrammed {
+            continue;
+        }
+        for cs in &blk.structures {
+            if !matches!(cs.cs_algorithm, 0x01 | 0x10) {
+                continue;
+            }
+            if let (Some(s), Some(e)) = (
+                medc17_mem_to_file(cs.cs_start, blk.block_start, blk.bin_start, out.len()),
+                medc17_mem_to_file(cs.cs_end, blk.block_start, blk.bin_start, out.len()),
+            ) {
+                if s + 3 <= e && e < out.len() {
+                    add_jobs.push((e - s, s, e, cs.cs_algorithm, cs.cs_start_val, cs.cs_expected_val));
+                }
+            }
+        }
+    }
+    add_jobs.sort_by_key(|j| j.0);
+    for (_, s, e, algo, init, exp) in add_jobs {
+        let cur = if algo == 0x01 {
+            calc_medc17_add32(&out, s, e, init)
+        } else {
+            calc_medc17_add16(&out, s, e, init)
+        };
+        if cur != exp {
+            let diff = exp.wrapping_sub(cur);
+            let slot = e - 3;
+            let next_val = u32_le(&out, slot).wrapping_add(diff);
+            write_u32_le(&mut out, slot, next_val);
+        }
+    }
+
+    // Pass 2: CRC32 solved analytically over GF(2) into the epilog adjust slot (bin_end - 7).
+    for blk in &blocks {
+        if blk.is_unprogrammed {
+            continue;
+        }
+        let epilog_adjust = blk.bin_end.saturating_sub(7);
+        for cs in &blk.structures {
+            if cs.cs_algorithm != 0x00 {
+                continue;
+            }
+            let Some(s) = medc17_mem_to_file(cs.cs_start, blk.block_start, blk.bin_start, out.len()) else {
+                continue;
+            };
+            let Some(e) = medc17_mem_to_file(cs.cs_end, blk.block_start, blk.bin_start, out.len()) else {
+                continue;
+            };
+            let target = !cs.cs_expected_val;
+            if s + 3 > e || e >= out.len() || calc_medc17_crc32(&out, s, e, cs.cs_start_val) == target {
+                continue;
+            }
+            if epilog_adjust < s || epilog_adjust + 3 > e || !(epilog_adjust - s).is_multiple_of(4) {
+                continue;
+            }
+            let patch = solve_medc17_crc32_gf2(&out, s, e, epilog_adjust, cs.cs_start_val, target)
+                .ok_or_else(|| format!("GF(2) CRC32 solver found no solution for '{}' at 0x{s:X}..0x{e:X}", blk.block_name))?;
+            write_u32_le(&mut out, epilog_adjust, patch);
+            if calc_medc17_crc32(&out, s, e, cs.cs_start_val) != target {
+                return Err(format!("Post-write CRC32 verification failed for '{}'", blk.block_name));
+            }
+        }
+    }
+
+    let rep = discover_and_verify_tricore_blocks(&out)
+        .ok_or_else(|| "MEDC17 post-repair verification returned empty report".to_string())?;
+    Ok((out, rep))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

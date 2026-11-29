@@ -1,8 +1,8 @@
-//! BMW Siemens (MS41, MS43, GS20 TCU, SMG2 TCU, BMS46 K-CAN packet) & Mini Siemens EMS2000.
+//! BMW Siemens (MS41, MS42, MS43, GS20 TCU, SMG2 TCU, BMS46 K-CAN packet) & Mini Siemens EMS2000.
 
 use super::{
-    find_subslice, u16_be, u16_le, u32_le, write_u16_be, write_u16_le, ChecksumCoverage,
-    OemChecksumBlock, OemChecksumReport,
+    find_subslice, u16_be, u16_le, u32_le, write_u16_be, write_u16_le, write_u32_le,
+    ChecksumCoverage, OemChecksumBlock, OemChecksumReport,
 };
 use crate::primitives::crc16_arc;
 
@@ -216,6 +216,52 @@ fn crc16_arc_ranges(rom: &[u8], ranges: &[(usize, usize)], mut init: u16) -> u16
     init
 }
 
+fn ms43_phys_to_file(phys: u32, size: usize) -> Option<usize> {
+    if (0xC000..=0xFFFF).contains(&phys) || (0x40000..=0x43FFF).contains(&phys) || phys >= 0x10_0000 {
+        return None;
+    }
+    let off = (phys & 0x7_FFFF) as usize;
+    if off < size {
+        Some(off)
+    } else {
+        None
+    }
+}
+
+fn ms43_eval_sums32(rom: &[u8]) -> Option<Vec<(usize, u32, u32)>> {
+    if rom.len() != MS43_LEN || &rom[0x6FFBA..0x6FFC0] != b"430069" {
+        return None;
+    }
+    const SPECS: [(usize, usize, usize); 2] = [
+        (0x6FDAE, 0x6FDB2, 0x6FDBE),
+        (0x72FFC, 0x6FDB8, 0x6FDCE),
+    ];
+    let mut out = Vec::with_capacity(2);
+    for (stored_at, seed_at, ptr_at) in SPECS {
+        let mut sum = u32_le(rom, seed_at);
+        for k in 0..2 {
+            let s_phys = u32_le(rom, ptr_at + 8 * k);
+            let e_phys = u32_le(rom, ptr_at + 8 * k + 4);
+            let s = ms43_phys_to_file(s_phys, rom.len())?;
+            let e = if (e_phys & 0x7_FFFF) as usize == MS43_LEN {
+                MS43_LEN
+            } else {
+                ms43_phys_to_file(e_phys, rom.len())?
+            };
+            if s > e || !(e - s).is_multiple_of(2) {
+                return None;
+            }
+            let mut pos = s;
+            while pos + 2 <= e {
+                sum = sum.wrapping_add(u16_le(rom, pos) as u32);
+                pos += 2;
+            }
+        }
+        out.push((stored_at, u32_le(rom, stored_at), sum));
+    }
+    Some(out)
+}
+
 pub fn verify_ms43(rom: &[u8]) -> Option<OemChecksumReport> {
     if rom.len() != MS43_LEN {
         return None;
@@ -249,7 +295,27 @@ pub fn verify_ms43(rom: &[u8]) -> Option<OemChecksumReport> {
             status: if stored == computed { "ok" } else { "stale" }.to_string(),
         });
     }
-    let all_ok = blocks.iter().all(|b| b.ok);
+    let sums32 = ms43_eval_sums32(rom);
+    let sum32_ok = sums32
+        .as_ref()
+        .is_none_or(|v| v.iter().all(|&(.., st, comp)| st == comp));
+    let all_ok = blocks.iter().all(|b| b.ok) && sum32_ok;
+    let mut notes = vec![
+        "Boot @0x3C24 (init BE16 @0x3FE6), Program @0x6FDE0 (init @0x3C34), Cal @0x73FE0 (init @0x6FFBF).".to_string(),
+    ];
+    if let Some(ref s32) = sums32 {
+        let detail: Vec<String> = s32
+            .iter()
+            .map(|&(at, st, comp)| {
+                if st == comp {
+                    format!("0x{at:05X}=OK(0x{comp:08X})")
+                } else {
+                    format!("0x{at:05X}=STALE(stored=0x{st:08X} calc=0x{comp:08X})")
+                }
+            })
+            .collect();
+        notes.push(format!("MS43 430069 background SUM32: {}", detail.join(", ")));
+    }
     Some(OemChecksumReport {
         algorithm_id: "bmw_ms43".to_string(),
         algorithm_name: "BMW Siemens MS43 (CRC-16/ARC)".to_string(),
@@ -257,9 +323,7 @@ pub fn verify_ms43(rom: &[u8]) -> Option<OemChecksumReport> {
         variant: "512 KiB full".to_string(),
         blocks,
         all_ok,
-        notes: vec![
-            "Boot @0x3C24 (init BE16 @0x3FE6), Program @0x6FDE0 (init @0x3C34), Cal @0x73FE0 (init @0x6FFBF).".to_string(),
-        ],
+        notes,
         coverage: ChecksumCoverage::Full,
         flasher_may_be_required: false,
     })
@@ -270,6 +334,12 @@ pub fn repair_ms43(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
         return Err("ROM does not match BMW Siemens MS43 layout".to_string());
     }
     let mut out = rom.to_vec();
+    // Repair 430069 background SUM32 slots before recomputing enveloping CRC-16/ARC descriptors.
+    if let Some(sums) = ms43_eval_sums32(&out) {
+        for (stored_at, _, calc) in sums {
+            write_u32_le(&mut out, stored_at, calc);
+        }
+    }
     let specs = [
         (MS43_BOOT_SLOT, 0x3FE6usize, 0usize),
         (MS43_PROG_SLOT, 0x3C34usize, MS43_PROG_BASE),
@@ -282,6 +352,94 @@ pub fn repair_ms43(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
         write_u16_le(&mut out, slot, calc);
     }
     let report = verify_ms43(&out).ok_or_else(|| "MS43 post-repair verify failed".to_string())?;
+    Ok((out, report))
+}
+
+// ===========================================================================
+// 2b. BMW Siemens MS42 (512 KiB, 0110C6 CRC-16/ARC)
+// ===========================================================================
+
+const MS42_CAL_SLOT: usize = 0x4FEE0;
+const MS42_PROG_SLOT: usize = 0x50306;
+
+fn ms42_read_blocks(rom: &[u8], slot: usize) -> Option<Vec<(usize, usize)>> {
+    if rom.len() != MS43_LEN || slot + 4 > rom.len() {
+        return None;
+    }
+    let count = u16_le(rom, slot + 2) as usize;
+    if count == 0 || count > 16 || slot + 4 + count * 8 > rom.len() {
+        return None;
+    }
+    let mut blocks = Vec::with_capacity(count);
+    for i in 0..count {
+        let off = slot + 4 + i * 8;
+        let s = u32_le(rom, off) as usize;
+        let e = u32_le(rom, off + 4) as usize;
+        if (0xC000..=0xFFFF).contains(&s) || e < s || e >= rom.len() || (s <= slot + 1 && slot <= e) {
+            return None;
+        }
+        blocks.push((s, e));
+    }
+    Some(blocks)
+}
+
+pub fn verify_ms42(rom: &[u8]) -> Option<OemChecksumReport> {
+    if rom.len() != MS43_LEN || &rom[0x48008..0x4800E] != b"0110C6" {
+        return None;
+    }
+    let cal_blocks = ms42_read_blocks(rom, MS42_CAL_SLOT)?;
+    let prog_blocks = ms42_read_blocks(rom, MS42_PROG_SLOT)?;
+    let specs = [
+        ("Calibration", MS42_CAL_SLOT, 0x4800Cusize, cal_blocks),
+        ("Program", MS42_PROG_SLOT, 0x50032usize, prog_blocks),
+    ];
+    let mut blocks = Vec::with_capacity(2);
+    for (label, slot, init_off, ranges) in specs {
+        let stored = u16_le(rom, slot);
+        let computed = crc16_arc_ranges(rom, &ranges, u16_le(rom, init_off));
+        let start = ranges.first().map(|r| r.0).unwrap_or(0);
+        let end = ranges.last().map(|r| r.1).unwrap_or(0);
+        blocks.push(OemChecksumBlock {
+            label: label.to_string(),
+            start,
+            end,
+            store_offset: Some(slot),
+            stored: Some(stored as u32),
+            computed: Some(computed as u32),
+            width_bits: 16,
+            correctable: true,
+            ok: stored == computed,
+            status: if stored == computed { "ok" } else { "stale" }.to_string(),
+        });
+    }
+    let all_ok = blocks.iter().all(|b| b.ok);
+    Some(OemChecksumReport {
+        algorithm_id: "bmw_ms42".to_string(),
+        algorithm_name: "BMW Siemens MS42 (CRC-16/ARC)".to_string(),
+        family: "Siemens BMW".to_string(),
+        variant: "512 KiB 0110C6".to_string(),
+        blocks,
+        all_ok,
+        notes: vec![
+            "Cal @0x4FEE0 (init LE16 @0x4800C), Program @0x50306 (init LE16 @0x50032).".to_string(),
+        ],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
+    })
+}
+
+pub fn repair_ms42(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
+    if verify_ms42(rom).is_none() {
+        return Err("ROM does not match BMW Siemens MS42 0110C6 layout".to_string());
+    }
+    let mut out = rom.to_vec();
+    for (slot, init_off) in [(MS42_CAL_SLOT, 0x4800Cusize), (MS42_PROG_SLOT, 0x50032usize)] {
+        let ranges = ms42_read_blocks(&out, slot)
+            .ok_or_else(|| format!("invalid MS42 descriptor at {slot:#X}"))?;
+        let calc = crc16_arc_ranges(&out, &ranges, u16_le(&out, init_off));
+        write_u16_le(&mut out, slot, calc);
+    }
+    let report = verify_ms42(&out).ok_or_else(|| "MS42 post-repair verify failed".to_string())?;
     Ok((out, report))
 }
 

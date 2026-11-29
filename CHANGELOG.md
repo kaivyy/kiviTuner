@@ -20,6 +20,7 @@ All notable changes to kiviTuner are documented in this file.
 
 - Native **Blind Auto V3** discovery orchestrator (`crates/kivi-scanner/src/blind_v3.rs`, `src-tauri/src/commands/scanner_v3.rs`, `ScannerDrawer.tsx`, `BlindV3SummaryBar.tsx`) uniting `ecu_fingerprint`, `code_xref` priors, `blind_discover_v2`, distilled clean-room `rulepack_v3_distilled.json` classification, RPM/speed limiter & SAE DTC table scanning, TriCore RSA/TPROT advisory warnings, XDF/OLS export, and AppData custom rule training.
 - English ECU sign-off matrix, modern (`2–8+ MiB`) ECU benchmarks, EcuFlash v1.44.4870 ecosystem audit, and UI-to-Backend sync verification report in `docs/guides/ecu-signoff-and-capabilities.md`.
+- Enhanced OEM checksum suite (`crates/kivi-checksum`, now `43` registered engines): real Bosch `MED17`/`EDC17`/`MEVD17` `FADECAFE`/`CAFEAFFE` block verification (`CRC32`, `ADD32`, `ADD16`) and analytical `GF(2)` 32x32 matrix CRC/ADD repair (`bosch_tricore_med17_auto`), `bosch_multipoint` self-describing `[start][end][val][~val]` multi-pass verifier/repairer for ME7.x and MED9, `bmw_ms42` (`0110C6`) + `bmw_ms43` (`430069`) dual background `SUM32` checks, and `continental_m3c` (`CRC-16/MODBUS` over MC9S12X PPAGE descriptors).
 
 ### Improved
 
@@ -28,6 +29,10 @@ All notable changes to kiviTuner are documented in this file.
 ### Fixed
 
 - Fixed Blind Auto V3 `Load All` workspace synchronization in `ScannerDrawer.tsx` and `AppWorkspaceDrawers.tsx` so backend-hydrated limiters, DTC tables, and XDF checksums loaded via `load_blind_v3_into_workspace_cmd` are pulled via `bridgeGetWorkspaceMaps` and `setMaps(wsMaps, false)` without being overwritten by partial table-only state.
+- Fixed three checksum verification bugs uncovered during real-binary empirical validation:
+  1. `bosch_edc17.rs`: Rejected degenerate `[0..=0]` `0xDEADBEEF` zero-tuple false matches on `MG1CS003` and stopped emitting empty `MG1C`/`MD1C` marker auto-detect stubs that could block pre-flash handling.
+  2. `simos_vag_dsg.rs`: Tightened `auto_detect_dq250_jamcrc` signatures (`0D9300`, `0D9927`, `DQ250`, `MQB_DSG_SBOX`) to eliminate 3-byte `0D9` ASCII false positives on `MG1CS024`, `MED9`, and `Simos 18.1`.
+  3. `bosch_edc15.rs`: Fixed `tdi41_2002_calc` post-rotation carry (`var1 & 1` after `rotate_left`) and replaced the colliding `0x4FFFB + 13 == "V4.1"` check in `detect_edc15_variant` with empirical `Tdi41`/`Tdi41V2`/`Tdi41_2002` disambiguation across VAG `038906019DF`/`GC`/`NT`/`KD`/`ET` binaries.
 
 ### Changed
 

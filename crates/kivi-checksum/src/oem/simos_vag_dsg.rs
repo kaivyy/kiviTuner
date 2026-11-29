@@ -366,7 +366,11 @@ pub fn auto_detect_dq250_jamcrc(rom: &[u8]) -> Option<OemChecksumReport> {
         return None;
     }
     let rep = verify_dq250_jamcrc(rom)?;
-    if rep.all_ok || find_subslice(rom, b"0D9", 0).is_some() || find_subslice(rom, b"DQ250", 0).is_some() {
+    let has_dq250_sig = find_subslice(rom, b"0D9300", 0).is_some()
+        || find_subslice(rom, b"0D9927", 0).is_some()
+        || find_subslice(rom, b"DQ250", 0).is_some()
+        || find_subslice(rom, &MQB_DSG_SBOX[..16], 0).is_some();
+    if rep.all_ok || has_dq250_sig {
         Some(rep)
     } else {
         None

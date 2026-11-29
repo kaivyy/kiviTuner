@@ -9,6 +9,7 @@ pub mod asia_and_trionic;
 pub mod bosch_edc15;
 pub mod bosch_edc16;
 pub mod bosch_edc17;
+pub mod bosch_multipoint;
 pub mod gm_pcm;
 pub mod registry;
 pub mod siemens_bmw;

@@ -2,9 +2,9 @@
 //! motorcycle engines (`multi_ecu::*`) without duplicating any implementation.
 
 use super::{
-    asia_and_trionic, bosch_edc15, bosch_edc16, bosch_edc17, gm_pcm, siemens_bmw, simos_vag_dsg,
-    subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo,
-    OemChecksumBlock, OemChecksumReport,
+    asia_and_trionic, bosch_edc15, bosch_edc16, bosch_edc17, bosch_multipoint, gm_pcm,
+    siemens_bmw, simos_vag_dsg, subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7,
+    ChecksumCoverage, OemAlgorithmInfo, OemChecksumBlock, OemChecksumReport,
 };
 use crate::multi_ecu::{
     auto_detect_checksums as auto_detect_moto, list_supported_checksum_engines,
@@ -78,11 +78,20 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
+            id: "bmw_ms42".to_string(),
+            name: "BMW Siemens MS42".to_string(),
+            family: "Siemens BMW".to_string(),
+            supports_repair: true,
+            description: "512 KiB (0110C6) calibration & program CRC-16/ARC descriptors".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
             id: "bmw_ms43".to_string(),
             name: "BMW Siemens MS43".to_string(),
             family: "Siemens BMW".to_string(),
             supports_repair: true,
-            description: "512 KiB boot/program/calibration CRC-16/ARC descriptors".to_string(),
+            description: "512 KiB boot/program/calibration CRC-16/ARC + 430069 dual SUM32".to_string(),
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
         },
@@ -342,8 +351,17 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             id: "bosch_tricore_med17_auto".to_string(),
             name: "Bosch TriCore MED17/EDC17 Block Auto-Scanner".to_string(),
             family: "Bosch TriCore".to_string(),
-            supports_repair: false,
-            description: "Clean-room 0xDEADBEEF CRC block scan + RSA/TPROT protection warning".to_string(),
+            supports_repair: true,
+            description: "Bosch MED17/EDC17 FADECAFE/CAFEAFFE block verify & GF(2) CRC32/ADD32/ADD16 repair (RSA/TPROT preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "bosch_multipoint".to_string(),
+            name: "Bosch ME7/MED9 Self-Describing Multipoint Tables".to_string(),
+            family: "Bosch ME7/MED9".to_string(),
+            supports_repair: true,
+            description: "Self-describing 16-byte [start][end][val][~val] word-sum/CRC32 multipoint verifier & multi-pass repairer".to_string(),
             coverage: ChecksumCoverage::Partial,
             flasher_may_be_required: true,
         },
@@ -360,6 +378,7 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
 
     for opt in [
         siemens_bmw::verify_ms41(rom),
+        siemens_bmw::verify_ms42(rom),
         siemens_bmw::verify_ms43(rom),
         siemens_bmw::auto_detect_gs20(rom),
         siemens_bmw::auto_detect_smg2(rom),
@@ -367,6 +386,7 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         gm_pcm::verify_gm_pcm(rom),
         bosch_edc15::verify_edc15(rom),
         bosch_edc16::verify_edc16(rom),
+        bosch_multipoint::verify_multipoint(rom),
         vag_haldex_me7::verify_vag_me7xx_crc(rom),
         vag_haldex_me7::verify_bosch_me3x(rom),
         vag_haldex_me7::verify_hyundai_m797(rom),
@@ -381,7 +401,7 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         asia_and_trionic::auto_detect_simk4x(rom),
         asia_and_trionic::auto_detect_trionic5(rom),
         asia_and_trionic::auto_detect_isuzu_transtron(rom),
-        bosch_edc17::discover_and_verify_tricore_blocks(rom),
+        bosch_edc17::auto_detect_tricore_med17(rom),
     ]
     .into_iter()
     .flatten()
@@ -398,6 +418,7 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
     let opt = match algorithm_id {
         "suzuki_denso_rh850" => suzuki_rh850::verify_suzuki_rh850(rom),
         "bmw_ms41" => siemens_bmw::verify_ms41(rom),
+        "bmw_ms42" => siemens_bmw::verify_ms42(rom),
         "bmw_ms43" => siemens_bmw::verify_ms43(rom),
         "bmw_gs20" => siemens_bmw::verify_gs20(rom),
         "bmw_smg2" => siemens_bmw::verify_smg2(rom),
@@ -428,6 +449,7 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         "saab_trionic5" => asia_and_trionic::verify_trionic5(rom),
         "isuzu_transtron" => asia_and_trionic::verify_isuzu_transtron(rom),
         "bosch_tricore_med17_auto" => bosch_edc17::discover_and_verify_tricore_blocks(rom),
+        "bosch_multipoint" => bosch_multipoint::verify_multipoint(rom),
         other => return Err(format!("unknown OEM checksum algorithm '{other}'")),
     };
     opt.ok_or_else(|| format!("ROM does not match layout signature for '{algorithm_id}'"))
@@ -440,6 +462,7 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
     match algorithm_id {
         "suzuki_denso_rh850" => suzuki_rh850::repair_suzuki_rh850(rom),
         "bmw_ms41" => siemens_bmw::repair_ms41(rom),
+        "bmw_ms42" => siemens_bmw::repair_ms42(rom),
         "bmw_ms43" => siemens_bmw::repair_ms43(rom),
         "bmw_gs20" => siemens_bmw::repair_gs20(rom),
         "bmw_smg2" => siemens_bmw::repair_smg2(rom),
@@ -469,10 +492,8 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         "hyundai_simk4x" => asia_and_trionic::repair_simk4x(rom),
         "saab_trionic5" => asia_and_trionic::repair_trionic5(rom),
         "isuzu_transtron" => asia_and_trionic::repair_isuzu_transtron(rom),
-        "bosch_tricore_med17_auto" => Err(
-            "bosch_tricore_med17_auto: OEM RSA/TPROT signature zones require flasher boot/service unlock; repair individual calibration CRC-32C blocks via explicit descriptors."
-                .to_string(),
-        ),
+        "bosch_tricore_med17_auto" => bosch_edc17::repair_medc17_blocks(rom),
+        "bosch_multipoint" => bosch_multipoint::repair_multipoint(rom),
         other => Err(format!("repair not supported or unknown algorithm '{other}'")),
     }
 }

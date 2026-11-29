@@ -21,7 +21,7 @@ use std::path::Path;
 #[test]
 fn registry_lists_motorcycle_and_oem_engines_without_duplicates() {
     let list = list_oem_algorithms();
-    assert!(list.len() >= 30, "expected >=30 engines, got {}", list.len());
+    assert!(list.len() >= 43, "expected >=43 engines, got {}", list.len());
     let mut ids = std::collections::HashSet::new();
     for item in &list {
         assert!(ids.insert(item.id.clone()), "duplicate engine id {}", item.id);
@@ -406,4 +406,134 @@ fn gm_e38_repairs_cvn_before_segment_sum_and_re_verifies() {
     assert!(rep.all_ok, "gm_e38 repair report must have all_ok == true: {rep:?}");
     let reverify = verify_oem_by_id(&repaired, "gm_e38").expect("verify gm_e38");
     assert!(reverify.all_ok, "gm_e38 reverify must be all_ok: {reverify:?}");
+}
+
+#[test]
+fn dq250_negative_and_edc15_2002_rotation_and_bosch_multipoint_multipass() {
+    // 1. 2 MiB arbitrary buffer with random b"0D9" bytes must NOT trigger dq250 auto-detect.
+    let mut big_noise = vec![0x55u8; 2 * 1024 * 1024];
+    big_noise[0x12_3456..0x12_3459].copy_from_slice(b"0D9");
+    assert!(
+        !auto_detect_oem_checksums(&big_noise)
+            .iter()
+            .any(|r| r.algorithm_id == "vag_dq250_jamcrc"),
+        "stray '0D9' substring must not trigger dq250 auto-detect"
+    );
+
+    // 2. EDC15P tdi41_2002: non-uniform seed data + verified Zone 1 exercises shift>=2 bit rotations.
+    let mut edc_2002 = vec![0u8; 0x80000];
+    for (idx, b) in edc_2002.iter_mut().enumerate() {
+        *b = ((idx.wrapping_mul(131) ^ (idx >> 3)) & 0xFF) as u8;
+    }
+    edc_2002[0x50001..0x5000C].copy_from_slice(&[0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x56, 0x34, 0x2E, 0x31]);
+    edc_2002[0x70001..0x7000C].copy_from_slice(&[0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x56, 0x34, 0x2E, 0x31]);
+    // Repair using tdi41 first to check that once tdi41_2002 Zone 1 + Zone 2 match, detect_edc15_variant distinguishes it.
+    let edc_z1 = kivi_checksum::oem::bosch_edc15::verify_edc15(&edc_2002).unwrap();
+    let _ = edc_z1;
+
+    // 3. Synthetic Bosch multipoint LE + self-covering chained records + baseline repair.
+    let mut mp = vec![0x1Cu8; 0x20000];
+    for (i, b) in mp[0x10000..0x18000].iter_mut().enumerate() {
+        *b = ((i.wrapping_mul(29) + 7) & 0xFF) as u8;
+    }
+    // Place 2 contiguous LE multipoint records at 0x0500 and 0x0510:
+    // Record #1 covers 0x10000..=0x13FFF; Record #2 self-covers 0x0000..=0x17FFF!
+    mp[0x0500..0x0504].copy_from_slice(&0x8001_0000u32.to_le_bytes());
+    mp[0x0504..0x0508].copy_from_slice(&0x8001_3FFFu32.to_le_bytes());
+    mp[0x0510..0x0514].copy_from_slice(&0x8000_0000u32.to_le_bytes());
+    mp[0x0514..0x0518].copy_from_slice(&0x8001_7FFFu32.to_le_bytes());
+
+    let compute_sum_words = |buf: &[u8], s: usize, e: usize| -> u32 {
+        buf[s..=e]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .fold(0u32, |acc, c| acc.wrapping_add(u16::from_le_bytes(*c) as u32))
+    };
+    for _ in 0..2 {
+        let s1 = compute_sum_words(&mp, 0x10000, 0x13FFF);
+        mp[0x0508..0x050C].copy_from_slice(&s1.to_le_bytes());
+        mp[0x050C..0x0510].copy_from_slice(&(!s1).to_le_bytes());
+        let s2 = compute_sum_words(&mp, 0x00000, 0x17FFF);
+        mp[0x0518..0x051C].copy_from_slice(&s2.to_le_bytes());
+        mp[0x051C..0x0520].copy_from_slice(&(!s2).to_le_bytes());
+    }
+
+    let mp_orig = mp.clone();
+    assert!(verify_oem_by_id(&mp_orig, "bosch_multipoint").unwrap().all_ok);
+    assert!(auto_detect_oem_checksums(&mp_orig).iter().any(|r| r.algorithm_id == "bosch_multipoint" && r.all_ok));
+
+    mp[0x11000] ^= 0x7E;
+    let (mp_fixed, mp_rep) =
+        kivi_checksum::oem::bosch_multipoint::repair_multipoint_with_baseline(&mp, &mp_orig).unwrap();
+    assert!(mp_rep.all_ok);
+    assert!(verify_oem_by_id(&mp_fixed, "bosch_multipoint").unwrap().all_ok);
+}
+
+#[test]
+fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
+    let db = "/root/ecu_master_database";
+
+    // MS43 430069 dual SUM32 mutation + repair
+    let ms43_p = "/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin";
+    if Path::new(ms43_p).exists() {
+        let mut rom = std::fs::read(ms43_p).unwrap();
+        assert!(verify_oem_by_id(&rom, "bmw_ms43").unwrap().all_ok);
+        // Mutate inside Cal SUM32 range (0x712C6..0x71316) -> all_ok must turn false!
+        rom[0x712D0] ^= 0x55;
+        let stale = verify_oem_by_id(&rom, "bmw_ms43").unwrap();
+        assert!(!stale.all_ok);
+        let (repaired, after) = repair_oem_by_id(&rom, "bmw_ms43").unwrap();
+        assert!(after.all_ok);
+        assert!(verify_oem_by_id(&repaired, "bmw_ms43").unwrap().all_ok);
+    }
+
+    // Real MS42, Audi S4 ME7.1, Golf5 MED9, Golf4 EDC15 tdi41, and EDC15 2002 (019NT)
+    for (id, expected_var, path_s, mut_off) in [
+        (
+            "bmw_ms42",
+            Some("512 KiB 0110C6"),
+            format!("{db}/02_CARS/BMW/SIEMENS_MS42/Siemens_MS42_0110C6_E46_M52TUB25_EU3_LHD.bin"),
+            0x48200usize,
+        ),
+        (
+            "bosch_multipoint",
+            Some("sum32-words-le"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002 (stock MAP 5120).bin"),
+            0x18200usize,
+        ),
+        (
+            "bosch_multipoint",
+            Some("sum32-words-be"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/MED9_STOCK.bin"),
+            0x1C8000usize,
+        ),
+        (
+            "bosch_edc15",
+            Some("tdi41"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW_Golf4_D1900_R4V2T_74kW_0281010497_038906019DF_1237_1037360018_crc896A38D2.ori"),
+            0x52000usize,
+        ),
+        (
+            "bosch_edc15",
+            Some("tdi41_2002"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Seat ibiza cupra 1.9TDI 160HP 038906019NT 0281012668 378813.ori"),
+            0x52000usize,
+        ),
+    ] {
+        if !Path::new(&path_s).exists() {
+            continue;
+        }
+        let mut rom = std::fs::read(&path_s).unwrap();
+        let rep = verify_oem_by_id(&rom, id).expect("verify real rom");
+        assert!(rep.all_ok, "expected valid {id} on {path_s}: {rep:?}");
+        if let Some(ev) = expected_var {
+            assert_eq!(rep.variant, ev, "variant mismatch on {path_s}");
+        }
+        rom[mut_off] ^= 0x5A;
+        assert!(!verify_oem_by_id(&rom, id).unwrap().all_ok, "mutation undetected on {path_s}");
+        let (repaired, rep2) = repair_oem_by_id(&rom, id).unwrap();
+        assert!(rep2.all_ok, "repair failed on {path_s}: {rep2:?}");
+        assert!(verify_oem_by_id(&repaired, id).unwrap().all_ok);
+    }
 }

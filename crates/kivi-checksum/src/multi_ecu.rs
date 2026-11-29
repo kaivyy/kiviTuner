@@ -1,12 +1,12 @@
 //! Multi-ECU auto-detection, verification, and repair checksum engines.
 //!
-//! Covers 8 verified motorcycle and powersports/OEM calibration checksum families:
+//! Covers 9 verified motorcycle and powersports/OEM calibration checksum families:
 //! `honda_keihin_moto`, `yamaha_mt`, `bosch_mse6`, `bosch_mse8`, `bosch_mg1`
 //! (with both CRC rewrite and GF(2) keep-CRC compensation), `dellorto_ecm`,
-//! `italjet_suzuki`, and `qh250`.
+//! `italjet_suzuki`, `qh250`, and `continental_m3c`.
 
 use crate::oem::ChecksumCoverage;
-use crate::primitives::{compute_crc32, compute_crc32_with_initial};
+use crate::primitives::{compute_crc32, compute_crc32_with_initial, crc16_arc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -842,10 +842,154 @@ fn repair_qh250(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch), String> 
 }
 
 // ---------------------------------------------------------------------------
+// 9. continental_m3c (Continental/Siemens VDO M3C MC9S12X, KTM/Husqvarna)
+// ---------------------------------------------------------------------------
+
+const M3C_PAGE_SIZE: usize = 0x4000;
+
+struct M3cDescriptor {
+    offset: usize,
+    ranges: Vec<(usize, usize)>,
+    addrs: Vec<(u32, u32)>,
+}
+
+fn m3c_to_offset(addr: u32, size: usize) -> Option<usize> {
+    let page = ((addr >> 16) & 0xFF) as usize;
+    let win = (addr & 0xFFFF) as usize;
+    if (addr >> 24) != 0 || page < 0xE0 || !(0x8000..=0xBFFF).contains(&win) {
+        return None;
+    }
+    let pages = size / M3C_PAGE_SIZE;
+    if pages == 0 {
+        return None;
+    }
+    Some((page % pages) * M3C_PAGE_SIZE + (win - 0x8000))
+}
+
+fn m3c_find_descriptors(rom: &[u8]) -> Vec<M3cDescriptor> {
+    let n = rom.len();
+    if !(4 * M3C_PAGE_SIZE..=0x10_0000).contains(&n)
+        || !n.is_multiple_of(M3C_PAGE_SIZE)
+        || !n.is_power_of_two()
+    {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 4usize;
+    while i + 12 <= n {
+        if rom[i - 4..i] == [0xFF, 0xFF, 0xFF, 0xFF] {
+            let count = read_u16_be(rom, i + 2) as usize;
+            if (1..=32).contains(&count) && i + 4 + count * 8 <= n {
+                let mut valid = true;
+                let mut ranges = Vec::with_capacity(count);
+                let mut addrs = Vec::with_capacity(count);
+                for k in 0..count {
+                    let p = i + 4 + k * 8;
+                    let sa = read_u32_be(rom, p);
+                    let ea = read_u32_be(rom, p + 4);
+                    let (Some(s), Some(e)) = (m3c_to_offset(sa, n), m3c_to_offset(ea, n)) else {
+                        valid = false;
+                        break;
+                    };
+                    if e < s || (sa >> 16) != (ea >> 16) || (s <= i + 1 && e >= i) {
+                        valid = false;
+                        break;
+                    }
+                    ranges.push((s, e));
+                    addrs.push((sa, ea));
+                }
+                if valid {
+                    out.push(M3cDescriptor {
+                        offset: i,
+                        ranges,
+                        addrs,
+                    });
+                }
+            }
+        }
+        i += 0x100;
+    }
+    // Single descriptor hits are statistically likely noise; real M3C images carry >= 2.
+    if out.len() >= 2 {
+        out
+    } else {
+        Vec::new()
+    }
+}
+
+fn m3c_crc16_modbus(rom: &[u8], ranges: &[(usize, usize)]) -> u16 {
+    let mut crc = 0xFFFFu16;
+    for &(s, e) in ranges {
+        crc = crc16_arc(&rom[s..=e], crc);
+    }
+    crc
+}
+
+fn m3c_fmt_addr(a: u32) -> String {
+    format!("{:02X}:{:04X}", (a >> 16) & 0xFF, a & 0xFFFF)
+}
+
+fn verify_continental_m3c(rom: &[u8]) -> Option<DetectedChecksumMatch> {
+    let ds = m3c_find_descriptors(rom);
+    if ds.is_empty() {
+        return None;
+    }
+    let blocks: Vec<ChecksumBlockStatus> = ds
+        .iter()
+        .map(|d| {
+            let stored = read_u16_be(rom, d.offset) as u32;
+            let computed = m3c_crc16_modbus(rom, &d.ranges) as u32;
+            let start = d.ranges.iter().map(|r| r.0).min().unwrap_or(0);
+            let end = d.ranges.iter().map(|r| r.1).max().unwrap_or(0);
+            let first = d.addrs.first().map(|a| m3c_fmt_addr(a.0)).unwrap_or_default();
+            let last = d.addrs.last().map(|a| m3c_fmt_addr(a.1)).unwrap_or_default();
+            ChecksumBlockStatus {
+                label: format!("M3C CRC-16 {} range(s) {first}..{last}", d.addrs.len()),
+                offset: d.offset,
+                start,
+                end,
+                stored,
+                computed,
+                width_bits: 16,
+                ok: stored == computed,
+            }
+        })
+        .collect();
+    let all_ok = blocks.iter().all(|b| b.ok);
+    Some(DetectedChecksumMatch {
+        algorithm_id: "continental_m3c".to_string(),
+        algorithm_name: "Continental M3C (MC9S12X)".to_string(),
+        status: "confirmed".to_string(),
+        notes: "CRC-16/MODBUS over FFFFFFFF-prefixed PPAGE descriptor ranges (KTM/Husqvarna)".to_string(),
+        supports_keep_crc_mode: false,
+        blocks,
+        all_ok,
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
+    })
+}
+
+fn repair_continental_m3c(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch), String> {
+    let ds = m3c_find_descriptors(rom);
+    if ds.is_empty() {
+        return Err("not a Continental M3C image".to_string());
+    }
+    let mut out = rom.to_vec();
+    for _ in 0..2 {
+        for d in &ds {
+            let v = m3c_crc16_modbus(&out, &d.ranges);
+            write_u16_be(&mut out, d.offset, v);
+        }
+    }
+    let m = verify_continental_m3c(&out).ok_or_else(|| "self-verify failed".to_string())?;
+    Ok((out, m))
+}
+
+// ---------------------------------------------------------------------------
 // Public Dispatch Registry
 // ---------------------------------------------------------------------------
 
-/// Lists all 8 registered multi-ECU checksum engines.
+/// Lists all 9 registered multi-ECU checksum engines.
 pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
     vec![
         ChecksumEngineInfo {
@@ -920,6 +1064,15 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
         },
+        ChecksumEngineInfo {
+            id: "continental_m3c".to_string(),
+            name: "Continental M3C (MC9S12X)".to_string(),
+            status: "confirmed".to_string(),
+            description: "CRC-16/MODBUS over FFFFFFFF-prefixed PPAGE descriptor ranges (KTM/Husqvarna)".to_string(),
+            supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
     ]
 }
 
@@ -935,6 +1088,7 @@ pub fn auto_detect_checksums(rom: &[u8]) -> Vec<DetectedChecksumMatch> {
         verify_dellorto_ecm,
         verify_italjet_suzuki,
         verify_qh250,
+        verify_continental_m3c,
     ] {
         if let Some(m) = verifier(rom) {
             out.push(m);
@@ -954,6 +1108,7 @@ pub fn verify_checksum_by_id(rom: &[u8], algorithm_id: &str) -> Result<DetectedC
         "dellorto_ecm" => verify_dellorto_ecm(rom),
         "italjet_suzuki" => verify_italjet_suzuki(rom),
         "qh250" => verify_qh250(rom),
+        "continental_m3c" => verify_continental_m3c(rom),
         other => return Err(format!("unknown checksum engine '{other}'")),
     };
     res.ok_or_else(|| format!("ROM does not match layout signature for '{algorithm_id}'"))
@@ -979,6 +1134,7 @@ pub fn repair_checksum_by_id(
         "dellorto_ecm" => repair_dellorto_ecm(rom),
         "italjet_suzuki" => repair_italjet_suzuki(rom),
         "qh250" => repair_qh250(rom),
+        "continental_m3c" => repair_continental_m3c(rom),
         other => Err(format!("unknown checksum engine '{other}'")),
     }
 }

@@ -6,10 +6,10 @@ This engineering document provides the current production sign-off status for **
 
 ## 1. Checksum & Flashing Sign-Off Matrix (English)
 
-Every registered checksum algorithm in `crates/kivi-checksum` (`40` total engines across `crates/kivi-checksum/src/oem/registry.rs` and `crates/kivi-checksum/src/multi_ecu.rs`) carries an explicit `ChecksumCoverage` tier and `flasher_may_be_required` flag enforced by both pre-flash verification (`src-tauri/src/flash_commands/ops.rs`) and `.bin` export gating (`src/lib/exportChecksumGuard.ts`):
+Every registered checksum algorithm in `crates/kivi-checksum` (`43` total engines across `crates/kivi-checksum/src/oem/registry.rs` and `crates/kivi-checksum/src/multi_ecu.rs`) carries an explicit `ChecksumCoverage` tier and `flasher_may_be_required` flag enforced by both pre-flash verification (`src-tauri/src/flash_commands/ops.rs`) and `.bin` export gating (`src/lib/exportChecksumGuard.ts`):
 
-- **`Full` (`19` engines — Offline Sign-Off Ready, `flasher_may_be_required: false`):** All integrity blocks are verified and repaired offline. Export proceeds cleanly when checksum state is `VALID`, and pre-flash auto-repair is enabled.
-- **`Partial` (`9` engines — Calibration CRC Only, `flasher_may_be_required: true`):** Integrity CRC blocks are verified or partially repairable, but manufacturer RSA-1024/2048 signatures, TPROT tuning protection, or boot monitors cannot be signed offline without OEM private keys. Export triggers an explicit confirmation warning, and flashing requires a flasher performing bench/service unlock or RSA bypass.
+- **`Full` (`21` engines — Offline Sign-Off Ready, `flasher_may_be_required: false`):** All integrity blocks are verified and repaired offline. Export proceeds cleanly when checksum state is `VALID`, and pre-flash auto-repair is enabled.
+- **`Partial` (`10` engines — Calibration CRC Only, `flasher_may_be_required: true`):** Integrity CRC/ADD blocks are verified or repairable, but manufacturer RSA-1024/2048 signatures, TPROT tuning protection, or boot monitors cannot be signed offline without OEM private keys. Export triggers an explicit confirmation warning, and flashing requires a flasher performing bench/service unlock or RSA bypass.
 - **`Experimental` (`12` engines — Awaiting Silicon Acceptance, `flasher_may_be_required: true`):** Checksum algorithms are implemented and unit-tested against captured binaries, but still lack full physical bench/vehicle flash confirmation.
 
 ### 1.1 Sign-Off Summary by Vehicle & ECU Family
@@ -18,12 +18,14 @@ Every registered checksum algorithm in `crates/kivi-checksum` (`40` total engine
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Honda / Keihin Moto** (`512/768 KiB`) | `honda_keihin_moto` | `Full` | Supported (+ Save auto-fix `fix_keihin`) | None | **Signed Off (Offline CS)** |
 | **Yamaha MT Series** (`MT-25/07/09`) | `yamaha_mt` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **Continental M3C (`MC9S12X`, KTM/Husqvarna)** | `continental_m3c` | `Full` | Supported (2-pass `CRC-16/MODBUS`) | None | **Signed Off (Offline CS)** |
 | **Bosch MSE6.0 / MSE8.0** | `bosch_mse6`, `bosch_mse8` | `Full` | Supported | None | **Signed Off (Offline CS)** |
 | **Dell'Orto / Italjet / QH250** | `dellorto_ecm`, `italjet_suzuki`, `qh250` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **BMW Siemens MS43, GS20, SMG2** | `bmw_ms43`, `bmw_gs20`, `bmw_smg2` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **BMW Siemens MS42, MS43 (`+ SUM32`), GS20, SMG2** | `bmw_ms42`, `bmw_ms43`, `bmw_gs20`, `bmw_smg2` | `Full` | Supported | None | **Signed Off (Offline CS)** |
 | **GM Delco PCM** (`P01/P59/P08/P10/P12/E38/E39/E92/E54`) | `gm_pcm` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **Bosch EDC15 & EDC16U** | `bosch_edc15`, `bosch_edc16` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **Bosch EDC15 & EDC16U** | `bosch_edc15`, `bosch_edc16` | `Full` | Supported (`tdi41`, `tdi41v2`, `tdi41_2002`) | None | **Signed Off (Offline CS)** |
 | **VAG Bosch ME7.XX & Haldex** | `vag_me7xx_crc`, `vag_haldex_cal`, `vag_haldex_asw` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **Bosch ME7.x / MED9 Multipoint Tables** | `bosch_multipoint` | `Partial` | Multi-pass (`[start][end][val][~val]`) + baseline repair | ROMSYS/RSA & external/internal flash blocks preserved | **Partial (No RSA Sign)** |
 | **Subaru Denso SH7xxx / Diesel** | `subaru_denso_sh7xxx` | `Full` | Supported | None | **Signed Off (Offline CS)** |
 | **Saab Trionic 5 & Isuzu Transtron** | `saab_trionic5`, `isuzu_transtron` | `Full` | Supported | None | **Signed Off (Offline CS)** |
 | **Suzuki Denso RH850** | `suzuki_denso_rh850` | `Partial` | Supported (CRC zones) | Secondary checks may require flasher | **Partial (CRC Only)** |
@@ -31,7 +33,8 @@ Every registered checksum algorithm in `crates/kivi-checksum` (`40` total engine
 | **BMW MS41 & Mini EMS2000** | `bmw_ms41`, `mini_ems2k` | `Partial` | Calibration zone repair | Boot/full-flash flasher may apply | **Partial** |
 | **VAG Simos 8/12/18 & DSG DQ250/DQ381** | `vag_simos_crc32`, `vag_dq250_jamcrc`, `vag_dq381_crc32` | `Partial` | CRC32 / header CRC only | **ECM3 monitor & RSA boot signature require flasher** | **Partial (Flasher RSA Req)** |
 | **Hyundai/Kia SIMK4x** | `hyundai_simk4x` | `Partial` | Partial zone repair | External flasher CS recommended | **Partial** |
-| **BMW / VAG / Lamborghini Modern TriCore (`MEVD17`/`MED17`/`EDC17`/`MG1`)** | `bosch_tricore_med17_auto` | `Partial` | Auto-repair **refused** (`Err`); explicit CRC-32C descriptors via `repair_edc17_crc32c_owned` only | **OEM RSA-1024/2048 & TPROT require flasher boot/service unlock** | **Verify + Guard Only (Flasher Req)** |
+| **BMW / VAG TriCore (`MED17`/`EDC17`/`MEVD17`)** | `bosch_tricore_med17_auto` | `Partial` | Supported for `FADECAFE` `CRC32` (`GF(2)`), `ADD32`, & `ADD16` (`11/11` EDC17CP09 verified); explicit CRC-32C via `repair_edc17_crc32c_owned` | **OEM RSA-1024/2048 & TPROT preserved untouched — flasher bench/service unlock may be required** | **Partial (Block CS Repair + Flasher RSA Req)** |
+| **Bosch Automotive `MG1` / `MD1` (`MG1CS003`/`MG1CS024`)** | — | `Unverified` | Not implemented | No public OSS native checksum/RSA; commercial flasher (`PCMFlash Mod 73/89/92`) handles on write | **Not Supported for CS** |
 | **Subaru Hitachi / TCU & Mitsubishi MH8104 TCU** | `subaru_hitachi_*`, `subaru_denso_tcu_sh7055`, `mitsu_mh8104_tcu` | `Experimental` | Implemented offline | Flash validation pending on physical TCU/ECU | **Experimental** |
 | **Legacy Bosch M3.x / M7.9.7 / ME7.4.5 / Sagem** | `bosch_me3x`, `bosch_m797`, `bosch_china_m797`, `bosch_me745`, `sagem_samand` | `Experimental` | Implemented offline | Flash validation pending on physical ECU | **Experimental** |
 | **Mitsubishi Petrol Engine (`MH81xx`/`MH86xx`, Xpander) & Pajero (`4D56`/`4N15` Denso)** | — | `Unverified` | Not implemented | Requires external flasher checksum; no stock `.bin` in repo DB | **Not Supported for CS** |

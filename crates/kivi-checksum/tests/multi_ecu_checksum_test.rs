@@ -14,7 +14,7 @@ fn mg1_zlib_seed_matches_reference_python_and_js_oracle() {
 
 #[test]
 fn all_eight_checksum_engines_verify_corrupt_repair_and_reverify() {
-    assert_eq!(list_supported_checksum_engines().len(), 8);
+    assert_eq!(list_supported_checksum_engines().len(), 9);
 
     // 1. honda_keihin_moto (X-ADV 750)
     {
@@ -178,6 +178,38 @@ fn all_eight_checksum_engines_verify_corrupt_repair_and_reverify() {
         assert!(auto_detect_checksums(&fixed)
             .iter()
             .any(|d| d.algorithm_id == "qh250" && d.all_ok));
+    }
+
+    // 9. continental_m3c (MC9S12X 256 KiB PPAGE descriptors)
+    {
+        let mut rom = vec![0x2Au8; 0x40000];
+        // Descriptor 1 at 0x0104: prefix FF FF FF FF at 0x0100, covers 0xF0:0x9000..0xF0:0x9FFF -> offset 0x1000..0x1FFF
+        rom[0x0100..0x0104].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        rom[0x0106..0x0108].copy_from_slice(&1u16.to_be_bytes());
+        rom[0x0108..0x010C].copy_from_slice(&0x00F0_9000u32.to_be_bytes());
+        rom[0x010C..0x0110].copy_from_slice(&0x00F0_9FFFu32.to_be_bytes());
+        // Descriptor 2 at 0x6804: prefix FF FF FF FF at 0x6800, covers 0xF1:0xA810..0xF1:0xAFFF -> offset 0x6810..0x6FFF
+        rom[0x6800..0x6804].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF]);
+        rom[0x6806..0x6808].copy_from_slice(&1u16.to_be_bytes());
+        rom[0x6808..0x680C].copy_from_slice(&0x00F1_A810u32.to_be_bytes());
+        rom[0x680C..0x6810].copy_from_slice(&0x00F1_AFFFu32.to_be_bytes());
+
+        let (fixed, m) =
+            repair_checksum_by_id(&rom, "continental_m3c", ChecksumRepairMode::UpdateChecksum)
+                .expect("continental_m3c");
+        assert!(m.all_ok);
+        assert!(auto_detect_checksums(&fixed)
+            .iter()
+            .any(|d| d.algorithm_id == "continental_m3c" && d.all_ok));
+
+        let mut bad = fixed;
+        bad[0x6900] ^= 0x3C;
+        assert!(!verify_checksum_by_id(&bad, "continental_m3c").unwrap().all_ok);
+        let (repaired, m2) =
+            repair_checksum_by_id(&bad, "continental_m3c", ChecksumRepairMode::UpdateChecksum)
+                .expect("re-repair continental_m3c");
+        assert!(m2.all_ok);
+        assert!(verify_checksum_by_id(&repaired, "continental_m3c").unwrap().all_ok);
     }
 }
 
