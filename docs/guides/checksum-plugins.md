@@ -1,12 +1,12 @@
 # Checksum Engines and JSON Plugins
 
-`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides 32 registered OEM engines, XDF `<XDFCHECKSUM>` block evaluation (including `PLUGINMODULEID`, `FILENAME`, and legacy `SUM1.0` / `TWOSCOMP1.0` / `ONESCOMP1.0` aliases), and declarative JSON custom checksum plugins so you can support additional ROM layouts without recompiling Rust.
+`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides `40` registered OEM engines (`32` automotive/OEM entries in `oem::registry` plus `8` motorcycle/powersports engines in `multi_ecu`), XDF `<XDFCHECKSUM>` block evaluation (including `PLUGINMODULEID`, `FILENAME`, and legacy `SUM1.0` / `TWOSCOMP1.0` / `ONESCOMP1.0` aliases), and declarative JSON custom checksum plugins so you can support additional ROM layouts without recompiling Rust. For full per-vehicle production sign-off rules (including modern RSA/TPROT handling), see the [ECU Sign-Off Matrix & Benchmarks](ecu-signoff-and-capabilities.md).
 
 ## 1. Built-In OEM Checksum Engines
 
-Every registered engine below supports both verification (`verify_oem_by_id`) and repair (`repair_oem_by_id`), alongside automatic layout detection (`auto_detect_oem_checksums`).
+Every registered engine reports a `ChecksumCoverage` tier (`Full`, `Partial`, or `Experimental`) and `flasher_may_be_required` flag via `list_oem_algorithms` / `verify_oem_by_id` / `repair_oem_by_id`, alongside automatic detection (`auto_detect_oem_checksums`).
 
-### Motorcycle and Powersports OEM (8 Engines)
+### Motorcycle and Powersports OEM (`9` Entries incl. RH850)
 
 | Algorithm ID | Engine Name | Scope and Algorithm |
 |---|---|---|
@@ -14,7 +14,8 @@ Every registered engine below supports both verification (`verify_oem_by_id`) an
 | `yamaha_mt` | Yamaha MT series | MT-25 / MT-07 / MT-09 16-bit BE word sum = `0x5AA5` (`1 MiB`) or `0xE81F` (`896 KiB`) |
 | `bosch_mse6` | Bosch MSE6.0 | 16-bit BE word sum across `[start][end][cs][~cs]` descriptors |
 | `bosch_mse8` | Bosch MSE8.0 | `256 KiB` block CRC-32 XOR `0xA18AFC77` with `1234567812341008` footer |
-| `bosch_mg1` | Bosch MG1 (`MG1CA094`) | CRC-32 (seed `0x533F71C8`) over `DEADBEEF` blocks (supports standard update and GF(2) keep-CRC modes) |
+| `bosch_mg1` | Bosch MG1 (`MG1CA094`) | CRC-32 (seed `0x533F71C8`) over `DEADBEEF` blocks (standard update & GF(2) Keep-CRC; `Partial` — does not sign RSA) |
+| `suzuki_denso_rh850` | Suzuki Denso RH850 | `2 MiB` RH850 trailer Field-1 CRC-16/CCITT-FALSE at `0x1FFAFE` (`Partial`; Field B/C external) |
 | `dellorto_ecm` | Dell'Orto ECM | Bajaj/Dell'Orto `0xC0000` image `~byte_sum` of `0x80000..0x921FD` stored at `0x921FE` |
 | `italjet_suzuki` | Italjet / Suzuki-type ECU | `0x80000` image 16-bit LE byte sum `0x20000..end` with complement near `AA55CC33` |
 | `qh250` | QH250 (`E2400`) | `0x140000` image 16-bit BE word sum of `0..0x7FEF = 0` stored at `0x7FEE` |
@@ -63,7 +64,19 @@ Every registered engine below supports both verification (`verify_oem_by_id`) an
 | `subaru_denso_tcu_sh7055` | Subaru Denso SH7055 TCU | `512 KiB` 12-area BE16 sum = `0x5AA5` at `0x7FFF4` |
 | `mitsu_mh8104_tcu` | Mitsubishi MH8104 CAN CVT TCU | `512 KiB` BE32 balance at `0x81FC` targeting `0x5AA45AAB` |
 
-Cryptographic OEM digital signatures (such as RSA / TPROT tuning protection blocks) require manufacturer private keys and cannot be regenerated offline.
+### Modern Bosch TriCore, VAG Simos/DSG, Korean, and Commercial Diesel (`7` Engines)
+
+| Algorithm ID | Engine Name | Coverage | Scope and Algorithm |
+|---|---|---|---|
+| `vag_simos_crc32` | VAG Continental Simos 8/12/18 | `Partial` | Descriptor header CRC32-MPEG2 repair (`ECM3` monitor & RSA boot signature require flasher) |
+| `vag_dq250_jamcrc` | VAG DSG DQ250 MQB | `Partial` | MQB DQ250 trailer JAMCRC (~CRC32 IEEE LE at `len - 4`) |
+| `vag_dq381_crc32` | VAG DSG DQ381 | `Partial` | Header `[0x38..0x48]` BE IEEE CRC-32 (`0x44`) |
+| `bosch_tricore_med17_auto` | Bosch TriCore `MED17` / `EDC17` / `MEVD17` / `MG1` Auto-Scanner | `Partial` (Verify + Guard; `repair_oem_by_id` refused) | Scans `0xDEADBEEF` CRC descriptors & flags `TPROT`/`RSA_SIG` zones; explicit CRC-32C blocks repairable via `repair_edc17_crc32c_owned`, while OEM RSA/TPROT requires flasher unlock |
+| `hyundai_simk4x` | Hyundai/Kia Siemens SIMK41/SIMK43 | `Partial` | Boot/calibration area CRC/checksum verification & repair |
+| `saab_trionic5` | Saab Trionic 5 (T5.2 / T5.5) | `Full` | Dual-half BE32 word-sum verification and repair (`256 KiB` / `128 KiB`) |
+| `isuzu_transtron` | Isuzu Transtron `SH705x` / `SH725xx` | `Full` | `512 KiB – 3.75 MiB` BE32 zero-sum word balance verification & repair |
+
+Cryptographic OEM digital signatures (such as RSA-1024/2048 / TPROT tuning protection blocks and SECOC MCUs) require manufacturer private keys and cannot be regenerated offline.
 
 ---
 

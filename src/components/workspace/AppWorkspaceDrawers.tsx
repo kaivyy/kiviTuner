@@ -4,7 +4,7 @@ import { computePanelResize } from '../layout/resizeModel';
 import { SplitResizeHandle } from '../layout/SplitResizeHandle';
 import type { UndoStatus } from '../../lib/bridge/windowBridge';
 import type { DetectedMapCandidate, DiscoveredWindowMap, ScanProgressEvent } from '../../lib/tauriBridge';
-import type { MapStoreState } from '../../stores/useMapStore';
+import { useMapStore, type MapStoreState } from '../../stores/useMapStore';
 import type { WorkspaceTab, WorkspaceTabsState } from '../../stores/useWorkspaceTabsStore';
 import type { BinaryHashes, MapDef } from '../../types/kivi';
 import type { PresenceState } from '../../hooks/useAnimatedPresence';
@@ -489,6 +489,13 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = ({
               if (selectFirst && newMaps.length > 0) {
                 selectMap(newMaps[0].id);
                 syncMapTab(newMaps[0], 'map-table');
+              }
+            }}
+            onSyncBackendMaps={(wsMaps, selectFirst) => {
+              useMapStore.getState().setMaps(wsMaps, false);
+              if (selectFirst && wsMaps.length > 0) {
+                selectMap(wsMaps[0].id);
+                syncMapTab(wsMaps[0], 'map-table');
               }
             }}
             onJumpToWaveform={handleJumpToWaveform}

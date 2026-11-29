@@ -18,7 +18,16 @@ All notable changes to kiviTuner are documented in this file.
 - `XdfMergeControls` UI (`<INCLUDE>` / `<MERGE>` preview & apply) inside `Calibration Workbench -> DefinitionsTab`, case-exact `AND`/`OR`/`NOT` boolean search filter wired into `BinDiffModal`, and CSV importer support for `DType::F32` (`*FloatingPt`), scalar `X*` column fallback, and `ObjType == 0` headers.
 - Live `AdxDriver` (`src-tauri/src/adx_driver.rs`), extended `.adx` parser (`BYTESTRING`, `PORTDEF`, dashboard/list/histogram/monitor metadata, 32-bit `ADXCScript` `checksum(start, end, mode)`, 1-arg `text_append_num`, `text_append_hex`, `buf_save`), `SmartBatchImportOutcome.adx_links`, and browser preview support in `smartImport.ts`.
 
+- Native **Blind Auto V3** discovery orchestrator (`crates/kivi-scanner/src/blind_v3.rs`, `src-tauri/src/commands/scanner_v3.rs`, `ScannerDrawer.tsx`, `BlindV3SummaryBar.tsx`) uniting `ecu_fingerprint`, `code_xref` priors, `blind_discover_v2`, distilled clean-room `rulepack_v3_distilled.json` classification, RPM/speed limiter & SAE DTC table scanning, TriCore RSA/TPROT advisory warnings, XDF/OLS export, and AppData custom rule training.
+- English ECU sign-off matrix, modern (`2–8+ MiB`) ECU benchmarks, EcuFlash v1.44.4870 ecosystem audit, and UI-to-Backend sync verification report in `docs/guides/ecu-signoff-and-capabilities.md`.
+
 ### Improved
+
+- Eliminated O(N_tables * ROM_len) rule rescans during Blind Auto V3 classification by introducing per-ROM predicate precomputation (`PreparedMapClassifier` / `prepare_classifier` in `crates/kivi-scanner/src/map_classifier.rs`) and removing duplicate classification in `blind_v2_candidates_to_tables_classified`, cutting 4–8 MiB modern BMW/VAG ECU scan latency by `~4x–5.7x` (`77.0s -> 16.5s` on `8 MiB` BMW B58), and added size-aware `recommended_blind_v3_max_tables` (`250..2000`) defaults across backend and UI (`scannerV3Bridge.ts`, `ScannerDrawer.tsx`, `CalibrationWorkbenchModal.tsx`, `BlindScanTab.tsx`).
+
+### Fixed
+
+- Fixed Blind Auto V3 `Load All` workspace synchronization in `ScannerDrawer.tsx` and `AppWorkspaceDrawers.tsx` so backend-hydrated limiters, DTC tables, and XDF checksums loaded via `load_blind_v3_into_workspace_cmd` are pulled via `bridgeGetWorkspaceMaps` and `setMaps(wsMaps, false)` without being overwritten by partial table-only state.
 
 - Refactored `TelemetryManager` (`src-tauri/src/telemetry_manager.rs`) and `DatalogManager` (`src-tauri/src/datalog_manager.rs`) to drop locks before async I/O or lock acquisitions, eliminated remaining runtime `.unwrap()` panics across backend crates, added generation-tracked inflight maps in `HexdumpView.tsx`, and cleared stale `zoomSlice` buffers on zoom-out in `KiviWaveform.tsx`.
 - Aligned `menuModel.ts` layout preset IDs (`standard`, `split_3d`, `split_waveform`, `full_waveform`, `full_3d`, `memory_map`), aligned ECU driver profile IDs (`obd2:auto`, `ini_serial`, `obd2_wifi`, `adx_serial`, `j2534`), wired `onCellMath(op)` operations (`add`/`subtract`/`scale`/`set`), wired global `Ctrl+Shift+C` (Commit Snapshot) & `Ctrl+Alt+Z` (Rollback Changes) shortcuts, and synced `howToUseData.ts`, `getting-started.md`, and detached `StandaloneWindowHost` XDF metadata.
@@ -34,9 +43,6 @@ Multi-document detachable studio tabs, resizable panels and split views, floatin
 - Detachable studio tabs (`useWorkspaceTabsStore`, `DetachedWorkspaceWindow`, `WorkspaceTabContent`, `open_workspace_tab_window` in `src-tauri/src/window_manager.rs`, and `?window=tab` support in `StandaloneWindowHost`) allowing individual map, Hex, and Waveform tabs to pop out into floating workspace windows or standalone desktop OS windows with live cross-window map and ROM synchronization (`sync_workspace_maps` / `get_workspace_maps` and echo-guarded `rom-updated` events).
 - Draggable panel and split resizers (`SplitResizeHandle`, `resizeModel.ts`) across `Map Explorer` (180 to 440 px, auto-collapse below 140 px), right dock (`Inspector` / `Discovery Scanner`, 220 to 480 px, auto-collapse below 160 px), `Split 3D`, `Split Wave`, and side-by-side `Workspace Split` with double-click reset.
 - Reusable `HorizontalScrollStrip` (`useHorizontalStripScroll`) with wheel scrolling, compact slim scrollbar (`.kivi-tab-scrollbar`), and clean borderless, backgroundless prev/next chevron steppers wired across `WorkspaceTabBar`, `WorkspaceViewport`, `HeatmapToolbar`, `HeatmapAnalysisBar`, `HowToUseModal`, `EngineeringToolkit`, `CalibrationWorkbenchModal`, `CataloguePanel`, `FlashPanel`, `FlashDiagnosticsSection`, and `StatusBar`.
-
-### Improved
-
 - Overhauled `Surface3DView` with map-style click-to-expand floating overlays (`ViewportOverlayControls`): compact single-line top-left cell readout pill, top-right Camera menu (`Iso`, `Top`, `Front`, `Side`, `Reset`) and Layers popover (`Mesh`, `Solid`, `Wire`, `Cage`, `Ghost`, `Color Scale`, `Palette`, `Z-Scale`), bottom-right vertical zoom/reset capsule, and bottom-left compact horizontal color scale pill while preserving centered geometry and clear Z-axis elevation ticks across zoom levels and detached split windows.
 - Unified right dock state resolver (`rightDockModel.ts`) eliminating alternating toggle glitches and overlap frames when switching between `Inspector` and `ROM Discovery Scanner`.
 - Wired live inline hex byte editing (`onPatchByte`) into `HexdumpView` alongside synchronized multi-window updates.
@@ -58,9 +64,6 @@ UI refinement, macOS menu bar integration, responsive layout parity, and WebView
 - Native global macOS top menu bar (`src-tauri/src/native_menu.rs` and `src/lib/nativeMenuBridge.ts`) placing `File`, `Edit`, `XDF`, `View`, `Reverse`, `ECU`, and `Help` in the system bar next to the Apple icon with verified 1-to-1 action parity and race-free listener cleanup, while keeping status pills and window controls inside the app titlebar without menu duplication.
 - Horizontal scrollbar, wheel scrolling, and overflow arrow controls in `WorkspaceTabBar` alongside fixed `h-8` ROM strip and `h-10` editor tab bar heights so opening `Full Waveform` in empty mode causes zero vertical layout jump.
 - Exclusive single-active navigation state resolver (`activityRailModel.ts`) with accent indicator bar, docked panel indicator dot, and smooth GPU transitions across `ActivityRail`, `MobileBottomNav`, and interactive workspace buttons.
-
-### Improved
-
 - Borderless outer-rounded window chrome across all main, floating, and standalone tool windows (`FloatingWindow`, `KiviMenuBar`, `WindowTrafficLights`, `CommandPalette`, and Windows `DWMWA_WINDOW_CORNER_PREFERENCE` / border-none styling) with pure soft elevation shadows and sharp `rounded-none` docked/overlay workspace drawers (`Map Explorer`, `ROM Discovery Scanner`, `Inspector`).
 - Unified `36px` (`h-9`) borderless workspace headers across `Map Explorer`, `Inspector`, `ROM Discovery Scanner`, `Split` pane, and the center view-mode bar plus fixed `32px` (`h-8`) menubar height so small viewport resizes never inflate bar heights or wrap buttons awkwardly.
 - Consistent non-wrapping analysis bar controls in `2D Table` and `Split 3D`, fixed minimum widths on loading buttons across tool dialogs to prevent width jitter, softened borders on `HexdumpView`, `KiviWaveform`, `Surface3DView`, `ScalarFlagEditor`, and reduced WebView2 RAM overhead with lazy-loaded heavy tool panels.
@@ -80,9 +83,6 @@ Maintenance and usability release ([v0.1.1 Release](https://github.com/kaivyy/ki
 - Built-in desktop update checker and installer (`src-tauri/src/updater.rs`, `UpdateModal`, `Help -> Check for Updates...`) verifying downloaded packages against `SHA256SUMS.txt` and supporting one-click restart, plus optional Tauri updater signature bundles.
 - Expanded `blind_v2` structural discovery (`crates/kivi-scanner`) with `u8`-header OEM 2D/1D struct scanners, signed `i16`/`i8` zero-crossing detection, Fisher-Yates Twin-ROM null-control audit benchmarks (`modern_ecu_blind_audit_test`), and enriched starter classifier rules.
 - Full 5-tab OBD-II, UDS, and motorcycle diagnostic cockpit (54+ Mode `01` PIDs, Mode `02` freeze frames, Mode `06` monitors, Mode `0A` permanent DTCs, UDS `0x10`/`0x22`/`0x31`/`0x2F` active tests, Honda 4-pin / Euro 5 CAN / Yamaha / Kawasaki KDS / Suzuki SDS, and interactive Modified DLC Pinout Guide).
-
-### Improved
-
 - Upgraded `Surface3DView` with camera-aware 3D wireframe bounding cage, adaptive non-overlapping X/Y/Z axis ticks, right-edge calibrated color-scale legend, Lambertian quad shading, drop skirts, base ROM ghost overlay, bottom Z-Scale bar, and flex-wrapping toolbar controls.
 - Replaced flat Map Explorer text entries with recursive collapsible category folders (`Auto-Detected / 2D Tables`, `Auto-Detected / 1D Curves`, plus definition folders), `Expand all` / `Collapse all` actions, and clean parameter naming.
 - Added a 32-entry LRU matrix extraction cache (`useMapStore`) and cross-window state synchronization (`workspaceSyncBridge`) with full 10-tool desktop pop-out support and bottom `StatusBar` restore chips for minimized in-app tool windows.

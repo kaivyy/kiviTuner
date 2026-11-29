@@ -6,7 +6,7 @@ This guide walks through a complete calibration workflow in kiviTuner: opening a
 
 Download the native desktop installer for Windows (`.exe` / `.msi`), Linux (`.deb` / `.rpm` / `.AppImage`), or macOS (`.dmg`) from [GitHub Releases](https://github.com/kaivyy/kiviTuner/releases), or run the browser preview locally with `npm ci && npm run dev`.
 
-Native hardware adapters (SAE J2534 with automatic Win64-to-Win32 bridging, Tactrix OpenPort 2.0 USB-CDC, SocketCAN with software ISO 15765-2 segmentation, ELM327 USB/Bluetooth SPP/Wi-Fi TCP, Raw K-Line USB FTDI/CH340, DoIP Ethernet, Ostrich 2.0, Speeduino/MegaSquirt INI serial) and `blind_v2` multi-brand scanning run in the desktop application. The browser preview supports offline `.bin`/`.rom`/`.hex`/`.s19` editing, Keihin 8-bit checksum repair, heuristic scanning, and project export.
+Native hardware adapters (SAE J2534 with automatic Win64-to-Win32 bridging, Tactrix OpenPort 2.0 USB-CDC, SocketCAN with software ISO 15765-2 segmentation, ELM327 USB/Bluetooth SPP/Wi-Fi TCP, Raw K-Line USB FTDI/CH340, DoIP Ethernet, Ostrich 2.0, Speeduino/MegaSquirt INI serial) and **Blind Auto V3** ECU-guided discovery run in the desktop application. The browser preview supports offline `.bin`/`.rom`/`.hex`/`.s19` editing, Keihin 8-bit checksum repair, heuristic scanning, and project export.
 
 ## 2. Open a ROM and Load Map Definitions
 
@@ -37,7 +37,7 @@ Right-click or click the Split icon on any map in `Map Explorer` (or toggle Spli
 
 If you open an undefined binary image, combine `Discovery Scanner`, `Hexdump Pro`, and `KiviWaveform`:
 
-1. Open `Discovery Scanner` from the left `ActivityRail` (`Ctrl+F`) to run `blind_v2` structural 2D/1D discovery (desktop) alongside MCU instruction-set architecture detection (`C166`, `MCS-51`, `MCS-96`, `TriCore`), Heuristic scan, or the 16-bit Window scanner (`Discovery Scanner` and `Inspector` share the unified resizable right dock with smooth zero-overlap switching). Candidate addresses populate `Potential Maps`.
+1. Open `Discovery Scanner` from the left `ActivityRail` (`Ctrl+F`) to run **Blind Auto V3** ECU-guided structural 2D/1D/limiter/DTC discovery (desktop) alongside MCU instruction-set architecture detection (`C166`, `MCS-51`, `MCS-96`, `TriCore`, `PowerPcVle`, `SuperH`, `Rh850V850`), TriCore RSA/TPROT advisory correlation, size-aware `max_tables` scaling (`250..2000+` for `2–8+ MiB` ECUs), Heuristic scan, or the 16-bit Window scanner (`Discovery Scanner` and `Inspector` share the unified resizable right dock with smooth zero-overlap switching). Candidate addresses populate `Potential Maps` or can be loaded directly into `Map Explorer` with **Load All**.
 2. Switch to the `Hex` tab from `WorkspaceTabBar` or `ActivityRail` (or detach it into its own window).
 3. Toggle `8b` / `16b` word width and `Hex` / `Dec` display, double-click or press `Enter` on any hex cell for inline byte editing without column width shifts, and adjust column alignment with `-` / `+` (or `W` / `M`) until repeating row patterns line up vertically.
 4. Enable `Diff` to highlight bytes changed relative to stock in green, and press `F` / `Shift+F` to jump across amber `Potential Maps` blocks.

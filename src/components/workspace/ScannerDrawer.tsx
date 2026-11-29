@@ -23,6 +23,7 @@ import {
   type RulepackSummaryDto,
   type TrainRulesPairInput,
 } from '../../lib/bridge/scannerV3Bridge';
+import { bridgeGetWorkspaceMaps } from '../../lib/bridge/windowBridge';
 import { downloadBlob, downloadTextFile } from '../../lib/exportHelpers';
 import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
@@ -56,6 +57,7 @@ interface ScannerDrawerProps {
   detectedCandidates: DetectedMapCandidate[];
   onLoadCandidate: (candidate: DetectedMapCandidate) => void;
   onAddMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
+  onSyncBackendMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
   desktopWidth?: number;
   isResizing?: boolean;
@@ -82,6 +84,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   detectedCandidates,
   onLoadCandidate,
   onAddMaps,
+  onSyncBackendMaps,
   onJumpToWaveform,
   desktopWidth = 312,
   isResizing = false,
@@ -210,7 +213,21 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     if (!blindV3Report || !onAddMaps) return;
     setBlindError(null);
     try {
-      await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
+      const added = await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
+      const wsMaps = added !== null ? await bridgeGetWorkspaceMaps() : null;
+      if (wsMaps && wsMaps.length > 0) {
+        if (onSyncBackendMaps) {
+          onSyncBackendMaps(wsMaps, true);
+        } else {
+          useMapStore.getState().setMaps(wsMaps, false);
+          useMapStore.getState().selectMap(wsMaps[0].id);
+        }
+        await useMapStore.getState().refreshSafetyOverview();
+        setBlindNotice(
+          `Synced ${added ?? wsMaps.length} Blind V3 item(s) (${wsMaps.length} total in Map Explorer, incl. limiters/DTCs).`
+        );
+        return;
+      }
       const mapped = blindResults.map((r, i) => blindTableToMapDef(r, i));
       onAddMaps(mapped, true);
       setBlindNotice(`Loaded ${mapped.length} Blind V3 map(s) into Map Explorer.`);
