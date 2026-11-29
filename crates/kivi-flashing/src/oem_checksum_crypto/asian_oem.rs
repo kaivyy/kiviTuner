@@ -15,53 +15,17 @@ impl SimkAndSmartraEngine {
         init_address: usize,
         zones: &[(usize, usize)],
     ) -> Result<(u16, u16, bool), String> {
-        if cks_address.checked_add(2).is_none_or(|e| e > rom.len())
-            || init_address.checked_add(2).is_none_or(|e| e > rom.len())
-        {
-            return Err("SIMK checksum or init address out of bounds".to_string());
-        }
-        let stored_be = u16::from_be_bytes([rom[cks_address], rom[cks_address + 1]]);
-        let mut crc = u16::from_le_bytes([rom[init_address], rom[init_address + 1]]);
-
-        for &(z_start, z_stop) in zones {
-            if z_stop > rom.len() || z_start > z_stop {
-                return Err("SIMK zone out of bounds".to_string());
-            }
-            crc = Self::crc16_arc_reflected(&rom[z_start..z_stop], crc);
-        }
-
-        // Byte-swap the final CRC (`((crc << 8) & 0xFF00) | ((crc >> 8) & 0x00FF)`)
-        // and write `[high_byte, low_byte]` at `cks_address`.
-        let valid = stored_be == crc;
-        if !valid {
-            rom[cks_address] = (crc & 0xFF) as u8;
-            rom[cks_address + 1] = (crc >> 8) as u8;
-            // Re-sync in BE order so stored_be matches crc
-            let bytes = crc.to_be_bytes();
-            rom[cks_address..cks_address + 2].copy_from_slice(&bytes);
-        }
-        Ok((stored_be, crc, valid))
+        kivi_checksum::oem::asia_and_trionic::simk_zones_checksum(
+            rom,
+            cks_address,
+            init_address,
+            zones,
+        )
     }
 
     /// Calculates the Hyundai/Kia `SMARTRA` 6-digit immobilizer PIN from the last 6 digits of the VIN.
-    ///
-    /// Algorithm: 40 iterations (`0..=0x27`) of 32-bit LFSR shift with polynomial `0x7798_2990`,
-    /// followed by `output % 1_000_000`.
     pub fn calculate_smartra_pin(last_6_vin_digits: u32) -> u32 {
-        let mut output = last_6_vin_digits;
-        let mut index = 0u32;
-        loop {
-            let msb_set = (output >> 31) != 0;
-            output <<= 1;
-            if msb_set {
-                output ^= 0x7798_2990;
-            }
-            if index >= 0x27 {
-                break;
-            }
-            index += 1;
-        }
-        output % 1_000_000
+        kivi_checksum::oem::asia_and_trionic::calculate_smartra_pin(last_6_vin_digits)
     }
 }
 
@@ -530,50 +494,7 @@ impl HondaKeihinBikeKLineAndIsuzuTranstronEngine {
     /// Verifies and corrects the Isuzu Transtron SH7055/SH7058/SH7059/SH72533/SH72544
     /// Big-Endian 32-bit word sum checksum across `512 KB`, `1 MB`, `1.5 MB`, `2 MB`, `2.5 MB`, and `3.75 MB` ROMs.
     pub fn correct_isuzu_transtron_rom_checksum(rom: &mut [u8]) -> Result<bool, String> {
-        let (start, end, csum_off) = match rom.len() {
-            0x08_0000 => (0x00_0000usize, 0x08_0000usize, 0x07_FEFCusize),
-            0x10_0000 => {
-                if rom[0x02_0000] == 0x2F {
-                    (0x00_0000, 0x10_0000, 0x00_FFEC)
-                } else {
-                    (0x02_0000, 0x10_0000, 0x0F_FEFC)
-                }
-            }
-            0x18_0000 => (0x02_0000, 0x18_0000, 0x17_FEFC),
-            0x20_0000 => (0x04_0000, 0x20_0000, 0x1F_FEFC),
-            0x28_0000 => {
-                if rom[0x07_FFFC..0x08_0000] == [0xFF, 0xFF, 0xFF, 0xFF] {
-                    (0x08_0000, 0x28_0000, 0x27_FEFC)
-                } else {
-                    (0x03_0000, 0x28_0000, 0x27_FEFC)
-                }
-            }
-            0x3C_0000 => (0x03_0000, 0x3C_0000, 0x3B_FEFC),
-            other => return Err(format!("Unsupported Isuzu Transtron ROM size: 0x{:X}", other)),
-        };
-
-        let mut sum32 = 0u32;
-        let mut off = start;
-        while off + 4 <= end {
-            let w = u32::from_be_bytes([rom[off], rom[off + 1], rom[off + 2], rom[off + 3]]);
-            sum32 = sum32.wrapping_add(w);
-            off += 4;
-        }
-        if sum32 == 0 {
-            return Ok(false);
-        }
-        if !csum_off.is_multiple_of(4) || csum_off.checked_add(4).is_none_or(|e| e > rom.len()) {
-            return Err(format!("Unaligned or out-of-bounds Isuzu Transtron checksum offset 0x{csum_off:X}"));
-        }
-        let old_w = u32::from_be_bytes([
-            rom[csum_off],
-            rom[csum_off + 1],
-            rom[csum_off + 2],
-            rom[csum_off + 3],
-        ]);
-        let new_w = old_w.wrapping_sub(sum32);
-        rom[csum_off..csum_off + 4].copy_from_slice(&new_w.to_be_bytes());
-        Ok(true)
+        kivi_checksum::oem::asia_and_trionic::correct_isuzu_transtron_rom_checksum(rom)
     }
 }
 

@@ -9,10 +9,7 @@ impl SimosChecksumAndCrypto {
 
     /// Simos Counter-XOR stream transformation (`simos_xor.py`): `out[i] = data[i] ^ (i as u8)`.
     pub fn simos_counter_xor(data: &[u8]) -> Vec<u8> {
-        data.iter()
-            .enumerate()
-            .map(|(i, &b)| b ^ (i as u8))
-            .collect()
+        kivi_checksum::oem::simos_vag_dsg::simos_counter_xor(data)
     }
 
     /// Validates and fixes the Simos block `CRC32` table at `header_offset` (`0x300` standard or `0x340` `CBOOT_TEMP`).
@@ -21,53 +18,11 @@ impl SimosChecksumAndCrypto {
         base_address: u32,
         is_cboot_temp: bool,
     ) -> Result<(u32, u32, bool), String> {
-        let hoff = if is_cboot_temp { 0x340usize } else { 0x300usize };
-        if block_data.len() < hoff + 20 {
-            return Err("Simos block too small for CRC32 descriptor table".to_string());
-        }
-        let stored_crc = u32::from_le_bytes([
-            block_data[hoff + 4],
-            block_data[hoff + 5],
-            block_data[hoff + 6],
-            block_data[hoff + 7],
-        ]);
-        let n_areas = block_data[hoff + 8] as usize;
-        if n_areas == 0 || n_areas > 16 || hoff + 12 + n_areas * 8 > block_data.len() {
-            return Err(format!("Invalid Simos CRC32 area count: {}", n_areas));
-        }
-
-        let mut calc_crc = 0u32;
-        for i in 0..n_areas {
-            let off = hoff + 12 + i * 8;
-            let start_abs = u32::from_le_bytes([
-                block_data[off],
-                block_data[off + 1],
-                block_data[off + 2],
-                block_data[off + 3],
-            ]);
-            let end_abs = u32::from_le_bytes([
-                block_data[off + 4],
-                block_data[off + 5],
-                block_data[off + 6],
-                block_data[off + 7],
-            ]);
-            if start_abs < base_address || end_abs < start_abs {
-                return Err("Simos CRC32 range below base_address".to_string());
-            }
-            let s_rel = (start_abs - base_address) as usize;
-            let e_rel = usize::try_from((end_abs as u64 - base_address as u64) + 1)
-                .map_err(|_| "Simos CRC32 range overflows platform address space".to_string())?;
-            if e_rel > block_data.len() {
-                return Err("Simos CRC32 range exceeds block bounds".to_string());
-            }
-            calc_crc = Self::crc32_vw_mpeg2(&block_data[s_rel..e_rel], calc_crc);
-        }
-
-        let was_valid = stored_crc == calc_crc;
-        if !was_valid {
-            block_data[hoff + 4..hoff + 8].copy_from_slice(&calc_crc.to_le_bytes());
-        }
-        Ok((stored_crc, calc_crc, was_valid))
+        kivi_checksum::oem::simos_vag_dsg::simos_block_crc32_header(
+            block_data,
+            base_address,
+            is_cboot_temp,
+        )
     }
 
     /// Validates and fixes the Simos `ECM3` 64-Bit Runtime Monitor Checksum (`CAL + 0x400`)
@@ -78,42 +33,12 @@ impl SimosChecksumAndCrypto {
         cal_regions: &[(u32, u32)],
         asw1_base_sum: u64,
     ) -> Result<(u64, u64, bool), String> {
-        if cal_data.len() < 0x408 {
-            return Err("Simos CAL block too small for ECM3 64-bit checksum at 0x400".to_string());
-        }
-        let stored_sum = u64::from_le_bytes([
-            cal_data[0x400],
-            cal_data[0x401],
-            cal_data[0x402],
-            cal_data[0x403],
-            cal_data[0x404],
-            cal_data[0x405],
-            cal_data[0x406],
-            cal_data[0x407],
-        ]);
-
-        let mut total_sum = asw1_base_sum;
-        for &(start_abs, end_abs) in cal_regions {
-            if start_abs < cal_base_address || end_abs < start_abs {
-                return Err("ECM3 CAL region out of range".to_string());
-            }
-            let s_rel = (start_abs - cal_base_address) as usize;
-            let e_rel = usize::try_from((end_abs as u64 - cal_base_address as u64) + 1)
-                .map_err(|_| "ECM3 CAL region overflows platform address space".to_string())?;
-            if e_rel > cal_data.len() || (e_rel - s_rel) % 4 != 0 {
-                return Err("ECM3 CAL region bounds or 4-byte alignment invalid".to_string());
-            }
-            for chunk in cal_data[s_rel..e_rel].chunks_exact(4) {
-                let word = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]) as u64;
-                total_sum = total_sum.wrapping_add(word);
-            }
-        }
-
-        let was_valid = stored_sum == total_sum;
-        if !was_valid {
-            cal_data[0x400..0x408].copy_from_slice(&total_sum.to_le_bytes());
-        }
-        Ok((stored_sum, total_sum, was_valid))
+        kivi_checksum::oem::simos_vag_dsg::simos_ecm3_64bit(
+            cal_data,
+            cal_base_address,
+            cal_regions,
+            asw1_base_sum,
+        )
     }
 }
 
@@ -123,70 +48,16 @@ pub struct DsgMechatronicCryptoAndChecksum;
 
 impl DsgMechatronicCryptoAndChecksum {
     /// Exact 256-byte substitution table extracted from `DQ250_MQB_0D9300012L_4516` (`0x8001053C`).
-    pub const MQB_DSG_SBOX: [u8; 256] = [
-        0x45, 0x93, 0xCA, 0x72, 0x84, 0x5D, 0x11, 0xE9, 0x78, 0xB9, 0x9F, 0xA2, 0x65, 0xE2, 0x8B, 0xE5,
-        0xC9, 0x77, 0xCD, 0x59, 0xF7, 0x89, 0x01, 0xBF, 0x02, 0xF3, 0x68, 0xE0, 0xDC, 0x30, 0xC4, 0xD4,
-        0xF5, 0x25, 0xCC, 0x87, 0x23, 0xC8, 0xEE, 0x3A, 0x12, 0xAB, 0x70, 0x61, 0x00, 0x41, 0xD3, 0x0D,
-        0xC0, 0xF4, 0x22, 0xAF, 0xD1, 0xCB, 0xB0, 0xB7, 0x15, 0x27, 0x8F, 0xD9, 0x09, 0xAC, 0x5C, 0xF2,
-        0xF1, 0xC7, 0x2A, 0x21, 0x56, 0x8C, 0x06, 0x35, 0x08, 0xE7, 0xC3, 0x73, 0x49, 0x39, 0xCF, 0x40,
-        0x43, 0x6B, 0xC6, 0x6E, 0xEA, 0x90, 0x6D, 0x1B, 0xB4, 0x53, 0xD2, 0x5F, 0xB6, 0x74, 0x16, 0xD7,
-        0x2B, 0x97, 0x5A, 0x8A, 0x58, 0xC5, 0x33, 0x75, 0xFC, 0xAD, 0x3B, 0x60, 0xCE, 0x62, 0x91, 0x2D,
-        0x0C, 0x3C, 0xDA, 0x42, 0x26, 0x92, 0x83, 0xFA, 0x18, 0x28, 0x32, 0x07, 0x4A, 0xBB, 0x54, 0x2C,
-        0xB8, 0x9D, 0x4C, 0xE4, 0xA4, 0x71, 0x5E, 0xA7, 0xED, 0x2F, 0x37, 0x76, 0x34, 0xD8, 0xC1, 0x8E,
-        0x44, 0x63, 0x64, 0x51, 0xF6, 0x1E, 0xC2, 0xF8, 0x69, 0x0A, 0xDF, 0xE6, 0xF9, 0x9E, 0x4E, 0xA8,
-        0xFF, 0x88, 0x9A, 0x5B, 0x0F, 0x1F, 0x3F, 0x24, 0xE3, 0xFE, 0x9B, 0xB3, 0xA5, 0x80, 0x86, 0x96,
-        0x1D, 0x50, 0xDE, 0x04, 0xA6, 0x55, 0x3D, 0x05, 0x9C, 0xEB, 0x8D, 0xB5, 0xEF, 0x94, 0x6C, 0x31,
-        0xA0, 0x20, 0x14, 0x13, 0x4F, 0x66, 0xF0, 0x29, 0x46, 0xBD, 0xD6, 0x4B, 0xDB, 0xBE, 0x36, 0x0B,
-        0x85, 0xA1, 0xB2, 0xB1, 0x19, 0x10, 0xFD, 0x1C, 0x81, 0xE1, 0x0E, 0x7D, 0xA9, 0xE8, 0x47, 0xD5,
-        0x1A, 0x03, 0x57, 0x38, 0xBC, 0xAE, 0x98, 0xFB, 0xAA, 0x7E, 0x6A, 0x52, 0x6F, 0x17, 0xA3, 0x67,
-        0x7A, 0x7B, 0xDD, 0xEC, 0x2E, 0x3E, 0x7F, 0x7C, 0x48, 0xD0, 0x99, 0xBA, 0x79, 0x95, 0x4D, 0x82,
-    ];
+    pub const MQB_DSG_SBOX: [u8; 256] = kivi_checksum::oem::simos_vag_dsg::MQB_DSG_SBOX;
 
     /// Decrypts a `DQ250 MQB` payload using the progressive substitution cipher (`0x800164AC`).
     pub fn dq250_decrypt(data: &[u8]) -> Vec<u8> {
-        let mut out = Vec::with_capacity(data.len());
-        let mut offset: u32 = 0;
-        let mut rolling_stream_offset: u32 = 0;
-        let mut last_data: u32 = 0;
-
-        for &b in data {
-            let idx = ((b as u32).wrapping_add(offset) & 0xFF) as usize;
-            let plain = Self::MQB_DSG_SBOX[idx];
-            offset = offset.wrapping_add(plain as u32);
-            offset = offset.wrapping_add(last_data);
-            rolling_stream_offset = rolling_stream_offset.wrapping_add(0x167);
-            let sbox_roll = Self::MQB_DSG_SBOX[((rolling_stream_offset >> 8) & 0xFF) as usize] as u32;
-            offset = offset.wrapping_add(sbox_roll);
-            last_data = plain as u32;
-            out.push(plain);
-        }
-        out
+        kivi_checksum::oem::simos_vag_dsg::dq250_decrypt(data)
     }
 
     /// Encrypts a `DQ250 MQB` payload using the inverse progressive substitution cipher.
     pub fn dq250_encrypt(data: &[u8]) -> Vec<u8> {
-        let mut inv_sbox = [0u8; 256];
-        for (i, &val) in Self::MQB_DSG_SBOX.iter().enumerate() {
-            inv_sbox[val as usize] = i as u8;
-        }
-
-        let mut out = Vec::with_capacity(data.len());
-        let mut offset: u32 = 0;
-        let mut rolling_stream_offset: u32 = 0;
-        let mut last_data: u32 = 0;
-
-        for &plain in data {
-            let match_index = inv_sbox[plain as usize] as u32;
-            let cipher_byte = (match_index.wrapping_sub(offset) & 0xFF) as u8;
-            offset = offset.wrapping_add(plain as u32);
-            offset = offset.wrapping_add(last_data);
-            rolling_stream_offset = rolling_stream_offset.wrapping_add(0x167);
-            let sbox_roll = Self::MQB_DSG_SBOX[((rolling_stream_offset >> 8) & 0xFF) as usize] as u32;
-            offset = offset.wrapping_add(sbox_roll);
-            last_data = plain as u32;
-            out.push(cipher_byte);
-        }
-        out
+        kivi_checksum::oem::simos_vag_dsg::dq250_encrypt(data)
     }
 
     /// Standard IEEE 802.3 reflected `CRC32`.
@@ -196,22 +67,7 @@ impl DsgMechatronicCryptoAndChecksum {
 
     /// Validates and fixes the `DSG JAMCRC` (`0xFFFF_FFFF - crc32_ieee(data[..len-4])`) stored as LE `u32` at `len - 4`.
     pub fn validate_and_fix_dsg_jamcrc(data: &mut [u8]) -> Result<(u32, u32, bool), String> {
-        if data.len() < 8 {
-            return Err("DSG block too short for JAMCRC".to_string());
-        }
-        let cks_off = data.len() - 4;
-        let stored = u32::from_le_bytes([
-            data[cks_off],
-            data[cks_off + 1],
-            data[cks_off + 2],
-            data[cks_off + 3],
-        ]);
-        let calc = 0xFFFF_FFFFu32.wrapping_sub(Self::crc32_ieee(&data[..cks_off]));
-        let valid = stored == calc;
-        if !valid {
-            data[cks_off..cks_off + 4].copy_from_slice(&calc.to_le_bytes());
-        }
-        Ok((stored, calc, valid))
+        kivi_checksum::oem::simos_vag_dsg::validate_and_fix_dsg_jamcrc(data)
     }
 
     /// Validates and fixes the `DQ381` block checksum: Big-Endian IEEE `CRC32` stored at `0x44`
@@ -220,29 +76,7 @@ impl DsgMechatronicCryptoAndChecksum {
         data: &mut [u8],
         base_address: u32,
     ) -> Result<(u32, u32, bool), String> {
-        if data.len() < 0x48 {
-            return Err("DQ381 block too short for 0x38..0x48 header".to_string());
-        }
-        let start_abs = u32::from_be_bytes([data[0x38], data[0x39], data[0x3A], data[0x3B]]);
-        let end_abs = u32::from_be_bytes([data[0x3C], data[0x3D], data[0x3E], data[0x3F]]);
-        let stored = u32::from_be_bytes([data[0x44], data[0x45], data[0x46], data[0x47]]);
-
-        if start_abs < base_address || end_abs < start_abs {
-            return Err("DQ381 checksum range below base_address".to_string());
-        }
-        let s_rel = (start_abs - base_address) as usize;
-        let e_rel = usize::try_from((end_abs as u64 - base_address as u64) + 1)
-            .map_err(|_| "DQ381 checksum range overflows platform address space".to_string())?;
-        if e_rel > data.len() {
-            return Err("DQ381 checksum range exceeds block length".to_string());
-        }
-
-        let calc = Self::crc32_ieee(&data[s_rel..e_rel]);
-        let valid = stored == calc;
-        if !valid {
-            data[0x44..0x48].copy_from_slice(&calc.to_be_bytes());
-        }
-        Ok((stored, calc, valid))
+        kivi_checksum::oem::simos_vag_dsg::verify_and_fix_dq381_block(data, base_address)
     }
 }
 

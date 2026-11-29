@@ -137,16 +137,7 @@ impl SaabTrionicSecurityAndChecksum {
 
     /// Locates the Trionic 5 (`T5`) end marker `[0x4E, 0xFA, 0xFB, 0xCC]` and computes the 32-bit Big-Endian additive checksum.
     pub fn calculate_trionic5_bin_checksum(bin: &[u8]) -> Result<[u8; 4], &'static str> {
-        let marker = [0x4E, 0xFA, 0xFB, 0xCC];
-        let pos = bin
-            .windows(4)
-            .position(|w| w == marker)
-            .ok_or("Could not find Trionic 5 end marker (0x4E 0xFA 0xFB 0xCC)")?;
-        let code_len = pos + 3;
-        let sum: u32 = bin[..=code_len]
-            .iter()
-            .fold(0u32, |acc, &b| acc.wrapping_add(b as u32));
-        Ok(sum.to_be_bytes())
+        kivi_checksum::oem::asia_and_trionic::calculate_trionic5_bin_checksum(bin)
     }
 }
 

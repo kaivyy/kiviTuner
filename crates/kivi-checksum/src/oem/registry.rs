@@ -2,8 +2,9 @@
 //! motorcycle engines (`multi_ecu::*`) without duplicating any implementation.
 
 use super::{
-    bosch_edc15, bosch_edc16, gm_pcm, siemens_bmw, subaru_hitachi_mitsu, suzuki_rh850,
-    vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo, OemChecksumBlock, OemChecksumReport,
+    asia_and_trionic, bosch_edc15, bosch_edc16, gm_pcm, siemens_bmw, simos_vag_dsg,
+    subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo,
+    OemChecksumBlock, OemChecksumReport,
 };
 use crate::multi_ecu::{
     auto_detect_checksums as auto_detect_moto, list_supported_checksum_engines,
@@ -283,6 +284,60 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             coverage: ChecksumCoverage::Experimental,
             flasher_may_be_required: true,
         },
+        OemAlgorithmInfo {
+            id: "vag_simos_crc32".to_string(),
+            name: "VAG Continental Simos 8/12/18 Block CRC-32".to_string(),
+            family: "VAG Continental Simos".to_string(),
+            supports_repair: true,
+            description: "CRC32-MPEG2 descriptor table @0x300 / CBOOT_TEMP @0x340".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "vag_dq250_jamcrc".to_string(),
+            name: "VAG DSG DQ250 MQB Trailer JAMCRC".to_string(),
+            family: "VAG DSG".to_string(),
+            supports_repair: true,
+            description: "MQB DQ250 trailer JAMCRC (~CRC32 IEEE LE @len-4)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "vag_dq381_crc32".to_string(),
+            name: "VAG DSG DQ381 Header Block CRC-32".to_string(),
+            family: "VAG DSG".to_string(),
+            supports_repair: true,
+            description: "DQ381 header [0x38..0x48] BE IEEE CRC-32 @0x44".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "hyundai_simk4x".to_string(),
+            name: "Hyundai/Kia Siemens SIMK41/43/2K CRC16-ARC".to_string(),
+            family: "Siemens Hyundai/Kia".to_string(),
+            supports_repair: true,
+            description: "Calibration multi-zone chained CRC16-ARC verifier & repair".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "saab_trionic5".to_string(),
+            name: "Saab Trionic 5 End-Marker BE32 Sum".to_string(),
+            family: "Saab Trionic".to_string(),
+            supports_repair: true,
+            description: "M68332 0x4EFAFBC marker end BE32 byte sum at trailer".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "isuzu_transtron".to_string(),
+            name: "Isuzu Transtron SH705x/SH725xx BE32 Zero-Sum".to_string(),
+            family: "Isuzu Transtron".to_string(),
+            supports_repair: true,
+            description: "512 KiB - 3.75 MiB SH7055..SH72544 BE32 word-sum balance".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
     ]);
     out
 }
@@ -311,6 +366,12 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         vag_haldex_me7::verify_sagem_samand(rom),
         subaru_hitachi_mitsu::verify_subaru_denso_auto(rom),
         suzuki_rh850::verify_suzuki_rh850(rom),
+        simos_vag_dsg::auto_detect_simos_crc32(rom),
+        simos_vag_dsg::auto_detect_dq250_jamcrc(rom),
+        simos_vag_dsg::auto_detect_dq381_crc32(rom),
+        asia_and_trionic::auto_detect_simk4x(rom),
+        asia_and_trionic::auto_detect_trionic5(rom),
+        asia_and_trionic::auto_detect_isuzu_transtron(rom),
     ]
     .into_iter()
     .flatten()
@@ -350,6 +411,12 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         "subaru_hitachi_tcu_m32r" => return subaru_hitachi_mitsu::verify_hitachi_tcu_m32r(rom),
         "subaru_denso_tcu_sh7055" => return subaru_hitachi_mitsu::verify_subaru_denso_tcu_sh7055(rom),
         "mitsu_mh8104_tcu" => return subaru_hitachi_mitsu::verify_mitsu_mh8104_tcu(rom),
+        "vag_simos_crc32" => simos_vag_dsg::verify_simos_crc32(rom),
+        "vag_dq250_jamcrc" => simos_vag_dsg::verify_dq250_jamcrc(rom),
+        "vag_dq381_crc32" => simos_vag_dsg::verify_dq381_crc32(rom),
+        "hyundai_simk4x" => asia_and_trionic::verify_simk4x(rom),
+        "saab_trionic5" => asia_and_trionic::verify_trionic5(rom),
+        "isuzu_transtron" => asia_and_trionic::verify_isuzu_transtron(rom),
         other => return Err(format!("unknown OEM checksum algorithm '{other}'")),
     };
     opt.ok_or_else(|| format!("ROM does not match layout signature for '{algorithm_id}'"))
@@ -385,6 +452,12 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         "subaru_hitachi_tcu_m32r" => subaru_hitachi_mitsu::repair_hitachi_tcu_m32r(rom),
         "subaru_denso_tcu_sh7055" => subaru_hitachi_mitsu::repair_subaru_denso_tcu_sh7055(rom),
         "mitsu_mh8104_tcu" => subaru_hitachi_mitsu::repair_mitsu_mh8104_tcu(rom),
+        "vag_simos_crc32" => simos_vag_dsg::repair_simos_crc32(rom),
+        "vag_dq250_jamcrc" => simos_vag_dsg::repair_dq250_jamcrc(rom),
+        "vag_dq381_crc32" => simos_vag_dsg::repair_dq381_crc32(rom),
+        "hyundai_simk4x" => asia_and_trionic::repair_simk4x(rom),
+        "saab_trionic5" => asia_and_trionic::repair_trionic5(rom),
+        "isuzu_transtron" => asia_and_trionic::repair_isuzu_transtron(rom),
         other => Err(format!("repair not supported or unknown algorithm '{other}'")),
     }
 }

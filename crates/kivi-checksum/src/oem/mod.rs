@@ -5,12 +5,14 @@
 //! SIMK43, Keihin/Shindengen bike, Denso SH705x sector) and `multi_ecu` (8 motorcycle engines)
 //! are reused rather than duplicated.
 
+pub mod asia_and_trionic;
 pub mod bosch_edc15;
 pub mod bosch_edc16;
 pub mod bosch_edc17;
 pub mod gm_pcm;
 pub mod registry;
 pub mod siemens_bmw;
+pub mod simos_vag_dsg;
 pub mod subaru_hitachi_mitsu;
 pub mod suzuki_rh850;
 pub mod vag_haldex_me7;
