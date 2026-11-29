@@ -11,7 +11,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/kaivyy/kiviTuner/releases/latest";
@@ -225,22 +225,38 @@ pub fn has_signed_updater_config(app: &AppHandle) -> bool {
         .is_some_and(|s| !s.trim().is_empty())
 }
 
-fn is_allowed_release_url(url: &str) -> bool {
+/// Restricts update downloads and manifests to official `kaivyy/kiviTuner` GitHub endpoints.
+pub fn is_allowed_release_url_strict(url: &str) -> bool {
     url.starts_with("https://github.com/kaivyy/kiviTuner/")
-        || url.starts_with("https://objects.githubusercontent.com/")
-        || url.starts_with("https://release-assets.githubusercontent.com/")
         || url.starts_with("https://api.github.com/repos/kaivyy/kiviTuner/")
+        || url.starts_with("https://github.com/kaivyy/kiviTuner/releases/download/")
 }
 
-fn sanitize_asset_filename(raw: &str) -> Option<String> {
-    let name = PathBuf::from(raw)
-        .file_name()?
-        .to_string_lossy()
-        .to_string();
-    if name.is_empty() || name.contains("..") || name.contains('/') || name.contains('\\') {
+/// Strips path components and rejects filenames outside `[A-Za-z0-9._-]`.
+pub fn sanitize_asset_filename_strict(raw: &str) -> Option<String> {
+    let name = PathBuf::from(raw).file_name()?.to_string_lossy().to_string();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+    {
         return None;
     }
     Some(name)
+}
+
+/// Fails closed when the release SHA-256 manifest entry is absent or mismatches the download.
+pub fn verify_required_sha256(expected: Option<&str>, actual: &str) -> Result<(), String> {
+    let exp = expected
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "Update blocked: SHA-256 manifest is missing or unavailable".to_string())?;
+    if exp != actual {
+        return Err(format!(
+            "SHA-256 verification failed (expected {exp}, got {actual})"
+        ));
+    }
+    Ok(())
 }
 
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
@@ -345,20 +361,32 @@ pub async fn download_and_install_update(
     sha256_url: Option<String>,
     app: AppHandle,
 ) -> Result<UpdateInstallResult, String> {
-    if !is_allowed_release_url(&asset_url) {
+    if !is_allowed_release_url_strict(&asset_url) {
         return Err("Refusing update download from unverified host".to_string());
     }
     if let Some(ref sum_url) = sha256_url {
-        if !is_allowed_release_url(sum_url) {
+        if !is_allowed_release_url_strict(sum_url) {
             return Err("Refusing checksum manifest from unverified host".to_string());
         }
     }
 
-    let clean_name =
-        sanitize_asset_filename(&asset_name).ok_or_else(|| "Invalid asset filename".to_string())?;
-    let update_dir = std::env::temp_dir().join("kivituner-updates");
+    let clean_name = sanitize_asset_filename_strict(&asset_name)
+        .ok_or_else(|| "Invalid asset filename".to_string())?;
+    let update_dir = app
+        .path()
+        .app_cache_dir()
+        .unwrap_or_else(|_| {
+            std::env::temp_dir().join(format!("kivituner-updates-{}", std::process::id()))
+        })
+        .join("updates");
     std::fs::create_dir_all(&update_dir)
         .map_err(|e| format!("failed to prepare update directory: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&update_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| format!("failed to restrict update directory permissions: {e}"))?;
+    }
     let dest_path = update_dir.join(&clean_name);
 
     let client = build_http_client(300)?;
@@ -417,13 +445,9 @@ pub async fn download_and_install_update(
     drop(file);
 
     let digest_hex = format!("{:x}", hasher.finalize());
-    if let Some(expected) = expected_sha {
-        if digest_hex != expected {
-            let _ = std::fs::remove_file(&part_path);
-            return Err(format!(
-                "SHA-256 verification failed for {clean_name} (expected {expected}, got {digest_hex})"
-            ));
-        }
+    if let Err(err) = verify_required_sha256(expected_sha.as_deref(), &digest_hex) {
+        let _ = std::fs::remove_file(&part_path);
+        return Err(err);
     }
 
     if dest_path.exists() {
@@ -493,10 +517,15 @@ fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<Upd
 
     #[cfg(target_os = "windows")]
     {
-        if lower.ends_with(".exe") || lower.ends_with(".msi") {
-            Command::new("cmd")
-                .args(["/C", "start", "", &path_str])
-                .spawn()
+        if lower.ends_with(".msi") || lower.ends_with(".exe") {
+            let mut cmd = if lower.ends_with(".msi") {
+                let mut c = Command::new("msiexec");
+                c.args(["/i", &path_str]);
+                c
+            } else {
+                Command::new(&path_str)
+            };
+            cmd.spawn()
                 .map_err(|e| format!("failed to launch installer: {e}"))?;
             return Ok(UpdateInstallResult {
                 mode: "installer_launched".to_string(),

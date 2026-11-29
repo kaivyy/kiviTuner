@@ -466,13 +466,49 @@ pub(crate) fn extract_matrix_from_mem(
     extract_matrix_from_mem_with_context(map_def, mem, &[], 0)
 }
 
-pub(crate) fn extract_matrix_from_mem_with_context(
+const MAX_UI_MATRIX_CELLS: usize = 65_536;
+
+/// Rejects huge IPC matrix allocations and out-of-bounds table corners before allocation.
+fn validate_matrix_bounds(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    bytes_per_elem: usize,
+) -> Result<(), String> {
+    let total_cells = map_def
+        .rows
+        .checked_mul(map_def.cols)
+        .ok_or_else(|| "Map dimensions overflow address calculation".to_string())?;
+    if total_cells > MAX_UI_MATRIX_CELLS {
+        return Err(format!(
+            "Map cell count {total_cells} exceeds IPC limit {MAX_UI_MATRIX_CELLS}"
+        ));
+    }
+    if map_def.rows > 0 && map_def.cols > 0 {
+        let corners = [
+            (0, 0),
+            (0, map_def.cols - 1),
+            (map_def.rows - 1, 0),
+            (map_def.rows - 1, map_def.cols - 1),
+        ];
+        for (r, c) in corners {
+            let off = cell_offset(map_def, r, c, bytes_per_elem);
+            if off < 0 || (off as usize).saturating_add(bytes_per_elem) > mem.len() {
+                return Err("Map dimensions exceeds loaded ROM bounds".to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn extract_matrix_from_mem_with_context(
     map_def: &MapDef,
     mem: &MemoryMap,
     all_maps: &[MapDef],
     base_offset: i64,
 ) -> Result<Vec<Vec<f64>>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
+    validate_matrix_bounds(map_def, mem, bytes_per_elem)?;
+
     let decimals = map_def.scaling.decimals as i32;
     let factor = 10f64.powi(decimals);
     let has_link_vars = map_def.math_vars.iter().any(|v| v.kind == "link");
@@ -543,6 +579,7 @@ pub(crate) fn extract_raw_matrix_from_mem(
     mem: &MemoryMap,
 ) -> Result<Vec<Vec<f64>>, String> {
     let bytes_per_elem = map_def.dtype.byte_size();
+    validate_matrix_bounds(map_def, mem, bytes_per_elem)?;
     let mut matrix = Vec::with_capacity(map_def.rows);
     for r in 0..map_def.rows {
         let mut row = Vec::with_capacity(map_def.cols);

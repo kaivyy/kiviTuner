@@ -302,10 +302,10 @@ pub fn revert_map_cells_to_original_inner(
         None => {
             let total = map_def.rows.saturating_mul(map_def.cols).min(65_536);
             let mut all = Vec::with_capacity(total);
-            for r in 0..map_def.rows {
+            'rows: for r in 0..map_def.rows {
                 for c in 0..map_def.cols {
                     if all.len() >= 65_536 {
-                        break;
+                        break 'rows;
                     }
                     all.push((r, c));
                 }
