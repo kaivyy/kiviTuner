@@ -32,6 +32,8 @@ pub mod pattern_search;
 pub mod scan_metrics;
 pub mod rom_identity;
 pub mod rom_memory_map;
+pub mod rule_distiller;
+pub mod rule_distiller_taxonomy;
 pub mod scorer;
 pub mod similar_maps;
 pub mod stock_registry;
