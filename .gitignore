@@ -4,6 +4,7 @@ reposample/
 # Internal planning, research, and local knowledge graph (not distributed)
 PRD.md
 ROADMAP.md
+docs/OPEN_SOURCE_REFERENCE_INTEGRATION.md
 docs/migration/
 docs/superpowers/
 docs/guides/test-suite-report-*.md
