@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { AlertTriangle, Layers, ShieldAlert, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { AlertTriangle, KeyRound, Layers, ShieldAlert, X } from 'lucide-react';
 import type {
   DetailedContentVerdict,
   TableVerifyStatus,
@@ -11,10 +11,12 @@ export interface SmartImportConfirmationModalProps {
   fileName: string | null;
   verdict: DetailedContentVerdict | null;
   signatureMatch?: SignatureMatchResult | null;
+  passwordRequiredFileName?: string | null;
   busy?: boolean;
   onCancel: () => void;
   onOpenScanner: () => void;
   onForceApply: () => void;
+  onSubmitPassword?: (password: string) => void;
 }
 
 function statusBadgeMeta(status: TableVerifyStatus): {
@@ -62,13 +64,20 @@ export const SmartImportConfirmationModal: React.FC<
   fileName,
   verdict,
   signatureMatch = null,
+  passwordRequiredFileName = null,
   busy = false,
   onCancel,
   onOpenScanner,
   onForceApply,
+  onSubmitPassword,
 }) => {
+  const [xdfPassword, setXdfPassword] = useState('');
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setXdfPassword('');
+      return;
+    }
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busy) {
         e.preventDefault();
@@ -79,16 +88,19 @@ export const SmartImportConfirmationModal: React.FC<
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, busy, onCancel]);
 
-  if (!isOpen || !verdict) return null;
+  if (!isOpen || (!verdict && !passwordRequiredFileName)) return null;
 
-  const flatCount = verdict.tables_flat_constant + verdict.tables_flat_erasure;
-  const issueRows = [...verdict.per_table]
-    .sort((a, b) => {
-      const aRank = a.status === 'smooth' ? 1 : 0;
-      const bRank = b.status === 'smooth' ? 1 : 0;
-      return aRank - bRank || a.address - b.address;
-    })
-    .slice(0, 60);
+  const isPasswordPrompt = Boolean(passwordRequiredFileName);
+  const flatCount = verdict ? verdict.tables_flat_constant + verdict.tables_flat_erasure : 0;
+  const issueRows = verdict
+    ? [...verdict.per_table]
+        .sort((a, b) => {
+          const aRank = a.status === 'smooth' ? 1 : 0;
+          const bRank = b.status === 'smooth' ? 1 : 0;
+          return aRank - bRank || a.address - b.address;
+        })
+        .slice(0, 60)
+    : [];
 
   return (
     <div
@@ -107,12 +119,16 @@ export const SmartImportConfirmationModal: React.FC<
                 id="smart-import-confirm-title"
                 className="text-sm font-semibold text-kiviInk"
               >
-                Definition Does Not Match Loaded ROM
+                {isPasswordPrompt
+                  ? 'Password-Protected XDF Definition'
+                  : 'Definition Does Not Match Loaded ROM'}
               </h2>
               <p className="mt-0.5 text-xs text-kiviSecondary">
-                {fileName
-                  ? `${fileName} failed content verification against the active ROM bytes.`
-                  : 'Imported definitions failed content verification against the active ROM bytes.'}
+                {isPasswordPrompt
+                  ? `${passwordRequiredFileName ?? fileName ?? 'XDF file'} uses MD5+RC4 protection. Enter the owner password to decrypt and import it.`
+                  : fileName
+                    ? `${fileName} failed content verification against the active ROM bytes.`
+                    : 'Imported definitions failed content verification against the active ROM bytes.'}
               </p>
             </div>
           </div>
@@ -128,22 +144,62 @@ export const SmartImportConfirmationModal: React.FC<
         </div>
 
         <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
-          <div className="rounded-lg border border-kiviRed/40 bg-kiviRed/10 p-3 text-kiviInk">
-            <div className="flex items-center gap-1.5 font-semibold text-kiviRed">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
-              <span>
-                Mismatch Detected (Confidence{' '}
-                {Math.round(verdict.confidence_score * 100)}%)
-              </span>
-            </div>
-            <p className="mt-1 text-xs leading-relaxed text-kiviSecondary">
-              {verdict.summary}
-            </p>
-            <p className="mt-1 text-[11px] text-kiviMuted">
-              Using wrong offsets or XDF definitions can edit code or unrelated
-              tables instead of the intended calibration maps.
-            </p>
-          </div>
+          {isPasswordPrompt && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (xdfPassword && onSubmitPassword && !busy) {
+                  onSubmitPassword(xdfPassword);
+                }
+              }}
+              className="space-y-2 rounded-lg border border-kiviAccent/40 bg-kiviBg p-3"
+            >
+              <label
+                htmlFor="smart-import-xdf-password"
+                className="flex items-center gap-1.5 font-semibold text-kiviInk"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-kiviAccent" />
+                <span>XDF Owner Password</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="smart-import-xdf-password"
+                  type="password"
+                  value={xdfPassword}
+                  disabled={busy}
+                  onChange={(e) => setXdfPassword(e.target.value)}
+                  placeholder="Enter XDF password"
+                  className="flex-1 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                />
+                <button
+                  type="submit"
+                  disabled={busy || !xdfPassword}
+                  className="cursor-pointer rounded-md border border-kiviAccent/50 bg-kiviAccent/20 px-3 py-1.5 text-xs font-semibold text-kiviAccent hover:bg-kiviAccent/30 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+                >
+                  {busy ? 'Decrypting...' : 'Decrypt & Import'}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {verdict && (
+            <>
+              <div className="rounded-lg border border-kiviRed/40 bg-kiviRed/10 p-3 text-kiviInk">
+                <div className="flex items-center gap-1.5 font-semibold text-kiviRed">
+                  <AlertTriangle className="h-4 w-4 shrink-0" />
+                  <span>
+                    Mismatch Detected (Confidence{' '}
+                    {Math.round(verdict.confidence_score * 100)}%)
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-kiviSecondary">
+                  {verdict.summary}
+                </p>
+                <p className="mt-1 text-[11px] text-kiviMuted">
+                  Using wrong offsets or XDF definitions can edit code or unrelated
+                  tables instead of the intended calibration maps.
+                </p>
+              </div>
 
           {signatureMatch?.has_signatures && (
             <div
@@ -250,6 +306,8 @@ export const SmartImportConfirmationModal: React.FC<
               </div>
             </div>
           )}
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-kiviBorder bg-kiviBg px-4 py-3">
@@ -262,25 +320,29 @@ export const SmartImportConfirmationModal: React.FC<
           >
             Cancel
           </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onOpenScanner}
-            data-testid="btn-mismatch-scanner"
-            className="flex cursor-pointer items-center gap-1.5 rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-3 py-1.5 text-xs font-semibold text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
-          >
-            <Layers className="h-3.5 w-3.5" />
-            <span>Open Auto-Scanner Instead</span>
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={onForceApply}
-            data-testid="btn-mismatch-force"
-            className="cursor-pointer rounded-md border border-kiviRed/50 bg-kiviRed/15 px-3 py-1.5 text-xs font-semibold text-kiviRed hover:bg-kiviRed/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
-          >
-            {busy ? 'Applying...' : 'Load Anyway (Force Apply)'}
-          </button>
+          {verdict && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onOpenScanner}
+                data-testid="btn-mismatch-scanner"
+                className="flex cursor-pointer items-center gap-1.5 rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-3 py-1.5 text-xs font-semibold text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Open Auto-Scanner Instead</span>
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={onForceApply}
+                data-testid="btn-mismatch-force"
+                className="cursor-pointer rounded-md border border-kiviRed/50 bg-kiviRed/15 px-3 py-1.5 text-xs font-semibold text-kiviRed hover:bg-kiviRed/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+              >
+                {busy ? 'Applying...' : 'Load Anyway (Force Apply)'}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

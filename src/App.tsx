@@ -311,8 +311,9 @@ export const App: React.FC = () => {
   const [pendingSmartConfirm, setPendingSmartConfirm] = useState<{
     inputs: SmartImportFileInput[];
     fileName: string | null;
-    verdict: DetailedContentVerdict;
+    verdict: DetailedContentVerdict | null;
     signatureMatch?: SignatureMatchResult | null;
+    passwordRequiredFileName?: string | null;
   } | null>(null);
   const [smartConfirmBusy, setSmartConfirmBusy] = useState<boolean>(false);
   const [isWindowDragActive, setIsWindowDragActive] = useState<boolean>(false);

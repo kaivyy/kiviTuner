@@ -20,7 +20,7 @@ use kivi_core::ingest::ingest_binary;
 use kivi_defs::model::MapDef;
 use kivi_defs::xdf::{
     definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
-    maps_to_definitions, parse_xdf_full_bytes,
+    maps_to_definitions,
 };
 use kivi_formats::container::SgoContainer;
 use kivi_formats::odx_flash::parse_odx_flash;
@@ -88,7 +88,7 @@ pub struct SmartFileInspection {
     pub needs_base_address: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SmartImportFileInput {
     pub file_name: String,
     #[serde(default)]
@@ -101,6 +101,8 @@ pub struct SmartImportFileInput {
     pub base_address: Option<u32>,
     #[serde(default)]
     pub decryption_key_hex: Option<String>,
+    #[serde(default)]
+    pub password: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -125,6 +127,8 @@ pub struct SmartBatchImportOutcome {
     pub signature_match: Option<kivi_defs::patch::SignatureMatchResult>,
     #[serde(default)]
     pub xdf_details: Option<XdfWorkspacePayload>,
+    #[serde(default)]
+    pub password_required_file_name: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -307,7 +311,9 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
         );
     }
 
-    if head_lower.contains("<xdfformat") {
+    if head_lower.contains("<xdfformat")
+        || (ext != "adx" && bytes.starts_with(&[0x05, 0x22, 0x97, 0x00]))
+    {
         return (
             SmartFileKind::Xdf,
             0.99,
@@ -754,6 +760,7 @@ pub async fn import_files_batch_smart_inner(
     let mut loaded_datalog = false;
     let mut awaiting_confirmation = false;
     let mut mismatch_file_name: Option<String> = None;
+    let mut password_required_file_name: Option<String> = None;
     let mut final_verification: Option<DetailedContentVerdict> = None;
     let mut warnings: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
@@ -898,7 +905,29 @@ pub async fn import_files_batch_smart_inner(
                 let text = decode_utf8_or_latin1(&item.bytes);
                 let res: Result<(), String> = match item.kind {
                     SmartFileKind::Xdf => {
-                        let mut defs = parse_xdf_full_bytes(&item.bytes).map_err(|e| e.to_string())?;
+                        let pw_opt = item
+                            .input
+                            .password
+                            .as_deref()
+                            .or(item.input.decryption_key_hex.as_deref());
+                        let mut defs = match kivi_defs::xdf::parse_xdf_full_with_password(
+                            &item.bytes,
+                            pw_opt,
+                        ) {
+                            Ok(d) => d,
+                            Err(kivi_defs::xdf::XdfError::Encrypted(msg)) => {
+                                awaiting_confirmation = true;
+                                password_required_file_name = Some(item.input.file_name.clone());
+                                errors.push(format!("{}: {msg}", item.input.file_name));
+                                inspections.push(inspection);
+                                continue;
+                            }
+                            Err(e) => {
+                                errors.push(format!("{}: {e}", item.input.file_name));
+                                inspections.push(inspection);
+                                continue;
+                            }
+                        };
                         let mem_guard = lock_or_err(&state.memory, "memory")?;
                         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
                         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
@@ -1057,6 +1086,7 @@ pub async fn import_files_batch_smart_inner(
         adx_links,
         signature_match,
         xdf_details,
+        password_required_file_name,
     })
 }
 

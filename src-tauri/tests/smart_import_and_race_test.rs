@@ -166,6 +166,7 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
                 force_apply: false,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
             SmartImportFileInput {
                 file_name: "tune.bin".to_string(),
@@ -174,6 +175,7 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
                 force_apply: false,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
         ],
         None,
@@ -211,6 +213,7 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
                 force_apply: false,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
             SmartImportFileInput {
                 file_name: "wrong.xdf".to_string(),
@@ -219,6 +222,7 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
                 force_apply: false,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
         ],
         None,
@@ -249,6 +253,7 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
             force_apply: true,
             base_address: None,
             decryption_key_hex: None,
+            password: None,
         }],
         None,
         &state_mismatch,
@@ -258,6 +263,41 @@ async fn smart_batch_import_orders_rom_before_definition_and_gates_mismatch() {
     assert!(forced.loaded_definitions);
     assert!(!forced.awaiting_confirmation);
     assert_eq!(forced.maps.len(), 4);
+
+    // Encrypted XDF without password requests user password, then succeeds when supplied.
+    let enc_xdf = kivi_defs::xdf::crypto::encrypt_password_protected_xdf_for_test(
+        xdf.as_bytes(),
+        "tuner-owner-pw",
+    );
+    let locked = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "locked.xdf".to_string(),
+            bytes: Some(enc_xdf.clone()),
+            ..Default::default()
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("locked outcome");
+    assert!(locked.awaiting_confirmation);
+    assert_eq!(locked.password_required_file_name.as_deref(), Some("locked.xdf"));
+
+    let unlocked = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "locked.xdf".to_string(),
+            bytes: Some(enc_xdf),
+            force_apply: true,
+            password: Some("tuner-owner-pw".to_string()),
+            ..Default::default()
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("unlocked outcome");
+    assert!(unlocked.loaded_definitions);
+    assert_eq!(unlocked.maps.len(), 4);
 }
 
 #[test]

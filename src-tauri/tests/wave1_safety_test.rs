@@ -159,6 +159,7 @@ fn smart_import_export_xdf_and_kiviproj_preserve_extended_metadata() {
                 force_apply: true,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
             SmartImportFileInput {
                 file_name: "defs.xdf".to_string(),
@@ -167,6 +168,7 @@ fn smart_import_export_xdf_and_kiviproj_preserve_extended_metadata() {
                 force_apply: true,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
         ],
         None,

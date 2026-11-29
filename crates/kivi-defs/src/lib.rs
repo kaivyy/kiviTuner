@@ -49,5 +49,5 @@ pub use smoothing::{
 };
 pub use xdf::{
     definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
-    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, XdfError,
+    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, parse_xdf_full_with_password, XdfError,
 };

@@ -59,6 +59,7 @@ async fn smart_import_registers_adx_driver_and_exposes_adx_links() {
                 force_apply: true,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
             SmartImportFileInput {
                 file_name: "defs.xdf".into(),
@@ -67,6 +68,7 @@ async fn smart_import_registers_adx_driver_and_exposes_adx_links() {
                 force_apply: true,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
             SmartImportFileInput {
                 file_name: "stream.adx".into(),
@@ -75,6 +77,7 @@ async fn smart_import_registers_adx_driver_and_exposes_adx_links() {
                 force_apply: true,
                 base_address: None,
                 decryption_key_hex: None,
+                password: None,
             },
         ],
         None,

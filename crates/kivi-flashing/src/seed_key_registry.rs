@@ -3,6 +3,10 @@
 
 use crate::gm_seed_key_tables::{gm_can_key, gm_vpw_key, GM_OTHER_ALGO_BASE};
 use crate::honda_kline::ShindengenSeedKeyEngine;
+use crate::oem_checksum_crypto::{
+    DensoSh705xBootAndEepromEngine, HondaKeihinShindengenUnifiedCore,
+    SaabTrionicSecurityAndChecksum,
+};
 use crate::sa2_seed_key::{Sa2Error, Sa2SeedKey};
 use crate::specialized_flasher::FeistelCanKernelSecurity;
 use crate::uds::SeedKeyAlgorithm;
@@ -100,6 +104,38 @@ pub fn list_seed_key_algorithms() -> Vec<SeedKeyEngineInfo> {
             key_bits: 16,
             verified_for_live_hardware: true,
             notes: "Pass 16-bit seed hex + ROM bytes in extra_bytes".into(),
+        },
+        SeedKeyEngineInfo {
+            id: "honda_shindengen_recovery".into(),
+            name: "Honda Shindengen Recovery Key (from ROM signature)".into(),
+            family: "Honda Moto".into(),
+            key_bits: 16,
+            verified_for_live_hardware: true,
+            notes: "Pass 16-bit seed hex + ROM bytes containing recovery signature".into(),
+        },
+        SeedKeyEngineInfo {
+            id: "denso_ram_kernel".into(),
+            name: "Denso SH705x RAM Kernel Seed/Key".into(),
+            family: "Denso SuperH".into(),
+            key_bits: 32,
+            verified_for_live_hardware: true,
+            notes: "Pass 32-bit seed hex + chip_xor_key hex in extra_hex (e.g. 6703, 6705)".into(),
+        },
+        SeedKeyEngineInfo {
+            id: "saab_trionic7".into(),
+            name: "Saab Trionic 7 SecurityAccess (Methods 0..4)".into(),
+            family: "Saab Trionic".into(),
+            key_bits: 16,
+            verified_for_live_hardware: true,
+            notes: "Pass 16-bit seed hex + KnockKnock method (0..4) in algo_index".into(),
+        },
+        SeedKeyEngineInfo {
+            id: "saab_trionic8".into(),
+            name: "Saab Trionic 8 SecurityAccess (0x01 / 0xFB / 0xFD)".into(),
+            family: "Saab Trionic".into(),
+            key_bits: 16,
+            verified_for_live_hardware: true,
+            notes: "Pass 16-bit seed hex + level (1, 251=0xFB, 253=0xFD) in algo_index".into(),
         },
     ]
 }
@@ -239,6 +275,65 @@ pub fn compute_oem_seed_key(
             let rom = extra_bytes.ok_or_else(|| "honda_shindengen_rom requires loaded ROM bytes".to_string())?;
             let kb = ShindengenSeedKeyEngine::compute_write_key(rom, seed_val.to_be_bytes())
                 .map_err(|e| e.to_string())?;
+            Ok(SeedKeyResult {
+                algorithm_id: algorithm_id.into(),
+                key_hex: format!("{:02X}{:02X}", kb[0], kb[1]),
+                key_bytes: kb.to_vec(),
+            })
+        }
+        "honda_shindengen_recovery" => {
+            let seed_val = parse_u16_be_from_hex(seed_hex)?;
+            let rom = extra_bytes.ok_or_else(|| {
+                "honda_shindengen_recovery requires loaded ROM bytes".to_string()
+            })?;
+            let kb = HondaKeihinShindengenUnifiedCore::shindengen_recovery_key(
+                rom,
+                seed_val.to_be_bytes(),
+            )
+            .ok_or_else(|| "Shindengen recovery signature (SH_R_KEYSIG) not found in ROM".to_string())?;
+            Ok(SeedKeyResult {
+                algorithm_id: algorithm_id.into(),
+                key_hex: format!("{:02X}{:02X}", kb[0], kb[1]),
+                key_bytes: kb.to_vec(),
+            })
+        }
+        "denso_ram_kernel" => {
+            let seed = parse_u32_be_from_hex(seed_hex)?;
+            let xor_key = extra_hex
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| {
+                    let clean = s.trim().trim_start_matches("0x").trim_start_matches("0X");
+                    u32::from_str_radix(clean, 16)
+                        .map_err(|_| format!("Invalid chip_xor_key hex '{s}'"))
+                })
+                .transpose()?
+                .unwrap_or(0x6703);
+            let key = DensoSh705xBootAndEepromEngine::calculate_denso_ram_kernel_seed_key(seed, xor_key);
+            Ok(SeedKeyResult {
+                algorithm_id: algorithm_id.into(),
+                key_hex: format!("{key:08X}"),
+                key_bytes: key.to_be_bytes().to_vec(),
+            })
+        }
+        "saab_trionic7" => {
+            let seed = parse_u16_be_from_hex(seed_hex)?;
+            let key = SaabTrionicSecurityAndChecksum::calculate_trionic7_access_key(
+                seed,
+                algo_param as u8,
+            );
+            Ok(SeedKeyResult {
+                algorithm_id: algorithm_id.into(),
+                key_hex: format!("{key:04X}"),
+                key_bytes: key.to_be_bytes().to_vec(),
+            })
+        }
+        "saab_trionic8" => {
+            let seed = parse_u16_be_from_hex(seed_hex)?;
+            let level = if algo_param == 0 { 0xFB } else { algo_param as u8 };
+            let kb = SaabTrionicSecurityAndChecksum::calculate_trionic8_access_key(
+                seed.to_be_bytes(),
+                level,
+            );
             Ok(SeedKeyResult {
                 algorithm_id: algorithm_id.into(),
                 key_hex: format!("{:02X}{:02X}", kb[0], kb[1]),

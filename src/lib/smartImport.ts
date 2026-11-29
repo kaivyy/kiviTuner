@@ -71,6 +71,7 @@ export interface SmartImportFileInput {
   force_apply?: boolean;
   base_address?: number | null;
   decryption_key_hex?: string | null;
+  password?: string | null;
 }
 
 export interface SmartBatchImportOutcome {
@@ -102,6 +103,8 @@ export interface SmartBatchImportOutcome {
   adx_document?: AdxSummary | null;
   /** Auto-linked XDF parameter -> ADX channel pairs derived from <DALINK>. */
   adx_links?: Array<[string, string]>;
+  /** Set when a user-owned protected XDF container needs a password before import. */
+  password_required_file_name?: string | null;
 }
 
 export type PortMethod =
@@ -429,7 +432,15 @@ export function sniffFileKindLocal(
   ) {
     return { kind: 'kivi_project', confidence: 0.99, reason: 'Matched kiviTuner project bundle' };
   }
-  if (headLower.includes('<xdfformat')) {
+  if (
+    headLower.includes('<xdfformat') ||
+    (ext !== 'adx' &&
+      bytes.length >= 4 &&
+      bytes[0] === 0x05 &&
+      bytes[1] === 0x22 &&
+      bytes[2] === 0x97 &&
+      bytes[3] === 0x00)
+  ) {
     return { kind: 'xdf', confidence: 0.99, reason: 'Matched XDFFORMAT calibration definition header' };
   }
   if (

@@ -145,15 +145,17 @@ export interface AppSecondaryModalsProps {
   pendingSmartConfirm: {
     inputs: SmartImportFileInput[];
     fileName: string | null;
-    verdict: DetailedContentVerdict;
+    verdict: DetailedContentVerdict | null;
     signatureMatch?: SignatureMatchResult | null;
+    passwordRequiredFileName?: string | null;
   } | null;
   setPendingSmartConfirm: React.Dispatch<
     React.SetStateAction<{
       inputs: SmartImportFileInput[];
       fileName: string | null;
-      verdict: DetailedContentVerdict;
+      verdict: DetailedContentVerdict | null;
       signatureMatch?: SignatureMatchResult | null;
+      passwordRequiredFileName?: string | null;
     } | null>
   >;
   smartConfirmBusy: boolean;
@@ -443,6 +445,7 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
             fileName={pendingSmartConfirm.fileName}
             verdict={pendingSmartConfirm.verdict}
             signatureMatch={pendingSmartConfirm.signatureMatch ?? null}
+            passwordRequiredFileName={pendingSmartConfirm.passwordRequiredFileName ?? null}
             busy={smartConfirmBusy}
             onCancel={() => {
               setPendingSmartConfirm(null);
@@ -453,6 +456,25 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
               setRightPanel('scanner');
               setFocusedRailItem('scanner');
               if (hasRom) void handleRunScanner();
+            }}
+            onSubmitPassword={(password) => {
+              const unlockedInputs = pendingSmartConfirm.inputs.map((inp) => ({
+                ...inp,
+                password,
+              }));
+              setSmartConfirmBusy(true);
+              void importSmartFiles(unlockedInputs)
+                .then(async (res) => {
+                  setPendingSmartConfirm(null);
+                  await handleApplySmartImportOutcome(res, unlockedInputs);
+                })
+                .catch((err) => {
+                  notify(
+                    `XDF unlock failed: ${err instanceof Error ? err.message : String(err)}`,
+                    'warning'
+                  );
+                })
+                .finally(() => setSmartConfirmBusy(false));
             }}
             onForceApply={() => {
               const forcedInputs = pendingSmartConfirm.inputs.map((inp) => ({

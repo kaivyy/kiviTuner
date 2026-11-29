@@ -30,8 +30,30 @@ pub fn parse_xdf(xml_content: &str) -> Result<Vec<MapDef>, XdfError> {
 
 /// Parses raw `.xdf` bytes, rejecting encrypted binary XDF headers (`05 22 97 00`) explicitly.
 pub fn parse_xdf_full_bytes(bytes: &[u8]) -> Result<Definitions, XdfError> {
-    check_encrypted_header(bytes)?;
-    let text = String::from_utf8_lossy(bytes);
+    parse_xdf_full_with_password(bytes, None)
+}
+
+/// Parses raw `.xdf` bytes, optionally decrypting a user-owned protected container via MD5+RC4.
+pub fn parse_xdf_full_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Definitions, XdfError> {
+    let owned_plain;
+    let effective_bytes = if bytes.starts_with(&super::types::ENCRYPTED_XDF_MAGIC) {
+        if let Some(pw) = password.filter(|p| !p.is_empty()) {
+            owned_plain = super::crypto::decrypt_legacy_rc4_xdf(bytes, pw)?;
+            owned_plain.as_slice()
+        } else {
+            return Err(XdfError::Encrypted(
+                "This XDF file is encrypted/protected (binary header 05 22 97 00) and cannot be imported without decryption"
+                    .to_string(),
+            ));
+        }
+    } else {
+        check_encrypted_header(bytes)?;
+        bytes
+    };
+    let text = String::from_utf8_lossy(effective_bytes);
     let stripped = text.trim_start_matches('\u{feff}');
     parse_xdf_full(stripped)
 }

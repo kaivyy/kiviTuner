@@ -83,8 +83,9 @@ export interface UseAppDocumentActionsParams {
     React.SetStateAction<{
       inputs: SmartImportFileInput[];
       fileName: string | null;
-      verdict: DetailedContentVerdict;
+      verdict: DetailedContentVerdict | null;
       signatureMatch?: SignatureMatchResult | null;
+      passwordRequiredFileName?: string | null;
     } | null>
   >;
   setIsWindowDragActive: React.Dispatch<React.SetStateAction<boolean>>;
@@ -229,15 +230,21 @@ export function useAppDocumentActions({
         await useTelemetryStore.getState().importDatalogCsv(outcome.localDatalogCsv);
       }
 
-      if (outcome.awaiting_confirmation && outcome.verification) {
+      if (
+        outcome.awaiting_confirmation &&
+        (outcome.verification || outcome.password_required_file_name)
+      ) {
         setPendingSmartConfirm({
           inputs,
-          fileName: outcome.mismatch_file_name,
-          verdict: outcome.verification,
+          fileName: outcome.password_required_file_name ?? outcome.mismatch_file_name,
+          verdict: outcome.verification ?? null,
           signatureMatch: outcome.signature_match ?? null,
+          passwordRequiredFileName: outcome.password_required_file_name ?? null,
         });
         notify(
-          `Definition mismatch on ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`,
+          outcome.password_required_file_name
+            ? `Password required to unlock ${outcome.password_required_file_name}.`
+            : `Definition mismatch on ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`,
           'warning'
         );
         return;
