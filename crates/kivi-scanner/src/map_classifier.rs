@@ -4,6 +4,8 @@
 //! composable OR/AND condition groups, 3x3 extrema localization, axis bounds,
 //! and optional ROM byte/ASCII signatures.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::blind_automap::BlindTable;
@@ -220,10 +222,99 @@ fn ascii_contains_ignore_case(haystack: &[u8], needle: &str) -> bool {
         .any(|w| w.eq_ignore_ascii_case(nb))
 }
 
+fn evaluate_rom_condition(cond: &MapCondition, rom: Option<&[u8]>) -> Option<bool> {
+    match cond {
+        MapCondition::RomPatternPresent(pat) => Some(rom.is_some_and(|bytes| {
+            MaskedSignatureScanner::parse_pattern(pat)
+                .ok()
+                .is_some_and(|parsed| MaskedSignatureScanner::find_first(bytes, &parsed).is_some())
+        })),
+        MapCondition::RomAsciiContains(text) => {
+            if text.is_empty() {
+                return Some(true);
+            }
+            Some(rom.is_some_and(|bytes| ascii_contains_ignore_case(bytes, text)))
+        }
+        _ => None,
+    }
+}
+
+struct RomPredicateCache<'a> {
+    rom: Option<&'a [u8]>,
+    patterns: HashMap<&'a str, bool>,
+    ascii: HashMap<&'a str, bool>,
+}
+
+impl<'a> RomPredicateCache<'a> {
+    fn collect_groups<'b>(
+        groups: &'a [ConditionGroup],
+        rom: Option<&'a [u8]>,
+        patterns: &'b mut HashMap<&'a str, bool>,
+        ascii: &'b mut HashMap<&'a str, bool>,
+    ) {
+        for cg in groups {
+            for cond in &cg.any_of {
+                match cond {
+                    MapCondition::RomPatternPresent(pat) => {
+                        patterns.entry(pat.as_str()).or_insert_with(|| {
+                            evaluate_rom_condition(cond, rom).unwrap_or(false)
+                        });
+                    }
+                    MapCondition::RomAsciiContains(text) => {
+                        ascii.entry(text.as_str()).or_insert_with(|| {
+                            evaluate_rom_condition(cond, rom).unwrap_or(false)
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    fn build(rom: Option<&'a [u8]>, db: &'a MapClassifierDb) -> Self {
+        let mut patterns = HashMap::new();
+        let mut ascii = HashMap::new();
+        for group in &db.groups {
+            Self::collect_groups(&group.preconditions, rom, &mut patterns, &mut ascii);
+            for rule in &group.rules {
+                Self::collect_groups(&rule.condition_groups, rom, &mut patterns, &mut ascii);
+            }
+        }
+        Self {
+            rom,
+            patterns,
+            ascii,
+        }
+    }
+
+    fn eval_pattern(&self, pat: &str) -> bool {
+        if let Some(&cached) = self.patterns.get(pat) {
+            return cached;
+        }
+        self.rom.is_some_and(|bytes| {
+            MaskedSignatureScanner::parse_pattern(pat)
+                .ok()
+                .is_some_and(|parsed| MaskedSignatureScanner::find_first(bytes, &parsed).is_some())
+        })
+    }
+
+    fn eval_ascii(&self, text: &str) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        if let Some(&cached) = self.ascii.get(text) {
+            return cached;
+        }
+        self.rom
+            .is_some_and(|bytes| ascii_contains_ignore_case(bytes, text))
+    }
+}
+
 fn evaluate_condition(
     cond: &MapCondition,
     table: &BlindTable,
     rom: Option<&[u8]>,
+    rom_cache: Option<&RomPredicateCache<'_>>,
     min_reg: ExtremaRegion,
     max_reg: ExtremaRegion,
 ) -> bool {
@@ -269,24 +360,14 @@ fn evaluate_condition(
         }
         MapCondition::MaxPositionMask(mask) => mask[max_reg.index()],
         MapCondition::MinPositionMask(mask) => mask[min_reg.index()],
-        MapCondition::RomPatternPresent(pat) => {
-            let Some(bytes) = rom else {
-                return false;
-            };
-            let Ok(parsed) = MaskedSignatureScanner::parse_pattern(pat) else {
-                return false;
-            };
-            MaskedSignatureScanner::find_first(bytes, &parsed).is_some()
-        }
-        MapCondition::RomAsciiContains(text) => {
-            if text.is_empty() {
-                return true;
-            }
-            let Some(bytes) = rom else {
-                return false;
-            };
-            ascii_contains_ignore_case(bytes, text)
-        }
+        MapCondition::RomPatternPresent(pat) => match rom_cache {
+            Some(c) => c.eval_pattern(pat),
+            None => evaluate_rom_condition(cond, rom).unwrap_or(false),
+        },
+        MapCondition::RomAsciiContains(text) => match rom_cache {
+            Some(c) => c.eval_ascii(text),
+            None => evaluate_rom_condition(cond, rom).unwrap_or(false),
+        },
         MapCondition::IsCurve(expected) => {
             let is_curve = table.rows <= 1 && table.cols >= 2;
             is_curve == *expected
@@ -298,6 +379,7 @@ fn evaluate_groups(
     groups: &[ConditionGroup],
     table: &BlindTable,
     rom: Option<&[u8]>,
+    rom_cache: Option<&RomPredicateCache<'_>>,
     min_reg: ExtremaRegion,
     max_reg: ExtremaRegion,
 ) -> bool {
@@ -305,7 +387,7 @@ fn evaluate_groups(
         g.any_of.is_empty()
             || g.any_of
                 .iter()
-                .any(|c| evaluate_condition(c, table, rom, min_reg, max_reg))
+                .any(|c| evaluate_condition(c, table, rom, rom_cache, min_reg, max_reg))
     })
 }
 
@@ -334,18 +416,93 @@ impl MapClassifierDb {
 #[path = "map_classifier_rules.rs"]
 mod rules;
 
-/// Evaluates `db` against `table` (and optional full `rom` bytes) and returns the
-/// highest-priority matching semantic proposal.
-pub fn classify_blind_table(
-    table: &BlindTable,
-    rom: Option<&[u8]>,
-    db: &MapClassifierDb,
-) -> Option<MapClassification> {
-    let (min_region, max_region) = classify_extrema_regions(&table.matrix);
+/// Precompiled ROM-level predicate cache for fast batch [`MapClassifierDb`] evaluation.
+///
+/// Precomputes every `RomPatternPresent` and `RomAsciiContains` check once per ROM so
+/// classifying thousands of tables on 4-8 MiB modern ECUs avoids O(N_tables * ROM_len) rescans.
+pub struct PreparedMapClassifier<'a> {
+    db: &'a MapClassifierDb,
+    is_builtin_db: bool,
+    rom: Option<&'a [u8]>,
+    rom_cache: RomPredicateCache<'a>,
+    active_groups: Vec<&'a RuleGroup>,
+}
+
+fn group_precondition_possible(group: &RuleGroup, cache: &RomPredicateCache<'_>) -> bool {
+    group.preconditions.iter().all(|cg| {
+        if cg.any_of.is_empty() {
+            return true;
+        }
+        let all_rom_only = cg.any_of.iter().all(|c| {
+            matches!(
+                c,
+                MapCondition::RomPatternPresent(_) | MapCondition::RomAsciiContains(_)
+            )
+        });
+        if !all_rom_only {
+            return true;
+        }
+        cg.any_of.iter().any(|c| match c {
+            MapCondition::RomPatternPresent(p) => cache.eval_pattern(p),
+            MapCondition::RomAsciiContains(t) => cache.eval_ascii(t),
+            _ => true,
+        })
+    })
+}
+
+/// Builds a reusable per-ROM classifier handle with cached ROM byte/ASCII predicates.
+pub fn prepare_classifier<'a>(
+    rom: Option<&'a [u8]>,
+    db: &'a MapClassifierDb,
+) -> PreparedMapClassifier<'a> {
+    let rom_cache = RomPredicateCache::build(rom, db);
     let is_builtin_db = db
         .groups
         .iter()
         .any(|g| g.name == "Builtin Generic ECU Heuristics");
+    let active_groups = db
+        .groups
+        .iter()
+        .filter(|g| group_precondition_possible(g, &rom_cache))
+        .collect();
+    PreparedMapClassifier {
+        db,
+        is_builtin_db,
+        rom,
+        rom_cache,
+        active_groups,
+    }
+}
+
+impl<'a> PreparedMapClassifier<'a> {
+    /// Classifies `table` using the precomputed per-ROM predicate cache.
+    pub fn classify(&self, table: &BlindTable) -> Option<MapClassification> {
+        classify_with_cache(
+            table,
+            self.rom,
+            self.active_groups.iter().copied(),
+            self.is_builtin_db,
+            Some(&self.rom_cache),
+        )
+    }
+
+    /// Returns the underlying database referenced by this prepared classifier.
+    pub fn db(&self) -> &'a MapClassifierDb {
+        self.db
+    }
+}
+
+fn classify_with_cache<'a, I>(
+    table: &BlindTable,
+    rom: Option<&[u8]>,
+    groups: I,
+    is_builtin_db: bool,
+    rom_cache: Option<&RomPredicateCache<'_>>,
+) -> Option<MapClassification>
+where
+    I: IntoIterator<Item = &'a RuleGroup>,
+{
+    let (min_region, max_region) = classify_extrema_regions(&table.matrix);
     if is_builtin_db && (table.is_flat || (table.raw_max - table.raw_min).abs() < 1e-9) {
         return Some(MapClassification {
             rule_id: "flat_unused_table".to_string(),
@@ -365,12 +522,12 @@ pub fn classify_blind_table(
     }
     let mut best: Option<(u32, &str, &str, &MapRule)> = None;
 
-    for group in &db.groups {
-        if !evaluate_groups(&group.preconditions, table, rom, min_region, max_region) {
+    for group in groups {
+        if !evaluate_groups(&group.preconditions, table, rom, rom_cache, min_region, max_region) {
             continue;
         }
         for rule in &group.rules {
-            if !evaluate_groups(&rule.condition_groups, table, rom, min_region, max_region) {
+            if !evaluate_groups(&rule.condition_groups, table, rom, rom_cache, min_region, max_region) {
                 continue;
             }
             let replace = match best {
@@ -406,4 +563,18 @@ pub fn classify_blind_table(
             rule.description, rule.id, group_name
         ),
     })
+}
+
+/// Evaluates `db` against `table` (and optional full `rom` bytes) and returns the
+/// highest-priority matching semantic proposal.
+pub fn classify_blind_table(
+    table: &BlindTable,
+    rom: Option<&[u8]>,
+    db: &MapClassifierDb,
+) -> Option<MapClassification> {
+    let is_builtin_db = db
+        .groups
+        .iter()
+        .any(|g| g.name == "Builtin Generic ECU Heuristics");
+    classify_with_cache(table, rom, db.groups.iter(), is_builtin_db, None)
 }

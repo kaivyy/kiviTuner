@@ -17,6 +17,7 @@ import {
   bridgeGetBlindRulepackSummary,
   bridgeLoadBlindV3IntoWorkspace,
   bridgeTrainBlindRulesFromDefs,
+  recommendedBlindV3MaxTables,
   type BlindAutoWorkspaceReport,
   type BlindExportFormat,
   type RulepackSummaryDto,
@@ -150,8 +151,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     setBlindProgress({ stage: 'starting', percent: 5, message: 'Running Blind Auto V3...' });
 
     try {
-      const maxTables =
-        scannerSensitivity === 'strict' ? 80 : scannerSensitivity === 'aggressive' ? 400 : 250;
+      const maxTables = recommendedBlindV3MaxTables(romSize, scannerSensitivity);
       const report = await bridgeBlindV3ScanWorkspaceStream(
         {
           include_curves: true,

@@ -16,7 +16,7 @@ use kivi_formats::ols_export::export_ols_project;
 use kivi_formats::ols_project::{parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage};
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::blind_v3::{
-    discover_blind_v3, BlindAutoCoreReport, BlindV3ScanOptions,
+    discover_blind_v3, recommended_blind_v3_max_tables, BlindAutoCoreReport, BlindV3ScanOptions,
 };
 use kivi_scanner::damos_parse::parse_damos;
 use kivi_scanner::rule_distiller::{
@@ -183,6 +183,25 @@ pub fn build_checksum_advisory(rom: &[u8], run_sweep: bool) -> ChecksumAdvisoryS
     }
 }
 
+fn build_v3_scan_options(
+    req: &BlindV3ScanWorkspaceRequest,
+    rom_len: usize,
+    custom_rules_json: Option<String>,
+) -> BlindV3ScanOptions {
+    BlindV3ScanOptions {
+        include_curves: req.include_curves.unwrap_or(true),
+        include_8bit: req.include_8bit,
+        include_32bit: req.include_32bit,
+        include_flat: req.include_flat.unwrap_or(false),
+        max_tables: Some(
+            req.max_tables
+                .unwrap_or_else(|| recommended_blind_v3_max_tables(rom_len)),
+        ),
+        dtc_min_entries: req.dtc_min_entries.unwrap_or(10),
+        custom_rules_json,
+    }
+}
+
 pub fn blind_v3_scan_rom_inner(
     rom: &[u8],
     req: &BlindV3ScanWorkspaceRequest,
@@ -200,15 +219,7 @@ pub fn blind_v3_scan_rom_inner(
         return Err("max_tables must be at least 1 when provided".to_string());
     }
 
-    let opts = BlindV3ScanOptions {
-        include_curves: req.include_curves.unwrap_or(true),
-        include_8bit: req.include_8bit,
-        include_32bit: req.include_32bit,
-        include_flat: req.include_flat.unwrap_or(false),
-        max_tables: req.max_tables.or(Some(250)),
-        dtc_min_entries: req.dtc_min_entries.unwrap_or(10),
-        custom_rules_json,
-    };
+    let opts = build_v3_scan_options(req, rom.len(), custom_rules_json);
     let core = discover_blind_v3(rom, &opts);
     let checksum_summary = build_checksum_advisory(rom, req.run_checksum_sweep.unwrap_or(true));
 
@@ -569,15 +580,7 @@ pub async fn blind_v3_scan_workspace_stream(
     let progress = on_progress.clone();
 
     let mut report = tauri::async_runtime::spawn_blocking(move || {
-        let opts = BlindV3ScanOptions {
-            include_curves: req.include_curves.unwrap_or(true),
-            include_8bit: req.include_8bit,
-            include_32bit: req.include_32bit,
-            include_flat: req.include_flat.unwrap_or(false),
-            max_tables: req.max_tables.or(Some(250)),
-            dtc_min_entries: req.dtc_min_entries.unwrap_or(10),
-            custom_rules_json: custom_json,
-        };
+        let opts = build_v3_scan_options(&req, snapshot.len(), custom_json);
         let core = discover_blind_v3(&snapshot, &opts);
         let _ = progress.send(super::ScanProgressEvent {
             stage: "checksums".to_string(),

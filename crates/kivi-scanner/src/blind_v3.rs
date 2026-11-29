@@ -4,13 +4,13 @@
 //! `blind_discover_v2`, distilled V3 classification rules (`user > bundled_v3 > starter`),
 //! RPM/speed limiter heuristics, and SAE DTC table discovery.
 
-use crate::blind_automap::{blind_v2_candidates_to_tables, BlindTable};
+use crate::blind_automap::{blind_v2_candidates_to_tables_classified, BlindTable};
 use crate::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options};
 use crate::code_xref::CpuArch;
 use crate::dtc_table_scan::{scan_dtc_tables, DtcTableCandidate};
 use crate::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint};
 use crate::limiter_scan::{scan_limiters, DiscoveredLimiter};
-use crate::map_classifier::{classify_blind_table, MapClassification, MapClassifierDb};
+use crate::map_classifier::{MapClassification, MapClassifierDb};
 use crate::rom_memory_map::analyze_code_xrefs_for_rom;
 use crate::rule_distiller::{load_merged_v3_db, summarize_classifier_db, RulepackSummary};
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,30 @@ pub struct BlindV3ScanOptions {
     pub dtc_min_entries: usize,
     #[serde(default)]
     pub custom_rules_json: Option<String>,
+}
+
+/// Recommended default `max_tables` budget scaled to ROM binary size so 4-8 MiB
+/// modern ECUs are not truncated at 250 tables while <=1.5 MiB ROMs stay compact.
+pub fn recommended_blind_v3_max_tables(rom_len: usize) -> usize {
+    if rom_len <= 1_572_864 {
+        250
+    } else if rom_len <= 3_145_728 {
+        600
+    } else if rom_len <= 6_291_456 {
+        1200
+    } else {
+        2000
+    }
+}
+
+impl BlindV3ScanOptions {
+    /// Returns default V3 scan options with `max_tables` sized for `rom_len`.
+    pub fn default_for_rom_len(rom_len: usize) -> Self {
+        Self {
+            max_tables: Some(recommended_blind_v3_max_tables(rom_len)),
+            ..Self::default()
+        }
+    }
 }
 
 impl Default for BlindV3ScanOptions {
@@ -182,13 +206,12 @@ pub fn discover_blind_v3_with_db(
     );
     let discovered = blind_discover_v2(rom, &v2_opts);
     let selected = select_top_blind_v2_candidates(discovered, opts.max_tables, opts.include_flat);
-    let tables = blind_v2_candidates_to_tables(rom, &selected, Some(db));
+    let classified_tables = blind_v2_candidates_to_tables_classified(rom, &selected, Some(db));
 
     let mut classified_count = 0usize;
-    let entries: Vec<BlindV3TableEntry> = tables
+    let entries: Vec<BlindV3TableEntry> = classified_tables
         .into_iter()
-        .map(|table| {
-            let classification = classify_blind_table(&table, Some(rom), db);
+        .map(|(table, classification)| {
             if classification
                 .as_ref()
                 .is_some_and(|c| c.category != "Unused & Flat")
@@ -276,5 +299,13 @@ mod tests {
         assert!(priors.preferred_include_8bit);
         assert!(priors.preferred_include_32bit);
         assert!(priors.preferred_shapes.is_empty());
+    }
+
+    #[test]
+    fn scales_recommended_max_tables_for_modern_roms() {
+        assert_eq!(recommended_blind_v3_max_tables(512 * 1024), 250);
+        assert_eq!(recommended_blind_v3_max_tables(2 * 1024 * 1024), 600);
+        assert_eq!(recommended_blind_v3_max_tables(4 * 1024 * 1024), 1200);
+        assert_eq!(recommended_blind_v3_max_tables(8 * 1024 * 1024), 2000);
     }
 }

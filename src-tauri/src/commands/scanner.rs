@@ -579,12 +579,21 @@ pub fn find_migrated_maps(
     find_migrated_maps_inner(&source_rom, &target_rom, source, options)
 }
 
+fn classify_blind_tables_with_db(
+    tables: &[kivi_scanner::blind_automap::BlindTable],
+    rom: Option<&[u8]>,
+    db: &kivi_scanner::map_classifier::MapClassifierDb,
+) -> Vec<Option<kivi_scanner::map_classifier::MapClassification>> {
+    let prepared = kivi_scanner::map_classifier::prepare_classifier(rom, db);
+    tables.iter().map(|t| prepared.classify(t)).collect()
+}
+
 pub fn classify_blind_tables_inner(
     tables: &[kivi_scanner::blind_automap::BlindTable],
     rom: Option<&[u8]>,
     rules_json: Option<&str>,
 ) -> Result<Vec<Option<kivi_scanner::map_classifier::MapClassification>>, String> {
-    use kivi_scanner::map_classifier::{classify_blind_table, MapClassifierDb};
+    use kivi_scanner::map_classifier::MapClassifierDb;
     use kivi_scanner::rule_distiller::load_merged_v3_db;
 
     let db = match rules_json {
@@ -592,10 +601,7 @@ pub fn classify_blind_tables_inner(
             .map_err(|e| format!("Invalid map classifier rules JSON: {e}"))?,
         None => load_merged_v3_db(None),
     };
-    Ok(tables
-        .iter()
-        .map(|t| classify_blind_table(t, rom, &db))
-        .collect())
+    Ok(classify_blind_tables_with_db(tables, rom, &db))
 }
 
 #[tauri::command]
@@ -634,10 +640,7 @@ pub fn classify_blind_tables_workspace(
             if use_workspace_rom.unwrap_or(true) && rom_slice.is_none() {
                 return Err("No binary loaded".to_string());
             }
-            return Ok(tables
-                .iter()
-                .map(|t| kivi_scanner::map_classifier::classify_blind_table(t, rom_slice, &db))
-                .collect());
+            return Ok(classify_blind_tables_with_db(&tables, rom_slice, &db));
         }
         None
     };

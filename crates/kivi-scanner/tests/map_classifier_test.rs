@@ -1,7 +1,8 @@
 use kivi_scanner::blind_automap::{BlindAxis, BlindTable, SuggestedScaling};
 use kivi_scanner::map_classifier::{
-    classify_blind_table, classify_extrema_regions, AxisSelector, ClassificationProposal,
-    ConditionGroup, ExtremaRegion, MapClassifierDb, MapCondition, MapRule, RuleGroup,
+    classify_blind_table, classify_extrema_regions, prepare_classifier, AxisSelector,
+    ClassificationProposal, ConditionGroup, ExtremaRegion, MapClassifierDb, MapCondition,
+    MapRule, RuleGroup,
 };
 
 fn make_table(
@@ -190,7 +191,13 @@ fn pattern_ascii_and_boolean_or_and_groups_enforce_preconditions() {
     assert_eq!(hit.rule_id, "custom_lamfa");
     assert_eq!(hit.unit, "lambda");
 
+    let prepared_hit = prepare_classifier(Some(&rom), &custom)
+        .classify(&tbl)
+        .expect("prepared classifier matches");
+    assert_eq!(prepared_hit, hit);
+
     // Break fixed byte 0xDE at index 19 -> pattern precondition must no longer match.
     rom[19] = 0x00;
     assert!(classify_blind_table(&tbl, Some(&rom), &custom).is_none());
+    assert!(prepare_classifier(Some(&rom), &custom).classify(&tbl).is_none());
 }

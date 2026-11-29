@@ -78,10 +78,10 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
         <input
           type="number"
           min={1}
-          max={1000}
+          max={5000}
           value={maxTables}
           onChange={(e) => onSetMaxTables(Number(e.target.value) || 64)}
-          className="w-16 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-kiviInk"
+          className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-kiviInk"
         />
       </label>
       <button

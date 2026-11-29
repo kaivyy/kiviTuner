@@ -34,6 +34,7 @@ import {
   bridgeRepairChecksumWorkspace,
 } from '../../lib/workbenchBridge';
 import { useMapStore } from '../../stores/useMapStore';
+import { recommendedBlindV3MaxTables } from '../../lib/bridge/scannerV3Bridge';
 import {
   parseAddressInput,
   runAutoDetectChecksums,
@@ -146,8 +147,14 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const [include8bit, setInclude8bit] = useState(true);
   const [include32bit, setInclude32bit] = useState(true);
   const [includeFlat, setIncludeFlat] = useState(false);
-  const [maxTables, setMaxTables] = useState(200);
+  const [maxTables, setMaxTables] = useState(() =>
+    recommendedBlindV3MaxTables(effectiveRomSize, 'balanced')
+  );
   const [blindResults, setBlindResults] = useState<ClassifiedBlindEntry[]>([]);
+
+  useEffect(() => {
+    setMaxTables(recommendedBlindV3MaxTables(effectiveRomSize, 'balanced'));
+  }, [activeDocId, effectiveRomSize]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
   const [defText, setDefText] = useState('');

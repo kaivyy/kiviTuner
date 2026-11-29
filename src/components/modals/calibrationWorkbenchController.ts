@@ -93,8 +93,8 @@ export async function runBlindV2WithClassification(
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
   }
-  if (!Number.isFinite(options.maxTables) || options.maxTables < 1 || options.maxTables > 1000) {
-    return { kind: 'error', message: 'Max tables must be between 1 and 1000.' };
+  if (!Number.isFinite(options.maxTables) || options.maxTables < 1 || options.maxTables > 5000) {
+    return { kind: 'error', message: 'Max tables must be between 1 and 5000.' };
   }
   try {
     const tables = await blindFn(

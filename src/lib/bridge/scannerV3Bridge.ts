@@ -195,6 +195,23 @@ export async function bridgeGetBlindRulepackSummary(): Promise<RulepackSummaryDt
   return await invoke<RulepackSummaryDto>('get_blind_rulepack_summary_cmd');
 }
 
+export function recommendedBlindV3MaxTables(
+  romSize: number,
+  sensitivity: 'strict' | 'balanced' | 'aggressive' = 'balanced'
+): number {
+  const bytes = Number.isFinite(romSize) && romSize > 0 ? romSize : 0;
+  if (bytes <= 1_572_864) {
+    return sensitivity === 'strict' ? 80 : sensitivity === 'aggressive' ? 400 : 250;
+  }
+  if (bytes <= 3_145_728) {
+    return sensitivity === 'strict' ? 200 : sensitivity === 'aggressive' ? 1000 : 600;
+  }
+  if (bytes <= 6_291_456) {
+    return sensitivity === 'strict' ? 400 : sensitivity === 'aggressive' ? 2000 : 1200;
+  }
+  return sensitivity === 'strict' ? 700 : sensitivity === 'aggressive' ? 3500 : 2000;
+}
+
 export async function bridgeClearCustomBlindRules(): Promise<RulepackSummaryDto | null> {
   if (!isDesktopApp()) return null;
   return await invoke<RulepackSummaryDto>('clear_custom_blind_rules_cmd');

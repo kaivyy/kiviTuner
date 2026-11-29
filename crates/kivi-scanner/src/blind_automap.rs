@@ -675,18 +675,19 @@ fn map_v2_axis(ax: &crate::blind_v2::BlindV2Axis, is_suzuki_rh850: bool) -> Blin
     mapped
 }
 
-/// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads,
-/// optionally enriching labels & scaling with a [`MapClassifierDb`].
-pub fn blind_v2_candidates_to_tables(
+/// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads
+/// paired with their semantic [`MapClassification`] using a single prepared ROM classifier cache.
+pub fn blind_v2_candidates_to_tables_classified(
     rom: &[u8],
     candidates: &[crate::blind_v2::BlindV2Candidate],
     db: Option<&crate::map_classifier::MapClassifierDb>,
-) -> Vec<BlindTable> {
+) -> Vec<(BlindTable, Option<crate::map_classifier::MapClassification>)> {
     let is_suzuki_rh850 = rom.windows(6).any(|w| w == b"32990-")
         || rom.windows(9).any(|w| w == b"ECM-010L0")
         || candidates
             .iter()
             .any(|c| c.detection_source.starts_with("denso_rh850"));
+    let prepared = db.map(|d| crate::map_classifier::prepare_classifier(Some(rom), d));
     let mut out = Vec::with_capacity(candidates.len());
     for cand in candidates {
         if cand.rows == 0 || cand.cols == 0 {
@@ -770,25 +771,37 @@ pub fn blind_v2_candidates_to_tables(
             quality_score: cand.quality_score,
         };
 
-        if let Some(classifier_db) = db {
-            if let Some(cls) = crate::map_classifier::classify_blind_table(&table, Some(rom), classifier_db) {
-                table.label = format!("{} @0x{:06X} ({}x{})", cls.role_name, table.address, table.rows, table.cols);
-                if !cls.unit.is_empty()
-                    || (cls.factor - 1.0).abs() > 1e-12
-                    || cls.offset.abs() > 1e-12
-                {
-                    table.suggested_scaling = SuggestedScaling {
-                        equation: cls.equation,
-                        unit: cls.unit,
-                        decimals: cls.decimals,
-                        rationale: cls.rationale,
-                    };
-                }
+        let classification = prepared.as_ref().and_then(|prep| prep.classify(&table));
+        if let Some(cls) = &classification {
+            table.label = format!("{} @0x{:06X} ({}x{})", cls.role_name, table.address, table.rows, table.cols);
+            if !cls.unit.is_empty()
+                || (cls.factor - 1.0).abs() > 1e-12
+                || cls.offset.abs() > 1e-12
+            {
+                table.suggested_scaling = SuggestedScaling {
+                    equation: cls.equation.clone(),
+                    unit: cls.unit.clone(),
+                    decimals: cls.decimals,
+                    rationale: cls.rationale.clone(),
+                };
             }
         }
 
-        out.push(table);
+        out.push((table, classification));
     }
-    out.sort_by_key(|t| t.address);
+    out.sort_by_key(|(t, _)| t.address);
     out
+}
+
+/// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads,
+/// optionally enriching labels & scaling with a [`MapClassifierDb`].
+pub fn blind_v2_candidates_to_tables(
+    rom: &[u8],
+    candidates: &[crate::blind_v2::BlindV2Candidate],
+    db: Option<&crate::map_classifier::MapClassifierDb>,
+) -> Vec<BlindTable> {
+    blind_v2_candidates_to_tables_classified(rom, candidates, db)
+        .into_iter()
+        .map(|(table, _)| table)
+        .collect()
 }
