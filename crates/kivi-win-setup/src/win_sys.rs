@@ -2,7 +2,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
@@ -620,7 +620,7 @@ where
             ok: false,
             version: FALLBACK_VERSION.into(),
             mode_label: payload.mode.display_name().into(),
-            location: payload.install_dir.display().into(),
+            location: payload.install_dir.display().to_string(),
             integrity: "-".into(),
             integration: "-".into(),
             userdata: "-".into(),
@@ -634,7 +634,7 @@ where
             ok: false,
             version: FALLBACK_VERSION.into(),
             mode_label: payload.mode.display_name().into(),
-            location: payload.install_dir.display().into(),
+            location: payload.install_dir.display().to_string(),
             integrity: "-".into(),
             integration: "-".into(),
             userdata: "-".into(),
@@ -660,7 +660,7 @@ where
             ok: false,
             version: FALLBACK_VERSION.into(),
             mode_label: payload.mode.display_name().into(),
-            location: payload.install_dir.display().into(),
+            location: payload.install_dir.display().to_string(),
             integrity: "-".into(),
             integration: "-".into(),
             userdata: "-".into(),
@@ -696,7 +696,7 @@ where
             ok: false,
             version: FALLBACK_VERSION.into(),
             mode_label: payload.mode.display_name().into(),
-            location: payload.install_dir.display().into(),
+            location: payload.install_dir.display().to_string(),
             integrity: "Aborted".into(),
             integration: "Cancelled".into(),
             userdata: "Preserved".into(),
@@ -733,7 +733,7 @@ where
         ok: exit_code == 0,
         version: FALLBACK_VERSION.into(),
         mode_label: payload.mode.display_name().into(),
-        location: payload.install_dir.display().into(),
+        location: payload.install_dir.display().to_string(),
         integrity: "-".into(),
         integration: "-".into(),
         userdata: "Preserved".into(),

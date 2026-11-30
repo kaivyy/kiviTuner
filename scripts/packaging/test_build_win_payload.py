@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -50,11 +52,15 @@ class BuildWinPayloadTests(unittest.TestCase):
                 self.assertEqual(len(raw), entry["uncompressed_len"])
                 self.assertEqual(hashlib.sha256(raw).hexdigest(), entry["sha256_hex"])
 
-            # Verify Rust crate decodes the exact Python-built payload via cargo test filter or CLI preview.
+            # Verify Rust crate decodes payloads cleanly via cargo test while preserving runner PATH/toolchain env.
             repo_root = pathlib.Path(__file__).resolve().parents[2]
+            cargo_exe = shutil.which("cargo") or "cargo"
+            env = os.environ.copy()
+            env.setdefault("CARGO_INCREMENTAL", "0")
+            env.setdefault("RUSTUP_TOOLCHAIN", "stable")
             proc = subprocess.run(
                 [
-                    "cargo",
+                    cargo_exe,
                     "test",
                     "-p",
                     "kivi-win-setup",
@@ -63,11 +69,7 @@ class BuildWinPayloadTests(unittest.TestCase):
                     "payload_roundtrip_extracts_files_and_verifies_sha256",
                 ],
                 cwd=repo_root,
-                env={
-                    "RUSTUP_TOOLCHAIN": "stable",
-                    "CARGO_INCREMENTAL": "0",
-                    "PATH": "/usr/local/cargo/bin:/root/.cargo/bin:/usr/bin:/bin",
-                },
+                env=env,
                 capture_output=True,
                 text=True,
             )

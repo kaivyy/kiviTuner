@@ -10,8 +10,8 @@ use tao::platform::windows::{IconExtWindows, WindowBuilderExtWindows};
 use tao::window::{Icon, ResizeDirection, WindowBuilder};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWCP_ROUND, DWMWA_USE_IMMERSIVE_DARK_MODE,
-    DWMWA_WINDOW_CORNER_PREFERENCE,
+    DwmSetWindowAttribute, DWM_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+    DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
 };
 use wry::http::Request;
 use wry::WebViewBuilder;
@@ -101,7 +101,7 @@ fn apply_windows_dwm_style(hwnd_raw: isize) {
     }
     let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
     let dark: i32 = 1;
-    let round = DWMWCP_ROUND;
+    let round: DWM_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND;
     unsafe {
         let _ = DwmSetWindowAttribute(
             hwnd,
@@ -112,8 +112,8 @@ fn apply_windows_dwm_style(hwnd_raw: isize) {
         let _ = DwmSetWindowAttribute(
             hwnd,
             DWMWA_WINDOW_CORNER_PREFERENCE,
-            (&round as *const _).cast(),
-            std::mem::size_of_val(&round) as u32,
+            (&round as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            std::mem::size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as u32,
         );
     }
 }
@@ -260,7 +260,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
             if show_missing_webview_prompt() {
                 let fallback_plan = InstallPlan {
                     mode: initial_mode,
-                    install_dir,
+                    install_dir: initial_dir,
                     create_desktop_shortcut: !args.no_shortcut,
                     register_file_associations: !args.no_mime,
                     verify_integrity: !args.skip_sha256,
