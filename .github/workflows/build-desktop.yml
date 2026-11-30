@@ -178,21 +178,54 @@ jobs:
         env:
           TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
 
+      - name: Configure optional Apple signing environment
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        env:
+          _APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          _APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          _APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          _APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          _APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          _APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
+          _APPLE_ID: ${{ secrets.APPLE_ID }}
+          _APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          _APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          export_non_empty() {
+            local key="$1"
+            local val="$2"
+            if [ -n "$val" ]; then
+              local delim="__KIVITUNER_${RANDOM}_${RANDOM}__"
+              {
+                echo "${key}<<${delim}"
+                printf '%s\n' "$val"
+                echo "${delim}"
+              } >> "$GITHUB_ENV"
+            fi
+          }
+          if [ -n "$_APPLE_CERTIFICATE" ]; then
+            export_non_empty APPLE_CERTIFICATE "$_APPLE_CERTIFICATE"
+            if [ -n "$_APPLE_CERTIFICATE_PASSWORD" ]; then
+              export_non_empty APPLE_CERTIFICATE_PASSWORD "$_APPLE_CERTIFICATE_PASSWORD"
+            else
+              echo "APPLE_CERTIFICATE_PASSWORD=" >> "$GITHUB_ENV"
+            fi
+          fi
+          export_non_empty APPLE_SIGNING_IDENTITY "$_APPLE_SIGNING_IDENTITY"
+          export_non_empty APPLE_API_KEY "$_APPLE_API_KEY"
+          export_non_empty APPLE_API_ISSUER "$_APPLE_API_ISSUER"
+          export_non_empty APPLE_API_KEY_PATH "$_APPLE_API_KEY_PATH"
+          export_non_empty APPLE_ID "$_APPLE_ID"
+          export_non_empty APPLE_PASSWORD "$_APPLE_PASSWORD"
+          export_non_empty APPLE_TEAM_ID "$_APPLE_TEAM_ID"
+
       - name: Build Tauri bundle & upload to draft release
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
-          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           NO_STRIP: "true"
         with:
           releaseId: ${{ needs.prepare-release.outputs.release_id }}

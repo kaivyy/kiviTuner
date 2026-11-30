@@ -610,6 +610,10 @@ fn replace_appimage_atomic(new_pkg: &std::path::Path, target: &std::path::Path) 
 
 fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<UpdateInstallResult, String> {
     let path_str = dest_path.to_string_lossy().to_string();
+    #[cfg_attr(
+        not(any(target_os = "linux", target_os = "windows")),
+        allow(unused_variables)
+    )]
     let lower = clean_name.to_lowercase();
 
     #[cfg(target_os = "linux")]
