@@ -9,6 +9,9 @@ import {
   type UpdateDownloadProgress,
   type UpdateInstallOutcome,
 } from '../lib/updaterBridge';
+import { isDesktopApp } from '../lib/tauriBridge';
+import { getStandaloneWindowId } from '../lib/windowControlsBridge';
+import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 
 export type UpdateStatus =
   | 'idle'
@@ -51,7 +54,13 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   lastCheckedAt: null,
   activeOpSeq: 0,
 
-  openModal: () => set({ isModalOpen: true }),
+  openModal: () => {
+    if (isDesktopApp() && getStandaloneWindowId() !== 'updater') {
+      void openToolOrFloating('updater', () => set({ isModalOpen: true }));
+      return;
+    }
+    set({ isModalOpen: true });
+  },
   closeModal: () => set({ isModalOpen: false }),
   dismissBanner: () => set({ bannerDismissed: true }),
   resetError: () =>
@@ -69,36 +78,48 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     })),
 
   checkForUpdates: async (silent = false) => {
-    const currentStatus = get().status;
-    if (currentStatus === 'checking' || currentStatus === 'downloading') return;
-    const seq = get().activeOpSeq + 1;
-    set({
-      activeOpSeq: seq,
-      status: 'checking',
-      error: null,
-      ...(!silent ? { isModalOpen: true } : {}),
-    });
-    try {
-      const info = await bridgeCheckForUpdate();
-      if (get().activeOpSeq !== seq) return;
+    const inStandaloneUpdater = getStandaloneWindowId() === 'updater';
+    const runCheckInCurrentContext = async () => {
+      const currentStatus = get().status;
+      if (currentStatus === 'checking' || currentStatus === 'downloading') return;
+      const seq = get().activeOpSeq + 1;
       set({
-        info,
-        lastCheckedAt: Date.now(),
-        status: info.updateAvailable ? 'available' : 'up-to-date',
-        ...(info.updateAvailable ? { bannerDismissed: false } : {}),
+        activeOpSeq: seq,
+        status: 'checking',
+        error: null,
+        ...(!silent && !inStandaloneUpdater ? { isModalOpen: true } : {}),
       });
-    } catch (err) {
-      if (get().activeOpSeq !== seq) return;
-      if (silent) {
-        // Silent background check failures must not disrupt the user with noisy errors.
-        set({ status: 'idle', error: null });
-      } else {
+      try {
+        const info = await bridgeCheckForUpdate();
+        if (get().activeOpSeq !== seq) return;
         set({
-          status: 'error',
-          error: err instanceof Error ? err.message : String(err),
+          info,
+          lastCheckedAt: Date.now(),
+          status: info.updateAvailable ? 'available' : 'up-to-date',
+          ...(info.updateAvailable ? { bannerDismissed: false } : {}),
         });
+      } catch (err) {
+        if (get().activeOpSeq !== seq) return;
+        if (silent) {
+          // Silent background check failures must not disrupt the user with noisy errors.
+          set({ status: 'idle', error: null });
+        } else {
+          set({
+            status: 'error',
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
+    };
+
+    if (!silent && !inStandaloneUpdater && isDesktopApp()) {
+      await openToolOrFloating('updater', () => {
+        void runCheckInCurrentContext();
+      });
+      return;
     }
+
+    await runCheckInCurrentContext();
   },
 
   downloadAndInstall: async () => {

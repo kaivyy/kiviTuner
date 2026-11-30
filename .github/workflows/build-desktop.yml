@@ -68,7 +68,7 @@ jobs:
               }
             } catch (_) {}
             if (!body) {
-              body = `Cross-platform ECU Calibration & Flashing Workbench installers (.exe, .msi, .deb, .rpm, .AppImage, .dmg) for ${tag}. See [CHANGELOG.md](https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md).`;
+              body = `Cross-platform ECU Calibration & Flashing Workbench installers (-setup.exe, .deb, .rpm, .AppImage, .dmg) for ${tag}. See [CHANGELOG.md](https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md).`;
             }
             const created = await github.rest.repos.createRelease({
               owner,
@@ -172,20 +172,28 @@ jobs:
 
       - name: Verify core, flashing & installer tests on target
         if: matrix.platform == 'windows-latest' || matrix.platform == 'ubuntu-22.04' || matrix.os_name == 'macos-arm64'
-        run: cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-flashing -p kivi-j2534-bridge
+        run: cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
 
-      - name: Verify installer assets & Linux standalone setup wizard
+      - name: Verify installer assets, packager scripts & Linux setup wizard
         shell: bash
         run: |
+          test -f src-tauri/icons/icon.ico
           test -f src-tauri/windows/sidebar.bmp
           test -f src-tauri/windows/header.bmp
           test -f src-tauri/windows/installer-hooks.nsh
           test -f src-tauri/macos/dmg-background.png
           test -f src-tauri/macos/Entitlements.plist
           test -f packaging/linux/kivituner-setup
+          test -f scripts/packaging/build_win_payload.py
+          test -f scripts/packaging/test_build_win_payload.py
+          test -f crates/kivi-win-setup/src/ui_html.html
+          PY=$(command -v python3 || command -v python)
           if [ "${{ matrix.os_name }}" = "linux" ]; then
-            python3 packaging/linux/test_kivituner_setup.py -v
-            python3 packaging/linux/kivituner-setup --self-check
+            "$PY" packaging/linux/test_kivituner_setup.py -v
+            "$PY" packaging/linux/kivituner-setup --self-check
+            PYTHONPATH=scripts/packaging "$PY" scripts/packaging/test_build_win_payload.py -v
+          elif [ "${{ matrix.platform }}" = "windows-latest" ]; then
+            PYTHONPATH=scripts/packaging "$PY" scripts/packaging/test_build_win_payload.py -v
           fi
 
       - name: Configure signed updater config when pubkey secret is present
@@ -251,6 +259,7 @@ jobs:
           export_non_empty APPLE_TEAM_ID "$_APPLE_TEAM_ID"
 
       - name: Build Tauri bundle & upload to draft release
+        if: matrix.platform != 'windows-latest'
         uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -261,6 +270,93 @@ jobs:
           releaseId: ${{ needs.prepare-release.outputs.release_id }}
           tauriScript: npx tauri
           args: ${{ matrix.tauri_args }} ${{ steps.updater-cfg.outputs.extra_args }}
+
+      - name: Build Windows Tauri binary (no legacy NSIS/MSI bundle)
+        if: matrix.platform == 'windows-latest'
+        env:
+          NO_STRIP: "true"
+        run: npx tauri build ${{ matrix.tauri_args }} ${{ steps.updater-cfg.outputs.extra_args }} --no-bundle
+
+      - name: Package Windows workstation setup executable (kivi-win-setup)
+        if: matrix.platform == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          PY=$(command -v python3 || command -v python)
+          VER=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
+          ARCH=$([ "${{ matrix.os_name }}" = "windows-x64" ] && echo "x64" || echo "x86")
+          EXE_PATH=""
+          for cand in \
+            "target/${{ matrix.target }}/release/kivituner.exe" \
+            "target/${{ matrix.target }}/release/kiviTuner.exe" \
+            "src-tauri/target/${{ matrix.target }}/release/kivituner.exe" \
+            "src-tauri/target/${{ matrix.target }}/release/kiviTuner.exe"; do
+            if [ -f "$cand" ]; then
+              EXE_PATH="$cand"
+              break
+            fi
+          done
+          if [ -z "$EXE_PATH" ]; then
+            echo "Built kiviTuner executable not found for ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          PAYLOAD_POSIX="$(pwd)/target/${{ matrix.target }}/release/win-payload.kivipkg"
+          BRIDGE_ARGS=()
+          if [ "${{ matrix.bundle_bridge }}" = "true" ]; then
+            BRIDGE_ARGS=(--bridge "src-tauri/binaries/kivi-j2534-bridge-x86.exe")
+          fi
+          "$PY" scripts/packaging/build_win_payload.py \
+            --version "$VER" \
+            --arch "$ARCH" \
+            --exe "$EXE_PATH" \
+            "${BRIDGE_ARGS[@]}" \
+            --license LICENSE \
+            --out "$PAYLOAD_POSIX"
+          if command -v cygpath >/dev/null 2>&1; then
+            WIN_PAYLOAD_PATH="$(cygpath -w "$PAYLOAD_POSIX")"
+          else
+            WIN_PAYLOAD_PATH="$PAYLOAD_POSIX"
+          fi
+          KIVI_WIN_PAYLOAD="$WIN_PAYLOAD_PATH" cargo build --release --target "${{ matrix.target }}" -p kivi-win-setup
+          mkdir -p packaging/dist-windows
+          INSTALLER_NAME="kiviTuner_${VER}_${ARCH}-setup.exe"
+          cp "target/${{ matrix.target }}/release/kivi-win-setup.exe" "packaging/dist-windows/${INSTALLER_NAME}"
+          echo "WINDOWS_INSTALLER_PATH=packaging/dist-windows/${INSTALLER_NAME}" >> "$GITHUB_ENV"
+          echo "WINDOWS_INSTALLER_NAME=${INSTALLER_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload Windows workstation setup executable to draft release
+        if: matrix.platform == 'windows-latest'
+        uses: actions/github-script@v9
+        env:
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const releaseId = Number(process.env.RELEASE_ID);
+            const name = process.env.WINDOWS_INSTALLER_NAME;
+            const data = fs.readFileSync(process.env.WINDOWS_INSTALLER_PATH);
+            const { data: assets } = await github.rest.repos.listReleaseAssets({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              per_page: 100,
+            });
+            for (const asset of assets) {
+              if (asset.name === name) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  asset_id: asset.id,
+                });
+              }
+            }
+            await github.rest.repos.uploadReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              name,
+              data,
+            });
 
       - name: Copy standalone Linux setup wizard alongside bundles
         if: matrix.os_name == 'linux'
@@ -275,16 +371,13 @@ jobs:
           name: kivituner-${{ matrix.os_name }}
           if-no-files-found: error
           path: |
-            target/${{ matrix.target }}/release/bundle/nsis/*.exe
-            target/${{ matrix.target }}/release/bundle/msi/*.msi
+            packaging/dist-windows/*.exe
             target/${{ matrix.target }}/release/bundle/deb/*.deb
             target/${{ matrix.target }}/release/bundle/rpm/*.rpm
             target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             target/${{ matrix.target }}/release/bundle/dmg/*.dmg
             target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
             packaging/dist-linux/kivituner-setup
-            src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
-            src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
             src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
             src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
             src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage

@@ -2,7 +2,8 @@ import React from 'react';
 import type { CellDisplayMode, HexCreateMapHint, TablePalette } from '../editor';
 import type { DetectedMapCandidate, DiffRegion } from '../../lib/tauriBridge';
 import type { MapStoreState } from '../../stores/useMapStore';
-import type { UpdateStoreState } from '../../stores/useUpdateStore';
+import { isDesktopApp } from '../../lib/tauriBridge';
+import { useUpdateStore, type UpdateStoreState } from '../../stores/useUpdateStore';
 import type { WorkspaceTab, WorkspaceTabsState } from '../../stores/useWorkspaceTabsStore';
 import type { MapDef } from '../../types/kivi';
 import type { LayoutPreset } from '../../App';
@@ -125,9 +126,12 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
   dismissUpdateBanner,
   appNotice,
   setAppNotice,
-}) => (
+}) => {
+  const updateProgress = useUpdateStore((s) => s.progress);
+  return (
   <>
       {((updateStatus === 'available' && !updateBannerDismissed) ||
+        updateStatus === 'downloading' ||
         updateStatus === 'ready-to-restart') &&
         updateInfo && (
           <div
@@ -138,21 +142,26 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
             <span>
               {updateStatus === 'ready-to-restart'
                 ? `kiviTuner v${updateInfo.latestVersion} is ready. Restart to finish updating.`
-                : `New kiviTuner release available: v${updateInfo.latestVersion} (installed v${updateInfo.currentVersion}).`}
+                : updateStatus === 'downloading'
+                  ? `Downloading kiviTuner v${updateInfo.latestVersion} (${updateProgress?.percent ?? 0}%)...`
+                  : `New kiviTuner release available: v${updateInfo.latestVersion} (installed v${updateInfo.currentVersion}).`}
             </span>
             <div className="flex items-center gap-2">
-              {updateStatus === 'available' ? (
+              {updateStatus === 'available' && (
                 <button
                   type="button"
                   onClick={() => {
-                    openUpdateModal();
+                    if (!isDesktopApp()) {
+                      openUpdateModal();
+                    }
                     void downloadAndInstallUpdate();
                   }}
                   className="rounded bg-kiviAccent px-2.5 py-0.5 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90"
                 >
                   Update &amp; Download
                 </button>
-              ) : (
+              )}
+              {updateStatus === 'ready-to-restart' && (
                 <button
                   type="button"
                   onClick={() => void restartToApplyUpdate()}
@@ -161,20 +170,24 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
                   Restart Now
                 </button>
               )}
-              <button
-                type="button"
-                onClick={openUpdateModal}
-                className="text-[11px] font-medium text-kiviAccent hover:underline"
-              >
-                Details
-              </button>
-              <button
-                type="button"
-                onClick={dismissUpdateBanner}
-                className="text-[11px] text-kiviMuted hover:text-kiviInk"
-              >
-                Later
-              </button>
+              {updateStatus !== 'downloading' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={openUpdateModal}
+                    className="text-[11px] font-medium text-kiviAccent hover:underline"
+                  >
+                    Details
+                  </button>
+                  <button
+                    type="button"
+                    onClick={dismissUpdateBanner}
+                    className="text-[11px] text-kiviMuted hover:text-kiviInk"
+                  >
+                    Later
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -204,7 +217,8 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
         </div>
       )}
   </>
-);
+  );
+};
 
 export interface AppDetachedWindowsProps {
   detachedTabs: WorkspaceTab[];

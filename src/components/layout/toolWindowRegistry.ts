@@ -128,6 +128,16 @@ export const TOOL_WINDOW_SPECS: Record<ToolWindowId, ToolWindowPreset> = {
     dock: 'center',
     supportsDesktopPopout: true,
   },
+  updater: {
+    toolId: 'updater',
+    title: 'Software Updates',
+    width: 640,
+    height: 600,
+    minWidth: 460,
+    minHeight: 420,
+    dock: 'center',
+    supportsDesktopPopout: true,
+  },
 };
 
 /**

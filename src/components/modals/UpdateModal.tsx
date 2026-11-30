@@ -1,15 +1,27 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw, ShieldCheck } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
+import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import { useUpdateStore } from '../../stores/useUpdateStore';
 import { APP_VERSION, GITHUB_RELEASE_PAGE } from '../../lib/updaterBridge';
+import { ReleaseNotesView } from './ReleaseNotesView';
 
 function formatBytesMb(bytes: number | null | undefined): string {
   if (!bytes || bytes <= 0) return '';
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export const UpdateModal: React.FC = () => {
+export interface UpdateModalProps {
+  isOpen?: boolean;
+  onClose?: () => void;
+  standalone?: boolean;
+}
+
+export const UpdateModal: React.FC<UpdateModalProps> = ({
+  isOpen,
+  onClose,
+  standalone = false,
+}) => {
   const {
     isModalOpen,
     closeModal,
@@ -25,6 +37,15 @@ export const UpdateModal: React.FC = () => {
     restartToApply,
   } = useUpdateStore();
 
+  useEffect(() => {
+    if (standalone && status === 'idle' && !info) {
+      void checkForUpdates(false);
+    }
+  }, [standalone, status, info, checkForUpdates]);
+
+  const spec = TOOL_WINDOW_SPECS.updater;
+  const resolvedOpen = standalone ? true : (isOpen ?? isModalOpen);
+  const resolvedClose = onClose ?? closeModal;
   const currentVersion = info?.currentVersion ?? APP_VERSION;
   const latestVersion = info?.latestVersion ?? currentVersion;
   const isManualPackageOutcome =
@@ -32,18 +53,20 @@ export const UpdateModal: React.FC = () => {
 
   return (
     <FloatingWindow
-      windowId="app-updater"
-      isOpen={isModalOpen}
-      onClose={closeModal}
+      windowId="updater"
+      isOpen={resolvedOpen}
+      onClose={resolvedClose}
       title="Software Updates"
       titleId="updater-modal-title"
       badge={`v${currentVersion}`}
       icon={<Download className="h-4 w-4" />}
-      defaultWidth={520}
-      defaultHeight={460}
-      minWidth={340}
-      minHeight={340}
-      dock="center"
+      defaultWidth={spec.width}
+      defaultHeight={spec.height}
+      minWidth={spec.minWidth}
+      minHeight={spec.minHeight}
+      dock={spec.dock}
+      standalone={standalone}
+      popoutToolId="updater"
       closeLabel="Close Software Updates dialog"
       footer={
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-2.5">
@@ -117,7 +140,7 @@ export const UpdateModal: React.FC = () => {
             {status === 'ready-to-restart' && isManualPackageOutcome && (
               <button
                 type="button"
-                onClick={closeModal}
+                onClick={resolvedClose}
                 className="inline-flex items-center gap-1.5 rounded bg-kiviSurface border border-kiviBorder px-3 py-1.5 text-xs font-semibold text-kiviInk hover:bg-kiviBg"
               >
                 <span>Done</span>
@@ -214,14 +237,13 @@ export const UpdateModal: React.FC = () => {
           User projects, ROM backups, preferences, and custom Blind V3 rulepacks are preserved during upgrades.
         </div>
 
-        <div className="flex flex-1 flex-col rounded border border-kiviBorder bg-kiviBg p-3">
-          <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-kiviMuted">
+        <div className="flex min-h-0 flex-1 flex-col rounded border border-kiviBorder bg-kiviBg p-3">
+          <div className="mb-2 shrink-0 text-[10px] font-semibold uppercase tracking-wide text-kiviMuted">
             Release Notes
           </div>
-          <pre className="flex-1 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-kiviSecondary">
-            {info?.releaseNotes?.trim() ||
-              'Click "Check Again" to fetch the newest release notes and installer assets.'}
-          </pre>
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+            <ReleaseNotesView markdown={info?.releaseNotes} />
+          </div>
         </div>
       </div>
     </FloatingWindow>

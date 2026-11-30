@@ -13,6 +13,7 @@ export const TOOL_WINDOW_IDS = [
   'guide',
   'shortcuts',
   'about',
+  'updater',
   'map-props',
 ] as const;
 

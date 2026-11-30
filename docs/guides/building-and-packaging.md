@@ -10,8 +10,8 @@ Defined in [.github/workflows/build-desktop.yml](../../.github/workflows/build-d
 
 | CI Artifact Name | Runner & Rust Target | Bundle Outputs | Notes |
 |---|---|---|---|
-| `kivituner-windows-x64` | `windows-latest` / `x86_64-pc-windows-msvc` | NSIS `.exe`, WiX `.msi` | Recommended Windows build. Compiles `kivi-j2534-bridge` for `i686-pc-windows-msvc` and bundles `binaries/kivi-j2534-bridge-x86.exe` via [tauri.windows-x64.conf.json](../../src-tauri/tauri.windows-x64.conf.json) so 64-bit direct and 32-bit bridged J2534 DLLs both work. |
-| `kivituner-windows-x86` | `windows-latest` / `i686-pc-windows-msvc` | NSIS `.exe`, WiX `.msi` | Native 32-bit build for 32-bit Windows systems or direct in-process 32-bit J2534 DLL loading (cannot load 64-bit DLLs). |
+| `kivituner-windows-x64` | `windows-latest` / `x86_64-pc-windows-msvc` | `*-setup.exe` (`kivi-win-setup`) | Recommended Windows build. Compiles `kivi-j2534-bridge` for `i686-pc-windows-msvc`, packs a `KIVIPKG1` payload with `binaries/kivi-j2534-bridge-x86.exe`, and embeds it + [icon.ico](../../src-tauri/icons/icon.ico) into the self-contained dark workstation installer (`.msi` omitted). |
+| `kivituner-windows-x86` | `windows-latest` / `i686-pc-windows-msvc` | `*-setup.exe` (`kivi-win-setup`) | Native 32-bit self-contained workstation setup build for 32-bit Windows systems or direct in-process 32-bit J2534 DLL loading (cannot load 64-bit DLLs). |
 | `kivituner-linux` | `ubuntu-22.04` / `x86_64-unknown-linux-gnu` | `.deb`, `.rpm`, `.AppImage` | Uses `libwebkit2gtk-4.1`, `libudev`, and Linux inbox `SocketCAN`/`cdc_acm` transports. |
 | `kivituner-macos-arm64` | `macos-latest` / `aarch64-apple-darwin` | `.dmg`, `.app.tar.gz` | Native Apple Silicon build. |
 | `kivituner-macos-x64` | `macos-latest` / `x86_64-apple-darwin` | `.dmg`, `.app.tar.gz` | Intel x86_64 macOS build (`minimumSystemVersion: 10.15`). |
@@ -76,10 +76,11 @@ Linux desktop integration & optional graphical setup launcher:
 ### Windows 64-bit with 32-bit J2534 Bridge (`x86_64-pc-windows-msvc`)
 Requires Microsoft C++ Build Tools (MSVC x64 & x86 targets) and WebView2 runtime.
 
-Installer branding & non-destructive upgrades:
-- [tauri.conf.json](../../src-tauri/tauri.conf.json) configures `installMode: "currentUser"`, `sidebarImage` (`164x314` BMP), `headerImage` (`150x57` BMP), `installerIcon`, `licenseFile`, `compression: "lzma"`, and [installer-hooks.nsh](../../src-tauri/windows/installer-hooks.nsh).
-- `NSIS_HOOK_PREINSTALL` / `NSIS_HOOK_POSTINSTALL` preserve `%APPDATA%\com.kivituner.app` user projects, custom rulepacks, and settings on in-place upgrades and only manage per-user `HKCU\Software\Classes` shortcuts/associations.
-- Regenerate all Windows/macOS/Linux installer artwork from source geometry with `python3 scripts/packaging/generate_installer_assets.py`.
+Workstation installer (`kivi-win-setup`) & non-destructive upgrades:
+- [tauri.conf.json](../../src-tauri/tauri.conf.json) drops the separate WiX `.msi` target so Windows ships a unified, self-contained dark workstation installer (`*-setup.exe`) compiled from [crates/kivi-win-setup](../../crates/kivi-win-setup/Cargo.toml) using WebView2 (`tao` + `wry`) with [icon.ico](../../src-tauri/icons/icon.ico) embedded as both the Win32 executable resource and window icon.
+- [build_win_payload.py](../../scripts/packaging/build_win_payload.py) packs `kivituner.exe`, `binaries/kivi-j2534-bridge-x86.exe`, and `LICENSE` into a SHA-256 verified `KIVIPKG1` archive embedded via `KIVI_WIN_PAYLOAD` at build time.
+- Upgrades preserve `%APPDATA%\com.kivituner.app` user projects, custom rulepacks, and settings while writing per-user (`HKCU`) or UAC-elevated machine (`HKLM`) uninstall entries, `uninstall.exe`, shortcuts, and `.bin`/`.ori`/`.tun`/`.kivi`/`.a2l`/`.ols` file associations. Silent flags `/S` and `/D=<path>` are also supported.
+- Legacy NSIS asset templates remain in `src-tauri/windows/` and can be regenerated with `python3 scripts/packaging/generate_installer_assets.py`.
 
 1. Add both Rust targets and compile the 32-bit J2534 bridge helper:
    ```powershell
@@ -90,20 +91,26 @@ Installer branding & non-destructive upgrades:
    ```
    *(If you run only `cargo run` or `npm run tauri dev` locally without bundling, placing `kivi-j2534-bridge-x86.exe` beside the built executable or setting `KIVI_J2534_BRIDGE_32` enables bridged 32-bit DLL loading immediately.)*
 
-2. Build the x64 installer with the Windows x64 resource overlay:
+2. Build the `kivituner.exe` application binary without legacy bundles, pack the `KIVIPKG1` payload, and compile `kivi-win-setup`:
    ```powershell
-   npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows-x64.conf.json
+   npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows-x64.conf.json --no-bundle
+   python scripts/packaging/build_win_payload.py --version 0.1.5 --arch x64 --exe target/x86_64-pc-windows-msvc/release/kivituner.exe --bridge src-tauri/binaries/kivi-j2534-bridge-x86.exe --license LICENSE --out target/x86_64-pc-windows-msvc/release/win-payload.kivipkg
+   $env:KIVI_WIN_PAYLOAD = (Resolve-Path target/x86_64-pc-windows-msvc/release/win-payload.kivipkg).Path
+   cargo build --release --target x86_64-pc-windows-msvc -p kivi-win-setup
    ```
-Artifacts appear under `target/x86_64-pc-windows-msvc/release/bundle/{nsis,msi}/`.
+Output installer binary: `target/x86_64-pc-windows-msvc/release/kivi-win-setup.exe`.
 
 ---
 
 ### Windows 32-bit Native (`i686-pc-windows-msvc`)
 ```powershell
 rustup target add i686-pc-windows-msvc
-npx --yes @tauri-apps/cli@2 build --target i686-pc-windows-msvc
+npx --yes @tauri-apps/cli@2 build --target i686-pc-windows-msvc --no-bundle
+python scripts/packaging/build_win_payload.py --version 0.1.5 --arch x86 --exe target/i686-pc-windows-msvc/release/kivituner.exe --license LICENSE --out target/i686-pc-windows-msvc/release/win-payload.kivipkg
+$env:KIVI_WIN_PAYLOAD = (Resolve-Path target/i686-pc-windows-msvc/release/win-payload.kivipkg).Path
+cargo build --release --target i686-pc-windows-msvc -p kivi-win-setup
 ```
-Artifacts appear under `target/i686-pc-windows-msvc/release/bundle/{nsis,msi}/`.
+Output installer binary: `target/i686-pc-windows-msvc/release/kivi-win-setup.exe`.
 
 ---
 
@@ -134,8 +141,8 @@ cargo check -p kivi-flashing -p kivi-protocol --no-default-features
 # 2. Full workspace static analysis (warnings denied)
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. Hardware transport, discovery, bridge IPC, protocol, and Tauri backend tests
-cargo test -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivituner
+# 3. Hardware transport, discovery, bridge IPC, protocol, installer, and Tauri backend tests
+cargo test -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivi-win-setup -p kivituner
 
 # 4. Frontend typecheck, unit tests, and Vite production bundle
 npx tsc --noEmit

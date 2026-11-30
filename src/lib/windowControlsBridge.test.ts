@@ -73,6 +73,7 @@ test('getStandaloneWindowId validates known ?window= params and rejects unknown 
   );
   assert.equal(getStandaloneWindowId('?window=telemetry'), 'telemetry');
   assert.equal(getStandaloneWindowId('?window=guide'), 'guide');
+  assert.equal(getStandaloneWindowId('?window=updater'), 'updater');
   assert.equal(getStandaloneWindowId('window=map-props'), 'map-props');
   assert.equal(getStandaloneWindowId('?window=unknown-tool'), null);
   assert.equal(getStandaloneWindowId(''), null);

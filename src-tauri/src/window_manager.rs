@@ -74,6 +74,7 @@ pub enum ToolWindowKind {
     Guide,
     Shortcuts,
     About,
+    Updater,
     MapProps,
 }
 
@@ -91,6 +92,7 @@ impl ToolWindowKind {
             ToolWindowKind::Guide => "guide",
             ToolWindowKind::Shortcuts => "shortcuts",
             ToolWindowKind::About => "about",
+            ToolWindowKind::Updater => "updater",
             ToolWindowKind::MapProps => "map-props",
         }
     }
@@ -114,6 +116,7 @@ impl ToolWindowKind {
             ToolWindowKind::Guide => (460.0, 420.0),
             ToolWindowKind::Shortcuts => (440.0, 400.0),
             ToolWindowKind::About => (360.0, 340.0),
+            ToolWindowKind::Updater => (460.0, 420.0),
         }
     }
 }
@@ -360,6 +363,7 @@ mod tests {
         assert_eq!(ToolWindowKind::MapProps.label(), "kivi-map-props");
         assert_eq!(ToolWindowKind::Flash.label(), "kivi-flash");
         assert_eq!(ToolWindowKind::Toolkit.label(), "kivi-toolkit");
+        assert_eq!(ToolWindowKind::Updater.label(), "kivi-updater");
     }
 
     #[test]

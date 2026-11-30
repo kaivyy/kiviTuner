@@ -42,6 +42,9 @@ const ShortcutsModal = lazy(() =>
 const AboutModal = lazy(() =>
   import('../modals/AboutModal').then((m) => ({ default: m.AboutModal }))
 );
+const UpdateModal = lazy(() =>
+  import('../modals/UpdateModal').then((m) => ({ default: m.UpdateModal }))
+);
 const HowToUseModal = lazy(() =>
   import('../modals/HowToUseModal').then((m) => ({ default: m.HowToUseModal }))
 );
@@ -470,6 +473,9 @@ export const StandaloneWindowHost: React.FC<StandaloneWindowHostProps> = ({ tool
         break;
       case 'shortcuts':
         content = <ShortcutsModal isOpen standalone onClose={handleClose} />;
+        break;
+      case 'updater':
+        content = <UpdateModal isOpen standalone onClose={handleClose} />;
         break;
       default:
         content = <StandaloneRomWindowHost toolId={toolId ?? 'about'} onClose={handleClose} />;

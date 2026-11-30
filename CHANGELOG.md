@@ -4,6 +4,22 @@ All notable changes to kiviTuner are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-11-30
+
+Replaced legacy Windows setup wizards with a self-contained dark workstation installer featuring the official KT icon, dropped separate `.msi` packages, separated **Software Updates** into an independent desktop window, and upgraded the in-app changelog viewer with structured Markdown rendering ([v0.1.5 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.5)).
+
+### Added
+
+- **Windows Dark Workstation Setup (`crates/kivi-win-setup`):** Built a self-contained Rust + WebView2 (`tao` + `wry`) GUI installer matching the dark two-column studio wizard (`#07111D`, `#080F1A`, **KT** monogram, `ECU_MODULE // BENCH_LINK` schematic, and 4-step progress tracker) with the official `src-tauri/icons/icon.ico` embedded as both the Win32 executable resource (`tauri-winres`) and window icon.
+- **Verified Payload & Dual-Scope Windows Installation:** Added `scripts/packaging/build_win_payload.py` (`KIVIPKG1` zlib + SHA-256 streaming extractor with path-traversal protection and staging rollback), supporting **Current User** (`HKCU`) and UAC-elevated **System Install** (`HKLM`), native folder picker, `uninstall.exe`, Start Menu/Desktop shortcuts, ECU file associations, `/S` + `/D=` silent automation, and `%APPDATA%\com.kivituner.app` user data & Blind V3 rulepack preservation.
+- **Detached Software Updates Window (`kivi-updater`):** Added `ToolWindowKind::Updater` (`"updater"` -> `kivi-updater`) across `src-tauri/src/window_manager.rs`, `toolWindowRegistry.ts`, `windowControlsBridge.ts`, and `StandaloneWindowHost.tsx` so checking for updates opens a standalone OS window independent of the main studio frame, with automatic check-on-open and non-duplicating inline download progress from banner triggers.
+- **Structured Changelog Viewer (`ReleaseNotesView` & `releaseNotesParser`):** Replaced plain `<pre>` release note dumps with an XSS-safe React Markdown block and inline token renderer formatting headings, highlight callouts, dividers, nested lists, inline code pills, bordered platform tables, and clickable `https://` release/comparison links without leaking raw `###`, `***`, `---`, `<details>`, or `<summary>` tags.
+
+### Changed
+
+- **Unified Windows Release Artifact (`*-setup.exe` only):** Removed legacy WiX `.msi` targets from `src-tauri/tauri.conf.json` and updated `.github/workflows/build-desktop.yml` so Windows CI builds `kiviTuner_<version>_<arch>-setup.exe` directly via `kivi-win-setup` (bundling `kivi-j2534-bridge-x86.exe` on `x64`), publishes it alongside Linux/macOS bundles and `SHA256SUMS.txt`, and auto-populates GitHub Release notes directly from `CHANGELOG.md`.
+- Updated [building-and-packaging.md](docs/guides/building-and-packaging.md), [releasing.md](docs/guides/releasing.md), and [README.md](README.md) for `v0.1.5` and `kivi-win-setup`.
+
 ## [0.1.4] - 2026-11-30
 
 Relicensed future releases to `GPL-3.0-or-later`, unlocked dynamic uncapped Blind Auto V3 discovery, expanded OEM checksum coverage to `55` engines, overhauled multi-window pop-outs & 3D free-pan navigation, unified desktop light/dark surfaces & offline `Google Sans` typography, and redesigned the branded installers and Linux GUI workstation setup ([v0.1.4 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.4)).
