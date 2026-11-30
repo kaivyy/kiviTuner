@@ -3,6 +3,7 @@ import {
   isDesktopApp,
   bridgeLoadBinData,
   bridgeLoadXdfWorkspace,
+  bridgeUnloadWorkspaceDefinitions,
   bridgeVerifyChecksum,
   bridgeFixChecksum,
   bridgeAutoDetectOemChecksums,
@@ -28,6 +29,7 @@ import {
 } from '../../lib/exportChecksumGuard.ts';
 import {
   EMPTY_ROM_FIELDS,
+  EMPTY_XDF_EXTENDED_META,
   buildMatrixCacheKey,
   clearMatrixCache,
   diffByteSlices,
@@ -38,6 +40,7 @@ import {
   getActiveBrowserSlot,
   getCachedMatrix,
   mergeMapsById,
+  mergePreservingNonDefinitionMaps,
   pushBrowserUndo,
   recordRecentRom,
   rt,
@@ -551,6 +554,7 @@ export function createDefsAndRomSlice(
       return payload.maps;
     }
     const defs = payload.maps;
+    const mergedMaps = mergePreservingNonDefinitionMaps(defs, get().maps);
     const xdfFields = extractXdfPayloadFields(
       payload,
       payload.signature_match ?? checkLocalSignatureMatch(get().romData, payload.patches)
@@ -558,9 +562,14 @@ export function createDefsAndRomSlice(
     const extMeta = extractExtendedXdfMeta(xdfFields);
     const checksumDefsChanged =
       xdfFields.xdfChecksums.length > 0 || prevXdfChecksumCount > 0;
+    const nextSelected =
+      defs[0]?.id ??
+      (mergedMaps.some((m) => m.id === get().selectedMapId)
+        ? get().selectedMapId
+        : mergedMaps[0]?.id ?? null);
     const activeSlot = getActiveBrowserSlot(myDocId);
     if (activeSlot) {
-      activeSlot.maps = defs;
+      activeSlot.maps = mergedMaps;
       activeSlot.xdfPatches = xdfFields.xdfPatches;
       activeSlot.xdfChecksums = xdfFields.xdfChecksums;
       activeSlot.xdfFunctions = xdfFields.xdfFunctions;
@@ -570,10 +579,10 @@ export function createDefsAndRomSlice(
         activeSlot.checksumStatus = null;
         activeSlot.checksumNotice = null;
       }
-      if (defs.length > 0) activeSlot.selectedMapId = defs[0].id;
+      activeSlot.selectedMapId = nextSelected;
     }
     set((s) => ({
-      maps: defs,
+      maps: mergedMaps,
       ...xdfFields,
       lastXdfError: null,
       verificationVerdict: null,
@@ -583,11 +592,11 @@ export function createDefsAndRomSlice(
       activeMatrix: null,
       baseMatrix: null,
       rawMatrix: null,
-      ...(defs.length > 0 ? { selectedMapId: defs[0].id } : { selectedMapId: null }),
+      selectedMapId: nextSelected,
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
-      enqueueMapSync(myDocSeq, myDefSeq, defs);
+      enqueueMapSync(myDocSeq, myDefSeq, mergedMaps);
     }
     if (get().romLoaded || get().romData) {
       if (checksumDefsChanged) {
@@ -596,6 +605,70 @@ export function createDefsAndRomSlice(
       void get().refreshSafetyOverview();
     }
     return defs;
+  },
+
+  unloadDefinitions: async () => {
+    clearMatrixCache();
+    const state = get();
+    const myDocId = state.activeDocId;
+    const myDocSeq = rt.docOpSeq;
+    const myDefSeq = ++rt.defOpSeq;
+    rt.checksumSeq += 1;
+    rt.verifySeq += 1;
+    const hadXdfChecksums = state.xdfChecksums.length > 0;
+    const surviving = isDesktopApp()
+      ? (await bridgeUnloadWorkspaceDefinitions()) ??
+        mergePreservingNonDefinitionMaps([], get().maps)
+      : mergePreservingNonDefinitionMaps([], state.maps);
+    if (rt.docOpSeq !== myDocSeq || rt.defOpSeq !== myDefSeq || get().activeDocId !== myDocId) {
+      return;
+    }
+    const survivingIds = new Set(surviving.map((m) => m.id));
+    const removingSelected =
+      state.selectedMapId !== null && !survivingIds.has(state.selectedMapId);
+    const nextSelected = removingSelected ? surviving[0]?.id ?? null : state.selectedMapId;
+    const nextLinks = state.coupledLinks.filter(
+      (l) => survivingIds.has(l.masterMapId) && survivingIds.has(l.slaveMapId)
+    );
+    const activeSlot = getActiveBrowserSlot(myDocId);
+    if (activeSlot) {
+      activeSlot.maps = surviving;
+      activeSlot.selectedMapId = nextSelected;
+      activeSlot.coupledLinks = nextLinks;
+      activeSlot.xdfPatches = [];
+      activeSlot.xdfChecksums = [];
+      activeSlot.xdfFunctions = [];
+      Object.assign(activeSlot, EMPTY_XDF_EXTENDED_META);
+      activeSlot.verificationVerdict = null;
+      if (hadXdfChecksums) {
+        activeSlot.checksumStatus = null;
+        activeSlot.checksumNotice = null;
+      }
+    }
+    set((s) => ({
+      maps: surviving,
+      coupledLinks: nextLinks,
+      selectedMapId: nextSelected,
+      xdfPatches: [],
+      xdfChecksums: [],
+      xdfFunctions: [],
+      ...EMPTY_XDF_EXTENDED_META,
+      lastXdfError: null,
+      verificationVerdict: null,
+      ...(hadXdfChecksums ? { checksumStatus: null, checksumNotice: null } : {}),
+      ...(removingSelected ? { activeMatrix: null, baseMatrix: null, rawMatrix: null } : {}),
+      mapsRevision: s.mapsRevision + 1,
+      workspaceRevision: s.workspaceRevision + 1,
+    }));
+    if (isDesktopApp()) {
+      saveDesktopDocMeta(get());
+    }
+    if (get().romLoaded || get().romData) {
+      if (hadXdfChecksums) {
+        void get().verifyChecksum();
+      }
+      void get().refreshSafetyOverview();
+    }
   },
 
   verifyChecksum: async () => {

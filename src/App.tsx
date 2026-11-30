@@ -1,10 +1,10 @@
-import React, { Suspense, lazy, useEffect, useMemo, useRef } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useMapStore } from './stores/useMapStore';
 import { useTelemetryStore } from './stores/useTelemetryStore';
 import { useThemeStore, applyThemeToDocument } from './stores/useThemeStore';
 import { useWorkspaceTabsStore } from './stores/useWorkspaceTabsStore';
 import { useUpdateStore } from './stores/useUpdateStore';
-import type { HeatmapTableHandle } from './components/editor';
+import { classifyMapSource, type HeatmapTableHandle } from './components/editor';
 import { KiviMenuBar } from './components/layout';
 import { openToolOrFloating, popOutWorkspaceTab } from './components/layout/toolWindowRegistry';
 import { resolveEffectiveMapAxes } from './lib/matrixRom';
@@ -14,7 +14,7 @@ import { useAppModalState } from './hooks/useAppModalState';
 import { useAppDockLayout } from './hooks/useAppDockLayout';
 import { useAppRomSyncEffects } from './hooks/useAppRomSyncEffects';
 import { useAppCommandAndMenu } from './hooks/useAppCommandAndMenu';
-import { useDesktopWindowFrame } from './hooks/useDesktopWindowFrame';
+import { getDesktopWindowCornerClass, useDesktopWindowFrame } from './hooks/useDesktopWindowFrame';
 import { WorkspaceViewport } from './components/workspace/WorkspaceViewport';
 import { StatusBar } from './components/workspace/StatusBar';
 import { WorkspaceTabBar } from './components/workspace/WorkspaceTabBar';
@@ -86,8 +86,11 @@ export const App: React.FC = () => {
     verifyChecksum,
     fixChecksum,
     importSmartFiles,
+    unloadDefinitions,
     verifyWorkspaceDefinitions,
     refreshSafetyOverview,
+    xdfChecksums,
+    xdfPatches,
   } = useMapStore();
 
   const theme = useThemeStore((s) => s.theme);
@@ -115,7 +118,7 @@ export const App: React.FC = () => {
     openInSplit,
     closeSplit,
     setSplitRatio,
-    syncMapTab,
+    syncMapTab: rawSyncMapTab,
   } = useWorkspaceTabsStore();
 
   const updateStatus = useUpdateStore((s) => s.status);
@@ -248,6 +251,25 @@ export const App: React.FC = () => {
     drawerBackdropPresence,
     clampedPanels,
   } = dock;
+
+  // Opening or selecting a map table exits full-screen Memory Map / Waveform modes
+  // immediately so the user lands directly on the 2D table without clicking the tab pill twice.
+  const syncMapTab = useCallback<typeof rawSyncMapTab>(
+    (mapDef, kind = 'map-table', forceActivate = true) => {
+      const tabId = rawSyncMapTab(mapDef, kind, forceActivate);
+      if (kind === 'map-table') {
+        setLayoutPreset((prev) =>
+          prev === 'memory_map' || prev === 'full_waveform' ? 'standard' : prev
+        );
+      } else if (kind === 'map-3d') {
+        setLayoutPreset('full_3d');
+      } else if (kind === 'map-split') {
+        setLayoutPreset('split_3d');
+      }
+      return tabId;
+    },
+    [rawSyncMapTab, setLayoutPreset]
+  );
 
   const sync = useAppRomSyncEffects({
     isDesktop,
@@ -434,6 +456,7 @@ export const App: React.FC = () => {
     undoEdit,
     redoEdit,
     commitProjectSnapshot,
+    unloadDefinitions,
     verifyWorkspaceDefinitions,
     closeActiveRom,
     clearRecentRoms,
@@ -457,9 +480,9 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-kiviBg text-kiviInk select-none ${
-        isDesktopRounded ? 'rounded-2xl border border-kiviBorder/80' : ''
-      }`}
+      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-kiviBg text-kiviInk select-none ${getDesktopWindowCornerClass(
+        isDesktopRounded
+      )}`}
       onDragEnter={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -528,6 +551,10 @@ export const App: React.FC = () => {
         callbacks={menuCallbacks}
         state={{
           romLoaded: hasRom,
+          hasDefinitions:
+            maps.some((m) => classifyMapSource(m) === 'definition') ||
+            xdfChecksums.length > 0 ||
+            xdfPatches.length > 0,
           canUndo: undoStatus.can_undo,
           canRedo: undoStatus.can_redo,
           currentLayout: layoutPreset,
@@ -655,6 +682,11 @@ export const App: React.FC = () => {
           setMapPropsModal={setMapPropsModal}
           deleteMapDef={deleteMapDef}
           clearMapsBySource={clearMapsBySource}
+          onUnloadDefinitions={() => {
+            void unloadDefinitions().then(() => {
+              notify('Unloaded XDF definitions (loaded ROM and Blind/Custom maps kept intact).');
+            });
+          }}
           notify={notify}
           handleJumpToHex={handleJumpToHex}
           handleLoadCandidate={handleLoadCandidate}

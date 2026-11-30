@@ -75,8 +75,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     ],
     steps: [
       'Pilih File -> Open ROM... (Ctrl+O) atau jatuhkan file via Smart Import untuk memuat .bin, .ori, .rom, Intel HEX, Motorola S19, VBF, atau Ford PHF sekaligus identifikasi keluarga ECU.',
-      'Pilih Definition (XDF) -> Load XDF... (Ctrl+D), definisi CSV/TSV, atau .kivi.json; sistem memeriksa Default Def Signature serta menautkan Lookup, Sync Group, dan Include/Merge XDF.',
-      'Buka Reverse Engineer -> Calibration Workbench untuk mengelola XDF Include/Merge (tab Definitions), Checksum Workbench 51 OEM Engine + Plugin Eksternal, serta inspeksi akuisisi .adx.',
+      'Pilih Definition (XDF) -> Load XDF... (Ctrl+D), definisi CSV/TSV, atau .kivi.json; peta XDF dimuat sebagai lensa Defs tanpa menghapus peta Blind atau Custom yang sudah ada, dan bisa dilepas kapan saja lewat Unload Definitions (Keep ROM).',
+      'Gunakan ROM Discovery Scanner di dock kanan untuk Blind Auto V3 pada ROM aktif (serta Learn Rules from Defs atau Save .xdf/.ols), atau buka Reverse Engineer -> Calibration Workbench untuk merge XDF Include/Merge, porting lintas ROM, Checksum Workbench 55 Engine OEM, dan inspeksi akuisisi .adx.',
       'Klik tombol detach di Workspace Tab Bar untuk memisahkan tab ke floating/OS window mandiri, atau tekan Ctrl+K (Command Palette) untuk perintah cepat.',
     ],
     tip: 'Setiap dokumen ROM di tab bar menyimpan status dan riwayat checksum masing-masing secara terpisah; mengekspor ulang .xdf tetap mempertahankan header, lookup table, sync group, vislevel, dan lock Read-Only.',
@@ -98,8 +98,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     callouts: [
       {
         pin: 1,
-        label: 'Cari Boolean & Filter Vis / Dimensi',
-        detail: 'Mendukung kueri AND, OR, NOT, tanda minus (-term), kutip frasa, prefix cat:, kind:, unit:, addr:, filter dimensi 2D/1D/1x1, dan Visibility Level (All / <=Lv / =Lv 0-10).',
+        label: 'Cari Boolean, Chip Sumber & Filter Vis / Dimensi',
+        detail: 'Mendukung kueri AND, OR, NOT, tanda minus (-term), kutip frasa, prefix cat:, kind:, unit:, addr:, chip sumber (All / Defs / Blind / Custom + tombol Unload Defs), filter dimensi 2D/1D/1x1, dan Visibility Level (All / <=Lv / =Lv 0-10).',
       },
       {
         pin: 2,
@@ -239,9 +239,9 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     ],
     steps: [
       'Buka tab Hex di Workspace Tab Bar (atau lepas ke jendela terpisah) maupun tekan ikon Hex di Activity Rail.',
-      'Gunakan tombol 8b/16b, Hex/Dec, edit byte langsung pada sel hexdump, serta tombol -/+ kolom (atau hotkey W / M) agar pola struktur tabel terlihat jelas.',
+      'Gunakan tombol 8b/16b/32b/f32, Hex/Dec, serta Factor/Offset, klik-ganda sel hexdump untuk edit byte langsung dengan Undo/Redo penuh, serta tombol -/+ kolom (atau hotkey W / M) agar pola struktur tabel terlihat jelas.',
       'Aktifkan tombol Diff untuk menandai byte yang berbeda dari ROM stok, dan tekan F / Shift+F untuk menelusuri Potential Maps.',
-      'Seret rentang byte di hex grid (atau klik blok kandidat) lalu klik Promote Map untuk langsung membuat definisi tabel.',
+      'Klik awal lalu Shift+Klik akhir rentang byte di hex grid dan tekan Create Map (K) atau Promote Map untuk langsung membuat definisi tabel meski tanpa file XDF.',
     ],
     tip: 'Data Inspector di bagian bawah Hex viewer otomatis membaca nilai BE/LE u8, i8, u16, i16, u32, i32, hingga f32 pada kursor aktif.',
     keywords: ['hex', 'hexdump', 'hex editor', '8b', '16b', 'diff', 'promote map', 'change ledger', 'inspector', 'waveform'],
@@ -271,8 +271,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       },
       {
         pin: 2,
-        label: '51 Engine OEM, Export Guard & Plugin Eksternal',
-        detail: 'Mendukung 51 engine native (BMW MSS52/MSS54/ME7.2, Ford SID208/SID209, Volvo M4.4, Saab T5/T7, MED17/EDC17), XDF, JSON Custom Plugin, Blind Sweep, serta inspeksi statis DEV###.dll & CLI JSON.',
+        label: '55 Engine OEM, Export Guard & Plugin Eksternal',
+        detail: 'Mendukung 55 engine native (BMW MSS52/MSS54/ME7.2, Ford SID208/SID209, Volvo M4.4, Saab T5/T7, MED17/EDC17), XDF, JSON Custom Plugin, Blind Sweep, serta inspeksi statis DEV###.dll & CLI JSON.',
       },
       {
         pin: 3,

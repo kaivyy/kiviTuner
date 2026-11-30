@@ -13,7 +13,10 @@ import {
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
 import { isDesktopApp } from '../../lib/tauriBridge';
-import { useDesktopWindowFrame } from '../../hooks/useDesktopWindowFrame';
+import {
+  getDesktopWindowCornerClass,
+  useDesktopWindowFrame,
+} from '../../hooks/useDesktopWindowFrame';
 import { prefersReducedMotion } from '../../hooks/useAnimatedPresence';
 import { WindowTrafficLights } from './WindowTrafficLights';
 import {
@@ -448,9 +451,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         }
         className={
           standalone
-            ? `kivi-anim-window-in fixed inset-0 flex h-screen w-screen flex-col overflow-hidden bg-kiviSurface font-sans text-kiviInk ${
-                isStandaloneRounded ? 'rounded-2xl border border-kiviBorder/80' : ''
-              }`
+            ? `kivi-anim-fade-in fixed inset-0 flex h-screen w-screen flex-col overflow-hidden bg-kiviSurface font-sans text-kiviInk ${getDesktopWindowCornerClass(
+                isStandaloneRounded
+              )}`
             : `kivi-floating-window fixed flex flex-col overflow-hidden rounded-2xl bg-kiviSurface font-sans text-kiviInk ${
                 exitAction === 'closing'
                   ? 'kivi-anim-window-out'

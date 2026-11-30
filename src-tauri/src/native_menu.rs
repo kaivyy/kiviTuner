@@ -32,6 +32,7 @@ pub const NATIVE_MENU_IDS: &[&str] = &[
     "edit.interp-2d",
     "edit.revert",
     "def.load-xdf",
+    "def.unload-xdf",
     "def.verify-definitions",
     "def.port-definitions",
     "def.import-json",
@@ -125,6 +126,7 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
     let def_menu = SubmenuBuilder::new(app, "Definition")
         .item(&action_item(app, "def.load-xdf", "Load XDF / XML...", None)?)
+        .item(&action_item(app, "def.unload-xdf", "Unload Definitions (Keep ROM)", None)?)
         .item(&action_item(app, "def.verify-definitions", "Verify Active Definitions", None)?)
         .item(&action_item(app, "def.port-definitions", "Port Definitions Across ROMs...", None)?)
         .item(&action_item(app, "def.import-json", "Import .kivi.json...", None)?)

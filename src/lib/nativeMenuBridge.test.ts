@@ -42,6 +42,7 @@ test('dispatchNativeMenuAction invokes every known handler and ignores unknown I
     },
     onRollbackProject: () => calls.push('edit.revert'),
     onLoadXdf: () => calls.push('def.load-xdf'),
+    onUnloadXdf: () => calls.push('def.unload-xdf'),
     onVerifyDefinitions: () => calls.push('def.verify-definitions'),
     onPortDefinitions: () => calls.push('def.port-definitions'),
     onImportDef: () => calls.push('def.import-json'),

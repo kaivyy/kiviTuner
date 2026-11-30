@@ -53,6 +53,7 @@ export interface MenuBarCallbacks {
   onInterpolate?: (mode: 'bilinear' | 'horizontal' | 'vertical') => void;
 
   onLoadXdf?: () => void;
+  onUnloadXdf?: () => void;
   onVerifyDefinitions?: () => void;
   onPortDefinitions?: () => void;
   onSaveKiviJson?: () => void;
@@ -112,6 +113,7 @@ export interface MenuBarRecentRom {
 
 export interface MenuBarState {
   romLoaded?: boolean;
+  hasDefinitions?: boolean;
   canUndo?: boolean;
   canRedo?: boolean;
   currentLayout?: string;
@@ -463,6 +465,13 @@ export function buildDefaultMenuTree(
           type: 'action',
           shortcut: 'Ctrl+D',
           onSelect: cb.onLoadXdf,
+        },
+        {
+          id: 'def-unload',
+          label: 'Unload Definitions (Keep ROM)',
+          type: 'action',
+          disabled: state.hasDefinitions === false,
+          onSelect: cb.onUnloadXdf,
         },
         {
           id: 'def-verify',

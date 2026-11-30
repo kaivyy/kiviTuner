@@ -38,6 +38,7 @@ export interface UseAppCommandAndMenuParams {
   redoEdit: MapStoreState['redoEdit'];
   commitProjectSnapshot: MapStoreState['commitProjectSnapshot'];
   verifyWorkspaceDefinitions: MapStoreState['verifyWorkspaceDefinitions'];
+  unloadDefinitions: MapStoreState['unloadDefinitions'];
   closeActiveRom: MapStoreState['closeActiveRom'];
   clearRecentRoms: MapStoreState['clearRecentRoms'];
   verifyChecksum: MapStoreState['verifyChecksum'];
@@ -77,6 +78,7 @@ export function useAppCommandAndMenu({
   redoEdit,
   commitProjectSnapshot,
   verifyWorkspaceDefinitions,
+  unloadDefinitions,
   closeActiveRom,
   clearRecentRoms,
   verifyChecksum,
@@ -241,6 +243,7 @@ export function useAppCommandAndMenu({
     handleExportCsv: docActions.handleExportCsv,
     handleExportReport: docActions.handleExportReport,
     closeActiveRom,
+    unloadDefinitions,
     verifyWorkspaceDefinitions,
     handleOpenWorkbench: nav.handleOpenWorkbench,
     handleExportDef: docActions.handleExportDef,

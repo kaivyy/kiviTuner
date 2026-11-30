@@ -41,6 +41,7 @@ pub fn run() {
     builder
         .setup(|app| {
             if let Some(main_win) = app.get_webview_window("main") {
+                let _ = main_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 window_manager::apply_native_window_chrome(&main_win);
             }
             #[cfg(target_os = "macos")]
@@ -283,6 +284,7 @@ pub fn run() {
             commands::get_waveform_buckets,
             commands::search_rom_pattern,
             commands::load_xdf_workspace,
+            commands::unload_workspace_definitions,
             commands::hydrate_workspace_axes,
             commands::extract_map_raw_matrix,
             commands::patch_map_cells,

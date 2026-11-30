@@ -128,6 +128,58 @@ pub(crate) fn build_xdf_workspace_payload(
     }
 }
 
+pub(crate) fn is_non_definition_map(map: &MapDef) -> bool {
+    match map.origin.as_deref() {
+        Some("blind_scan") | Some("custom") => return true,
+        Some("definition") => return false,
+        _ => {}
+    }
+    let id_lower = map.id.to_ascii_lowercase();
+    let cat_lower = map.category.to_ascii_lowercase();
+    id_lower.starts_with("blind_")
+        || id_lower.starts_with("cand_")
+        || id_lower.starts_with("similar_")
+        || id_lower.starts_with("migrated_")
+        || id_lower.starts_with("map_hex_")
+        || id_lower.starts_with("map_custom_")
+        || id_lower.starts_with("diff_")
+        || cat_lower.starts_with("auto-detected")
+        || cat_lower == "similar maps"
+        || cat_lower == "migrated maps"
+        || cat_lower == "custom tables"
+        || cat_lower == "discovered"
+        || cat_lower == "diff regions"
+}
+
+pub(crate) fn merge_preserving_non_definition_maps(
+    next_defs: Vec<MapDef>,
+    existing: &[MapDef],
+) -> Vec<MapDef> {
+    let mut seen_ids: std::collections::HashSet<String> =
+        next_defs.iter().map(|m| m.id.clone()).collect();
+    let mut merged = next_defs;
+    for prev in existing {
+        if is_non_definition_map(prev) && seen_ids.insert(prev.id.clone()) {
+            merged.push(prev.clone());
+        }
+    }
+    merged
+}
+
+pub fn unload_workspace_definitions_inner(state: &AppState) -> Result<Vec<MapDef>, String> {
+    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let surviving: Vec<MapDef> = maps_guard
+        .iter()
+        .filter(|m| is_non_definition_map(m))
+        .cloned()
+        .collect();
+    *maps_guard = surviving.clone();
+    *xdf_defs_guard = None;
+    state.bump_maps();
+    Ok(surviving)
+}
+
 pub fn parse_xdf_content_inner(xml: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
     let mut defs = parse_xdf_full(xml).map_err(|e| e.to_string())?;
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
@@ -136,11 +188,11 @@ pub fn parse_xdf_content_inner(xml: &str, state: &AppState) -> Result<Vec<MapDef
     if let Some(ref mem) = *mem_guard {
         hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    let maps = defs.maps.clone();
-    *maps_guard = maps.clone();
+    let merged = merge_preserving_non_definition_maps(defs.maps.clone(), &maps_guard);
+    *maps_guard = merged.clone();
     *xdf_defs_guard = Some(defs);
     state.bump_maps();
-    Ok(maps)
+    Ok(merged)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -177,9 +229,10 @@ pub fn load_xdf_workspace_inner(
         hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
         match_default_def_signatures(mem.as_slice(), &defs)
     });
-    let workspace_maps = definitions_to_workspace_maps(&defs);
-    *maps_guard = workspace_maps.clone();
-    let payload = build_xdf_workspace_payload(&defs, workspace_maps, signature_match);
+    let new_def_maps = definitions_to_workspace_maps(&defs);
+    let merged_maps = merge_preserving_non_definition_maps(new_def_maps, &maps_guard);
+    *maps_guard = merged_maps.clone();
+    let payload = build_xdf_workspace_payload(&defs, merged_maps, signature_match);
     *xdf_defs_guard = Some(defs);
     state.bump_maps();
     Ok(payload)
@@ -928,6 +981,11 @@ pub fn load_xdf_workspace(
     state: State<'_, AppState>,
 ) -> Result<XdfWorkspacePayload, String> {
     load_xdf_workspace_inner(&xml_content, &state)
+}
+
+#[tauri::command]
+pub fn unload_workspace_definitions(state: State<'_, AppState>) -> Result<Vec<MapDef>, String> {
+    unload_workspace_definitions_inner(&state)
 }
 
 #[tauri::command]

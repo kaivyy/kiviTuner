@@ -550,11 +550,15 @@ pub async fn import_files_batch_smart_inner(
                                 signature_match = Some(sig.clone());
                             }
                         }
-                        let workspace_maps = definitions_to_workspace_maps(&defs);
-                        *maps_guard = workspace_maps.clone();
+                        let new_def_maps = definitions_to_workspace_maps(&defs);
+                        let merged_maps = super::rom::merge_preserving_non_definition_maps(
+                            new_def_maps,
+                            &maps_guard,
+                        );
+                        *maps_guard = merged_maps.clone();
                         xdf_details = Some(build_xdf_workspace_payload(
                             &defs,
-                            workspace_maps,
+                            merged_maps,
                             sig_opt,
                         ));
                         *xdf_defs_guard = Some(defs);
@@ -570,11 +574,15 @@ pub async fn import_files_batch_smart_inner(
                             hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
                             kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
                         });
-                        let workspace_maps = definitions_to_workspace_maps(&defs);
-                        *maps_guard = workspace_maps.clone();
+                        let new_def_maps = definitions_to_workspace_maps(&defs);
+                        let merged_maps = super::rom::merge_preserving_non_definition_maps(
+                            new_def_maps,
+                            &maps_guard,
+                        );
+                        *maps_guard = merged_maps.clone();
                         xdf_details = Some(build_xdf_workspace_payload(
                             &defs,
-                            workspace_maps,
+                            merged_maps,
                             sig_opt,
                         ));
                         *xdf_defs_guard = Some(defs);

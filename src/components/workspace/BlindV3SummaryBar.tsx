@@ -104,60 +104,68 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={() => onExport('xdf')}
+                title="Export discovered Blind V3 tables to a new .xdf definition file (does not import definitions)"
                 className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviAccent/50 disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span>XDF</span>
+                <span>Save .xdf</span>
               </button>
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onExport('ols')}
+                title="Export discovered Blind V3 tables to a WinOLS .ols project file"
                 className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviAccent/50 disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span>.ols</span>
+                <span>Save .ols</span>
               </button>
             </div>
           )}
         </>
       )}
 
-      <div className="flex items-center gap-1 border-t border-kiviBorder/50 pt-1">
-        <input
-          ref={fileInputRef}
-          type="file"
-          multiple
-          accept=".xdf,.a2l,.dam,.damos,.kp,.ini,.ols"
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files && e.target.files.length > 0) {
-              onTrainFiles(e.target.files);
-              e.target.value = '';
-            }
-          }}
-        />
-        <button
-          type="button"
-          disabled={isBusy}
-          onClick={() => fileInputRef.current?.click()}
-          className="flex flex-1 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:border-kiviAccent/50 hover:text-kiviInk disabled:opacity-50"
-        >
-          <BookOpen className="h-3 w-3 shrink-0" />
-          <span>Learn Rules from Defs</span>
-        </button>
-        {customCount > 0 && (
+      <div className="space-y-1 border-t border-kiviBorder/50 pt-1">
+        <div className="flex items-center gap-1">
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            accept=".xdf,.a2l,.dam,.damos,.kp,.ini,.ols"
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files && e.target.files.length > 0) {
+                onTrainFiles(e.target.files);
+                e.target.value = '';
+              }
+            }}
+          />
           <button
             type="button"
             disabled={isBusy}
-            onClick={onClearCustomRules}
-            title="Clear custom distilled rules"
-            aria-label="Clear custom rules"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-kiviBorder bg-kiviSurface text-kiviMuted hover:border-kiviRed/50 hover:text-kiviRed disabled:opacity-50"
+            onClick={() => fileInputRef.current?.click()}
+            title="Distill recurring table & axis signatures from verified .xdf/.a2l/.damos/.kp/.ini/.ols files into AppData kivi_custom_rules.json for future Auto-Scan V3 runs"
+            className="flex flex-1 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:border-kiviAccent/50 hover:text-kiviInk disabled:opacity-50"
           >
-            <Trash2 className="h-3 w-3" />
+            <BookOpen className="h-3 w-3 shrink-0" />
+            <span>Learn Rules from Defs</span>
           </button>
-        )}
+          {customCount > 0 && (
+            <button
+              type="button"
+              disabled={isBusy}
+              onClick={onClearCustomRules}
+              title="Clear custom distilled rules"
+              aria-label="Clear custom rules"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-kiviBorder bg-kiviSurface text-kiviMuted hover:border-kiviRed/50 hover:text-kiviRed disabled:opacity-50"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+        <p className="text-[9.5px] leading-tight text-kiviMuted">
+          Teaches Auto-Scan V3 table signatures from known def files for future ROMs.
+        </p>
       </div>
     </div>
   );

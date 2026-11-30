@@ -363,7 +363,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
         </button>
       </div>
 
-      <div className="space-y-2 border-b border-kiviBorder/50 bg-kiviBg/40 px-3 py-2">
+      <div className="shrink-0 border-b border-kiviBorder/50 bg-kiviBg/40 px-3 py-2">
         <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder bg-kiviBg p-0.5 text-[10px]">
           <button
             type="button"
@@ -399,196 +399,212 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
             16-bit Win
           </button>
         </div>
-
-        <div className="flex items-center justify-between text-xs">
-          <label htmlFor="scanner-sensitivity" className="text-[11px] text-kiviSecondary">
-            Sensitivity:
-          </label>
-          <select
-            id="scanner-sensitivity"
-            value={scannerSensitivity}
-            onChange={(e) =>
-              onChangeSensitivity(e.target.value as 'strict' | 'balanced' | 'aggressive')
-            }
-            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[11px] text-kiviInk"
-          >
-            <option value="strict">Strict (High Conf)</option>
-            <option value="balanced">Balanced</option>
-            <option value="aggressive">Aggressive (Low Threshold)</option>
-          </select>
-        </div>
-
-        {activeTab === 'blind_v2' && (
-          <div className="space-y-2">
-            <label className="flex items-center justify-between text-[11px] text-kiviSecondary">
-              <span>Include flat/unused maps</span>
-              <input
-                type="checkbox"
-                data-testid="chk-scanner-include-flat"
-                checked={includeFlatBlind}
-                onChange={(e) => setIncludeFlatBlind(e.target.checked)}
-              />
-            </label>
-            <div className="flex gap-1.5">
-              <button
-                type="button"
-                disabled={!hasRomData || isBlindRunning}
-                onClick={() => void handleRunBlindV3()}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
-              >
-                <Layers className="h-3.5 w-3.5" />
-                <span>{isBlindRunning ? 'Scanning ROM (V3)...' : 'Run Blind V3 Auto-Scan'}</span>
-              </button>
-              {isBlindRunning && (
-                <button
-                  type="button"
-                  onClick={handleCancelBlindScan}
-                  className="shrink-0 rounded border border-kiviRed/50 bg-kiviRed/10 px-2.5 py-1.5 text-[11px] font-medium text-kiviRed hover:bg-kiviRed/20"
-                >
-                  Cancel
-                </button>
-              )}
-            </div>
-            {isReportRevisionStale && (
-              <div className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-1 text-[10px] text-kiviWarn">
-                ROM edited since last scan — results belong to revision #{blindV3Report?.rom_revision}. Re-run to sync.
-              </div>
-            )}
-            <BlindV3SummaryBar
-              report={blindV3Report}
-              rulepackSummary={rulepackSummary}
-              isBusy={isBlindRunning}
-              onLoadFullProject={() => void handleLoadFullBlindProject()}
-              onExport={(fmt) => void handleExportBlind(fmt)}
-              onTrainFiles={(files) => void handleTrainRules(files)}
-              onClearCustomRules={() => void handleClearCustomRules()}
-            />
-            {blindNotice && <p className="text-[10px] text-kiviGreen">{blindNotice}</p>}
-            {blindProgress && (
-              <div className="space-y-1 text-[10px]">
-                <div className="flex justify-between text-kiviSecondary">
-                  <span className="truncate">{blindProgress.message}</span>
-                  <span className="tabular-nums">{blindProgress.percent}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
-                  <div
-                    className="h-full bg-kiviAccent transition-all"
-                    style={{ width: `${Math.min(100, Math.max(0, blindProgress.percent))}%` }}
-                  />
-                </div>
-              </div>
-            )}
-            {blindError && <p className="text-[10px] text-kiviRed">{blindError}</p>}
-            {blindResults.length > 0 && (
-              <>
-                <input
-                  type="search"
-                  value={blindSearchQuery}
-                  onChange={(e) => setBlindSearchQuery(e.target.value)}
-                  placeholder="Filter by role, offset, category..."
-                  aria-label="Filter discovered tables"
-                  className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
-                />
-                <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder/70 bg-kiviBg p-0.5 text-[10px]">
-                  {(['all', '2d', '1d'] as const).map((dim) => {
-                    const count =
-                      dim === 'all'
-                        ? blindResults.length
-                        : blindResults.filter((r) =>
-                            dim === '1d'
-                              ? Boolean(r.table.is_curve || r.table.rows <= 1)
-                              : !r.table.is_curve && r.table.rows > 1
-                          ).length;
-                    return (
-                      <button
-                        key={dim}
-                        type="button"
-                        onClick={() => setBlindDimFilter(dim)}
-                        className={`rounded py-0.5 font-medium uppercase transition-colors ${
-                          blindDimFilter === dim
-                            ? 'bg-kiviAccent text-kiviAccentFg'
-                            : 'text-kiviSecondary hover:text-kiviInk'
-                        }`}
-                      >
-                        {dim} ({count})
-                      </button>
-                    );
-                  })}
-                </div>
-                {onAddMaps && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const visible = blindResults.filter((r) =>
-                        blindDimFilter === 'all'
-                          ? true
-                          : blindDimFilter === '1d'
-                            ? Boolean(r.table.is_curve || r.table.rows <= 1)
-                            : !r.table.is_curve && r.table.rows > 1
-                      );
-                      const mapped = visible.map((r, i) => blindTableToMapDef(r, i));
-                      onAddMaps(mapped, true);
-                    }}
-                    className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Import Visible Tables to Explorer</span>
-                  </button>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'heuristics' && (
-          <div className="space-y-2">
-            <button
-              type="button"
-              disabled={isScanning || !hasRomData}
-              onClick={onRunScanner}
-              className="flex w-full items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span>{isScanning ? 'Scanning Binary...' : 'Run Heuristic Auto-Scan'}</span>
-            </button>
-            {scanProgress && (
-              <div className="space-y-1 text-[10px]">
-                <div className="flex justify-between text-kiviSecondary">
-                  <span className="truncate">{scanProgress.message}</span>
-                  <span className="tabular-nums">{scanProgress.percent}%</span>
-                </div>
-                <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
-                  <div
-                    className="h-full bg-kiviAccent transition-all"
-                    style={{ width: `${scanProgress.percent}%` }}
-                  />
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {activeTab === 'window' && (
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              disabled={isWindowScanning || !hasRomData}
-              onClick={onRunWindowScanner}
-              className="flex w-full items-center justify-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviElevated py-1.5 text-xs font-medium text-kiviInk transition-colors hover:border-kiviAccent/60 disabled:opacity-50"
-            >
-              <Search className="h-3.5 w-3.5 text-kiviAccent" />
-              <span>{isWindowScanning ? 'Scanning windows...' : 'Scan 16-bit windows'}</span>
-            </button>
-            <p className="text-[10px] leading-tight text-kiviMuted">
-              Separate detector - scores are on a different scale and are not comparable with the
-              auto-scan results above.
-            </p>
-            {windowScanError && <p className="text-[10px] text-kiviRed">{windowScanError}</p>}
-          </div>
-        )}
       </div>
 
-      <div className="flex-1 space-y-2 overflow-y-auto p-3" aria-live="polite">
+      <div
+        data-testid="scanner-scroll-body"
+        className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3"
+        aria-live="polite"
+      >
+        <div className="space-y-2 rounded border border-kiviBorder/50 bg-kiviBg/40 p-2.5">
+          <div className="flex items-center justify-between text-xs">
+            <label htmlFor="scanner-sensitivity" className="text-[11px] text-kiviSecondary">
+              Sensitivity:
+            </label>
+            <select
+              id="scanner-sensitivity"
+              value={scannerSensitivity}
+              onChange={(e) =>
+                onChangeSensitivity(e.target.value as 'strict' | 'balanced' | 'aggressive')
+              }
+              className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[11px] text-kiviInk"
+            >
+              <option value="strict">Strict (High Conf)</option>
+              <option value="balanced">Balanced</option>
+              <option value="aggressive">Aggressive (Low Threshold)</option>
+            </select>
+          </div>
+
+          {activeTab === 'blind_v2' && (
+            <div className="space-y-2">
+              <label className="flex items-center justify-between text-[11px] text-kiviSecondary">
+                <span>Include flat/unused maps</span>
+                <input
+                  type="checkbox"
+                  data-testid="chk-scanner-include-flat"
+                  checked={includeFlatBlind}
+                  onChange={(e) => setIncludeFlatBlind(e.target.checked)}
+                />
+              </label>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={!hasRomData || isBlindRunning}
+                  onClick={() => void handleRunBlindV3()}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>{isBlindRunning ? 'Scanning ROM (V3)...' : 'Run Blind V3 Auto-Scan'}</span>
+                </button>
+                {isBlindRunning && (
+                  <button
+                    type="button"
+                    onClick={handleCancelBlindScan}
+                    className="shrink-0 rounded border border-kiviRed/50 bg-kiviRed/10 px-2.5 py-1.5 text-[11px] font-medium text-kiviRed hover:bg-kiviRed/20"
+                  >
+                    Cancel
+                  </button>
+                )}
+              </div>
+              {isReportRevisionStale && (
+                <div className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-1 text-[10px] text-kiviWarn">
+                  ROM edited since last scan — results belong to revision #{blindV3Report?.rom_revision}. Re-run to sync.
+                </div>
+              )}
+              <BlindV3SummaryBar
+                report={blindV3Report}
+                rulepackSummary={rulepackSummary}
+                isBusy={isBlindRunning}
+                onLoadFullProject={() => void handleLoadFullBlindProject()}
+                onExport={(fmt) => void handleExportBlind(fmt)}
+                onTrainFiles={(files) => void handleTrainRules(files)}
+                onClearCustomRules={() => void handleClearCustomRules()}
+              />
+              {blindNotice && <p className="text-[10px] text-kiviGreen">{blindNotice}</p>}
+              {blindProgress && (
+                <div className="space-y-1 text-[10px]">
+                  <div className="flex justify-between text-kiviSecondary">
+                    <span className="truncate">{blindProgress.message}</span>
+                    <span className="tabular-nums">{blindProgress.percent}%</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
+                    <div
+                      className="h-full bg-kiviAccent transition-all"
+                      style={{ width: `${Math.min(100, Math.max(0, blindProgress.percent))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+              {blindError && <p className="text-[10px] text-kiviRed">{blindError}</p>}
+              {blindResults.length > 0 && (
+                <>
+                  <input
+                    type="search"
+                    value={blindSearchQuery}
+                    onChange={(e) => setBlindSearchQuery(e.target.value)}
+                    placeholder="Filter by role, offset, category..."
+                    aria-label="Filter discovered tables"
+                    className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+                  />
+                  <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder/70 bg-kiviBg p-0.5 text-[10px]">
+                    {(['all', '2d', '1d'] as const).map((dim) => {
+                      const count =
+                        dim === 'all'
+                          ? blindResults.length
+                          : blindResults.filter((r) =>
+                              dim === '1d'
+                                ? Boolean(r.table.is_curve || r.table.rows <= 1)
+                                : !r.table.is_curve && r.table.rows > 1
+                            ).length;
+                      return (
+                        <button
+                          key={dim}
+                          type="button"
+                          onClick={() => setBlindDimFilter(dim)}
+                          className={`rounded py-0.5 font-medium uppercase transition-colors ${
+                            blindDimFilter === dim
+                              ? 'bg-kiviAccent text-kiviAccentFg'
+                              : 'text-kiviSecondary hover:text-kiviInk'
+                          }`}
+                        >
+                          {dim} ({count})
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {onAddMaps && (
+                    <button
+                      type="button"
+                      data-testid="btn-import-visible-blind"
+                      onClick={() => {
+                        const q = blindSearchQuery.trim().toLowerCase();
+                        const visible = blindResults.filter((r) => {
+                          const dimOk =
+                            blindDimFilter === 'all'
+                              ? true
+                              : blindDimFilter === '1d'
+                                ? Boolean(r.table.is_curve || r.table.rows <= 1)
+                                : !r.table.is_curve && r.table.rows > 1;
+                          if (!dimOk) return false;
+                          if (!q) return true;
+                          const hex = `0x${r.table.address.toString(16).toLowerCase()}`;
+                          const role = r.classification?.role_name.toLowerCase() ?? '';
+                          const cat = r.classification?.category.toLowerCase() ?? '';
+                          const lbl = r.table.label.toLowerCase();
+                          return hex.includes(q) || role.includes(q) || cat.includes(q) || lbl.includes(q);
+                        });
+                        const mapped = visible.map((r, i) => blindTableToMapDef(r, i));
+                        onAddMaps(mapped, true);
+                      }}
+                      className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                    >
+                      <Plus className="h-3 w-3 shrink-0" />
+                      <span>Import Visible Tables to Explorer</span>
+                    </button>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'heuristics' && (
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={isScanning || !hasRomData}
+                onClick={onRunScanner}
+                className="flex w-full items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                <Search className="h-3.5 w-3.5" />
+                <span>{isScanning ? 'Scanning Binary...' : 'Run Heuristic Auto-Scan'}</span>
+              </button>
+              {scanProgress && (
+                <div className="space-y-1 text-[10px]">
+                  <div className="flex justify-between text-kiviSecondary">
+                    <span className="truncate">{scanProgress.message}</span>
+                    <span className="tabular-nums">{scanProgress.percent}%</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
+                    <div
+                      className="h-full bg-kiviAccent transition-all"
+                      style={{ width: `${scanProgress.percent}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'window' && (
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                disabled={isWindowScanning || !hasRomData}
+                onClick={onRunWindowScanner}
+                className="flex w-full items-center justify-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviElevated py-1.5 text-xs font-medium text-kiviInk transition-colors hover:border-kiviAccent/60 disabled:opacity-50"
+              >
+                <Search className="h-3.5 w-3.5 text-kiviAccent" />
+                <span>{isWindowScanning ? 'Scanning windows...' : 'Scan 16-bit windows'}</span>
+              </button>
+              <p className="text-[10px] leading-tight text-kiviMuted">
+                Separate detector - scores are on a different scale and are not comparable with the
+                auto-scan results above.
+              </p>
+              {windowScanError && <p className="text-[10px] text-kiviRed">{windowScanError}</p>}
+            </div>
+          )}
+        </div>
+
         {activeTab === 'blind_v2' ? (
           blindResults.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">

@@ -143,6 +143,7 @@ export interface BuildAppMenuCallbacksParams {
   handleExportCsv: () => void;
   handleExportReport: () => void;
   closeActiveRom: MapStoreState['closeActiveRom'];
+  unloadDefinitions: MapStoreState['unloadDefinitions'];
   verifyWorkspaceDefinitions: MapStoreState['verifyWorkspaceDefinitions'];
   handleOpenWorkbench: () => void;
   handleExportDef: (format: 'xdf' | 'json' | 'ini' | 'kp') => Promise<void>;
@@ -217,6 +218,7 @@ export function buildAppMenuCallbacks({
   handleExportCsv,
   handleExportReport,
   closeActiveRom,
+  unloadDefinitions,
   verifyWorkspaceDefinitions,
   handleOpenWorkbench,
   handleExportDef,
@@ -284,6 +286,11 @@ export function buildAppMenuCallbacks({
     onExportReport: handleExportReport,
     onCloseRom: () => void closeActiveRom(),
     onLoadXdf: () => xdfFileInputRef.current?.click(),
+    onUnloadXdf: () => {
+      void unloadDefinitions().then(() => {
+        notify('Unloaded XDF definitions (loaded ROM and Blind/Custom maps kept intact).');
+      });
+    },
     onVerifyDefinitions: () => {
       void verifyWorkspaceDefinitions().then((v) => {
         if (v) notify(v.summary, v.match_level === 'verified' ? 'success' : 'warning');

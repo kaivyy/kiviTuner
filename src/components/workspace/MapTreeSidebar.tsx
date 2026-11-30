@@ -73,6 +73,7 @@ interface MapTreeSidebarProps {
   onEditMap?: (map: MapDef) => void;
   onDeleteMap?: (id: string) => void;
   onClearBlindMaps?: () => void;
+  onUnloadDefinitions?: () => void;
   potentialMaps?: DetectedMapCandidate[];
   onInspectPotentialInHex?: (address: number) => void;
   onPromotePotentialMap?: (candidate: DetectedMapCandidate) => void;
@@ -264,6 +265,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   onEditMap,
   onDeleteMap,
   onClearBlindMaps,
+  onUnloadDefinitions,
   potentialMaps = [],
   onInspectPotentialInHex,
   onPromotePotentialMap,
@@ -377,11 +379,11 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     });
   };
 
-  const sourceChips: Array<{ id: MapSourceFilter; label: string }> = [
-    { id: 'all', label: 'All' },
-    { id: 'definition', label: 'Defs' },
-    { id: 'blind_scan', label: 'Blind' },
-    { id: 'custom', label: 'Custom' },
+  const sourceChips: Array<{ id: MapSourceFilter; label: string; hint: string }> = [
+    { id: 'all', label: 'All', hint: 'Show all tables across loaded definitions, Blind scans, and Custom maps' },
+    { id: 'definition', label: 'Defs', hint: 'External definition lens (XDF / A2L / OLS / DAMOS) overlaid on the loaded ROM' },
+    { id: 'blind_scan', label: 'Blind', hint: 'Auto-detected tables from ROM Discovery (preserved even when loading or unloading XDF)' },
+    { id: 'custom', label: 'Custom', hint: 'User-created tables or Binary Diff maps' },
   ];
 
   const filterChips: Array<{ id: MapParamTypeFilter; label: string }> = [
@@ -491,7 +493,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                     ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
                     : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
                 }`}
-                title={`${chip.label}: ${sourceCounts[chip.id]}`}
+                title={`${chip.label} (${sourceCounts[chip.id]}): ${chip.hint}`}
               >
                 {chip.label} {sourceCounts[chip.id]}
               </button>
@@ -637,6 +639,23 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
               className="rounded border border-kiviWarn/40 px-1.5 py-0.5 text-[10px] font-medium text-kiviWarn hover:bg-kiviWarn/20"
             >
               Clear Blind
+            </button>
+          </div>
+        )}
+
+        {sourceFilter === 'definition' && sourceCounts.definition > 0 && onUnloadDefinitions && (
+          <div className="flex items-center justify-between gap-2 rounded border border-kiviAccent/35 bg-kiviAccent/10 px-2 py-1 text-[10px]">
+            <span className="truncate font-semibold text-kiviAccent">
+              XDF Lens ({sourceCounts.definition})
+            </span>
+            <button
+              type="button"
+              data-testid="btn-unload-definitions"
+              title="Close loaded XDF/definition overlay while keeping the active ROM and Blind/Custom maps open"
+              onClick={onUnloadDefinitions}
+              className="shrink-0 rounded border border-kiviAccent/45 px-1.5 py-0.5 text-[10px] font-medium text-kiviAccent hover:bg-kiviAccent/20"
+            >
+              Unload Defs
             </button>
           </div>
         )}

@@ -1,4 +1,4 @@
-import { type MapSourceFilter } from '../components/editor/mapTreeModel.ts';
+import { classifyMapSource, type MapSourceFilter } from '../components/editor/mapTreeModel.ts';
 import type {
   BinaryHashes,
   FunctionDef,
@@ -576,6 +576,22 @@ export function mergeMapsById(existing: MapDef[], incoming: MapDef[]): MapDef[] 
   return merged;
 }
 
+/**
+ * Replaces loaded definition maps while keeping Blind Scan and Custom user maps
+ * so importing an XDF never discards discovered tables in Map Explorer.
+ */
+export function mergePreservingNonDefinitionMaps(nextDefs: MapDef[], existing: MapDef[]): MapDef[] {
+  const seen = new Set(nextDefs.map((m) => m.id));
+  const merged = [...nextDefs];
+  for (const prev of existing) {
+    if (classifyMapSource(prev) !== 'definition' && !seen.has(prev.id)) {
+      seen.add(prev.id);
+      merged.push(prev);
+    }
+  }
+  return merged;
+}
+
 export function applySessionSummaryState(
   summary: RomSessionSummary,
   currentSelectedMapId: string | null
@@ -689,6 +705,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
     meta?: { label?: string; path?: string }
   ) => Promise<BinaryHashes>;
   loadXdfString: (xml: string) => Promise<MapDef[]>;
+  unloadDefinitions: () => Promise<void>;
   extractMatrix: (mapDef: MapDef) => Promise<number[][]>;
   updateMatrix: (mapDef: MapDef, matrix: number[][]) => Promise<void>;
   patchActiveMapCells: (mapDef: MapDef, edits: CellWriteInput[], label?: string) => Promise<void>;

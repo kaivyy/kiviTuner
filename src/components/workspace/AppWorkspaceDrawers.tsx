@@ -80,6 +80,7 @@ export interface AppLeftDrawersProps {
   >;
   deleteMapDef: MapStoreState['deleteMapDef'];
   clearMapsBySource: MapStoreState['clearMapsBySource'];
+  onUnloadDefinitions?: () => void;
   notify: (message: string, tone?: 'info' | 'success' | 'warning') => void;
   handleJumpToHex: (address: number) => void;
   handleLoadCandidate: (candidate: DetectedMapCandidate) => void;
@@ -140,6 +141,7 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
   setMapPropsModal,
   deleteMapDef,
   clearMapsBySource,
+  onUnloadDefinitions,
   notify,
   handleJumpToHex,
   handleLoadCandidate,
@@ -230,8 +232,9 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
             onDeleteMap={(id) => deleteMapDef(id)}
             onClearBlindMaps={() => {
               clearMapsBySource('blind_scan');
-              notify('Hapus seluruh hasil Blind Scan dari Map Explorer selesai.');
+              notify('Cleared all Blind Scan maps from Map Explorer.');
             }}
+            onUnloadDefinitions={onUnloadDefinitions}
             potentialMaps={detectedCandidates}
             onInspectPotentialInHex={handleJumpToHex}
             onPromotePotentialMap={handleLoadCandidate}

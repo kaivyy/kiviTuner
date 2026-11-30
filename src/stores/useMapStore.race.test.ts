@@ -612,3 +612,65 @@ test('concurrent duplicate fixChecksum invokes superseded first request cleanly 
     }
   );
 });
+
+test('loadXdfString preserves Blind/Custom maps and unloadDefinitions keeps ROM intact', async () => {
+  useMapStore.getState().reset();
+  const rom = buildSmoothRom(8192, 0x200, 0x1000);
+  await useMapStore.getState().openRomDocument(rom, {
+    docId: 'doc-xdf-preserve',
+    label: 'ecu_test.bin',
+  });
+
+  const blindMap: MapDef = {
+    id: 'blind_fuel_0x400',
+    unique_id: 'blind_fuel_0x400',
+    name: 'Blind Fuel Table',
+    category: 'Auto-Detected (Fuel)',
+    origin: 'blind_scan',
+    address: 0x400,
+    rows: 8,
+    cols: 8,
+    dtype: 'u16',
+    endian: 'little',
+    vis_level: 0,
+    scaling: { equation: 'X', unit: '', decimals: 0 },
+  };
+  const customMap: MapDef = {
+    id: 'map_custom_0x500',
+    unique_id: 'map_custom_0x500',
+    name: 'My Custom Map',
+    category: 'Custom Tables',
+    origin: 'custom',
+    address: 0x500,
+    rows: 4,
+    cols: 4,
+    dtype: 'u16',
+    endian: 'little',
+    vis_level: 0,
+    scaling: { equation: 'X', unit: '', decimals: 0 },
+  };
+
+  useMapStore.getState().addMaps([blindMap, customMap]);
+  assert.equal(useMapStore.getState().maps.length, 2);
+
+  // Loading an XDF must overlay definition maps WITHOUT wiping Blind Scan or Custom maps.
+  const defs = await useMapStore.getState().loadXdfString(buildXdf('Overlay Lens'));
+  assert.equal(defs.length, 4);
+  let state = useMapStore.getState();
+  assert.equal(state.maps.length, 6);
+  assert.ok(state.maps.some((m) => m.id === 'blind_fuel_0x400'));
+  assert.ok(state.maps.some((m) => m.id === 'map_custom_0x500'));
+  assert.ok(state.maps.some((m) => m.name === 'Fuel Main'));
+
+  // Unloading XDF definitions removes definition tables while keeping ROM + Blind/Custom maps.
+  await useMapStore.getState().unloadDefinitions();
+  state = useMapStore.getState();
+  assert.equal(state.romLoaded, true);
+  assert.equal(state.romData?.length, 8192);
+  assert.deepEqual(
+    state.maps.map((m) => m.id),
+    ['blind_fuel_0x400', 'map_custom_0x500']
+  );
+  assert.equal(state.xdfChecksums.length, 0);
+  assert.equal(state.xdfPatches.length, 0);
+});

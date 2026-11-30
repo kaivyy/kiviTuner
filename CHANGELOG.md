@@ -4,6 +4,25 @@ All notable changes to kiviTuner are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.6] - 2026-12-01
+
+Improved ROM discovery ergonomics, preserved Blind Scan and Custom maps alongside external XDF overlays with independent definition unloading, fixed direct `2D Table` switching from `Map Explorer`, and eliminated white corner artifacts around rounded sub-windows on Windows ([v0.1.6 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.6)).
+
+### Added
+
+- **Independent XDF Definition Unloading (`Unload Definitions (Keep ROM)`):** Added backend command `unload_workspace_definitions`, frontend store action `unloadDefinitions`, native/top menu item **`Unload Definitions (Keep ROM)`** (`def.unload-xdf`), and inline **`Unload Defs`** control inside `Map Explorer -> Defs` so external XDF/definition overlays can be removed cleanly without closing the active ROM or clearing `Blind` / `Custom` maps.
+
+### Fixed
+
+- **Non-Destructive `Defs` Overlay Over `Blind` & `Custom` Maps:** Updated `parse_xdf_content`, `load_xdf_workspace`, `import_files_batch_smart_cmd`, `loadXdfString`, and `importSmartFiles` with `merge_preserving_non_definition_maps` / `mergePreservingNonDefinitionMaps` so loading an external `.xdf` only replaces `definition`-origin entries while preserving all `Blind Scan` and `Custom` maps in `Map Explorer`.
+- **`ROM Discovery Scanner` Scrollable `Auto-Scan V3` Panel:** Moved sensitivity controls, `BlindV3SummaryBar`, search filter, dimension toggles (`ALL`/`2D`/`1D`), `Import Visible Tables to Explorer`, and discovered table cards inside a single `min-h-0 flex-1 overflow-y-auto` scroll area in `ScannerDrawer.tsx` so the import button never gets clipped on compact heights; clarified `Save .xdf` / `Save .ols` export actions and documented persistent AppData rule distillation on `Learn Rules from Defs`.
+- **Direct `2D Table` Opening From `Map Explorer`:** Updated `syncMapTab` in `App.tsx` so selecting a table in `Map Explorer` or importing Blind tables while viewing `ROM Memory Map` or `Full Waveform` exits immediately to `'standard'` (`2D Table`) instead of only highlighting the tab pill.
+- **Windows Sub-Window Rounded Corner Transparency:** Set `.background_color(tauri::window::Color(0, 0, 0, 0))` and `.shadow(false)` on secondary webviews (`window_manager.rs`, `lib.rs`), applied transparent desktop canvas styles on initial load (`main.tsx`, `globals.css`, `useDesktopWindowFrame.ts`), removed root scale-in shrinking on standalone hosts (`kivi-anim-fade-in` in `FloatingWindow.tsx` & `StandaloneWindowHost.tsx`), and matched Windows 11 DWM `DWMWCP_ROUND` `8px` corners (`rounded-lg`).
+
+### Documentation
+
+- Updated [README.md](README.md), [getting-started.md](docs/guides/getting-started.md), [building-and-packaging.md](docs/guides/building-and-packaging.md), and in-app `How to Use` chapters (`howToUseData.ts`) covering source lenses (`All | Defs | Blind | Custom`), `Unload Defs`, `Learn Rules from Defs` vs `Save .xdf`, `ROM Discovery Scanner` vs `Calibration Workbench`, and direct multi-width Hex editing.
+
 ## [0.1.5] - 2026-11-30
 
 Replaced legacy Windows setup wizards with a self-contained dark workstation installer featuring the official KT icon, dropped separate `.msi` packages, separated **Software Updates** into an independent desktop window, and upgraded the in-app changelog viewer with structured Markdown rendering ([v0.1.5 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.5)).

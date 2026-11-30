@@ -23,6 +23,7 @@ export const NATIVE_MENU_ACTION_IDS = [
   'edit.interp-2d',
   'edit.revert',
   'def.load-xdf',
+  'def.unload-xdf',
   'def.verify-definitions',
   'def.port-definitions',
   'def.import-json',
@@ -111,6 +112,9 @@ export function dispatchNativeMenuAction(id: string, callbacks: MenuBarCallbacks
       return true;
     case 'def.load-xdf':
       callbacks.onLoadXdf?.();
+      return true;
+    case 'def.unload-xdf':
+      callbacks.onUnloadXdf?.();
       return true;
     case 'def.verify-definitions':
       callbacks.onVerifyDefinitions?.();

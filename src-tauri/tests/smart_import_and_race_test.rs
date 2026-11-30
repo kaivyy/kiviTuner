@@ -8,7 +8,7 @@ use kivituner::commands::{
     load_bin_data_inner, open_rom_document_bytes_inner, parse_xdf_content_inner,
     patch_map_cells_inner, port_definitions_across_roms_inner, sniff_file_kind,
     switch_rom_document_inner, sync_workspace_maps_inner, undo_rom_edit_inner,
-    verify_workspace_definitions_inner, CellWriteInput, CorrelateTelemetryRequest,
+    unload_workspace_definitions_inner, verify_workspace_definitions_inner, CellWriteInput, CorrelateTelemetryRequest,
     PortAcrossRomsRequest, SmartFileKind, SmartImportFileInput,
 };
 use kivituner::AppState;
@@ -494,4 +494,79 @@ async fn concurrent_rom_xdf_edit_correlate_tasks_keep_revisions_monotonic_and_no
     assert!(final_rev.rom_revision >= 51);
     assert!(final_rev.maps_revision >= 26);
     assert!(final_rev.workspace_revision >= final_rev.rom_revision + final_rev.maps_revision - 1);
+}
+
+#[tokio::test]
+async fn loading_xdf_preserves_blind_and_custom_maps_and_unload_keeps_rom() {
+    let state = AppState::default();
+    let rom = build_smooth_rom(8192, 0x200, 0x1000);
+    load_bin_data_inner(&rom, &state).expect("load rom");
+
+    let blind_map = MapDef {
+        id: "blind_fuel_0x400".to_string(),
+        unique_id: Some("blind_fuel_0x400".to_string()),
+        name: "Blind Fuel Table".to_string(),
+        category: "Auto-Detected (Fuel)".to_string(),
+        origin: Some("blind_scan".to_string()),
+        address: 0x400,
+        rows: 8,
+        cols: 8,
+        dtype: DType::U16,
+        endian: Endian::Little,
+        scaling: Scaling {
+            equation: "X".to_string(),
+            unit: "".to_string(),
+            decimals: 0,
+        },
+        ..Default::default()
+    };
+    let custom_map = MapDef {
+        id: "map_custom_0x500".to_string(),
+        unique_id: Some("map_custom_0x500".to_string()),
+        name: "Custom Boost".to_string(),
+        category: "Custom Tables".to_string(),
+        origin: Some("custom".to_string()),
+        address: 0x500,
+        rows: 4,
+        cols: 4,
+        dtype: DType::U16,
+        endian: Endian::Little,
+        scaling: Scaling {
+            equation: "X".to_string(),
+            unit: "".to_string(),
+            decimals: 0,
+        },
+        ..Default::default()
+    };
+    sync_workspace_maps_inner(vec![blind_map, custom_map], &state).expect("sync initial maps");
+
+    let xdf = build_xdf("Overlay XDF", 0x200, 0x1000);
+    let outcome = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "overlay.xdf".to_string(),
+            path: None,
+            bytes: Some(xdf.as_bytes().to_vec()),
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("smart import xdf succeeds");
+
+    assert!(outcome.loaded_definitions);
+    assert!(outcome.maps.iter().any(|m| m.id == "blind_fuel_0x400"));
+    assert!(outcome.maps.iter().any(|m| m.id == "map_custom_0x500"));
+    assert!(outcome.maps.iter().any(|m| m.name == "Fuel Main Smooth"));
+
+    let surviving = unload_workspace_definitions_inner(&state).expect("unload xdf definitions");
+    let surviving_ids: Vec<&str> = surviving.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(surviving_ids, vec!["blind_fuel_0x400", "map_custom_0x500"]);
+
+    let summary = get_rom_session_summary_inner(&state).expect("rom summary");
+    assert!(summary.loaded, "ROM must stay loaded after unloading XDF definitions");
+    assert_eq!(summary.size, 8192);
 }

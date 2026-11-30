@@ -113,6 +113,19 @@ export async function bridgeLoadXdfWorkspace(
 }
 
 /**
+ * Unloads active XDF / definition maps on desktop backend while preserving loaded ROM bytes and Blind/Custom maps.
+ */
+export async function bridgeUnloadWorkspaceDefinitions(): Promise<MapDef[] | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await invoke<MapDef[]>('unload_workspace_definitions');
+  } catch (err) {
+    console.warn('Tauri unload_workspace_definitions IPC error, falling back:', err);
+    return null;
+  }
+}
+
+/**
  * Hydrates ROM-embedded and linked X/Y axis values & labels from the active ROM buffer.
  */
 export async function bridgeHydrateWorkspaceAxes(

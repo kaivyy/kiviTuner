@@ -145,7 +145,7 @@ body {
 
 html[data-kivi-desktop='true'],
 html[data-kivi-desktop='true'] body {
-  background-color: transparent;
+  background-color: transparent !important;
 }
 
 #root {

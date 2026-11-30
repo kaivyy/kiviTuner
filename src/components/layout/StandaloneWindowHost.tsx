@@ -21,6 +21,7 @@ import {
   type WorkspaceSyncEvent,
 } from '../../lib/workspaceSyncBridge';
 import type { MapDef } from '../../types/kivi';
+import { getDesktopWindowCornerClass } from '../../hooks/useDesktopWindowFrame';
 import { FloatingWindow } from './FloatingWindow';
 import { WorkspaceTabContent } from '../workspace/WorkspaceTabContent';
 
@@ -486,7 +487,11 @@ export const StandaloneWindowHost: React.FC<StandaloneWindowHostProps> = ({ tool
   return (
     <Suspense
       fallback={
-        <div className="fixed inset-0 flex h-screen w-screen items-center justify-center bg-kiviSurface font-sans text-xs text-kiviMuted">
+        <div
+          className={`fixed inset-0 flex h-screen w-screen items-center justify-center overflow-hidden bg-kiviSurface font-sans text-xs text-kiviMuted ${getDesktopWindowCornerClass(
+            isDesktopApp()
+          )}`}
+        >
           Loading {tabParams?.title ?? toolId ?? 'window'}...
         </div>
       }

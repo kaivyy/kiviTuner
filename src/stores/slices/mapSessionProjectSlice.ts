@@ -56,6 +56,7 @@ import {
   extractExtendedXdfMeta,
   extractXdfPayloadFields,
   getActiveBrowserSlot,
+  mergePreservingNonDefinitionMaps,
   pushBrowserUndo,
   recordRecentRom,
   rt,
@@ -918,13 +919,14 @@ export function createSessionAndProjectSlice(
         const myDefSeq = ++rt.defOpSeq;
         const romBytes = get().romData;
         const slot = getActiveBrowserSlot(activeDocId);
+        const mergedMaps = mergePreservingNonDefinitionMaps(outcome.maps, get().maps);
         const localXdfPatches = outcome.localXdfMeta?.patches;
         const localXdfChecksums = outcome.localXdfMeta?.checksums;
         const localXdfFunctions = outcome.localXdfMeta?.functions;
         const importedBrowserChecksums = Boolean(localXdfChecksums && localXdfChecksums.length > 0);
         if (slot) {
-          slot.maps = outcome.maps;
-          slot.selectedMapId = outcome.maps[0]?.id ?? null;
+          slot.maps = mergedMaps;
+          slot.selectedMapId = outcome.maps[0]?.id ?? mergedMaps[0]?.id ?? null;
           slot.verificationVerdict = outcome.verification;
           if (localXdfPatches) slot.xdfPatches = localXdfPatches;
           if (localXdfChecksums) slot.xdfChecksums = localXdfChecksums;
@@ -936,7 +938,7 @@ export function createSessionAndProjectSlice(
           }
         }
         set((s) => ({
-          maps: outcome.maps,
+          maps: mergedMaps,
           selectedMapId: outcome.maps[0]?.id ?? s.selectedMapId,
           verificationVerdict: outcome.verification,
           ...(localXdfPatches ? { xdfPatches: localXdfPatches } : {}),
@@ -950,7 +952,7 @@ export function createSessionAndProjectSlice(
           baseMatrix: null,
           rawMatrix: null,
         }));
-        await hydrateAndSyncMaps(outcome.maps, romBytes, activeDocId, myDocSeq, myDefSeq);
+        await hydrateAndSyncMaps(mergedMaps, romBytes, activeDocId, myDocSeq, myDefSeq);
         if (rt.docOpSeq !== myDocSeq || get().activeDocId !== activeDocId) {
           return outcome;
         }
