@@ -48,3 +48,14 @@ A build runs in [build-desktop.yml](../../.github/workflows/build-desktop.yml) o
 3. `publish-release` aggregates artifact digests into `SHA256SUMS.txt`, uploads it to the release for in-app update verification (`Help -> Check for Updates...`), transitions the release from `Draft` to public, and marks it as the repository `latest` release once all five platform builds pass.
 
 If any platform fails before bundling, `publish-release` stays skipped and the partial release remains a `Draft` until fixed and re-tagged.
+
+## Signing Keys, Notarization & Auto-Update Security
+
+- **Keep all private keys outside the repository and CI logs:** Never commit `.key`, `.pfx`, `.p12`, `.p8`, or signing passwords. Configure CI secrets only in GitHub Repository Settings -> Secrets and variables -> Actions.
+- **Tauri Updater keys:** Generate an Ed25519 updater keypair locally (`npx tauri signer generate -w ~/.tauri/kivituner.key`), store the private key and password as `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and set `TAURI_UPDATER_PUBKEY` so [build-desktop.yml](../../.github/workflows/build-desktop.yml) injects the public key into the temporary updater config at build time.
+- **macOS codesign & notarization:** Set `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, plus App Store Connect API credentials (`APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) or `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` for automated `notarytool` submission. Without those secrets, `.dmg` / `.app` artifacts are unsigned.
+- **Windows code signing:** Configure a Windows code-signing certificate secret/HSM in CI or local Windows SDK `signtool.exe` when shipping signed NSIS `.exe` builds; do not claim Windows Authenticode signing is active until verified with `signtool verify /pa`.
+- **In-app update & upgrade preservation:**
+  - Every platform preserves user projects, custom Blind V3 rulepacks (`rulepack_custom_v3.json`), and settings across upgrades (`%APPDATA%\com.kivituner.app` on Windows; `~/Library/Application Support/com.kivituner.app` on macOS; `~/.local/share/com.kivituner.app` & `~/.config/com.kivituner.app` on Linux).
+  - Linux auto-updater distinguishes `.AppImage` launches (supports in-place atomic replacement with `.AppImage.bak` rollback) from system `.deb` installs (downloads & SHA-256 verifies the `.deb` while respecting `apt`/`dpkg` ownership).
+  - Download interruptions or checksum mismatches delete partial `.part` files cleanly without altering the installed application.

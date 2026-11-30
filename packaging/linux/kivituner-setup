@@ -1,0 +1,2820 @@
+#!/usr/bin/env python3
+"""Standalone Linux graphical setup workstation for kiviTuner.
+
+Implements a resizable two-column dark industrial installer UI (GTK3 with pycairo
+pixbuf vector KT emblem & ECU schematic, plus Tkinter fallback) and preserves all
+non-destructive AppImage / .deb installation logic, SHA-256 checks, and CLI flags.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import io
+import json
+import math
+import os
+import pathlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from dataclasses import dataclass
+
+APP_ID = "com.kivituner.app"
+APP_NAME = "kiviTuner"
+FALLBACK_VERSION = "0.1.4"
+ICON_REL = pathlib.Path("src-tauri/icons/icon.png")
+DESKTOP_REL = pathlib.Path("packaging/linux/com.kivituner.app.desktop")
+MIME_REL = pathlib.Path("packaging/linux/kivituner-mime.xml")
+
+EMBEDDED_MIME_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kiviproj">
+    <comment>kiviTuner Calibration Project</comment>
+    <glob pattern="*.kiviproj"/>
+  </mime-type>
+  <mime-type type="application/x-tunerpro-xdf">
+    <comment>TunerPro XDF Calibration Definition</comment>
+    <glob pattern="*.xdf"/>
+  </mime-type>
+  <mime-type type="application/x-winols-ols">
+    <comment>OLS Calibration Project</comment>
+    <glob pattern="*.ols"/>
+  </mime-type>
+  <mime-type type="application/x-ecu-a2l">
+    <comment>ASAP2 A2L Calibration Description</comment>
+    <glob pattern="*.a2l"/>
+  </mime-type>
+</mime-info>
+"""
+
+DESIGN_TOKENS = {
+    "target_width": 1100,
+    "target_height": 720,
+    "min_width": 760,
+    "min_height": 560,
+    "border_radius": 12,
+    "control_height": 40,
+    "transition_ms": 150,
+    "colors": {
+        "background": "#07111D",
+        "sidebar": "#080F1A",
+        "surface": "#0B1422",
+        "surface_elevated": "#111C2D",
+        "surface_input": "#080F19",
+        "border": "#223149",
+        "border_subtle": "#18263A",
+        "primary": "#1683F8",
+        "primary_hover": "#2798FF",
+        "primary_ink": "#07111D",
+        "text_primary": "#E8EDF5",
+        "text_secondary": "#94A3B8",
+        # Tuned so captions/hints still achieve >= 4.5:1 WCAG AA contrast on dark planes
+        "text_muted": "#8494AA",
+        "stroke_muted": "#64748B",
+        "success": "#27C995",
+        "success_bg": "#0A2420",
+        "success_border": "#1B5E49",
+        "warning": "#F0B44D",
+        "warning_bg": "#221A0D",
+        "warning_border": "#6E501A",
+        "error": "#F06464",
+        "error_bg": "#241117",
+        "error_border": "#70292F",
+        "info_bg": "#0C1D33",
+        "info_border": "#1E4B80",
+    },
+    "fonts": {
+        "ui": '"Inter", "Google Sans", "Noto Sans", "DejaVu Sans", sans-serif',
+        "mono": '"JetBrains Mono", "Noto Sans Mono", "DejaVu Sans Mono", monospace',
+    },
+}
+
+STEP_DEFINITIONS = (
+    ("welcome", "Welcome", "Get started with kiviTuner"),
+    ("options", "Installation Options", "Choose installation preferences"),
+    ("progress", "Installation", "Installing application files"),
+    ("complete", "Finish", "Installation completed"),
+)
+
+
+@dataclass
+class InstallPlan:
+    mode: str  # "appimage" | "deb"
+    package_path: pathlib.Path | None
+    prefix: pathlib.Path
+    create_desktop_shortcut: bool
+    register_mime: bool
+    verify_sha256: bool
+    dry_run: bool = False
+
+
+@dataclass
+class ExistingState:
+    installed_binary: pathlib.Path | None
+    user_data_dir: pathlib.Path
+    user_config_dir: pathlib.Path
+    has_user_data: bool
+    custom_rulepack_exists: bool
+
+
+@dataclass
+class ValidationResult:
+    valid: bool
+    package_valid: bool
+    package_msg: str
+    dir_valid: bool
+    dir_msg: str
+    resolved_target: pathlib.Path | None
+    free_bytes: int | None
+    package_bytes: int | None
+
+
+def default_user_dirs(home: pathlib.Path | None = None) -> tuple[pathlib.Path, pathlib.Path]:
+    h = home or pathlib.Path.home()
+    xdg_data = pathlib.Path(os.environ.get("XDG_DATA_HOME", h / ".local" / "share"))
+    xdg_cfg = pathlib.Path(os.environ.get("XDG_CONFIG_HOME", h / ".config"))
+    return xdg_data / APP_ID, xdg_cfg / APP_ID
+
+
+def detect_existing_state(prefix: pathlib.Path, home: pathlib.Path | None = None) -> ExistingState:
+    user_data_dir, user_config_dir = default_user_dirs(home)
+    candidates = [
+        prefix / "bin" / "kivituner.AppImage",
+        prefix / "bin" / "kivituner",
+        pathlib.Path("/usr/bin/kivituner"),
+    ]
+    installed = next((p for p in candidates if p.exists()), None)
+    custom_rulepack = (user_data_dir / "rulepack_custom_v3.json").exists()
+    has_data = any(
+        d.exists() and any(d.iterdir())
+        for d in (user_data_dir, user_config_dir)
+    )
+    return ExistingState(
+        installed_binary=installed,
+        user_data_dir=user_data_dir,
+        user_config_dir=user_config_dir,
+        has_user_data=has_data,
+        custom_rulepack_exists=custom_rulepack,
+    )
+
+
+def detect_installer_version(package_path: pathlib.Path | None = None) -> str:
+    """Reads version from selected package filename or repository config cleanly."""
+    if package_path is not None:
+        m = re.search(r"[_-](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)[_-]", package_path.name)
+        if m:
+            return m.group(1)
+    here = pathlib.Path(__file__).resolve()
+    repo_root = here.parents[2] if len(here.parents) > 2 else here.parent
+    conf = repo_root / "src-tauri" / "tauri.conf.json"
+    if conf.is_file():
+        try:
+            ver = json.loads(conf.read_text(encoding="utf-8")).get("version")
+            if isinstance(ver, str) and ver.strip():
+                return ver.strip()
+        except Exception:
+            pass
+    return FALLBACK_VERSION
+
+
+def format_bytes(num_bytes: int) -> str:
+    if num_bytes < 1024:
+        return f"{num_bytes} B"
+    val = float(num_bytes)
+    for unit in ("KB", "MB", "GB", "TB"):
+        val /= 1024.0
+        if val < 1024.0 or unit == "TB":
+            return f"{val:.1f} {unit}" if unit != "KB" else f"{val:.0f} KB"
+    return f"{num_bytes} B"
+
+
+def nearest_existing_dir(path: pathlib.Path) -> pathlib.Path | None:
+    cur = path.expanduser()
+    while True:
+        if cur.exists() and cur.is_dir():
+            return cur
+        if cur.parent == cur:
+            return None
+        cur = cur.parent
+
+
+def get_disk_space_info(target_path: pathlib.Path) -> tuple[int, pathlib.Path] | None:
+    anchor = nearest_existing_dir(target_path)
+    if anchor is None:
+        return None
+    try:
+        usage = shutil.disk_usage(anchor)
+        return usage.free, anchor
+    except OSError:
+        return None
+
+
+def validate_install_inputs(mode: str, pkg_text: str, prefix_text: str) -> ValidationResult:
+    raw_pkg = pkg_text.strip()
+    pkg_path = pathlib.Path(raw_pkg).expanduser() if raw_pkg else None
+
+    package_valid = False
+    package_bytes: int | None = None
+    if not raw_pkg or pkg_path is None:
+        package_msg = "Select a .AppImage or .deb package file."
+    elif not pkg_path.exists():
+        package_msg = f"Package file does not exist: {pkg_path.name}"
+    elif not pkg_path.is_file():
+        package_msg = "Selected package path must be a regular file."
+    else:
+        package_bytes = pkg_path.stat().st_size
+        lower = pkg_path.name.lower()
+        if mode == "deb" and not lower.endswith(".deb"):
+            package_msg = "System .deb mode requires a .deb archive (or switch to User AppImage)."
+        elif mode == "appimage" and lower.endswith(".deb"):
+            package_msg = "Selected .deb archive requires System .deb mode (or choose an .AppImage)."
+        else:
+            package_valid = True
+            package_msg = f"Ready: {pkg_path.name} ({format_bytes(package_bytes)})"
+
+    if mode == "deb":
+        target = pathlib.Path("/usr/bin/kivituner")
+        disk = get_disk_space_info(pathlib.Path("/usr")) or get_disk_space_info(pathlib.Path("/"))
+        free_bytes = disk[0] if disk else None
+        dir_valid = True
+        dir_msg = "Managed by apt/dpkg (/usr/bin/kivituner); existing user data untouched."
+        return ValidationResult(
+            valid=package_valid and dir_valid,
+            package_valid=package_valid,
+            package_msg=package_msg,
+            dir_valid=dir_valid,
+            dir_msg=dir_msg,
+            resolved_target=target,
+            free_bytes=free_bytes,
+            package_bytes=package_bytes,
+        )
+
+    raw_prefix = prefix_text.strip()
+    if not raw_prefix:
+        return ValidationResult(
+            valid=False,
+            package_valid=package_valid,
+            package_msg=package_msg,
+            dir_valid=False,
+            dir_msg="Enter a valid user installation directory (for example ~/.local).",
+            resolved_target=None,
+            free_bytes=None,
+            package_bytes=package_bytes,
+        )
+
+    prefix_path = pathlib.Path(raw_prefix).expanduser()
+    resolved_target = prefix_path / "bin" / "kivituner.AppImage"
+    disk = get_disk_space_info(prefix_path)
+    free_bytes = disk[0] if disk else None
+    anchor = disk[1] if disk else None
+
+    if prefix_path.exists() and not prefix_path.is_dir():
+        dir_valid = False
+        dir_msg = "Install directory path points to a file instead of a folder."
+    elif anchor is None or not os.access(anchor, os.W_OK | os.X_OK):
+        dir_valid = False
+        dir_msg = f"Directory is not writable: {anchor or prefix_path}"
+    elif free_bytes is not None and package_bytes is not None and free_bytes < package_bytes + 4_194_304:
+        dir_valid = False
+        dir_msg = f"Insufficient disk space at {anchor} ({format_bytes(free_bytes)} free)."
+    else:
+        dir_valid = True
+        dir_msg = f"Target binary: {resolved_target}"
+
+    return ValidationResult(
+        valid=package_valid and dir_valid,
+        package_valid=package_valid,
+        package_msg=package_msg,
+        dir_valid=dir_valid,
+        dir_msg=dir_msg,
+        resolved_target=resolved_target,
+        free_bytes=free_bytes,
+        package_bytes=package_bytes,
+    )
+
+
+def compute_sha256(path: pathlib.Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(1024 * 1024)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def lookup_expected_sha256(package_path: pathlib.Path) -> str | None:
+    manifest = package_path.parent / "SHA256SUMS.txt"
+    if not manifest.is_file():
+        return None
+    name = package_path.name
+    for line in manifest.read_text(encoding="utf-8", errors="ignore").splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, fname = parts[0].lower(), parts[1].lstrip("*").strip()
+        if fname == name and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest):
+            return digest
+    return None
+
+
+def find_bundled_asset(rel: pathlib.Path) -> pathlib.Path | None:
+    here = pathlib.Path(__file__).resolve()
+    roots = [here.parent, here.parents[2] if len(here.parents) > 2 else here.parent]
+    for r in roots:
+        p = r / rel
+        if p.exists():
+            return p
+        p2 = r / rel.name
+        if p2.exists():
+            return p2
+    return None
+
+
+def find_default_package(search_dir: pathlib.Path | None = None) -> pathlib.Path | None:
+    roots = [search_dir] if search_dir else []
+    here = pathlib.Path(__file__).resolve()
+    roots.extend(
+        [
+            pathlib.Path.cwd(),
+            here.parent,
+            here.parents[2] / "target" / "release" / "bundle" if len(here.parents) > 2 else here.parent,
+            here.parents[2] / "src-tauri" / "target" / "release" / "bundle"
+            if len(here.parents) > 2
+            else here.parent,
+        ]
+    )
+    for root in roots:
+        if not root or not root.exists():
+            continue
+        for pat in ("*.AppImage", "**/*.AppImage", "*.deb", "**/*.deb"):
+            hits = sorted(root.glob(pat))
+            if hits:
+                return hits[0]
+    return None
+
+
+def execute_install(
+    plan: InstallPlan,
+    progress_cb=lambda pct, msg: None,
+    log_cb=None,
+    stage_cb=None,
+) -> tuple[bool, str, pathlib.Path | None]:
+    """Performs safe non-destructive install/upgrade preserving all user data."""
+
+    def emit_stage(stage: str) -> None:
+        if stage_cb is not None:
+            stage_cb(stage)
+
+    def emit_log(line: str) -> None:
+        if log_cb is not None:
+            log_cb(line)
+
+    try:
+        emit_stage("Pre-flight Validation")
+        progress_cb(10, "Checking existing installation and user data...")
+        pkg = plan.package_path
+        if pkg is None or not pkg.is_file():
+            emit_log("Error: package path missing or not a readable file.")
+            return False, "Select a valid .AppImage or .deb package file first.", None
+
+        state = detect_existing_state(plan.prefix)
+        emit_log(f"Mode={plan.mode} | Package={pkg} ({format_bytes(pkg.stat().st_size)})")
+        emit_log(f"Preserved user data path: {state.user_data_dir}")
+        emit_log(f"Preserved user config path: {state.user_config_dir}")
+
+        if plan.verify_sha256:
+            emit_stage("SHA-256 Integrity Verification")
+            progress_cb(25, "Verifying SHA-256 package integrity...")
+            expected = lookup_expected_sha256(pkg)
+            if expected is not None:
+                actual = compute_sha256(pkg)
+                emit_log(f"SHA256SUMS match check: expected={expected[:16]}... actual={actual[:16]}...")
+                if actual.lower() != expected.lower():
+                    emit_log("SHA-256 mismatch detected; aborting without modifying files.")
+                    return (
+                        False,
+                        f"SHA-256 verification failed for {pkg.name}. Upgrade aborted; existing installation untouched.",
+                        None,
+                    )
+                emit_log("SHA-256 verification passed cleanly.")
+            else:
+                emit_log("No sibling SHA256SUMS.txt manifest found; skipped digest check.")
+        else:
+            emit_log("Package SHA-256 verification skipped by user preference.")
+
+        if plan.dry_run:
+            emit_stage("Dry-Run Validation Complete")
+            progress_cb(100, f"Dry-run complete: ready to install {pkg.name}")
+            emit_log(f"Dry-run complete for {pkg.name}; disk untouched.")
+            return True, f"Dry-run validated {pkg.name} cleanly.", pkg
+
+        if plan.mode == "deb":
+            emit_stage("System Package Manager Handoff")
+            progress_cb(55, "Handing off .deb to system package manager...")
+            if os.environ.get("KIVITUNER_SETUP_NO_SPAWN") == "1":
+                emit_stage("Verification Complete")
+                progress_cb(100, "Verified .deb package ready for apt/dpkg installation.")
+                emit_log("KIVITUNER_SETUP_NO_SPAWN=1 active; returning verified apt command.")
+                return True, f"Package verified: {pkg}. Install with sudo apt install \"{pkg}\".", pkg
+            if shutil.which("pkexec") and shutil.which("apt-get"):
+                emit_log(f"Executing: pkexec apt-get install -y {pkg}")
+                proc = subprocess.run(
+                    ["pkexec", "apt-get", "install", "-y", str(pkg)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                for line in (proc.stdout or "").splitlines():
+                    if line.strip():
+                        emit_log(f"apt: {line.strip()}")
+                if proc.returncode == 0:
+                    emit_stage("Installation Complete")
+                    progress_cb(100, "System .deb installation completed (user data preserved).")
+                    emit_log("System .deb package installed to /usr/bin/kivituner cleanly.")
+                    return True, f"Installed {pkg.name} via apt; user data preserved.", pathlib.Path("/usr/bin/kivituner")
+                for line in (proc.stderr or "").splitlines():
+                    if line.strip():
+                        emit_log(f"apt stderr: {line.strip()}")
+                return False, f"System package install declined or failed (exit {proc.returncode}).", None
+            emit_log(f"Launching xdg-open handler for {pkg}")
+            subprocess.Popen(["xdg-open", str(pkg)])
+            emit_stage("Software Handler Launched")
+            progress_cb(100, "Opened package in system software installer.")
+            return True, f"Opened {pkg.name} in system software handler.", pkg
+
+        # User-space AppImage install/upgrade with atomic backup & rollback
+        emit_stage("Staging Application Binary")
+        bin_dir = plan.prefix / "bin"
+        apps_dir = plan.prefix / "share" / "applications"
+        icons_dir = plan.prefix / "share" / "icons" / "hicolor" / "256x256" / "apps"
+        mime_dir = plan.prefix / "share" / "mime" / "packages"
+        for d in (bin_dir, apps_dir, icons_dir, mime_dir):
+            d.mkdir(parents=True, exist_ok=True)
+
+        target_bin = bin_dir / "kivituner.AppImage"
+        stage_bin = bin_dir / ".kivituner.AppImage.part"
+        backup_bin = bin_dir / ".kivituner.AppImage.bak"
+
+        progress_cb(50, "Staging kiviTuner binary safely...")
+        emit_log(f"Staging AppImage binary -> {stage_bin}")
+        try:
+            shutil.copy2(pkg, stage_bin)
+            os.chmod(stage_bin, os.stat(stage_bin).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            had_existing = target_bin.exists()
+            if had_existing:
+                emit_log(f"Backing up existing installation -> {backup_bin}")
+                shutil.move(str(target_bin), str(backup_bin))
+            shutil.move(str(stage_bin), str(target_bin))
+            if backup_bin.exists():
+                backup_bin.unlink()
+            emit_log(f"Committed executable binary at {target_bin}")
+        except Exception as exc:
+            if stage_bin.exists():
+                stage_bin.unlink()
+            if backup_bin.exists() and not target_bin.exists():
+                shutil.move(str(backup_bin), str(target_bin))
+            emit_log(f"Staging error rolled back cleanly: {exc}")
+            return False, f"Install failed and rolled back cleanly: {exc}", None
+
+        emit_stage("Desktop & File Association Registration")
+        progress_cb(75, "Updating desktop menu & icon integration...")
+        icon_src = find_bundled_asset(ICON_REL)
+        icon_dest = icons_dir / "kivituner.png"
+        if icon_src and icon_src.is_file():
+            shutil.copy2(icon_src, icon_dest)
+            emit_log(f"Copied icon asset -> {icon_dest}")
+
+        desktop_content = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            f"Name={APP_NAME}\n"
+            "GenericName=ECU Calibration Workbench\n"
+            "Comment=Automotive & motorcycle ECU binary calibration, table discovery, and checksum suite\n"
+            f"Exec={target_bin} %F\n"
+            f"Icon={icon_dest if icon_dest.exists() else 'kivituner'}\n"
+            "Terminal=false\n"
+            "Categories=Development;Engineering;Utility;\n"
+            "MimeType=application/x-kiviproj;application/x-tunerpro-xdf;application/x-winols-ols;application/x-ecu-a2l;\n"
+            "StartupNotify=true\n"
+            "StartupWMClass=kiviTuner\n"
+        )
+        desktop_file = apps_dir / f"{APP_ID}.desktop"
+        desktop_file.write_text(desktop_content, encoding="utf-8")
+        emit_log(f"Registered desktop entry -> {desktop_file}")
+
+        if plan.create_desktop_shortcut:
+            desktop_dir = pathlib.Path.home() / "Desktop"
+            if desktop_dir.is_dir():
+                shortcut = desktop_dir / f"{APP_NAME}.desktop"
+                shortcut.write_text(desktop_content, encoding="utf-8")
+                os.chmod(shortcut, 0o755)
+                emit_log(f"Created Desktop shortcut -> {shortcut}")
+
+        if plan.register_mime:
+            mime_dest = mime_dir / MIME_REL.name
+            mime_src = find_bundled_asset(MIME_REL)
+            if mime_src and mime_src.is_file():
+                shutil.copy2(mime_src, mime_dest)
+            else:
+                mime_dest.write_text(EMBEDDED_MIME_XML, encoding="utf-8")
+            emit_log(f"Registered MIME definitions -> {mime_dest}")
+            if shutil.which("update-mime-database"):
+                subprocess.run(["update-mime-database", str(plan.prefix / "share" / "mime")], check=False)
+        if shutil.which("update-desktop-database"):
+            subprocess.run(["update-desktop-database", "-q", str(apps_dir)], check=False)
+
+        emit_stage("Installation Complete")
+        progress_cb(100, "Installation complete; existing user data preserved.")
+        emit_log("Finished cleanly; existing calibration files & Blind V3 rulepacks preserved.")
+        return True, f"Installed to {target_bin} cleanly (user data & rulepacks preserved).", target_bin
+    except Exception as exc:
+        emit_log(f"Unexpected installer failure: {exc}")
+        return False, f"Unexpected installer error: {exc}", None
+
+
+def _hex_rgb(value: str) -> tuple[float, float, float]:
+    h = value.lstrip("#")
+    return (int(h[0:2], 16) / 255.0, int(h[2:4], 16) / 255.0, int(h[4:6], 16) / 255.0)
+
+
+def _rounded_rect_path(ctx, x: float, y: float, w: float, h: float, r: float) -> None:
+    ctx.new_sub_path()
+    ctx.arc(x + w - r, y + r, r, -math.pi / 2, 0)
+    ctx.arc(x + w - r, y + h - r, r, 0, math.pi / 2)
+    ctx.arc(x + r, y + h - r, r, math.pi / 2, math.pi)
+    ctx.arc(x + r, y + r, r, math.pi, 3 * math.pi / 2)
+    ctx.close_path()
+
+
+def _draw_poly(ctx, pts: list[tuple[float, float]], color: str, scale: float, ox: float, oy: float) -> None:
+    ctx.set_source_rgb(*_hex_rgb(color))
+    ctx.move_to(ox + pts[0][0] * scale, oy + pts[0][1] * scale)
+    for px, py in pts[1:]:
+        ctx.line_to(ox + px * scale, oy + py * scale)
+    ctx.close_path()
+    ctx.fill()
+
+
+def pixbuf_from_cairo(width: int, height: int, draw_fn):
+    """Renders crisp vector Cairo drawing into a GdkPixbuf without needing python3-gi-cairo."""
+    import cairo
+    from gi.repository import GdkPixbuf
+
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, max(1, width), max(1, height))
+    ctx = cairo.Context(surf)
+    draw_fn(ctx, width, height)
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
+    loader = GdkPixbuf.PixbufLoader.new_with_type("png")
+    loader.write(buf.getvalue())
+    loader.close()
+    return loader.get_pixbuf()
+
+
+def render_kt_logo_cairo(ctx, width: int, height: int) -> None:
+    """Renders vector kiviTuner KT emblem matching src-tauri/icons/icon.svg."""
+    size = float(min(width, height))
+    ox = (width - size) * 0.5
+    oy = (height - size) * 0.5
+    s = size / 1024.0
+    c = DESIGN_TOKENS["colors"]
+
+    ctx.save()
+    _rounded_rect_path(ctx, ox + 64 * s, oy + 64 * s, 896 * s, 896 * s, 196 * s)
+    ctx.clip_preserve()
+    ctx.set_source_rgb(*_hex_rgb(c["surface"]))
+    ctx.fill()
+    _draw_poly(ctx, [(64, 760), (792, 64), (960, 64), (960, 960), (64, 960)], c["surface_elevated"], s, ox, oy)
+    ctx.reset_clip()
+
+    _rounded_rect_path(ctx, ox + 71 * s, oy + 71 * s, 882 * s, 882 * s, 189 * s)
+    ctx.set_source_rgb(*_hex_rgb(c["border"]))
+    ctx.set_line_width(max(1.1, 20 * s))
+    ctx.stroke()
+
+    _draw_poly(ctx, [(266, 268), (360, 268), (264, 748), (170, 748)], c["text_primary"], s, ox, oy)
+    _draw_poly(ctx, [(314, 484), (444, 268), (550, 268), (368, 538)], c["text_primary"], s, ox, oy)
+    _draw_poly(ctx, [(316, 496), (382, 456), (492, 748), (388, 748)], c["text_primary"], s, ox, oy)
+
+    _draw_poly(ctx, [(588, 268), (774, 268), (756, 356), (570, 356)], c["primary"], s, ox, oy)
+    _draw_poly(ctx, [(792, 268), (858, 268), (840, 356), (774, 356)], c["error"], s, ox, oy)
+    _draw_poly(ctx, [(628, 342), (724, 342), (643, 748), (547, 748)], c["primary"], s, ox, oy)
+
+    _draw_poly(ctx, [(164, 790), (648, 790), (645, 806), (161, 806)], c["border"], s, ox, oy)
+    _draw_poly(ctx, [(666, 790), (756, 790), (753, 806), (663, 806)], c["primary"], s, ox, oy)
+    _draw_poly(ctx, [(774, 790), (822, 790), (819, 806), (771, 806)], c["error"], s, ox, oy)
+    ctx.restore()
+
+
+def render_ecu_blueprint_cairo(ctx, width: int, height: int) -> None:
+    """Minimal vector blueprint schematic of an automotive ECU board in electric-blue line art."""
+    c = DESIGN_TOKENS["colors"]
+    pad = 4.0
+    bw = width - pad * 2
+    bh = height - pad * 2
+    bx, by = pad, pad
+
+    ctx.save()
+    # Outer ECU aluminum casing perimeter
+    _rounded_rect_path(ctx, bx, by, bw, bh, 8.0)
+    ctx.set_source_rgba(*_hex_rgb(c["surface"]), 0.96)
+    ctx.fill_preserve()
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.40)
+    ctx.set_line_width(1.1)
+    ctx.stroke()
+
+    # Subtle internal calibration crosshairs (clean corner ticks)
+    ctx.set_source_rgba(*_hex_rgb(c["border"]), 0.85)
+    ctx.set_line_width(0.9)
+    for cx, cy in ((bx + 12, by + 12), (bx + bw - 12, by + 12), (bx + 12, by + bh - 12), (bx + bw - 12, by + bh - 12)):
+        ctx.arc(cx, cy, 3.0, 0, math.tau)
+        ctx.stroke()
+
+    # Left automotive connector header block + pin rails
+    conn_x = bx + 16
+    conn_y = by + bh * 0.23
+    conn_w = 24
+    conn_h = bh * 0.54
+    _rounded_rect_path(ctx, conn_x, conn_y, conn_w, conn_h, 3.0)
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.65)
+    ctx.set_line_width(1.1)
+    ctx.stroke()
+    for idx in range(5):
+        py = conn_y + 9 + idx * ((conn_h - 18) / 4.0)
+        ctx.move_to(conn_x + 5, py)
+        ctx.line_to(conn_x + conn_w - 5, py)
+    ctx.set_source_rgba(*_hex_rgb(c["primary_hover"]), 0.72)
+    ctx.stroke()
+
+    # Central MCU QFP die package
+    mcu_size = min(48.0, bh * 0.40)
+    mx = bx + bw * 0.46 - mcu_size * 0.5
+    my = by + bh * 0.48 - mcu_size * 0.5
+    _rounded_rect_path(ctx, mx, my, mcu_size, mcu_size, 3.0)
+    ctx.set_source_rgb(*_hex_rgb(c["surface_elevated"]))
+    ctx.fill_preserve()
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.90)
+    ctx.set_line_width(1.3)
+    ctx.stroke()
+
+    inset = 9.0
+    _rounded_rect_path(ctx, mx + inset, my + inset, mcu_size - inset * 2, mcu_size - inset * 2, 1.5)
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.38)
+    ctx.set_line_width(0.9)
+    ctx.stroke()
+
+    # QFP pins around MCU perimeter
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.68)
+    ctx.set_line_width(1.0)
+    for step in range(4):
+        off = 8.0 + step * ((mcu_size - 16.0) / 3.0)
+        ctx.move_to(mx + off, my - 5)
+        ctx.line_to(mx + off, my)
+        ctx.move_to(mx + off, my + mcu_size)
+        ctx.line_to(mx + off, my + mcu_size + 5)
+        ctx.move_to(mx - 5, my + off)
+        ctx.line_to(mx, my + off)
+        ctx.move_to(mx + mcu_size, my + off)
+        ctx.line_to(mx + mcu_size + 5, my + off)
+    ctx.stroke()
+
+    # Trace bus routing with 45-degree PCB chamfers
+    ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.55)
+    ctx.set_line_width(1.0)
+    for dy, bend in ((-14, -8), (-5, -2), (4, 4), (13, 10)):
+        sy = by + bh * 0.48 + dy
+        tx = mx - 6
+        ctx.move_to(conn_x + conn_w, sy)
+        ctx.line_to(conn_x + conn_w + 15 + bend, sy)
+        ctx.line_to(tx - 10, by + bh * 0.48 + dy * 0.45)
+        ctx.line_to(tx, by + bh * 0.48 + dy * 0.45)
+    ctx.stroke()
+
+    # Right Flash & CAN transceiver blocks
+    rx = bx + bw - 68
+    ry_top = by + 24
+    rw = 50
+    rh = 24
+    for idx in range(2):
+        ry = ry_top + idx * (rh + 18)
+        _rounded_rect_path(ctx, rx, ry, rw, rh, 3.0)
+        ctx.set_source_rgb(*_hex_rgb(c["surface_elevated"]))
+        ctx.fill_preserve()
+        ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.58)
+        ctx.set_line_width(1.0)
+        ctx.stroke()
+
+        cy_mid = ry + rh * 0.5
+        ctx.move_to(mx + mcu_size + 5, by + bh * 0.48 + (-8 if idx == 0 else 8))
+        ctx.line_to(rx - 14, cy_mid)
+        ctx.line_to(rx, cy_mid)
+        ctx.set_source_rgba(*_hex_rgb(c["primary"]), 0.55)
+        ctx.stroke()
+
+        ctx.arc(rx - 14, cy_mid, 1.9, 0, math.tau)
+        ctx.set_source_rgb(*_hex_rgb(c["primary"]))
+        ctx.fill()
+
+    ctx.select_font_face("monospace", 0, 0)
+    ctx.set_font_size(8.0)
+    ctx.set_source_rgba(*_hex_rgb(c["primary_hover"]), 0.86)
+    ctx.move_to(rx + 8, ry_top + 15)
+    ctx.show_text("FLASH")
+    ctx.move_to(rx + 12, ry_top + rh + 18 + 15)
+    ctx.show_text("CAN")
+    ctx.move_to(bx + 16, by + bh - 10)
+    ctx.set_source_rgba(*_hex_rgb(c["text_muted"]), 0.90)
+    ctx.show_text("ECU_MODULE // BENCH_LINK")
+    ctx.restore()
+
+
+def apply_x11_rounded_shape(gdk_win, width: int, height: int, radius: int = 12) -> None:
+    """Clips X11 window bounding shape to subtle workstation rounded corners (0 resets)."""
+    try:
+        import ctypes
+        import ctypes.util
+        from gi.repository import GdkX11
+
+        if not isinstance(gdk_win, GdkX11.X11Window):
+            return
+        x11_path = ctypes.util.find_library("X11")
+        xext_path = ctypes.util.find_library("Xext")
+        if not x11_path or not xext_path:
+            return
+        x11 = ctypes.CDLL(x11_path)
+        xext = ctypes.CDLL(xext_path)
+
+        class XRectangle(ctypes.Structure):
+            _fields_ = [
+                ("x", ctypes.c_short),
+                ("y", ctypes.c_short),
+                ("width", ctypes.c_ushort),
+                ("height", ctypes.c_ushort),
+            ]
+
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+        xext.XShapeCombineRectangles.argtypes = [
+            ctypes.c_void_p,
+            ctypes.c_ulong,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.POINTER(XRectangle),
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+        ]
+        dpy = x11.XOpenDisplay(None)
+        if not dpy:
+            return
+        try:
+            rects = (XRectangle * height)()
+            for y in range(height):
+                dx = 0
+                if radius > 0:
+                    if y < radius:
+                        dy = radius - y - 0.5
+                        dx = max(0, int(round(radius - math.sqrt(max(0.0, radius * radius - dy * dy)))))
+                    elif y >= height - radius:
+                        dy = y - (height - radius) + 0.5
+                        dx = max(0, int(round(radius - math.sqrt(max(0.0, radius * radius - dy * dy)))))
+                rects[y] = XRectangle(dx, y, max(1, width - 2 * dx), 1)
+            xext.XShapeCombineRectangles(dpy, gdk_win.get_xid(), 0, 0, 0, rects, height, 0, 3)
+            x11.XFlush(dpy)
+        finally:
+            x11.XCloseDisplay(dpy)
+    except Exception:
+        pass
+
+
+def round_pixbuf_corners_rgba(src_png: pathlib.Path, radius: int = 12) -> None:
+    """Applies exact transparent corner rounding to captured screenshot PNG."""
+    from PIL import Image, ImageDraw
+
+    im = Image.open(src_png).convert("RGBA")
+    if radius <= 0:
+        im.save(src_png, format="PNG")
+        return
+    mask = Image.new("L", im.size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle([(0, 0), (im.width - 1, im.height - 1)], radius=radius, fill=255)
+    im.putalpha(mask)
+    im.save(src_png, format="PNG")
+
+
+def build_gtk_stylesheet() -> bytes:
+    c = DESIGN_TOKENS["colors"]
+    f = DESIGN_TOKENS["fonts"]
+    r = DESIGN_TOKENS["border_radius"]
+    h_ctrl = DESIGN_TOKENS["control_height"]
+    css = f"""
+    window.kivi-setup-win {{
+        background-color: {c['background']};
+        font-family: {f['ui']};
+        color: {c['text_primary']};
+    }}
+    .kivi-shell {{
+        background-image: none;
+        background-color: {c['background']};
+        border-radius: {r}px;
+        border: 1px solid {c['border']};
+    }}
+    .kivi-shell.maximized {{
+        border-radius: 0px;
+        border-width: 0px;
+    }}
+    .kivi-sidebar {{
+        background-image: none;
+        background-color: {c['sidebar']};
+        border-right: 1px solid {c['border_subtle']};
+    }}
+    .kivi-main {{
+        background-image: none;
+        background-color: {c['background']};
+    }}
+    .kivi-topbar {{
+        background-image: none;
+        background-color: {c['background']};
+        border-bottom: 1px solid {c['border_subtle']};
+    }}
+    .kivi-footer {{
+        background-image: none;
+        background-color: {c['background']};
+        border-top: 1px solid {c['border_subtle']};
+    }}
+    .kivi-sidebar-footer {{
+        background-image: none;
+        background-color: {c['sidebar']};
+        border-top: 1px solid {c['border_subtle']};
+    }}
+    .kivi-card {{
+        background-image: none;
+        background-color: {c['surface']};
+        border: 1px solid {c['border']};
+        border-radius: {r}px;
+        padding: 18px;
+    }}
+    .kivi-card-compact {{
+        background-image: none;
+        background-color: {c['surface']};
+        border: 1px solid {c['border']};
+        border-radius: {r}px;
+        padding: 12px 16px;
+    }}
+    .kivi-brand-title {{
+        font-size: 16px;
+        font-weight: 700;
+        color: {c['text_primary']};
+    }}
+    .kivi-brand-sub {{
+        font-size: 11px;
+        color: {c['text_muted']};
+    }}
+    .kivi-page-title {{
+        font-size: 21px;
+        font-weight: 700;
+        color: {c['text_primary']};
+    }}
+    .kivi-page-sub {{
+        font-size: 13.5px;
+        font-weight: 500;
+        color: {c['text_secondary']};
+    }}
+    .kivi-body {{
+        font-size: 13px;
+        color: {c['text_secondary']};
+    }}
+    .kivi-section-lbl {{
+        font-size: 13px;
+        font-weight: 600;
+        color: {c['text_primary']};
+    }}
+    .kivi-muted {{
+        font-size: 12px;
+        color: {c['text_muted']};
+    }}
+    .kivi-mono {{
+        font-family: {f['mono']};
+        font-size: 12px;
+        color: {c['text_primary']};
+    }}
+    .kivi-mono-muted {{
+        font-family: {f['mono']};
+        font-size: 11px;
+        color: {c['text_muted']};
+    }}
+    .kivi-step-title-active {{
+        font-size: 13px;
+        font-weight: 600;
+        color: {c['text_primary']};
+    }}
+    .kivi-step-title-idle {{
+        font-size: 13px;
+        font-weight: 500;
+        color: {c['text_secondary']};
+    }}
+    .kivi-step-title-error {{
+        font-size: 13px;
+        font-weight: 600;
+        color: {c['error']};
+    }}
+    .kivi-step-desc {{
+        font-size: 11px;
+        color: {c['text_muted']};
+    }}
+    .kivi-banner-info {{
+        background-image: none;
+        background-color: {c['info_bg']};
+        border: 1px solid {c['info_border']};
+        border-radius: 9px;
+        padding: 9px 12px;
+    }}
+    .kivi-banner-success {{
+        background-image: none;
+        background-color: {c['success_bg']};
+        border: 1px solid {c['success_border']};
+        border-radius: 9px;
+        padding: 9px 12px;
+    }}
+    .kivi-banner-warning {{
+        background-image: none;
+        background-color: {c['warning_bg']};
+        border: 1px solid {c['warning_border']};
+        border-radius: 9px;
+        padding: 9px 12px;
+    }}
+    .kivi-banner-error {{
+        background-image: none;
+        background-color: {c['error_bg']};
+        border: 1px solid {c['error_border']};
+        border-radius: 9px;
+        padding: 9px 12px;
+    }}
+    .kivi-banner-text-info {{ color: {c['text_primary']}; font-size: 12px; }}
+    .kivi-banner-text-success {{ color: {c['success']}; font-size: 12px; font-weight: 500; }}
+    .kivi-banner-text-warning {{ color: {c['warning']}; font-size: 12px; font-weight: 500; }}
+    .kivi-banner-text-error {{ color: {c['error']}; font-size: 12px; font-weight: 500; }}
+    .kivi-ver-pill {{
+        font-family: {f['mono']};
+        font-size: 11px;
+        color: {c['text_primary']};
+        background-color: {c['surface_elevated']};
+        border: 1px solid {c['border']};
+        border-radius: 6px;
+        padding: 2px 7px;
+    }}
+    button.kivi-mode-card {{
+        background-image: none;
+        background-color: {c['surface']};
+        border: 1px solid {c['border']};
+        border-radius: {r}px;
+        padding: 12px 14px;
+        box-shadow: none;
+        text-shadow: none;
+    }}
+    button.kivi-mode-card:hover {{
+        background-color: {c['surface_elevated']};
+        border-color: {c['primary']};
+    }}
+    button.kivi-mode-card.selected {{
+        background-color: {c['surface_elevated']};
+        border: 1.5px solid {c['primary']};
+    }}
+    button.kivi-btn-primary {{
+        background-image: none;
+        background-color: {c['primary']};
+        color: {c['primary_ink']};
+        font-weight: 700;
+        font-size: 13px;
+        border-radius: 10px;
+        min-height: {h_ctrl}px;
+        padding: 0 20px;
+        border: 1px solid {c['primary']};
+        box-shadow: none;
+        text-shadow: none;
+        transition: background-color 150ms ease;
+    }}
+    button.kivi-btn-primary:hover {{
+        background-color: {c['primary_hover']};
+        border-color: {c['primary_hover']};
+    }}
+    button.kivi-btn-primary:disabled {{
+        background-color: {c['surface_elevated']};
+        color: {c['text_muted']};
+        border-color: {c['border']};
+    }}
+    button.kivi-btn-secondary {{
+        background-image: none;
+        background-color: {c['surface_elevated']};
+        color: {c['text_primary']};
+        font-weight: 600;
+        font-size: 13px;
+        border-radius: 10px;
+        min-height: {h_ctrl}px;
+        padding: 0 16px;
+        border: 1px solid {c['border']};
+        box-shadow: none;
+        text-shadow: none;
+        transition: background-color 150ms ease;
+    }}
+    button.kivi-btn-secondary:hover {{
+        background-color: #18273E;
+        border-color: {c['primary']};
+    }}
+    button.kivi-btn-secondary:disabled {{
+        color: {c['text_muted']};
+        border-color: {c['border_subtle']};
+    }}
+    button.kivi-win-btn {{
+        background-image: none;
+        background-color: transparent;
+        border: 1px solid transparent;
+        border-radius: 7px;
+        min-width: 30px;
+        min-height: 28px;
+        padding: 0;
+        box-shadow: none;
+        transition: background-color 120ms ease;
+    }}
+    button.kivi-win-btn:hover {{
+        background-color: {c['surface_elevated']};
+        border-color: {c['border']};
+    }}
+    button.kivi-win-btn.close:hover {{
+        background-color: {c['error_bg']};
+        border-color: {c['error']};
+    }}
+    button:focus, checkbutton:focus, entry:focus, expander title:focus {{
+        outline-style: solid;
+        outline-width: 2px;
+        outline-color: {c['primary_hover']};
+        outline-offset: -2px;
+    }}
+    entry.kivi-entry {{
+        background-image: none;
+        background-color: {c['surface_input']};
+        color: {c['text_primary']};
+        font-family: {f['mono']};
+        font-size: 12px;
+        border: 1px solid {c['border']};
+        border-radius: 9px;
+        min-height: {h_ctrl}px;
+        padding: 0 12px;
+    }}
+    entry.kivi-entry:disabled {{
+        color: {c['text_muted']};
+        background-color: {c['sidebar']};
+        border-color: {c['border_subtle']};
+    }}
+    checkbutton.kivi-check {{
+        color: {c['text_primary']};
+        font-size: 12.5px;
+    }}
+    checkbutton.kivi-check check {{
+        background-image: none;
+        background-color: {c['surface_input']};
+        border: 1.5px solid {c['border']};
+        border-radius: 4px;
+        min-width: 16px;
+        min-height: 16px;
+    }}
+    checkbutton.kivi-check check:checked {{
+        background-color: {c['primary']};
+        border-color: {c['primary']};
+        color: {c['primary_ink']};
+    }}
+    progressbar.kivi-progress trough {{
+        background-image: none;
+        background-color: {c['surface_input']};
+        border: 1px solid {c['border']};
+        border-radius: 999px;
+        min-height: 10px;
+    }}
+    progressbar.kivi-progress progress {{
+        background-image: none;
+        background-color: {c['primary']};
+        border-radius: 999px;
+        min-height: 10px;
+    }}
+    progressbar.kivi-progress.ok progress {{
+        background-color: {c['success']};
+    }}
+    progressbar.kivi-progress.err progress {{
+        background-color: {c['error']};
+    }}
+    .kivi-log-frame {{
+        background-color: {c['surface_input']};
+        border: 1px solid {c['border_subtle']};
+        border-radius: 9px;
+    }}
+    textview.kivi-log, textview.kivi-log text {{
+        background-color: {c['surface_input']};
+        color: {c['text_secondary']};
+        font-family: {f['mono']};
+        font-size: 11.5px;
+    }}
+    expander title {{
+        color: {c['text_primary']};
+        font-size: 12.5px;
+        font-weight: 600;
+        padding: 4px 2px;
+    }}
+    """
+    return css.encode("utf-8")
+
+
+def run_gtk_wizard(args: argparse.Namespace) -> int:
+    import gi
+
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk, Pango
+
+    provider = Gtk.CssProvider()
+    provider.load_from_data(build_gtk_stylesheet())
+    Gtk.StyleContext.add_provider_for_screen(
+        Gdk.Screen.get_default(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+    )
+
+    c = DESIGN_TOKENS["colors"]
+    target_w = DESIGN_TOKENS["target_width"]
+    target_h = DESIGN_TOKENS["target_height"]
+    min_w = DESIGN_TOKENS["min_width"]
+    min_h = DESIGN_TOKENS["min_height"]
+    base_radius = DESIGN_TOKENS["border_radius"]
+
+    def apply_cursor(widget: Gtk.Widget, enabled_name: str = "pointer") -> None:
+        def update_cur(*_a) -> None:
+            gdk_w = widget.get_window()
+            if gdk_w is None:
+                return
+            name = enabled_name if widget.get_sensitive() else "not-allowed"
+            cur = Gdk.Cursor.new_from_name(widget.get_display(), name)
+            gdk_w.set_cursor(cur)
+
+        widget.connect("realize", update_cur)
+        widget.connect("notify::sensitive", update_cur)
+
+    # Pre-render reusable crisp icon pixbufs via pycairo
+    def render_window_glyph(kind: str, stroke: str):
+        def draw(ctx, _w, _h) -> None:
+            ctx.set_source_rgb(*_hex_rgb(stroke))
+            ctx.set_line_width(1.5)
+            if kind == "min":
+                ctx.move_to(2.5, 10.5)
+                ctx.line_to(11.5, 10.5)
+                ctx.stroke()
+            elif kind == "max":
+                ctx.rectangle(2.5, 2.5, 9.0, 9.0)
+                ctx.stroke()
+            elif kind == "restore":
+                ctx.rectangle(2.5, 4.5, 7.0, 7.0)
+                ctx.stroke()
+                ctx.move_to(4.5, 4.5)
+                ctx.line_to(4.5, 2.5)
+                ctx.line_to(11.5, 2.5)
+                ctx.line_to(11.5, 9.5)
+                ctx.line_to(9.5, 9.5)
+                ctx.stroke()
+            else:
+                ctx.move_to(3.0, 3.0)
+                ctx.line_to(11.0, 11.0)
+                ctx.move_to(11.0, 3.0)
+                ctx.line_to(3.0, 11.0)
+                ctx.stroke()
+
+        return pixbuf_from_cairo(14, 14, draw)
+
+    win_glyphs = {
+        "min": render_window_glyph("min", c["text_secondary"]),
+        "max": render_window_glyph("max", c["text_secondary"]),
+        "restore": render_window_glyph("restore", c["text_secondary"]),
+        "close": render_window_glyph("close", c["text_secondary"]),
+    }
+
+    def render_status_glyph(kind: str):
+        def draw(ctx, _w, _h) -> None:
+            col = {
+                "success": c["success"],
+                "warning": c["warning"],
+                "error": c["error"],
+            }.get(kind, c["primary"])
+            ctx.set_source_rgb(*_hex_rgb(col))
+            ctx.set_line_width(1.7)
+            ctx.arc(9, 9, 7.2, 0, math.tau)
+            ctx.stroke()
+            if kind == "success":
+                ctx.move_to(5.6, 9.2)
+                ctx.line_to(8.0, 11.6)
+                ctx.line_to(12.6, 6.6)
+                ctx.stroke()
+            elif kind == "error":
+                ctx.move_to(6.2, 6.2)
+                ctx.line_to(11.8, 11.8)
+                ctx.move_to(11.8, 6.2)
+                ctx.line_to(6.2, 11.8)
+                ctx.stroke()
+            elif kind == "warning":
+                ctx.move_to(9, 5.2)
+                ctx.line_to(9, 9.6)
+                ctx.stroke()
+                ctx.arc(9, 12.2, 0.9, 0, math.tau)
+                ctx.fill()
+            else:
+                ctx.arc(9, 5.8, 0.9, 0, math.tau)
+                ctx.fill()
+                ctx.move_to(9, 8.2)
+                ctx.line_to(9, 12.6)
+                ctx.stroke()
+
+        return pixbuf_from_cairo(18, 18, draw)
+
+    status_glyphs = {k: render_status_glyph(k) for k in ("info", "success", "warning", "error")}
+
+    def render_radio_glyph(active: bool):
+        def draw(ctx, _w, _h) -> None:
+            ctx.arc(8, 8, 6.5, 0, math.tau)
+            ctx.set_source_rgb(*_hex_rgb(c["primary"] if active else c["border"]))
+            ctx.set_line_width(1.6)
+            ctx.stroke()
+            if active:
+                ctx.arc(8, 8, 3.2, 0, math.tau)
+                ctx.fill()
+
+        return pixbuf_from_cairo(16, 16, draw)
+
+    radio_glyphs = {False: render_radio_glyph(False), True: render_radio_glyph(True)}
+
+    def render_step_badge_pixbuf(s_idx: int, state: str, has_line: bool, compact: bool):
+        height = (30 if compact else 42) if has_line else 26
+
+        def draw(ctx, _w, h) -> None:
+            cx, cy, rad = 12.0, 12.0, 10.5
+            if has_line:
+                line_col = c["success_border"] if state == "completed" else c["border_subtle"]
+                ctx.set_source_rgb(*_hex_rgb(line_col))
+                ctx.set_line_width(1.6)
+                ctx.move_to(cx, cy + rad + 1)
+                ctx.line_to(cx, float(h))
+                ctx.stroke()
+
+            if state == "active":
+                ctx.arc(cx, cy, rad, 0, math.tau)
+                ctx.set_source_rgb(*_hex_rgb(c["primary"]))
+                ctx.fill()
+                ctx.select_font_face("monospace", 0, 1)
+                ctx.set_font_size(11)
+                ctx.set_source_rgb(*_hex_rgb(c["primary_ink"]))
+                txt = str(s_idx + 1)
+                ext = ctx.text_extents(txt)
+                ctx.move_to(cx - ext.width / 2 - ext.x_bearing, cy - ext.height / 2 - ext.y_bearing)
+                ctx.show_text(txt)
+            elif state == "completed":
+                ctx.arc(cx, cy, rad, 0, math.tau)
+                ctx.set_source_rgb(*_hex_rgb(c["success_bg"]))
+                ctx.fill_preserve()
+                ctx.set_source_rgb(*_hex_rgb(c["success"]))
+                ctx.set_line_width(1.4)
+                ctx.stroke()
+                ctx.move_to(cx - 4.0, cy + 0.4)
+                ctx.line_to(cx - 1.2, cy + 3.4)
+                ctx.line_to(cx + 4.4, cy - 3.0)
+                ctx.set_line_width(1.8)
+                ctx.stroke()
+            elif state == "error":
+                ctx.arc(cx, cy, rad, 0, math.tau)
+                ctx.set_source_rgb(*_hex_rgb(c["error_bg"]))
+                ctx.fill_preserve()
+                ctx.set_source_rgb(*_hex_rgb(c["error"]))
+                ctx.set_line_width(1.4)
+                ctx.stroke()
+                ctx.move_to(cx - 3.2, cy - 3.2)
+                ctx.line_to(cx + 3.2, cy + 3.2)
+                ctx.move_to(cx + 3.2, cy - 3.2)
+                ctx.line_to(cx - 3.2, cy + 3.2)
+                ctx.set_line_width(1.7)
+                ctx.stroke()
+            else:
+                ctx.arc(cx, cy, rad, 0, math.tau)
+                ctx.set_source_rgb(*_hex_rgb(c["surface"]))
+                ctx.fill_preserve()
+                ctx.set_source_rgb(*_hex_rgb(c["border"]))
+                ctx.set_line_width(1.2)
+                ctx.stroke()
+                ctx.select_font_face("monospace", 0, 0)
+                ctx.set_font_size(11)
+                ctx.set_source_rgb(*_hex_rgb(c["text_muted"]))
+                txt = str(s_idx + 1)
+                ext = ctx.text_extents(txt)
+                ctx.move_to(cx - ext.width / 2 - ext.x_bearing, cy - ext.height / 2 - ext.y_bearing)
+                ctx.show_text(txt)
+
+        return pixbuf_from_cairo(24, height, draw)
+
+    win = Gtk.Window(type=Gtk.WindowType.TOPLEVEL)
+    win.set_title("kiviTuner Setup")
+    win.set_default_size(target_w, target_h)
+    win.set_size_request(min_w, min_h)
+    win.set_resizable(True)
+    win.set_position(Gtk.WindowPosition.CENTER)
+    win.set_decorated(False)
+    win.get_style_context().add_class("kivi-setup-win")
+
+    is_maximized = [False]
+    is_installing = [False]
+    start_ts = [0.0]
+
+    shell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    shell.get_style_context().add_class("kivi-shell")
+    win.add(shell)
+
+    # Frameless X11 edge-resize support
+    EDGE_MARGIN = 6
+
+    def detect_resize_edge(x: float, y: float, w: int, h: int):
+        left = x < EDGE_MARGIN
+        right = x > w - EDGE_MARGIN
+        top = y < EDGE_MARGIN
+        bottom = y > h - EDGE_MARGIN
+        if top and left:
+            return Gdk.WindowEdge.NORTH_WEST, "nw-resize"
+        if top and right:
+            return Gdk.WindowEdge.NORTH_EAST, "ne-resize"
+        if bottom and left:
+            return Gdk.WindowEdge.SOUTH_WEST, "sw-resize"
+        if bottom and right:
+            return Gdk.WindowEdge.SOUTH_EAST, "se-resize"
+        if left:
+            return Gdk.WindowEdge.WEST, "w-resize"
+        if right:
+            return Gdk.WindowEdge.EAST, "e-resize"
+        if top:
+            return Gdk.WindowEdge.NORTH, "n-resize"
+        if bottom:
+            return Gdk.WindowEdge.SOUTH, "s-resize"
+        return None, None
+
+    win.add_events(Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.BUTTON_PRESS_MASK)
+
+    def on_win_motion(widget: Gtk.Widget, ev) -> bool:
+        if is_maximized[0]:
+            return False
+        alloc = widget.get_allocation()
+        _edge, cname = detect_resize_edge(ev.x, ev.y, alloc.width, alloc.height)
+        gdk_w = widget.get_window()
+        if gdk_w is not None:
+            cur = Gdk.Cursor.new_from_name(widget.get_display(), cname) if cname else None
+            gdk_w.set_cursor(cur)
+        return False
+
+    def on_win_press(widget: Gtk.Widget, ev) -> bool:
+        if ev.button != 1 or is_maximized[0]:
+            return False
+        alloc = widget.get_allocation()
+        edge, _cname = detect_resize_edge(ev.x, ev.y, alloc.width, alloc.height)
+        if edge is not None:
+            win.begin_resize_drag(edge, ev.button, int(ev.x_root), int(ev.y_root), ev.time)
+            return True
+        return False
+
+    win.connect("motion-notify-event", on_win_motion)
+    win.connect("button-press-event", on_win_press)
+
+    def current_radius() -> int:
+        return 0 if is_maximized[0] else base_radius
+
+    def on_shape(widget: Gtk.Widget, _ev=None) -> None:
+        gdk_win = widget.get_window()
+        if gdk_win is not None:
+            alloc = widget.get_allocation()
+            apply_x11_rounded_shape(
+                gdk_win,
+                max(min_w, alloc.width),
+                max(min_h, alloc.height),
+                current_radius(),
+            )
+
+    def on_window_state(_widget: Gtk.Widget, ev) -> bool:
+        maxed = bool(ev.new_window_state & Gdk.WindowState.MAXIMIZED)
+        if maxed != is_maximized[0]:
+            is_maximized[0] = maxed
+            ctx = shell.get_style_context()
+            if maxed:
+                ctx.add_class("maximized")
+                max_img.set_from_pixbuf(win_glyphs["restore"])
+            else:
+                ctx.remove_class("maximized")
+                max_img.set_from_pixbuf(win_glyphs["max"])
+            on_shape(win)
+        return False
+
+    win.connect("size-allocate", on_shape)
+    win.connect("realize", on_shape)
+    win.connect("window-state-event", on_window_state)
+    if not args.screenshot_dir:
+        win.connect("destroy", Gtk.main_quit)
+
+    # ---------- Reusable Status Banner Helper ----------
+    def make_status_banner() -> tuple[Gtk.Box, Gtk.Image, Gtk.Label]:
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        icon_img = Gtk.Image.new_from_pixbuf(status_glyphs["info"])
+        icon_img.set_valign(Gtk.Align.CENTER)
+        lbl = Gtk.Label(label="")
+        lbl.set_xalign(0)
+        lbl.set_line_wrap(True)
+        lbl.set_width_chars(10)
+        box.pack_start(icon_img, False, False, 0)
+        box.pack_start(lbl, True, True, 0)
+
+        def set_banner(kind: str, text: str) -> None:
+            icon_img.set_from_pixbuf(status_glyphs.get(kind, status_glyphs["info"]))
+            bctx = box.get_style_context()
+            lctx = lbl.get_style_context()
+            for k in ("info", "success", "warning", "error"):
+                bctx.remove_class(f"kivi-banner-{k}")
+                lctx.remove_class(f"kivi-banner-text-{k}")
+            bctx.add_class(f"kivi-banner-{kind}")
+            lctx.add_class(f"kivi-banner-text-{kind}")
+            lbl.set_text(text)
+
+        box.set_banner = set_banner  # type: ignore[attr-defined]
+        set_banner("info", "")
+        return box, icon_img, lbl
+
+    def make_window_btn(kind: str, tooltip: str, extra_cls: str = "") -> tuple[Gtk.Button, Gtk.Image]:
+        btn = Gtk.Button()
+        btn.set_tooltip_text(tooltip)
+        btn.set_relief(Gtk.ReliefStyle.NONE)
+        btn.get_style_context().add_class("kivi-win-btn")
+        if extra_cls:
+            btn.get_style_context().add_class(extra_cls)
+        atk = btn.get_accessible()
+        if atk is not None:
+            atk.set_name(tooltip)
+        apply_cursor(btn)
+        img = Gtk.Image.new_from_pixbuf(win_glyphs[kind])
+        btn.add(img)
+        return btn, img
+
+    # ---------- Left Sidebar (32% desktop target width) ----------
+    sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    sidebar.get_style_context().add_class("kivi-sidebar")
+    sidebar.set_size_request(340, -1)
+    shell.pack_start(sidebar, False, False, 0)
+
+    side_drag = Gtk.EventBox()
+    side_drag.connect(
+        "button-press-event",
+        lambda _w, ev: win.begin_move_drag(ev.button, int(ev.x_root), int(ev.y_root), ev.time)
+        if ev.button == 1
+        else False,
+    )
+    brand_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    brand_wrap.set_margin_top(18)
+    brand_wrap.set_margin_bottom(14)
+    brand_wrap.set_margin_start(20)
+    brand_wrap.set_margin_end(16)
+
+    logo_img = Gtk.Image.new_from_pixbuf(pixbuf_from_cairo(42, 42, render_kt_logo_cairo))
+    logo_img.set_valign(Gtk.Align.CENTER)
+
+    brand_text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    brand_text.set_valign(Gtk.Align.CENTER)
+    brand_title = Gtk.Label(label="kiviTuner")
+    brand_title.set_xalign(0)
+    brand_title.get_style_context().add_class("kivi-brand-title")
+    brand_sub = Gtk.Label(label="ECU Calibration & Diagnostics Studio")
+    brand_sub.set_xalign(0)
+    brand_sub.set_line_wrap(True)
+    brand_sub.set_width_chars(12)
+    brand_sub.get_style_context().add_class("kivi-brand-sub")
+    brand_text.pack_start(brand_title, False, False, 0)
+    brand_text.pack_start(brand_sub, False, False, 0)
+
+    brand_wrap.pack_start(logo_img, False, False, 0)
+    brand_wrap.pack_start(brand_text, True, True, 0)
+    side_drag.add(brand_wrap)
+    sidebar.pack_start(side_drag, False, False, 0)
+
+    # Vertical Stepper
+    stepper_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    stepper_box.set_margin_start(22)
+    stepper_box.set_margin_end(18)
+    stepper_box.set_margin_top(10)
+
+    step_states = {name: ("active" if idx == 0 else "pending") for idx, (name, _, _) in enumerate(STEP_DEFINITIONS)}
+    step_widgets: dict[str, dict[str, Gtk.Widget]] = {}
+    is_compact_stepper = [False]
+
+    for idx, (step_id, step_title, step_desc) in enumerate(STEP_DEFINITIONS):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        badge_img = Gtk.Image.new_from_pixbuf(
+            render_step_badge_pixbuf(idx, step_states[step_id], idx < len(STEP_DEFINITIONS) - 1, False)
+        )
+        badge_img.set_valign(Gtk.Align.START)
+
+        text_col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        text_col.set_margin_top(3)
+        t_lbl = Gtk.Label(label=step_title)
+        t_lbl.set_xalign(0)
+        d_lbl = Gtk.Label(label=step_desc)
+        d_lbl.set_xalign(0)
+        d_lbl.set_line_wrap(True)
+        d_lbl.set_width_chars(12)
+        d_lbl.get_style_context().add_class("kivi-step-desc")
+        text_col.pack_start(t_lbl, False, False, 0)
+        text_col.pack_start(d_lbl, False, False, 0)
+
+        row.pack_start(badge_img, False, False, 0)
+        row.pack_start(text_col, True, True, 0)
+        stepper_box.pack_start(row, False, False, 0)
+        step_widgets[step_id] = {"badge": badge_img, "title": t_lbl, "desc": d_lbl}
+
+    sidebar.pack_start(stepper_box, False, False, 0)
+
+    def refresh_stepper() -> None:
+        compact = is_compact_stepper[0]
+        for idx, (sid, _, _) in enumerate(STEP_DEFINITIONS):
+            st = step_states[sid]
+            t_lbl = step_widgets[sid]["title"]
+            sctx = t_lbl.get_style_context()
+            for cls in ("kivi-step-title-active", "kivi-step-title-idle", "kivi-step-title-error"):
+                sctx.remove_class(cls)
+            if st == "active":
+                sctx.add_class("kivi-step-title-active")
+            elif st == "error":
+                sctx.add_class("kivi-step-title-error")
+            else:
+                sctx.add_class("kivi-step-title-idle")
+            badge_w = step_widgets[sid]["badge"]
+            badge_w.set_from_pixbuf(
+                render_step_badge_pixbuf(idx, st, idx < len(STEP_DEFINITIONS) - 1, compact)
+            )
+
+    # Technical ECU Circuit Board Blueprint Illustration
+    ecu_wrap = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    ecu_wrap.set_margin_start(18)
+    ecu_wrap.set_margin_end(18)
+    ecu_wrap.set_margin_top(16)
+    ecu_wrap.set_margin_bottom(12)
+    ecu_img = Gtk.Image.new_from_pixbuf(pixbuf_from_cairo(302, 152, render_ecu_blueprint_cairo))
+    ecu_img.set_valign(Gtk.Align.END)
+    ecu_wrap.pack_end(ecu_img, False, False, 0)
+    sidebar.pack_start(ecu_wrap, True, True, 0)
+
+    # Sidebar Footer
+    side_footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    side_footer.get_style_context().add_class("kivi-sidebar-footer")
+    side_footer_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    side_footer_inner.set_margin_top(12)
+    side_footer_inner.set_margin_bottom(14)
+    side_footer_inner.set_margin_start(20)
+    side_footer_inner.set_margin_end(18)
+
+    default_pkg = pathlib.Path(args.package) if args.package else find_default_package()
+    app_version = detect_installer_version(default_pkg)
+    ver_pill = Gtk.Label(label=f"v{app_version}")
+    ver_pill.get_style_context().add_class("kivi-ver-pill")
+    tech_lbl = Gtk.Label(label="Built with Rust · Tauri")
+    tech_lbl.set_xalign(1)
+    tech_lbl.get_style_context().add_class("kivi-muted")
+    side_footer_inner.pack_start(ver_pill, False, False, 0)
+    side_footer_inner.pack_end(tech_lbl, False, False, 0)
+    side_footer.pack_start(side_footer_inner, True, True, 0)
+    sidebar.pack_end(side_footer, False, False, 0)
+
+    # ---------- Right Main Content Pane ----------
+    main_pane = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+    main_pane.get_style_context().add_class("kivi-main")
+    shell.pack_start(main_pane, True, True, 0)
+
+    # Integrated top window utility bar with adjusted Minimize, Maximize/Restore, Close controls
+    topbar_wrap = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=0)
+    topbar_wrap.get_style_context().add_class("kivi-topbar")
+
+    top_drag = Gtk.EventBox()
+    top_drag.connect(
+        "button-press-event",
+        lambda _w, ev: (
+            (win.unmaximize() if is_maximized[0] else win.maximize())
+            if ev.type == Gdk.EventType._2BUTTON_PRESS and ev.button == 1
+            else (win.begin_move_drag(ev.button, int(ev.x_root), int(ev.y_root), ev.time) if ev.button == 1 else False)
+        ),
+    )
+    top_meta = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    top_meta.set_margin_start(28)
+    top_meta.set_margin_top(9)
+    top_meta.set_margin_bottom(9)
+    top_step_lbl = Gtk.Label(label="STEP 1 OF 4  ·  WELCOME")
+    top_step_lbl.set_xalign(0)
+    top_step_lbl.get_style_context().add_class("kivi-mono-muted")
+    top_meta.pack_start(top_step_lbl, True, True, 0)
+    top_drag.add(top_meta)
+    topbar_wrap.pack_start(top_drag, True, True, 0)
+
+    win_controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+    win_controls.set_valign(Gtk.Align.CENTER)
+    win_controls.set_margin_end(14)
+    btn_min, _ = make_window_btn("min", "Minimize installer window")
+    btn_max, max_img = make_window_btn("max", "Maximize or restore installer window")
+    btn_close, _ = make_window_btn("close", "Close installer window", extra_cls="close")
+
+    btn_min.connect("clicked", lambda _b: win.iconify())
+    btn_max.connect("clicked", lambda _b: win.unmaximize() if is_maximized[0] else win.maximize())
+
+    def attempt_close(_arg=None) -> None:
+        if is_installing[0]:
+            dlg = Gtk.MessageDialog(
+                transient_for=win,
+                modal=True,
+                message_type=Gtk.MessageType.WARNING,
+                buttons=Gtk.ButtonsType.OK,
+                text="Installation in progress",
+            )
+            dlg.format_secondary_text(
+                "Please wait for the active installation step to complete or safely roll back before closing."
+            )
+            dlg.run()
+            dlg.destroy()
+            return
+        if args.screenshot_dir:
+            win.destroy()
+        else:
+            Gtk.main_quit()
+
+    btn_close.connect("clicked", attempt_close)
+    win_controls.pack_start(btn_min, False, False, 0)
+    win_controls.pack_start(btn_max, False, False, 0)
+    win_controls.pack_start(btn_close, False, False, 0)
+    topbar_wrap.pack_end(win_controls, False, False, 0)
+    main_pane.pack_start(topbar_wrap, False, False, 0)
+
+    scroller = Gtk.ScrolledWindow()
+    scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    main_pane.pack_start(scroller, True, True, 0)
+
+    stack = Gtk.Stack()
+    stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+    stack.set_transition_duration(DESIGN_TOKENS["transition_ms"])
+    stack.set_homogeneous(False)
+    scroller.add(stack)
+
+    prefix_default = pathlib.Path(args.prefix).expanduser()
+    existing = detect_existing_state(prefix_default)
+
+    def make_page_box(spacing: int = 12, pad_top: int = 20, pad_bottom: int = 16) -> Gtk.Box:
+        b = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=spacing)
+        b.set_margin_start(28)
+        b.set_margin_end(28)
+        b.set_margin_top(pad_top)
+        b.set_margin_bottom(pad_bottom)
+        return b
+
+    pages_for_padding: list[Gtk.Box] = []
+
+    # ---------- Screen 1: Welcome ----------
+    p_welcome = make_page_box(spacing=16, pad_top=24, pad_bottom=20)
+    pages_for_padding.append(p_welcome)
+
+    w_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    w_title = Gtk.Label(label="Welcome to kiviTuner Setup")
+    w_title.set_xalign(0)
+    w_title.set_line_wrap(True)
+    w_title.set_width_chars(16)
+    w_title.get_style_context().add_class("kivi-page-title")
+    w_sub = Gtk.Label(label="Automotive ECU calibration and diagnostics workstation.")
+    w_sub.set_xalign(0)
+    w_sub.set_line_wrap(True)
+    w_sub.set_width_chars(16)
+    w_sub.get_style_context().add_class("kivi-page-sub")
+    w_desc = Gtk.Label(
+        label=(
+            "Choose how to install kiviTuner. Your existing ECU calibration files, "
+            "custom Blind V3 rulepacks, and application settings will be preserved."
+        )
+    )
+    w_desc.set_xalign(0)
+    w_desc.set_line_wrap(True)
+    w_desc.set_width_chars(16)
+    w_desc.set_margin_top(4)
+    w_desc.get_style_context().add_class("kivi-body")
+    w_hdr.pack_start(w_title, False, False, 0)
+    w_hdr.pack_start(w_sub, False, False, 0)
+    w_hdr.pack_start(w_desc, False, False, 0)
+    p_welcome.pack_start(w_hdr, False, False, 0)
+
+    w_env_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    w_env_card.get_style_context().add_class("kivi-card")
+    env_heading = Gtk.Label(label="Detected Environment & Preservation Targets")
+    env_heading.set_xalign(0)
+    env_heading.get_style_context().add_class("kivi-section-lbl")
+    w_env_card.pack_start(env_heading, False, False, 0)
+
+    env_rows = [
+        ("Existing Binary", str(existing.installed_binary) if existing.installed_binary else "None detected (clean install)"),
+        ("Calibration Data", f"{existing.user_data_dir}  (preserved)"),
+        ("App Preferences", f"{existing.user_config_dir}  (preserved)"),
+        (
+            "Blind V3 Rulepack",
+            "Custom rulepack_custom_v3.json detected and protected"
+            if existing.custom_rulepack_exists
+            else "Managed cleanly under XDG data directory",
+        ),
+    ]
+    for k_txt, v_txt in env_rows:
+        rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        kl = Gtk.Label(label=k_txt)
+        kl.set_xalign(0)
+        kl.set_size_request(132, -1)
+        kl.get_style_context().add_class("kivi-muted")
+        vl = Gtk.Label(label=v_txt)
+        vl.set_xalign(0)
+        vl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        vl.set_width_chars(12)
+        vl.set_selectable(True)
+        vl.get_style_context().add_class("kivi-mono")
+        rbox.pack_start(kl, False, False, 0)
+        rbox.pack_start(vl, True, True, 0)
+        w_env_card.pack_start(rbox, False, False, 0)
+
+    p_welcome.pack_start(w_env_card, False, False, 0)
+
+    w_banner, _, _ = make_status_banner()
+    if existing.installed_binary:
+        w_banner.set_banner(
+            "info",
+            f"Ready to configure installation · Existing installation detected ({existing.installed_binary}); user data and Blind V3 rulepacks will stay intact.",
+        )
+    else:
+        w_banner.set_banner("success", "Ready to configure installation")
+    p_welcome.pack_start(w_banner, False, False, 0)
+    stack.add_named(p_welcome, "welcome")
+
+    # ---------- Screen 2: Installation Options ----------
+    p_options = make_page_box(spacing=11, pad_top=18, pad_bottom=14)
+    pages_for_padding.append(p_options)
+
+    o_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    o_title = Gtk.Label(label="Installation Options")
+    o_title.set_xalign(0)
+    o_title.get_style_context().add_class("kivi-page-title")
+    o_desc = Gtk.Label(label="Configure your installation preferences.")
+    o_desc.set_xalign(0)
+    o_desc.get_style_context().add_class("kivi-page-sub")
+    o_hdr.pack_start(o_title, False, False, 0)
+    o_hdr.pack_start(o_desc, False, False, 0)
+    p_options.pack_start(o_hdr, False, False, 0)
+
+    selected_mode = [
+        "deb"
+        if (args.mode == "deb" or (default_pkg and default_pkg.suffix.lower() == ".deb"))
+        else "appimage"
+    ]
+
+    mode_grid = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+    mode_grid.set_homogeneous(True)
+
+    mode_defs = [
+        (
+            "appimage",
+            "User AppImage Install",
+            "Install for the current user with portable application packaging.",
+            [
+                "No system-wide package installation",
+                "User-level installation",
+                "Support automatic update workflow",
+            ],
+        ),
+        (
+            "deb",
+            "System .deb Package",
+            "Install using the native Debian package manager.",
+            [
+                "Native package integration",
+                "Clean apt/dpkg ownership",
+                "System package management",
+            ],
+        ),
+    ]
+    mode_cards: dict[str, Gtk.Button] = {}
+    mode_dots: dict[str, Gtk.Image] = {}
+
+    for m_id, m_title, m_desc, m_feats in mode_defs:
+        card_btn = Gtk.Button()
+        card_btn.get_style_context().add_class("kivi-mode-card")
+        apply_cursor(card_btn)
+
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        dot_img = Gtk.Image.new_from_pixbuf(radio_glyphs[selected_mode[0] == m_id])
+        dot_img.set_valign(Gtk.Align.CENTER)
+
+        tl = Gtk.Label(label=m_title)
+        tl.set_xalign(0)
+        tl.set_line_wrap(True)
+        tl.set_width_chars(12)
+        tl.get_style_context().add_class("kivi-section-lbl")
+        head.pack_start(dot_img, False, False, 0)
+        head.pack_start(tl, True, True, 0)
+        inner.pack_start(head, False, False, 0)
+
+        dl = Gtk.Label(label=m_desc)
+        dl.set_xalign(0)
+        dl.set_line_wrap(True)
+        dl.set_width_chars(14)
+        dl.get_style_context().add_class("kivi-muted")
+        inner.pack_start(dl, False, False, 0)
+
+        feat_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        feat_box.set_margin_top(2)
+        for ft in m_feats:
+            fl = Gtk.Label(label=f"• {ft}")
+            fl.set_xalign(0)
+            fl.set_line_wrap(True)
+            fl.set_width_chars(14)
+            fl.get_style_context().add_class("kivi-muted")
+            feat_box.pack_start(fl, False, False, 0)
+        inner.pack_start(feat_box, False, False, 0)
+
+        card_btn.add(inner)
+        mode_cards[m_id] = card_btn
+        mode_dots[m_id] = dot_img
+        mode_grid.pack_start(card_btn, True, True, 0)
+
+    p_options.pack_start(mode_grid, False, False, 0)
+
+    # Package & Install Directory Card
+    dir_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
+    dir_card.get_style_context().add_class("kivi-card-compact")
+
+    pkg_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    pkg_lbl = Gtk.Label(label="Package Archive (.AppImage or .deb)")
+    pkg_lbl.set_xalign(0)
+    pkg_lbl.get_style_context().add_class("kivi-section-lbl")
+    pkg_status_lbl = Gtk.Label(label="")
+    pkg_status_lbl.set_xalign(1)
+    pkg_status_lbl.get_style_context().add_class("kivi-mono-muted")
+    pkg_hdr_row.pack_start(pkg_lbl, True, True, 0)
+    pkg_hdr_row.pack_end(pkg_status_lbl, False, False, 0)
+    dir_card.pack_start(pkg_hdr_row, False, False, 0)
+
+    pkg_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    pkg_entry = Gtk.Entry()
+    pkg_entry.set_width_chars(10)
+    pkg_entry.get_style_context().add_class("kivi-entry")
+    pkg_entry.set_placeholder_text("Select kiviTuner .AppImage or .deb package...")
+    if default_pkg:
+        pkg_entry.set_text(str(default_pkg))
+    pkg_browse = Gtk.Button(label="Browse...")
+    pkg_browse.get_style_context().add_class("kivi-btn-secondary")
+    apply_cursor(pkg_browse)
+    pkg_row.pack_start(pkg_entry, True, True, 0)
+    pkg_row.pack_end(pkg_browse, False, False, 0)
+    dir_card.pack_start(pkg_row, False, False, 0)
+
+    dir_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    dir_hdr_row.set_margin_top(2)
+    dir_lbl = Gtk.Label(label="Install Directory")
+    dir_lbl.set_xalign(0)
+    dir_lbl.get_style_context().add_class("kivi-section-lbl")
+    disk_lbl = Gtk.Label(label="")
+    disk_lbl.set_xalign(1)
+    disk_lbl.get_style_context().add_class("kivi-mono-muted")
+    dir_hdr_row.pack_start(dir_lbl, True, True, 0)
+    dir_hdr_row.pack_end(disk_lbl, False, False, 0)
+    dir_card.pack_start(dir_hdr_row, False, False, 0)
+
+    prefix_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    prefix_entry = Gtk.Entry()
+    prefix_entry.set_width_chars(10)
+    prefix_entry.get_style_context().add_class("kivi-entry")
+    prefix_entry.set_text(str(prefix_default))
+    prefix_browse = Gtk.Button(label="Browse...")
+    prefix_browse.get_style_context().add_class("kivi-btn-secondary")
+    apply_cursor(prefix_browse)
+    prefix_row.pack_start(prefix_entry, True, True, 0)
+    prefix_row.pack_end(prefix_browse, False, False, 0)
+    dir_card.pack_start(prefix_row, False, False, 0)
+
+    val_banner, _, _ = make_status_banner()
+    dir_card.pack_start(val_banner, False, False, 0)
+    p_options.pack_start(dir_card, False, False, 0)
+
+    # Optional Components Card
+    comp_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
+    comp_card.get_style_context().add_class("kivi-card-compact")
+    comp_hdr = Gtk.Label(label="Optional Components")
+    comp_hdr.set_xalign(0)
+    comp_hdr.get_style_context().add_class("kivi-section-lbl")
+    comp_card.pack_start(comp_hdr, False, False, 0)
+
+    def make_check_row(title: str, desc: str, active: bool) -> Gtk.CheckButton:
+        cb = Gtk.CheckButton()
+        cb.set_active(active)
+        cb.get_style_context().add_class("kivi-check")
+        apply_cursor(cb)
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box.set_margin_start(4)
+        t = Gtk.Label(label=title)
+        t.set_xalign(0)
+        t.get_style_context().add_class("kivi-section-lbl")
+        d = Gtk.Label(label=desc)
+        d.set_xalign(0)
+        d.set_ellipsize(Pango.EllipsizeMode.END)
+        d.set_width_chars(4)
+        d.get_style_context().add_class("kivi-muted")
+        box.pack_start(t, False, False, 0)
+        box.pack_start(d, True, True, 0)
+        cb.add(box)
+        return cb
+
+    chk_desktop = make_check_row(
+        "Create Desktop Shortcut",
+        "Launch kiviTuner directly from your desktop.",
+        not args.no_shortcut,
+    )
+    chk_mime = make_check_row(
+        "Register File Associations",
+        "Open .kiviproj, .xdf, .ols and .a2l files directly in kiviTuner.",
+        not args.no_mime,
+    )
+    chk_sha = make_check_row(
+        "Verify Package Integrity",
+        "Verify SHA-256 against SHA256SUMS.txt when available.",
+        not args.skip_sha256,
+    )
+    comp_card.pack_start(chk_desktop, False, False, 0)
+    comp_card.pack_start(chk_mime, False, False, 0)
+    comp_card.pack_start(chk_sha, False, False, 0)
+    p_options.pack_start(comp_card, False, False, 0)
+    stack.add_named(p_options, "options")
+
+    # ---------- Screen 3: Installation Progress ----------
+    p_progress = make_page_box(spacing=14, pad_top=22, pad_bottom=16)
+    pages_for_padding.append(p_progress)
+
+    pr_hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+    pr_title = Gtk.Label(label="Installing kiviTuner")
+    pr_title.set_xalign(0)
+    pr_title.get_style_context().add_class("kivi-page-title")
+    pr_desc = Gtk.Label(label="Please wait while the application is being installed.")
+    pr_desc.set_xalign(0)
+    pr_desc.set_line_wrap(True)
+    pr_desc.set_width_chars(16)
+    pr_desc.get_style_context().add_class("kivi-page-sub")
+    pr_hdr.pack_start(pr_title, False, False, 0)
+    pr_hdr.pack_start(pr_desc, False, False, 0)
+    p_progress.pack_start(pr_hdr, False, False, 0)
+
+    pr_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    pr_card.get_style_context().add_class("kivi-card")
+
+    pr_stage_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    pr_stage_lbl = Gtk.Label(label="Preparing Installation...")
+    pr_stage_lbl.set_xalign(0)
+    pr_stage_lbl.get_style_context().add_class("kivi-section-lbl")
+    pr_metrics_lbl = Gtk.Label(label="0%   ·   Elapsed 00:00.0")
+    pr_metrics_lbl.set_xalign(1)
+    pr_metrics_lbl.get_style_context().add_class("kivi-mono-muted")
+    pr_stage_row.pack_start(pr_stage_lbl, True, True, 0)
+    pr_stage_row.pack_end(pr_metrics_lbl, False, False, 0)
+    pr_card.pack_start(pr_stage_row, False, False, 0)
+
+    pr_bar = Gtk.ProgressBar()
+    pr_bar.get_style_context().add_class("kivi-progress")
+    pr_bar.set_fraction(0.0)
+    pr_card.pack_start(pr_bar, False, False, 0)
+
+    pr_op_lbl = Gtk.Label(label="Initializing pre-flight checks...")
+    pr_op_lbl.set_xalign(0)
+    pr_op_lbl.set_line_wrap(True)
+    pr_op_lbl.set_width_chars(16)
+    pr_op_lbl.get_style_context().add_class("kivi-body")
+    pr_card.pack_start(pr_op_lbl, False, False, 0)
+
+    pr_status_banner, _, _ = make_status_banner()
+    pr_card.pack_start(pr_status_banner, False, False, 0)
+    p_progress.pack_start(pr_card, False, False, 0)
+
+    log_expander = Gtk.Expander(label="Installation Log")
+    log_expander.set_expanded(False)
+    apply_cursor(log_expander)
+    log_frame = Gtk.ScrolledWindow()
+    log_frame.get_style_context().add_class("kivi-log-frame")
+    log_frame.set_min_content_height(156)
+    log_frame.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+    log_view = Gtk.TextView()
+    log_view.set_editable(False)
+    log_view.set_cursor_visible(False)
+    log_view.set_left_margin(10)
+    log_view.set_right_margin(10)
+    log_view.set_top_margin(8)
+    log_view.set_bottom_margin(8)
+    log_view.get_style_context().add_class("kivi-log")
+    log_buf = log_view.get_buffer()
+    log_frame.add(log_view)
+    log_expander.add(log_frame)
+    p_progress.pack_start(log_expander, True, True, 0)
+    stack.add_named(p_progress, "progress")
+
+    # ---------- Screen 4: Finish ----------
+    p_complete = make_page_box(spacing=16, pad_top=24, pad_bottom=18)
+    pages_for_padding.append(p_complete)
+
+    def render_finish_emblem(ctx, _w, _h) -> None:
+        ctx.arc(22, 22, 20, 0, math.tau)
+        ctx.set_source_rgb(*_hex_rgb(c["success_bg"]))
+        ctx.fill_preserve()
+        ctx.set_source_rgb(*_hex_rgb(c["success"]))
+        ctx.set_line_width(1.8)
+        ctx.stroke()
+        ctx.move_to(13.5, 22.5)
+        ctx.line_to(19.5, 28.5)
+        ctx.line_to(30.5, 16.5)
+        ctx.set_line_width(2.4)
+        ctx.stroke()
+
+    fn_hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    fn_badge = Gtk.Image.new_from_pixbuf(pixbuf_from_cairo(44, 44, render_finish_emblem))
+    fn_badge.set_valign(Gtk.Align.CENTER)
+
+    fn_titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+    fn_title = Gtk.Label(label="kiviTuner Installed Successfully")
+    fn_title.set_xalign(0)
+    fn_title.set_line_wrap(True)
+    fn_title.set_width_chars(16)
+    fn_title.get_style_context().add_class("kivi-page-title")
+    fn_desc = Gtk.Label(label="Your ECU Calibration & Diagnostics Studio is ready.")
+    fn_desc.set_xalign(0)
+    fn_desc.set_line_wrap(True)
+    fn_desc.set_width_chars(16)
+    fn_desc.get_style_context().add_class("kivi-page-sub")
+    fn_titles.pack_start(fn_title, False, False, 0)
+    fn_titles.pack_start(fn_desc, False, False, 0)
+    fn_hdr_row.pack_start(fn_badge, False, False, 0)
+    fn_hdr_row.pack_start(fn_titles, True, True, 0)
+    p_complete.pack_start(fn_hdr_row, False, False, 0)
+
+    fn_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    fn_card.get_style_context().add_class("kivi-card")
+    fn_card_hdr = Gtk.Label(label="Installation Summary")
+    fn_card_hdr.set_xalign(0)
+    fn_card_hdr.get_style_context().add_class("kivi-section-lbl")
+    fn_card.pack_start(fn_card_hdr, False, False, 0)
+
+    fn_summary_vals: dict[str, Gtk.Label] = {}
+    for key_id, key_label in (
+        ("version", "Installed Version"),
+        ("mode", "Installation Mode"),
+        ("location", "Installation Location"),
+        ("checksum", "Package Integrity"),
+        ("integration", "Desktop & File Types"),
+        ("userdata", "User Data & Rulepacks"),
+        ("elapsed", "Elapsed Time"),
+    ):
+        rbox = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        kl = Gtk.Label(label=key_label)
+        kl.set_xalign(0)
+        kl.set_size_request(152, -1)
+        kl.get_style_context().add_class("kivi-muted")
+        vl = Gtk.Label(label="-")
+        vl.set_xalign(0)
+        vl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+        vl.set_width_chars(12)
+        vl.set_selectable(True)
+        vl.get_style_context().add_class("kivi-mono")
+        rbox.pack_start(kl, False, False, 0)
+        rbox.pack_start(vl, True, True, 0)
+        fn_card.pack_start(rbox, False, False, 0)
+        fn_summary_vals[key_id] = vl
+
+    p_complete.pack_start(fn_card, False, False, 0)
+    fn_banner, _, _ = make_status_banner()
+    p_complete.pack_start(fn_banner, False, False, 0)
+    stack.add_named(p_complete, "complete")
+
+    # ---------- Footer Actions ----------
+    footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    footer.get_style_context().add_class("kivi-footer")
+    footer_inner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    footer_inner.set_margin_start(28)
+    footer_inner.set_margin_end(28)
+    footer_inner.set_margin_top(12)
+    footer_inner.set_margin_bottom(14)
+
+    btn_back = Gtk.Button(label="Back")
+    btn_back.get_style_context().add_class("kivi-btn-secondary")
+    apply_cursor(btn_back)
+
+    btn_next = Gtk.Button(label="Configure Installation")
+    btn_next.get_style_context().add_class("kivi-btn-primary")
+    apply_cursor(btn_next)
+
+    btn_launch = Gtk.Button(label="Launch kiviTuner")
+    btn_launch.get_style_context().add_class("kivi-btn-primary")
+    apply_cursor(btn_launch)
+
+    footer_inner.pack_start(btn_back, False, False, 0)
+    footer_inner.pack_end(btn_next, False, False, 0)
+    footer_inner.pack_end(btn_launch, False, False, 0)
+    footer.pack_start(footer_inner, True, True, 0)
+    main_pane.pack_end(footer, False, False, 0)
+
+    # ---------- Interactive Wiring & Validation ----------
+    installed_target: list[pathlib.Path | None] = [None]
+    current_page = ["welcome"]
+    install_failed = [False]
+    last_pct = [0]
+
+    def append_log(line: str) -> None:
+        elapsed = max(0.0, time.monotonic() - start_ts[0]) if start_ts[0] > 0 else 0.0
+        entry = f"[{elapsed:05.1f}s] {line}\n"
+        end_it = log_buf.get_end_iter()
+        log_buf.insert(end_it, entry)
+        adj = log_frame.get_vadjustment()
+        if adj is not None:
+            GLib.idle_add(lambda: adj.set_value(adj.get_upper()) or False)
+
+    def refresh_options_validation(*_a) -> None:
+        mode = selected_mode[0]
+        is_app = mode == "appimage"
+        prefix_entry.set_sensitive(is_app)
+        prefix_browse.set_sensitive(is_app)
+
+        for mid, card in mode_cards.items():
+            sctx = card.get_style_context()
+            selected = mid == mode
+            if selected:
+                sctx.add_class("selected")
+            else:
+                sctx.remove_class("selected")
+            mode_dots[mid].set_from_pixbuf(radio_glyphs[selected])
+
+        res = validate_install_inputs(mode, pkg_entry.get_text(), prefix_entry.get_text())
+
+        pkg_status_lbl.set_text(
+            format_bytes(res.package_bytes) if res.package_bytes is not None else "No package selected"
+        )
+        disk_lbl.set_text(
+            f"{format_bytes(res.free_bytes)} free" if res.free_bytes is not None else "Disk info unavailable"
+        )
+
+        pkg_text = pkg_entry.get_text().strip()
+        ver_pill.set_text(f"v{detect_installer_version(pathlib.Path(pkg_text) if pkg_text else None)}")
+
+        if not res.package_valid:
+            val_banner.set_banner("warning" if not pkg_text else "error", res.package_msg)
+        elif not res.dir_valid:
+            val_banner.set_banner("error", res.dir_msg)
+        else:
+            val_banner.set_banner("success", f"{res.package_msg}  ·  {res.dir_msg}")
+
+        if current_page[0] == "options":
+            btn_next.set_sensitive(res.valid)
+
+    for mid, card_btn in mode_cards.items():
+        card_btn.connect("clicked", lambda _b, m=mid: (selected_mode.__setitem__(0, m), refresh_options_validation()))
+
+    def on_browse_pkg(_b) -> None:
+        dlg = Gtk.FileChooserDialog(
+            title="Select kiviTuner Package", parent=win, action=Gtk.FileChooserAction.OPEN
+        )
+        dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        flt = Gtk.FileFilter()
+        flt.set_name("kiviTuner Linux Packages (*.AppImage, *.deb)")
+        flt.add_pattern("*.AppImage")
+        flt.add_pattern("*.deb")
+        dlg.add_filter(flt)
+        if dlg.run() == Gtk.ResponseType.OK:
+            chosen = dlg.get_filename()
+            if chosen:
+                pkg_entry.set_text(chosen)
+                selected_mode[0] = "deb" if chosen.lower().endswith(".deb") else "appimage"
+                refresh_options_validation()
+        dlg.destroy()
+
+    def on_browse_dir(_b) -> None:
+        dlg = Gtk.FileChooserDialog(
+            title="Select Install Directory", parent=win, action=Gtk.FileChooserAction.SELECT_FOLDER
+        )
+        dlg.add_buttons(Gtk.STOCK_CANCEL, Gtk.ResponseType.CANCEL, Gtk.STOCK_OPEN, Gtk.ResponseType.OK)
+        cur_dir = nearest_existing_dir(pathlib.Path(prefix_entry.get_text().strip() or str(prefix_default)))
+        if cur_dir:
+            dlg.set_current_folder(str(cur_dir))
+        if dlg.run() == Gtk.ResponseType.OK:
+            chosen = dlg.get_filename()
+            if chosen:
+                prefix_entry.set_text(chosen)
+                refresh_options_validation()
+        dlg.destroy()
+
+    pkg_browse.connect("clicked", on_browse_pkg)
+    prefix_browse.connect("clicked", on_browse_dir)
+    pkg_entry.connect("changed", refresh_options_validation)
+    prefix_entry.connect("changed", refresh_options_validation)
+
+    def sync_nav(page_name: str) -> None:
+        current_page[0] = page_name
+        stack.set_visible_child_name(page_name)
+
+        if page_name == "welcome":
+            step_states["welcome"] = "active"
+            step_states["options"] = "pending"
+            step_states["progress"] = "pending"
+            step_states["complete"] = "pending"
+            top_step_lbl.set_text("STEP 1 OF 4  ·  WELCOME")
+            btn_back.set_visible(False)
+            btn_launch.set_visible(False)
+            btn_next.set_visible(True)
+            btn_next.set_sensitive(True)
+            btn_next.set_label("Configure Installation")
+        elif page_name == "options":
+            step_states["welcome"] = "completed"
+            step_states["options"] = "active"
+            step_states["progress"] = "pending"
+            step_states["complete"] = "pending"
+            top_step_lbl.set_text("STEP 2 OF 4  ·  INSTALLATION OPTIONS")
+            btn_back.set_visible(True)
+            btn_back.set_sensitive(True)
+            btn_back.set_label("Back")
+            btn_launch.set_visible(False)
+            btn_next.set_visible(True)
+            btn_next.set_label("Install kiviTuner")
+            refresh_options_validation()
+        elif page_name == "progress":
+            step_states["welcome"] = "completed"
+            step_states["options"] = "completed"
+            step_states["progress"] = "error" if install_failed[0] else "active"
+            step_states["complete"] = "pending"
+            top_step_lbl.set_text("STEP 3 OF 4  ·  INSTALLATION")
+            btn_launch.set_visible(False)
+            if install_failed[0]:
+                btn_back.set_visible(True)
+                btn_back.set_sensitive(True)
+                btn_back.set_label("Back to Options")
+                btn_next.set_visible(True)
+                btn_next.set_sensitive(True)
+                btn_next.set_label("Retry Install")
+            else:
+                btn_back.set_visible(False)
+                btn_next.set_visible(False)
+        else:
+            step_states["welcome"] = "completed"
+            step_states["options"] = "completed"
+            step_states["progress"] = "completed"
+            step_states["complete"] = "completed"
+            top_step_lbl.set_text("STEP 4 OF 4  ·  COMPLETE")
+            btn_back.set_visible(False)
+            tgt = installed_target[0]
+            can_launch = bool(tgt and tgt.exists() and os.access(tgt, os.X_OK) and not args.dry_run)
+            btn_launch.set_visible(can_launch)
+            btn_launch.set_sensitive(can_launch)
+            btn_next.set_visible(True)
+            btn_next.set_sensitive(True)
+            btn_next.set_label("Close Installer")
+            # Keep secondary emphasis on Close when Launch is the primary CTA
+            nctx = btn_next.get_style_context()
+            if can_launch:
+                nctx.remove_class("kivi-btn-primary")
+                nctx.add_class("kivi-btn-secondary")
+            else:
+                nctx.remove_class("kivi-btn-secondary")
+                nctx.add_class("kivi-btn-primary")
+
+        if page_name != "complete":
+            nctx = btn_next.get_style_context()
+            nctx.remove_class("kivi-btn-secondary")
+            nctx.add_class("kivi-btn-primary")
+
+        refresh_stepper()
+
+    def start_installation() -> None:
+        if is_installing[0]:
+            return
+        res = validate_install_inputs(selected_mode[0], pkg_entry.get_text(), prefix_entry.get_text())
+        if not res.valid:
+            refresh_options_validation()
+            return
+
+        is_installing[0] = True
+        install_failed[0] = False
+        last_pct[0] = 0
+        start_ts[0] = time.monotonic()
+
+        pctx = pr_bar.get_style_context()
+        pctx.remove_class("ok")
+        pctx.remove_class("err")
+        pr_bar.set_fraction(0.0)
+        pr_title.set_text("Installing kiviTuner")
+        pr_desc.set_text("Please wait while the application is being installed.")
+        pr_stage_lbl.set_text("Pre-flight Validation")
+        pr_metrics_lbl.set_text("0%   ·   Elapsed 00:00.0")
+        pr_op_lbl.set_text("Checking existing installation and user data...")
+        pr_status_banner.set_banner("info", "Existing user calibration projects & Blind V3 rulepacks remain untouched.")
+        log_buf.set_text("")
+        sync_nav("progress")
+
+        def tick_elapsed() -> bool:
+            if not is_installing[0]:
+                return False
+            el = max(0.0, time.monotonic() - start_ts[0])
+            pr_metrics_lbl.set_text(f"{last_pct[0]}%   ·   Elapsed {int(el // 60):02d}:{el % 60:04.1f}")
+            return True
+
+        GLib.timeout_add(100, tick_elapsed)
+
+        raw_pkg = pkg_entry.get_text().strip()
+        plan = InstallPlan(
+            mode=selected_mode[0],
+            package_path=pathlib.Path(raw_pkg).expanduser() if raw_pkg else None,
+            prefix=pathlib.Path(prefix_entry.get_text().strip() or str(prefix_default)).expanduser(),
+            create_desktop_shortcut=chk_desktop.get_active(),
+            register_mime=chk_mime.get_active(),
+            verify_sha256=chk_sha.get_active(),
+            dry_run=args.dry_run,
+        )
+
+        def worker() -> None:
+            def on_prog(pct: int, msg: str) -> None:
+                def apply_p() -> bool:
+                    last_pct[0] = pct
+                    pr_bar.set_fraction(max(0.0, min(1.0, pct / 100.0)))
+                    pr_op_lbl.set_text(msg)
+                    el = max(0.0, time.monotonic() - start_ts[0])
+                    pr_metrics_lbl.set_text(f"{pct}%   ·   Elapsed {int(el // 60):02d}:{el % 60:04.1f}")
+                    return False
+
+                GLib.idle_add(apply_p)
+
+            def on_stage(stage: str) -> None:
+                GLib.idle_add(lambda s=stage: (pr_stage_lbl.set_text(s), False)[1])
+
+            def on_log(line: str) -> None:
+                GLib.idle_add(lambda l=line: (append_log(l), False)[1])
+
+            ok, msg, target = execute_install(plan, on_prog, log_cb=on_log, stage_cb=on_stage)
+
+            def finish() -> bool:
+                is_installing[0] = False
+                el = max(0.0, time.monotonic() - start_ts[0])
+                elapsed_str = f"{int(el // 60):02d}:{el % 60:04.1f}"
+                if ok:
+                    pctx.add_class("ok")
+                    pr_bar.set_fraction(1.0)
+                    installed_target[0] = target
+                    fn_summary_vals["version"].set_text(f"v{detect_installer_version(plan.package_path)}")
+                    fn_summary_vals["mode"].set_text(
+                        "System .deb Package (apt/dpkg)" if plan.mode == "deb" else "User AppImage Install"
+                    )
+                    fn_summary_vals["location"].set_text(str(target or res.resolved_target or "System managed"))
+                    fn_summary_vals["checksum"].set_text(
+                        "SHA-256 verified when SHA256SUMS.txt present" if plan.verify_sha256 else "Skipped"
+                    )
+                    if plan.mode == "deb":
+                        integ = "Managed cleanly by dpkg/apt hooks"
+                    else:
+                        parts = ["Application menu"]
+                        if plan.create_desktop_shortcut:
+                            parts.append("Desktop shortcut")
+                        if plan.register_mime:
+                            parts.append("MIME types")
+                        integ = " · ".join(parts)
+                    fn_summary_vals["integration"].set_text(integ)
+                    fn_summary_vals["userdata"].set_text(f"Preserved at {existing.user_data_dir}")
+                    fn_summary_vals["elapsed"].set_text(elapsed_str)
+                    fn_banner.set_banner("success", msg)
+                    sync_nav("complete")
+                else:
+                    install_failed[0] = True
+                    pctx.add_class("err")
+                    pr_title.set_text("Installation Failed")
+                    pr_desc.set_text("No partial changes were kept; existing installation and user data remain safe.")
+                    pr_stage_lbl.set_text("Operation Aborted")
+                    pr_op_lbl.set_text(msg)
+                    pr_status_banner.set_banner("error", msg)
+                    log_expander.set_expanded(True)
+                    sync_nav("progress")
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def on_back(_b) -> None:
+        if current_page[0] in ("options", "progress") and not is_installing[0]:
+            install_failed[0] = False
+            sync_nav("welcome" if current_page[0] == "options" else "options")
+
+    def on_next(_b) -> None:
+        if current_page[0] == "welcome":
+            sync_nav("options")
+        elif current_page[0] in ("options", "progress"):
+            start_installation()
+        elif current_page[0] == "complete":
+            attempt_close()
+
+    def on_launch(_b) -> None:
+        tgt = installed_target[0]
+        if tgt and tgt.exists():
+            subprocess.Popen([str(tgt)], start_new_session=True)
+            attempt_close()
+
+    btn_back.connect("clicked", on_back)
+    btn_next.connect("clicked", on_next)
+    btn_launch.connect("clicked", on_launch)
+
+    # Responsive sidebar & panel reflow for narrow/compact windows (down to 760x560)
+    last_layout_state = [None]
+    pending_resize = [0]
+
+    def apply_responsive_layout(width: int, height: int) -> bool:
+        pending_resize[0] = 0
+        narrow = width < 900
+        short = height < 640
+        stack_cards = width < 860
+        sw = max(204, min(352, int(width * (0.27 if narrow else 0.32))))
+        state_key = (narrow, short, stack_cards, sw)
+        if state_key == last_layout_state[0]:
+            return False
+        last_layout_state[0] = state_key
+
+        sidebar.set_size_request(sw, -1)
+        is_compact_stepper[0] = narrow
+        for sid, _, _ in STEP_DEFINITIONS:
+            step_widgets[sid]["desc"].set_visible(not narrow)
+        refresh_stepper()
+        ecu_wrap.set_visible(not narrow and not short)
+        brand_sub.set_visible(not narrow)
+        tech_lbl.set_visible(not narrow)
+        mode_grid.set_orientation(Gtk.Orientation.VERTICAL if stack_cards else Gtk.Orientation.HORIZONTAL)
+        pad_x = 18 if narrow else 28
+        for pb in pages_for_padding:
+            pb.set_margin_start(pad_x)
+            pb.set_margin_end(pad_x)
+        footer_inner.set_margin_start(pad_x)
+        footer_inner.set_margin_end(pad_x)
+        top_meta.set_margin_start(pad_x)
+        return False
+
+    def on_win_resize(_widget: Gtk.Widget, alloc) -> None:
+        if pending_resize[0]:
+            GLib.source_remove(pending_resize[0])
+        pending_resize[0] = GLib.idle_add(apply_responsive_layout, alloc.width, alloc.height)
+
+    win.connect("size-allocate", on_win_resize)
+
+    def on_key_press(_w, ev) -> bool:
+        if ev.keyval == Gdk.KEY_Escape:
+            attempt_close()
+            return True
+        return False
+
+    win.connect("key-press-event", on_key_press)
+
+    win.show_all()
+    refresh_options_validation()
+    sync_nav("welcome")
+
+    if args.screenshot_dir:
+        out_dir = pathlib.Path(args.screenshot_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        # Prevent mid-crossfade bleed-through during rapid headless page transitions
+        stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        stack.set_transition_duration(0)
+
+        def pump(cycles: int = 10) -> None:
+            for _ in range(cycles):
+                while Gtk.events_pending():
+                    Gtk.main_iteration()
+                time.sleep(0.025)
+
+        def capture(name: str, w: int = target_w, h: int = target_h) -> None:
+            apply_responsive_layout(w, h)
+            pump(4)
+            win.resize(w, h)
+            for _ in range(20):
+                while Gtk.events_pending():
+                    Gtk.main_iteration()
+                gdk_win = win.get_window()
+                if gdk_win and gdk_win.get_width() == w and gdk_win.get_height() == h:
+                    break
+                time.sleep(0.025)
+            gdk_win = win.get_window()
+            if gdk_win:
+                cw, ch = gdk_win.get_width(), gdk_win.get_height()
+                apply_x11_rounded_shape(gdk_win, cw, ch, current_radius())
+                pump(4)
+                pb = Gdk.pixbuf_get_from_window(gdk_win, 0, 0, cw, ch)
+                if pb:
+                    out_png = out_dir / f"{name}.png"
+                    pb.savev(str(out_png), "png", [], [])
+                    round_pixbuf_corners_rgba(out_png, radius=current_radius())
+
+        capture("wizard_welcome")
+
+        sync_nav("options")
+        capture("wizard_options")
+
+        # Also showcase AppImage selected state + active editable Install Directory
+        with tempfile.TemporaryDirectory() as tmp_pkg_dir:
+            mock_appimg = pathlib.Path(tmp_pkg_dir) / f"kiviTuner_{app_version}_amd64.AppImage"
+            mock_appimg.write_bytes(b"APPIMAGE-PREVIEW-PLACEHOLDER" * 4096)
+            selected_mode[0] = "appimage"
+            pkg_entry.set_text(str(mock_appimg))
+            refresh_options_validation()
+            capture("wizard_options_appimage")
+            # Keep narrow responsive shot clearly readable at 760x560
+            capture("wizard_options_760x560", w=min_w, h=min_h)
+
+        # Progress screen snapshot (62% active + expanded technical log)
+        start_ts[0] = time.monotonic() - 1.4
+        pr_bar.set_fraction(0.62)
+        pr_stage_lbl.set_text("Staging Application Binary")
+        pr_metrics_lbl.set_text("62%   ·   Elapsed 00:01.4")
+        pr_op_lbl.set_text("Verifying SHA-256 digest and staging executable atomically...")
+        pr_status_banner.set_banner("info", "Existing user calibration projects & Blind V3 rulepacks remain untouched.")
+        log_buf.set_text("")
+        for line in (
+            "[00.0s] Mode=appimage | Package=kiviTuner_0.1.4_amd64.AppImage (74.2 MB)",
+            f"[00.1s] Preserved user data path: {existing.user_data_dir}",
+            "[00.6s] SHA-256 verification passed cleanly.",
+            f"[01.4s] Staging AppImage binary -> {prefix_default}/bin/.kivituner.AppImage.part",
+        ):
+            log_buf.insert(log_buf.get_end_iter(), line + "\n")
+        log_expander.set_expanded(True)
+        install_failed[0] = False
+        sync_nav("progress")
+        capture("wizard_progress")
+
+        # Error state snapshot
+        install_failed[0] = True
+        pr_bar.get_style_context().add_class("err")
+        pr_bar.set_fraction(0.25)
+        pr_title.set_text("Installation Failed")
+        pr_desc.set_text("No partial changes were kept; existing installation and user data remain safe.")
+        pr_stage_lbl.set_text("Operation Aborted")
+        pr_metrics_lbl.set_text("25%   ·   Elapsed 00:00.7")
+        pr_op_lbl.set_text("SHA-256 verification failed; upgrade aborted cleanly.")
+        pr_status_banner.set_banner(
+            "error",
+            "SHA-256 verification failed against SHA256SUMS.txt. Existing installation untouched.",
+        )
+        sync_nav("progress")
+        capture("wizard_error")
+        install_failed[0] = False
+        pr_bar.get_style_context().remove_class("err")
+
+        # Complete screen with a real temporary executable file so both buttons show cleanly
+        with tempfile.TemporaryDirectory() as tmp_done:
+            mock_bin = pathlib.Path(tmp_done) / "kivituner.AppImage"
+            mock_bin.write_bytes(b"#!/bin/sh\nexit 0\n")
+            mock_bin.chmod(0o755)
+            installed_target[0] = mock_bin
+            fn_summary_vals["version"].set_text(f"v{app_version}")
+            fn_summary_vals["mode"].set_text("User AppImage Install")
+            fn_summary_vals["location"].set_text(f"{prefix_default}/bin/kivituner.AppImage")
+            fn_summary_vals["checksum"].set_text("SHA-256 verified against SHA256SUMS.txt")
+            fn_summary_vals["integration"].set_text("Application menu · Desktop shortcut · MIME types")
+            fn_summary_vals["userdata"].set_text(f"Preserved at {existing.user_data_dir}")
+            fn_summary_vals["elapsed"].set_text("00:01.8")
+            fn_banner.set_banner(
+                "success",
+                f"Installed to {prefix_default}/bin/kivituner.AppImage cleanly (user data & rulepacks preserved).",
+            )
+            sync_nav("complete")
+            capture("wizard_complete")
+
+        win.destroy()
+        return 0
+
+    Gtk.main()
+    return 0
+
+
+def run_tk_wizard(args: argparse.Namespace) -> int:
+    """Tkinter fallback preserving the two-column dark workstation palette & flow."""
+    import tkinter as tk
+    from tkinter import filedialog, ttk
+
+    c = DESIGN_TOKENS["colors"]
+    root = tk.Tk()
+    root.title("kiviTuner Setup")
+    root.geometry("980x640")
+    root.minsize(DESIGN_TOKENS["min_width"], DESIGN_TOKENS["min_height"])
+    root.configure(bg=c["background"])
+
+    pkg_var = tk.StringVar(value=args.package or str(find_default_package() or ""))
+    prefix_var = tk.StringVar(value=args.prefix)
+    mode_var = tk.StringVar(value=args.mode)
+    status_var = tk.StringVar(value="Ready to configure installation")
+    chk_desk = tk.BooleanVar(value=not args.no_shortcut)
+    chk_mime = tk.BooleanVar(value=not args.no_mime)
+    chk_sha = tk.BooleanVar(value=not args.skip_sha256)
+
+    layout = tk.Frame(root, bg=c["background"])
+    layout.pack(fill="both", expand=True)
+
+    sidebar = tk.Frame(layout, bg=c["sidebar"], width=280, padx=20, pady=20)
+    sidebar.pack(side="left", fill="y")
+    sidebar.pack_propagate(False)
+
+    tk.Label(sidebar, text="kiviTuner", fg=c["text_primary"], bg=c["sidebar"], font=("Sans", 16, "bold")).pack(anchor="w")
+    tk.Label(
+        sidebar,
+        text="ECU Calibration & Diagnostics Studio",
+        fg=c["text_muted"],
+        bg=c["sidebar"],
+        font=("Sans", 9),
+    ).pack(anchor="w", pady=(2, 20))
+
+    step_labels = []
+    for idx, (_sid, title, desc) in enumerate(STEP_DEFINITIONS, start=1):
+        lbl = tk.Label(
+            sidebar,
+            text=f"{idx}. {title}\n    {desc}",
+            fg=c["text_secondary"],
+            bg=c["sidebar"],
+            justify="left",
+            font=("Sans", 9),
+        )
+        lbl.pack(anchor="w", pady=6)
+        step_labels.append(lbl)
+
+    tk.Label(
+        sidebar,
+        text=f"v{detect_installer_version()} · Built with Rust & Tauri",
+        fg=c["text_muted"],
+        bg=c["sidebar"],
+        font=("TkFixedFont", 8),
+    ).pack(side="bottom", anchor="w")
+
+    main = tk.Frame(layout, bg=c["background"], padx=28, pady=24)
+    main.pack(side="right", fill="both", expand=True)
+
+    tk.Label(main, text="kiviTuner Setup", fg=c["text_primary"], bg=c["background"], font=("Sans", 18, "bold")).pack(
+        anchor="w"
+    )
+    tk.Label(
+        main,
+        textvariable=status_var,
+        fg=c["text_secondary"],
+        bg=c["background"],
+        wraplength=580,
+        justify="left",
+    ).pack(anchor="w", pady=(6, 16))
+
+    card = tk.Frame(main, bg=c["surface"], padx=16, pady=14, highlightbackground=c["border"], highlightthickness=1)
+    card.pack(fill="x", pady=(0, 12))
+
+    tk.Radiobutton(
+        card,
+        text="User AppImage Install (~/.local/bin + auto-update workflow)",
+        variable=mode_var,
+        value="appimage",
+        fg=c["text_primary"],
+        bg=c["surface"],
+        selectcolor=c["surface_input"],
+    ).pack(anchor="w")
+    tk.Radiobutton(
+        card,
+        text="System .deb Package (native apt/dpkg ownership)",
+        variable=mode_var,
+        value="deb",
+        fg=c["text_primary"],
+        bg=c["surface"],
+        selectcolor=c["surface_input"],
+    ).pack(anchor="w", pady=(2, 10))
+
+    pkg_row = tk.Frame(card, bg=c["surface"])
+    pkg_row.pack(fill="x", pady=4)
+    tk.Entry(pkg_row, textvariable=pkg_var, bg=c["surface_input"], fg=c["text_primary"], insertbackground=c["primary"]).pack(
+        side="left", fill="x", expand=True
+    )
+    tk.Button(
+        pkg_row,
+        text="Browse...",
+        command=lambda: pkg_var.set(filedialog.askopenfilename() or pkg_var.get()),
+        bg=c["surface_elevated"],
+        fg=c["text_primary"],
+    ).pack(side="right", padx=(8, 0))
+
+    dir_row = tk.Frame(card, bg=c["surface"])
+    dir_row.pack(fill="x", pady=4)
+    tk.Entry(dir_row, textvariable=prefix_var, bg=c["surface_input"], fg=c["text_primary"], insertbackground=c["primary"]).pack(
+        side="left", fill="x", expand=True
+    )
+    tk.Button(
+        dir_row,
+        text="Folder...",
+        command=lambda: prefix_var.set(filedialog.askdirectory() or prefix_var.get()),
+        bg=c["surface_elevated"],
+        fg=c["text_primary"],
+    ).pack(side="right", padx=(8, 0))
+
+    for text, var in (
+        ("Create Desktop Shortcut", chk_desk),
+        ("Register File Associations (.kiviproj, .xdf, .ols, .a2l)", chk_mime),
+        ("Verify Package Integrity (SHA256SUMS.txt)", chk_sha),
+    ):
+        tk.Checkbutton(
+            card, text=text, variable=var, fg=c["text_secondary"], bg=c["surface"], selectcolor=c["surface_input"]
+        ).pack(anchor="w", pady=1)
+
+    prog = ttk.Progressbar(main, maximum=100)
+    prog.pack(fill="x", pady=14)
+
+    def start_install() -> None:
+        step_labels[2].config(fg=c["primary"])
+        plan = InstallPlan(
+            mode=mode_var.get(),
+            package_path=pathlib.Path(pkg_var.get()) if pkg_var.get().strip() else None,
+            prefix=pathlib.Path(prefix_var.get()).expanduser(),
+            create_desktop_shortcut=chk_desk.get(),
+            register_mime=chk_mime.get(),
+            verify_sha256=chk_sha.get(),
+            dry_run=args.dry_run,
+        )
+        ok, msg, _ = execute_install(plan, lambda p, m: (prog.configure(value=p), status_var.set(m)))
+        status_var.set(msg)
+        if ok:
+            step_labels[2].config(fg=c["success"])
+            step_labels[3].config(fg=c["success"])
+        else:
+            step_labels[2].config(fg=c["error"])
+            prog.configure(value=0)
+
+    btns = tk.Frame(main, bg=c["background"])
+    btns.pack(fill="x", side="bottom")
+    tk.Button(btns, text="Install kiviTuner", command=start_install, bg=c["primary"], fg=c["primary_ink"], padx=14, pady=8).pack(
+        side="right"
+    )
+    tk.Button(btns, text="Close Installer", command=root.destroy, bg=c["surface_elevated"], fg=c["text_primary"], padx=14, pady=8).pack(
+        side="right", padx=8
+    )
+    root.bind("<Escape>", lambda _e: root.destroy())
+    root.mainloop()
+    return 0
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Standalone kiviTuner Linux workstation installer")
+    p.add_argument("--package", help="Path to .AppImage or .deb package")
+    p.add_argument("--prefix", default=str(pathlib.Path.home() / ".local"), help="User install prefix")
+    p.add_argument("--mode", choices=("appimage", "deb"), default="appimage")
+    p.add_argument("--yes", action="store_true", help="Run non-interactively")
+    p.add_argument("--dry-run", action="store_true", help="Validate without modifying disk")
+    p.add_argument("--self-check", action="store_true", help="Verify environment & print status")
+    p.add_argument("--no-shortcut", action="store_true", help="Skip ~/Desktop shortcut")
+    p.add_argument("--no-mime", action="store_true", help="Skip MIME XML registration")
+    p.add_argument("--skip-sha256", action="store_true", help="Skip sibling SHA256SUMS check")
+    p.add_argument("--toolkit", choices=("auto", "gtk", "tk"), default="auto")
+    p.add_argument("--screenshot-dir", help="Render GTK wizard screenshots headlessly")
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    if args.self_check:
+        st = detect_existing_state(pathlib.Path(args.prefix).expanduser())
+        print(
+            f"kivituner-setup ok | existing={st.installed_binary} | "
+            f"data_dir={st.user_data_dir} | has_user_data={st.has_user_data}"
+        )
+        return 0
+
+    if args.yes:
+        plan = InstallPlan(
+            mode=args.mode,
+            package_path=pathlib.Path(args.package) if args.package else None,
+            prefix=pathlib.Path(args.prefix).expanduser(),
+            create_desktop_shortcut=not args.no_shortcut,
+            register_mime=not args.no_mime,
+            verify_sha256=not args.skip_sha256,
+            dry_run=args.dry_run,
+        )
+        ok, msg, _ = execute_install(plan, lambda p, m: print(f"[{p}%] {m}"))
+        print(msg)
+        return 0 if ok else 1
+
+    if args.toolkit != "tk":
+        try:
+            return run_gtk_wizard(args)
+        except Exception as exc:
+            if args.toolkit == "gtk":
+                print(f"GTK launch failed: {exc}", file=sys.stderr)
+                return 1
+    return run_tk_wizard(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

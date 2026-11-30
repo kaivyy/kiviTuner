@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kiviproj">
+    <comment>kiviTuner Calibration Project</comment>
+    <glob pattern="*.kiviproj"/>
+  </mime-type>
+  <mime-type type="application/x-tunerpro-xdf">
+    <comment>TunerPro XDF Calibration Definition</comment>
+    <glob pattern="*.xdf"/>
+  </mime-type>
+  <mime-type type="application/x-winols-ols">
+    <comment>OLS Calibration Project</comment>
+    <glob pattern="*.ols"/>
+  </mime-type>
+  <mime-type type="application/x-ecu-a2l">
+    <comment>ASAP2 A2L Calibration Description</comment>
+    <glob pattern="*.a2l"/>
+  </mime-type>
+</mime-info>

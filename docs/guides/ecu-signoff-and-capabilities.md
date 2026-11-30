@@ -6,78 +6,89 @@ This engineering document provides the current production sign-off status for **
 
 ## 1. Checksum & Flashing Sign-Off Matrix (English)
 
-Every registered checksum algorithm in `crates/kivi-checksum` (`43` total engines across `crates/kivi-checksum/src/oem/registry.rs` and `crates/kivi-checksum/src/multi_ecu.rs`) carries an explicit `ChecksumCoverage` tier and `flasher_may_be_required` flag enforced by both pre-flash verification (`src-tauri/src/flash_commands/ops.rs`) and `.bin` export gating (`src/lib/exportChecksumGuard.ts`):
+Every registered checksum algorithm in `crates/kivi-checksum` (`55` total engines across `crates/kivi-checksum/src/oem/registry.rs` and `crates/kivi-checksum/src/multi_ecu.rs`) carries an explicit `ChecksumCoverage` tier and `flasher_may_be_required` flag enforced by both pre-flash verification (`src-tauri/src/flash_commands/ops.rs`) and `.bin` export gating (`src/lib/exportChecksumGuard.ts`):
 
-- **`Full` (`21` engines — Offline Sign-Off Ready, `flasher_may_be_required: false`):** All integrity blocks are verified and repaired offline. Export proceeds cleanly when checksum state is `VALID`, and pre-flash auto-repair is enabled.
-- **`Partial` (`10` engines — Calibration CRC Only, `flasher_may_be_required: true`):** Integrity CRC/ADD blocks are verified or repairable, but manufacturer RSA-1024/2048 signatures, TPROT tuning protection, or boot monitors cannot be signed offline without OEM private keys. Export triggers an explicit confirmation warning, and flashing requires a flasher performing bench/service unlock or RSA bypass.
-- **`Experimental` (`12` engines — Awaiting Silicon Acceptance, `flasher_may_be_required: true`):** Checksum algorithms are implemented and unit-tested against captured binaries, but still lack full physical bench/vehicle flash confirmation.
+- **`Full` (`26` engines — Offline Sign-Off Ready, `flasher_may_be_required: false`):** All integrity blocks are verified and repaired offline. Export proceeds cleanly when checksum state is `VALID`, and pre-flash auto-repair is enabled.
+- **`Partial` (`16` engines — Calibration CRC Only, `flasher_may_be_required: true`):** Integrity CRC/ADD blocks are verified or repairable, but manufacturer RSA-1024/2048 signatures, TPROT tuning protection, or boot monitors cannot be signed offline without OEM private keys. Export triggers an explicit confirmation warning, and flashing requires a flasher performing bench/service unlock or RSA bypass.
+- **`Experimental` (`13` engines — Awaiting Silicon Acceptance, `flasher_may_be_required: true`):** Checksum algorithms are implemented and unit-tested against captured binaries, but still lack full physical bench/vehicle flash confirmation.
 
 ### 1.1 Sign-Off Summary by Vehicle & ECU Family
 
 | Vehicle / ECU Family | Algorithm ID(s) | Coverage Tier | Offline Repair (`repair_oem_by_id`) | RSA / Flasher Requirement | Sign-Off Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Honda / Keihin Moto** (`512/768 KiB`) | `honda_keihin_moto` | `Full` | Supported (+ Save auto-fix `fix_keihin`) | None | **Signed Off (Offline CS)** |
+| **Honda / Keihin Moto** (`48K–1 MiB`) | `honda_keihin_moto` | `Full` | Supported (+ Save auto-fix `fix_keihin`) | None | **Signed Off (Offline CS)** |
 | **Yamaha MT Series** (`MT-25/07/09`) | `yamaha_mt` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **Yamaha Aerox Connected (`RH850` `PBL_RH_TMC`)** | `yamaha_aerox_rh850` | `Experimental` | Supported (`0x080000..0x0BFC00 = 0x695A00A0`) | Boot/RSA checks may apply | **Experimental (Cal CS)** |
 | **Continental M3C (`MC9S12X`, KTM/Husqvarna)** | `continental_m3c` | `Full` | Supported (2-pass `CRC-16/MODBUS`) | None | **Signed Off (Offline CS)** |
 | **Bosch MSE6.0 / MSE8.0** | `bosch_mse6`, `bosch_mse8` | `Full` | Supported | None | **Signed Off (Offline CS)** |
 | **Dell'Orto / Italjet / QH250** | `dellorto_ecm`, `italjet_suzuki`, `qh250` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **BMW Siemens MS42, MS43 (`+ SUM32`), GS20, SMG2** | `bmw_ms42`, `bmw_ms43`, `bmw_gs20`, `bmw_smg2` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **BMW Siemens MS42, MS43 (`+ SUM32`), MS45, MSS52/MSS54, GS20, SMG2 & Classic Motronic** | `bmw_ms42`, `bmw_ms43`, `bmw_ms45`, `bmw_mss54`, `bmw_gs20`, `bmw_smg2`, `bmw_motronic_classic` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **BMW Siemens MSS60 (`E9x M3 S65`)** | `bmw_mss60` | `Partial` | Supported (`5A5A5A5A` IGN/INJ Program IEEE CRC-32) | OEM RSA-1024 & parameter zone preserved | **Partial (Program CS + Flasher RSA Caution)** |
+| **BMW Continental MSD80 / MSD81 (`N54`)** | `bmw_msd80` | `Partial` | Supported (`2 MiB` & `255,744 B` partial `CRC-32/MPEG-2`) | RSA boot zones untouched; flasher caution advised | **Partial (CAL/Program CS + Flasher RSA Caution)** |
+| **PSA Peugeot/Citroen Siemens SID803 / SID803A** | `psa_sid803` | `Partial` | Supported (Boot/Program/Cal `CRC-32/MPEG-2`) | Secondary 64-bit `Cks2` (`@0x1000B0`) external | **Partial (MPEG-2 CS + Flasher Caution)** |
+| **Volvo Bosch Motronic M4.4** | `volvo_m44` | `Full` | Supported (`128 KiB` dual `64 KiB` BE16 sums `@0xFF00`/`@0x1FF00`) | None | **Signed Off (Offline CS)** |
+| **Ford Continental SID208 / SID209** | `ford_sid208_209` | `Partial` | Supported (TriCore `CRC-32/MPEG-2` descriptors + 64-bit MAC) | OEM RSA/TPROT untouched; flasher caution advised | **Partial (CRC + MAC CS + Flasher RSA Caution)** |
 | **GM Delco PCM** (`P01/P59/P08/P10/P12/E38/E39/E92/E54`) | `gm_pcm` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **Bosch EDC15 & EDC16U** | `bosch_edc15`, `bosch_edc16` | `Full` | Supported (`tdi41`, `tdi41v2`, `tdi41_2002`) | None | **Signed Off (Offline CS)** |
-| **VAG Bosch ME7.XX & Haldex** | `vag_me7xx_crc`, `vag_haldex_cal`, `vag_haldex_asw` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **Bosch ME7.x / MED9 Multipoint Tables** | `bosch_multipoint` | `Partial` | Multi-pass (`[start][end][val][~val]`) + baseline repair | ROMSYS/RSA & external/internal flash blocks preserved | **Partial (No RSA Sign)** |
-| **Subaru Denso SH7xxx / Diesel** | `subaru_denso_sh7xxx` | `Full` | Supported | None | **Signed Off (Offline CS)** |
-| **Saab Trionic 5 & Isuzu Transtron** | `saab_trionic5`, `isuzu_transtron` | `Full` | Supported | None | **Signed Off (Offline CS)** |
+| **Bosch EDC15 & EDC16U** | `bosch_edc15`, `bosch_edc16` | `Full` | Supported (`tdi41`, `tdi41v2`, `tdi41_2002`, generalized BMW/Opel/PSA EDC16) | None | **Signed Off (Offline CS)** |
+| **VAG Bosch ME7.XX & Haldex** | `vag_me7xx_crc`, `vag_haldex_cal`, `vag_haldex_asw` | `Full` | Supported (supersedes `bosch_multipoint` in `reconcile_oem_reports`) | None | **Signed Off (Offline CS)** |
+| **Bosch ME7.x / BMW ME7.2 / MED9 Multipoint Tables** | `bosch_multipoint` | `Partial` | Multi-pass (`[start][end][val][~val]`) + interior-table flanking repair | ROMSYS/RSA & external/internal flash blocks preserved | **Partial (No RSA Sign)** |
+| **Subaru / Mazda Denso SH705x / SH725xx** | `subaru_denso_sh7xxx` | `Full` | Supported (`3+` Subaru & `2`-record Mazda SkyActiv-D + Petrol/Diesel auto-mode) | None | **Signed Off (Offline CS)** |
+| **Saab Trionic 5 / Trionic 7 & Isuzu Transtron** | `saab_trionic5`, `saab_trionic7`, `isuzu_transtron` | `Full` | Supported (`T7` TLV footer `0xFB` + `0xF2` XOR sum) | None | **Signed Off (Offline CS)** |
 | **Suzuki Denso RH850** | `suzuki_denso_rh850` | `Partial` | Supported (CRC zones) | Secondary checks may require flasher | **Partial (CRC Only)** |
 | **Bosch MG1CA094 (Motorcycle)** | `bosch_mg1` | `Partial` | Update + GF(2) Keep-CRC | Fixes CRCs only; **not** RSA | **Partial (No RSA Sign)** |
 | **BMW MS41 & Mini EMS2000** | `bmw_ms41`, `mini_ems2k` | `Partial` | Calibration zone repair | Boot/full-flash flasher may apply | **Partial** |
 | **VAG Simos 8/12/18 & DSG DQ250/DQ381** | `vag_simos_crc32`, `vag_dq250_jamcrc`, `vag_dq381_crc32` | `Partial` | CRC32 / header CRC only | **ECM3 monitor & RSA boot signature require flasher** | **Partial (Flasher RSA Req)** |
-| **Hyundai/Kia SIMK4x** | `hyundai_simk4x` | `Partial` | Partial zone repair | External flasher CS recommended | **Partial** |
-| **BMW / VAG TriCore (`MED17`/`EDC17`/`MEVD17`)** | `bosch_tricore_med17_auto` | `Partial` | Supported for `FADECAFE` `CRC32` (`GF(2)`), `ADD32`, & `ADD16` (`11/11` EDC17CP09 verified); explicit CRC-32C via `repair_edc17_crc32c_owned` | **OEM RSA-1024/2048 & TPROT preserved untouched — flasher bench/service unlock may be required** | **Partial (Block CS Repair + Flasher RSA Req)** |
-| **Bosch Automotive `MG1` / `MD1` (`MG1CS003`/`MG1CS024`)** | — | `Unverified` | Not implemented | No public OSS native checksum/RSA; commercial flasher (`PCMFlash Mod 73/89/92`) handles on write | **Not Supported for CS** |
-| **Subaru Hitachi / TCU & Mitsubishi MH8104 TCU** | `subaru_hitachi_*`, `subaru_denso_tcu_sh7055`, `mitsu_mh8104_tcu` | `Experimental` | Implemented offline | Flash validation pending on physical TCU/ECU | **Experimental** |
+| **Hyundai/Kia SIMK4x & Continental SIM2K-250/251/260** | `hyundai_simk4x`, `hyundai_sim2k250` | `Partial` | Partial zone / `CRC-32/MPEG-2` repair | **External flasher RSA caution advised** | **Partial** |
+| **BMW / VAG TriCore (`MED17`/`EDC17`/`MEVD17`)** | `bosch_tricore_med17_auto` | `Partial` | Supported for `FADECAFE` `CRC32` (`GF(2)`), `ADD32`, & `ADD16` (`11/11` EDC17CP09 verified) + verify-only RSA-1024 (`e=3`) key digest audit; explicit CRC-32C via `repair_edc17_crc32c_owned` | **OEM RSA-1024/2048 & TPROT preserved untouched — flasher bench/service unlock may be required** | **Partial (Block CS Repair + Flasher RSA Req)** |
+| **Bosch Automotive `MG1` / `MD1` (`MG1CS003`/`MG1CS024`)** | `bosch_mg1_auto` | `Partial` | Supported (`00090002` BE PowerPC & `09000002` LE TriCore IEEE CRC-32 + `12345678` fill) | **OEM RSA (`FEEDAFFE`) & secondary seeds untouched — flasher bypass/resign required** | **Partial (IEEE CRC-32 + Flasher RSA Req)** |
+| **Subaru Hitachi `SH72531`/`SH72543R`, TCUs & Mitsubishi MH8104 TCU** | `subaru_hitachi_*`, `subaru_denso_tcu_sh7055`, `mitsu_mh8104_tcu` | `Experimental` | Implemented offline (`1.5/2/2.5 MiB` auto-detected via `0x5555`/`0xAAAA`) | Flash validation pending on physical TCU/ECU | **Experimental** |
 | **Legacy Bosch M3.x / M7.9.7 / ME7.4.5 / Sagem** | `bosch_me3x`, `bosch_m797`, `bosch_china_m797`, `bosch_me745`, `sagem_samand` | `Experimental` | Implemented offline | Flash validation pending on physical ECU | **Experimental** |
 | **Mitsubishi Petrol Engine (`MH81xx`/`MH86xx`, Xpander) & Pajero (`4D56`/`4N15` Denso)** | — | `Unverified` | Not implemented | Requires external flasher checksum; no stock `.bin` in repo DB | **Not Supported for CS** |
 | **Toyota SECOC RH850 (`Gen3/Gen4` encrypted)** | — | `Unverified` | Not implemented | Encrypted/SECOC MCU requires OEM key / commercial flasher | **Not Supported** |
 
 ### 1.2 Save & Export Sign-Off Path Behavior
 
-- **`File -> Save As` (`save_bin_file`):** In `src-tauri/src/commands/window_io/session.rs`, automatic inline patching on file save only runs when `fix_keihin` is requested (`honda_keihin_moto`). For all car ECUs, operators run `Auto Checksums -> Repair OEM Checksum` before exporting; `exportChecksumGuard.ts` verifies `checksumStatus`, `checksumCoverage`, and `flasherMayBeRequired` before writing to disk.
-- **Pre-Flash Interlock (`verify_and_prepare_checksums`):** In `src-tauri/src/flash_commands/ops.rs`, live hardware flashing refuses ambiguous multi-family matches, auto-repairs supported non-RSA algorithms if enabled, and rejects any partial/RSA algorithm (`bosch_tricore_med17_auto`) unless repaired/verified cleanly. Live hardware write also stays gated behind `Bench / Expert Write Unlock`.
+- **`File -> Save As` (`save_bin_file` & `exportChecksumGuard.ts`):** In `src-tauri/src/commands/window_io/session.rs`, automatic inline patching on file save only runs when `fix_keihin` is requested (`honda_keihin_moto`). For all car ECUs, operators run `Auto Checksums -> Repair OEM Checksum` or toolbar `Fix Checksum` (`mapDefsAndRomSlice.ts`, repairing co-layered inner `bosch_multipoint` before outer `bosch_tricore_med17_auto`, and persisting buffer repairs cleanly); `exportChecksumGuard.ts` (`reconcileOemReports`, `summarizeOemReports`, `combineXdfWithOemRisk`, `assessExportChecksum`) merges XDF `<XDFCHECKSUM>` results with OEM RSA/TPROT risk and `ChecksumsTab` re-syncs full store checksum metadata after every workbench action.
+- **Pre-Flash Interlock (`verify_and_prepare_checksums`):** In `src-tauri/src/flash_commands/ops.rs`, live hardware flashing reconciles superseded subsets (`reconcile_oem_reports`), permits additive Bosch co-layered repairs in inner-then-outer order (`are_reports_co_layered`), refuses unrelated ambiguous multi-family matches, cross re-verifies all families post-repair, and keeps live hardware write gated behind `Bench / Expert Write Unlock`.
+- **External Plugins (`src-tauri/src/commands/external_dll.rs` & `tools/winols_bridge/main.c`):** PE32 DLL scanning executes strictly zero plugin code (`external_dll.rs`). Open/unprotected `DefDLLProc` DLLs (via user-compiled bridge/Wine) and cross-platform CLI JSON plugins write isolated temp ROM copies (`0600` on Unix, RAII cleanup), enforce a `30s` hard timeout, and commit repaired slices only via `apply_repaired_slice_if_unchanged`; host-locked proprietary DLLs (`HostAuthRequired`) and UPX binaries (`PackedUpx`) are flagged and never bypassed.
 
 ---
 
 ## 2. Blind Auto V3 Benchmarks (Held-Out Legacy + Modern 2–8 MiB ECUs)
 
-Blind Auto V3 (`crates/kivi-scanner/src/blind_v3.rs`) pairs `ecu_fingerprint`, `code_xref` architecture & flash-base detection, `blind_discover_v2` multi-width (`8/16/32-bit`, `f32`, LE/BE) discovery, precomputed `PreparedMapClassifier` rule evaluation (`rulepack_v3_distilled.json`), RPM/speed limiter heuristics, and SAE J2012 DTC scanning.
+Blind Auto V3 (`crates/kivi-scanner/src/blind_v3.rs`) pairs `ecu_fingerprint`, `code_xref` Mini-Ghidra architecture & container detection, `blind_discover_v2` multi-width (`8/16/32-bit`, `f32`, LE/BE) discovery, **dynamic uncapped selection (`max_tables: None` by default with `is_acceptable_uncapped_candidate` adaptive noise-floor pruning)**, precomputed `PreparedMapClassifier` rule evaluation (`rulepack_v3_distilled.json`), RPM/speed limiter heuristics, and SAE J2012 DTC scanning. See [Maintenance, ROM Extraction & Blind V3 Guide](maintenance-and-enhancement.md) for test invocation commands and future recall extension points.
 
-### 2.1 Modern Automotive ECUs (`2 MiB – 8 MiB`, Disjoint Unseen Test Set)
+### 2.1 Modern & Cross-Brand ECU Results (Uncapped Default `max_tables = None`)
 
-Optimization committed in `6286fbb` eliminated per-table ROM rescans (`PreparedMapClassifier` caching ROM predicates once per ROM) and introduced size-aware default table budgets (`recommended_blind_v3_max_tables`: `250 <= 1.5 MiB`, `600 <= 3 MiB`, `1200 <= 6 MiB`, `2000 > 6 MiB`):
+Optimization in `6286fbb` eliminated per-table ROM rescans (`PreparedMapClassifier`), and the `v0.1.4` dynamic uncapped pipeline removed the static `250`–`2000` ceiling altogether while tuning `M68k` NMS shapes and `<= 128 KiB` 8-bit calibration block scans:
 
-| ECU Target | Size & Detected Arch | Before (`max=250`) | After (`auto_cap`) | After Unbounded (`max_tables=None`) | Ground-Truth Recall vs XDF |
+| ECU Target | Size & Detected Arch | Legacy (`max=250`) | Previous (`auto_cap`) | Current Dynamic Uncapped (`max_tables=None`) | Notes / GT Recall |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **BMW F80 S55 MEVD17** (`000021571D8202`) | `4.00 MiB` · `Tricore` (`0x80000000`, `5,398` xrefs, `TPROT`, `RSA`) | `33.7s` · `112/503` (`22.3%`) | **`7.34s`** (`cap=1200`) · **`279/503` (`55.5%`)** | **`7.36s`** (`2,625` maps) · **`418/503` (`83.1%`)** | `83.1%` unbounded |
-| **BMW B58** (`00005D55461E08`) | `8.00 MiB` · `Tricore` (`0x80000000`, `16,849` xrefs) | `77.0s` · `102/512` (`19.9%`) | **`16.47s`** (`cap=2000`) · **`249/512` (`48.6%`)** | **`17.26s`** (`4,624` maps) · **`397/512` (`77.5%`)** | `77.5%` unbounded |
-| **BMW B58 MG1CS003** (`10SW002828`) | `7.75 MiB` · `PowerPcVle` (`0x08FC0000`, `9,380` xrefs) | `69.7s` · `250` maps | **`12.28s`** (`cap=2000`) · `1,923` cls | **`12.00s`** (`4,279` maps) | No matching public XDF |
-| **BMW EDC17CP09 X5d** (`0281017487`) | `2.00 MiB` · `Tricore` (`0xBFF10000`, `2,756` xrefs, `TPROT`, `RSA`) | `19.4s` · `250` maps | **`4.94s`** (`cap=600`) · `591` cls | **`5.68s`** (`2,142` maps) | `3` CRC blocks + RSA guard |
-| **VW Golf VII GTI Simos 18.1** | `4.50 MiB` · `Tricore` (`0xA0600000`, `511` xrefs) | `44.8s` · `250` maps | **`10.81s`** (`cap=1200`) · `1,137` cls | **`12.25s`** (`3,048` maps) | No matched XDF in repo |
-| **Audi RS3 DAZA MED17.1.62** (`404L`) | `0.48 MiB` *(VR cal-only)* | `11.0s` · `278/2,298` (`12.1%`) | — | **`7.35s`** (`2,532` maps) · **`1,677/2,298` (`73.0%`)** | `73.0%` unbounded *(VR cal read)* |
-| **Hyundai N SIM2K-250** | `2.63 MiB` · `Tricore` (`0xA00B0000`, `4,228` xrefs) | `27.8s` · `250` maps | — | **`8.58s`** *(raw)* (`2,867` maps) | No XDF in repo |
-| **Toyota 2KD Denso Diesel** | `0.97 MiB` · `Rh850V850` (`1,252` xrefs) | — | **`18.14s`** (`cap=250`) · `237` cls | **`19.66s`** (`1,898` maps; down from `72.0s`) | High DTC FP in code (`1,546`) |
-| **Toyota Yaris Cross RH850 SECOC** | `1.03 MiB` · `Denso RH850` | `41.2s` | — | `1.86s` *(raw)* (`469` raw) | Encrypted/SECOC limits recovery |
-| **Mitsubishi Evo X M32R** (`52370024.hex`) | `1.00 MiB` · `arch=None` *(M32R not in `code_xref`)* | — | — | `2.36s` *(raw)* (`521` raw) | No `.xdf` matched |
+| **BMW F90 M5 S63** (`8 MiB`) | `8.00 MiB` · `Tricore` | — | — | `4,879` maps (`32.58s`) · **`422/508` (`83%`)** | `7,690` DTC entries |
+| **BMW F80 S55 MEVD17** | `4.00 MiB` · `Tricore` | `33.7s` · `112/503` (`22.3%`) | `7.34s` · `279/503` (`55.5%`) | `2,859` maps (`11.38s`) · **`602/1138` (`53%`)** *(supercomplete GT)* / **`418/503` (`83.1%`)** | `3,616` DTC entries |
+| **BMW B58 MG1CS003** | `7.75 MiB` · `PowerPcVle` | `69.7s` · `250` maps | `12.28s` · `1,923` cls | `4,280` maps (`18.04s`) · **`318/411` (`77%`)** | `3,483` classified |
+| **BMW B58 Gen2 & G80 M3 S58** | `8.00 MiB` · `Tricore` | — | — | `4,786` (`487/1161` = `42%`) / `5,044` (`506/1193` = `42%`) | High TriCore candidate density |
+| **Hyundai i30N SIM2K-250** | `2.50 MiB` · `Tricore` | `27.8s` · `250` maps | — | `2,529` maps (`12.01s`) · **`1,410/2,263` (`62%`)** | Full supercomplete GT match |
+| **BMW E90 N54 INA0S** (`MSD80`) | `2.00 MiB` · `Tricore` | — | — | `1,911` maps (`8.37s`) · **`384/581` (`66%`)** | — |
+| **BMW 530d EDC17CP09** | `2.00 MiB` · `Tricore` | `19.4s` · `250` maps | `4.94s` (`cap=600`) | `1,498` maps (`6.49s`) · `167/1,140` (`15%`) | RSA/TPROT preserved |
+| **BMW E60 545i ME9** | `128 KiB` · `PowerPcBookE` | `253/1,448` (`17%`, `250` cap) | — | **`583` maps (`2.17s`) · `608/1,448` (`42%`)** | +355 GT maps unlocked |
+| **GM Corvette C5** (`2004`) | `1.00 MiB` · `M68k` | `88/177` (`50%`, `250` cap) | — | **`462` maps (`2.28s`) · `108/177` (`61%`)** | M68k NMS interference fixed |
+| **Honda CBR600RR / CBR250RR HRC** | `256 KiB` / `1 MiB` | — | — | `736` (`50/62` = `81%`) / `574` (`28/47` = `60%`) | Moto benchmark verified |
+| **Suzuki Busa Gen3 (EU / Enc)** | `2.00 MiB` · `Rh850` | — | — | `480` (`484/791` = `61%`) / `506` (**`115/119` = `97%`**) | Matched RH850 & SuperH |
+| **Porsche 993 Turbo & Ducati 900SS** | `128 KiB` | — | — | **`4/4` (`100%`)** / **`13/17` (`76%`)** | Classic EPROM full coverage |
+| **Toyota Veloz RH850 SECOC & Evo X M32R** | `1.03 MiB` / `1.00 MiB` | — | — | `469` maps / `521` maps | SECOC / `M32R` ISA gap |
 
 ### 2.2 Held-Out Legacy/Mixed Suite (`blind_v3_ecu_master_test.rs`)
 
-- **14 Held-Out Pairs (Honda x5, Suzuki x4, Yamaha x2, GM P01 Silverado, VW Digifant G40, Volvo ME7):** Passing cleanly (`test result: ok. 1 passed; 0 failed` after commit `6286fbb`, `102.09s` release test duration).
-- **Platform Note (Lamborghini / Pajero / Xpander):** Only small generational `.xdf` templates (`3–4` tables) exist under `/root/ecu_master_database/02_CARS/LAMBORGHINI` and `MITSUBISHI/{PAJERO_SPORT_*,XPANDER_*}` with zero real `.bin` dumps, so Lamborghini (VAG `MED17`/`MG1`-class) and Pajero/Xpander cannot yet be benchmarked against factory binaries in the local database.
+- **14 Held-Out Pairs (Honda x5, Suzuki x4, Yamaha x2, GM P01 Silverado, VW Digifant G40, Volvo ME7):** Passing cleanly (`1 passed; 0 failed` in `--release` after `M68k` NMS fix, `57.02s` release test duration): `TOTAL GT=1983 | V2 recall=1880/1983 sem=444 cls=3978/4547 (87.5%) | V3 recall=1880/1983 sem=819 cls=4043/4576 (88.4%)`.
+- **Super-Complete Cross-Era Suite (`1995–2026`, `128 KiB–8 MiB`, `supercomplete_cross_era_checksum_test.rs` & `blind_v3_supercomplete_test.rs`):** Passing cleanly (`32` Blind Auto V3 ECUs including `14` matched XML `.xdf` pairs and `3` `.ols` round-trips, `330.38s` in `--release`) alongside `20` multi-brand ECUs in `real_other_ecus_xdf_kp_a2l_test.rs` (`41.19s`) and `12` diverse formats in `blind_v3_diverse_roms_test.rs` (`82.26s`).
+- **Platform Note (Lamborghini / Pajero / Xpander):** Only small generational `.xdf` templates (`3–4` tables) exist for `Lamborghini` and `Mitsubishi Pajero Sport / Xpander` without real `.bin` dumps in the local validation corpus, so Lamborghini (VAG `MED17`/`MG1`-class) and Pajero/Xpander cannot yet be benchmarked against factory binaries.
 
 ---
 
 ## 3. EcuFlash v1.44.4870 Extraction Verification
 
-Cross-verification against `/root/.hermes/workspace/ecuflash/` confirmed:
+Cross-verification against local EcuFlash v1.44.4870 reference artifacts confirmed:
 
 1. **Binaries & Drivers:** `ecuflash.exe` (`7,840,904` B, SHA-256 `5e1b1729...`) and `drivers/openport 2.0/op20pt32.dll` (`1,781,896` B, SHA-256 `f4320848...`) are statically packed with randomized section names (`yzxczxtn`, `iyuokhzd`), showing `33` stub procedures / `121` strings in `ecuflash.exe` and `6` stubs in `op20pt32.dll`, alongside `openport.sys` (`x86`/`x64`) and FTDI OpenPort 1.3 drivers (`ftd2xx.dll`, `ftdibus.sys`). Because `ecuflash.exe` is packed, internal seed-key and checksum algorithms (`subarudbw`, `mitsucan`, `mitsuh8`, `subarudiesel`) cannot be extracted from static stub inspection alone.
 2. **ROM Metadata:** `rommetadata/` contains **745 XML files** (`521` `subaru/`, `206` `mitsubishi/`, `18` `read templates/`) spanning `12` flash methods (`subarucan`, `sti05`, `wrx02`, `mitsukernel`, `mitsucan`, `subarubrz`, etc.) and `12` MCU models (`SH7052`/`7055`/`7058`/`7059`/`72531`/`72543R`, `M32176F4`/`F6`/`M32186F8`, `68HC16Y5`, `H8539F`/`FA`).

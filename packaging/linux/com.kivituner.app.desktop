@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=kiviTuner
+GenericName=ECU Calibration Workbench
+Comment=Automotive & motorcycle ECU binary calibration, table discovery, and checksum suite
+Exec=kivituner %F
+Icon=kivituner
+Terminal=false
+Categories=Development;Engineering;Utility;
+MimeType=application/x-kiviproj;application/x-tunerpro-xdf;application/x-winols-ols;application/x-ecu-a2l;
+StartupNotify=true
+StartupWMClass=kiviTuner
