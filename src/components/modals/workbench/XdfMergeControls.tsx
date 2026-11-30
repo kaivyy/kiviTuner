@@ -182,7 +182,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
       className="space-y-2 rounded border border-kiviBorder bg-kiviBg/60 p-2.5 text-[11px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-kiviSecondary">
+        <div className="flex flex-wrap items-center gap-2 font-sans text-[10px] text-kiviSecondary">
           <span className="inline-flex items-center gap-1 font-semibold text-kiviInk">
             <FolderTree className="h-3 w-3 text-kiviAccent" />
             <span>XDF Links:</span>
@@ -227,7 +227,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
       </div>
 
       {warnings.length > 0 && (
-        <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 font-mono text-[10px] text-kiviWarn">
+        <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 font-sans text-[10px] text-kiviWarn">
           {warnings.map((w, i) => (
             <div key={i}>{w}</div>
           ))}
@@ -237,7 +237,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
       {previewRows && (
         <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
-            <span className="font-mono font-semibold text-kiviInk">
+            <span className="font-sans font-semibold text-kiviInk">
               Merge Preview: {incomingName} ({previewRows.length} entries)
             </span>
             <label className="flex items-center gap-1 text-kiviSecondary">
@@ -250,7 +250,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
             </label>
           </div>
           <div className="max-h-36 overflow-y-auto rounded border border-kiviBorder bg-kiviBg">
-            <table className="w-full text-left font-mono text-[10px]">
+            <table className="w-full text-left font-sans text-[10px]">
               <thead className="bg-kiviSurface text-kiviMuted">
                 <tr>
                   <th className="px-2 py-1">Use</th>

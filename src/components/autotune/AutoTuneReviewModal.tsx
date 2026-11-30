@@ -261,14 +261,14 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-semibold text-kiviInk">
                 Selected for Review:{' '}
-                <span className="text-kiviWarn font-mono font-bold">
+                <span className="text-kiviWarn font-sans font-bold">
                   {stats.selectedCount}
                 </span>{' '}
                 of {stats.eligibleCount} eligible cells
               </span>
               <span className="text-kiviMuted">&bull;</span>
               <span className="text-kiviMuted">
-                Change Range: <strong className="text-kiviInk font-mono">{stats.expectedDeltaRangeStr}</strong>
+                Change Range: <strong className="text-kiviInk font-sans">{stats.expectedDeltaRangeStr}</strong>
               </span>
             </div>
             <p className="text-[11px] text-kiviSecondary flex items-center gap-1.5 leading-relaxed">
@@ -290,7 +290,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
                 className="mt-1 rounded border border-kiviWarn/50 bg-kiviWarn/10 px-2.5 py-1.5 text-[11px] text-kiviInk"
               >
                 Preview: committing <strong>{commitBatchPreview.edits.length}</strong> reviewed cell(s) (
-                <span className="font-mono">{stats.expectedDeltaRangeStr}</span>) with Undo/Redo snapshot. Live hardware is untouched.
+                <span className="font-sans">{stats.expectedDeltaRangeStr}</span>) with Undo/Redo snapshot. Live hardware is untouched.
               </div>
             )}
           </div>
@@ -340,7 +340,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
         </div>
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-kiviInk font-mono">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden text-kiviInk font-sans">
         <div className="shrink-0 border-b border-kiviBorder bg-kiviSurface px-4 py-1.5">
           <p id="autotune-dialog-desc" className="text-[11px] text-kiviMuted">
             Statistical closed-loop AFR analysis &bull; Source:{' '}
@@ -348,7 +348,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
               {activeReportResponse?.source_provenance ?? 'live/snapshot'}
             </span>{' '}
             &bull; Scanned:{' '}
-            <span className="text-kiviInk font-mono">
+            <span className="text-kiviInk font-sans">
               {activeReport?.total_frames_scanned ?? 0}
             </span>{' '}
             frames ({activeReport?.eligible_frames_used ?? 0} eligible)
@@ -450,7 +450,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
               <p className="text-sm">No cell recommendations match the selected filter.</p>
             </div>
           ) : (
-            <table className="w-full text-xs text-left border-collapse font-mono">
+            <table className="w-full text-xs text-left border-collapse font-sans">
               <thead>
                 <tr className="border-b border-kiviBorder text-kiviMuted bg-kiviBg text-[11px]">
                   <th className="p-2 w-10 text-center">Approve</th>
@@ -524,7 +524,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
                       </td>
                       <td className="p-2 text-center">
                         <span
-                          className={`inline-block px-2 py-0.5 text-[10px] rounded font-mono font-medium ${row.statusBadge.badgeClass}`}
+                          className={`inline-block px-2 py-0.5 text-[10px] rounded font-sans font-medium ${row.statusBadge.badgeClass}`}
                           title={row.warningText ?? row.statusBadge.label}
                         >
                           {row.statusBadge.label}

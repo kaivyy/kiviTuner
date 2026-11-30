@@ -122,6 +122,35 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
       .slice(0, 120);
   }, [xrefReport, xrefQuery]);
 
+  const filteredFirmwareBlocks = useMemo(() => {
+    const blocks = xrefReport?.firmware_blocks ?? [];
+    const q = xrefQuery.trim().toLowerCase().replace(/^0x/, '');
+    if (!q) return blocks.slice(0, 60);
+    return blocks
+      .filter(
+        (b) =>
+          b.label.toLowerCase().includes(q) ||
+          b.family.toLowerCase().includes(q) ||
+          b.file_start.toString(16).toLowerCase().includes(q) ||
+          b.file_end.toString(16).toLowerCase().includes(q)
+      )
+      .slice(0, 60);
+  }, [xrefReport, xrefQuery]);
+
+  const filteredRsaZones = useMemo(() => {
+    const zones = xrefReport?.rsa_signature_ranges ?? [];
+    const q = xrefQuery.trim().toLowerCase().replace(/^0x/, '');
+    if (!q) return zones.slice(0, 32);
+    return zones
+      .filter(
+        ([s, e, desc]) =>
+          desc.toLowerCase().includes(q) ||
+          s.toString(16).toLowerCase().includes(q) ||
+          e.toString(16).toLowerCase().includes(q)
+      )
+      .slice(0, 32);
+  }, [xrefReport, xrefQuery]);
+
   const filteredRegions = useMemo(
     () =>
       (memoryMap?.regions ?? []).filter((r) => matchesFilter(r.kind, filter)),
@@ -196,17 +225,17 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
             <h2 className="whitespace-nowrap text-sm font-semibold text-kiviInk">
               ECU Firmware Memory Map
             </h2>
-            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviSecondary">
+            <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] text-kiviSecondary">
               <Cpu className="h-3 w-3 shrink-0 text-kiviAccent" />
               <span>{formatCpuArchLabel(memoryMap.arch)}</span>
             </span>
-            <span className="shrink-0 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] tabular-nums text-kiviSecondary">
+            <span className="shrink-0 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary">
               Base 0x{memoryMap.inferred_flash_base.toString(16).toUpperCase()}
             </span>
           </div>
           <p className="text-[11px] text-kiviMuted">
             {maps.length} active definition(s) cover{' '}
-            <span className="font-mono font-semibold text-kiviInk">
+            <span className="font-sans font-semibold text-kiviInk">
               {memoryMap.mapped_table_coverage_pct.toFixed(1)}%
             </span>{' '}
             of detected calibration zones ({formatKiB(memoryMap.unmapped_calibration_bytes)}{' '}
@@ -246,7 +275,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           <div className="truncate whitespace-nowrap text-[10px] uppercase tracking-wider text-kiviMuted">
             Executable Code
           </div>
-          <div className="mt-0.5 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-kiviInk">
+          <div className="mt-0.5 whitespace-nowrap font-sans text-sm font-semibold tabular-nums text-kiviInk">
             {formatKiB(memoryMap.code_bytes)}
           </div>
           <div className="truncate whitespace-nowrap text-[11px] text-kiviSecondary">
@@ -257,7 +286,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           <div className="truncate whitespace-nowrap text-[10px] uppercase tracking-wider text-kiviMuted">
             Calibration Zones
           </div>
-          <div className="mt-0.5 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-kiviAccent">
+          <div className="mt-0.5 whitespace-nowrap font-sans text-sm font-semibold tabular-nums text-kiviAccent">
             {formatKiB(memoryMap.calibration_bytes)}
           </div>
           <div className="truncate whitespace-nowrap text-[11px] text-kiviSecondary">
@@ -268,7 +297,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           <div className="truncate whitespace-nowrap text-[10px] uppercase tracking-wider text-kiviMuted">
             Encrypted / Compressed
           </div>
-          <div className="mt-0.5 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-kiviRed">
+          <div className="mt-0.5 whitespace-nowrap font-sans text-sm font-semibold tabular-nums text-kiviRed">
             {formatKiB(memoryMap.encrypted_bytes)}
           </div>
           <div className="truncate whitespace-nowrap text-[11px] text-kiviSecondary">
@@ -279,7 +308,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           <div className="truncate whitespace-nowrap text-[10px] uppercase tracking-wider text-kiviMuted">
             Blank &amp; Padding
           </div>
-          <div className="mt-0.5 whitespace-nowrap font-mono text-sm font-semibold tabular-nums text-kiviSecondary">
+          <div className="mt-0.5 whitespace-nowrap font-sans text-sm font-semibold tabular-nums text-kiviSecondary">
             {formatKiB(memoryMap.blank_bytes)}
           </div>
           <div className="truncate whitespace-nowrap text-[11px] text-kiviSecondary">
@@ -375,14 +404,14 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                       <td className="whitespace-nowrap px-2 py-1.5 text-kiviSecondary">
                         {regionKindLabel(reg.kind)}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[11px] tabular-nums text-kiviInk">
+                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviInk">
                         0x{reg.start.toString(16).toUpperCase()}..0x
                         {reg.end.toString(16).toUpperCase()}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[11px] tabular-nums text-kiviSecondary">
+                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
                         {formatKiB(reg.size)}
                       </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-mono text-[11px] tabular-nums text-kiviSecondary">
+                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
                         {reg.avg_entropy.toFixed(2)} b/B
                       </td>
                       <td className="whitespace-nowrap px-2 py-1.5">
@@ -390,13 +419,13 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSelectMap(mapsInReg[0].id)}
-                            className="cursor-pointer whitespace-nowrap rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-kiviGreen hover:bg-kiviGreen/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                            className="cursor-pointer whitespace-nowrap rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-kiviGreen hover:bg-kiviGreen/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
                             title={`Jump to ${mapsInReg[0].name}`}
                           >
                             {reg.mapped_tables_count} table(s)
                           </button>
                         ) : (
-                          <span className="whitespace-nowrap font-mono text-[11px] tabular-nums text-kiviMuted">
+                          <span className="whitespace-nowrap font-sans text-[11px] tabular-nums text-kiviMuted">
                             {reg.mapped_tables_count}
                           </span>
                         )}
@@ -434,7 +463,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           className="flex min-h-[34px] shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder/60 bg-kiviBg/40 px-3 py-1.5 text-[11px]"
         >
           <div className="flex min-h-[22px] flex-wrap items-center gap-2 text-kiviMuted">
-            <span className="whitespace-nowrap font-mono tabular-nums text-kiviSecondary">
+            <span className="whitespace-nowrap font-sans tabular-nums text-kiviSecondary">
               {filteredRegions.length === 0
                 ? '0 of 0'
                 : `${startIdx + 1}-${endIdx} of ${filteredRegions.length}`}
@@ -493,7 +522,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                       setCustomPageSizeText('200');
                     }
                   }}
-                  className="h-5 w-12 rounded border border-kiviBorder bg-kiviBg px-1 text-center font-mono text-[11px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  className="h-5 w-12 rounded border border-kiviBorder bg-kiviBg px-1 text-center font-sans text-[11px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
                 />
               )}
             </div>
@@ -512,7 +541,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
             </button>
             <span
               data-testid="segments-page-indicator"
-              className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-kiviMuted"
+              className="min-w-[44px] text-center font-sans text-[11px] tabular-nums text-kiviMuted"
             >
               {safePage} / {totalPages}
             </span>
@@ -540,10 +569,17 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
               Code Cross-References
             </h3>
             {xrefReport && (
-              <span className="font-mono text-[10px] tabular-nums text-kiviMuted">
+              <span className="font-sans text-[10px] tabular-nums text-kiviMuted">
                 {xrefReport.target_offsets.length} targets ·{' '}
                 {xrefReport.virtual_pointer_arrays.length} ptr tables ·{' '}
-                {xrefReport.confidence_pairs} pairs ({xrefReport.elapsed_ms} ms)
+                {xrefReport.confidence_pairs} pairs
+                {(xrefReport.firmware_blocks?.length ?? 0) > 0
+                  ? ` · ${xrefReport.firmware_blocks?.length ?? 0} containers`
+                  : ''}
+                {(xrefReport.rsa_signature_ranges?.length ?? 0) > 0
+                  ? ` · ${xrefReport.rsa_signature_ranges?.length ?? 0} RSA`
+                  : ''}{' '}
+                ({xrefReport.elapsed_ms} ms)
               </span>
             )}
           </div>
@@ -554,7 +590,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
               onChange={(e) => setXrefQuery(e.target.value)}
               placeholder="Filter hex e.g. 4A00"
               aria-label="Filter cross-reference offset"
-              className="w-36 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              className="w-36 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
             />
             <button
               type="button"
@@ -575,20 +611,67 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           <p className="text-[11px] text-kiviMuted">
             Native disassembly cross-references are available in desktop workspace sessions.
           </p>
-        ) : filteredXrefOffsets.length === 0 && xrefReport.virtual_pointer_arrays.length === 0 ? (
+        ) : filteredXrefOffsets.length === 0 &&
+          xrefReport.virtual_pointer_arrays.length === 0 &&
+          filteredFirmwareBlocks.length === 0 &&
+          filteredRsaZones.length === 0 ? (
           <p className="text-[11px] text-kiviMuted">
             No matching cross-references found in executable code windows.
           </p>
         ) : (
           <div className="flex flex-col gap-2">
+            {filteredFirmwareBlocks.length > 0 && (
+              <div
+                data-testid="code-xref-firmware-blocks"
+                className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto"
+              >
+                {filteredFirmwareBlocks.map((blk) => (
+                  <button
+                    key={`${blk.descriptor_offset}-${blk.file_start}-${blk.role}`}
+                    type="button"
+                    onClick={() => onJumpToHex(blk.file_start)}
+                    title={`${blk.family} (${blk.role}) · VA 0x${blk.virtual_start.toString(16).toUpperCase()}`}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    <span className="font-semibold text-kiviSecondary">{blk.family}</span>
+                    <span>
+                      0x{blk.file_start.toString(16).toUpperCase()}–0x
+                      {blk.file_end.toString(16).toUpperCase()}
+                    </span>
+                    <span className="text-kiviMuted">({blk.little_endian ? 'LE' : 'BE'})</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {filteredRsaZones.length > 0 && (
+              <div
+                data-testid="code-xref-rsa-zones"
+                className="flex max-h-20 flex-wrap gap-1.5 overflow-y-auto border-t border-kiviBorder/50 pt-1.5"
+              >
+                {filteredRsaZones.map(([s, e, desc]) => (
+                  <button
+                    key={`${s}-${e}`}
+                    type="button"
+                    onClick={() => onJumpToHex(s)}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    <span className="text-kiviMuted">RSA/Sig</span>
+                    <span>
+                      0x{s.toString(16).toUpperCase()}–0x{e.toString(16).toUpperCase()}
+                    </span>
+                    <span className="text-kiviMuted">({desc})</span>
+                  </button>
+                ))}
+              </div>
+            )}
             {filteredXrefOffsets.length > 0 && (
-              <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto">
+              <div className="flex max-h-28 flex-wrap gap-1 overflow-y-auto border-t border-kiviBorder/50 pt-1.5">
                 {filteredXrefOffsets.map((addr) => (
                   <button
                     key={addr}
                     type="button"
                     onClick={() => onJumpToHex(addr)}
-                    className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     0x{addr.toString(16).toUpperCase().padStart(6, '0')}
                   </button>
@@ -602,7 +685,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                     key={`${target}-${stride}`}
                     type="button"
                     onClick={() => onJumpToHex(target)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     <span>PtrArray 0x{target.toString(16).toUpperCase()}</span>
                     <span className="text-kiviMuted">+{stride}B ({le ? 'LE' : 'BE'})</span>

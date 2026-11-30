@@ -1,6 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { getStandaloneTabParams, getStandaloneWindowId } from './lib/windowControlsBridge';
+import './styles/fonts.css';
 import './styles/globals.css';
 
 const App = lazy(() => import('./App'));
@@ -22,7 +23,7 @@ ReactDOM.createRoot(rootElement).render(
   <React.StrictMode>
     <Suspense
       fallback={
-        <div className="flex h-screen w-screen items-center justify-center bg-kiviBg font-mono text-xs text-kiviMuted">
+        <div className="flex h-screen w-screen items-center justify-center bg-kiviBg font-sans text-xs text-kiviMuted">
           Loading kiviTuner...
         </div>
       }

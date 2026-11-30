@@ -182,7 +182,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
         </div>
 
         {activeAxis && (
-          <div className="flex flex-wrap items-center gap-3 rounded-md border border-kiviBorder/60 bg-kiviBg px-2.5 py-1.5 font-mono text-[10px] text-kiviSecondary">
+          <div className="flex flex-wrap items-center gap-3 rounded-md border border-kiviBorder/60 bg-kiviBg px-2.5 py-1.5 font-sans text-[10px] text-kiviSecondary">
             <span>Addr: 0x{activeAxis.address.toString(16).toUpperCase()}</span>
             <span>Type: {activeAxis.dtype.toUpperCase()}</span>
             <span>Endian: {activeAxis.endian}</span>
@@ -201,7 +201,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
               step="any"
               value={linearStart}
               onChange={(e) => setLinearStart(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-xs text-kiviInk tabular-nums"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-xs text-kiviInk tabular-nums"
             />
           </div>
           <div className="flex-1 min-w-[90px]">
@@ -214,7 +214,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
               step="any"
               value={linearEnd}
               onChange={(e) => setLinearEnd(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-xs text-kiviInk tabular-nums"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-xs text-kiviInk tabular-nums"
             />
           </div>
           <button
@@ -230,7 +230,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
         <div className="grid max-h-48 grid-cols-4 gap-1.5 overflow-y-auto rounded-md border border-kiviBorder/60 bg-kiviBg p-2 sm:grid-cols-6">
           {draftValues.map((val, idx) => (
             <label key={idx} className="flex flex-col gap-0.5">
-              <span className="font-mono text-[9px] text-kiviMuted">#{idx}</span>
+              <span className="font-sans text-[9px] text-kiviMuted">#{idx}</span>
               <input
                 type="number"
                 step="any"
@@ -242,7 +242,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
                   next[idx] = e.target.value;
                   setDraftValues(next);
                 }}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-1.5 py-1 font-mono text-[11px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-1.5 py-1 font-sans text-[11px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
               />
             </label>
           ))}

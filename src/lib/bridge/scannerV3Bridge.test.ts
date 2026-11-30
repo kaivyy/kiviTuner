@@ -95,10 +95,8 @@ test('blindExportToDownloadSpec builds text XDF and binary OLS payloads', () => 
   assert.deepEqual(Array.from(olsSpec.bytes), [0x0b, 0x00, 0x00, 0x00]);
 });
 
-test('recommendedBlindV3MaxTables scales cap for larger modern automotive ROMs', () => {
-  assert.equal(recommendedBlindV3MaxTables(512 * 1024, 'balanced'), 250);
-  assert.equal(recommendedBlindV3MaxTables(2 * 1024 * 1024, 'balanced'), 600);
-  assert.equal(recommendedBlindV3MaxTables(4 * 1024 * 1024, 'balanced'), 1200);
-  assert.equal(recommendedBlindV3MaxTables(8 * 1024 * 1024, 'balanced'), 2000);
-  assert.equal(recommendedBlindV3MaxTables(8 * 1024 * 1024, 'aggressive'), 3500);
+test('recommendedBlindV3MaxTables defaults to uncapped dynamic discovery across ROM sizes', () => {
+  assert.equal(recommendedBlindV3MaxTables(512 * 1024, 'balanced'), undefined);
+  assert.equal(recommendedBlindV3MaxTables(2 * 1024 * 1024, 'balanced'), undefined);
+  assert.equal(recommendedBlindV3MaxTables(8 * 1024 * 1024, 'aggressive'), undefined);
 });

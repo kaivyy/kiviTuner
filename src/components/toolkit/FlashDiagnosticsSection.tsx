@@ -101,10 +101,10 @@ function formatBatteryVolts(mv: number | null): { text: string; toneClass: strin
 function renderBannerError<T>(state: FlashState<T> | null): React.ReactNode {
   if (!state) return null;
   if (state.kind === 'no-backend') {
-    return <p className="font-mono text-[11px] text-kiviWarn">{state.message}</p>;
+    return <p className="font-sans text-[11px] text-kiviWarn">{state.message}</p>;
   }
   if (state.kind === 'error') {
-    return <p className="font-mono text-[11px] text-kiviRed">{state.message}</p>;
+    return <p className="font-sans text-[11px] text-kiviRed">{state.message}</p>;
   }
   return null;
 }
@@ -211,7 +211,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
   return (
     <div className="space-y-3" data-testid="flash-diagnostics-section">
       {/* Adapter Readiness Banner */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kiviBorder bg-kiviBg/60 px-3 py-2 font-mono text-[11px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-kiviBorder bg-kiviBg/60 px-3 py-2 font-sans text-[11px]">
         <div className="flex items-center gap-2 text-kiviInk">
           <Activity className="h-3.5 w-3.5 text-kiviAccent" />
           <span>
@@ -247,7 +247,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             role="tab"
             aria-selected={subtab === t.id}
             onClick={() => setSubtab(t.id)}
-            className={`h-7 min-w-fit flex-1 shrink-0 whitespace-nowrap rounded px-2 font-mono text-[10px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
+            className={`h-7 min-w-fit flex-1 shrink-0 whitespace-nowrap rounded px-2 font-sans text-[10px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
               subtab === t.id
                 ? 'bg-kiviAccent/20 text-kiviAccent'
                 : 'text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk'
@@ -265,12 +265,12 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Cpu className="h-3.5 w-3.5 text-kiviAccent" />
-                <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                   Target ECU Module &amp; Multi-ECU Scanner
                 </h3>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1 font-mono text-[10px] text-kiviMuted">
+                <label className="flex items-center gap-1 font-sans text-[10px] text-kiviMuted">
                   <input
                     type="checkbox"
                     checked={include29bitScan}
@@ -282,7 +282,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                   type="button"
                   disabled={busy || !hasDevice}
                   onClick={() => void scanAllEcus()}
-                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-mono text-[10px] text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
+                  className="inline-flex min-h-[30px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-sans text-[10px] text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
                 >
                   {subWorking ? <Loader2 className="h-3 w-3 animate-spin" /> : <Search className="h-3 w-3" />}
                   <span>Scan All ECUs (0x7E0-0x7E7)</span>
@@ -294,7 +294,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
               aria-label="Target ECU CAN ID"
               value={txCanId}
               onChange={(e) => setTxCanId(Number(e.target.value))}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-[11px] text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviInk"
             >
               {STANDARD_ECU_TARGETS.map((m) => (
                 <option key={m.txId} value={m.txId}>
@@ -314,14 +314,14 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             {modulesState?.kind === 'ok' && (
               <div className="space-y-1">
                 {modulesState.data.length === 0 ? (
-                  <p className="font-mono text-[10px] text-kiviWarn">No responding CAN ECU modules found.</p>
+                  <p className="font-sans text-[10px] text-kiviWarn">No responding CAN ECU modules found.</p>
                 ) : (
                   modulesState.data.map((m) => (
                     <button
                       key={m.tx_hex}
                       type="button"
                       onClick={() => setTxCanId(m.tx_can_id)}
-                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-left font-mono text-[10px] ${
+                      className={`flex w-full flex-wrap items-center justify-between gap-2 rounded border px-2 py-1 text-left font-sans text-[10px] ${
                         txCanId === m.tx_can_id
                           ? 'border-kiviAccent bg-kiviAccent/10 text-kiviInk'
                           : 'border-kiviBorder bg-kiviSurface text-kiviSecondary hover:border-kiviAccent/50'
@@ -347,7 +347,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <BatteryCharging className="h-3.5 w-3.5 text-kiviAccent" />
-                <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                   Battery &amp; ECU Identity
                 </h3>
               </div>
@@ -355,7 +355,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 type="button"
                 disabled={busy}
                 onClick={() => onReadEcuInfo(txCanId)}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-mono text-[11px] text-kiviAccent hover:bg-kiviAccent/25 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-sans text-[11px] text-kiviAccent hover:bg-kiviAccent/25 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {busy ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                 <span>Scan ECU &amp; Battery</span>
@@ -363,25 +363,25 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             </div>
 
             <div className="grid grid-cols-[repeat(auto-fit,minmax(185px,1fr))] gap-2">
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]">
                 <div className="text-[10px] text-kiviMuted">Battery Voltage (ATRV)</div>
                 <div className={`font-semibold tabular-nums ${battery.toneClass}`}>
                   {infoData ? battery.text : 'Scan to read'}
                 </div>
               </div>
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]">
                 <div className="text-[10px] text-kiviMuted">Protocol</div>
                 <div className="font-semibold text-kiviInk">
                   {infoData ? infoData.protocol : 'Auto / ISO15765'}
                 </div>
               </div>
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]">
                 <div className="text-[10px] text-kiviMuted">VIN (UDS 0xF190 / Mode 09)</div>
                 <div className="truncate font-semibold text-kiviInk">
                   {infoData?.vin ?? 'Not scanned'}
                 </div>
               </div>
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]">
                 <div className="text-[10px] text-kiviMuted">Calibration ID / CVN</div>
                 <div className="truncate font-semibold text-kiviInk">
                   {infoData?.cal_id
@@ -393,7 +393,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
 
             {renderBannerError(ecuInfoState)}
             {infoData && infoData.notes.length > 0 && (
-              <p className="font-mono text-[10px] text-kiviMuted">{infoData.notes.join(' | ')}</p>
+              <p className="font-sans text-[10px] text-kiviMuted">{infoData.notes.join(' | ')}</p>
             )}
           </section>
 
@@ -402,7 +402,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <AlertTriangle className="h-3.5 w-3.5 text-kiviWarn" />
-                <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                   Fault Codes (DTCs)
                 </h3>
               </div>
@@ -411,7 +411,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                   type="button"
                   disabled={busy}
                   onClick={() => onReadDtcs(txCanId)}
-                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-mono text-[11px] text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-sans text-[11px] text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <RefreshCw className="h-3 w-3" />
                   <span>Read DTCs</span>
@@ -420,7 +420,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                   type="button"
                   disabled={busy}
                   onClick={() => setConfirmClearOpen((prev) => !prev)}
-                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 font-mono text-[11px] text-kiviWarn hover:bg-kiviWarn/20 focus-visible:ring-2 focus-visible:ring-kiviWarn disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 font-sans text-[11px] text-kiviWarn hover:bg-kiviWarn/20 focus-visible:ring-2 focus-visible:ring-kiviWarn disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   <Trash2 className="h-3 w-3" />
                   <span>Clear / Reset DTCs</span>
@@ -429,7 +429,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             </div>
 
             {confirmClearOpen && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-2 font-mono text-[11px] text-kiviInk">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-2 font-sans text-[11px] text-kiviInk">
                 <span>Clear stored &amp; pending fault codes (UDS 0x14 / OBD Mode 04)?</span>
                 <div className="flex items-center gap-2">
                   <button
@@ -439,14 +439,14 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                       setConfirmClearOpen(false);
                       onClearDtcs(txCanId);
                     }}
-                    className="rounded bg-kiviWarn px-2.5 py-1 font-mono text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 focus-visible:ring-2 focus-visible:ring-kiviWarn"
+                    className="rounded bg-kiviWarn px-2.5 py-1 font-sans text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 focus-visible:ring-2 focus-visible:ring-kiviWarn"
                   >
                     Confirm Clear DTCs
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmClearOpen(false)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-mono text-[11px] text-kiviMuted hover:text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviMuted hover:text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
                   >
                     Cancel
                   </button>
@@ -456,12 +456,12 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
 
             {dtcData && (
               <div className="space-y-1.5">
-                <div className="flex items-center justify-between font-mono text-[10px] text-kiviSecondary">
+                <div className="flex items-center justify-between font-sans text-[10px] text-kiviSecondary">
                   <span>Protocol: {dtcData.protocol_used}</span>
                   <span className="tabular-nums">{dtcData.dtcs.length} code(s)</span>
                 </div>
                 {dtcData.dtcs.length === 0 ? (
-                  <div className="flex items-center gap-2 rounded border border-kiviGreen/30 bg-kiviGreen/10 px-2.5 py-2 font-mono text-[11px] text-kiviGreen">
+                  <div className="flex items-center gap-2 rounded border border-kiviGreen/30 bg-kiviGreen/10 px-2.5 py-2 font-sans text-[11px] text-kiviGreen">
                     <CheckCircle2 className="h-3.5 w-3.5" />
                     <span>No fault codes stored on this ECU.</span>
                   </div>
@@ -470,7 +470,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                     {dtcData.dtcs.map((dtc) => (
                       <li
                         key={`${dtc.source}-${dtc.code}`}
-                        className="space-y-0.5 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]"
+                        className="space-y-0.5 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]"
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-kiviInk">{dtc.code}</span>
@@ -498,7 +498,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             )}
 
             {dtcClearState?.kind === 'ok' && (
-              <p className="font-mono text-[11px] text-kiviGreen">
+              <p className="font-sans text-[11px] text-kiviGreen">
                 DTCs cleared via {dtcClearState.data.protocol_used}.
               </p>
             )}
@@ -512,17 +512,17 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 value={dtcLookupQuery}
                 onChange={(e) => setDtcLookupQuery(e.target.value)}
                 placeholder="Offline DTC dictionary lookup (e.g. P0171, U0100)"
-                className="flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-[10px] text-kiviInk"
+                className="flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[10px] text-kiviInk"
               />
               <button
                 type="submit"
-                className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent"
+                className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 font-sans text-[10px] text-kiviInk hover:border-kiviAccent"
               >
                 Lookup DTC
               </button>
             </form>
             {dtcLookupState?.kind === 'ok' && (
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px] text-kiviInk">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px] text-kiviInk">
                 <div className="font-semibold">
                   {dtcLookupState.data.code} [{dtcLookupState.data.system}] ({dtcLookupState.data.severity})
                 </div>
@@ -537,20 +537,20 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
           {/* Card 3: I/M Readiness & Mode 02 Freeze Frame */}
           <section className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+              <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                 I/M Readiness (01 01), Permanent DTC (0A) &amp; Freeze Frame (Mode 02)
               </h3>
               <button
                 type="button"
                 disabled={busy || !hasDevice}
                 onClick={() => void loadImAndFreeze()}
-                className="min-h-[30px] rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent disabled:opacity-50"
+                className="min-h-[30px] rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[10px] text-kiviInk hover:border-kiviAccent disabled:opacity-50"
               >
                 Scan Readiness &amp; Freeze Frame
               </button>
             </div>
             {imReadinessState?.kind === 'ok' && (
-              <div className="space-y-1.5 font-mono text-[10px]">
+              <div className="space-y-1.5 font-sans text-[10px]">
                 <div className="text-kiviInk">
                   MIL: <strong>{imReadinessState.data.mil_on ? 'ON' : 'OFF'}</strong> | Stored Count:{' '}
                   {imReadinessState.data.dtc_count} | Permanent Mode 0A:{' '}
@@ -575,7 +575,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
               </div>
             )}
             {freezeFrameState?.kind === 'ok' && (
-              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px]">
+              <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px]">
                 <div className="text-kiviInk">
                   Trigger DTC: {freezeFrameState.data.freeze_dtc ?? 'None'}{' '}
                   {freezeFrameState.data.freeze_dtc_description
@@ -600,11 +600,11 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <RotateCcw className="h-3.5 w-3.5 text-kiviRed" />
-                <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                   ECU Reset (UDS 0x11)
                 </h3>
               </div>
-              <span className="font-mono text-[10px] text-kiviMuted">Engine off, ignition ON</span>
+              <span className="font-sans text-[10px] text-kiviMuted">Engine off, ignition ON</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -612,7 +612,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 aria-label="ECU reset mode"
                 value={resetMode}
                 onChange={(e) => setResetMode(e.target.value as EcuResetMode)}
-                className="min-h-[32px] flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
+                className="min-h-[32px] flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
               >
                 {RESET_MODES.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -624,7 +624,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 type="button"
                 disabled={busy}
                 onClick={() => setConfirmResetOpen((prev) => !prev)}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-1 font-mono text-[11px] text-kiviRed hover:bg-kiviRed/20 focus-visible:ring-2 focus-visible:ring-kiviRed disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-1 font-sans text-[11px] text-kiviRed hover:bg-kiviRed/20 focus-visible:ring-2 focus-visible:ring-kiviRed disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <RotateCcw className="h-3 w-3" />
                 <span>Request ECU Reset</span>
@@ -632,7 +632,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             </div>
 
             {confirmResetOpen && (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-2 font-mono text-[11px] text-kiviInk">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-2 font-sans text-[11px] text-kiviInk">
                 <span>Reboot ECU using UDS 0x11 ({resetMode}) now? Keep key ON.</span>
                 <div className="flex items-center gap-2">
                   <button
@@ -642,14 +642,14 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                       setConfirmResetOpen(false);
                       onEcuReset(resetMode, txCanId);
                     }}
-                    className="rounded bg-kiviRed px-2.5 py-1 font-mono text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 focus-visible:ring-2 focus-visible:ring-kiviRed"
+                    className="rounded bg-kiviRed px-2.5 py-1 font-sans text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 focus-visible:ring-2 focus-visible:ring-kiviRed"
                   >
                     Confirm ECU Reset
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmResetOpen(false)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-mono text-[11px] text-kiviMuted hover:text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviMuted hover:text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
                   >
                     Cancel
                   </button>
@@ -658,7 +658,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             )}
 
             {ecuResetState?.kind === 'ok' && (
-              <p className="font-mono text-[11px] text-kiviGreen">
+              <p className="font-sans text-[11px] text-kiviGreen">
                 ECU reset acknowledged ({ecuResetState.data.mode}).
               </p>
             )}
@@ -673,7 +673,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <Gauge className="h-3.5 w-3.5 text-kiviAccent" />
-                <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
                   Live OBD-II Mode 01 PIDs &amp; Mode 06 Monitors
                 </h3>
               </div>
@@ -681,7 +681,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 type="button"
                 disabled={busy || !hasDevice}
                 onClick={() => void pollLivePids()}
-                className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-mono text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:opacity-50"
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-sans text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:opacity-50"
               >
                 {subWorking ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
                 <span>Scan &amp; Read Live PIDs</span>
@@ -690,7 +690,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
 
             {livePidsState?.kind === 'ok' && (
               <div className="space-y-2">
-                <div className="font-mono text-[10px] text-kiviSecondary">
+                <div className="font-sans text-[10px] text-kiviSecondary">
                   Supported PID bitmap count: {livePidsState.data.supported_pids.length} | Returned:{' '}
                   {livePidsState.data.readings.length} reading(s)
                 </div>
@@ -698,7 +698,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                   {livePidsState.data.readings.map((r) => (
                     <div
                       key={r.pid_hex}
-                      className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]"
+                      className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]"
                     >
                       <div className="flex items-center justify-between text-[10px] text-kiviMuted">
                         <span className="truncate">{r.name}</span>
@@ -717,13 +717,13 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
 
             {mode06State?.kind === 'ok' && mode06State.data.length > 0 && (
               <div className="space-y-1 border-t border-kiviBorder pt-2">
-                <h4 className="font-mono text-[10px] font-semibold uppercase text-kiviMuted">
+                <h4 className="font-sans text-[10px] font-semibold uppercase text-kiviMuted">
                   Mode 06 On-Board Monitor Results
                 </h4>
                 {mode06State.data.map((m, idx) => (
                   <div
                     key={`${m.mid}-${m.tid}-${idx}`}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-mono text-[10px]"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 font-sans text-[10px]"
                   >
                     <span className="text-kiviInk">
                       MID 0x{m.mid.toString(16).toUpperCase()} ({m.label})

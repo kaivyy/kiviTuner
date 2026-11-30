@@ -12,12 +12,12 @@ import {
 import {
   blindExportToDownloadSpec,
   bridgeBlindV3ScanWorkspaceStream,
+  bridgeCancelBlindV3Scan,
   bridgeClearCustomBlindRules,
   bridgeExportBlindV3Definition,
   bridgeGetBlindRulepackSummary,
   bridgeLoadBlindV3IntoWorkspace,
   bridgeTrainBlindRulesFromDefs,
-  recommendedBlindV3MaxTables,
   type BlindAutoWorkspaceReport,
   type BlindExportFormat,
   type RulepackSummaryDto,
@@ -93,6 +93,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 }) => {
   const activeDocId = useMapStore((s) => s.activeDocId);
   const romSize = useMapStore((s) => s.romSize);
+  const romRevision = useMapStore((s) => s.romRevision);
   const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
   const [isBlindRunning, setIsBlindRunning] = useState(false);
   const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
@@ -103,19 +104,30 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const [blindError, setBlindError] = useState<string | null>(null);
   const [includeFlatBlind, setIncludeFlatBlind] = useState(false);
   const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
+  const [blindSearchQuery, setBlindSearchQuery] = useState('');
+  const [visibleBlindCount, setVisibleBlindCount] = useState(150);
   const blindSeqRef = useRef(0);
-  const blindRomRef = useRef({ activeDocId, romSize });
-  blindRomRef.current = { activeDocId, romSize };
+  const blindRomRef = useRef({ activeDocId, romSize, romRevision });
+  blindRomRef.current = { activeDocId, romSize, romRevision };
 
   useEffect(() => {
     blindSeqRef.current += 1;
+    void bridgeCancelBlindV3Scan();
     setIsBlindRunning(false);
     setBlindProgress(null);
     setBlindResults([]);
     setBlindV3Report(null);
     setBlindNotice(null);
     setBlindError(null);
+    setVisibleBlindCount(150);
   }, [activeDocId, romSize, hasRomData]);
+
+  useEffect(() => {
+    setVisibleBlindCount(150);
+  }, [blindDimFilter, blindSearchQuery]);
+
+  const isReportRevisionStale =
+    blindV3Report !== null && blindV3Report.rom_revision !== romRevision;
 
   useEffect(() => {
     if (!isDesktop || !isOpen) return;
@@ -147,19 +159,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     const seq = ++blindSeqRef.current;
     const expectedDoc = activeDocId;
     const expectedSize = romSize;
+    const expectedRevision = romRevision;
     let abortedStale = false;
     setIsBlindRunning(true);
     setBlindError(null);
     setBlindNotice(null);
-    setBlindProgress({ stage: 'starting', percent: 5, message: 'Running Blind Auto V3...' });
+    setVisibleBlindCount(150);
+    setBlindProgress({ stage: 'starting', percent: 5, message: 'Running dynamic Blind Auto V3...' });
 
     try {
-      const maxTables = recommendedBlindV3MaxTables(romSize, scannerSensitivity);
       const report = await bridgeBlindV3ScanWorkspaceStream(
         {
           include_curves: true,
           include_flat: includeFlatBlind,
-          max_tables: maxTables,
           dtc_min_entries: 10,
           run_checksum_sweep: true,
         },
@@ -180,7 +192,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
         abortedStale ||
         seq !== blindSeqRef.current ||
         blindRomRef.current.activeDocId !== expectedDoc ||
-        blindRomRef.current.romSize !== expectedSize
+        blindRomRef.current.romSize !== expectedSize ||
+        blindRomRef.current.romRevision !== expectedRevision
       ) {
         return;
       }
@@ -209,8 +222,20 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     }
   };
 
+  const handleCancelBlindScan = () => {
+    blindSeqRef.current += 1;
+    void bridgeCancelBlindV3Scan();
+    setIsBlindRunning(false);
+    setBlindProgress(null);
+    setBlindNotice('Blind V3 scan cancelled.');
+  };
+
   const handleLoadFullBlindProject = async () => {
     if (!blindV3Report || !onAddMaps) return;
+    if (isReportRevisionStale) {
+      setBlindError('ROM changed after this scan completed. Run Blind V3 again before loading into Map Explorer.');
+      return;
+    }
     setBlindError(null);
     try {
       const added = await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
@@ -238,6 +263,10 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
 
   const handleExportBlind = async (format: BlindExportFormat) => {
     if (!blindV3Report) return;
+    if (isReportRevisionStale) {
+      setBlindError('ROM changed after this scan completed. Run Blind V3 again before exporting definitions.');
+      return;
+    }
     setBlindError(null);
     try {
       const out = await bridgeExportBlindV3Definition(blindV3Report, format);
@@ -400,15 +429,31 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 onChange={(e) => setIncludeFlatBlind(e.target.checked)}
               />
             </label>
-            <button
-              type="button"
-              disabled={!hasRomData || isBlindRunning}
-              onClick={() => void handleRunBlindV3()}
-              className="flex w-full items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
-            >
-              <Layers className="h-3.5 w-3.5" />
-              <span>{isBlindRunning ? 'Scanning ROM (V3)...' : 'Run Blind V3 Auto-Scan'}</span>
-            </button>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                disabled={!hasRomData || isBlindRunning}
+                onClick={() => void handleRunBlindV3()}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded bg-kiviAccent py-1.5 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-50"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{isBlindRunning ? 'Scanning ROM (V3)...' : 'Run Blind V3 Auto-Scan'}</span>
+              </button>
+              {isBlindRunning && (
+                <button
+                  type="button"
+                  onClick={handleCancelBlindScan}
+                  className="shrink-0 rounded border border-kiviRed/50 bg-kiviRed/10 px-2.5 py-1.5 text-[11px] font-medium text-kiviRed hover:bg-kiviRed/20"
+                >
+                  Cancel
+                </button>
+              )}
+            </div>
+            {isReportRevisionStale && (
+              <div className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-1 text-[10px] text-kiviWarn">
+                ROM edited since last scan — results belong to revision #{blindV3Report?.rom_revision}. Re-run to sync.
+              </div>
+            )}
             <BlindV3SummaryBar
               report={blindV3Report}
               rulepackSummary={rulepackSummary}
@@ -423,7 +468,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <div className="space-y-1 text-[10px]">
                 <div className="flex justify-between text-kiviSecondary">
                   <span className="truncate">{blindProgress.message}</span>
-                  <span className="font-mono tabular-nums">{blindProgress.percent}%</span>
+                  <span className="tabular-nums">{blindProgress.percent}%</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
                   <div
@@ -436,6 +481,14 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
             {blindError && <p className="text-[10px] text-kiviRed">{blindError}</p>}
             {blindResults.length > 0 && (
               <>
+                <input
+                  type="search"
+                  value={blindSearchQuery}
+                  onChange={(e) => setBlindSearchQuery(e.target.value)}
+                  placeholder="Filter by role, offset, category..."
+                  aria-label="Filter discovered tables"
+                  className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+                />
                 <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder/70 bg-kiviBg p-0.5 text-[10px]">
                   {(['all', '2d', '1d'] as const).map((dim) => {
                     const count =
@@ -502,7 +555,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <div className="space-y-1 text-[10px]">
                 <div className="flex justify-between text-kiviSecondary">
                   <span className="truncate">{scanProgress.message}</span>
-                  <span className="font-mono tabular-nums">{scanProgress.percent}%</span>
+                  <span className="tabular-nums">{scanProgress.percent}%</span>
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded bg-kiviBg">
                   <div
@@ -542,16 +595,27 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <Layers className="mb-2 h-8 w-8 opacity-40" />
               <p>Run Multi-Brand Auto-Scan to discover 2D maps and 1D curves without an XDF.</p>
             </div>
-          ) : (
-            blindResults
-              .filter((entry) =>
+          ) : (() => {
+            const q = blindSearchQuery.trim().toLowerCase();
+            const filtered = blindResults.filter((entry) => {
+              const dimOk =
                 blindDimFilter === 'all'
                   ? true
                   : blindDimFilter === '1d'
                     ? Boolean(entry.table.is_curve || entry.table.rows <= 1)
-                    : !entry.table.is_curve && entry.table.rows > 1
-              )
-              .map((entry, idx) => {
+                    : !entry.table.is_curve && entry.table.rows > 1;
+              if (!dimOk) return false;
+              if (!q) return true;
+              const hex = `0x${entry.table.address.toString(16).toLowerCase()}`;
+              const role = entry.classification?.role_name.toLowerCase() ?? '';
+              const cat = entry.classification?.category.toLowerCase() ?? '';
+              const lbl = entry.table.label.toLowerCase();
+              return hex.includes(q) || role.includes(q) || cat.includes(q) || lbl.includes(q);
+            });
+            const displayed = filtered.slice(0, visibleBlindCount);
+            return (
+              <>
+                {displayed.map((entry, idx) => {
               const t = entry.table;
               const dtypeBadge = t.is_float
                 ? 'f32'
@@ -585,19 +649,30 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                   className="rounded-md border border-kiviBorder bg-kiviBg p-2.5 text-xs hover:border-kiviAccent/50"
                 >
                   <div className="mb-1 flex items-start justify-between gap-1">
-                    <span className="truncate text-[11px] font-semibold text-kiviInk">{label}</span>
+                    <span className="truncate text-[11px] font-semibold text-kiviInk" title={entry.classification?.rationale}>
+                      {label}
+                    </span>
                     <div className="flex shrink-0 items-center gap-1">
+                      {entry.classification?.unit && (
+                        <span
+                          className="rounded border border-kiviAccent/30 bg-kiviAccent/10 px-1 py-0.5 text-[9px] text-kiviAccent tabular-nums"
+                          title={entry.classification.rationale || `Category: ${entry.classification.category}`}
+                        >
+                          {entry.classification.unit}
+                        </span>
+                      )}
                       <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
                         {srcTag}
                       </span>
-                      <span className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-kiviGreen">
+                      <span className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen tabular-nums">
                         {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
                       </span>
                     </div>
                   </div>
-                  <div className="mb-2 font-mono text-[10px] text-kiviMuted tabular-nums">
+                  <div className="mb-2 text-[10px] text-kiviMuted tabular-nums">
                     0x{t.address.toString(16).toUpperCase()} | {t.rows}x{t.cols} | {dtypeBadge}{' '}
                     {t.little_endian ? 'LE' : 'BE'} | [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
+                    {entry.classification ? ` | ${entry.classification.category}` : ''}
                     {axisHint ? ` | ${axisHint}` : ''}
                   </div>
                   <div className="flex gap-1.5">
@@ -625,8 +700,33 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                   </div>
                 </div>
               );
-            })
-          )
+                })}
+                {filtered.length > displayed.length && (
+                  <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[10px] text-kiviSecondary">
+                    <span className="tabular-nums">
+                      Showing {displayed.length} of {filtered.length}
+                    </span>
+                    <div className="flex gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setVisibleBlindCount((n) => n + 150)}
+                        className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviAccent"
+                      >
+                        +150 More
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setVisibleBlindCount(filtered.length)}
+                        className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/25"
+                      >
+                        Show All
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            );
+          })()
         ) : activeTab === 'window' ? (
           windowCandidates.length === 0 ? (
             <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
@@ -637,7 +737,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
             windowCandidates.map((c) => (
               <div
                 key={`win-${c.offset}-${c.rows}x${c.cols}`}
-                className="flex items-center justify-between rounded border border-kiviBorder bg-kiviBg px-2.5 py-2 font-mono text-[10px] text-kiviSecondary tabular-nums"
+                className="flex items-center justify-between rounded border border-kiviBorder bg-kiviBg px-2.5 py-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
               >
                 <span>
                   0x{c.offset.toString(16).toUpperCase()} | {c.rows}x{c.cols} |{' '}
@@ -669,7 +769,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                   {c.name_hint}
                 </span>
                 <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold tabular-nums ${
+                  className={`rounded border px-1.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums ${
                     c.confidence >= 80
                       ? 'border-kiviGreen/40 bg-kiviGreen/15 text-kiviGreen'
                       : 'border-kiviWarn/40 bg-kiviWarn/15 text-kiviWarn'
@@ -679,7 +779,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 </span>
               </div>
 
-              <div className="mb-2 space-y-0.5 font-mono text-[10px] text-kiviMuted tabular-nums">
+              <div className="mb-2 space-y-0.5 font-sans text-[10px] text-kiviMuted tabular-nums">
                 <div className="flex justify-between">
                   <span>Address:</span>
                   <span className="text-kiviSecondary">

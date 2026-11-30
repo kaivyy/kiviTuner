@@ -13,6 +13,7 @@ import {
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
 import { isDesktopApp } from '../../lib/tauriBridge';
+import { useDesktopWindowFrame } from '../../hooks/useDesktopWindowFrame';
 import { prefersReducedMotion } from '../../hooks/useAnimatedPresence';
 import { WindowTrafficLights } from './WindowTrafficLights';
 import {
@@ -105,7 +106,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   cascadeIndex,
   standalone = false,
   popoutToolId,
-  titlebarTone = 'surface',
+  titlebarTone: _titlebarTone = 'surface',
   closeLabel,
   headerActions,
   footer,
@@ -131,6 +132,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   const [isMinimized, setIsMinimized] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
   const [alwaysOnTop, setAlwaysOnTop] = useState(false);
+  const isStandaloneRounded = useDesktopWindowFrame(standalone && isDesktopApp());
   const [exitAction, setExitAction] = useState<'none' | 'closing' | 'minimizing'>('none');
   const [, setStackTick] = useState(0);
 
@@ -446,8 +448,10 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         }
         className={
           standalone
-            ? 'kivi-anim-window-in fixed inset-0 flex h-screen w-screen flex-col overflow-hidden bg-kiviSurface font-mono text-kiviInk'
-            : `kivi-floating-window fixed flex flex-col overflow-hidden rounded-2xl bg-kiviSurface font-mono text-kiviInk ${
+            ? `kivi-anim-window-in fixed inset-0 flex h-screen w-screen flex-col overflow-hidden bg-kiviSurface font-sans text-kiviInk ${
+                isStandaloneRounded ? 'rounded-2xl border border-kiviBorder/80' : ''
+              }`
+            : `kivi-floating-window fixed flex flex-col overflow-hidden rounded-2xl bg-kiviSurface font-sans text-kiviInk ${
                 exitAction === 'closing'
                   ? 'kivi-anim-window-out'
                   : exitAction === 'minimizing'
@@ -462,9 +466,9 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           data-tauri-drag-region={standalone ? 'deep' : undefined}
           onPointerDown={standalone ? undefined : handleDragStart}
           onDoubleClick={standalone ? undefined : handleToggleMaximize}
-          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 px-3 ${
-            titlebarTone === 'sidebar' ? 'bg-kiviBg' : 'bg-kiviSurface'
-          } ${standalone ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'}`}
+          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 border-b border-kiviBorder/50 bg-kiviSurface px-3 ${
+            standalone ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'
+          }`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
             {standalone ? (

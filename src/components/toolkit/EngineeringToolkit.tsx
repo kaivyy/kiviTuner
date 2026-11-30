@@ -82,7 +82,7 @@ const Field: React.FC<{
       aria-label={ariaLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-right font-mono text-kiviInk"
+      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-right font-sans text-kiviInk"
     />
   </label>
 );
@@ -136,7 +136,7 @@ const ToolkitResponsiveLayout: React.FC<{
           stripTestId="toolkit-compact-tab-strip"
           depKey={tab}
           activeSelector='[aria-selected="true"]'
-          className="min-h-[44px] border-b border-kiviBorder bg-kiviBg px-2.5 py-1"
+          className="min-h-[44px] border-b border-kiviBorder bg-kiviSurface px-2.5 py-1"
           stripClassName="gap-1.5"
           arrowSize="xs"
           scrollLeftLabel="Scroll toolkit tools left"
@@ -449,10 +449,10 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
       dock={spec.dock}
       standalone={standalone}
       popoutToolId="toolkit"
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel="Close engineering toolkit"
       footer={
-        <div className="flex shrink-0 items-center gap-2 border-t border-kiviBorder bg-kiviBg px-4 py-2 text-[10px] text-kiviMuted">
+        <div className="flex shrink-0 items-center gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-2 text-[10px] text-kiviMuted">
           <Gauge className="h-3.5 w-3.5 shrink-0" />
           <span>
             All calculations are read-only. Nothing here writes to a ROM, an ECU, or a file.
@@ -481,7 +481,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                       aria-label="Fuel type"
                       value={fuel}
                       onChange={(e) => setFuel(e.target.value)}
-                      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-mono text-kiviInk"
+                      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-sans text-kiviInk"
                     >
                       <option value="gasoline">Gasoline</option>
                       <option value="e10">E10</option>
@@ -501,7 +501,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={fuelState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">gross {d.gross_ms.toFixed(3)} ms</span>
                       <span className="whitespace-nowrap">effective {d.effective_ms.toFixed(3)} ms</span>
                       <span className="whitespace-nowrap">dead time {d.dead_time_ms.toFixed(3)} ms</span>
@@ -533,7 +533,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={airState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">{d.air_mass_g.toFixed(4)} g/cyl</span>
                       <span className="whitespace-nowrap">charge {d.charge_temp_k.toFixed(1)} K</span>
                       <span className="whitespace-nowrap">implied VE {(d.implied_ve * 100).toFixed(1)}%</span>
@@ -561,7 +561,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={timingState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">commanded {d.commanded_btdc.toFixed(1)}° BTDC</span>
                       <span className="whitespace-nowrap">retard {d.knock_retard_deg.toFixed(1)}°</span>
                       <span className="whitespace-nowrap">MFB50 {d.mfb50_atdc.toFixed(1)}° ATDC</span>
@@ -591,7 +591,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={torqueState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">driver {d.driver_torque_nm.toFixed(1)} Nm</span>
                       <span className="whitespace-nowrap">friction {d.friction_nm.toFixed(1)} Nm</span>
                       <span className="whitespace-nowrap">pumping {d.pumping_nm.toFixed(1)} Nm</span>
@@ -612,7 +612,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                       aria-label="Sensor kind"
                       value={sensorKind}
                       onChange={(e) => setSensorKind(e.target.value)}
-                      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-mono text-kiviInk"
+                      className="w-28 shrink-0 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-sans text-kiviInk"
                     >
                       <option value="map">MAP (volts)</option>
                       <option value="tps">TPS (ADC)</option>
@@ -631,7 +631,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={sensorState}
                   render={(d) => (
-                    <div className="font-mono whitespace-nowrap" aria-live="polite">
+                    <div className="font-sans whitespace-nowrap" aria-live="polite">
                       {d.value.toFixed(2)} {d.unit}
                     </div>
                   )}
@@ -652,7 +652,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                     value={histPoints}
                     onChange={(e) => setHistPoints(e.target.value)}
                     rows={5}
-                    className="w-full rounded border border-kiviBorder bg-kiviBg px-2.5 py-1.5 font-mono text-kiviInk"
+                    className="w-full rounded border border-kiviBorder bg-kiviBg px-2.5 py-1.5 font-sans text-kiviInk"
                   />
                 </label>
                 <button
@@ -668,13 +668,13 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                     const max = d.cells.reduce((m, c) => Math.max(m, c.hits), 0) || 1;
                     return (
                       <div className="space-y-2" aria-live="polite">
-                        <p className="font-mono whitespace-nowrap">
+                        <p className="font-sans whitespace-nowrap">
                           {d.total_samples} samples across {d.cells.length} occupied cell
                           {d.cells.length === 1 ? '' : 's'}
                         </p>
                         <div className="max-h-40 space-y-1 overflow-y-auto">
                           {d.cells.map((c) => (
-                            <div key={`${c.row}-${c.col}`} className="flex items-center gap-2 font-mono text-[10px]">
+                            <div key={`${c.row}-${c.col}`} className="flex items-center gap-2 font-sans text-[10px]">
                               <span className="w-16 shrink-0 whitespace-nowrap text-kiviMuted">
                                 r{c.row} c{c.col}
                               </span>
@@ -709,7 +709,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                   <ResultBlock
                     state={chemState}
                     render={(d) => (
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                         <span className="whitespace-nowrap">AFR {d.stoich_afr.toFixed(2)}</span>
                         <span className="whitespace-nowrap">volume x{d.volume_multiplier.toFixed(3)}</span>
                         <span className="whitespace-nowrap">latent {d.latent_heat_kj_kg.toFixed(0)} kJ/kg</span>
@@ -741,7 +741,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                   <ResultBlock
                     state={compState}
                     render={(d) => (
-                      <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                      <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                         <span className="whitespace-nowrap">discharge {d.discharge_c.toFixed(1)}°C</span>
                         <span className="whitespace-nowrap">intercooler out {d.intercooler_out_c.toFixed(1)}°C</span>
                         <span className="whitespace-nowrap">EGT {d.egt_c.toFixed(0)}°C</span>
@@ -772,7 +772,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={trState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">DFCO x{d.dfco_multiplier.toFixed(2)}</span>
                       <span className="whitespace-nowrap">anti-stall +{d.anti_stall_adder_deg.toFixed(1)}°</span>
                       <span className="whitespace-nowrap">MAF {d.maf_airflow_gps.toFixed(2)} g/s</span>
@@ -801,7 +801,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={rsState}
                   render={(d) => (
-                    <div className="font-mono whitespace-nowrap" aria-live="polite">
+                    <div className="font-sans whitespace-nowrap" aria-live="polite">
                       new pulse width {d.new_pulse_width_ms.toFixed(3)} ms
                     </div>
                   )}
@@ -824,7 +824,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={dtcState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">{d.code}</span>
                       <span className="whitespace-nowrap">category {d.category}</span>
                       <span className="whitespace-nowrap">{d.is_standard ? 'SAE standard' : 'manufacturer'}</span>
@@ -856,7 +856,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <ResultBlock
                   state={tfState}
                   render={(d) => (
-                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono" aria-live="polite">
+                    <div className="flex flex-wrap gap-x-4 gap-y-1 font-sans" aria-live="polite">
                       <span className="whitespace-nowrap">{d.mass_flow_kg_s.toFixed(4)} kg/s</span>
                       <span className="whitespace-nowrap">ratio {d.pressure_ratio.toFixed(3)}</span>
                       <span className="whitespace-nowrap">
@@ -887,7 +887,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                   state={chipState}
                   render={(d) => (
                     <div className="space-y-2">
-                      <p className="font-mono" aria-live="polite">
+                      <p className="font-sans" aria-live="polite">
                         {describeFlashTarget(d)}
                       </p>
                       {hasBlockSizeMismatch(d) && (
@@ -903,7 +903,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                         {d.blocks.map((b) => (
                           <div
                             key={`${b.start_address}-${b.length}`}
-                            className="flex items-center gap-3 font-mono text-[10px] text-kiviSecondary"
+                            className="flex items-center gap-3 font-sans text-[10px] text-kiviSecondary"
                           >
                             <Cpu className="h-3 w-3 shrink-0 text-kiviMuted" />
                             <span className="whitespace-nowrap">

@@ -186,9 +186,10 @@ fn editing_interpolation_solver_similarity_and_classifier_commands_work_end_to_e
     };
 
     let engines = list_checksum_engines_inner();
-    assert_eq!(engines.len(), 9);
+    assert_eq!(engines.len(), 10);
     assert!(engines.iter().any(|e| e.id == "bosch_mg1" && e.supports_keep_crc_mode));
     assert!(engines.iter().any(|e| e.id == "continental_m3c"));
+    assert!(engines.iter().any(|e| e.id == "yamaha_aerox_rh850"));
 
     let mut honda = vec![0x11u8; 0x80000];
     honda[0x400..0x408].copy_from_slice(b"MKHF204\0");

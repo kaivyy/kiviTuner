@@ -42,7 +42,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
           <span className="truncate font-semibold text-kiviInk">
             Blind Auto V3 Rulepack
           </span>
-          <span className="shrink-0 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 font-mono text-[9px] text-kiviAccent">
+          <span className="shrink-0 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 text-[9px] font-semibold text-kiviAccent tabular-nums">
             V3:{bundledCount}
             {customCount > 0 ? ` + Custom:${customCount}` : ''}
           </span>
@@ -51,7 +51,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
 
       {report && (
         <>
-          <div className="grid grid-cols-2 gap-1 font-mono text-[9px] text-kiviMuted">
+          <div className="grid grid-cols-2 gap-1 text-[9px] text-kiviMuted tabular-nums">
             <span className="truncate" title={report.core.priors.fingerprint.family}>
               ECU: {report.core.priors.fingerprint.family}
             </span>

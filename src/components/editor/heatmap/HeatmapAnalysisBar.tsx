@@ -205,7 +205,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
         </HorizontalScrollStrip>
 
         {!activeTool && collapsedSummary && (
-          <span className="max-w-[180px] shrink-0 truncate font-mono text-[10px] text-kiviSecondary tabular-nums">
+          <span className="max-w-[180px] shrink-0 truncate font-sans text-[10px] text-kiviSecondary tabular-nums">
             {collapsedSummary}
           </span>
         )}
@@ -244,7 +244,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
             <div
               data-testid="analysis-checksum-output"
               aria-live="polite"
-              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-mono text-[11px] text-kiviSecondary tabular-nums"
+              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-sans text-[11px] text-kiviSecondary tabular-nums"
             >
               {checksumOutputText}
             </div>
@@ -281,7 +281,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
                 onChange={(e) => onAlphaChange(Number(e.target.value))}
                 className="w-24 accent-kiviAccent"
               />
-              <span className="w-8 font-mono text-kiviInk tabular-nums">
+              <span className="w-8 font-sans text-kiviInk tabular-nums">
                 {previewAlpha.toFixed(2)}
               </span>
             </label>
@@ -290,7 +290,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
             <div
               data-testid="analysis-smoothing-output"
               aria-live="polite"
-              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-mono text-[11px] text-kiviSecondary tabular-nums"
+              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-sans text-[11px] text-kiviSecondary tabular-nums"
             >
               {smoothingOutputText}
             </div>
@@ -315,7 +315,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
                 aria-label="Interpolation X"
                 value={interpX}
                 onChange={(e) => onChangeInterpX(e.target.value)}
-                className="w-20 shrink-0 rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+                className="w-20 shrink-0 rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-sans text-kiviInk"
               />
             </label>
             <label className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-kiviMuted">
@@ -331,7 +331,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
                 aria-label="Interpolation Y"
                 value={interpY}
                 onChange={(e) => onChangeInterpY(e.target.value)}
-                className="w-20 shrink-0 rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+                className="w-20 shrink-0 rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-sans text-kiviInk"
               />
             </label>
             <button
@@ -348,7 +348,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
             <div
               data-testid="analysis-interp-output"
               aria-live="polite"
-              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-mono text-[11px] text-kiviSecondary tabular-nums"
+              className="w-full break-words rounded-lg border border-kiviBorder/50 bg-kiviBg px-2.5 py-1 font-sans text-[11px] text-kiviSecondary tabular-nums"
             >
               {interpOutputText}
             </div>

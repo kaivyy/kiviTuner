@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, Wrench, X } from 'lucide-react';
 import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
@@ -29,9 +29,11 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
   onCancel,
 }) => {
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
+  const primaryBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    const t = window.setTimeout(() => primaryBtnRef.current?.focus(), 20);
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !busyAction) {
         e.preventDefault();
@@ -39,7 +41,10 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(t);
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, [isOpen, busyAction, onCancel]);
 
   if (!mounted) return null;
@@ -91,7 +96,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
         <div className="space-y-3 p-4">
           <div className="rounded-md border border-kiviBorder/70 bg-kiviBg px-3 py-2">
             <div className="text-[10px] uppercase tracking-wide text-kiviMuted">Target File</div>
-            <div className="mt-0.5 truncate font-mono text-xs font-semibold text-kiviInk">
+            <div className="mt-0.5 truncate font-sans text-xs font-semibold text-kiviInk">
               {filename}
             </div>
           </div>
@@ -110,7 +115,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-kiviInk">{assessment.headline}</span>
               <span
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${
+                className={`rounded px-1.5 py-0.5 font-sans text-[10px] font-bold uppercase ${
                   isValid
                     ? 'bg-kiviGreen/20 text-kiviGreen'
                     : isInvalid
@@ -126,6 +131,16 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
             <p className="mt-1 text-[11px] leading-relaxed text-kiviSecondary">
               {assessment.detail}
             </p>
+            {!isValid && (
+              <button
+                type="button"
+                disabled={Boolean(busyAction)}
+                onClick={onOpenChecksumsWorkbench}
+                className="mt-2 font-semibold text-kiviAccent underline hover:text-kiviInk disabled:opacity-40"
+              >
+                Buka Checksums Workbench (51 OEM Engines / Plugins)
+              </button>
+            )}
           </div>
 
           {errorMsg && (
@@ -134,18 +149,11 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
               className="space-y-1.5 rounded-md border border-kiviRed/50 bg-kiviRed/10 px-3 py-2 text-[11px] text-kiviRed"
             >
               <p>{errorMsg}</p>
-              <button
-                type="button"
-                onClick={onOpenChecksumsWorkbench}
-                className="font-semibold underline hover:text-kiviInk"
-              >
-                Buka Checksums Workbench
-              </button>
             </div>
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviBg/70 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-3">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -179,6 +187,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
               Batal
             </button>
             <button
+              ref={primaryBtnRef}
               type="button"
               data-testid="btn-export-fix-and-save"
               disabled={Boolean(busyAction)}
@@ -191,7 +200,9 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
                   ? 'Memperbaiki...'
                   : isValid
                     ? 'Export .bin Sekarang'
-                    : 'Fix Checksum & Export'}
+                    : isPartial
+                      ? 'Perbaiki & Export (Partial)'
+                      : 'Fix Checksum & Export'}
               </span>
             </button>
           </div>

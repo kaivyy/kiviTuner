@@ -332,11 +332,15 @@ pub async fn blind_automap_v2_stream(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
-    let (snapshot, start_rom_rev) = {
+    let (snapshot, start_rom_rev, scan_gen) = {
         let guard = super::lock_or_err(&state.memory, "memory")?;
         let rev = state.revisions().rom_revision;
         let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        (mem.as_slice().to_vec(), rev)
+        (
+            mem.as_slice().to_vec(),
+            rev,
+            state.begin_scan_generation(),
+        )
     };
     if snapshot.len() < 256 {
         return Err("ROM is too small to contain calibration tables".to_string());
@@ -354,12 +358,14 @@ pub async fn blind_automap_v2_stream(
         message: format!("Scanning {} bytes with Blind V3 priors", snapshot.len()),
     });
     let progress = on_progress.clone();
+    let app_for_worker = app.clone();
     let keep_flat = include_flat.unwrap_or(false);
     let tables = tauri::async_runtime::spawn_blocking(move || {
         use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
         use kivi_scanner::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates};
         use kivi_scanner::blind_v3::build_guided_blind_v2_options;
         use kivi_scanner::rule_distiller::load_merged_v3_db;
+        use tauri::Manager;
 
         let (_, opts) = build_guided_blind_v2_options(
             &snapshot,
@@ -369,18 +375,24 @@ pub async fn blind_automap_v2_stream(
         );
         let discovered = blind_discover_v2(&snapshot, &opts);
         let candidates = select_top_blind_v2_candidates(discovered, max_tables, keep_flat);
-        let _ = progress.send(ScanProgressEvent {
-            stage: "classify".to_string(),
-            percent: 75,
-            message: format!("Classifying {} candidate regions (V3 rulepack)", candidates.len()),
-        });
+        let live_state = app_for_worker.state::<AppState>();
+        if live_state.current_scan_generation() == scan_gen
+            && live_state.revisions().rom_revision == start_rom_rev
+        {
+            let _ = progress.send(ScanProgressEvent {
+                stage: "classify".to_string(),
+                percent: 75,
+                message: format!("Classifying {} candidate regions (V3 rulepack)", candidates.len()),
+            });
+        }
         let db = load_merged_v3_db(custom_rules_json.as_deref());
         blind_v2_candidates_to_tables(&snapshot, &candidates, Some(&db))
     })
     .await
     .map_err(|e| format!("Blind V3 scanner failed: {e}"))?;
 
-    let is_stale = state.revisions().rom_revision != start_rom_rev;
+    let is_stale = state.revisions().rom_revision != start_rom_rev
+        || state.current_scan_generation() != scan_gen;
     let _ = on_progress.send(ScanProgressEvent {
         stage: if is_stale {
             "stale".to_string()

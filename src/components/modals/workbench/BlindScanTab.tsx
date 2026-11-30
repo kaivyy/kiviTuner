@@ -8,13 +8,13 @@ export interface BlindScanTabProps {
   include8bit: boolean;
   include32bit: boolean;
   includeFlat: boolean;
-  maxTables: number;
+  maxTables: number | undefined;
   blindResults: ClassifiedBlindEntry[];
   onSetIncludeCurves: (v: boolean) => void;
   onSetInclude8bit: (v: boolean) => void;
   onSetInclude32bit: (v: boolean) => void;
   onSetIncludeFlat: (v: boolean) => void;
-  onSetMaxTables: (v: number) => void;
+  onSetMaxTables: (v: number | undefined) => void;
   onRunScan: () => void;
   onAddMaps: (newMaps: MapDef[], selectFirst?: boolean) => void;
   onSelectMap: (mapId: string) => void;
@@ -38,7 +38,11 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
   onAddMaps,
   onSelectMap,
   onInfo,
-}) => (
+}) => {
+  const [visibleLimit, setVisibleLimit] = React.useState(150);
+  const shownResults = blindResults.slice(0, visibleLimit);
+
+  return (
   <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-3 rounded border border-kiviBorder bg-kiviSurface p-3">
       <label className="flex items-center gap-1.5 text-kiviSecondary">
@@ -74,16 +78,28 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
         <span>Include Flat</span>
       </label>
       <label className="flex items-center gap-1.5 text-kiviSecondary">
-        <span>Max Tables</span>
         <input
-          type="number"
-          min={1}
-          max={5000}
-          value={maxTables}
-          onChange={(e) => onSetMaxTables(Number(e.target.value) || 64)}
-          className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-kiviInk"
+          type="checkbox"
+          checked={maxTables === undefined}
+          onChange={(e) => onSetMaxTables(e.target.checked ? undefined : 500)}
         />
+        <span>Dynamic (No Cap)</span>
       </label>
+      {maxTables !== undefined && (
+        <label className="flex items-center gap-1.5 text-kiviSecondary">
+          <span>Limit</span>
+          <input
+            type="number"
+            min={1}
+            value={maxTables}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              onSetMaxTables(Number.isFinite(v) && v >= 1 ? Math.floor(v) : 1);
+            }}
+            className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk tabular-nums"
+          />
+        </label>
+      )}
       <button
         type="button"
         disabled={busy}
@@ -116,7 +132,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
       </p>
     ) : (
       <div className="overflow-x-auto rounded border border-kiviBorder">
-        <table className="w-full text-left font-mono text-[11px]">
+        <table className="w-full text-left text-[11px] tabular-nums">
           <thead className="bg-kiviSurface text-kiviMuted">
             <tr>
               <th className="px-2 py-1.5">Offset</th>
@@ -127,7 +143,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
             </tr>
           </thead>
           <tbody className="text-kiviInk">
-            {blindResults.map((entry, idx) => {
+            {shownResults.map((entry, idx) => {
               const t = entry.table;
               const dtypeStr =
                 t.is_float && t.cell_bits === 32
@@ -187,7 +203,31 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
             })}
           </tbody>
         </table>
+        {blindResults.length > shownResults.length && (
+          <div className="flex items-center justify-between border-t border-kiviBorder bg-kiviSurface px-3 py-1.5 text-[11px] text-kiviSecondary">
+            <span>
+              Showing {shownResults.length} of {blindResults.length} tables
+            </span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setVisibleLimit((n) => n + 200)}
+                className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviAccent"
+              >
+                Show +200
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleLimit(blindResults.length)}
+                className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/25"
+              >
+                Show All
+              </button>
+            </div>
+          </div>
+        )}
       </div>
     )}
   </div>
-);
+  );
+};

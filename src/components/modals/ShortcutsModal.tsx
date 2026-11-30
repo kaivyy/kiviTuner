@@ -103,9 +103,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
       popoutToolId="shortcuts"
       closeLabel="Close shortcuts dialog"
       footer={
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviBg px-6 py-2.5 text-xs text-kiviMuted">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-6 py-2.5 text-xs text-kiviMuted">
           <div className="flex items-center gap-2">
-            <span className="inline-flex items-center justify-center rounded border border-kiviBorder/70 bg-kiviElevated px-1.5 py-0.5 font-mono text-[10px] text-kiviSecondary">
+            <span className="inline-flex items-center justify-center rounded border border-kiviBorder/70 bg-kiviElevated px-1.5 py-0.5 font-sans text-[10px] text-kiviSecondary">
               Esc
             </span>
             <span>Closes active window</span>
@@ -236,7 +236,7 @@ const ShortcutCard: React.FC<ShortcutCardProps> = ({ item }) => {
       <div className="flex items-center gap-1 shrink-0">
         {item.keys.map((key, idx) => (
           <React.Fragment key={idx}>
-            <kbd className="inline-block rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-mono text-[11px] font-semibold text-kiviAccent">
+            <kbd className="inline-block rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-sans text-[11px] font-semibold text-kiviAccent">
               {key}
             </kbd>
             {idx < item.keys.length - 1 && <span className="text-[10px] text-kiviMuted">+</span>}

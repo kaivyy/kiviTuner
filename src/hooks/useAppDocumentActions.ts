@@ -36,7 +36,11 @@ import { useAppScannerActions } from './useAppScannerActions';
 import type { XdfChecksumDef } from '../lib/xdfParser';
 import { useMapStore, type MapStoreState, type RecentRomEntry } from '../stores/useMapStore';
 import { useTelemetryStore, type TelemetryState } from '../stores/useTelemetryStore';
-import type { WorkspaceTab, WorkspaceTabsState } from '../stores/useWorkspaceTabsStore';
+import {
+  useWorkspaceTabsStore,
+  type WorkspaceTab,
+  type WorkspaceTabsState,
+} from '../stores/useWorkspaceTabsStore';
 import type { BinaryHashes, MapDef, SignatureMatchResult } from '../types/kivi';
 import type { LayoutPreset } from '../App';
 
@@ -161,8 +165,8 @@ export function useAppDocumentActions({
   selectedMap,
   activeMatrix,
   baseMatrix,
-  activeTab,
-  tabs,
+  activeTab: _activeTab,
+  tabs: _tabs,
   selectedRange,
   waveformPitch,
   waveformIs16Bit,
@@ -415,9 +419,12 @@ export function useAppDocumentActions({
   const handleBinFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const revBefore = useMapStore.getState().romRevision;
     try {
       await loadRomBuffer(new Uint8Array(await file.arrayBuffer()), undefined, { label: file.name });
-      setRomFileName(file.name);
+      if (useMapStore.getState().romRevision !== revBefore) {
+        setRomFileName(file.name);
+      }
       handleOpenWaveformTab();
       notify(`Loaded ${file.name}`);
     } catch (err) {
@@ -430,9 +437,14 @@ export function useAppDocumentActions({
   const handleOpenMultiRomSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const docBefore = useMapStore.getState().activeDocId;
+    const revBefore = useMapStore.getState().romRevision;
     try {
       await openRomDocument(new Uint8Array(await file.arrayBuffer()), { label: file.name });
-      setRomFileName(file.name);
+      const st = useMapStore.getState();
+      if (st.activeDocId !== docBefore || st.romRevision !== revBefore) {
+        setRomFileName(file.name);
+      }
       notify(`Opened project tab ${file.name}`);
     } catch (err) {
       notify(`Failed to open tab: ${err instanceof Error ? err.message : String(err)}`);
@@ -470,24 +482,28 @@ export function useAppDocumentActions({
         notify('Load a ROM before saving a .kiviproj bundle');
         return;
       }
-      const filename = `${(romFileName || 'project').replace(/\.[^.]+$/, '')}.kiviproj`;
+      const baseName = activeDocLabel || romFileName || 'project';
+      const filename = `${baseName.replace(/\.[^.]+$/, '')}.kiviproj`;
       downloadTextFile(jsonStr, filename, 'application/json;charset=utf-8');
       notify(`Saved project bundle ${filename}`);
     } catch (err) {
       notify(`Export .kiviproj failed: ${err instanceof Error ? err.message : String(err)}`);
     }
-  }, [exportKiviProject, romFileName, notify]);
+  }, [exportKiviProject, activeDocLabel, romFileName, notify]);
 
   const handleKiviProjFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const revBefore = useMapStore.getState().romRevision;
     try {
       const text = await file.text();
       const ok = await importKiviProject(text);
       if (ok) {
-        setRomFileName(file.name);
-        const curMaps = useMapStore.getState().maps;
-        if (curMaps.length > 0) syncMapTab(curMaps[0], 'map-table');
+        const st = useMapStore.getState();
+        if (st.romRevision !== revBefore) {
+          setRomFileName(file.name);
+        }
+        if (st.maps.length > 0) syncMapTab(st.maps[0], 'map-table');
         notify(`Imported project bundle ${file.name}`);
       }
     } catch (err) {
@@ -530,6 +546,29 @@ export function useAppDocumentActions({
     }
   };
 
+  const assessFromStoreState = useCallback(
+    (st: Pick<
+      MapStoreState,
+      | 'checksumStatus'
+      | 'checksumAlgorithmName'
+      | 'checksumNotice'
+      | 'checksumCoverage'
+      | 'flasherMayBeRequired'
+      | 'xdfChecksums'
+      | 'undoStatus'
+    >): ExportChecksumAssessment =>
+      assessExportChecksum({
+        checksumStatus: st.checksumStatus,
+        checksumAlgorithmName: st.checksumAlgorithmName,
+        checksumNotice: st.checksumNotice,
+        checksumCoverage: st.checksumCoverage,
+        flasherMayBeRequired: st.flasherMayBeRequired,
+        xdfChecksumCount: st.xdfChecksums.length,
+        undoCount: st.undoStatus.undo_count,
+      }),
+    []
+  );
+
   const executeSaveRomBytes = useCallback(
     async (forcePicker: boolean, assessmentOverride?: ExportChecksumAssessment) => {
       const bytes = await exportRom();
@@ -540,62 +579,55 @@ export function useAppDocumentActions({
       const suggested = activeDocLabel ? `edited_${activeDocLabel}` : 'kivituner_modified.bin';
       const outcome = await saveRomBytesToDisk(bytes, suggested, forcePicker);
       if (outcome.saved) {
-        const latestState = useMapStore.getState();
-        const assessment =
-          assessmentOverride ??
-          assessExportChecksum({
-            checksumStatus: latestState.checksumStatus,
-            checksumAlgorithmName: latestState.checksumAlgorithmName,
-            checksumNotice: latestState.checksumNotice,
-            checksumCoverage: latestState.checksumCoverage,
-            flasherMayBeRequired: latestState.flasherMayBeRequired,
-            xdfChecksumCount: latestState.xdfChecksums.length,
-            undoCount: latestState.undoStatus.undo_count,
-          });
+        const assessment = assessmentOverride ?? assessFromStoreState(useMapStore.getState());
         notify(assessment.exportNoticeMessage(outcome.filename), assessment.exportNoticeTone);
       }
       return outcome.saved;
     },
-    [exportRom, activeDocLabel, notify]
+    [exportRom, activeDocLabel, notify, assessFromStoreState]
   );
 
   const exportChecksumAssessment = useMemo(
     () =>
-      assessExportChecksum({
+      assessFromStoreState({
         checksumStatus,
         checksumAlgorithmName,
         checksumNotice,
         checksumCoverage,
         flasherMayBeRequired,
-        xdfChecksumCount: xdfChecksums.length,
-        undoCount: undoStatus.undo_count,
+        xdfChecksums,
+        undoStatus,
       }),
     [
+      assessFromStoreState,
       checksumStatus,
       checksumAlgorithmName,
       checksumNotice,
       checksumCoverage,
       flasherMayBeRequired,
-      xdfChecksums.length,
-      undoStatus.undo_count,
+      xdfChecksums,
+      undoStatus,
     ]
   );
 
   const handleSaveRom = useCallback(
     async (forcePicker = false) => {
-      const decision = resolveExportSaveDecision(hasRom, exportChecksumAssessment);
-      if (!hasRom) {
+      const latest = useMapStore.getState();
+      const latestHasRom = latest.romLoaded || Boolean(latest.romData);
+      const latestAssessment = assessFromStoreState(latest);
+      const decision = resolveExportSaveDecision(latestHasRom, latestAssessment);
+      if (!latestHasRom) {
         notify('Load a ROM first before saving.');
         return;
       }
       if (decision.canSaveDirect) {
-        await executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+        await executeSaveRomBytes(forcePicker, latestAssessment);
         return;
       }
       setExportGuardError(null);
       setPendingExportSave({ forcePicker });
     },
-    [hasRom, executeSaveRomBytes, exportChecksumAssessment, notify]
+    [assessFromStoreState, executeSaveRomBytes, notify, setExportGuardError, setPendingExportSave]
   );
 
   const handleExportCsv = useCallback(() => {
@@ -754,42 +786,63 @@ export function useAppDocumentActions({
         handleOpenMemoryMapTab();
         return;
       }
-      // When currently viewing tool:hex, tool:waveform, or tool:memory-map, switch back to a map tab or close the tool tab
+      let targetPreset: LayoutPreset | null = null;
+      let targetMapKind: 'map-table' | 'map-split' | 'map-3d' = 'map-table';
+      if (l === 'table' || l === 'standard') {
+        targetPreset = 'standard';
+        targetMapKind = 'map-table';
+      } else if (l === 'split' || l === 'split_3d') {
+        targetPreset = 'split_3d';
+        targetMapKind = 'map-split';
+      } else if (l === 'split_waveform') {
+        targetPreset = 'split_waveform';
+        targetMapKind = 'map-table';
+      } else if (l === 'surface3d' || l === 'full_3d') {
+        targetPreset = 'full_3d';
+        targetMapKind = 'map-3d';
+      }
+      if (!targetPreset) return;
+
+      const store = useWorkspaceTabsStore.getState();
+      const liveActive = store.tabs.find((t) => t.id === store.activeTabId);
+
+      setFocusedRailItem((cur) =>
+        cur === 'hex' || cur === 'waveform' || cur === 'memory-map' ? null : cur
+      );
+      setLayoutPreset(targetPreset);
+
+      if (selectedMap) {
+        syncMapTab(selectedMap, targetMapKind, true);
+        return;
+      }
+
       if (
-        activeTab?.kind === 'hex' ||
-        activeTab?.kind === 'waveform' ||
-        activeTab?.kind === 'memory-map'
+        liveActive?.kind === 'hex' ||
+        liveActive?.kind === 'waveform' ||
+        liveActive?.kind === 'memory-map'
       ) {
-        const mapTab = tabs.find((t) => t.kind.startsWith('map-'));
+        const mapTab = store.tabs.find((t) => t.kind.startsWith('map-'));
         if (mapTab) {
+          setTabKind(mapTab.id, targetMapKind);
           activateTab(mapTab.id);
         } else {
-          closeTab(activeTab.id);
+          closeTab(liveActive.id);
         }
-      }
-      if (l === 'table' || l === 'standard') {
-        setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
-        setLayoutPreset('standard');
-        if (activeTab?.kind.startsWith('map-')) setTabKind(activeTab.id, 'map-table');
-        if (selectedMap) syncMapTab(selectedMap, 'map-table', true);
-      } else if (l === 'split' || l === 'split_3d') {
-        setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
-        setLayoutPreset('split_3d');
-        if (activeTab?.kind.startsWith('map-')) setTabKind(activeTab.id, 'map-split');
-        if (selectedMap) syncMapTab(selectedMap, 'map-split', true);
-      } else if (l === 'split_waveform') {
-        setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
-        setLayoutPreset('split_waveform');
-        if (activeTab?.kind.startsWith('map-')) setTabKind(activeTab.id, 'map-table');
-        if (selectedMap) syncMapTab(selectedMap, 'map-table', true);
-      } else if (l === 'surface3d' || l === 'full_3d') {
-        setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
-        setLayoutPreset('full_3d');
-        if (activeTab?.kind.startsWith('map-')) setTabKind(activeTab.id, 'map-3d');
-        if (selectedMap) syncMapTab(selectedMap, 'map-3d', true);
+      } else if (liveActive?.kind.startsWith('map-') && liveActive.kind !== targetMapKind) {
+        setTabKind(liveActive.id, targetMapKind);
       }
     },
-    [activeTab, tabs, activateTab, closeTab, selectedMap, setTabKind, syncMapTab, handleOpenWaveformTab]
+    [
+      activateTab,
+      closeTab,
+      selectedMap,
+      setTabKind,
+      syncMapTab,
+      handleOpenWaveformTab,
+      handleOpenMemoryMapTab,
+      setFocusedRailItem,
+      setLayoutPreset,
+    ]
   );
 
   const handleDisplayModeChange = useCallback((mode: string) => {

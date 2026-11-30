@@ -5,6 +5,7 @@ import { isDesktopApp } from './tauriBridge.ts';
 import type {
   FunctionDef,
   MapDef,
+  SignatureMatchResult,
   SyncGroupDef,
   ValueLookupTableDef,
   XdfHeaderMeta,
@@ -30,6 +31,7 @@ export interface WorkspaceSnapshotXdfMeta {
   functions?: FunctionDef[];
   includes?: XdfIncludeDef[];
   merges?: XdfMergeDef[];
+  signatureMatch?: SignatureMatchResult | null;
 }
 
 export type WorkspaceSyncEvent =

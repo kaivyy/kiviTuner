@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns,
+  ExternalLink,
   FileCode2,
   GitCompare,
   HardDrive,
@@ -19,6 +20,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type { RomDocumentSummary } from '../../lib/bridge/windowBridge';
+import { isDesktopApp } from '../../lib/tauriBridge';
+import { isPopoutCapableTabKind } from '../layout/toolWindowRegistry';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../stores/useWorkspaceTabsStore';
 import { useHorizontalStripScroll } from '../../hooks/useHorizontalStripScroll';
 
@@ -36,6 +39,7 @@ export interface WorkspaceTabBarProps {
   onCloseTab: (id: string) => void;
   onTogglePinTab: (id: string) => void;
   onDetachTab?: (id: string) => void;
+  onPopOutTab?: (tab: WorkspaceTab) => void;
   onToggleSplitView: () => void;
   onOpenCommandPalette: () => void;
 }
@@ -88,6 +92,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
   onCloseTab,
   onTogglePinTab,
   onDetachTab,
+  onPopOutTab,
   onToggleSplitView,
   onOpenCommandPalette,
 }) => {
@@ -151,7 +156,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                       className={`h-3 w-3 shrink-0 ${isActive ? 'text-kiviAccent' : 'text-kiviMuted'}`}
                     />
                     <span className="max-w-[160px] truncate font-medium">{doc.label}</span>
-                    <span className="shrink-0 font-mono text-[10px] text-kiviMuted tabular-nums">
+                    <span className="shrink-0 font-sans text-[10px] text-kiviMuted tabular-nums">
                       {formatRomBytes(doc.size)}
                     </span>
                     {doc.undo.undo_count > 0 && (
@@ -273,23 +278,30 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                   >
                     <Pin className="h-2.5 w-2.5" />
                   </button>
-                  {onDetachTab &&
-                    (tab.kind === 'map-table' ||
-                      tab.kind === 'map-3d' ||
-                      tab.kind === 'map-split' ||
-                      tab.kind === 'hex' ||
-                      tab.kind === 'waveform') && (
-                      <button
-                        type="button"
-                        data-testid={`detach-tab-${tab.id}`}
-                        aria-label={`Detach ${tab.title}`}
-                        onClick={() => onDetachTab(tab.id)}
-                        className="rounded p-0.5 text-kiviMuted opacity-55 transition-colors hover:bg-kiviElevated hover:text-kiviAccent hover:opacity-100"
-                        title="Detach tab into floating window"
-                      >
-                        <PictureInPicture2 className="h-2.5 w-2.5" />
-                      </button>
-                    )}
+                  {onDetachTab && isPopoutCapableTabKind(tab.kind) && (
+                    <button
+                      type="button"
+                      data-testid={`detach-tab-${tab.id}`}
+                      aria-label={`Detach ${tab.title}`}
+                      onClick={() => onDetachTab(tab.id)}
+                      className="rounded p-0.5 text-kiviMuted opacity-60 transition-colors hover:bg-kiviElevated hover:text-kiviAccent hover:opacity-100"
+                      title="Detach tab into floating window"
+                    >
+                      <PictureInPicture2 className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                  {onPopOutTab && isDesktopApp() && isPopoutCapableTabKind(tab.kind) && (
+                    <button
+                      type="button"
+                      data-testid={`popout-tab-${tab.id}`}
+                      aria-label={`Open ${tab.title} in separate window`}
+                      onClick={() => onPopOutTab(tab)}
+                      className="rounded p-0.5 text-kiviMuted opacity-65 transition-colors hover:bg-kiviElevated hover:text-kiviAccent hover:opacity-100"
+                      title="Open in separate window"
+                    >
+                      <ExternalLink className="h-2.5 w-2.5" />
+                    </button>
+                  )}
                   {!tab.pinned && tab.closable !== false && (
                     <button
                       type="button"
@@ -337,7 +349,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
           <button
             type="button"
             onClick={onOpenCommandPalette}
-            className="hidden shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-mono text-[10px] text-kiviMuted hover:text-kiviInk lg:inline-flex"
+            className="hidden shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-sans text-[10px] text-kiviMuted hover:text-kiviInk lg:inline-flex"
             title="Open Command Palette (Ctrl+K)"
           >
             Ctrl+K

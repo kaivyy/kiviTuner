@@ -18,6 +18,7 @@ import {
   emitWorkspaceSyncEvent,
   subscribeWorkspaceSyncEvents,
   type WorkspaceSnapshotXdfMeta,
+  type WorkspaceSyncEvent,
 } from '../../lib/workspaceSyncBridge';
 import type { MapDef } from '../../types/kivi';
 import { FloatingWindow } from './FloatingWindow';
@@ -75,6 +76,10 @@ function useSyncedWindowTheme(): void {
   }, [theme]);
 }
 
+function emitSyncFromWindow(event: WorkspaceSyncEvent): void {
+  void emitWorkspaceSyncEvent({ ...event, sourceWindowId: WORKSPACE_SYNC_SENDER_ID });
+}
+
 function applySnapshotXdfMeta(xdfMeta?: WorkspaceSnapshotXdfMeta): void {
   if (!xdfMeta) return;
   useMapStore.getState().setXdfMetadata(
@@ -87,6 +92,9 @@ function applySnapshotXdfMeta(xdfMeta?: WorkspaceSnapshotXdfMeta): void {
       xdfSyncGroups: xdfMeta.syncGroups ?? [],
       xdfIncludes: xdfMeta.includes ?? [],
       xdfMerges: xdfMeta.merges ?? [],
+      ...(xdfMeta.signatureMatch !== undefined
+        ? { xdfSignatureMatch: xdfMeta.signatureMatch }
+        : {}),
     }
   );
 }
@@ -135,7 +143,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
         void useMapStore.getState().refreshRomSession();
       }
     });
-    void emitWorkspaceSyncEvent({ type: 'request-snapshot' });
+    emitSyncFromWindow({ type: 'request-snapshot' });
     return unsub;
   }, []);
 
@@ -160,7 +168,11 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
               label: `ECU Dump @ 0x${baseAddress.toString(16).toUpperCase()}`,
             });
             useMapStore.getState().setRomBaseAddress(baseAddress);
-            void emitWorkspaceSyncEvent({ type: 'rom-updated' });
+            emitSyncFromWindow({
+              type: 'rom-updated',
+              activeDocId: useMapStore.getState().activeDocId,
+              revision: useMapStore.getState().romRevision,
+            });
           }}
         />
       );
@@ -174,16 +186,16 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           currentDiffs={syncedDiffs}
           onDiffsChange={(nextDiffs) => {
             setSyncedDiffs(nextDiffs);
-            void emitWorkspaceSyncEvent({ type: 'diffs-updated', diffs: nextDiffs });
+            emitSyncFromWindow({ type: 'diffs-updated', diffs: nextDiffs });
           }}
           onJumpToWaveform={(startAddr, endAddr) => {
-            void emitWorkspaceSyncEvent({ type: 'jump-waveform', startAddr, endAddr });
+            emitSyncFromWindow({ type: 'jump-waveform', startAddr, endAddr });
           }}
           onExtractMap={async (region) => {
             const mapDef = await bridgeConvertDiffToMap(region);
             useMapStore.getState().addMaps([mapDef]);
             useMapStore.getState().selectMap(mapDef.id);
-            void emitWorkspaceSyncEvent({ type: 'add-maps', maps: [mapDef], selectFirst: true });
+            emitSyncFromWindow({ type: 'add-maps', maps: [mapDef], selectFirst: true });
           }}
           onExtractAllTables={async (regions) => {
             const extracted: MapDef[] = [];
@@ -193,7 +205,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             if (extracted.length > 0) {
               useMapStore.getState().addMaps(extracted);
               useMapStore.getState().selectMap(extracted[0].id);
-              void emitWorkspaceSyncEvent({
+              emitSyncFromWindow({
                 type: 'add-maps',
                 maps: extracted,
                 selectFirst: true,
@@ -203,7 +215,11 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           onVbfLoadRom={async (bytes, baseAddress) => {
             await useMapStore.getState().loadRomBuffer(bytes, undefined, { label: 'VBF Segment' });
             useMapStore.getState().setRomBaseAddress(baseAddress);
-            void emitWorkspaceSyncEvent({ type: 'rom-updated' });
+            emitSyncFromWindow({
+              type: 'rom-updated',
+              activeDocId: useMapStore.getState().activeDocId,
+              revision: useMapStore.getState().romRevision,
+            });
           }}
         />
       );
@@ -222,7 +238,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           selection={null}
           onAddMaps={(newMaps, selectFirst) => {
             useMapStore.getState().addMaps(newMaps);
-            void emitWorkspaceSyncEvent({
+            emitSyncFromWindow({
               type: 'add-maps',
               maps: newMaps,
               selectFirst,
@@ -230,17 +246,26 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           }}
           onSelectMap={(mapId) => {
             useMapStore.getState().selectMap(mapId);
-            void emitWorkspaceSyncEvent({ type: 'select-map', mapId });
+            emitSyncFromWindow({ type: 'select-map', mapId });
           }}
           onRomUpdated={async (_nextRom, checksumOk) => {
             if (isDesktopApp()) {
               await useMapStore.getState().refreshRomSession();
             }
-            void emitWorkspaceSyncEvent({ type: 'rom-updated', checksumOk });
+            emitSyncFromWindow({
+              type: 'rom-updated',
+              checksumOk,
+              activeDocId: useMapStore.getState().activeDocId,
+              revision: useMapStore.getState().romRevision,
+            });
           }}
           onMatrixUpdated={async (mapDef, nextMatrix) => {
             await useMapStore.getState().updateMatrix(mapDef, nextMatrix);
-            void emitWorkspaceSyncEvent({ type: 'rom-updated' });
+            emitSyncFromWindow({
+              type: 'rom-updated',
+              activeDocId: useMapStore.getState().activeDocId,
+              revision: useMapStore.getState().romRevision,
+            });
           }}
           onUpdateMapScaling={(mapId, equation) => {
             const target = useMapStore.getState().maps.find((m) => m.id === mapId);
@@ -249,7 +274,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
                 .getState()
                 .updateMapDef({ ...target, scaling: { ...target.scaling, equation } });
             }
-            void emitWorkspaceSyncEvent({ type: 'update-map-scaling', mapId, equation });
+            emitSyncFromWindow({ type: 'update-map-scaling', mapId, equation });
           }}
         />
       );
@@ -285,7 +310,6 @@ const StandaloneWorkspaceTabHost: React.FC<{
   );
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
   const remoteRomRevRef = useRef<number>(romRevision);
-  const applyingRemoteRomRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (isDesktopApp()) {
@@ -303,30 +327,32 @@ const StandaloneWorkspaceTabHost: React.FC<{
         ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
         isDesktopApp()
       ) {
-        applyingRemoteRomRef.current = true;
+        const revBefore = useMapStore.getState().romRevision;
+        const hashBefore = useMapStore.getState().hashes?.sha256;
         void useMapStore
           .getState()
           .refreshRomSession()
           .finally(() => {
-            remoteRomRevRef.current = useMapStore.getState().romRevision;
-            applyingRemoteRomRef.current = false;
+            const stAfter = useMapStore.getState();
+            const hashChanged = Boolean(stAfter.hashes?.sha256 && stAfter.hashes.sha256 !== hashBefore);
+            if (hashChanged && stAfter.romRevision > revBefore) {
+              remoteRomRevRef.current = Math.max(remoteRomRevRef.current, revBefore + 1);
+            }
           });
       }
     });
-    void emitWorkspaceSyncEvent({ type: 'request-snapshot' });
+    emitSyncFromWindow({ type: 'request-snapshot' });
     return unsub;
   }, []);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
-    if (applyingRemoteRomRef.current) return;
     if (romRevision === 0 || romRevision <= remoteRomRevRef.current) return;
     remoteRomRevRef.current = romRevision;
-    void emitWorkspaceSyncEvent({
+    emitSyncFromWindow({
       type: 'rom-updated',
       activeDocId,
       revision: romRevision,
-      sourceWindowId: WORKSPACE_SYNC_SENDER_ID,
     });
   }, [romRevision, activeDocId]);
 
@@ -370,7 +396,7 @@ const StandaloneWorkspaceTabHost: React.FC<{
       title={tab.title}
       badge={mapDef ? `0x${mapDef.address.toString(16).toUpperCase()}` : undefined}
       icon={icon}
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       headerActions={
         isMapTab ? (
           <div className="flex items-center rounded bg-kiviSurface/80 p-0.5 text-[10px]">
@@ -454,7 +480,7 @@ export const StandaloneWindowHost: React.FC<StandaloneWindowHostProps> = ({ tool
   return (
     <Suspense
       fallback={
-        <div className="fixed inset-0 flex h-screen w-screen items-center justify-center bg-kiviSurface font-mono text-xs text-kiviMuted">
+        <div className="fixed inset-0 flex h-screen w-screen items-center justify-center bg-kiviSurface font-sans text-xs text-kiviMuted">
           Loading {tabParams?.title ?? toolId ?? 'window'}...
         </div>
       }

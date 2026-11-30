@@ -133,7 +133,7 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
           )}
           <span className="truncate">{node.name}</span>
         </span>
-        <span className="shrink-0 rounded bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] text-kiviMuted tabular-nums">
+        <span className="shrink-0 rounded bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] text-kiviMuted tabular-nums">
           {node.totalCount}
         </span>
       </button>
@@ -201,7 +201,7 @@ const FolderBranch: React.FC<FolderBranchProps> = ({
                         )}
                         <span className="truncate">{map.name}</span>
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-kiviMuted tabular-nums">
+                      <span className="shrink-0 font-sans text-[10px] text-kiviMuted tabular-nums">
                         {map.rows}&times;{map.cols}
                       </span>
                     </button>
@@ -413,7 +413,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
       >
         <span className="min-w-0 truncate whitespace-nowrap">Map Explorer</span>
         <div className="flex shrink-0 items-center gap-1">
-          <span className="mr-0.5 font-mono text-[11px] font-normal text-kiviMuted tabular-nums">
+          <span className="mr-0.5 font-sans text-[11px] font-normal text-kiviMuted tabular-nums">
             {totalMaps}
           </span>
           {folderTree.length > 0 && (
@@ -486,7 +486,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                 type="button"
                 data-testid={`source-chip-${chip.id}`}
                 onClick={() => setSourceFilter(chip.id)}
-                className={`min-w-0 truncate rounded border px-1 py-0.5 font-mono transition-colors tabular-nums whitespace-nowrap ${
+                className={`min-w-0 truncate rounded border px-1 py-0.5 font-sans transition-colors tabular-nums whitespace-nowrap ${
                   active
                     ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
                     : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
@@ -510,7 +510,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                 key={chip.id}
                 type="button"
                 onClick={() => setParamTypeFilter(chip.id)}
-                className={`rounded border px-1 py-0.5 font-mono transition-colors tabular-nums whitespace-nowrap ${
+                className={`rounded border px-1 py-0.5 font-sans transition-colors tabular-nums whitespace-nowrap ${
                   active
                     ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
                     : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
@@ -527,13 +527,13 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           aria-label="Filter by visibility level"
           className="flex items-center gap-1 text-[10px]"
         >
-          <span className="shrink-0 font-mono text-[9px] uppercase text-kiviMuted">Vis</span>
+          <span className="shrink-0 font-sans text-[9px] uppercase text-kiviMuted">Vis</span>
           {(['all', 'max', 'exact'] as VisFilterMode[]).map((mode) => (
             <button
               key={mode}
               type="button"
               onClick={() => setVisFilter(mode, visLevelFilter)}
-              className={`min-w-0 flex-1 rounded border px-1 py-0.5 font-mono transition-colors whitespace-nowrap ${
+              className={`min-w-0 flex-1 rounded border px-1 py-0.5 font-sans transition-colors whitespace-nowrap ${
                 visFilterMode === mode
                   ? 'border-kiviAccent/60 bg-kiviAccent/15 font-semibold text-kiviAccent'
                   : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
@@ -554,7 +554,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
             disabled={visFilterMode === 'all'}
             value={visLevelFilter}
             onChange={(e) => setVisFilter(visFilterMode, Number.parseInt(e.target.value, 10) || 0)}
-            className="h-5 w-11 shrink-0 rounded border border-kiviBorder bg-kiviBg px-1 font-mono text-[10px] text-kiviInk tabular-nums disabled:opacity-40"
+            className="h-5 w-11 shrink-0 rounded border border-kiviBorder bg-kiviBg px-1 font-sans text-[10px] text-kiviInk tabular-nums disabled:opacity-40"
           >
             {Array.from({ length: 11 }, (_, lv) => (
               <option key={lv} value={lv}>
@@ -585,7 +585,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                 <Radar className="h-3 w-3 shrink-0" />
                 <span>Candidate Regions</span>
               </span>
-              <span className="font-mono tabular-nums">{potentialMaps.length}</span>
+              <span className="font-sans tabular-nums">{potentialMaps.length}</span>
             </button>
 
             {potentialOpen && (
@@ -603,7 +603,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                       className="flex min-w-0 flex-1 items-center justify-between gap-1 text-left text-kiviSecondary hover:text-kiviInk"
                     >
                       <span className="truncate">{cand.name_hint}</span>
-                      <span className="shrink-0 font-mono text-[9px] text-kiviWarn tabular-nums">
+                      <span className="shrink-0 font-sans text-[9px] text-kiviWarn tabular-nums">
                         {cand.rows}&times;{cand.cols}
                       </span>
                     </button>
@@ -691,7 +691,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                     ? `Matched patches: ${xdfSignatureMatch.matched_patch_names.join(', ')}`
                     : 'No default signature patch bytes matched this ROM'
                 }
-                className={`mt-1 flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 font-mono text-[9px] ${
+                className={`mt-1 flex items-center justify-between gap-1 rounded border px-1.5 py-0.5 font-sans text-[9px] ${
                   xdfSignatureMatch.matched
                     ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
                     : 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
@@ -751,7 +751,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                         }`}
                       />
                       <span className="truncate">{sec.label}</span>
-                      <span className="ml-auto font-mono text-[10px] tabular-nums">
+                      <span className="ml-auto font-sans text-[10px] tabular-nums">
                         {sec.totalCount}
                       </span>
                     </button>

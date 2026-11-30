@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChecksumEngineInfo, DetectedChecksumMatch } from '../../../lib/workbenchBridge';
 import {
   bridgeAutoDetectOemChecksums,
@@ -8,14 +8,21 @@ import {
   bridgeRepairOemChecksum,
   bridgeRepairXdfChecksums,
   bridgeRepairXdfChecksumSpecs,
+  bridgeRunExternalChecksumPlugin,
   bridgeSampleCustomChecksumPlugin,
+  bridgeScanExternalChecksumPlugins,
   bridgeSweepBlindChecksums,
   bridgeSweepBlindChecksumsStream,
   bridgeVerifyCustomChecksumPlugin,
   bridgeVerifyEdc17Crc32c,
+  bridgeVerifyOemChecksum,
   bridgeVerifyXdfChecksums,
   bridgeVerifyXdfChecksumSpecs,
   type CustomChecksumReport,
+  type ExternalPluginCompat,
+  type ExternalPluginInfo,
+  type ExternalPluginRunPayload,
+  type ExternalPluginScanPayload,
   type OemAlgorithmInfo,
   type OemChecksumReport,
   type OwnedTriCoreCrcBlockSpec,
@@ -39,6 +46,45 @@ export interface ChecksumsTabProps {
   onInfo: (msg: string) => void;
 }
 
+type CoverageFilter = 'all' | 'full' | 'partial' | 'experimental';
+
+function parseAddressInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const val = /^0x/i.test(s) ? Number.parseInt(s.slice(2), 16) : Number.parseInt(s, 16);
+  return Number.isInteger(val) && val >= 0 ? val : null;
+}
+
+function compatBadgeLabel(compat: ExternalPluginCompat): { text: string; cls: string } {
+  switch (compat) {
+    case 'open_def_dll':
+      return {
+        text: 'OPEN DefDLLProc',
+        cls: 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen',
+      };
+    case 'cli_executable':
+      return {
+        text: 'CLI JSON PLUGIN',
+        cls: 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen',
+      };
+    case 'host_auth_required':
+      return {
+        text: 'HOST AUTH LOCKED',
+        cls: 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn',
+      };
+    case 'packed_upx':
+      return {
+        text: 'UPX PACKED',
+        cls: 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn',
+      };
+    default:
+      return {
+        text: 'UNSUPPORTED',
+        cls: 'border-kiviBorder bg-kiviBg text-kiviMuted',
+      };
+  }
+}
+
 export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
   busy,
   rom,
@@ -50,11 +96,17 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
   onInfo,
 }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
   const xdfChecksums = useMapStore((s) => s.xdfChecksums);
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
+
   const [oemEngines, setOemEngines] = useState<OemAlgorithmInfo[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [coverageFilter, setCoverageFilter] = useState<CoverageFilter>('all');
   const [oemReports, setOemReports] = useState<OemChecksumReport[]>([]);
+  const [lastScannedRev, setLastScannedRev] = useState<number | null>(null);
   const [sweepMatches, setSweepMatches] = useState<SweepMatch[]>([]);
   const [sweepProgress, setSweepProgress] = useState<ScanProgressEvent | null>(null);
   const [xdfXml, setXdfXml] = useState('');
@@ -67,6 +119,12 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
   const [edc17StoreHex, setEdc17StoreHex] = useState('0x1FFFC');
   const [edc17LittleEndian, setEdc17LittleEndian] = useState(true);
   const [edc17Report, setEdc17Report] = useState<OemChecksumReport | null>(null);
+
+  const [pluginFolderPath, setPluginFolderPath] = useState('');
+  const [bridgeExecPath, setBridgeExecPath] = useState('');
+  const [externalScan, setExternalScan] = useState<ExternalPluginScanPayload | null>(null);
+  const [externalRun, setExternalRun] = useState<ExternalPluginRunPayload | null>(null);
+
   const [localBusy, setLocalBusy] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const opSeqRef = useRef(0);
@@ -76,6 +134,41 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       if (list) setOemEngines(list);
     });
   }, []);
+
+  // Reset ROM-scoped verification state whenever the active document changes.
+  useEffect(() => {
+    opSeqRef.current += 1;
+    setOemReports([]);
+    setSweepMatches([]);
+    setSweepProgress(null);
+    setXdfResults([]);
+    setCustomPluginReport(null);
+    setEdc17Report(null);
+    setExternalRun(null);
+    setLocalError(null);
+    setLastScannedRev(null);
+  }, [activeDocId]);
+
+  const filteredOemEngines = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return oemEngines.filter((eng) => {
+      const cov = eng.coverage ?? 'full';
+      if (coverageFilter !== 'all' && cov !== coverageFilter) return false;
+      if (!q) return true;
+      return `${eng.id} ${eng.name} ${eng.family} ${eng.description}`.toLowerCase().includes(q);
+    });
+  }, [oemEngines, catalogSearch, coverageFilter]);
+
+  const coverageCounts = useMemo(() => {
+    const counts = { full: 0, partial: 0, experimental: 0 };
+    for (const eng of oemEngines) {
+      const cov = eng.coverage ?? 'full';
+      if (cov === 'full') counts.full += 1;
+      else if (cov === 'partial') counts.partial += 1;
+      else counts.experimental += 1;
+    }
+    return counts;
+  }, [oemEngines]);
 
   const runLocal = async (fn: (isStale: () => boolean) => Promise<void>) => {
     const seq = ++opSeqRef.current;
@@ -91,6 +184,38 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
     }
   };
 
+  /** Shared helper syncing either active workspace session or standalone modal buffer after repair. */
+  const applyRepairOutcome = async (
+    applyWorkspace: boolean,
+    repairedBytes: number[] | null | undefined,
+    allOk: boolean,
+    isStale: () => boolean,
+    reverifyWorkspace = true
+  ) => {
+    if (applyWorkspace) {
+      await refreshRomSession();
+      if (isStale()) return false;
+      if (reverifyWorkspace) {
+        await useMapStore.getState().verifyChecksum();
+      }
+      setLastScannedRev(useMapStore.getState().romRevision);
+      return !isStale();
+    }
+    if (repairedBytes) {
+      await onRomUpdated(new Uint8Array(repairedBytes), allOk);
+      if (isStale()) return false;
+      if (reverifyWorkspace) {
+        await useMapStore.getState().verifyChecksum();
+      }
+      setLastScannedRev(useMapStore.getState().romRevision);
+      return !isStale();
+    }
+    if (reverifyWorkspace) {
+      useMapStore.getState().setChecksumStatus(allOk ? 'valid' : 'invalid');
+    }
+    return true;
+  };
+
   const handleDetectOem = () =>
     runLocal(async (isStale) => {
       if (!hasRom) {
@@ -104,7 +229,32 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         return;
       }
       setOemReports(reports);
+      await useMapStore.getState().verifyChecksum();
+      if (isStale()) return;
+      setLastScannedRev(useMapStore.getState().romRevision);
       onInfo(`OEM Checksum Scan matched ${reports.length} algorithm(s).`);
+    });
+
+  const handleVerifySpecificOem = (algorithmId: string) =>
+    runLocal(async (isStale) => {
+      if (!hasRom) {
+        setLocalError('Load a ROM binary first.');
+        return;
+      }
+      const report = await bridgeVerifyOemChecksum(algorithmId, rom);
+      if (isStale()) return;
+      if (!report) {
+        setLocalError('Requires the kiviTuner desktop application.');
+        return;
+      }
+      setOemReports((prev) => {
+        const rest = prev.filter((r) => r.algorithm_id !== report.algorithm_id);
+        return [report, ...rest];
+      });
+      setLastScannedRev(useMapStore.getState().romRevision);
+      onInfo(
+        `${report.algorithm_name}: ${report.all_ok ? 'ALL OK' : 'NEEDS REPAIR'} (${report.blocks.length} block(s)).`
+      );
     });
 
   const handleRepairOem = (algorithmId: string) =>
@@ -117,17 +267,13 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         setLocalError('Requires the kiviTuner desktop application.');
         return;
       }
-      if (applyWorkspace) {
-        await refreshRomSession();
-        if (isStale()) return;
-        useMapStore.getState().setChecksumStatus(res.report.all_ok ? 'valid' : 'invalid');
-      } else if (res.repaired_bytes) {
-        await onRomUpdated(new Uint8Array(res.repaired_bytes), res.report.all_ok);
-        if (isStale()) return;
-      }
-      setOemReports((prev) =>
-        prev.map((r) => (r.algorithm_id === algorithmId ? res.report : r))
-      );
+      await applyRepairOutcome(applyWorkspace, res.repaired_bytes, res.report.all_ok, isStale);
+      if (isStale()) return;
+      setOemReports((prev) => {
+        const idx = prev.findIndex((r) => r.algorithm_id === algorithmId);
+        if (idx < 0) return [res.report, ...prev];
+        return prev.map((r) => (r.algorithm_id === algorithmId ? res.report : r));
+      });
       onInfo(`Repaired ${res.report.algorithm_name} (${res.report.all_ok ? 'ALL OK' : 'CHECK'}).`);
     });
 
@@ -160,10 +306,10 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         setLocalError('Load a ROM binary first.');
         return;
       }
-      const start = Number.parseInt(edc17StartHex.replace(/^0x/i, ''), 16);
-      const end_incl = Number.parseInt(edc17EndHex.replace(/^0x/i, ''), 16);
-      const store_offset = Number.parseInt(edc17StoreHex.replace(/^0x/i, ''), 16);
-      if (![start, end_incl, store_offset].every((n) => Number.isInteger(n) && n >= 0)) {
+      const start = parseAddressInput(edc17StartHex);
+      const end_incl = parseAddressInput(edc17EndHex);
+      const store_offset = parseAddressInput(edc17StoreHex);
+      if (start === null || end_incl === null || store_offset === null) {
         setLocalError('Enter valid hex offsets for EDC17 start, end, and store.');
         return;
       }
@@ -185,13 +331,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           return;
         }
         setEdc17Report(res.report);
-        if (applyWorkspace) {
-          await refreshRomSession();
-          if (isStale()) return;
-        } else if (res.repaired_bytes) {
-          await onRomUpdated(new Uint8Array(res.repaired_bytes), res.report.all_ok);
-          if (isStale()) return;
-        }
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, res.report.all_ok, isStale);
+        if (isStale()) return;
         onInfo(`EDC17 CRC-32C repaired (${res.report.all_ok ? 'ALL OK' : 'CHECK'}).`);
       } else {
         const rep = await bridgeVerifyEdc17Crc32c(specs, rom);
@@ -206,7 +347,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
     });
 
   const handleXdfChecksums = (repair: boolean) =>
-    runLocal(async () => {
+    runLocal(async (isStale) => {
       if (!hasRom || !xdfXml.trim()) {
         setLocalError('Load a ROM and paste/load an XDF XML containing <XDFCHECKSUM>.');
         return;
@@ -214,22 +355,19 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       if (repair) {
         const applyWorkspace = !rom && romLoaded;
         const res = await bridgeRepairXdfChecksums(xdfXml, rom, applyWorkspace);
+        if (isStale()) return;
         if (!res) {
           setLocalError('Requires the kiviTuner desktop application.');
           return;
         }
         setXdfResults(res.results);
-        if (applyWorkspace) {
-          await refreshRomSession();
-        } else if (res.repaired_bytes) {
-          await onRomUpdated(
-            new Uint8Array(res.repaired_bytes),
-            res.results.every((r) => r.ok)
-          );
-        }
+        const allOk = res.results.every((r) => r.ok);
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, allOk, isStale, false);
+        if (isStale()) return;
         onInfo(`Repaired ${res.results.length} XDF checksum(s).`);
       } else {
         const res = await bridgeVerifyXdfChecksums(xdfXml, rom);
+        if (isStale()) return;
         if (!res) {
           setLocalError('Requires the kiviTuner desktop application.');
           return;
@@ -255,12 +393,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         }
         setXdfResults(res.results);
         const allOk = res.results.every((r) => r.ok);
-        useMapStore.getState().setChecksumStatus(allOk ? 'valid' : 'invalid');
-        if (applyWorkspace) {
-          await refreshRomSession();
-        } else if (res.repaired_bytes) {
-          await onRomUpdated(new Uint8Array(res.repaired_bytes), allOk);
-        }
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, allOk, isStale);
+        if (isStale()) return;
         onInfo(`Repaired ${res.results.length} loaded XDF checksum(s).`);
       } else {
         const res = await bridgeVerifyXdfChecksumSpecs(xdfChecksums, rom);
@@ -272,6 +406,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         setXdfResults(res);
         const allOk = res.length > 0 && res.every((r) => r.ok);
         useMapStore.getState().setChecksumStatus(allOk ? 'valid' : 'invalid');
+        await useMapStore.getState().verifyChecksum();
         onInfo(`Verified ${res.length} loaded XDF checksum(s).`);
       }
     });
@@ -303,11 +438,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           return;
         }
         setCustomPluginReport(res.report);
-        if (applyWorkspace) {
-          await refreshRomSession();
-        } else if (res.repaired_bytes) {
-          await onRomUpdated(new Uint8Array(res.repaired_bytes), res.report.all_valid);
-        }
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, res.report.all_valid, isStale, false);
+        if (isStale()) return;
         onInfo(
           `Custom plugin '${res.report.plugin_name}': ${res.report.all_valid ? 'REPAIRED' : 'CHECK'}.`
         );
@@ -325,7 +457,53 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       }
     });
 
+  const handleScanExternalPlugins = () =>
+    runLocal(async (isStale) => {
+      if (!pluginFolderPath.trim()) {
+        setLocalError('Enter an external plugin folder path to scan.');
+        return;
+      }
+      const res = await bridgeScanExternalChecksumPlugins(pluginFolderPath);
+      if (isStale()) return;
+      if (!res) {
+        setLocalError('External plugin scanning requires the kiviTuner desktop application.');
+        return;
+      }
+      setExternalScan(res);
+      setExternalRun(null);
+      onInfo(`Scanned ${res.plugins.length} external plugin candidate(s) in ${res.dir_path}.`);
+    });
+
+  const handleRunExternalPlugin = (plugin: ExternalPluginInfo, action: 'verify' | 'repair') =>
+    runLocal(async (isStale) => {
+      if (!romLoaded) {
+        setLocalError('Load an active ROM workspace first to run an external plugin.');
+        return;
+      }
+      const snapRev = useMapStore.getState().romRevision;
+      const res = await bridgeRunExternalChecksumPlugin(plugin.path, action, {
+        bridgePath: bridgeExecPath.trim() || null,
+        applyToLoaded: action === 'repair',
+        expectedRomRevision: snapRev,
+      });
+      if (isStale()) return;
+      if (!res) {
+        setLocalError('External plugin execution requires the kiviTuner desktop application.');
+        return;
+      }
+      setExternalRun(res);
+      if (action === 'repair' && res.applied_to_workspace) {
+        await refreshRomSession();
+        if (isStale()) return;
+        await useMapStore.getState().verifyChecksum();
+        setLastScannedRev(useMapStore.getState().romRevision);
+      }
+      onInfo(`${plugin.file_name} (${action}): ${res.status.toUpperCase()} — ${res.message}`);
+    });
+
   const isBusy = busy || localBusy;
+  const staleNotice =
+    oemReports.length > 0 && lastScannedRev !== null && romRevision !== lastScannedRev;
 
   return (
     <div className="space-y-3">
@@ -336,9 +514,24 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface p-3">
-        <div className="text-kiviSecondary">
-          Registered Engines: <span className="font-mono">{engines.length}</span> Moto /{' '}
-          <span className="font-mono">{oemEngines.length}</span> Total OEM
+        <div className="space-y-0.5 text-kiviSecondary">
+          <div>
+            Registered Engines: <span className="font-sans font-semibold text-kiviInk">{engines.length}</span> Moto /{' '}
+            <span className="font-sans font-semibold text-kiviInk">{oemEngines.length}</span> Total OEM
+          </div>
+          {oemEngines.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 text-[10px]">
+              <span className="rounded border border-kiviGreen/30 bg-kiviGreen/10 px-1.5 py-0.5 text-kiviGreen">
+                Full: {coverageCounts.full}
+              </span>
+              <span className="rounded border border-kiviWarn/30 bg-kiviWarn/10 px-1.5 py-0.5 text-kiviWarn">
+                Partial (RSA/Flasher): {coverageCounts.partial}
+              </span>
+              <span className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 text-kiviMuted">
+                Experimental: {coverageCounts.experimental}
+              </span>
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <button
@@ -353,20 +546,34 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
             type="button"
             disabled={isBusy}
             onClick={() => void handleDetectOem()}
-            className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-3 py-1 font-medium text-kiviGreen disabled:opacity-50"
+            className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-3 py-1 font-medium text-kiviGreen hover:bg-kiviGreen/20 disabled:opacity-50"
           >
-            Auto-Detect All OEM (22+)
+            Auto-Detect All OEM ({oemEngines.length || 51})
           </button>
           <button
             type="button"
             disabled={isBusy}
             onClick={() => void handleBlindSweep()}
-            className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-3 py-1 font-medium text-kiviAccent disabled:opacity-50"
+            className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-3 py-1 font-medium text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
           >
             Blind Checksum Sweep
           </button>
         </div>
       </div>
+
+      {staleNotice && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-3 py-2 text-[11px] text-kiviWarn">
+          <span>Active ROM changed since this scan; re-run Auto-Detect to refresh block hashes.</span>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleDetectOem()}
+            className="rounded border border-kiviWarn/40 bg-kiviBg px-2 py-0.5 font-semibold text-kiviInk hover:border-kiviAccent"
+          >
+            Re-Verify Now
+          </button>
+        </div>
+      )}
 
       {oemReports.length > 0 && (
         <div className="space-y-2">
@@ -380,7 +587,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                   <span className="font-semibold text-kiviInk">{rep.algorithm_name}</span>{' '}
                   <span className="text-[10px] text-kiviMuted">({rep.family} / {rep.variant})</span>{' '}
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    className={`rounded px-1.5 py-0.5 font-sans text-[10px] ${
                       rep.all_ok
                         ? rep.coverage === 'partial' || rep.coverage === 'experimental'
                           ? 'border border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
@@ -397,7 +604,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                       : 'NEEDS REPAIR'}
                   </span>
                   {rep.coverage && (
-                    <span className="ml-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] uppercase text-kiviSecondary">
+                    <span className="ml-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] uppercase text-kiviSecondary">
                       {rep.coverage}
                       {rep.flasher_may_be_required ? ' | Flasher CS Req' : ''}
                     </span>
@@ -418,13 +625,13 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                 </button>
               </div>
               {rep.notes.length > 0 && (
-                <div className="rounded border border-kiviWarn/30 bg-kiviWarn/10 px-2 py-1 text-[10px] text-kiviWarn space-y-0.5">
+                <div className="space-y-0.5 rounded border border-kiviWarn/30 bg-kiviWarn/10 px-2 py-1 text-[10px] text-kiviWarn">
                   {rep.notes.map((note, ni) => (
                     <div key={ni}>{note}</div>
                   ))}
                 </div>
               )}
-              <div className="space-y-1 font-mono text-[10px]">
+              <div className="space-y-1 font-sans text-[10px]">
                 {rep.blocks.map((blk, i) => (
                   <div key={i} className="flex justify-between border-t border-kiviBorder pt-1">
                     <span className="text-kiviSecondary">{blk.label}</span>
@@ -442,7 +649,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       )}
 
       {sweepMatches.length > 0 && (
-        <div className="rounded border border-kiviAccent/40 bg-kiviBg p-2.5 font-mono text-[10px]">
+        <div className="rounded border border-kiviAccent/40 bg-kiviBg p-2.5 font-sans text-[10px]">
           <div className="mb-1 font-semibold text-kiviAccent">
             Blind Checksum Sweep Matches ({sweepMatches.length})
           </div>
@@ -466,7 +673,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                 <div>
                   <span className="font-semibold text-kiviInk">{m.algorithm_name}</span>{' '}
                   <span
-                    className={`rounded px-1.5 py-0.5 font-mono text-[10px] ${
+                    className={`rounded px-1.5 py-0.5 font-sans text-[10px] ${
                       m.all_ok
                         ? 'border border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
                         : 'border border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
@@ -497,7 +704,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                   )}
                 </div>
               </div>
-              <div className="space-y-1 font-mono text-[10px]">
+              <div className="space-y-1 font-sans text-[10px]">
                 {m.blocks.map((blk, bi) => (
                   <div key={bi} className="flex justify-between border-t border-kiviBorder pt-1">
                     <span className="text-kiviSecondary">{blk.label}</span>
@@ -512,6 +719,146 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           ))}
         </div>
       )}
+
+      {/* External Checksum Plugin Inspector & Open CLI / Bridge */}
+      <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="font-semibold text-kiviInk">
+              External Checksum Plugins (DEV###.dll Inspector &amp; Open CLI Bridge)
+            </span>
+            <p className="text-[10px] text-kiviMuted">
+              Statically inspects PE32 DLLs without execution. UPX-packed or host-authenticated proprietary DLLs are flagged safely and never bypassed; use native engines or open CLI JSON plugins instead.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void handleScanExternalPlugins()}
+            className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-2.5 py-1 text-[11px] font-medium text-kiviAccent disabled:opacity-50"
+          >
+            Scan Folder
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+          <label className="space-y-1 text-[10px] text-kiviSecondary">
+            <span>Plugin Directory (DLLs / CLI JSON Scripts)</span>
+            <input
+              type="text"
+              aria-label="External plugin directory path"
+              placeholder="/path/to/checksum_plugins"
+              value={pluginFolderPath}
+              onChange={(e) => setPluginFolderPath(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-sans text-[11px] text-kiviInk"
+            />
+          </label>
+          <label className="space-y-1 text-[10px] text-kiviSecondary">
+            <span>Optional Win32 Bridge Helper (winols_bridge.exe for open DefDLLProc DLLs)</span>
+            <input
+              type="text"
+              aria-label="External bridge executable path"
+              placeholder="/path/to/winols_bridge.exe"
+              value={bridgeExecPath}
+              onChange={(e) => setBridgeExecPath(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 font-sans text-[11px] text-kiviInk"
+            />
+          </label>
+        </div>
+
+        {externalRun && (
+          <div
+            className={`rounded border px-2.5 py-1.5 text-[11px] ${
+              externalRun.ok
+                ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                : externalRun.status === 'host_auth_required'
+                  ? 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+                  : 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
+            }`}
+          >
+            <span className="font-sans font-semibold uppercase">[{externalRun.status}]</span>{' '}
+            <span>{externalRun.message}</span>
+            {externalRun.applied_to_workspace && externalRun.sha256 && (
+              <span className="ml-2 font-sans text-[10px] text-kiviSecondary">
+                SHA256: {externalRun.sha256.slice(0, 12)}...
+              </span>
+            )}
+          </div>
+        )}
+
+        {externalScan && (
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-kiviMuted">
+              <span>
+                Found <strong className="text-kiviInk">{externalScan.plugins.length}</strong> plugin(s) ·
+                Host: <span className="font-sans">{externalScan.platform}</span> · Wine:{' '}
+                <span className="font-sans">{externalScan.wine_available ? 'available' : 'not found'}</span>
+              </span>
+            </div>
+            {externalScan.plugins.length > 0 && (
+              <div className="max-h-56 space-y-1.5 overflow-y-auto pr-1">
+                {externalScan.plugins.map((pl) => {
+                  const badge = compatBadgeLabel(pl.compat);
+                  const runnable =
+                    pl.compat === 'open_def_dll' || pl.compat === 'cli_executable';
+                  return (
+                    <div
+                      key={pl.path}
+                      className="space-y-1 rounded border border-kiviBorder bg-kiviBg p-2 text-[10px]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-sans font-semibold text-kiviInk">{pl.file_name}</span>
+                          {pl.dev_num !== null && (
+                            <span className="rounded border border-kiviBorder px-1 py-0.5 font-sans text-[9px] text-kiviSecondary">
+                              DEV{String(pl.dev_num).padStart(3, '0')}
+                            </span>
+                          )}
+                          <span className={`rounded border px-1.5 py-0.5 font-sans text-[9px] ${badge.cls}`}>
+                            {badge.text}
+                          </span>
+                          {pl.native_equivalent_id && (
+                            <button
+                              type="button"
+                              disabled={isBusy || !hasRom}
+                              onClick={() => void handleVerifySpecificOem(pl.native_equivalent_id!)}
+                              className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 font-sans text-[9px] text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
+                            >
+                              Use Native: {pl.native_equivalent_id}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={isBusy || !runnable || !romLoaded}
+                            onClick={() => void handleRunExternalPlugin(pl, 'verify')}
+                            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-kiviInk disabled:opacity-40"
+                          >
+                            Verify
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy || !runnable || !romLoaded}
+                            onClick={() => void handleRunExternalPlugin(pl, 'repair')}
+                            className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2 py-0.5 text-kiviGreen disabled:opacity-40"
+                          >
+                            Repair
+                          </button>
+                        </div>
+                      </div>
+                      <div className="text-kiviMuted">
+                        {pl.description_hint ? `${pl.description_hint} — ` : ''}
+                        {pl.compat_reason}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Bosch EDC17 TriCore CRC-32C Castagnoli Block Verifier & Repair */}
       <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
@@ -536,39 +883,51 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
             </button>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-5 font-mono text-[10px]">
-          <input
-            type="text"
-            aria-label="EDC17 block label"
-            value={edc17Label}
-            onChange={(e) => setEdc17Label(e.target.value)}
-            className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
-          />
-          <input
-            type="text"
-            aria-label="EDC17 start hex"
-            placeholder="Start hex"
-            value={edc17StartHex}
-            onChange={(e) => setEdc17StartHex(e.target.value)}
-            className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
-          />
-          <input
-            type="text"
-            aria-label="EDC17 end hex"
-            placeholder="End incl hex"
-            value={edc17EndHex}
-            onChange={(e) => setEdc17EndHex(e.target.value)}
-            className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
-          />
-          <input
-            type="text"
-            aria-label="EDC17 store offset hex"
-            placeholder="Store offset hex"
-            value={edc17StoreHex}
-            onChange={(e) => setEdc17StoreHex(e.target.value)}
-            className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
-          />
-          <label className="flex items-center gap-1.5 text-kiviSecondary">
+        <div className="grid grid-cols-2 gap-2 md:grid-cols-5 font-sans text-[10px]">
+          <label className="space-y-0.5 text-kiviSecondary">
+            <span className="text-[9px] uppercase">Label</span>
+            <input
+              type="text"
+              aria-label="EDC17 block label"
+              value={edc17Label}
+              onChange={(e) => setEdc17Label(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
+            />
+          </label>
+          <label className="space-y-0.5 text-kiviSecondary">
+            <span className="text-[9px] uppercase">Start (hex)</span>
+            <input
+              type="text"
+              aria-label="EDC17 start hex"
+              placeholder="0x10000"
+              value={edc17StartHex}
+              onChange={(e) => setEdc17StartHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
+            />
+          </label>
+          <label className="space-y-0.5 text-kiviSecondary">
+            <span className="text-[9px] uppercase">End Incl (hex)</span>
+            <input
+              type="text"
+              aria-label="EDC17 end hex"
+              placeholder="0x1FFFB"
+              value={edc17EndHex}
+              onChange={(e) => setEdc17EndHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
+            />
+          </label>
+          <label className="space-y-0.5 text-kiviSecondary">
+            <span className="text-[9px] uppercase">Store Offset (hex)</span>
+            <input
+              type="text"
+              aria-label="EDC17 store offset hex"
+              placeholder="0x1FFFC"
+              value={edc17StoreHex}
+              onChange={(e) => setEdc17StoreHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1 text-kiviInk"
+            />
+          </label>
+          <label className="flex items-end gap-1.5 pb-1 text-kiviSecondary">
             <input
               type="checkbox"
               checked={edc17LittleEndian}
@@ -578,7 +937,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           </label>
         </div>
         {edc17Report && (
-          <div className="space-y-1 font-mono text-[10px]">
+          <div className="space-y-1 font-sans text-[10px]">
             {edc17Report.blocks.map((blk, idx) => (
               <div key={idx} className="flex justify-between border-t border-kiviBorder pt-1">
                 <span className="text-kiviSecondary">{blk.label}</span>
@@ -640,10 +999,10 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           placeholder="Paste XDF XML containing <XDFCHECKSUM> definitions..."
           value={xdfXml}
           onChange={(e) => setXdfXml(e.target.value)}
-          className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviInk"
+          className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviInk"
         />
         {xdfResults.length > 0 && (
-          <div className="space-y-1 font-mono text-[10px]">
+          <div className="space-y-1 font-sans text-[10px]">
             {xdfResults.map((r) => (
               <div key={r.id} className="flex justify-between border-t border-kiviBorder pt-1">
                 <span className="text-kiviSecondary">
@@ -695,10 +1054,10 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           placeholder="Paste declarative custom checksum plugin JSON (Sum, TwosComplement, CRC16, CRC32)..."
           value={customPluginJson}
           onChange={(e) => setCustomPluginJson(e.target.value)}
-          className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviInk"
+          className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviInk"
         />
         {customPluginReport && (
-          <div className="space-y-1 font-mono text-[10px] tabular-nums">
+          <div className="space-y-1 font-sans text-[10px] tabular-nums">
             {customPluginReport.blocks.map((blk, idx) => (
               <div key={idx} className="flex justify-between border-t border-kiviBorder pt-1">
                 <span className="text-kiviSecondary">
@@ -715,7 +1074,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       </div>
 
       {sweepProgress && (
-        <div className="space-y-1 rounded border border-kiviAccent/30 bg-kiviSurface p-2 font-mono text-[10px] text-kiviSecondary tabular-nums">
+        <div className="space-y-1 rounded border border-kiviAccent/30 bg-kiviSurface p-2 font-sans text-[10px] text-kiviSecondary tabular-nums">
           <div className="flex justify-between">
             <span>{sweepProgress.message}</span>
             <span>{sweepProgress.percent}%</span>
@@ -730,16 +1089,85 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       )}
 
       {oemEngines.length > 0 && (
-        <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
-          {oemEngines.map((eng) => (
-            <div key={eng.id} className="rounded border border-kiviBorder bg-kiviBg p-2.5">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-kiviInk">{eng.name}</span>
-                <span className="font-mono text-[10px] text-kiviMuted">{eng.id}</span>
-              </div>
-              <p className="mt-1 text-[11px] text-kiviMuted">{eng.description}</p>
+        <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-kiviInk">
+              Built-in OEM &amp; Moto Checksum Catalog ({filteredOemEngines.length} / {oemEngines.length})
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(['all', 'full', 'partial', 'experimental'] as const).map((tier) => (
+                <button
+                  key={tier}
+                  type="button"
+                  onClick={() => setCoverageFilter(tier)}
+                  className={`rounded border px-2 py-0.5 text-[10px] uppercase ${
+                    coverageFilter === tier
+                      ? 'border-kiviAccent bg-kiviAccent/20 font-semibold text-kiviAccent'
+                      : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
+                  }`}
+                >
+                  {tier}
+                </button>
+              ))}
+              <input
+                type="text"
+                aria-label="Filter checksum catalog"
+                placeholder="Filter brand, ECU, or ID..."
+                value={catalogSearch}
+                onChange={(e) => setCatalogSearch(e.target.value)}
+                className="w-44 rounded border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 text-[11px] text-kiviInk placeholder:text-kiviMuted"
+              />
             </div>
-          ))}
+          </div>
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
+            {filteredOemEngines.map((eng) => {
+              const cov = eng.coverage ?? 'full';
+              return (
+                <div key={eng.id} className="flex flex-col justify-between rounded border border-kiviBorder bg-kiviBg p-2.5">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="font-semibold text-kiviInk">{eng.name}</span>
+                      <span
+                        className={`rounded border px-1 py-0.5 font-sans text-[9px] uppercase ${
+                          cov === 'full'
+                            ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                            : cov === 'partial'
+                              ? 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
+                              : 'border-kiviBorder text-kiviMuted'
+                        }`}
+                      >
+                        {cov}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-sans text-[10px] text-kiviMuted">
+                      {eng.id} · {eng.family}
+                    </div>
+                    <p className="mt-1 text-[11px] text-kiviSecondary">{eng.description}</p>
+                  </div>
+                  <div className="mt-2 flex items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      disabled={isBusy || !hasRom}
+                      onClick={() => void handleVerifySpecificOem(eng.id)}
+                      className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent disabled:opacity-40"
+                    >
+                      Verify
+                    </button>
+                    {eng.supports_repair && (
+                      <button
+                        type="button"
+                        disabled={isBusy || !hasRom}
+                        onClick={() => void handleRepairOem(eng.id)}
+                        className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2 py-0.5 text-[10px] text-kiviGreen hover:bg-kiviGreen/20 disabled:opacity-40"
+                      >
+                        Repair
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

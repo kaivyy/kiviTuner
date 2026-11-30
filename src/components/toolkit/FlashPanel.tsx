@@ -761,7 +761,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
               role="tab"
               aria-selected={panelTab === 'flash'}
               onClick={() => setPanelTab('flash')}
-              className={`inline-flex h-7 min-w-fit flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 font-mono text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
+              className={`inline-flex h-7 min-w-fit flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 font-sans text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
                 panelTab === 'flash'
                   ? 'bg-kiviAccent/20 text-kiviAccent'
                   : 'text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk'
@@ -775,7 +775,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
               role="tab"
               aria-selected={panelTab === 'diagnostics'}
               onClick={() => setPanelTab('diagnostics')}
-              className={`inline-flex h-7 min-w-fit flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 font-mono text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
+              className={`inline-flex h-7 min-w-fit flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 font-sans text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-kiviAccent ${
                 panelTab === 'diagnostics'
                   ? 'bg-kiviAccent/20 text-kiviAccent'
                   : 'text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk'

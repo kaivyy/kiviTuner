@@ -131,19 +131,19 @@ export const RomMemoryMapBar: React.FC<RomMemoryMapBarProps> = ({
             <span>ROM Layout</span>
           </span>
           {memoryMap.arch !== 'none' && (
-            <span className="inline-flex items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] text-kiviSecondary">
+            <span className="inline-flex items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] text-kiviSecondary">
               <Cpu className="h-3 w-3 text-kiviAccent" />
               <span>{formatCpuArchLabel(memoryMap.arch)}</span>
             </span>
           )}
-          <span className="font-mono text-[10px] tabular-nums text-kiviMuted">
+          <span className="font-sans text-[10px] tabular-nums text-kiviMuted">
             Mapped {memoryMap.mapped_table_coverage_pct.toFixed(1)}% of Cal
           </span>
         </div>
 
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-[10px] text-kiviSecondary">
           <span
-            className="min-h-[16px] max-w-full truncate whitespace-nowrap font-mono tabular-nums text-kiviInk"
+            className="min-h-[16px] max-w-full truncate whitespace-nowrap font-sans tabular-nums text-kiviInk"
             title={
               hoveredBlock
                 ? `0x${hoveredBlock.offset.toString(16).toUpperCase()} (${(

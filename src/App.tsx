@@ -6,7 +6,7 @@ import { useWorkspaceTabsStore } from './stores/useWorkspaceTabsStore';
 import { useUpdateStore } from './stores/useUpdateStore';
 import type { HeatmapTableHandle } from './components/editor';
 import { KiviMenuBar } from './components/layout';
-import { openToolOrFloating } from './components/layout/toolWindowRegistry';
+import { openToolOrFloating, popOutWorkspaceTab } from './components/layout/toolWindowRegistry';
 import { resolveEffectiveMapAxes } from './lib/matrixRom';
 import { useAppWorkspaceNavigation } from './hooks/useAppWorkspaceNavigation';
 import { useAppDocumentActionsBridge } from './hooks/useAppDocumentActionsBridge';
@@ -14,6 +14,7 @@ import { useAppModalState } from './hooks/useAppModalState';
 import { useAppDockLayout } from './hooks/useAppDockLayout';
 import { useAppRomSyncEffects } from './hooks/useAppRomSyncEffects';
 import { useAppCommandAndMenu } from './hooks/useAppCommandAndMenu';
+import { useDesktopWindowFrame } from './hooks/useDesktopWindowFrame';
 import { WorkspaceViewport } from './components/workspace/WorkspaceViewport';
 import { StatusBar } from './components/workspace/StatusBar';
 import { WorkspaceTabBar } from './components/workspace/WorkspaceTabBar';
@@ -91,6 +92,7 @@ export const App: React.FC = () => {
 
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const isDesktopRounded = useDesktopWindowFrame(isDesktop);
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -455,7 +457,9 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className="relative flex h-screen w-screen flex-col bg-kiviBg text-kiviInk select-none"
+      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-kiviBg text-kiviInk select-none ${
+        isDesktopRounded ? 'rounded-2xl border border-kiviBorder/80' : ''
+      }`}
       onDragEnter={(e) => {
         if (e.dataTransfer?.types?.includes('Files')) {
           e.preventDefault();
@@ -573,6 +577,12 @@ export const App: React.FC = () => {
         onCloseTab={handleCloseWorkspaceTab}
         onTogglePinTab={togglePinTab}
         onDetachTab={handleDetachWorkspaceTab}
+        onPopOutTab={(tab) =>
+          void popOutWorkspaceTab({
+            tab,
+            onFallbackDetach: handleDetachWorkspaceTab,
+          })
+        }
         onToggleSplitView={handleToggleSplitView}
         onOpenCommandPalette={() => setIsCommandPaletteOpen(true)}
       />
@@ -709,6 +719,15 @@ export const App: React.FC = () => {
           onJumpToWaveform={handleJumpToWaveform}
           onExtractMap={handleExtractMap}
           onOpenToolkit={() => void openToolOrFloating('toolkit', () => setIsToolkitOpen(true))}
+          onPopOutActiveTab={
+            activeTab
+              ? () =>
+                  void popOutWorkspaceTab({
+                    tab: activeTab,
+                    onFallbackDetach: handleDetachWorkspaceTab,
+                  })
+              : undefined
+          }
           onRunScanner={handleRunScanner}
           onSmartImport={() => smartImportFileInputRef.current?.click()}
           onSmartDropFiles={(files) => void handleSmartDropFiles(files)}

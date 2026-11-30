@@ -360,9 +360,7 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
             }}
             onSelectMap={(mapId) => handleSelectMap(mapId)}
             onRomUpdated={async (nextRom, checksumOk) => {
-              if (isDesktopApp() && hasRom && nextRom.length === romSize) {
-                await refreshRomSession();
-              } else if (!hasRom || nextRom.length !== romSize) {
+              if (!hasRom || nextRom.length !== romSize) {
                 await loadRomBuffer(nextRom, undefined, { label: activeDocLabel });
               } else if (romData) {
                 const writes: Array<{ offset: number; bytes: number[] }> = [];
@@ -374,6 +372,8 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
                 if (writes.length > 0) {
                   await patchRomBytes(writes, 'Workbench Checksum Repair');
                 }
+              } else if (isDesktopApp()) {
+                await refreshRomSession();
               }
               if (checksumOk !== undefined) {
                 useMapStore.getState().setChecksumStatus(checksumOk ? 'valid' : 'invalid');

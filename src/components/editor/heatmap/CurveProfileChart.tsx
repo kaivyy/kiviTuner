@@ -122,7 +122,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
           Curve Profile: {title}{' '}
           <span className="font-normal text-kiviMuted">({xAxisName})</span>
         </span>
-        <div className="flex items-center gap-3 font-mono text-[10px] text-kiviSecondary tabular-nums">
+        <div className="flex items-center gap-3 font-sans text-[10px] text-kiviSecondary tabular-nums">
           {baseValues && (
             <span className="flex items-center gap-1">
               <span className="inline-block w-3 border-t border-dashed border-kiviMuted" />
@@ -189,7 +189,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
                 y={y + 3}
                 textAnchor="end"
                 fontSize="9"
-                fontFamily="monospace"
+                fontFamily='"Google Sans Variable", "Google Sans", sans-serif'
                 fill="var(--kivi-muted)"
               >
                 {labelVal.toFixed(decimals > 1 ? 1 : 0)}
@@ -230,7 +230,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
                   y={height - 7}
                   textAnchor="middle"
                   fontSize="9"
-                  fontFamily="monospace"
+                  fontFamily='"Google Sans Variable", "Google Sans", sans-serif'
                   fill="var(--kivi-muted)"
                 >
                   {String(xLabels[idx] ?? idx)}

@@ -365,7 +365,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         </div>
 
         {fingerprint && (
-          <div className="rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviSecondary space-y-1">
+          <div className="rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary space-y-1">
             <div>
               ECU: <span className="text-kiviInk">{fingerprint.manufacturer} {fingerprint.family}</span>{' '}
               {fingerprint.variant ? `(${fingerprint.variant})` : ''} | confidence{' '}
@@ -399,7 +399,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         {tricoreReport && (
           <div
             role="status"
-            className="rounded border border-kiviWarn/40 bg-kiviWarn/10 p-2 font-mono text-[10px] text-kiviWarn space-y-1"
+            className="rounded border border-kiviWarn/40 bg-kiviWarn/10 p-2 font-sans text-[10px] text-kiviWarn space-y-1"
           >
             <div className="flex items-center gap-1.5 font-semibold">
               <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
@@ -423,7 +423,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             value={vinInput}
             maxLength={24}
             onChange={(e) => setVinInput(e.target.value)}
-            className="min-w-[220px] flex-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="min-w-[220px] flex-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <button
             type="button"
@@ -435,7 +435,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </button>
         </div>
         {vinDecoded && (
-          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1.5 font-mono text-[10px] text-kiviSecondary">
+          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1.5 font-sans text-[10px] text-kiviSecondary">
             <span className="text-kiviInk">{vinDecoded.manufacturer}</span> · {vinDecoded.region}
             {vinDecoded.model_year ? ` · ${vinDecoded.model_year}` : ''} · WMI {vinDecoded.wmi} · Check digit:{' '}
             <span className={vinDecoded.check_digit_valid ? 'text-kiviGreen' : 'text-kiviWarn'}>
@@ -445,7 +445,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         )}
 
         {(densoHits.length > 0 || dtcTables.length > 0) && (
-          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 font-mono text-[10px]">
+          <div className="grid grid-cols-1 gap-2 md:grid-cols-2 font-sans text-[10px]">
             <div className="rounded border border-kiviBorder bg-kiviBg p-2">
               <div className="font-semibold text-kiviInk mb-1">Denso SH Maps ({densoHits.length})</div>
               {densoHits.slice(0, 8).map((h, i) => (
@@ -497,7 +497,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             placeholder="Seed hex (e.g. 1234)"
             value={seedHex}
             onChange={(e) => setSeedHex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <input
             type="text"
@@ -505,7 +505,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             placeholder="Algo idx / level"
             value={algoIndex}
             onChange={(e) => setAlgoIndex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <input
             type="text"
@@ -513,7 +513,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             placeholder="Extra / SA2 hex (optional)"
             value={extraHex}
             onChange={(e) => setExtraHex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
         {(() => {
@@ -535,7 +535,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             Compute Key
           </button>
           {seedKeyResult && (
-            <span className="font-mono text-kiviGreen">
+            <span className="font-sans text-kiviGreen">
               Key: 0x{seedKeyResult.key_hex} ({seedKeyResult.key_bytes.length} bytes)
             </span>
           )}
@@ -573,14 +573,14 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             aria-label="Write start hex"
             value={writeStartHex}
             onChange={(e) => setWriteStartHex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <input
             type="text"
             aria-label="Write length hex"
             value={writeLenHex}
             onChange={(e) => setWriteLenHex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
         <div className="flex items-center gap-3">
@@ -594,7 +594,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </button>
           {boundaryStatus && (
             <span
-              className={`font-mono text-[11px] ${
+              className={`font-sans text-[11px] ${
                 boundaryStatus.startsWith('SAFE') ? 'text-kiviGreen' : 'text-kiviRed'
               }`}
             >
@@ -617,7 +617,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
               aria-label="Export base address hex"
               value={exportBaseHex}
               onChange={(e) => setExportBaseHex(e.target.value)}
-              className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+              className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
             />
             <button
               type="button"
@@ -660,7 +660,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </div>
         </div>
         {eofCrcReport && (
-          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[10px] text-kiviSecondary">
+          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-[10px] text-kiviSecondary">
             EOF CRC32 ({eofCrcReport.little_endian ? 'LE' : 'BE'}, payload {eofCrcReport.payload_len} B):{' '}
             <span className={eofCrcReport.valid ? 'text-kiviGreen' : 'text-kiviWarn'}>
               {eofCrcReport.valid ? 'VALID' : 'MISMATCH'}
@@ -670,7 +670,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </div>
         )}
         {exportedPreview && (
-          <pre className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviSecondary">
+          <pre className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary">
             {exportedPreview}
           </pre>
         )}
@@ -708,7 +708,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </div>
         </div>
         {stockReport && (
-          <div className="space-y-1 rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] tabular-nums">
+          <div className="space-y-1 rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] tabular-nums">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-kiviSecondary">
                 Status:{' '}
@@ -761,7 +761,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             placeholder="/dev/ttyUSB0 or COM3"
             value={ostrichPort}
             onChange={(e) => setOstrichPort(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <select
             aria-label="Ostrich bank"
@@ -781,7 +781,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             placeholder="0x0000"
             value={ostrichBaseHex}
             onChange={(e) => setOstrichBaseHex(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -810,18 +810,18 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             Verify Bank
           </button>
           {ostrichVersion && (
-            <span className="font-mono text-[10px] text-kiviGreen tabular-nums">
+            <span className="font-sans text-[10px] text-kiviGreen tabular-nums">
               {ostrichVersion.display}
             </span>
           )}
           {ostrichTx && (
-            <span className="font-mono text-[10px] text-kiviAccent tabular-nums">
+            <span className="font-sans text-[10px] text-kiviAccent tabular-nums">
               Uploaded {ostrichTx.bytes_written} B ({ostrichTx.chunks} chunks)
             </span>
           )}
           {ostrichVerify && (
             <span
-              className={`font-mono text-[10px] tabular-nums ${
+              className={`font-sans text-[10px] tabular-nums ${
                 ostrichVerify.verified ? 'text-kiviGreen' : 'text-kiviRed'
               }`}
             >

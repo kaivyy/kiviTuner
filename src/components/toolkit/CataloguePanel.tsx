@@ -61,7 +61,7 @@ function StateLine<T>({
 function BoolFlag({ on, label }: { on: boolean; label: string }) {
   return (
     <span
-      className={`rounded px-1.5 py-0.5 text-[10px] font-mono ${
+      className={`rounded px-1.5 py-0.5 text-[10px] font-sans ${
         on
           ? 'bg-kiviGreen/10 text-kiviGreen border border-kiviGreen/40'
           : 'bg-kiviSurface text-kiviMuted border border-kiviBorder'
@@ -182,11 +182,11 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
       dock={spec.dock}
       standalone={standalone}
       popoutToolId="catalogue"
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel="Close reference catalogue"
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="shrink-0 border-b border-kiviBorder bg-kiviBg px-4 py-2">
+        <div className="shrink-0 border-b border-kiviBorder bg-kiviSurface px-4 py-2">
           <StateLine
             state={stats}
             idleHint="Loading super-catalogue index..."
@@ -200,7 +200,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
           stripTestId="catalogue-tab-strip"
           depKey={`${tab}:${sData?.total_entries ?? 0}`}
           activeSelector='[aria-selected="true"]'
-          className="min-h-[44px] border-b border-kiviBorder bg-kiviBg px-2.5 py-1"
+          className="min-h-[44px] border-b border-kiviBorder bg-kiviSurface px-2.5 py-1"
           stripClassName="gap-1"
           arrowSize="xs"
           scrollLeftLabel="Scroll catalogue tabs left"
@@ -221,7 +221,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
             >
               <span>{t.label}</span>
               {t.count !== undefined && (
-                <span className="font-mono text-[10px] opacity-80">
+                <span className="font-sans text-[10px] opacity-80">
                   ({t.count.toLocaleString()})
                 </span>
               )}
@@ -239,7 +239,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
             onKeyDown={(e) => {
               if (e.key === 'Enter') void executeSearchForTab(tab, query);
             }}
-            className="min-w-[160px] flex-1 rounded border border-kiviBorder bg-kiviBg px-2.5 py-1 font-mono text-[11px] text-kiviInk"
+            className="min-w-[160px] flex-1 rounded border border-kiviBorder bg-kiviBg px-2.5 py-1 font-sans text-[11px] text-kiviInk"
           />
           <button
             type="button"
@@ -261,7 +261,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                 value={jedecMfr}
                 onChange={(e) => setJedecMfr(e.target.value)}
                 placeholder="MFR"
-                className="w-14 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                className="w-14 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
               />
               <input
                 type="text"
@@ -269,7 +269,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                 value={jedecDev}
                 onChange={(e) => setJedecDev(e.target.value)}
                 placeholder="DEV"
-                className="w-16 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                className="w-16 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
               />
               <button
                 type="button"
@@ -319,7 +319,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                         </span>
                       )}
                     </p>
-                    <table className="w-full text-left font-mono text-[10px]">
+                    <table className="w-full text-left font-sans text-[10px]">
                       <thead className="text-kiviMuted">
                         <tr>
                           <th className="pr-2 py-1">Category</th>
@@ -362,7 +362,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                         </span>
                       )}
                     </p>
-                    <table className="w-full text-left font-mono text-[10px]">
+                    <table className="w-full text-left font-sans text-[10px]">
                       <thead className="text-kiviMuted">
                         <tr>
                           <th className="pr-2 py-1">Class</th>
@@ -400,7 +400,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                 ) : (
                   <>
                     <p className="mb-2 text-kiviMuted">{summariseSearch(list.length, 'chip')}</p>
-                    <table className="w-full text-left font-mono text-[10px]">
+                    <table className="w-full text-left font-sans text-[10px]">
                       <thead className="text-kiviMuted">
                         <tr>
                           <th className="pr-2 py-1">Manufacturer</th>
@@ -453,7 +453,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                 ) : (
                   <>
                     <p className="mb-2 text-kiviMuted">{summariseSearch(list.length, 'capability')}</p>
-                    <table className="w-full text-left font-mono text-[10px]">
+                    <table className="w-full text-left font-sans text-[10px]">
                       <thead className="text-kiviMuted">
                         <tr>
                           <th className="pr-3 py-1">Description</th>
@@ -493,7 +493,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                 ) : (
                   <>
                     <p className="mb-2 text-kiviMuted">{summariseSearch(list.length, 'module')}</p>
-                    <table className="w-full text-left font-mono text-[10px]">
+                    <table className="w-full text-left font-sans text-[10px]">
                       <thead className="text-kiviMuted">
                         <tr>
                           <th className="pr-2 py-1">File #</th>

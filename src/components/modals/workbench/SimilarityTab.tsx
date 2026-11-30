@@ -159,7 +159,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
           type="text"
           value={simAddrText}
           onChange={(e) => onSetSimAddrText(e.target.value)}
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
       </label>
       <label className="flex flex-col gap-1 text-kiviMuted">
@@ -170,14 +170,14 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
             min={1}
             value={simRows}
             onChange={(e) => onSetSimRows(Number(e.target.value) || 1)}
-            className="w-1/2 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="w-1/2 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <input
             type="number"
             min={1}
             value={simCols}
             onChange={(e) => onSetSimCols(Number(e.target.value) || 1)}
-            className="w-1/2 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="w-1/2 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
       </label>
@@ -212,7 +212,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
           max={1}
           value={minPearsonR}
           onChange={(e) => onSetMinPearsonR(Number(e.target.value))}
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
       </label>
       <label className="flex flex-col gap-1 text-kiviMuted">
@@ -223,7 +223,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
           min={0}
           value={maxNrmse}
           onChange={(e) => onSetMaxNrmse(Number(e.target.value))}
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
       </label>
       {simMode === 'cross-rom' && (
@@ -256,7 +256,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
 
     {simHits.length > 0 && (
       <div className="overflow-x-auto rounded border border-kiviBorder">
-        <table className="w-full text-left font-mono text-[11px]">
+        <table className="w-full text-left font-sans text-[11px]">
           <thead className="bg-kiviSurface text-kiviMuted">
             <tr>
               <th className="px-2 py-1.5">Address</th>
@@ -306,7 +306,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
           <GitCompare className="h-3.5 w-3.5 text-kiviAccent" />
           <span>1-Click Auto-Port Definitions Across ROMs</span>
         </div>
-        <span className="font-mono text-[10px] text-kiviMuted">
+        <span className="font-sans text-[10px] text-kiviMuted">
           Source definitions: {maps.length}
         </span>
       </div>
@@ -354,7 +354,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
       {portOutcome && (
         <div className="space-y-2 rounded border border-kiviBorder bg-kiviBg p-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[10px]">
+            <div className="flex flex-wrap items-center gap-2 font-sans text-[10px]">
               <span className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 text-kiviGreen">
                 Maps: {portOutcome.report.ported_maps}
               </span>
@@ -409,7 +409,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
 
           {portOutcome.report.entries.length > 0 && (
             <div className="max-h-48 overflow-auto rounded border border-kiviBorder/70">
-              <table className="w-full text-left font-mono text-[10px]">
+              <table className="w-full text-left font-sans text-[10px]">
                 <thead className="sticky top-0 bg-kiviSurface text-kiviMuted">
                   <tr>
                     <th className="px-2 py-1">Map</th>

@@ -850,4 +850,76 @@ export async function bridgeOstrichVerifyActiveRom(
 }
 
 
+export type ExternalPluginKind = 'win_ols_def_dll' | 'cli_json_plugin' | 'unknown';
+
+export type ExternalPluginCompat =
+  | 'open_def_dll'
+  | 'cli_executable'
+  | 'host_auth_required'
+  | 'packed_upx'
+  | 'unsupported';
+
+export interface ExternalPluginInfo {
+  dev_num: number | null;
+  file_name: string;
+  path: string;
+  size_bytes: number;
+  kind: ExternalPluginKind;
+  is_pe32: boolean;
+  is_64bit: boolean;
+  is_dll: boolean;
+  upx_packed: boolean;
+  has_def_dll_proc: boolean;
+  compat: ExternalPluginCompat;
+  compat_reason: string;
+  description_hint: string | null;
+  native_equivalent_id: string | null;
+}
+
+export interface ExternalPluginScanPayload {
+  dir_path: string;
+  plugins: ExternalPluginInfo[];
+  wine_available: boolean;
+  platform: string;
+}
+
+export interface ExternalPluginRunPayload {
+  status: string;
+  ok: boolean;
+  modified: boolean;
+  message: string;
+  applied_to_workspace: boolean;
+  sha256: string | null;
+  repaired_bytes: number[] | null;
+  compat: ExternalPluginCompat;
+}
+
+export async function bridgeScanExternalChecksumPlugins(
+  dirPath: string
+): Promise<ExternalPluginScanPayload | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<ExternalPluginScanPayload>('scan_external_checksum_plugins_cmd', {
+    dirPath,
+  });
+}
+
+export async function bridgeRunExternalChecksumPlugin(
+  pluginPath: string,
+  action: 'verify' | 'repair',
+  options?: {
+    bridgePath?: string | null;
+    applyToLoaded?: boolean;
+    expectedRomRevision?: number | null;
+  }
+): Promise<ExternalPluginRunPayload | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<ExternalPluginRunPayload>('run_external_checksum_plugin_cmd', {
+    pluginPath,
+    action,
+    bridgePath: options?.bridgePath ?? null,
+    applyToLoaded: options?.applyToLoaded ?? true,
+    expectedRomRevision: options?.expectedRomRevision ?? null,
+  });
+}
+
 export * from './ecuAnalysisExtBridge.ts';

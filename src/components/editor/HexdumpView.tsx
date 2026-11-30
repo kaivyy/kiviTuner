@@ -534,7 +534,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     <div
       tabIndex={0}
       onKeyDown={handleContainerKeyDown}
-      className="flex h-full min-w-0 flex-col bg-kiviBg font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kiviAccent"
+      className="flex h-full min-w-0 flex-col bg-kiviBg font-sans text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-kiviAccent"
     >
       <HexdumpToolbar
         jumpText={jumpText}
@@ -591,7 +591,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
       <div
         ref={scrollRef}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
-        className="relative flex-1 overflow-auto px-3 py-1"
+        className="relative flex-1 overflow-auto px-3 py-1 font-mono"
       >
         <div style={{ height: `${totalRows * ROW_HEIGHT}px`, position: 'relative' }}>
           <div

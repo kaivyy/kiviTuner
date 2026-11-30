@@ -74,7 +74,7 @@ export const EcuCapabilitiesPanel: React.FC = () => {
           <span>12-Domain Multi-ECU Capability Compatibility Matrix</span>
         </div>
         <div className="flex items-center gap-2">
-          <span className="inline-flex items-center gap-1 rounded border border-kiviRed/40 bg-kiviRed/10 px-2 py-0.5 font-mono text-[10px] text-kiviRed">
+          <span className="inline-flex items-center gap-1 rounded border border-kiviRed/40 bg-kiviRed/10 px-2 py-0.5 font-sans text-[10px] text-kiviRed">
             <ShieldAlert className="h-3 w-3" />
             <span>Live ECU Flashing: BLOCKED - HARDWARE UNAVAILABLE</span>
           </span>
@@ -101,7 +101,7 @@ export const EcuCapabilitiesPanel: React.FC = () => {
                 className="flex w-full flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 text-left hover:bg-kiviSurface"
               >
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-mono text-[10px] font-semibold text-kiviAccent">
+                  <span className="font-sans text-[10px] font-semibold text-kiviAccent">
                     {profile.manufacturer}
                   </span>
                   <span className="font-medium text-kiviInk">{profile.family}</span>
@@ -109,7 +109,7 @@ export const EcuCapabilitiesPanel: React.FC = () => {
                     ({profile.platforms.slice(0, 3).join(', ')})
                   </span>
                 </div>
-                <div className="flex items-center gap-1 font-mono text-[9px] tabular-nums">
+                <div className="flex items-center gap-1 font-sans text-[9px] tabular-nums">
                   <span className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 text-kiviGreen">
                     {counts.offlineReady} Ready
                   </span>
@@ -134,7 +134,7 @@ export const EcuCapabilitiesPanel: React.FC = () => {
                       <div className="flex items-center justify-between gap-1">
                         <span className="font-medium text-kiviInk">{dom.label}</span>
                         <span
-                          className={`rounded border px-1 py-0.2 font-mono text-[9px] ${stateBadgeClass(
+                          className={`rounded border px-1 py-0.2 font-sans text-[9px] ${stateBadgeClass(
                             dom.state
                           )}`}
                         >

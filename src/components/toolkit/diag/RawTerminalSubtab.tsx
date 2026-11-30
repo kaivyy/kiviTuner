@@ -61,7 +61,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Terminal className="h-3.5 w-3.5 text-kiviAccent" />
-            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Interactive ELM327 / AT / OBD Raw Console
             </h3>
           </div>
@@ -70,7 +70,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
               type="button"
               disabled={isBusy || !hasDevice}
               onClick={onProbeElmCapabilities}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 font-mono text-[10px] text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
+              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 font-sans text-[10px] text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
             >
               <Cpu className="h-3 w-3" />
               <span>Probe Clone AT</span>
@@ -78,7 +78,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
             <button
               type="button"
               onClick={() => setLines([])}
-              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-mono text-[10px] text-kiviMuted hover:text-kiviInk"
+              className="inline-flex min-h-[30px] items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-sans text-[10px] text-kiviMuted hover:text-kiviInk"
             >
               <Trash2 className="h-3 w-3" />
               <span>Clear</span>
@@ -96,7 +96,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
                 setCommandInput(chip);
                 void sendCommand(chip);
               }}
-              className="rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-mono text-[10px] text-kiviSecondary hover:border-kiviAccent hover:text-kiviInk disabled:opacity-50"
+              className="rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 font-sans text-[10px] text-kiviSecondary hover:border-kiviAccent hover:text-kiviInk disabled:opacity-50"
             >
               {chip}
             </button>
@@ -116,12 +116,12 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
             value={commandInput}
             onChange={(e) => setCommandInput(e.target.value)}
             placeholder="Type AT command or OBD hex (e.g. ATSH 7E0, 01 0C, 22 F1 90)"
-            className="flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
+            className="flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
           />
           <button
             type="submit"
             disabled={isBusy || sending || !hasDevice}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-3 py-1 font-mono text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-3 py-1 font-sans text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
           >
             <Send className="h-3 w-3" />
             <span>Send</span>
@@ -129,7 +129,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
         </form>
 
         {elmCapabilities?.kind === 'ok' && (
-          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px] text-kiviSecondary">
+          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px] text-kiviSecondary">
             <div>
               {elmCapabilities.data.adapter_banner} | Tier: {elmCapabilities.data.chip_tier} | Protocol:{' '}
               {elmCapabilities.data.active_protocol}
@@ -143,7 +143,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
           </div>
         )}
 
-        <div className="max-h-56 space-y-1 overflow-y-auto rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[11px]">
+        <div className="max-h-56 space-y-1 overflow-y-auto rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[11px]">
           {lines.length === 0 ? (
             <p className="text-kiviMuted">
               Connect an ELM327 USB, Bluetooth SPP, or Wi-Fi adapter and send any AT/OBD hex query.
@@ -166,7 +166,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
       </section>
 
       <section className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
-        <div className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+        <div className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
           Offline Frame Codec Analyzer (Read-Only KW1281 Hex / Lawicel SLCAN)
         </div>
         <div className="flex flex-wrap gap-2">
@@ -176,7 +176,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
             value={codecInput}
             onChange={(e) => setCodecInput(e.target.value)}
             placeholder="SLCAN (t7E83410C1AF8) or KW1281 hex (0901F64B495649203103)"
-            className="min-w-[220px] flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[11px] text-kiviInk"
+            className="min-w-[220px] flex-1 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[11px] text-kiviInk"
           />
           <button
             type="button"
@@ -192,7 +192,7 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
                 }
               })()
             }
-            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent"
+            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[10px] text-kiviInk hover:border-kiviAccent"
           >
             Decode SLCAN
           </button>
@@ -216,13 +216,13 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
                 }
               })()
             }
-            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviInk hover:border-kiviAccent"
+            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[10px] text-kiviInk hover:border-kiviAccent"
           >
             Decode KW1281
           </button>
         </div>
         {codecPreview && (
-          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 font-mono text-[10px] text-kiviSecondary">
+          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 font-sans text-[10px] text-kiviSecondary">
             {codecPreview}
           </div>
         )}

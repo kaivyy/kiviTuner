@@ -196,20 +196,21 @@ export async function bridgeGetBlindRulepackSummary(): Promise<RulepackSummaryDt
 }
 
 export function recommendedBlindV3MaxTables(
-  romSize: number,
+  _romSize: number,
   sensitivity: 'strict' | 'balanced' | 'aggressive' = 'balanced'
-): number {
-  const bytes = Number.isFinite(romSize) && romSize > 0 ? romSize : 0;
-  if (bytes <= 1_572_864) {
-    return sensitivity === 'strict' ? 80 : sensitivity === 'aggressive' ? 400 : 250;
+): number | undefined {
+  // Dynamic quality-gated discovery runs uncapped (`undefined`) across all ROM sizes.
+  void sensitivity;
+  return undefined;
+}
+
+export async function bridgeCancelBlindV3Scan(): Promise<number | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await invoke<number>('cancel_blind_v3_scan_cmd');
+  } catch {
+    return null;
   }
-  if (bytes <= 3_145_728) {
-    return sensitivity === 'strict' ? 200 : sensitivity === 'aggressive' ? 1000 : 600;
-  }
-  if (bytes <= 6_291_456) {
-    return sensitivity === 'strict' ? 400 : sensitivity === 'aggressive' ? 2000 : 1200;
-  }
-  return sensitivity === 'strict' ? 700 : sensitivity === 'aggressive' ? 3500 : 2000;
 }
 
 export async function bridgeClearCustomBlindRules(): Promise<RulepackSummaryDto | null> {

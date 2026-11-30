@@ -88,7 +88,7 @@ export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = ({
                             setEditingHeader(null);
                           }
                         }}
-                        className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-mono text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
+                        className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
                       />
                     )}
                   </th>
@@ -214,7 +214,7 @@ export const HeatmapSetConstantDialog: React.FC<HeatmapSetConstantDialogProps> =
               aria-label="Constant cell value"
               value={constantInput}
               onChange={(e) => setConstantInput(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
             />
             <div className="flex justify-end gap-2">
               <button

@@ -12,7 +12,7 @@ import type { MapDef } from '../../types/kivi';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../stores/useWorkspaceTabsStore';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { isDesktopApp, type DetectedMapCandidate, type DiffRegion } from '../../lib/tauriBridge';
-import { bridgeOpenWorkspaceTabWindow } from '../../lib/windowControlsBridge';
+import { popOutWorkspaceTab } from '../layout/toolWindowRegistry';
 import type {
   CellDisplayMode,
   HexCreateMapHint,
@@ -94,15 +94,9 @@ export const DetachedWorkspaceWindow: React.FC<DetachedWorkspaceWindowProps> = (
     tab.kind === 'map-table' || tab.kind === 'map-3d' || tab.kind === 'map-split';
 
   const handlePopout = () => {
-    void bridgeOpenWorkspaceTabWindow({
-      tabId: tab.id,
-      kind: tab.kind,
-      title: tab.title,
-      mapId: tab.mapId,
-      width: tab.kind === 'map-split' ? 960 : 760,
-      height: 580,
-    }).then((ok) => {
-      if (ok) onClose(tab.id);
+    void popOutWorkspaceTab({
+      tab,
+      onOpenedExternal: (id) => onClose(id),
     });
   };
 
@@ -119,7 +113,7 @@ export const DetachedWorkspaceWindow: React.FC<DetachedWorkspaceWindowProps> = (
       minWidth={380}
       minHeight={320}
       cascadeIndex={cascadeIndex}
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel={`Close ${tab.title}`}
       headerActions={
         <div className="flex items-center gap-1">

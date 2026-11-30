@@ -98,6 +98,12 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   const rowCorrelatedCoord =
     correlatedCol !== null ? { r: rIdx, c: correlatedCol } : null;
 
+  const isFullRowSelected =
+    isRowInSelection &&
+    selectionMinC === 0 &&
+    selectionMaxC === row.length - 1 &&
+    row.length > 1;
+
   return (
     <tr style={{ height: `${ROW_HEIGHT_PX}px` }}>
       <th
@@ -115,9 +121,11 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
             : `Row ${rIdx} (${yAxisName}): Click to select row`
         }
         className={`sticky left-0 z-20 min-w-[68px] whitespace-nowrap border border-kiviBorder px-2.5 py-1 cursor-pointer text-right tabular-nums transition-colors ${
-          isRowInSelection
+          isFullRowSelected
             ? 'bg-kiviAccent/20 text-kiviAccent font-semibold'
-            : 'bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+            : isRowInSelection
+              ? 'bg-kiviSurface text-kiviAccent hover:bg-kiviElevated'
+              : 'bg-kiviSurface text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
         }`}
       >
         <span className={editingYHeader ? 'invisible' : ''}>{yLabel}</span>
@@ -144,7 +152,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
                 onCancelYHeader?.();
               }
             }}
-            className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-right font-mono text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
+            className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-right font-sans text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
           />
         )}
       </th>
@@ -234,7 +242,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
                 )}
                 <span
                   aria-hidden="true"
-                  className="pointer-events-none absolute top-0 right-0.5 text-[9px] leading-none font-mono tabular-nums opacity-75"
+                  className="pointer-events-none absolute top-0 right-0.5 text-[9px] leading-none font-sans tabular-nums opacity-75"
                 >
                   {hitVisual.count}
                 </span>
@@ -284,7 +292,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onBlur={onCommitEdit}
-                className="absolute inset-0 z-20 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-mono text-xs font-bold text-kiviInk outline-none ring-2 ring-inset ring-kiviAccent"
+                className="absolute inset-0 z-20 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviInk outline-none ring-2 ring-inset ring-kiviAccent"
               />
             )}
           </td>

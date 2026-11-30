@@ -65,7 +65,7 @@ export interface BlindV2RunOptions {
   includeCurves: boolean;
   include8bit: boolean;
   include32bit: boolean;
-  maxTables: number;
+  maxTables?: number;
   includeFlat?: boolean;
 }
 
@@ -93,8 +93,11 @@ export async function runBlindV2WithClassification(
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
   }
-  if (!Number.isFinite(options.maxTables) || options.maxTables < 1 || options.maxTables > 5000) {
-    return { kind: 'error', message: 'Max tables must be between 1 and 5000.' };
+  if (
+    options.maxTables !== undefined &&
+    (!Number.isFinite(options.maxTables) || options.maxTables < 1)
+  ) {
+    return { kind: 'error', message: 'Max tables limit must be at least 1 when set.' };
   }
   try {
     const tables = await blindFn(

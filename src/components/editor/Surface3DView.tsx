@@ -31,6 +31,24 @@ import { useThemeStore } from '../../stores/useThemeStore';
 import { resolveCorrelatedCell, type CellCoordinate } from '../../lib/crosshairModel';
 import { HeatmapSyncConfirmBanner } from './heatmap/HeatmapTableExtras';
 
+interface CachedSurfaceCamera {
+  camera: CameraState;
+  activePreset: CameraPresetKey | null;
+  elevationMultiplier: number;
+  renderMode: SurfaceRenderMode;
+}
+
+const SURFACE_CAMERA_CACHE_MAX = 32;
+const surfaceCameraCache = new Map<string, CachedSurfaceCamera>();
+
+function setCachedSurfaceCamera(key: string, val: CachedSurfaceCamera): void {
+  if (surfaceCameraCache.size >= SURFACE_CAMERA_CACHE_MAX && !surfaceCameraCache.has(key)) {
+    const oldest = surfaceCameraCache.keys().next().value;
+    if (oldest !== undefined) surfaceCameraCache.delete(oldest);
+  }
+  surfaceCameraCache.set(key, val);
+}
+
 export interface Surface3DViewProps {
   title?: string;
   tableId?: string;
@@ -74,6 +92,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   readOnly = false,
   headerActions,
 }) => {
+  const cacheKey = tableId ?? '__default__';
+  const initialCached = surfaceCameraCache.get(cacheKey);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvasRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(
@@ -82,7 +102,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const hoverRafRef = useRef<number | null>(null);
   const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
   const hasMeasuredRef = useRef(false);
-  const userInteractedRef = useRef(false);
+  const userInteractedRef = useRef(Boolean(initialCached));
   const theme = useThemeStore((s) => s.theme);
   const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
   const workspaceMaps = useMapStore((s) => s.maps);
@@ -94,6 +114,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     delta: number;
     targets: Array<{ r: number; c: number; origVal: number }>;
   } | null>(null);
+  const [panMode, setPanMode] = useState<boolean>(false);
   const [vertexDragMode, setVertexDragMode] = useState<boolean>(false);
 
   const displayMatrix = useMemo(() => {
@@ -198,24 +219,32 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   });
 
   const [activePalette, setActivePalette] = useState<SurfacePalette>(initialPalette);
-  const [renderMode, setRenderMode] = useState<SurfaceRenderMode>('shaded');
+  const [renderMode, setRenderMode] = useState<SurfaceRenderMode>(initialCached?.renderMode ?? 'shaded');
   const [showCage, setShowCage] = useState<boolean>(true);
   const [showGhost, setShowGhost] = useState<boolean>(true);
   const [showColorScale, setShowColorScale] = useState<boolean>(true);
-  const [elevationMultiplier, setElevationMultiplier] = useState<number>(1.0);
-  const [activePreset, setActivePreset] = useState<CameraPresetKey | null>('ISOMETRIC');
+  const [elevationMultiplier, setElevationMultiplier] = useState<number>(
+    initialCached?.elevationMultiplier ?? 1.0
+  );
+  const [activePreset, setActivePreset] = useState<CameraPresetKey | null>(
+    initialCached ? initialCached.activePreset : 'ISOMETRIC'
+  );
   const [hoveredCell, setHoveredCell] = useState<{ r: number; c: number } | null>(null);
 
   useEffect(() => {
     setActivePalette(initialPalette);
   }, [initialPalette]);
 
-  const [camera, setCamera] = useState<CameraState>(() => ({
-    ...CAMERA_PRESETS.ISOMETRIC,
-    scale: 24,
-    panX: 0,
-    panY: 0,
-  }));
+  const [camera, setCamera] = useState<CameraState>(() =>
+    initialCached
+      ? { ...initialCached.camera }
+      : {
+          ...CAMERA_PRESETS.ISOMETRIC,
+          scale: 24,
+          panX: 0,
+          panY: 0,
+        }
+  );
 
   const baseNormalized = useMemo(() => normalizeMatrixFor3D(matrix), [matrix]);
   const center: Point3D = useMemo(() => calculateMatrixCenter(baseNormalized.matrix), [baseNormalized.matrix]);
@@ -307,12 +336,24 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   }, []);
 
   // Re-fit scale on table dimension change or initial real viewport measurement.
-  const fitSignatureRef = useRef<string>('');
+  const fitSignatureRef = useRef<string>(
+    initialCached ? `${tableId ?? 'none'}:${origRows}x${origCols}` : ''
+  );
   useEffect(() => {
     const nextSig = `${tableId ?? 'none'}:${origRows}x${origCols}:${dimensions.width}x${dimensions.height}`;
     const prevTable = fitSignatureRef.current.split(':').slice(0, 2).join(':');
     const nextTable = nextSig.split(':').slice(0, 2).join(':');
     if (prevTable !== nextTable) {
+      const saved = surfaceCameraCache.get(cacheKey);
+      if (saved) {
+        userInteractedRef.current = true;
+        setCamera({ ...saved.camera });
+        setActivePreset(saved.activePreset);
+        setElevationMultiplier(saved.elevationMultiplier);
+        setRenderMode(saved.renderMode);
+        fitSignatureRef.current = nextSig;
+        return;
+      }
       userInteractedRef.current = false;
     }
     if (
@@ -334,10 +375,21 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       }));
       fitSignatureRef.current = nextSig;
     }
-  }, [tableId, origRows, origCols, dimensions, computeAutoFitScale]);
+  }, [cacheKey, tableId, origRows, origCols, dimensions, computeAutoFitScale]);
+
+  useEffect(() => {
+    if (!userInteractedRef.current) return;
+    setCachedSurfaceCamera(cacheKey, {
+      camera,
+      activePreset,
+      elevationMultiplier,
+      renderMode,
+    });
+  }, [cacheKey, camera, activePreset, elevationMultiplier, renderMode]);
 
   const handleResetCamera = useCallback(() => {
     userInteractedRef.current = false;
+    surfaceCameraCache.delete(cacheKey);
     const scale = computeAutoFitScale(dimensions.width, dimensions.height);
     setCamera({
       ...CAMERA_PRESETS.ISOMETRIC,
@@ -347,23 +399,18 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     });
     setActivePreset('ISOMETRIC');
     setElevationMultiplier(1.0);
-  }, [computeAutoFitScale, dimensions.width, dimensions.height]);
+  }, [cacheKey, computeAutoFitScale, dimensions.width, dimensions.height]);
 
-  const applyPreset = useCallback(
-    (presetKey: CameraPresetKey) => {
-      userInteractedRef.current = true;
-      const preset = CAMERA_PRESETS[presetKey];
-      setActivePreset(presetKey);
-      setCamera((prev) => ({
-        ...prev,
-        yaw: preset.yaw,
-        pitch: preset.pitch,
-        panX: dimensions.width >= 340 ? 12 : 0,
-        panY: 4,
-      }));
-    },
-    [dimensions.width]
-  );
+  const applyPreset = useCallback((presetKey: CameraPresetKey) => {
+    userInteractedRef.current = true;
+    const preset = CAMERA_PRESETS[presetKey];
+    setActivePreset(presetKey);
+    setCamera((prev) => ({
+      ...prev,
+      yaw: preset.yaw,
+      pitch: preset.pitch,
+    }));
+  }, []);
 
   const handleZoom = useCallback((factor: number) => {
     userInteractedRef.current = true;
@@ -577,7 +624,10 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       }
     }
 
-    const isPan = e.shiftKey || e.button === 2;
+    const isPan = panMode || e.shiftKey || e.button === 1 || e.button === 2;
+    if (e.button === 1) {
+      e.preventDefault();
+    }
     isDraggingRef.current = true;
     hasMovedRef.current = false;
     dragStartRef.current = { x: e.clientX, y: e.clientY, isPan };
@@ -625,7 +675,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
         setCamera((prev) => ({
           ...prev,
           yaw: prev.yaw + dx * 0.007,
-          pitch: Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, prev.pitch + dy * 0.007)),
+          pitch: Math.max(-Math.PI / 2 + 0.01, Math.min(Math.PI / 2 - 0.01, prev.pitch + dy * 0.007)),
         }));
       }
       return;
@@ -839,11 +889,11 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           <span className="truncate text-xs font-semibold text-kiviInk">
             {title || '3D Surface Mesh'}
           </span>
-          <span className="shrink-0 whitespace-nowrap rounded bg-kiviElevated px-1.5 py-0.5 font-mono text-[10px] text-kiviMuted tabular-nums">
+          <span className="shrink-0 whitespace-nowrap rounded bg-kiviElevated px-1.5 py-0.5 font-sans text-[10px] text-kiviMuted tabular-nums">
             {origRows}&times;{origCols}
           </span>
           {normalized.is1DRibbon && (
-            <span className="shrink-0 whitespace-nowrap rounded bg-kiviAccent/15 px-1.5 py-0.5 font-mono text-[10px] text-kiviAccent">
+            <span className="shrink-0 whitespace-nowrap rounded bg-kiviAccent/15 px-1.5 py-0.5 font-sans text-[10px] text-kiviAccent">
               1D Ribbon
             </span>
           )}
@@ -868,9 +918,16 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
             isDraggingRef.current = false;
           }}
           onPointerLeave={() => setHoveredCell(null)}
+          onAuxClick={(e) => {
+            if (e.button === 1) e.preventDefault();
+          }}
           onContextMenu={(e) => e.preventDefault()}
           className={`absolute inset-0 block h-full w-full touch-none ${
-            vertexDragMode ? 'cursor-ns-resize' : 'cursor-grab active:cursor-grabbing'
+            vertexDragMode
+              ? 'cursor-ns-resize'
+              : panMode
+                ? 'cursor-move'
+                : 'cursor-grab active:cursor-grabbing'
           }`}
         />
 
@@ -883,8 +940,22 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           xLabels={xLabels}
           yLabels={yLabels}
           readOnly={readOnly}
+          panMode={panMode}
+          onTogglePanMode={() => {
+            setPanMode((v) => {
+              const next = !v;
+              if (next) setVertexDragMode(false);
+              return next;
+            });
+          }}
           vertexDragMode={vertexDragMode}
-          setVertexDragMode={setVertexDragMode}
+          onToggleVertexDragMode={() => {
+            setVertexDragMode((v) => {
+              const next = !v;
+              if (next) setPanMode(false);
+              return next;
+            });
+          }}
           activePreset={activePreset}
           applyPreset={applyPreset}
           handleResetCamera={handleResetCamera}

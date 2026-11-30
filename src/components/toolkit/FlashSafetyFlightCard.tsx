@@ -158,7 +158,7 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
 
         <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono tabular-nums ${
+            className={`rounded border px-1.5 py-0.5 font-sans tabular-nums ${
               writeUnlocked
                 ? 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
                 : 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
@@ -166,7 +166,7 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
           >
             {writeUnlocked ? 'Write Unlocked (Expert)' : 'Live Write Locked'}
           </span>
-          <span className="inline-flex items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviSecondary tabular-nums">
+          <span className="inline-flex items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-sans text-kiviSecondary tabular-nums">
             <Activity className="h-3 w-3 text-kiviAccent" />
             <span>{frames.length} frames</span>
           </span>
@@ -238,7 +238,7 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
         <div className="space-y-2">
           {matrix.length > 0 && (
             <div className="max-h-52 overflow-auto rounded border border-kiviBorder bg-kiviSurface">
-              <table className="w-full text-left font-mono text-[10px]">
+              <table className="w-full text-left font-sans text-[10px]">
                 <thead className="sticky top-0 bg-kiviElevated text-kiviMuted">
                   <tr>
                     <th className="px-2 py-1">Target</th>
@@ -272,7 +272,7 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
           )}
 
           {frames.length > 0 && (
-            <div className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviSecondary tabular-nums">
+            <div className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary tabular-nums">
               {frames.slice(-20).map((f) => (
                 <div key={f.seq} className="flex gap-2 truncate">
                   <span className="text-kiviMuted">#{f.seq}</span>

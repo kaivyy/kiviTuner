@@ -76,7 +76,7 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
                 key={preset}
                 type="button"
                 onClick={() => onChangePercentInput(preset.toString())}
-                className="rounded border border-kiviBorder bg-kiviSurface py-1 text-xs font-mono text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
+                className="rounded border border-kiviBorder bg-kiviSurface py-1 text-xs font-sans text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk transition-colors"
               >
                 {preset > 0 ? `+${preset}%` : `${preset}%`}
               </button>
@@ -104,7 +104,7 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
                 className="w-full rounded border border-kiviBorder bg-kiviSurface px-3 py-1.5 text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent focus:border-kiviAccent"
                 placeholder="e.g. 5 or -10"
               />
-              <span className="absolute right-3 top-1.5 text-xs text-kiviMuted font-mono">%</span>
+              <span className="absolute right-3 top-1.5 text-xs text-kiviMuted font-sans">%</span>
             </div>
           </div>
 

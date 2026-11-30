@@ -98,6 +98,31 @@ test('runBlindV2WithClassification validates ROM, distinguishes no-backend, and 
     assert.equal(mapDef.category, 'Auto-Detected / Fuel & Injection');
     assert.match(mapDef.name, /Suspected Fuel/);
   }
+
+  let forwardedLimit: number | undefined = -1;
+  const uncapped = await runBlindV2WithClassification(
+    new Uint8Array(256),
+    { includeCurves: true, include8bit: true, include32bit: true, maxTables: undefined },
+    async (_rom, _curves, _b8, _b32, maxTables) => {
+      forwardedLimit = maxTables;
+      return [sampleTable];
+    },
+    async () => [sampleCls]
+  );
+  assert.equal(uncapped.kind, 'ok');
+  assert.equal(forwardedLimit, undefined);
+
+  const highCustom = await runBlindV2WithClassification(
+    new Uint8Array(256),
+    { includeCurves: true, include8bit: true, include32bit: true, maxTables: 7500 },
+    async (_rom, _curves, _b8, _b32, maxTables) => {
+      forwardedLimit = maxTables;
+      return [sampleTable];
+    },
+    async () => [sampleCls]
+  );
+  assert.equal(highCustom.kind, 'ok');
+  assert.equal(forwardedLimit, 7500);
 });
 
 test('definition importers apply base offset cleanly and surface errors on blank text', async () => {

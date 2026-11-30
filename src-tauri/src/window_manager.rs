@@ -11,7 +11,8 @@ const HARD_MIN_WIDTH: f64 = 320.0;
 const HARD_MIN_HEIGHT: f64 = 240.0;
 const WEBVIEW_LOW_MEM_ARGS: &str = "--disable-features=Translate,BackForwardCache,MediaRouter,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,OptimizationHints --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disk-cache-size=16777216 --renderer-process-limit=2 --js-flags=--optimize-for-size";
 
-/// Applies native OS full-rounded outer corners and borderless DWM chrome on Windows 11.
+/// Applies native OS window chrome on Windows while letting transparent WebView2
+/// paint full 16px rounded corners without a mismatched native square drop shadow.
 #[cfg(target_os = "windows")]
 pub fn apply_native_window_chrome(window: &WebviewWindow) {
     use std::ffi::c_void;
@@ -31,6 +32,8 @@ pub fn apply_native_window_chrome(window: &WebviewWindow) {
     const DWMWCP_ROUND: u32 = 2;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
+
+    let _ = window.set_shadow(false);
 
     if let Ok(hwnd) = window.hwnd() {
         let raw_hwnd = hwnd.0 as isize;
@@ -182,9 +185,9 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
     let created = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
         .title(&title)
         .decorations(false)
+        .transparent(true)
         .shadow(true)
         .resizable(true)
-        .background_color(tauri::webview::Color(10, 13, 18, 255))
         .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
         .inner_size(width, height)
         .min_inner_size(min_w, min_h)
@@ -297,9 +300,9 @@ pub async fn open_workspace_tab_window(
     let created = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
         .title(&clean_title)
         .decorations(false)
+        .transparent(true)
         .shadow(true)
         .resizable(true)
-        .background_color(tauri::webview::Color(10, 13, 18, 255))
         .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
         .inner_size(width, height)
         .min_inner_size(min_w, min_h)

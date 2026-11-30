@@ -76,7 +76,7 @@ export const DefinitionsExtraSummaries: React.FC<DefinitionsExtraSummariesProps>
       {adxSummary && (
         <div
           data-testid="adx-summary-card"
-          className="space-y-1.5 rounded border border-kiviBorder bg-kiviSurface p-3 font-mono text-[10px] text-kiviSecondary"
+          className="space-y-1.5 rounded border border-kiviBorder bg-kiviSurface p-3 font-sans text-[10px] text-kiviSecondary"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 font-sans text-xs font-semibold text-kiviInk">
             <span>{adxSummary.title}</span>
@@ -146,7 +146,7 @@ export const DefinitionsExtraSummaries: React.FC<DefinitionsExtraSummariesProps>
       )}
 
       {olsSummary && (
-        <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3 font-mono text-[10px] text-kiviSecondary">
+        <div className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3 font-sans text-[10px] text-kiviSecondary">
           <div>
             OLS v{olsSummary.format_version} | {olsSummary.make} {olsSummary.model} | ECU:{' '}
             {olsSummary.ecu_name} | HW: {olsSummary.hw_number} | SW: {olsSummary.sw_number}

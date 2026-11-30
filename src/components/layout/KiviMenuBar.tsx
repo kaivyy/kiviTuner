@@ -199,7 +199,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
           <span className="pointer-events-none whitespace-nowrap text-[11px] font-bold tracking-wider text-kiviInk">
             {brandTitle}
           </span>
-          <span className="pointer-events-none hidden whitespace-nowrap rounded bg-kiviBg/80 px-1 py-0.5 font-mono text-[9px] text-kiviMuted sm:inline-block">
+          <span className="pointer-events-none hidden whitespace-nowrap rounded bg-kiviBg/80 px-1 py-0.5 font-sans text-[9px] text-kiviMuted sm:inline-block">
             {brandVersion}
           </span>
         </div>
@@ -285,7 +285,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
                 ? 'Restart kiviTuner to finish applying update'
                 : `New release v${updateVersion ?? ''} available`
             }
-            className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-mono text-[10px] font-semibold transition-colors ${
+            className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded px-2 py-0.5 font-sans text-[10px] font-semibold transition-colors ${
               updateStatus === 'ready-to-restart'
                 ? 'bg-kiviGreen/15 text-kiviGreen hover:bg-kiviGreen/25'
                 : 'bg-kiviAccent/15 text-kiviAccent hover:bg-kiviAccent/25'
@@ -313,7 +313,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
               title={`Partial/Experimental checksum coverage (${checksumCoverage})${
                 flasherMayBeRequired ? ' - external flasher checksum may still be required' : ''
               }. Click to re-verify.`}
-              className="hidden sm:flex h-6 min-w-[74px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviWarn/15 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviWarn transition-colors hover:bg-kiviWarn/25"
+              className="hidden sm:flex h-6 min-w-[74px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviWarn/15 px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviWarn transition-colors hover:bg-kiviWarn/25"
             >
               <ShieldAlert className="h-3 w-3 shrink-0" />
               <span>CS: PART</span>
@@ -323,7 +323,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
               type="button"
               onClick={onVerifyChecksum}
               title="Checksum integrity valid (full verified block coverage). Click to re-verify."
-              className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviGreen/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviGreen transition-colors hover:bg-kiviGreen/20"
+              className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviGreen/10 px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviGreen transition-colors hover:bg-kiviGreen/20"
             >
               <ShieldCheck className="h-3 w-3 shrink-0" />
               <span>CS: OK</span>
@@ -334,7 +334,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
             type="button"
             onClick={onFixChecksum}
             title="Checksum mismatch detected! Click to calculate and auto-fix."
-            className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviRed/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviRed transition-colors hover:bg-kiviRed/20"
+            className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviRed/10 px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviRed transition-colors hover:bg-kiviRed/20"
           >
             <ShieldAlert className="h-3 w-3 shrink-0" />
             <span>CS: BAD</span>
@@ -343,9 +343,14 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
         ) : (
           <button
             type="button"
+            disabled={!Boolean(state?.romLoaded || romName || romSizeBytes > 0)}
             onClick={onVerifyChecksum}
-            title="Click to verify calibration checksum integrity"
-            className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
+            title={
+              Boolean(state?.romLoaded || romName || romSizeBytes > 0)
+                ? 'Click to verify calibration checksum integrity'
+                : 'Load a ROM to check calibration checksums'
+            }
+            className="hidden sm:flex h-6 min-w-[68px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:cursor-not-allowed disabled:opacity-45"
           >
             <ShieldCheck className="h-3 w-3 shrink-0 text-kiviMuted" />
             <span>CS: CHK</span>
@@ -357,7 +362,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
           type="button"
           onClick={onDeltaClick}
           title={deltaCount > 0 ? `${deltaCount} modified cells since last commit` : 'No uncommitted changes'}
-          className={`hidden h-6 min-w-[76px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors lg:flex ${
+          className={`hidden h-6 min-w-[76px] shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 font-sans text-[10px] tabular-nums transition-colors lg:flex ${
             deltaCount > 0
               ? 'bg-kiviAccent/12 text-kiviAccent hover:bg-kiviAccent/20'
               : 'bg-kiviBg text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
@@ -370,7 +375,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
         {/* 3. Display Mode Pill */}
         <div
           title="Active calibration table data representation"
-          className="hidden h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviSecondary 2xl:flex"
+          className="hidden h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-kiviBg px-2 py-0.5 font-sans text-[10px] text-kiviSecondary 2xl:flex"
         >
           <Eye className="h-3 w-3 shrink-0 text-kiviMuted" />
           <span>{displayModeText}</span>
@@ -379,7 +384,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
         {/* 4. ROM Metadata Pill */}
         <div
           title={romName ? `Active ROM: ${romName} (${romSizeBytes} bytes)` : 'No ROM calibration loaded'}
-          className="hidden h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviSecondary xl:flex"
+          className="hidden h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded bg-kiviBg px-2 py-0.5 font-sans text-[10px] text-kiviSecondary xl:flex"
         >
           <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${romName ? 'bg-kiviGreen' : 'bg-kiviMuted'}`} />
           <span className="max-w-[140px] truncate">
@@ -496,7 +501,7 @@ const MobileMenuAccordion: React.FC<MobileMenuAccordionProps> = ({ node, depth, 
         <span className="truncate">{node.label}</span>
       </span>
       {node.shortcut && (
-        <span className="shrink-0 whitespace-nowrap font-mono text-[10px] text-kiviMuted">
+        <span className="shrink-0 whitespace-nowrap font-sans text-[10px] text-kiviMuted">
           {node.shortcut}
         </span>
       )}
@@ -670,7 +675,7 @@ const FlyoutMenuItem: React.FC<FlyoutMenuItemProps> = ({
         {/* Right side: Shortcut label or Submenu Arrow */}
         <div className="flex items-center gap-1.5 shrink-0 ml-auto pl-2">
           {item.shortcut && (
-            <span className="font-mono text-[10px] text-kiviMuted tracking-wider whitespace-nowrap">
+            <span className="font-sans text-[10px] text-kiviMuted tracking-wider whitespace-nowrap">
               {item.shortcut}
             </span>
           )}

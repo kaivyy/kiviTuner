@@ -223,7 +223,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                   <li key={d.id} className="flex items-center justify-between">
                     <span>
                       {d.name}{' '}
-                      <span className="font-mono text-kiviMuted">
+                      <span className="font-sans text-kiviMuted">
                         ({d.kind} / {d.transport})
                       </span>
                     </span>
@@ -234,7 +234,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
           }
         />
         {elmCapabilities?.kind === 'ok' && (
-          <div className="space-y-1 rounded border border-kiviBorder bg-kiviBg/60 px-2 py-1.5 font-mono text-[10px]">
+          <div className="space-y-1 rounded border border-kiviBorder bg-kiviBg/60 px-2 py-1.5 font-sans text-[10px]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-kiviInk">
                 Adapter: {elmCapabilities.data.adapter_banner} | Tier:{' '}
@@ -255,7 +255,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
           </div>
         )}
         {elmCapabilities && elmCapabilities.kind !== 'ok' && (
-          <p className="font-mono text-[10px] text-kiviWarn">{elmCapabilities.message}</p>
+          <p className="font-sans text-[10px] text-kiviWarn">{elmCapabilities.message}</p>
         )}
         {risk && (
           <div
@@ -286,7 +286,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                 className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[11px]"
               >
                 <div className="min-w-0">
-                  <span className="font-mono font-semibold text-kiviInk">{p.port_name}</span>{' '}
+                  <span className="font-sans font-semibold text-kiviInk">{p.port_name}</span>{' '}
                   <span className="rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 text-[10px] text-kiviAccent">
                     {portBadgeLabel(p)}
                   </span>
@@ -347,12 +347,12 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                         <Cpu className="mr-1 inline h-3 w-3" />
                         {d.name}{' '}
                         {d.arch_label && (
-                          <span className="rounded border border-kiviBorder bg-kiviElevated px-1.5 py-0.5 font-mono text-[9px] text-kiviSecondary">
+                          <span className="rounded border border-kiviBorder bg-kiviElevated px-1.5 py-0.5 font-sans text-[9px] text-kiviSecondary">
                             {d.arch_label}
                           </span>
                         )}
                         {d.via_bridge && (
-                          <span className="ml-1 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 font-mono text-[9px] text-kiviAccent">
+                          <span className="ml-1 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 font-sans text-[9px] text-kiviAccent">
                             32-bit Bridge
                           </span>
                         )}
@@ -368,7 +368,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                         </button>
                       )}
                     </div>
-                    <span className="truncate font-mono text-[10px] text-kiviMuted">{d.path}</span>
+                    <span className="truncate font-sans text-[10px] text-kiviMuted">{d.path}</span>
                     <span className={`text-[10px] ${d.loadable ? 'text-kiviGreen' : 'text-kiviWarn'}`}>
                       {describeDriverUsability(d)}
                     </span>
@@ -401,7 +401,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                   aria-label="Detected serial ports"
                   value={serialPort}
                   onChange={(e) => onChangeSerialPort(e.target.value)}
-                  className="w-64 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-kiviInk"
+                  className="w-64 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-kiviInk"
                 >
                   {serialPorts.map((p) => (
                     <option key={p.port_name} value={p.port_name}>
@@ -418,7 +418,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                 aria-label="Serial port path"
                 value={serialPort}
                 onChange={(e) => onChangeSerialPort(e.target.value)}
-                className="w-64 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-kiviInk"
+                className="w-64 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-kiviInk"
               />
             </label>
 
@@ -429,7 +429,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                   aria-label="ELM327 vehicle bus profile"
                   value={elmBusProfile}
                   onChange={(e) => onChangeElmBusProfile(e.target.value as ElmBusProfile)}
-                  className="w-full rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                  className="w-full rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
                 >
                   {ELM_BUS_PROFILE_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -448,7 +448,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                       e.target.value === 'auto' ? undefined : Number(e.target.value)
                     )
                   }
-                  className="w-full rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                  className="w-full rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
                 >
                   <option value="auto">Auto-Probe (38400 / 115200 / 9600)</option>
                   <option value="38400">38400 bps (Cheap Clones / Bluetooth SPP)</option>
@@ -481,7 +481,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                 aria-label="Raw K-Line cable baud rate"
                 value={klineBaudRate}
                 onChange={(e) => onChangeKlineBaudRate(Number(e.target.value))}
-                className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[10px] text-kiviInk"
+                className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[10px] text-kiviInk"
               >
                 <option value={10400}>10400 bps (Honda / ISO K-Line)</option>
                 <option value={15625}>15625 bps (Yamaha 3-pin YDT)</option>
@@ -504,7 +504,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                 placeholder="192.168.0.10:35000"
                 value={elmWifiEndpoint}
                 onChange={(e) => onChangeElmWifiEndpoint(e.target.value)}
-                className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
               />
               <button
                 type="button"
@@ -523,7 +523,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                 placeholder="/path/to/j2534.dll | .so | .dylib"
                 value={customLibPath}
                 onChange={(e) => setCustomLibPath(e.target.value)}
-                className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
               />
               <button
                 type="button"
@@ -542,7 +542,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                   aria-label="DoIP gateway host and port"
                   value={doipHost}
                   onChange={(e) => onChangeDoipHost(e.target.value)}
-                  className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                  className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
                 />
                 <button
                   type="button"
@@ -559,7 +559,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                   aria-label="SocketCAN interface"
                   value={canIface}
                   onChange={(e) => onChangeCanIface(e.target.value)}
-                  className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-mono text-[11px] text-kiviInk"
+                  className="flex-1 rounded border border-kiviBorder bg-kiviBg px-1.5 py-1 font-sans text-[11px] text-kiviInk"
                 />
                 <button
                   type="button"
@@ -582,7 +582,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                     aria-label="Override channel protocol"
                     value={reconfProto}
                     onChange={(e) => setReconfProto(e.target.value)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-mono text-[10px] text-kiviInk"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-sans text-[10px] text-kiviInk"
                   >
                     <option value="iso15765">ISO 15765-4 CAN</option>
                     <option value="can">Raw CAN</option>
@@ -597,7 +597,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                     placeholder="500000"
                     value={reconfBaud}
                     onChange={(e) => setReconfBaud(e.target.value)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-mono text-[10px] text-kiviInk"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-sans text-[10px] text-kiviInk"
                   />
                   <input
                     type="text"
@@ -605,7 +605,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                     placeholder="TX 0x7E0"
                     value={reconfTxId}
                     onChange={(e) => setReconfTxId(e.target.value)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-mono text-[10px] text-kiviInk"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-sans text-[10px] text-kiviInk"
                   />
                   <input
                     type="text"
@@ -613,7 +613,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
                     placeholder="RX 0x7E8"
                     value={reconfRxId}
                     onChange={(e) => setReconfRxId(e.target.value)}
-                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-mono text-[10px] text-kiviInk"
+                    className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 font-sans text-[10px] text-kiviInk"
                   />
                 </div>
                 <div className="flex flex-wrap items-center justify-between gap-2">

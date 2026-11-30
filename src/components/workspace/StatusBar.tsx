@@ -120,16 +120,16 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
       {romLabel && (
         <>
           <span className="hidden shrink-0 text-kiviBorderStrong xl:inline">|</span>
-          <span className="hidden truncate whitespace-nowrap font-mono text-[10px] xl:inline">
+          <span className="hidden truncate whitespace-nowrap font-sans text-[10px] xl:inline">
             {romLabel} ({Math.round(romSize / 1024)} KiB{sha256Short ? ` #${sha256Short}` : ''})
           </span>
         </>
       )}
-      {checksumAlgorithmName && (
+      {(checksumAlgorithmName || checksumStatus === 'invalid') && (
         <>
           <span className="hidden shrink-0 text-kiviBorderStrong lg:inline">|</span>
           <span
-            className={`hidden shrink-0 whitespace-nowrap font-mono text-[10px] lg:inline ${
+            className={`hidden shrink-0 whitespace-nowrap font-sans text-[10px] lg:inline ${
               checksumStatus === 'valid'
                 ? checksumCoverage === 'partial' || checksumCoverage === 'experimental'
                   ? 'text-kiviWarn'
@@ -139,14 +139,14 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(({
                   : 'text-kiviMuted'
             }`}
           >
-            CKSUM: {checksumAlgorithmName} [{checksumCoverage.toUpperCase()}
+            CKSUM: {checksumAlgorithmName ?? 'Mismatch'} [{checksumCoverage.toUpperCase()}
             {flasherMayBeRequired ? ' / FLASHER CS' : ''}]
           </span>
         </>
       )}
     </div>
 
-    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[10px] md:gap-2">
+    <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-sans text-[10px] md:gap-2">
       {undoStatus && onUndo && onRedo && (
         <div className="flex shrink-0 items-center gap-1">
           <button

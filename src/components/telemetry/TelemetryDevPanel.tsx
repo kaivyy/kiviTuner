@@ -197,12 +197,12 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
       dock={spec.dock}
       standalone={standalone}
       popoutToolId="telemetry"
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel="Close diagnostic panel"
       footer={
         <div
           data-testid="telemetry-footer"
-          className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap border-t border-kiviBorder bg-kiviSurface px-4 py-2 font-mono text-[10px] text-kiviMuted"
+          className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap border-t border-kiviBorder bg-kiviSurface px-4 py-2 font-sans text-[10px] text-kiviMuted"
         >
           <span className="min-w-0 truncate tabular-nums">
             Frame Sequence: #{latestFrame?.sequence ?? 0}
@@ -227,7 +227,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
       {/* 1B. STATUS & SOURCE STRIP */}
       <div
         data-testid="telemetry-source-strip"
-        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviBg/60 px-4 py-2 text-xs"
+        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviSurface px-4 py-2 text-xs"
       >
         {/* Source Badge & Live/Playback Toggle */}
         <div className="flex items-center gap-2">
@@ -316,7 +316,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <span className="min-w-[116px] text-right font-mono text-xs font-bold tabular-nums whitespace-nowrap text-kiviAccent">
+                <span className="min-w-[116px] text-right font-sans text-xs font-bold tabular-nums whitespace-nowrap text-kiviAccent">
                   {formatTimecode(currentTimeMs)} / {formatTimecode(totalDurationMs)}
                 </span>
                 <button
@@ -417,7 +417,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
                   <button
                     key={speed}
                     onClick={() => setPlaybackSpeed(speed)}
-                    className={`rounded px-1.5 py-0.5 text-[10px] font-mono tabular-nums transition-colors ${
+                    className={`rounded px-1.5 py-0.5 text-[10px] font-sans tabular-nums transition-colors ${
                       currentSpeed === speed
                         ? 'bg-kiviAccent text-kiviAccentFg font-bold'
                         : 'bg-kiviBg text-kiviMuted hover:text-kiviInk border border-kiviBorder'
@@ -438,7 +438,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
               <Disc className="h-3.5 w-3.5 shrink-0 text-kiviRed" />
               <span className="truncate">Datalogger Recording &amp; Export</span>
             </span>
-            <span className="min-w-[118px] shrink-0 text-right font-mono text-[10px] tabular-nums whitespace-nowrap text-kiviMuted">
+            <span className="min-w-[118px] shrink-0 text-right font-sans text-[10px] tabular-nums whitespace-nowrap text-kiviMuted">
               {recordingStatus.sample_count} pts
               {recordingStatus.elapsed_ms > 0
                 ? ` (${formatTimecode(recordingStatus.elapsed_ms)})`
@@ -584,7 +584,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
 
           {(selectedDriverId.startsWith('obd2:') || selectedDriverId.startsWith('obd2_wifi:')) && (
             <div className="flex items-center gap-2 text-[11px]">
-              <label htmlFor="driver-target-override" className="shrink-0 font-mono text-[10px] text-kiviMuted">
+              <label htmlFor="driver-target-override" className="shrink-0 font-sans text-[10px] text-kiviMuted">
                 OBD Target:
               </label>
               <input
@@ -594,7 +594,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
                 value={selectedDriverId}
                 onChange={(e) => selectDriver(e.target.value)}
                 placeholder="obd2_wifi:192.168.0.10:35000#auto or obd2:/dev/rfcomm0@38400#kwp_fast_init"
-                className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[11px] text-kiviInk disabled:opacity-60"
+                className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[11px] text-kiviInk disabled:opacity-60"
               />
             </div>
           )}
@@ -623,7 +623,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
             </div>
 
             {identity && (
-              <span className="text-[10px] text-kiviMuted font-mono">
+              <span className="text-[10px] text-kiviMuted font-sans">
                 {identity.protocol_name} | v{identity.software_version}
               </span>
             )}

@@ -178,13 +178,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                 >
                   <div className="min-w-0 pr-3">
                     <div className="truncate font-medium">{item.label}</div>
-                    <div className="truncate font-mono text-[10px] text-kiviMuted tabular-nums">
+                    <div className="truncate font-sans text-[10px] text-kiviMuted tabular-nums">
                       {item.meta}
                     </div>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {item.shortcut && (
-                      <span className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[10px] text-kiviMuted">
+                      <span className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] text-kiviMuted">
                         {item.shortcut}
                       </span>
                     )}

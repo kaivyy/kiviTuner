@@ -123,7 +123,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Bike className="h-3.5 w-3.5 text-kiviAccent" />
-            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Motorcycle Diagnostic Protocol
             </h3>
           </div>
@@ -131,7 +131,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
             aria-label="Motorcycle protocol family"
             value={family}
             onChange={(e) => setFamily(e.target.value as MotoProtocolFamily)}
-            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-mono text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
+            className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
           >
             {MOTO_PROTOCOLS.map((p) => (
               <option key={p.value} value={p.value}>
@@ -147,7 +147,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
               type="button"
               disabled={busy || !hasDevice}
               onClick={() => void readHondaEcm()}
-              className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-mono text-[11px] text-kiviAccent hover:bg-kiviAccent/25 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
+              className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 font-sans text-[11px] text-kiviAccent hover:bg-kiviAccent/25 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
             >
               <Cpu className="h-3 w-3" />
               <span>Probe Honda ECM ID</span>
@@ -157,7 +157,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
             type="button"
             disabled={busy || !hasDevice}
             onClick={() => void readLive()}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-mono text-[11px] text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-2.5 py-1 font-sans text-[11px] text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
           >
             <Activity className="h-3 w-3" />
             <span>Read Live Bike Sensors</span>
@@ -166,7 +166,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
             type="button"
             disabled={busy || !hasDevice}
             onClick={() => void readDtcs()}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-mono text-[11px] text-kiviInk hover:border-kiviAccent focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 font-sans text-[11px] text-kiviInk hover:border-kiviAccent focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
           >
             <RefreshCw className="h-3 w-3" />
             <span>Read Bike DTCs / Blink Codes</span>
@@ -175,7 +175,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
             type="button"
             disabled={busy || !hasDevice}
             onClick={() => setConfirmClear((p) => !p)}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 font-mono text-[11px] text-kiviWarn hover:bg-kiviWarn/20 focus-visible:ring-2 focus-visible:ring-kiviWarn disabled:opacity-50"
+            className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 font-sans text-[11px] text-kiviWarn hover:bg-kiviWarn/20 focus-visible:ring-2 focus-visible:ring-kiviWarn disabled:opacity-50"
           >
             <Trash2 className="h-3 w-3" />
             <span>Clear Bike DTCs</span>
@@ -183,7 +183,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
         </div>
 
         {confirmClear && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-2 font-mono text-[11px] text-kiviInk">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-2 font-sans text-[11px] text-kiviInk">
             <span>Clear motorcycle fault memory now? Ensure ignition is ON and kill-switch is RUN.</span>
             <div className="flex gap-2">
               <button
@@ -206,7 +206,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
         )}
 
         {ecmState?.kind === 'ok' && (
-          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px] text-kiviInk">
+          <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px] text-kiviInk">
             <div>
               ECM ID: <strong className="text-kiviAccent">{ecmState.data.ecm_id_hex}</strong> | Raw:{' '}
               {ecmState.data.raw_hex}
@@ -221,7 +221,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
           </div>
         )}
         {ecmState && ecmState.kind !== 'ok' && (
-          <p className="font-mono text-[11px] text-kiviRed">{ecmState.message}</p>
+          <p className="font-sans text-[11px] text-kiviRed">{ecmState.message}</p>
         )}
 
         {liveState?.kind === 'ok' && (
@@ -230,7 +230,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
               {liveState.data.sensors.map((s) => (
                 <div
                   key={s.key}
-                  className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]"
+                  className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]"
                 >
                   <div className="text-[10px] text-kiviMuted">{s.label}</div>
                   <div className="font-semibold tabular-nums text-kiviInk">{s.display}</div>
@@ -238,27 +238,27 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
               ))}
             </div>
             {liveState.data.raw_hex && (
-              <p className="break-all font-mono text-[10px] text-kiviMuted">
+              <p className="break-all font-sans text-[10px] text-kiviMuted">
                 Raw payload: {liveState.data.raw_hex}
               </p>
             )}
           </div>
         )}
         {liveState && liveState.kind !== 'ok' && (
-          <p className="font-mono text-[11px] text-kiviRed">{liveState.message}</p>
+          <p className="font-sans text-[11px] text-kiviRed">{liveState.message}</p>
         )}
 
         {dtcState?.kind === 'ok' && (
           <div className="space-y-1">
             {dtcState.data.dtcs.length === 0 ? (
-              <p className="font-mono text-[11px] text-kiviGreen">
+              <p className="font-sans text-[11px] text-kiviGreen">
                 0 motorcycle DTCs stored ({dtcState.data.protocol_used}).
               </p>
             ) : (
               dtcState.data.dtcs.map((d) => (
                 <div
                   key={`${d.source}-${d.code}`}
-                  className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[11px]"
+                  className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[11px]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-semibold text-kiviInk">{d.code}</span>
@@ -271,11 +271,11 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
           </div>
         )}
         {dtcState && dtcState.kind !== 'ok' && (
-          <p className="font-mono text-[11px] text-kiviRed">{dtcState.message}</p>
+          <p className="font-sans text-[11px] text-kiviRed">{dtcState.message}</p>
         )}
 
         {clearState?.kind === 'ok' && (
-          <div className="rounded border border-kiviGreen/30 bg-kiviGreen/10 px-2.5 py-1.5 font-mono text-[11px] text-kiviGreen">
+          <div className="rounded border border-kiviGreen/30 bg-kiviGreen/10 px-2.5 py-1.5 font-sans text-[11px] text-kiviGreen">
             <div>Clear status ({clearState.data.protocol_used}): {clearState.data.cleared ? 'Cleared' : 'Check notes'}</div>
             {clearState.data.notes.length > 0 && (
               <div className="text-[10px] text-kiviSecondary">{clearState.data.notes.join(' | ')}</div>
@@ -283,7 +283,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
           </div>
         )}
         {clearState && clearState.kind !== 'ok' && (
-          <p className="font-mono text-[11px] text-kiviRed">{clearState.message}</p>
+          <p className="font-sans text-[11px] text-kiviRed">{clearState.message}</p>
         )}
       </section>
 
@@ -292,14 +292,14 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Cable className="h-3.5 w-3.5 text-kiviAccent" />
-            <h3 className="font-mono text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Modified DLC to OBD-II (16-Pin) Pinout Guide
             </h3>
           </div>
           <button
             type="button"
             onClick={() => setShowPinouts((v) => !v)}
-            className="font-mono text-[10px] text-kiviAccent hover:underline"
+            className="font-sans text-[10px] text-kiviAccent hover:underline"
           >
             {showPinouts ? 'Hide Guide' : 'Show Guide'}
           </button>
@@ -308,7 +308,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
         {showPinouts && (
           <div className="space-y-2">
             {pinouts.length === 0 ? (
-              <p className="flex items-center gap-1.5 font-mono text-[11px] text-kiviMuted">
+              <p className="flex items-center gap-1.5 font-sans text-[11px] text-kiviMuted">
                 <AlertTriangle className="h-3.5 w-3.5 text-kiviWarn" />
                 <span>Pinout table loads in desktop mode, or match OBD Pin 4/5 GND, Pin 6 CAN-H, Pin 7 K-Line, Pin 14 CAN-L, Pin 16 +12V.</span>
               </p>
@@ -316,7 +316,7 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
               pinouts.map((p) => (
                 <div
                   key={p.id}
-                  className="space-y-1 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-2 font-mono text-[10px]"
+                  className="space-y-1 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-2 font-sans text-[10px]"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-kiviInk">
                     <span>{p.brand_models}</span>

@@ -88,6 +88,8 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 }) => {
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
+  const checksumCoverage = useMapStore((s) => s.checksumCoverage);
+  const flasherMayBeRequired = useMapStore((s) => s.flasherMayBeRequired);
   const romRevision = useMapStore((s) => s.romRevision);
   const activeDocId = useMapStore((s) => s.activeDocId);
   const maps = useMapStore((s) => s.maps);
@@ -227,14 +229,14 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           </div>
           <div className="flex justify-between gap-2 tabular-nums">
             <span className="text-kiviMuted">Size:</span>
-            <span className="font-mono text-kiviInk">
+            <span className="font-sans text-kiviInk">
               {romLoaded ? `${romSize.toLocaleString()} B` : '-'}
             </span>
           </div>
           {hashes && (
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="text-kiviMuted">SHA-256:</span>
-              <span className="font-mono text-kiviSecondary" title={hashes.sha256}>
+              <span className="font-sans text-kiviSecondary" title={hashes.sha256}>
                 {hashes.sha256.slice(0, 12)}...
               </span>
             </div>
@@ -242,7 +244,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           {undoStatus && (
             <div className="flex justify-between gap-2 tabular-nums">
               <span className="text-kiviMuted">Undo / Redo:</span>
-              <span className="font-mono text-kiviInk">
+              <span className="font-sans text-kiviInk">
                 {undoStatus.undo_count} / {undoStatus.redo_count}
               </span>
             </div>
@@ -270,7 +272,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             <GitBranch className="h-3 w-3 text-kiviAccent" />
             <span>Project Versions</span>
           </span>
-          <span className="font-mono text-[10px] text-kiviMuted tabular-nums">
+          <span className="font-sans text-[10px] text-kiviMuted tabular-nums">
             {projectCommits.length}
           </span>
         </h3>
@@ -310,7 +312,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
             <div className="max-h-32 space-y-1 overflow-y-auto pr-0.5">
               <div className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1">
-                <span className="truncate font-mono text-[10px] text-kiviSecondary">
+                <span className="truncate font-sans text-[10px] text-kiviSecondary">
                   #0 Original Baseline
                 </span>
                 <button
@@ -331,7 +333,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <div className="truncate font-medium text-kiviInk">
                       #{commit.id} {commit.message}
                     </div>
-                    <div className="font-mono text-[9px] text-kiviMuted tabular-nums">
+                    <div className="font-sans text-[9px] text-kiviMuted tabular-nums">
                       {commit.delta_count} byte delta(s)
                     </div>
                   </div>
@@ -388,7 +390,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           <span>Waveform Selection</span>
         </h3>
         {selectedRange ? (
-          <div className="space-y-1 font-mono text-[11px] tabular-nums">
+          <div className="space-y-1 font-sans text-[11px] tabular-nums">
             <div className="flex justify-between">
               <span className="text-kiviMuted">Start:</span>
               <span className="text-kiviAccent">0x{selectedRange.start.toString(16).toUpperCase()}</span>
@@ -422,8 +424,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
       <div className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5">
         <h3 className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
-          {checksumStatus === 'valid' &&
-          useMapStore.getState().checksumCoverage === 'full' ? (
+          {checksumStatus === 'valid' && checksumCoverage === 'full' ? (
             <ShieldCheck className="h-3.5 w-3.5 text-kiviGreen" />
           ) : (
             <ShieldAlert className="h-3.5 w-3.5 text-kiviWarn" />
@@ -433,24 +434,23 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
         <div className="space-y-1 text-[11px]">
           <div className="flex items-center justify-between gap-2">
             <span className="text-kiviMuted">Algorithm:</span>
-            <span className="truncate font-mono text-[10px] text-kiviInk">
+            <span className="truncate font-sans text-[10px] text-kiviInk">
               {checksumAlgorithmName ?? 'Auto'}
             </span>
           </div>
           <div className="flex items-center justify-between">
             <span className="text-kiviMuted">Coverage:</span>
             <span
-              className={`font-mono text-[10px] font-semibold uppercase ${
-                useMapStore.getState().checksumCoverage === 'full'
+              className={`font-sans text-[10px] font-semibold uppercase ${
+                checksumCoverage === 'full'
                   ? 'text-kiviGreen'
-                  : useMapStore.getState().checksumCoverage === 'partial' ||
-                      useMapStore.getState().checksumCoverage === 'experimental'
+                  : checksumCoverage === 'partial' || checksumCoverage === 'experimental'
                     ? 'text-kiviWarn'
                     : 'text-kiviMuted'
               }`}
             >
-              {useMapStore.getState().checksumCoverage}
-              {useMapStore.getState().flasherMayBeRequired ? ' (Flasher CS)' : ''}
+              {checksumCoverage}
+              {flasherMayBeRequired ? ' (Flasher CS)' : ''}
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -458,8 +458,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             <span
               className={`font-semibold ${
                 checksumStatus === 'valid'
-                  ? useMapStore.getState().checksumCoverage === 'partial' ||
-                    useMapStore.getState().checksumCoverage === 'experimental'
+                  ? checksumCoverage === 'partial' || checksumCoverage === 'experimental'
                     ? 'text-kiviWarn'
                     : 'text-kiviGreen'
                   : checksumStatus === 'invalid'
@@ -519,7 +518,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="truncate font-medium text-kiviInk" title={patch.description || patch.name}>
                       {patch.name}
                     </span>
-                    <span className={`shrink-0 rounded border px-1 py-0.5 font-mono text-[9px] ${badge.cls}`}>
+                    <span className={`shrink-0 rounded border px-1 py-0.5 font-sans text-[9px] ${badge.cls}`}>
                       {badge.label}
                     </span>
                   </div>
@@ -570,7 +569,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             <span>Change Ledger</span>
           </h3>
           <span
-            className={`font-mono text-[10px] font-semibold tabular-nums ${
+            className={`font-sans text-[10px] font-semibold tabular-nums ${
               deltaLedger.totalChangedBytes > 0 ? 'text-kiviGreen' : 'text-kiviMuted'
             }`}
           >
@@ -587,7 +586,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             <p className="text-[10px] text-kiviSecondary tabular-nums">
               {deltaLedger.totalClusterCount} modified region(s) vs original:
             </p>
-            <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5 font-mono text-[10px] tabular-nums">
+            <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5 font-sans text-[10px] tabular-nums">
               {deltaLedger.clusters.map((cluster) => (
                 <button
                   key={cluster.start}
@@ -623,7 +622,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
           <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
             Selected Map
           </h3>
-          <div className="space-y-1 font-mono text-[11px] tabular-nums">
+          <div className="space-y-1 font-sans text-[11px] tabular-nums">
             <div className="flex justify-between">
               <span className="text-kiviMuted">Offset:</span>
               <span className="text-kiviInk">0x{selectedMap.address.toString(16).toUpperCase()}</span>
@@ -667,7 +666,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                 <Link2 className="h-3 w-3 text-kiviAccent" />
                 <span>Parallel / Coupled Maps</span>
               </span>
-              <span className="font-mono text-kiviMuted tabular-nums">
+              <span className="font-sans text-kiviMuted tabular-nums">
                 {linkedSlaves.length}
               </span>
             </div>
@@ -688,7 +687,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
                     <span className="min-w-0 flex-1 truncate font-medium text-kiviInk">
                       {target.name}
                     </span>
-                    <span className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 font-mono text-[9px] uppercase text-kiviAccent">
+                    <span className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 font-sans text-[9px] uppercase text-kiviAccent">
                       {link.mode}
                     </span>
                     <button

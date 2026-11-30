@@ -65,7 +65,7 @@ function trimOverflowTabs(tabs: WorkspaceTab[], activeId: string | null, splitId
   return next;
 }
 
-export const useWorkspaceTabsStore = create<WorkspaceTabsState>((set, get) => ({
+export const useWorkspaceTabsStore = create<WorkspaceTabsState>((set) => ({
   tabs: [],
   detachedTabs: [],
   activeTabId: null,
@@ -245,19 +245,38 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsState>((set, get) => ({
 
   syncMapTab: (mapDef, preferredKind = 'map-split', forceKind = false) => {
     const id = `map:${mapDef.id}`;
-    const existing = get().tabs.find((t) => t.id === id);
-    const resolvedKind = forceKind ? preferredKind : existing?.kind ?? preferredKind;
-    const nextTab: WorkspaceTab = {
-      id,
-      kind: resolvedKind,
-      title: mapDef.name,
-      mapId: mapDef.id,
-      closable: true,
-    };
-    get().openTab(nextTab);
-    if (forceKind && existing && existing.kind !== resolvedKind) {
-      get().setTabKind(id, resolvedKind);
-    }
+    set((state) => {
+      const nextDetached = state.detachedTabs.filter((d) => d.id !== id);
+      const existing = state.tabs.find((t) => t.id === id);
+      const resolvedKind = forceKind ? preferredKind : existing?.kind ?? preferredKind;
+      if (existing) {
+        const updated = state.tabs.map((t) =>
+          t.id === id ? { ...t, title: mapDef.name, mapId: mapDef.id, kind: resolvedKind } : t
+        );
+        return {
+          tabs: updated,
+          detachedTabs: nextDetached,
+          activeTabId: id,
+          splitTabId: state.splitTabId === id ? null : state.splitTabId,
+        };
+      }
+      const added = trimOverflowTabs(
+        [
+          ...state.tabs,
+          {
+            id,
+            kind: resolvedKind,
+            title: mapDef.name,
+            mapId: mapDef.id,
+            closable: true,
+            pinned: false,
+          },
+        ],
+        id,
+        state.splitTabId
+      );
+      return { tabs: added, detachedTabs: nextDetached, activeTabId: id };
+    });
     return id;
   },
 

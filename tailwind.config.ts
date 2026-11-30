@@ -1,5 +1,16 @@
 import type { Config } from 'tailwindcss';
 
+const SANS_FONT_STACK = [
+  'Google Sans Variable',
+  'Google Sans',
+  'system-ui',
+  '-apple-system',
+  'BlinkMacSystemFont',
+  'Segoe UI',
+  'Roboto',
+  'sans-serif',
+];
+
 const MONO_FONT_STACK = [
   'JetBrains Mono',
   'Fira Code',
@@ -36,7 +47,7 @@ export default {
         kiviRed: 'rgb(var(--kivi-danger-rgb) / <alpha-value>)',
       },
       fontFamily: {
-        sans: MONO_FONT_STACK,
+        sans: SANS_FONT_STACK,
         mono: MONO_FONT_STACK,
       },
     },

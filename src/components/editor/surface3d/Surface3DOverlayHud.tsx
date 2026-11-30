@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Compass,
+  Hand,
   Layers,
   MoveVertical,
   RotateCcw,
@@ -25,8 +26,10 @@ export interface Surface3DOverlayHudProps {
   xLabels?: (string | number)[];
   yLabels?: (string | number)[];
   readOnly: boolean;
+  panMode: boolean;
+  onTogglePanMode: () => void;
   vertexDragMode: boolean;
-  setVertexDragMode: React.Dispatch<React.SetStateAction<boolean>>;
+  onToggleVertexDragMode: () => void;
   activePreset: CameraPresetKey | null;
   applyPreset: (preset: CameraPresetKey) => void;
   handleResetCamera: () => void;
@@ -58,8 +61,10 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
   xLabels,
   yLabels,
   readOnly,
+  panMode,
+  onTogglePanMode,
   vertexDragMode,
-  setVertexDragMode,
+  onToggleVertexDragMode,
   activePreset,
   applyPreset,
   handleResetCamera,
@@ -86,7 +91,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {activeCellCoord && activeCellValue !== null && activeCellValue !== undefined && (
         <div
           data-testid="surface3d-cell-pill"
-          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-mono text-[11px] backdrop-blur-sm tabular-nums"
+          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[11px] backdrop-blur-sm tabular-nums"
         >
           <span className="text-[10px] text-kiviMuted">
             [{activeCellCoord.r},{activeCellCoord.c}]
@@ -122,12 +127,28 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       >
         <button
           type="button"
+          aria-label="Pan View Mode (Free Move)"
+          aria-pressed={panMode}
+          data-testid="surface3d-pan-toggle"
+          title="Free Pan / Move view (or Middle-click / Right-click / Shift+Drag)"
+          onClick={onTogglePanMode}
+          className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors ${
+            panMode
+              ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
+              : 'border-kiviBorder/70 bg-kiviSurface/90 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+          }`}
+        >
+          <Hand className="h-3.5 w-3.5" />
+        </button>
+
+        <button
+          type="button"
           disabled={readOnly}
           aria-label="Drag Z Vertex Mode"
           aria-pressed={vertexDragMode}
           data-testid="surface3d-drag-toggle"
           title="Drag surface vertices along Z axis (or hold Alt+Drag)"
-          onClick={() => setVertexDragMode((v) => !v)}
+          onClick={onToggleVertexDragMode}
           className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors disabled:opacity-40 ${
             vertexDragMode
               ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
@@ -271,7 +292,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
                   <Sliders className="h-3 w-3 text-kiviAccent" />
                   <label htmlFor="surface3d-elevation">Z-Scale</label>
                 </span>
-                <span className="font-mono text-kiviAccent tabular-nums">
+                <span className="font-sans text-kiviAccent tabular-nums">
                   {elevationMultiplier.toFixed(1)}&times;
                 </span>
               </div>
@@ -294,7 +315,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {showColorScale && (
         <div
           data-testid="surface3d-color-scale"
-          className="kivi-panel-surface pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex items-center gap-2 rounded-md bg-kiviSurface/90 px-2 py-1 font-mono text-[10px] text-kiviSecondary backdrop-blur-sm tabular-nums"
+          className="kivi-panel-surface pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex items-center gap-2 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[10px] text-kiviSecondary backdrop-blur-sm tabular-nums"
         >
           <span>{formatCompactTick(extremes.min, decimals)}</span>
           <div

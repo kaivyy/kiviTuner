@@ -25,7 +25,7 @@ export const HeatmapFooterBar: React.FC<HeatmapFooterBarProps> = ({
     <div className="flex min-h-[34px] flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-kiviBorder bg-kiviSurface px-3 py-2 text-xs text-kiviMuted tabular-nums">
       <div className="flex min-w-0 items-center gap-4">
         {selectionStats ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums text-kiviSecondary">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[11px] tabular-nums text-kiviSecondary">
             <span className="font-medium text-kiviAccent whitespace-nowrap">
               Selected: {selectionStats.rows}&times;{selectionStats.cols} ({selectionStats.count}{' '}
               cells)
@@ -41,39 +41,39 @@ export const HeatmapFooterBar: React.FC<HeatmapFooterBarProps> = ({
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-kiviMuted">
         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             +
           </kbd>
           <span>/</span>
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             -
           </kbd>
           <span>Step</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             S
           </kbd>
           <span>Smooth</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             I
           </kbd>
           <span>Bilinear</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             P
           </kbd>
           <span>%</span>
         </span>
         <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap">
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             Ctrl+C
           </kbd>
           <span>/</span>
-          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-mono text-[10px] text-kiviSecondary border border-kiviBorder">
+          <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
             V
           </kbd>
         </span>

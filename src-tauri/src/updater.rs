@@ -101,10 +101,63 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
 }
 
 /// Picks the best platform-native installer asset for `(target_os, target_arch)`.
-pub fn select_platform_asset<'a>(
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxPackageMode {
+    AppImage,
+    SystemDeb,
+    Portable,
+}
+
+/// Detects whether the Linux binary runs inside an AppImage or a system `.deb` path.
+pub fn detect_linux_package_mode_with(
+    has_appimage_env: bool,
+    exe_path: Option<&std::path::Path>,
+) -> LinuxPackageMode {
+    if has_appimage_env {
+        return LinuxPackageMode::AppImage;
+    }
+    if let Some(p) = exe_path {
+        let s = p.to_string_lossy();
+        if s.starts_with("/usr/bin/") || s.starts_with("/usr/local/bin/") || s.starts_with("/opt/") {
+            return LinuxPackageMode::SystemDeb;
+        }
+    }
+    LinuxPackageMode::Portable
+}
+
+pub fn detect_linux_package_mode() -> LinuxPackageMode {
+    let exe = std::env::current_exe().ok();
+    detect_linux_package_mode_with(std::env::var_os("APPIMAGE").is_some(), exe.as_deref())
+}
+
+struct PartFileCleanup<'a> {
+    path: &'a std::path::Path,
+    active: bool,
+}
+
+impl<'a> PartFileCleanup<'a> {
+    fn new(path: &'a std::path::Path) -> Self {
+        Self { path, active: true }
+    }
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for PartFileCleanup<'_> {
+    fn drop(&mut self) {
+        if self.active {
+            let _ = std::fs::remove_file(self.path);
+        }
+    }
+}
+
+/// Picks the preferred installer asset for the given platform and runtime install mode.
+pub fn select_platform_asset_for_mode<'a>(
     assets: &'a [ReleaseAsset],
     target_os: &str,
     target_arch: &str,
+    linux_mode: LinuxPackageMode,
 ) -> Option<&'a ReleaseAsset> {
     let candidates: Vec<(&'a ReleaseAsset, i32)> = assets
         .iter()
@@ -144,14 +197,29 @@ pub fn select_platform_asset<'a>(
                     }
                 }
                 "linux" => {
-                    if lower.ends_with(".appimage") {
-                        100
-                    } else if lower.ends_with(".deb") {
-                        80
-                    } else if lower.ends_with(".rpm") {
-                        60
-                    } else {
-                        return None;
+                    match linux_mode {
+                        LinuxPackageMode::SystemDeb => {
+                            if lower.ends_with(".deb") {
+                                120
+                            } else if lower.ends_with(".appimage") {
+                                90
+                            } else if lower.ends_with(".rpm") {
+                                60
+                            } else {
+                                return None;
+                            }
+                        }
+                        LinuxPackageMode::AppImage | LinuxPackageMode::Portable => {
+                            if lower.ends_with(".appimage") {
+                                100
+                            } else if lower.ends_with(".deb") {
+                                80
+                            } else if lower.ends_with(".rpm") {
+                                60
+                            } else {
+                                return None;
+                            }
+                        }
                     }
                 }
                 "macos" => {
@@ -184,6 +252,14 @@ pub fn select_platform_asset<'a>(
         .into_iter()
         .max_by_key(|(_, score)| *score)
         .map(|(asset, _)| asset)
+}
+
+pub fn select_platform_asset<'a>(
+    assets: &'a [ReleaseAsset],
+    target_os: &str,
+    target_arch: &str,
+) -> Option<&'a ReleaseAsset> {
+    select_platform_asset_for_mode(assets, target_os, target_arch, LinuxPackageMode::AppImage)
 }
 
 /// Extracts an expected lowercase SHA-256 hex digest for `asset_name` from `SHA256SUMS.txt`.
@@ -332,10 +408,11 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         .trim_start_matches(['v', 'V'])
         .to_string();
     let update_available = is_newer_version(&current, &latest_clean);
-    let selected = select_platform_asset(
+    let selected = select_platform_asset_for_mode(
         &payload.assets,
         std::env::consts::OS,
         std::env::consts::ARCH,
+        detect_linux_package_mode(),
     );
     let sha_asset = payload
         .assets
@@ -455,6 +532,7 @@ pub async fn download_and_install_update(
     emit_progress(&app, 0, total, "Downloading update package...");
 
     let part_path = update_dir.join(format!("{clean_name}.part"));
+    let mut part_guard = PartFileCleanup::new(&part_path);
     let mut file = std::fs::File::create(&part_path)
         .map_err(|e| format!("failed to create update file: {e}"))?;
     let mut hasher = Sha256::new();
@@ -478,20 +556,56 @@ pub async fn download_and_install_update(
     drop(file);
 
     let digest_hex = format!("{:x}", hasher.finalize());
-    if let Err(err) = verify_required_sha256(Some(&expected_sha), &digest_hex) {
-        let _ = std::fs::remove_file(&part_path);
-        return Err(err);
-    }
+    verify_required_sha256(Some(&expected_sha), &digest_hex)?;
 
     if dest_path.exists() {
         let _ = std::fs::remove_file(&dest_path);
     }
     std::fs::rename(&part_path, &dest_path)
         .map_err(|e| format!("failed to finalize update package: {e}"))?;
+    part_guard.disarm();
 
     emit_progress(&app, downloaded, total.or(Some(downloaded)), "Applying update...");
 
     apply_downloaded_package(&dest_path, &clean_name)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn replace_appimage_atomic(new_pkg: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut perms = std::fs::metadata(new_pkg)
+            .map_err(|e| format!("failed to inspect AppImage permissions: {e}"))?
+            .permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(new_pkg, perms)
+            .map_err(|e| format!("failed to mark AppImage executable: {e}"))?;
+    }
+    if target.exists() {
+        let backup = target.with_extension("AppImage.bak");
+        let _ = std::fs::remove_file(&backup);
+        std::fs::rename(target, &backup)
+            .map_err(|e| format!("failed to stage AppImage backup: {e}"))?;
+        if let Err(err) = std::fs::copy(new_pkg, target) {
+            let _ = std::fs::rename(&backup, target);
+            return Err(format!("failed to replace AppImage binary: {err}"));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut t_perms = std::fs::metadata(target)
+                .map_err(|e| format!("failed to inspect replaced AppImage: {e}"))?
+                .permissions();
+            t_perms.set_mode(0o755);
+            let _ = std::fs::set_permissions(target, t_perms);
+        }
+        let _ = std::fs::remove_file(&backup);
+    } else {
+        std::fs::copy(new_pkg, target)
+            .map_err(|e| format!("failed to install AppImage binary: {e}"))?;
+    }
+    Ok(())
 }
 
 fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<UpdateInstallResult, String> {
@@ -501,43 +615,44 @@ fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<Upd
     #[cfg(target_os = "linux")]
     {
         if lower.ends_with(".appimage") {
-            use std::os::unix::fs::PermissionsExt;
-            let mut perms = std::fs::metadata(dest_path)
-                .map_err(|e| format!("failed to inspect AppImage permissions: {e}"))?
-                .permissions();
-            perms.set_mode(0o755);
-            std::fs::set_permissions(dest_path, perms)
-                .map_err(|e| format!("failed to mark AppImage executable: {e}"))?;
-
             if let Ok(appimage_env) = std::env::var("APPIMAGE") {
                 let target = PathBuf::from(&appimage_env);
                 if target.exists() {
-                    let backup = target.with_extension("AppImage.bak");
-                    let _ = std::fs::remove_file(&backup);
-                    std::fs::rename(&target, &backup)
-                        .map_err(|e| format!("failed to stage AppImage backup: {e}"))?;
-                    if let Err(err) = std::fs::copy(dest_path, &target) {
-                        let _ = std::fs::rename(&backup, &target);
-                        return Err(format!("failed to replace AppImage binary: {err}"));
-                    }
-                    let mut t_perms = std::fs::metadata(&target)
-                        .map_err(|e| format!("failed to inspect replaced AppImage: {e}"))?
-                        .permissions();
-                    t_perms.set_mode(0o755);
-                    let _ = std::fs::set_permissions(&target, t_perms);
-                    let _ = std::fs::remove_file(&backup);
+                    replace_appimage_atomic(dest_path, &target)?;
                     return Ok(UpdateInstallResult {
                         mode: "restart_ready".to_string(),
                         should_exit: false,
                         downloaded_path: appimage_env,
-                        message: "Update installed. Click Restart Now to launch the new version."
+                        message: "Update installed cleanly (existing data preserved). Click Restart App Now to launch the new version."
                             .to_string(),
                     });
                 }
             }
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(dest_path) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = std::fs::set_permissions(dest_path, perms);
+            }
         }
 
-        let _ = Command::new("xdg-open").arg(&path_str).spawn();
+        if lower.ends_with(".deb") {
+            if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+                let _ = Command::new("xdg-open").arg(&path_str).spawn();
+            }
+            return Ok(UpdateInstallResult {
+                mode: "deb_package_ready".to_string(),
+                should_exit: false,
+                downloaded_path: path_str.clone(),
+                message: format!(
+                    "Verified .deb downloaded to {path_str}. Upgrade via your package manager (e.g. sudo apt install \"{path_str}\"). Existing projects & preferences are preserved."
+                ),
+            });
+        }
+
+        if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+            let _ = Command::new("xdg-open").arg(&path_str).spawn();
+        }
         return Ok(UpdateInstallResult {
             mode: "package_opened".to_string(),
             should_exit: false,
@@ -681,5 +796,60 @@ short_hash  bad.exe
         );
         assert_eq!(parse_sha256_for_asset(manifest, "bad.exe"), None);
         assert_eq!(parse_sha256_for_asset(manifest, "missing.exe"), None);
+    }
+
+    #[test]
+    fn linux_package_mode_respects_deb_vs_appimage_conventions() {
+        assert_eq!(
+            detect_linux_package_mode_with(true, Some(std::path::Path::new("/usr/bin/kivituner"))),
+            LinuxPackageMode::AppImage
+        );
+        assert_eq!(
+            detect_linux_package_mode_with(false, Some(std::path::Path::new("/usr/bin/kivituner"))),
+            LinuxPackageMode::SystemDeb
+        );
+        assert_eq!(
+            detect_linux_package_mode_with(false, Some(std::path::Path::new("/home/user/kiviTuner"))),
+            LinuxPackageMode::Portable
+        );
+
+        let assets = vec![
+            mk_asset("kiviTuner_0.2.0_amd64.deb"),
+            mk_asset("kiviTuner_0.2.0_amd64.AppImage"),
+        ];
+        assert_eq!(
+            select_platform_asset_for_mode(&assets, "linux", "x86_64", LinuxPackageMode::SystemDeb)
+                .map(|a| a.name.as_str()),
+            Some("kiviTuner_0.2.0_amd64.deb")
+        );
+        assert_eq!(
+            select_platform_asset_for_mode(&assets, "linux", "x86_64", LinuxPackageMode::AppImage)
+                .map(|a| a.name.as_str()),
+            Some("kiviTuner_0.2.0_amd64.AppImage")
+        );
+    }
+
+    #[test]
+    fn part_file_cleanup_removes_aborted_download_and_preserves_atomic_swap() {
+        let dir = std::env::temp_dir().join(format!("kivi_updater_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let part = dir.join("update.part");
+        std::fs::write(&part, b"corrupt-partial").unwrap();
+        {
+            let _guard = PartFileCleanup::new(&part);
+        }
+        assert!(!part.exists(), "dropped guard must delete aborted .part file");
+
+        let target = dir.join("kiviTuner.AppImage");
+        let new_pkg = dir.join("kiviTuner_0.2.0.AppImage");
+        std::fs::write(&target, b"old-binary-v0.1.3").unwrap();
+        std::fs::write(&new_pkg, b"new-binary-v0.2.0").unwrap();
+        replace_appimage_atomic(&new_pkg, &target).expect("atomic swap");
+        assert_eq!(std::fs::read(&target).unwrap(), b"new-binary-v0.2.0");
+        assert!(!target.with_extension("AppImage.bak").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

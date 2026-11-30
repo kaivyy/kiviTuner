@@ -35,6 +35,37 @@ pub(crate) fn compute_diff_patches(before: &[u8], after: &[u8]) -> Vec<BytePatch
     patches
 }
 
+fn apply_slice_patches_locked(
+    mem: &mut MemoryMap,
+    undo: &mut UndoHistory,
+    state: &AppState,
+    after: &[u8],
+    label: &str,
+) -> Result<BinaryHashes, String> {
+    let patches = compute_diff_patches(mem.as_slice(), after);
+    if patches.is_empty() {
+        return Ok(mem.hashes().clone());
+    }
+    let total_len = mem.len();
+    for patch in &patches {
+        if patch.offset.checked_add(patch.new_bytes.len()).is_none_or(|e| e > total_len) {
+            return Err(format!(
+                "Patch at 0x{:X}..+{} exceeds ROM length {}",
+                patch.offset,
+                patch.new_bytes.len(),
+                total_len
+            ));
+        }
+    }
+    for patch in &patches {
+        mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes)
+            .map_err(|e| e.to_string())?;
+    }
+    undo.push(label.to_string(), now_epoch_ms(), patches);
+    state.bump_rom();
+    Ok(mem.recompute_hashes().clone())
+}
+
 /// Atomically reads, computes a repaired image, diffs, writes back, and pushes an undo entry
 /// under a single `(memory, undo)` lock acquisition.
 pub(crate) fn mutate_active_rom_with_undo<T>(
@@ -55,18 +86,7 @@ pub(crate) fn mutate_active_rom_with_undo<T>(
             mem.len()
         ));
     }
-    let patches = compute_diff_patches(mem.as_slice(), &after);
-    let hashes = if !patches.is_empty() {
-        for patch in &patches {
-            mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes)
-                .map_err(|e| e.to_string())?;
-        }
-        undo_guard.push(label.to_string(), now_epoch_ms(), patches);
-        state.bump_rom();
-        mem.recompute_hashes().clone()
-    } else {
-        mem.hashes().clone()
-    };
+    let hashes = apply_slice_patches_locked(mem, &mut undo_guard, state, &after, label)?;
     let undo = undo_guard.status();
     Ok((after, hashes, undo, meta))
 }
@@ -92,17 +112,8 @@ pub(crate) fn apply_repaired_slice_if_unchanged(
     if mem.hashes().sha256 != expected_sha256 || after.len() != mem.len() {
         return Ok(None);
     }
-    let patches = compute_diff_patches(mem.as_slice(), after);
-    if !patches.is_empty() {
-        for patch in &patches {
-            mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes)
-                .map_err(|e| e.to_string())?;
-        }
-        undo_guard.push(label.to_string(), now_epoch_ms(), patches);
-        state.bump_rom();
-        return Ok(Some(mem.recompute_hashes().clone()));
-    }
-    Ok(Some(mem.hashes().clone()))
+    let hashes = apply_slice_patches_locked(mem, &mut undo_guard, state, after, label)?;
+    Ok(Some(hashes))
 }
 
 pub fn read_rom_window_inner(
@@ -332,12 +343,14 @@ pub fn get_undo_status_inner(state: &AppState) -> Result<UndoStatus, String> {
     Ok(crate::commands::lock_or_err(&state.undo, "undo")?.status())
 }
 
+static SAVE_FILE_IO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn save_bin_file_inner(
     path: &str,
     fix_keihin: bool,
     state: &AppState,
 ) -> Result<BinaryHashes, String> {
-    let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patch, mut out_bytes, pre_hashes) = {
+    let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patch, out_bytes, pre_hashes) = {
         let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
         let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
         let rom_rev = state.revisions().rom_revision;
@@ -345,11 +358,11 @@ pub fn save_bin_file_inner(
             .as_ref()
             .ok_or_else(|| "No binary loaded".to_string())?;
         let mut bytes = mem.as_slice().to_vec();
+        if bytes.is_empty() {
+            return Err("Cannot save an empty ROM image".to_string());
+        }
         let patch = if fix_keihin {
             let len = bytes.len();
-            if len == 0 {
-                return Err("Cannot fix Keihin checksum on empty ROM".to_string());
-            }
             let target = compute_keihin_checksum_byte(&bytes).map_err(|e| e.to_string())?;
             let last_idx = len - 1;
             let old = bytes[last_idx];
@@ -372,37 +385,39 @@ pub fn save_bin_file_inner(
         )
     };
 
-    write_file_atomic(path, &out_bytes)?;
-    let _ = &mut out_bytes;
+    {
+        let _save_guard = crate::commands::lock_or_err(&SAVE_FILE_IO_LOCK, "save_file_io")?;
+        write_file_atomic(path, &out_bytes)?;
+    }
 
     let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
 
+    let same_active_snapshot = docs_guard.active_id == active_doc_id
+        && state.revisions().rom_revision == pre_rom_rev
+        && mem_guard.as_ref().is_some_and(|m| m.hashes().sha256 == pre_sha256);
+
     let saved_hashes = if let Some((last_idx, _old_bytes, ref new_bytes)) = keihin_patch {
-        if docs_guard.active_id == active_doc_id && state.revisions().rom_revision == pre_rom_rev {
+        if same_active_snapshot {
             if let Some(mem) = mem_guard.as_mut() {
-                if mem.hashes().sha256 == pre_sha256 {
-                    let (old_actual, new_actual) = mem
-                        .write_slice_deferred_hash(last_idx, new_bytes)
-                        .map_err(|e| e.to_string())?;
-                    if old_actual != new_actual {
-                        undo_guard.push(
-                            "Fix Keihin Checksum (Save)".to_string(),
-                            now_epoch_ms(),
-                            vec![BytePatch {
-                                offset: last_idx,
-                                old_bytes: old_actual,
-                                new_bytes: new_actual,
-                            }],
-                        );
-                        state.bump_rom();
-                        mem.recompute_hashes().clone()
-                    } else {
-                        mem.hashes().clone()
-                    }
+                let (old_actual, new_actual) = mem
+                    .write_slice_deferred_hash(last_idx, new_bytes)
+                    .map_err(|e| e.to_string())?;
+                if old_actual != new_actual {
+                    undo_guard.push(
+                        "Fix Keihin Checksum (Save)".to_string(),
+                        now_epoch_ms(),
+                        vec![BytePatch {
+                            offset: last_idx,
+                            old_bytes: old_actual,
+                            new_bytes: new_actual,
+                        }],
+                    );
+                    state.bump_rom();
+                    mem.recompute_hashes().clone()
                 } else {
-                    kivi_core::hash::compute_hashes(&out_bytes)
+                    mem.hashes().clone()
                 }
             } else {
                 kivi_core::hash::compute_hashes(&out_bytes)
@@ -414,9 +429,11 @@ pub fn save_bin_file_inner(
         pre_hashes
     };
 
-    if let Some(ref saved_id) = active_doc_id {
-        if let Some(entry) = docs_guard.docs.iter_mut().find(|d| &d.id == saved_id) {
-            entry.file_path = Some(path.to_string());
+    if same_active_snapshot {
+        if let Some(ref saved_id) = active_doc_id {
+            if let Some(entry) = docs_guard.docs.iter_mut().find(|d| &d.id == saved_id) {
+                entry.file_path = Some(path.to_string());
+            }
         }
     }
     Ok(saved_hashes)

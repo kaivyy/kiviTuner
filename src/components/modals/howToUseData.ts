@@ -70,17 +70,17 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       {
         pin: 3,
         label: 'Workspace Tabs, Split View & Tab Pop-Out',
-        detail: 'Kelola dokumen ROM, impor smart batch (BIN, PHF, XDF, CSV/TSV XDF, ADX, A2L, DAMOS, ECU XML/INI), lepas tab ke floating/OS window mandiri tersinkron, serta atur lebar panel.',
+        detail: 'Kelola multi-dokumen ROM dengan status checksum per tab, Split View/Split 3D responsif, impor smart batch (.bin, .ori, .phf, .xdf, .csv, .adx, .a2l, .ini), serta lepas tab ke floating/OS window tersinkron.',
       },
     ],
     steps: [
-      'Pilih File -> Open ROM... (Ctrl+O) atau jatuhkan file via Smart Import untuk memuat .bin, .rom, Intel HEX, Motorola S19, VBF, atau Ford PHF sekaligus identifikasi keluarga ECU.',
+      'Pilih File -> Open ROM... (Ctrl+O) atau jatuhkan file via Smart Import untuk memuat .bin, .ori, .rom, Intel HEX, Motorola S19, VBF, atau Ford PHF sekaligus identifikasi keluarga ECU.',
       'Pilih Definition (XDF) -> Load XDF... (Ctrl+D), definisi CSV/TSV, atau .kivi.json; sistem memeriksa Default Def Signature serta menautkan Lookup, Sync Group, dan Include/Merge XDF.',
-      'Buka Reverse Engineer -> Calibration Workbench (tab Definitions) untuk mengelola XDF Include/Merge maupun inspeksi file akuisisi .adx (nilai, bitmask, state tracker, tabel DTC).',
+      'Buka Reverse Engineer -> Calibration Workbench untuk mengelola XDF Include/Merge (tab Definitions), Checksum Workbench 51 OEM Engine + Plugin Eksternal, serta inspeksi akuisisi .adx.',
       'Klik tombol detach di Workspace Tab Bar untuk memisahkan tab ke floating/OS window mandiri, atau tekan Ctrl+K (Command Palette) untuk perintah cepat.',
     ],
-    tip: 'Saat mengekspor ulang definisi ke .xdf, header (fileversion, defguid, codepage), lookup table, sync group, vislevel, dan baseflags Read-Only ikut dipertahankan.',
-    keywords: ['open', 'rom', 'bin', 'phf', 'xdf', 'include', 'merge', 'csv', 'adx', 'signature', 'tema', 'dark', 'light', 'command palette', 'workspace', 'tab', 'update'],
+    tip: 'Setiap dokumen ROM di tab bar menyimpan status dan riwayat checksum masing-masing secara terpisah; mengekspor ulang .xdf tetap mempertahankan header, lookup table, sync group, vislevel, dan lock Read-Only.',
+    keywords: ['open', 'rom', 'bin', 'ori', 'phf', 'xdf', 'include', 'merge', 'csv', 'adx', 'signature', 'tema', 'dark', 'light', 'command palette', 'workspace', 'multi-rom', 'tab', 'update'],
   },
   {
     id: 'explorer',
@@ -271,23 +271,23 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       },
       {
         pin: 2,
-        label: 'Verify & Auto-Fix Checksum',
-        detail: 'Menghitung ulang blok checksum sebelum file ditulis ulang ke ECU.',
+        label: '51 Engine OEM, Export Guard & Plugin Eksternal',
+        detail: 'Mendukung 51 engine native (BMW MSS52/MSS54/ME7.2, Ford SID208/SID209, Volvo M4.4, Saab T5/T7, MED17/EDC17), XDF, JSON Custom Plugin, Blind Sweep, serta inspeksi statis DEV###.dll & CLI JSON.',
       },
       {
         pin: 3,
-        label: 'Commit Snapshot & Save As',
-        detail: 'Simpan checkpoint delta (Ctrl+Shift+C), rollback (Ctrl+Alt+Z), atau ekspor ke salinan baru agar stok original aman.',
+        label: 'Commit Snapshot, Undo & Save As',
+        detail: 'Simpan checkpoint delta (Ctrl+Shift+C), rollback (Ctrl+Alt+Z), dan ekspor via konfirmasi Export Checksum Guard agar stok original tetap aman.',
       },
     ],
     steps: [
-      'Buka Reverse Engineer -> Binary Diff Engine -> Open Diff Modal (Ctrl+B), lalu ketik filter boolean/prefix untuk menyaring region ROM yang berbeda.',
-      'Klik Extract jika ingin mengubah region hasil diff menjadi definisi peta kalibrasi baru.',
-      'Periksa status Checksum di menu atas atau jalankan Reverse Engineer -> Checksum & Integrity -> Verify Checksum & Auto-Fix Checksum.',
-      'Gunakan Edit -> Project History (Ctrl+Shift+C / Ctrl+Alt+Z) dan File -> Save As... (Ctrl+Shift+S) agar ROM stok original selalu terlindungi.',
+      'Buka Reverse Engineer -> Binary Diff Engine -> Open Diff Modal (Ctrl+B), lalu ketik filter boolean/prefix untuk menyaring region ROM yang berbeda atau ekstrak menjadi definisi peta baru.',
+      'Buka Calibration Workbench -> tab Checksums, jalankan Auto-Detect All OEM (51) atau saring katalog per tier (Full / Partial / Experimental) serta cek note proteksi RSA/TPROT.',
+      'Untuk ROM khusus, gunakan tab External Checksum Plugins (scan statis PE32 DEV###.dll + CLI JSON), Custom JSON Checksum Plugin, Blind Checksum Sweep, atau XDF <XDFCHECKSUM>.',
+      'Saat memilih File -> Save As... (Ctrl+Shift+S), Export Checksum Modal memverifikasi integritas ROM secara sinkron sebelum file ditulis ke disk atau diteruskan ke Flash ECU.',
     ],
-    tip: 'Tombol Revert Map to Stock di Inspector mengembalikan satu peta, sedangkan Ctrl+Alt+Z mengembalikan seluruh byte ROM yang dimodifikasi ke baseline awal.',
-    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem'],
+    tip: 'Plugin DLL terkompresi UPX atau yang mengunci otentikasi host tidak pernah di-bypass; selalu utamakan engine native kiviTuner atau CLI JSON lintas-OS agar aman saat menyimpan dan flashing.',
+    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '51 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'plugin', 'dev023', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem'],
   },
   {
     id: 'telemetry-ecu',
@@ -370,13 +370,17 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
   },
 ];
 
-/** Filters tutorial chapters across title, subtitle, menu path, steps, tip, and keywords. */
+/** Filters tutorial chapters across title, subtitle, menu path, steps, tip, and keywords (supports multi-term space-separated matching). */
 export function filterTutorialChapters(
   chapters: readonly TutorialChapter[],
   query: string
 ): TutorialChapter[] {
-  const q = query.trim().toLowerCase();
-  if (!q) return [...chapters];
+  const tokens = query
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return [...chapters];
 
   return chapters.filter((ch) => {
     const haystack = [
@@ -391,7 +395,7 @@ export function filterTutorialChapters(
     ]
       .join(' ')
       .toLowerCase();
-    return haystack.includes(q);
+    return tokens.every((tok) => haystack.includes(tok));
   });
 }
 

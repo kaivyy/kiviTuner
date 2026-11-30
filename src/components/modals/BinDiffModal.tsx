@@ -441,7 +441,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       dock={spec.dock}
       standalone={standalone}
       popoutToolId="diff"
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel="Close binary difference analyzer"
       footer={
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-5 py-2.5 text-xs text-kiviMuted">
@@ -466,7 +466,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       }
     >
       <div className="flex min-h-0 flex-1 flex-col select-none overflow-hidden">
-        <div className="shrink-0 border-b border-kiviBorder/50 bg-kiviBg px-5 py-1.5 text-[11px] text-kiviMuted">
+        <div className="shrink-0 border-b border-kiviBorder/50 bg-kiviSurface px-5 py-1.5 text-[11px] text-kiviMuted">
           Identify modified calibration tables, axes, and scalar parameters between two ROMs.
         </div>
 
@@ -498,7 +498,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         />
 
         {/* VBF container panel (Wave 5) */}
-        <div className="border-b border-kiviBorder/50 bg-kiviBg px-5 py-2 text-[11px]">
+        <div className="border-b border-kiviBorder/50 bg-kiviSurface px-5 py-2 text-[11px]">
           <div className="flex flex-wrap items-center gap-3">
             <span className="font-semibold uppercase tracking-wide text-kiviMuted">VBF</span>
             <button
@@ -543,7 +543,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                 {vbfState.report.segments.map((seg, i) => (
                   <div
                     key={`vbf-${i}-${seg.start_address}`}
-                    className="font-mono text-[10px] text-kiviSecondary"
+                    className="font-sans text-[10px] text-kiviSecondary"
                   >
                     {describeSegment(seg)}
                   </div>
@@ -570,7 +570,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Workspace ROM base address (B4a) */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-kiviBorder/50 bg-kiviBg px-5 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-3 border-b border-kiviBorder/50 bg-kiviSurface px-5 py-2 text-[11px]">
           <span className="font-semibold uppercase tracking-wide text-kiviMuted">Base address</span>
           <label className="flex items-center gap-1.5 text-kiviMuted">
             <span>Workspace ROM</span>
@@ -584,7 +584,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
               }}
               placeholder="unknown"
               disabled={!hasBaseRom}
-              className="w-28 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviInk placeholder:text-kiviMuted disabled:opacity-40"
+              className="w-28 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-sans text-kiviInk placeholder:text-kiviMuted disabled:opacity-40"
             />
           </label>
           <button
@@ -595,7 +595,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
           >
             Apply
           </button>
-          <span className="font-mono text-kiviMuted" aria-live="polite">
+          <span className="font-sans text-kiviMuted" aria-live="polite">
             {!hasBaseRom && 'Load a base ROM first.'}
             {hasBaseRom && baseAddrError && (
               <span className="text-kiviRed">{baseAddrError}</span>
@@ -611,7 +611,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Read-only verification bar */}
-        <div className="flex flex-wrap items-center gap-3 border-b border-kiviBorder/50 bg-kiviBg px-5 py-2 text-[11px]">
+        <div className="flex flex-wrap items-center gap-3 border-b border-kiviBorder/50 bg-kiviSurface px-5 py-2 text-[11px]">
           <span className="font-semibold uppercase tracking-wide text-kiviMuted">Verify</span>
           <button
             type="button"
@@ -633,7 +633,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
               {verifyPending ? 'Verifying...' : 'Re-verify'}
             </button>
           )}
-          <span className="font-mono text-kiviMuted" aria-live="polite">
+          <span className="font-sans text-kiviMuted" aria-live="polite">
             {!hasBaseRom && 'Load a base ROM first.'}
             {hasBaseRom && !referenceRom && !verifyState && 'No reference selected.'}
             {referenceName && <span className="text-kiviMuted">{referenceName}: </span>}
@@ -645,7 +645,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Action Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-kiviBorder/50 bg-kiviBg px-5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-kiviBorder/50 bg-kiviSurface px-5 py-2.5">
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -672,7 +672,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
           </div>
 
           {statusMessage && (
-            <div className="flex items-center gap-1.5 text-xs text-kiviAccent font-mono">
+            <div className="flex items-center gap-1.5 text-xs text-kiviAccent font-sans">
               <CheckCircle2 className="h-3.5 w-3.5" />
               <span>{statusMessage}</span>
             </div>
@@ -685,7 +685,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             <span className="text-[11px] font-medium text-kiviMuted block uppercase tracking-wider">
               Changed Bytes
             </span>
-            <span className="mt-1 text-xl font-bold font-mono text-kiviInk">
+            <span className="mt-1 text-xl font-bold font-sans text-kiviInk">
               {summary.changedBytes.toLocaleString()}{' '}
               <span className="text-xs font-normal text-kiviMuted">bytes</span>
             </span>
@@ -695,7 +695,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             <span className="text-[11px] font-medium text-kiviMuted block uppercase tracking-wider">
               Diff Clusters
             </span>
-            <span className="mt-1 text-xl font-bold font-mono text-kiviAccent">
+            <span className="mt-1 text-xl font-bold font-sans text-kiviAccent">
               {summary.regionCount}{' '}
               <span className="text-xs font-normal text-kiviMuted">regions</span>
             </span>
@@ -705,7 +705,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             <span className="text-[11px] font-medium text-kiviMuted block uppercase tracking-wider">
               Max Delta (Abs)
             </span>
-            <span className="mt-1 text-xl font-bold font-mono text-kiviWarn">
+            <span className="mt-1 text-xl font-bold font-sans text-kiviWarn">
               &plusmn;{summary.maxDelta}
             </span>
           </div>
@@ -714,7 +714,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             <span className="text-[11px] font-medium text-kiviMuted block uppercase tracking-wider">
               Mean Delta
             </span>
-            <span className="mt-1 text-xl font-bold font-mono text-kiviGreen">
+            <span className="mt-1 text-xl font-bold font-sans text-kiviGreen">
               {summary.meanDelta >= 0 ? `+${summary.meanDelta}` : summary.meanDelta}
             </span>
           </div>
@@ -809,7 +809,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                   <th className="pb-2 text-right pr-2">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-kiviBorder font-mono">
+              <tbody className="divide-y divide-kiviBorder font-sans">
                 {filteredDiffs.map((region) => {
                   const startHex = `0x${region.start_addr.toString(16).toUpperCase().padStart(4, '0')}`;
                   const endHex = `0x${(region.end_addr - 1).toString(16).toUpperCase().padStart(4, '0')}`;

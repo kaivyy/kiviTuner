@@ -167,8 +167,10 @@ export interface BrowserDocSlot extends XdfExtendedDocMeta {
   xdfFunctions: FunctionDef[];
   selectedMapId: string | null;
   baseAddress: number | null;
+  checksumStatus: 'valid' | 'invalid' | null;
   checksumAlgorithmId: string | null;
   checksumAlgorithmName: string | null;
+  checksumNotice: string | null;
   checksumCoverage: ChecksumCoverage;
   flasherMayBeRequired: boolean;
   verificationVerdict: DetailedContentVerdict | null;
@@ -185,8 +187,10 @@ export interface DesktopDocMeta extends XdfExtendedDocMeta {
   xdfChecksums: XdfChecksumDef[];
   xdfFunctions: FunctionDef[];
   selectedMapId: string | null;
+  checksumStatus: 'valid' | 'invalid' | null;
   checksumAlgorithmId: string | null;
   checksumAlgorithmName: string | null;
+  checksumNotice: string | null;
   checksumCoverage: ChecksumCoverage;
   flasherMayBeRequired: boolean;
   verificationVerdict: DetailedContentVerdict | null;
@@ -389,8 +393,10 @@ export function saveDesktopDocMeta(state: MapStoreState): void {
     xdfFunctions: state.xdfFunctions,
     ...extractExtendedXdfMeta(state),
     selectedMapId: state.selectedMapId,
+    checksumStatus: state.checksumStatus,
     checksumAlgorithmId: state.checksumAlgorithmId,
     checksumAlgorithmName: state.checksumAlgorithmName,
+    checksumNotice: state.checksumNotice,
     checksumCoverage: state.checksumCoverage,
     flasherMayBeRequired: state.flasherMayBeRequired,
     verificationVerdict: state.verificationVerdict,
@@ -398,6 +404,28 @@ export function saveDesktopDocMeta(state: MapStoreState): void {
     coupledLinks: state.coupledLinks,
     projectCommits: state.projectCommits,
   });
+}
+
+export interface ChecksumMetaFields {
+  checksumStatus: 'valid' | 'invalid' | null;
+  checksumAlgorithmId: string | null;
+  checksumAlgorithmName: string | null;
+  checksumNotice: string | null;
+  checksumCoverage: ChecksumCoverage;
+  flasherMayBeRequired: boolean;
+}
+
+export function syncBrowserSlotChecksumFields(
+  slot: BrowserDocSlot | undefined,
+  fields: ChecksumMetaFields
+): void {
+  if (!slot) return;
+  slot.checksumStatus = fields.checksumStatus;
+  slot.checksumAlgorithmId = fields.checksumAlgorithmId;
+  slot.checksumAlgorithmName = fields.checksumAlgorithmName;
+  slot.checksumNotice = fields.checksumNotice;
+  slot.checksumCoverage = fields.checksumCoverage;
+  slot.flasherMayBeRequired = fields.flasherMayBeRequired;
 }
 
 export function mapsNeedAxisHydration(maps: MapDef[]): boolean {
@@ -505,8 +533,10 @@ export function syncBrowserDocSlot(
         ...EMPTY_XDF_EXTENDED_META,
         selectedMapId,
         baseAddress,
+        checksumStatus: null,
         checksumAlgorithmId: null,
         checksumAlgorithmName: null,
+        checksumNotice: null,
         checksumCoverage: 'unverified',
         flasherMayBeRequired: false,
         verificationVerdict: null,

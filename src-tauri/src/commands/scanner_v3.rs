@@ -16,7 +16,7 @@ use kivi_formats::ols_export::export_ols_project;
 use kivi_formats::ols_project::{parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage};
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::blind_v3::{
-    discover_blind_v3, recommended_blind_v3_max_tables, BlindAutoCoreReport, BlindV3ScanOptions,
+    discover_blind_v3, BlindAutoCoreReport, BlindV3ScanOptions,
 };
 use kivi_scanner::damos_parse::parse_damos;
 use kivi_scanner::rule_distiller::{
@@ -29,7 +29,10 @@ use kivi_scanner::xdf_export::{
 };
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
+
+static CUSTOM_RULES_IO_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BlindV3ScanWorkspaceRequest {
@@ -185,7 +188,7 @@ pub fn build_checksum_advisory(rom: &[u8], run_sweep: bool) -> ChecksumAdvisoryS
 
 fn build_v3_scan_options(
     req: &BlindV3ScanWorkspaceRequest,
-    rom_len: usize,
+    _rom_len: usize,
     custom_rules_json: Option<String>,
 ) -> BlindV3ScanOptions {
     BlindV3ScanOptions {
@@ -193,10 +196,7 @@ fn build_v3_scan_options(
         include_8bit: req.include_8bit,
         include_32bit: req.include_32bit,
         include_flat: req.include_flat.unwrap_or(false),
-        max_tables: Some(
-            req.max_tables
-                .unwrap_or_else(|| recommended_blind_v3_max_tables(rom_len)),
-        ),
+        max_tables: req.max_tables,
         dtc_min_entries: req.dtc_min_entries.unwrap_or(10),
         custom_rules_json,
     }
@@ -248,11 +248,22 @@ fn oem_reports_to_xdf_checksums(reports: &[OemChecksumReport]) -> Vec<BlindXdfEx
                 "CRC32"
             } else if rep.algorithm_id.contains("ccitt") {
                 "CRC16_CCITT"
-            } else if rep.algorithm_id.contains("crc16") {
+            } else if rep.algorithm_id.contains("crc16") || rep.algorithm_id.contains("ms4") || rep.algorithm_id.contains("smg") || rep.algorithm_id.contains("ems2k") || rep.algorithm_id.contains("gs20") {
                 "CRC16_ARC"
             } else {
                 "SUM"
             };
+            let id = rep.algorithm_id.as_str();
+            let little_endian = !(id.contains("edc16")
+                || id.contains("gm_")
+                || id.contains("subaru_")
+                || id.contains("mitsu_")
+                || id.contains("transtron")
+                || id.contains("rh850")
+                || id.contains("dq381")
+                || id.contains("motronic")
+                || id == "saab_trionic5"
+                || id == "bosch_me3x");
             out.push(BlindXdfExportChecksum {
                 name: format!("{} - {}", rep.algorithm_name, blk.label),
                 start_address: blk.start,
@@ -260,7 +271,7 @@ fn oem_reports_to_xdf_checksums(reports: &[OemChecksumReport]) -> Vec<BlindXdfEx
                 store_address,
                 data_bits: blk.width_bits.clamp(8, 32),
                 sum_bits: blk.width_bits.clamp(8, 32),
-                little_endian: true,
+                little_endian,
                 calculation_method: method.to_string(),
             });
         }
@@ -303,14 +314,9 @@ pub fn export_blind_v3_definition_inner(
             })
         }
         BlindExportFormat::Ols => {
-            let checksums = oem_reports_to_xdf_checksums(&report.checksum_summary.oem_reports);
-            let _defs = blind_v3_to_definitions(
-                &label,
-                &report.core.tables,
-                &report.core.limiters,
-                &report.core.dtc_tables,
-                &checksums,
-            );
+            if rom.is_empty() {
+                return Err("No binary loaded for .ols snapshot export".to_string());
+            }
             let proj = OlsProject {
                 header: OlsHeader {
                     magic: 0x0B,
@@ -355,14 +361,9 @@ pub fn load_blind_v3_into_workspace_inner(
     replace_existing: bool,
     state: &AppState,
 ) -> Result<usize, String> {
-    let cur_rev = state.revisions().rom_revision;
-    if cur_rev != report.rom_revision {
-        return Err(format!(
-            "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before loading workspace",
-            report.rom_revision, cur_rev
-        ));
+    if report.is_stale {
+        return Err("Blind V3 report is marked stale; re-run scan before loading workspace".to_string());
     }
-
     let checksums = oem_reports_to_xdf_checksums(&report.checksum_summary.oem_reports);
     let mut defs = blind_v3_to_definitions(
         "Blind Auto V3 Project",
@@ -373,6 +374,13 @@ pub fn load_blind_v3_into_workspace_inner(
     );
 
     let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let cur_rev = state.revisions().rom_revision;
+    if cur_rev != report.rom_revision {
+        return Err(format!(
+            "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before loading workspace",
+            report.rom_revision, cur_rev
+        ));
+    }
     let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
     let mut maps_guard = lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
@@ -380,25 +388,29 @@ pub fn load_blind_v3_into_workspace_inner(
     hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     let mut ws_maps = definitions_to_workspace_maps(&defs);
     hydrate_maps_axes_from_rom(&mut ws_maps, mem.as_slice());
-    let added = ws_maps.len();
 
-    if replace_existing {
+    let added = if replace_existing {
+        let count = ws_maps.len();
         *maps_guard = ws_maps;
         *xdf_defs_guard = Some(defs);
+        count
     } else {
         let mut seen: std::collections::BTreeSet<(usize, usize, usize)> = maps_guard
             .iter()
             .map(|m| (m.address, m.rows, m.cols))
             .collect();
+        let mut inserted = 0usize;
         for m in ws_maps {
             if seen.insert((m.address, m.rows, m.cols)) {
                 maps_guard.push(m);
+                inserted += 1;
             }
         }
         if xdf_defs_guard.is_none() {
             *xdf_defs_guard = Some(defs);
         }
-    }
+        inserted
+    };
     state.bump_maps();
     Ok(added)
 }
@@ -525,13 +537,12 @@ pub fn train_blind_rules_from_defs_inner(
     };
     let (new_db, distill_report) = distill_rules_from_definitions(&borrowed, &opts);
 
+    let _rules_guard = lock_or_err(&CUSTOM_RULES_IO_LOCK, "custom_rules")?;
     let combined_custom = if merge_existing {
         if let Some(prev_json) = load_custom_rules_json_at(custom_path) {
-            if let Ok(prev_db) = kivi_scanner::map_classifier::MapClassifierDb::from_json_str(&prev_json) {
-                merge_classifier_dbs(&prev_db, None, Some(&new_db))
-            } else {
-                new_db
-            }
+            let prev_db = kivi_scanner::map_classifier::MapClassifierDb::from_json_str(&prev_json)
+                .map_err(|e| format!("Existing custom rulepack is corrupted; clear or fix before merging: {e}"))?;
+            merge_classifier_dbs(&prev_db, None, Some(&new_db))
         } else {
             new_db
         }
@@ -550,16 +561,25 @@ pub fn train_blind_rules_from_defs_inner(
 }
 
 #[tauri::command]
+pub fn cancel_blind_v3_scan_cmd(state: State<'_, AppState>) -> u64 {
+    state.cancel_active_scans()
+}
+
+#[tauri::command]
 pub async fn blind_v3_scan_workspace_stream(
     req: BlindV3ScanWorkspaceRequest,
     on_progress: tauri::ipc::Channel<super::ScanProgressEvent>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BlindAutoWorkspaceReport, String> {
-    let (snapshot, start_rev) = {
+    let (snapshot, start_rev, scan_gen) = {
         let g = lock_or_err(&state.memory, "memory")?;
         let mem = g.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        (mem.as_slice().to_vec(), state.revisions().rom_revision)
+        (
+            mem.as_slice().to_vec(),
+            state.revisions().rom_revision,
+            state.begin_scan_generation(),
+        )
     };
     if snapshot.len() < 256 {
         return Err("ROM is too small to contain calibration tables".to_string());
@@ -568,46 +588,57 @@ pub async fn blind_v3_scan_workspace_stream(
         return Err("max_tables must be at least 1 when provided".to_string());
     }
 
-    let custom_json = app_custom_rules_path(&app)
-        .ok()
-        .as_deref()
-        .and_then(load_custom_rules_json_at);
+    let custom_json = {
+        let _rules_guard = lock_or_err(&CUSTOM_RULES_IO_LOCK, "custom_rules")?;
+        app_custom_rules_path(&app)
+            .ok()
+            .as_deref()
+            .and_then(load_custom_rules_json_at)
+    };
     let _ = on_progress.send(super::ScanProgressEvent {
         stage: "priors".to_string(),
         percent: 15,
         message: format!("Identifying ECU architecture & discovering tables ({} bytes)", snapshot.len()),
     });
     let progress = on_progress.clone();
+    let app_for_worker = app.clone();
 
     let mut report = tauri::async_runtime::spawn_blocking(move || {
         let opts = build_v3_scan_options(&req, snapshot.len(), custom_json);
         let core = discover_blind_v3(&snapshot, &opts);
-        let _ = progress.send(super::ScanProgressEvent {
-            stage: "checksums".to_string(),
-            percent: 82,
-            message: format!(
-                "Correlating checksums & TPROT guards ({} tables found)",
-                core.tables.len()
-            ),
-        });
+        let live_state = app_for_worker.state::<AppState>();
+        let still_current = live_state.current_scan_generation() == scan_gen
+            && live_state.revisions().rom_revision == start_rev;
+        if still_current {
+            let _ = progress.send(super::ScanProgressEvent {
+                stage: "checksums".to_string(),
+                percent: 82,
+                message: format!(
+                    "Correlating checksums & TPROT guards ({} tables found)",
+                    core.tables.len()
+                ),
+            });
+        }
         let checksum_summary = build_checksum_advisory(&snapshot, req.run_checksum_sweep.unwrap_or(true));
         BlindAutoWorkspaceReport {
             rom_revision: start_rev,
             core,
             checksum_summary,
-            is_stale: false,
+            is_stale: !still_current,
         }
     })
     .await
     .map_err(|e| format!("Blind V3 worker failed: {e}"))?;
 
-    let is_stale = state.revisions().rom_revision != start_rev;
+    let is_stale = report.is_stale
+        || state.revisions().rom_revision != start_rev
+        || state.current_scan_generation() != scan_gen;
     report.is_stale = is_stale;
     let _ = on_progress.send(super::ScanProgressEvent {
         stage: if is_stale { "stale" } else { "complete" }.to_string(),
         percent: 100,
         message: if is_stale {
-            format!("ROM changed during V3 scan (revision {start_rev})")
+            format!("Scan superseded or ROM changed during V3 scan (revision {start_rev})")
         } else {
             format!(
                 "Blind V3 complete: {} maps ({} classified), {} limiters, {} DTC",
@@ -628,9 +659,33 @@ pub fn export_blind_v3_definition_cmd(
     title: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<BlindExportOutput, String> {
-    let g = lock_or_err(&state.memory, "memory")?;
-    let mem = g.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-    export_blind_v3_definition_inner(&report, format, title.as_deref(), mem.as_slice())
+    if report.is_stale {
+        return Err("Blind V3 report is marked stale; re-run scan before exporting".to_string());
+    }
+    match format {
+        BlindExportFormat::Xdf => {
+            if state.revisions().rom_revision != report.rom_revision {
+                return Err(format!(
+                    "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before exporting",
+                    report.rom_revision,
+                    state.revisions().rom_revision
+                ));
+            }
+            export_blind_v3_definition_inner(&report, format, title.as_deref(), &[])
+        }
+        BlindExportFormat::Ols => {
+            let g = lock_or_err(&state.memory, "memory")?;
+            let cur_rev = state.revisions().rom_revision;
+            if cur_rev != report.rom_revision {
+                return Err(format!(
+                    "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before exporting .ols",
+                    report.rom_revision, cur_rev
+                ));
+            }
+            let mem = g.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+            export_blind_v3_definition_inner(&report, format, title.as_deref(), mem.as_slice())
+        }
+    }
 }
 
 #[tauri::command]
@@ -654,16 +709,19 @@ pub fn train_blind_rules_from_defs_cmd(
 
 #[tauri::command]
 pub fn get_blind_rulepack_summary_cmd(app: AppHandle) -> Result<RulepackSummaryDto, String> {
+    let _rules_guard = lock_or_err(&CUSTOM_RULES_IO_LOCK, "custom_rules")?;
     let path = app_custom_rules_path(&app)?;
     Ok(summarize_rulepack_at(Some(&path)))
 }
 
 #[tauri::command]
 pub fn clear_custom_blind_rules_cmd(app: AppHandle) -> Result<RulepackSummaryDto, String> {
+    let _rules_guard = lock_or_err(&CUSTOM_RULES_IO_LOCK, "custom_rules")?;
     let path = app_custom_rules_path(&app)?;
-    if path.exists() {
-        std::fs::remove_file(&path)
-            .map_err(|e| format!("Failed to remove custom rulepack: {e}"))?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("Failed to remove custom rulepack: {e}")),
     }
     Ok(summarize_rulepack_at(Some(&path)))
 }

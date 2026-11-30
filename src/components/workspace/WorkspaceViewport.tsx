@@ -5,6 +5,7 @@ import {
   Box,
   Calculator,
   Columns,
+  ExternalLink,
   Grid,
   HardDrive,
   PlusCircle,
@@ -33,6 +34,7 @@ import type { MapDef } from '../../types/kivi';
 import type { WorkspaceTab } from '../../stores/useWorkspaceTabsStore';
 import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { SplitResizeHandle } from '../layout/SplitResizeHandle';
+import { isPopoutCapableTabKind } from '../layout/toolWindowRegistry';
 import { computeSplitRatio } from '../layout/resizeModel';
 import { WorkspaceTabContent } from './WorkspaceTabContent';
 import { RomMemoryMapView } from './RomMemoryMapView';
@@ -92,6 +94,7 @@ interface WorkspaceViewportProps {
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
   onExtractMap: () => void;
   onOpenToolkit: () => void;
+  onPopOutActiveTab?: () => void;
   onRunScanner: () => void;
   onSmartImport?: () => void;
   onSmartDropFiles?: (files: FileList) => void;
@@ -152,6 +155,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   onJumpToWaveform,
   onExtractMap,
   onOpenToolkit,
+  onPopOutActiveTab,
   onRunScanner,
   onSmartImport,
   onSmartDropFiles,
@@ -199,15 +203,11 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   );
   const showHexPrimary = activeTab?.kind === 'hex';
   const effectivePreset: LayoutPreset =
-    activeTab?.kind === 'waveform'
-      ? 'full_waveform'
-      : activeTab?.kind === 'memory-map'
-        ? 'memory_map'
-        : activeTab?.kind === 'map-3d'
-          ? 'full_3d'
-          : activeTab?.kind === 'map-split'
-            ? 'split_3d'
-            : layoutPreset;
+    activeTab?.kind === 'map-3d'
+      ? 'full_3d'
+      : activeTab?.kind === 'map-split'
+        ? 'split_3d'
+        : layoutPreset;
 
   useEffect(() => {
     const el = split3dContainerRef.current;
@@ -298,95 +298,66 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
             activeSelector='[data-active-preset="true"]'
           >
             <div className="flex h-7 shrink-0 items-center gap-0.5 rounded bg-kiviBg p-0.5 text-xs">
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'standard' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('standard')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'standard' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="Standard 2D Table View"
-              >
-                <Grid className="h-3.5 w-3.5 shrink-0" />
-                <span>2D Table</span>
-              </button>
-
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'split_3d' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('split_3d')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'split_3d' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="Side-by-side 2D Table & 3D Surface Mesh [Ctrl+\]"
-              >
-                <Columns className="h-3.5 w-3.5 shrink-0" />
-                <span>Split 3D</span>
-              </button>
-
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'split_waveform' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('split_waveform')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'split_waveform' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="2D Table + ROM Waveform"
-              >
-                <Activity className="h-3.5 w-3.5 shrink-0" />
-                <span>Split Wave</span>
-              </button>
-
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'full_waveform' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('full_waveform')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'full_waveform' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="Full Binary Waveform Inspector"
-              >
-                <Activity className="h-3.5 w-3.5 shrink-0" />
-                <span>Full Waveform</span>
-              </button>
-
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'full_3d' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('full_3d')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'full_3d' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="Full 3D Surface Mesh Viewer"
-              >
-                <Box className="h-3.5 w-3.5 shrink-0" />
-                <span>Full 3D</span>
-              </button>
-
-              <button
-                type="button"
-                data-active-preset={effectivePreset === 'memory_map' && !showHexPrimary ? 'true' : undefined}
-                onClick={() => setLayoutPreset('memory_map')}
-                className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-colors md:px-2.5 ${
-                  effectivePreset === 'memory_map' && !showHexPrimary
-                    ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
-                    : 'text-kiviSecondary hover:text-kiviInk'
-                }`}
-                title="Inspect ROM Flash Segments & Unmapped Zones"
-              >
-                <HardDrive className="h-3.5 w-3.5 shrink-0" />
-                <span>Memory Map</span>
-              </button>
+              {(
+                [
+                  {
+                    preset: 'standard' as const,
+                    label: '2D Table',
+                    title: 'Standard 2D Table View',
+                    icon: <Grid className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    preset: 'split_3d' as const,
+                    label: 'Split 3D',
+                    title: 'Side-by-side 2D Table & 3D Surface Mesh [Ctrl+\\]',
+                    icon: <Columns className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    preset: 'split_waveform' as const,
+                    label: 'Split Wave',
+                    title: '2D Table + ROM Waveform',
+                    icon: <Activity className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    preset: 'full_waveform' as const,
+                    label: 'Full Waveform',
+                    title: 'Full Binary Waveform Inspector',
+                    icon: <Activity className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    preset: 'full_3d' as const,
+                    label: 'Full 3D',
+                    title: 'Full 3D Surface Mesh Viewer',
+                    icon: <Box className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                  {
+                    preset: 'memory_map' as const,
+                    label: 'Memory Map',
+                    title: 'Inspect ROM Flash Segments & Unmapped Zones',
+                    icon: <HardDrive className="h-3.5 w-3.5 shrink-0" />,
+                  },
+                ] as const
+              ).map((item) => {
+                const isActive = !showHexPrimary && effectivePreset === item.preset;
+                return (
+                  <button
+                    key={item.preset}
+                    type="button"
+                    aria-pressed={isActive}
+                    data-active-preset={isActive ? 'true' : undefined}
+                    onClick={() => setLayoutPreset(item.preset)}
+                    className={`flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded px-2 font-medium transition-none md:px-2.5 ${
+                      isActive
+                        ? 'bg-kiviAccent text-kiviAccentFg'
+                        : 'text-kiviSecondary hover:text-kiviInk'
+                    }`}
+                    title={item.title}
+                  >
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </HorizontalScrollStrip>
 
@@ -398,6 +369,19 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 md:gap-2">
+          {onPopOutActiveTab && isPopoutCapableTabKind(activeTab?.kind) && (
+            <button
+              type="button"
+              data-testid="viewport-popout-button"
+              aria-label="Open active view in separate window"
+              onClick={onPopOutActiveTab}
+              className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded border border-kiviBorder/60 bg-kiviElevated px-2 text-xs font-medium text-kiviSecondary transition-colors hover:border-kiviAccent/60 hover:text-kiviInk"
+              title="Open current tab (2D / Split 3D / Full 3D) in separate window"
+            >
+              <ExternalLink className="h-3.5 w-3.5 shrink-0 text-kiviAccent" />
+              <span className="hidden sm:inline">Pop Out</span>
+            </button>
+          )}
           <button
             type="button"
             aria-label="Open engineering toolkit"
@@ -416,7 +400,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
               className="flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded border border-kiviAccent/50 bg-kiviAccent/15 px-2.5 text-xs font-medium text-kiviAccent transition-colors hover:bg-kiviAccent/25"
             >
               <PlusCircle className="h-3.5 w-3.5 shrink-0" />
-              <span className="font-mono tabular-nums">
+              <span className="font-sans tabular-nums">
                 Extract Map (0x{selectedRange.start.toString(16).toUpperCase()}..0x
                 {selectedRange.end.toString(16).toUpperCase()})
               </span>
@@ -448,9 +432,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
             effectivePreset === 'split_waveform' ||
             effectivePreset === 'memory_map'
               ? 'overflow-hidden'
-              : effectivePreset === 'split_3d'
-                ? 'overflow-y-auto xl:overflow-hidden'
-                : 'overflow-y-auto'
+              : 'overflow-y-auto'
           }`}
         >
           {showHexPrimary ? (
@@ -550,17 +532,15 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
               <div
                 ref={split3dContainerRef}
                 data-testid="split3d-container"
-                className={`flex min-h-0 min-w-0 flex-1 ${
-                  isSplit3dRow ? 'flex-row overflow-hidden' : 'flex-col overflow-y-auto'
+                className={`flex min-w-0 ${
+                  isSplit3dRow ? 'min-h-0 flex-1 flex-row overflow-hidden' : 'flex-none flex-col'
                 }`}
               >
                 <div
                   data-testid="split3d-2d-pane"
-                  style={{
-                    flex: `0 0 ${(split3dRatio * 100).toFixed(2)}%`,
-                  }}
+                  style={isSplit3dRow ? { flex: `0 0 ${(split3dRatio * 100).toFixed(2)}%` } : undefined}
                   className={`flex min-w-0 flex-col overflow-hidden ${
-                    isSplit3dRow ? 'min-h-0' : 'min-h-[220px]'
+                    isSplit3dRow ? 'min-h-0' : 'h-[70vh] min-h-[320px] flex-none'
                   }`}
                 >
                   <HeatmapTable
@@ -632,8 +612,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 />
                 <div
                   data-testid="split3d-3d-pane"
-                  className={`flex min-w-0 flex-1 flex-col overflow-hidden ${
-                    isSplit3dRow ? 'min-h-0' : 'min-h-[220px]'
+                  className={`flex min-w-0 flex-col overflow-hidden ${
+                    isSplit3dRow ? 'min-h-0 flex-1' : 'h-[70vh] min-h-[320px] flex-none'
                   }`}
                 >
                   <Surface3DView
@@ -888,7 +868,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       : 'Drop or select any firmware (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'}
                   </p>
                   {!effectiveRomReady && (
-                    <div className="mb-4 flex flex-wrap items-center justify-center gap-1.5 font-mono text-[10px] text-kiviSecondary">
+                    <div className="mb-4 flex flex-wrap items-center justify-center gap-1.5 font-sans text-[10px] text-kiviSecondary">
                       <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.BIN / .HEX / .S19</span>
                       <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.XDF / .A2L / .DAM</span>
                       <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.KP / .OLS / .KIVIPROJ</span>

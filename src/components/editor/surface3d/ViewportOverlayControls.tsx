@@ -188,7 +188,7 @@ export function ViewportIconMenu<T extends string>({
           top: pos.top,
           bottom: pos.bottom,
         }}
-        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-mono text-kiviInk backdrop-blur-md"
+        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk backdrop-blur-md"
       >
         {headerLabel && (
           <div className="border-b border-kiviBorder/60 bg-kiviBg/70 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
@@ -354,7 +354,7 @@ export const ViewportIconPopover: React.FC<ViewportIconPopoverProps> = ({
           top: pos.top,
           bottom: pos.bottom,
         }}
-        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-mono text-kiviInk backdrop-blur-md"
+        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk backdrop-blur-md"
       >
         {headerLabel && (
           <div className="border-b border-kiviBorder/60 bg-kiviBg/70 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">

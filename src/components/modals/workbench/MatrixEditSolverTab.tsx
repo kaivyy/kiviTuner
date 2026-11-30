@@ -120,7 +120,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
             step="any"
             value={editValue}
             onChange={(e) => onSetEditValue(e.target.value)}
-            className="w-24 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="w-24 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         ) : (
           <>
@@ -129,14 +129,14 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
               step="any"
               value={clampMin}
               onChange={(e) => onSetClampMin(e.target.value)}
-              className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+              className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
             />
             <input
               type="number"
               step="any"
               value={clampMax}
               onChange={(e) => onSetClampMax(e.target.value)}
-              className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+              className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
             />
           </>
         )}
@@ -200,7 +200,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
           value={p1x}
           onChange={(e) => onSetP1x(e.target.value)}
           placeholder="P1 X"
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
         <input
           type="number"
@@ -209,7 +209,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
           value={p1y}
           onChange={(e) => onSetP1y(e.target.value)}
           placeholder="P1 Y"
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
         <input
           type="number"
@@ -218,7 +218,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
           value={p2x}
           onChange={(e) => onSetP2x(e.target.value)}
           placeholder="P2 X"
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
         <input
           type="number"
@@ -227,7 +227,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
           value={p2y}
           onChange={(e) => onSetP2y(e.target.value)}
           placeholder="P2 Y"
-          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+          className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
         />
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -255,14 +255,14 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
             step="any"
             value={p3x}
             onChange={(e) => onSetP3x(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
           <input
             type="number"
             step="any"
             value={p3y}
             onChange={(e) => onSetP3y(e.target.value)}
-            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
       )}
@@ -275,7 +275,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
         Solve Equation
       </button>
       {solverResult && (
-        <div className="rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[11px] text-kiviInk">
+        <div className="rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[11px] text-kiviInk">
           <div>Equation: {solverResult.equation}</div>
           <div>
             Factor: {solverResult.factor} | Offset: {solverResult.offset}

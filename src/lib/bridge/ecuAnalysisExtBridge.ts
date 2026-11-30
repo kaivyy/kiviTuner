@@ -138,6 +138,24 @@ export async function bridgeDiscoverWorkspaceTwinMaps(
   });
 }
 
+export interface ExtractedFirmwareBlock {
+  label: string;
+  family: string;
+  role:
+    | 'boot'
+    | 'program'
+    | 'calibration'
+    | 'descriptor_table'
+    | 'rsa_signature'
+    | 'trailer_checksum'
+    | 'container';
+  file_start: number;
+  file_end: number;
+  virtual_start: number;
+  descriptor_offset: number;
+  little_endian: boolean;
+}
+
 export interface CodeXrefReport {
   arch: CpuArch;
   confidence_pairs: number;
@@ -146,6 +164,8 @@ export interface CodeXrefReport {
   virtual_pointer_arrays: Array<[number, number, boolean]>;
   code_bytes_scanned: number;
   elapsed_ms: number;
+  firmware_blocks?: ExtractedFirmwareBlock[];
+  rsa_signature_ranges?: Array<[number, number, string]>;
 }
 
 export async function bridgeInspectCodeXref(docId?: string | null): Promise<CodeXrefReport | null> {

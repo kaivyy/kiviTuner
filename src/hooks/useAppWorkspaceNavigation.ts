@@ -182,16 +182,21 @@ export function useAppWorkspaceNavigation({
       if (!tab) return;
       if (tab.kind === 'map-table' || tab.kind === 'map-3d' || tab.kind === 'map-split') {
         setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
-        setLayoutPreset(
+        setLayoutPreset((prev) =>
           tab.kind === 'map-3d'
             ? 'full_3d'
             : tab.kind === 'map-split'
               ? 'split_3d'
-              : 'standard'
+              : prev === 'split_waveform'
+                ? 'split_waveform'
+                : 'standard'
         );
       } else if (tab.kind === 'waveform') {
         setFocusedRailItem('waveform');
         setLayoutPreset('full_waveform');
+      } else if (tab.kind === 'memory-map') {
+        setFocusedRailItem('memory-map');
+        setLayoutPreset('memory_map');
       } else if (tab.kind === 'hex') {
         setFocusedRailItem('hex');
       }
@@ -293,6 +298,7 @@ export function useAppWorkspaceNavigation({
         functions: st.xdfFunctions,
         includes: st.xdfIncludes,
         merges: st.xdfMerges,
+        signatureMatch: st.xdfSignatureMatch,
       },
     });
   }, [
@@ -334,6 +340,7 @@ export function useAppWorkspaceNavigation({
             functions: st.xdfFunctions,
             includes: st.xdfIncludes,
             merges: st.xdfMerges,
+            signatureMatch: st.xdfSignatureMatch,
           },
         });
       } else if (ev.type === 'add-maps') {

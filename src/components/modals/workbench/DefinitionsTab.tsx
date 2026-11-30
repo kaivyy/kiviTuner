@@ -382,7 +382,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             aria-label="Bulk edit value"
             value={bulkOpValue}
             onChange={(e) => setBulkOpValue(e.target.value)}
-            className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviInk"
+            className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] text-kiviInk"
           />
           <label className="flex items-center gap-1 text-[10px] text-kiviMuted">
             <input
@@ -464,7 +464,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             type="text"
             value={baseOffsetText}
             onChange={(e) => onSetBaseOffsetText(e.target.value)}
-            className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-kiviInk"
+            className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </label>
 
@@ -484,7 +484,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         placeholder="Load a file above or paste A2L / DAMOS / XDF content..."
         value={defText}
         onChange={(e) => onSetDefText(e.target.value)}
-        className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[11px] text-kiviInk"
+        className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[11px] text-kiviInk"
       />
 
       {(a2lSummary || damosSummary || xdfSummary) && (
@@ -493,7 +493,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           placeholder="Filter parsed entries by name..."
           value={defFilter}
           onChange={(e) => onSetDefFilter(e.target.value)}
-          className="w-full rounded border border-kiviBorder bg-kiviBg px-2.5 py-1 font-mono text-[11px] text-kiviInk"
+          className="w-full rounded border border-kiviBorder bg-kiviBg px-2.5 py-1 font-sans text-[11px] text-kiviInk"
         />
       )}
 
@@ -541,7 +541,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             </button>
           </div>
           <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
-            <table className="w-full text-left font-mono text-[10px]">
+            <table className="w-full text-left font-sans text-[10px]">
               <thead className="bg-kiviSurface text-kiviMuted">
                 <tr>
                   <th className="px-2 py-1">Name</th>
@@ -625,7 +625,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
             </button>
           </div>
           <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
-            <table className="w-full text-left font-mono text-[10px]">
+            <table className="w-full text-left font-sans text-[10px]">
               <thead className="bg-kiviSurface text-kiviMuted">
                 <tr>
                   <th className="px-2 py-1">Name</th>
@@ -730,7 +730,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
 
           {xdfSignatureMatch?.has_signatures && (
             <div
-              className={`rounded border px-2.5 py-1 font-mono text-[10px] ${
+              className={`rounded border px-2.5 py-1 font-sans text-[10px] ${
                 xdfSignatureMatch.matched
                   ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
                   : 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
@@ -746,7 +746,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                 XDF Patches ({xdfSummary.patches.length})
               </div>
               <div className="max-h-48 overflow-y-auto">
-                <table className="w-full text-left font-mono text-[10px]">
+                <table className="w-full text-left font-sans text-[10px]">
                   <thead className="bg-kiviSurface text-kiviMuted">
                     <tr>
                       <th className="px-2 py-1">Patch</th>
@@ -815,7 +815,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
           )}
 
           {xdfSummary.checksums.length > 0 && (
-            <div className="rounded border border-kiviBorder p-2 font-mono text-[10px] text-kiviSecondary">
+            <div className="rounded border border-kiviBorder p-2 font-sans text-[10px] text-kiviSecondary">
               <div className="mb-1 font-semibold text-kiviInk">
                 XDF Checksum Definitions ({xdfSummary.checksums.length})
               </div>

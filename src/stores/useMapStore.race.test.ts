@@ -517,3 +517,98 @@ test('importSmartFiles serializes cleanly with queued patchActiveMapCells withou
   assert.equal(useMapStore.getState().romDocuments.length, 2);
   assert.equal(useMapStore.getState().maps.length, 4);
 });
+
+test('switchRomDocument preserves checksumStatus and checksumNotice per document', async () => {
+  useMapStore.getState().reset();
+  const romA = buildSmoothRom(256, 0x20, 0x80);
+  // Make Keihin 8-bit sum valid on romA: all 256 bytes sum to 0 mod 256
+  let sumA = 0;
+  for (let i = 0; i < 255; i++) sumA = (sumA + romA[i]) & 0xff;
+  romA[255] = (-sumA) & 0xff;
+
+  const romB = new Uint8Array(256).fill(0x55);
+  romB[255] = 0x56;
+
+  await useMapStore.getState().openRomDocument(romA, { docId: 'doc-a', label: 'ValidA.bin' });
+  const okA = await useMapStore.getState().verifyChecksum();
+  assert.equal(okA, true);
+  assert.equal(useMapStore.getState().checksumStatus, 'valid');
+  const noticeA = useMapStore.getState().checksumNotice;
+
+  await useMapStore.getState().openRomDocument(romB, { docId: 'doc-b', label: 'BadB.bin' });
+  const okB = await useMapStore.getState().verifyChecksum();
+  assert.equal(okB, false);
+  assert.equal(useMapStore.getState().checksumStatus, 'invalid');
+
+  await useMapStore.getState().switchRomDocument('doc-a');
+  assert.equal(useMapStore.getState().checksumStatus, 'valid');
+  assert.equal(useMapStore.getState().checksumNotice, noticeA);
+
+  await useMapStore.getState().switchRomDocument('doc-b');
+  assert.equal(useMapStore.getState().checksumStatus, 'invalid');
+});
+
+test('concurrent duplicate fixChecksum invokes superseded first request cleanly without mutating twice', async () => {
+  useMapStore.getState().reset();
+  let fixCalls = 0;
+  let releaseFirst: (() => void) | null = null;
+  let markFirstEntered: (() => void) | null = null;
+  const firstEntered = new Promise<void>((r) => {
+    markFirstEntered = r;
+  });
+
+  await withMockMapTauriDesktop(
+    async (cmd) => {
+      if (cmd === 'auto_detect_oem_checksums_cmd') {
+        return [
+          {
+            algorithm_id: 'denso_sh705x',
+            algorithm_name: 'Denso SH705x',
+            coverage: 'full',
+            all_ok: fixCalls >= 2,
+            flasher_may_be_required: false,
+          },
+        ];
+      }
+      if (cmd === 'repair_oem_checksum_cmd') {
+        fixCalls += 1;
+        if (fixCalls === 1) {
+          markFirstEntered?.();
+          await new Promise<void>((r) => {
+            releaseFirst = r;
+          });
+        }
+        return {
+          report: {
+            algorithm_id: 'denso_sh705x',
+            algorithm_name: 'Denso SH705x',
+            coverage: 'full',
+            all_ok: true,
+            flasher_may_be_required: false,
+          },
+          repaired_bytes: null,
+        };
+      }
+      if (cmd === 'get_undo_status_cmd') {
+        return { can_undo: true, can_redo: false, undo_count: 1, redo_count: 0, last_label: 'fix', revision: 1 };
+      }
+      return null;
+    },
+    async () => {
+      useMapStore.setState({
+        romLoaded: true,
+        activeDocId: 'doc-dup',
+        checksumStatus: 'invalid',
+        checksumAlgorithmId: 'denso_sh705x',
+      });
+      const first = useMapStore.getState().fixChecksum();
+      await firstEntered;
+      const second = useMapStore.getState().fixChecksum();
+      releaseFirst?.();
+      const [r1, r2] = await Promise.all([first, second]);
+      assert.equal(r1, false, 'superseded fixChecksum must abort as stale');
+      assert.equal(r2, true, 'latest fixChecksum must commit valid status');
+      assert.equal(useMapStore.getState().checksumStatus, 'valid');
+    }
+  );
+});

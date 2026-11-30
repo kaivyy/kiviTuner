@@ -111,7 +111,7 @@ export const SmartImportConfirmationModal: React.FC<
       data-testid="modal-smart-import-confirm"
     >
       <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-kiviBorder bg-kiviSurface shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-kiviBorder bg-kiviBg px-4 py-3">
+        <div className="flex items-start justify-between gap-3 border-b border-kiviBorder bg-kiviSurface px-4 py-3">
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-kiviRed" />
             <div>
@@ -204,7 +204,7 @@ export const SmartImportConfirmationModal: React.FC<
           {signatureMatch?.has_signatures && (
             <div
               data-testid="smart-confirm-signature-banner"
-              className={`rounded-lg border px-3 py-2 font-mono text-[11px] ${
+              className={`rounded-lg border px-3 py-2 font-sans text-[11px] ${
                 signatureMatch.matched
                   ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
                   : 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
@@ -224,7 +224,7 @@ export const SmartImportConfirmationModal: React.FC<
               <div className="text-[10px] uppercase tracking-wider text-kiviMuted">
                 Smooth Maps
               </div>
-              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-kiviGreen">
+              <div className="mt-0.5 font-sans text-sm font-semibold tabular-nums text-kiviGreen">
                 {verdict.tables_smooth} / {verdict.tables_total}
               </div>
             </div>
@@ -232,7 +232,7 @@ export const SmartImportConfirmationModal: React.FC<
               <div className="text-[10px] uppercase tracking-wider text-kiviMuted">
                 Noisy / Code
               </div>
-              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-kiviRed">
+              <div className="mt-0.5 font-sans text-sm font-semibold tabular-nums text-kiviRed">
                 {verdict.tables_noisy}
               </div>
             </div>
@@ -240,7 +240,7 @@ export const SmartImportConfirmationModal: React.FC<
               <div className="text-[10px] uppercase tracking-wider text-kiviMuted">
                 Flat / Erased
               </div>
-              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-kiviWarn">
+              <div className="mt-0.5 font-sans text-sm font-semibold tabular-nums text-kiviWarn">
                 {flatCount}
               </div>
             </div>
@@ -248,7 +248,7 @@ export const SmartImportConfirmationModal: React.FC<
               <div className="text-[10px] uppercase tracking-wider text-kiviMuted">
                 Out of Bounds
               </div>
-              <div className="mt-0.5 font-mono text-sm font-semibold tabular-nums text-kiviRed">
+              <div className="mt-0.5 font-sans text-sm font-semibold tabular-nums text-kiviRed">
                 {verdict.tables_out_of_range}
               </div>
             </div>
@@ -261,7 +261,7 @@ export const SmartImportConfirmationModal: React.FC<
                 {verdict.per_table.length})
               </div>
               <div className="max-h-56 overflow-y-auto">
-                <table className="w-full text-left font-mono text-[11px]">
+                <table className="w-full text-left font-sans text-[11px]">
                   <thead className="sticky top-0 bg-kiviSurface text-[10px] uppercase text-kiviMuted">
                     <tr>
                       <th className="px-2.5 py-1.5">Table</th>
@@ -310,7 +310,7 @@ export const SmartImportConfirmationModal: React.FC<
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-kiviBorder bg-kiviBg px-4 py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-3">
           <button
             type="button"
             disabled={busy}

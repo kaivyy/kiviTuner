@@ -147,7 +147,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const [include8bit, setInclude8bit] = useState(true);
   const [include32bit, setInclude32bit] = useState(true);
   const [includeFlat, setIncludeFlat] = useState(false);
-  const [maxTables, setMaxTables] = useState(() =>
+  const [maxTables, setMaxTables] = useState<number | undefined>(() =>
     recommendedBlindV3MaxTables(effectiveRomSize, 'balanced')
   );
   const [blindResults, setBlindResults] = useState<ClassifiedBlindEntry[]>([]);
@@ -602,7 +602,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
       dock={TOOL_WINDOW_SPECS.workbench.dock}
       standalone={standalone}
       popoutToolId="workbench"
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       closeLabel="Close calibration workbench"
     >
       <HorizontalScrollStrip
@@ -611,7 +611,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         stripTestId="workbench-tab-strip"
         depKey={tab}
         activeSelector='[aria-selected="true"]'
-        className="min-h-[44px] border-b border-kiviBorder bg-kiviBg px-2.5 py-1"
+        className="min-h-[44px] border-b border-kiviBorder bg-kiviSurface px-2.5 py-1"
         stripClassName="gap-1"
         arrowSize="xs"
         scrollLeftLabel="Scroll workbench tabs left"

@@ -28,10 +28,13 @@ export interface UpdateStoreState {
   isModalOpen: boolean;
   bannerDismissed: boolean;
   lastCheckedAt: number | null;
+  activeOpSeq: number;
 
   openModal: () => void;
   closeModal: () => void;
   dismissBanner: () => void;
+  resetError: () => void;
+  cancelPending: () => void;
   checkForUpdates: (silent?: boolean) => Promise<void>;
   downloadAndInstall: () => Promise<void>;
   restartToApply: () => Promise<void>;
@@ -46,21 +49,38 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   isModalOpen: false,
   bannerDismissed: false,
   lastCheckedAt: null,
+  activeOpSeq: 0,
 
   openModal: () => set({ isModalOpen: true }),
   closeModal: () => set({ isModalOpen: false }),
   dismissBanner: () => set({ bannerDismissed: true }),
+  resetError: () =>
+    set((s) => ({
+      status: s.info?.updateAvailable ? 'available' : 'idle',
+      error: null,
+      progress: null,
+    })),
+  cancelPending: () =>
+    set((s) => ({
+      activeOpSeq: s.activeOpSeq + 1,
+      status: s.info?.updateAvailable ? 'available' : 'idle',
+      progress: null,
+      error: null,
+    })),
 
   checkForUpdates: async (silent = false) => {
     const currentStatus = get().status;
     if (currentStatus === 'checking' || currentStatus === 'downloading') return;
+    const seq = get().activeOpSeq + 1;
     set({
+      activeOpSeq: seq,
       status: 'checking',
       error: null,
       ...(!silent ? { isModalOpen: true } : {}),
     });
     try {
       const info = await bridgeCheckForUpdate();
+      if (get().activeOpSeq !== seq) return;
       set({
         info,
         lastCheckedAt: Date.now(),
@@ -68,6 +88,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
         ...(info.updateAvailable ? { bannerDismissed: false } : {}),
       });
     } catch (err) {
+      if (get().activeOpSeq !== seq) return;
       if (silent) {
         // Silent background check failures must not disrupt the user with noisy errors.
         set({ status: 'idle', error: null });
@@ -83,15 +104,19 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   downloadAndInstall: async () => {
     const { info, status } = get();
     if (!info || status === 'downloading') return;
+    const seq = get().activeOpSeq + 1;
     set({
+      activeOpSeq: seq,
       status: 'downloading',
       error: null,
       progress: { downloaded: 0, total: info.assetSize, percent: 0, phase: 'Starting download...' },
     });
     try {
       const outcome = await bridgeDownloadAndInstallUpdate(info, (prog) => {
+        if (get().activeOpSeq !== seq) return;
         set({ progress: prog });
       });
+      if (get().activeOpSeq !== seq) return;
       set({
         installOutcome: outcome,
         status: 'ready-to-restart',
@@ -103,8 +128,10 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
         },
       });
     } catch (err) {
+      if (get().activeOpSeq !== seq) return;
       set({
         status: 'error',
+        progress: null,
         error: err instanceof Error ? err.message : String(err),
       });
     }

@@ -47,7 +47,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
       popoutToolId="about"
       closeLabel="Close About dialog"
       footer={
-        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-kiviBorder bg-kiviElevated px-5 py-2.5">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-5 py-2.5">
           <button
             type="button"
             onClick={() => void useUpdateStore.getState().checkForUpdates(false)}
@@ -75,7 +75,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
           hex inspection, automated 2D/1D table scanning, and multi-OEM checksum verification.
         </p>
 
-        <div className="space-y-2 rounded-md border border-kiviBorder bg-kiviBg p-3 font-mono text-[11px] tabular-nums">
+        <div className="space-y-2 rounded-md border border-kiviBorder bg-kiviBg p-3 font-sans text-[11px] tabular-nums">
           <div className="flex items-center justify-between gap-2">
             <span className="text-kiviMuted">Version</span>
             <span className="text-kiviAccent font-semibold">v{APP_VERSION}</span>

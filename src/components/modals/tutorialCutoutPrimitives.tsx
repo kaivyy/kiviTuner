@@ -1,6 +1,6 @@
 import React from 'react';
 
-export const MONO = 'var(--kivi-font-mono)';
+export const MONO = 'var(--kivi-font-sans)';
 
 export const focusStroke = (activePin: number | null, pin: number) => ({
   stroke: activePin === pin ? 'var(--kivi-accent)' : 'var(--kivi-border)',

@@ -200,7 +200,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
           </button>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder/70 bg-kiviBg px-4 py-2">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder/70 bg-kiviSurface px-4 py-2">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] text-kiviMuted">
               Loaded Slots ({visibleDocs.length}/4):
@@ -299,7 +299,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
           ) : (
             <div className="space-y-4">
               <div className="overflow-auto rounded-lg border border-kiviBorder">
-                <table className="w-max min-w-full border-collapse text-center font-mono text-[11px] tabular-nums">
+                <table className="w-max min-w-full border-collapse text-center font-sans text-[11px] tabular-nums">
                   <thead>
                     <tr className="bg-kiviBg text-kiviSecondary">
                       <th className="sticky left-0 border border-kiviBorder bg-kiviBg px-2 py-1">Row</th>
@@ -370,7 +370,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
                       className="rounded-md border border-kiviBorder/70 bg-kiviBg p-2.5 text-[11px]"
                     >
                       <div className="truncate font-semibold text-kiviInk">{doc.label}</div>
-                      <div className="mt-1 space-y-0.5 font-mono text-[10px] text-kiviSecondary tabular-nums">
+                      <div className="mt-1 space-y-0.5 font-sans text-[10px] text-kiviSecondary tabular-nums">
                         <div>Min: {minV.toFixed(decimals)}</div>
                         <div>Mean: {meanV.toFixed(decimals)}</div>
                         <div>Max: {maxV.toFixed(decimals)}</div>

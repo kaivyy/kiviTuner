@@ -186,7 +186,7 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
           setScriptJson(e.target.value);
           setDryRun(null);
         }}
-        className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-mono text-[10px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+        className="w-full rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
       />
 
       {error && (
@@ -197,7 +197,7 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
 
       {dryRun && (
         <div className="overflow-x-auto rounded border border-kiviBorder bg-kiviBg">
-          <table className="w-full text-left font-mono text-[10px] tabular-nums">
+          <table className="w-full text-left font-sans text-[10px] tabular-nums">
             <thead className="bg-kiviElevated text-kiviMuted">
               <tr>
                 <th className="px-2 py-1">Rule</th>

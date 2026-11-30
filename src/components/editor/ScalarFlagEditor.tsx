@@ -202,7 +202,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   return (
     <div
       data-testid="scalar-flag-editor"
-      className="flex flex-1 flex-col gap-3 rounded-md border border-kiviBorder/60 bg-kiviSurface p-4 font-mono"
+      className="flex flex-1 flex-col gap-3 rounded-md border border-kiviBorder/60 bg-kiviSurface p-4 font-sans"
     >
       {/* Header Strip */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder/50 pb-3">
@@ -394,7 +394,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                     commitScaledGuarded(Number(num.toFixed(decimals)));
                   }
                 }}
-                className="h-9 w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 font-mono text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+                className="h-9 w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 font-sans text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
               >
                 {!matchedLookupEntry && (
                   <option value="">-- Custom value ({value.toFixed(decimals)}) --</option>
@@ -470,7 +470,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                   aria-label="Raw hex byte value"
                   value={rawHexDraft}
                   onChange={(e) => setRawHexDraft(e.target.value)}
-                  className="w-full min-w-0 bg-transparent font-mono font-semibold text-kiviAccent outline-none disabled:opacity-50"
+                  className="w-full min-w-0 bg-transparent font-sans font-semibold text-kiviAccent outline-none disabled:opacity-50"
                 />
                 {onCommitRawValue && (
                   <button

@@ -102,14 +102,14 @@ export const FlashActivityLog: React.FC<FlashActivityLogProps> = ({
             Transfer Progress &amp; Activity Log
           </h3>
           <span
-            className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${badge.className}`}
+            className={`rounded border px-1.5 py-0.5 font-sans text-[10px] font-semibold ${badge.className}`}
           >
             {badge.label}
           </span>
         </div>
         <div className="flex items-center gap-1.5">
           {progress && (
-            <span className="font-mono text-[10px] text-kiviSecondary tabular-nums">
+            <span className="font-sans text-[10px] text-kiviSecondary tabular-nums">
               {formatByteSize(progress.bytes_done)} / {formatByteSize(progress.bytes_total)} ({percent}%)
             </span>
           )}
@@ -155,13 +155,13 @@ export const FlashActivityLog: React.FC<FlashActivityLogProps> = ({
       </div>
 
       {progress?.message && (
-        <p className="truncate font-mono text-[10px] text-kiviSecondary">{progress.message}</p>
+        <p className="truncate font-sans text-[10px] text-kiviSecondary">{progress.message}</p>
       )}
 
       <div
         ref={scrollRef}
         aria-label="ECU activity log output"
-        className="max-h-36 min-h-[4.5rem] space-y-0.5 overflow-y-auto rounded border border-kiviBorder bg-kiviSurface px-2 py-1.5 font-mono text-[10px]"
+        className="max-h-36 min-h-[4.5rem] space-y-0.5 overflow-y-auto rounded border border-kiviBorder bg-kiviSurface px-2 py-1.5 font-sans text-[10px]"
       >
         {logs.length === 0 ? (
           <p className="text-kiviMuted">

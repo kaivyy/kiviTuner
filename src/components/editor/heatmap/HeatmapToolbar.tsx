@@ -190,7 +190,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-readonly-badge"
             title="Parameter marked Read-Only by definition (baseflags 0x02)"
-            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-kiviWarn"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviWarn"
           >
             <Lock className="h-2.5 w-2.5 shrink-0" />
             <span>Read-Only</span>
@@ -200,7 +200,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-lookup-badge"
             title={`Value lookup table: ${lookupTitle}`}
-            className="hidden sm:inline-flex shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 font-mono text-[10px] text-kiviSecondary"
+            className="hidden sm:inline-flex shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 font-sans text-[10px] text-kiviSecondary"
           >
             Lookup: {lookupTitle}
           </span>
@@ -209,7 +209,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-verify-badge"
             title={tableVerifyDiag.reason}
-            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 font-mono text-[10px] font-semibold ${verifyPill.tone}`}
+            className={`shrink-0 whitespace-nowrap rounded-md border px-2 py-0.5 font-sans text-[10px] font-semibold ${verifyPill.tone}`}
           >
             {verifyPill.label}
           </span>
@@ -218,7 +218,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-sync-badge"
             title={`Auto-synced with ${syncPeerCount} group peer(s)`}
-            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-kiviAccent"
+            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
           >
             Sync: {syncPeerCount}
           </span>
@@ -227,12 +227,12 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-coupled-badge"
             title={`Linked to ${coupledCount} parallel map(s)`}
-            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-mono text-[10px] font-semibold text-kiviAccent"
+            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
           >
             Linked: {coupledCount}
           </span>
         )}
-        <span className="shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/60 bg-kiviBg px-2 py-0.5 font-mono text-[11px] text-kiviSecondary">
+        <span className="shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/60 bg-kiviBg px-2 py-0.5 font-sans text-[11px] text-kiviSecondary">
           {unit}
         </span>
         <span className="shrink-0 whitespace-nowrap text-xs text-kiviMuted tabular-nums">
@@ -280,7 +280,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
             data-testid="step-size-select"
             value={stepSize}
             onChange={(e) => onChangeStepSize(Number.parseFloat(e.target.value))}
-            className="h-6 min-w-[46px] cursor-pointer rounded bg-kiviBg px-1.5 font-mono text-[10px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
+            className="h-6 min-w-[46px] cursor-pointer rounded bg-kiviBg px-1.5 font-sans text-[10px] text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
             title="Configure step increment size"
           >
             {presetsWithCurrent.map((v) => (
@@ -302,7 +302,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
                 ? 'Toggle 1-LSB raw ROM count stepping'
                 : 'Raw 1-LSB stepping requires an integer table baseline'
             }
-            className={`h-6 shrink-0 whitespace-nowrap rounded-md px-1.5 font-mono text-[10px] font-semibold transition-colors disabled:opacity-40 ${
+            className={`h-6 shrink-0 whitespace-nowrap rounded-md px-1.5 font-sans text-[10px] font-semibold transition-colors disabled:opacity-40 ${
               stepMode === 'lsb'
                 ? 'bg-kiviAccent text-kiviAccentFg'
                 : 'text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
@@ -539,7 +539,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
                 <Footprints className="h-3.5 w-3.5 shrink-0" />
                 <span>Hit Trail</span>
                 {hitTotalCount > 0 && (
-                  <span className="font-mono text-[10px] tabular-nums">({hitTotalCount})</span>
+                  <span className="font-sans text-[10px] tabular-nums">({hitTotalCount})</span>
                 )}
               </button>
               {hitTotalCount > 0 && onResetHitTrace && (

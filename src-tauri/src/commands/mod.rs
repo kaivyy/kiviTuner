@@ -111,6 +111,7 @@ pub struct AppState {
     pub workspace_revision: std::sync::atomic::AtomicU64,
     pub rom_revision: std::sync::atomic::AtomicU64,
     pub maps_revision: std::sync::atomic::AtomicU64,
+    pub scan_generation: std::sync::atomic::AtomicU64,
 }
 
 impl AppState {
@@ -123,8 +124,24 @@ impl AppState {
         }
     }
 
+    pub fn begin_scan_generation(&self) -> u64 {
+        use std::sync::atomic::Ordering;
+        self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn cancel_active_scans(&self) -> u64 {
+        use std::sync::atomic::Ordering;
+        self.scan_generation.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    pub fn current_scan_generation(&self) -> u64 {
+        use std::sync::atomic::Ordering;
+        self.scan_generation.load(Ordering::SeqCst)
+    }
+
     pub fn bump_rom(&self) -> WorkspaceRevisions {
         use std::sync::atomic::Ordering;
+        self.scan_generation.fetch_add(1, Ordering::SeqCst);
         let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
         WorkspaceRevisions {
@@ -147,6 +164,7 @@ impl AppState {
 
     pub fn bump_both(&self) -> WorkspaceRevisions {
         use std::sync::atomic::Ordering;
+        self.scan_generation.fetch_add(1, Ordering::SeqCst);
         let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let maps_revision = self.maps_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
@@ -179,6 +197,7 @@ impl Default for AppState {
             workspace_revision: std::sync::atomic::AtomicU64::new(0),
             rom_revision: std::sync::atomic::AtomicU64::new(0),
             maps_revision: std::sync::atomic::AtomicU64::new(0),
+            scan_generation: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -186,6 +205,7 @@ impl Default for AppState {
 pub mod analysis;
 pub mod definitions;
 pub mod ecu_tools;
+pub mod external_dll;
 pub mod formats;
 pub mod project;
 pub mod rom;
@@ -199,6 +219,7 @@ pub mod window_io;
 pub use analysis::*;
 pub use definitions::*;
 pub use ecu_tools::*;
+pub use external_dll::*;
 pub use formats::*;
 pub use project::*;
 pub use rom::*;

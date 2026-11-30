@@ -195,7 +195,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
       ctx.stroke();
 
       // Z elevation gridlines + numeric labels on the leftmost outer cage vertical edge
-      ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '10px "Google Sans Variable", "Google Sans", system-ui, sans-serif';
       const edgeA = proj(frontX, minVal, backZ);
       const edgeB = proj(backX, minVal, frontZ);
       const useEdgeA = edgeA.x <= edgeB.x;
@@ -262,7 +262,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     const xSlopeDownRight = proj(maxC, minVal, frontZ).y >= proj(0, minVal, frontZ).y;
     const xAlign: CanvasTextAlign = xSlopeDownRight ? 'right' : 'left';
     const xTickDx = xSlopeDownRight ? -6 : 6;
-    ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
+    ctx.font = '10px "Google Sans Variable", "Google Sans", system-ui, sans-serif';
     ctx.fillStyle = labelColor;
     ctx.textAlign = xAlign;
     ctx.textBaseline = 'top';
@@ -280,7 +280,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     if (effectiveXAxisName) {
       const xTitlePos = proj(midX, minVal, frontZ);
       ctx.fillStyle = accentColor;
-      ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '600 10px "Google Sans Variable", "Google Sans", system-ui, sans-serif';
       ctx.textAlign = xAlign;
       ctx.fillText(
         effectiveXAxisName,
@@ -293,7 +293,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     if (!is1DRibbon) {
       const labelOnLeft = proj(frontX, minVal, midZ).x < width / 2;
       const yAlign: CanvasTextAlign = labelOnLeft ? 'right' : 'left';
-      ctx.font = '10px "JetBrains Mono", ui-monospace, monospace';
+      ctx.font = '10px "Google Sans Variable", "Google Sans", system-ui, sans-serif';
       ctx.fillStyle = labelColor;
       ctx.textAlign = yAlign;
       ctx.textBaseline = 'top';
@@ -311,7 +311,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
       if (effectiveYAxisName) {
         const yTitlePos = proj(frontX, minVal, midZ);
         ctx.fillStyle = accentColor;
-        ctx.font = '600 10px "JetBrains Mono", ui-monospace, monospace';
+        ctx.font = '600 10px "Google Sans Variable", "Google Sans", system-ui, sans-serif';
         ctx.textAlign = yAlign;
         ctx.fillText(
           effectiveYAxisName,

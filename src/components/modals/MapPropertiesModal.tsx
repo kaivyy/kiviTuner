@@ -296,7 +296,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               id="mp-addr"
               value={addressHex}
               onChange={(e) => setAddressHex(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent"
             />
           </div>
 
@@ -312,7 +312,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 max={4096}
                 value={rows}
                 onChange={(e) => setRows(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
             <div>
@@ -326,7 +326,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 max={4096}
                 value={cols}
                 onChange={(e) => setCols(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
           </div>
@@ -339,7 +339,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               id="mp-dtype"
               value={dtype}
               onChange={(e) => setDtype(e.target.value as DType)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk"
             >
               {DTYPES.map((d) => (
                 <option key={d} value={d}>
@@ -384,7 +384,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 type="number"
                 value={majorStrideBits}
                 onChange={(e) => setMajorStrideBits(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
             <div>
@@ -396,7 +396,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 type="number"
                 value={minorStrideBits}
                 onChange={(e) => setMinorStrideBits(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
           </div>
@@ -410,7 +410,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 id="mp-eq"
                 value={equation}
                 onChange={(e) => setEquation(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk"
               />
             </div>
             <div>
@@ -424,7 +424,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 max={6}
                 value={decimals}
                 onChange={(e) => setDecimals(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
           </div>
@@ -450,7 +450,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               placeholder="e.g. 0x100"
               value={uniqueId}
               onChange={(e) => setUniqueId(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk"
             />
           </div>
 
@@ -465,7 +465,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               max={10}
               value={visLevel}
               onChange={(e) => setVisLevel(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
             />
           </div>
 
@@ -482,7 +482,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 placeholder="Auto"
                 value={fineStep}
                 onChange={(e) => setFineStep(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
             <div>
@@ -497,7 +497,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                 placeholder="Auto (10x)"
                 value={coarseStep}
                 onChange={(e) => setCoarseStep(e.target.value)}
-                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-mono text-xs text-kiviInk tabular-nums"
+                className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 font-sans text-xs text-kiviInk tabular-nums"
               />
             </div>
           </div>
@@ -512,7 +512,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               placeholder="Optional lookup table ID"
               value={lookupRefId}
               onChange={(e) => setLookupRefId(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk"
             />
             {xdfLookupTables.length > 0 && (
               <datalist id="mp-lookup-options">
@@ -565,7 +565,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               placeholder="e.g. 0, 10, 20, 40, 60, 80, 100"
               value={xValuesCsv}
               onChange={(e) => setXValuesCsv(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk"
             />
           </div>
 
@@ -578,11 +578,11 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               placeholder="e.g. 1000, 2000, 3000, 4000, 5000"
               value={yValuesCsv}
               onChange={(e) => setYValuesCsv(e.target.value)}
-              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-mono text-xs text-kiviInk"
+              className="w-full rounded border border-kiviBorder/70 bg-kiviBg px-2.5 py-1.5 font-sans text-xs text-kiviInk"
             />
           </div>
 
-          <div className="sm:col-span-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 font-mono text-[11px] text-kiviSecondary tabular-nums">
+          <div className="sm:col-span-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 font-sans text-[11px] text-kiviSecondary tabular-nums">
             Footprint: {parsedRows}x{parsedCols} ({parsedRows * parsedCols} cells, {byteSize * parsedRows * parsedCols} bytes)
             {parsedAddr >= 0 && ` | 0x${parsedAddr.toString(16).toUpperCase()}..0x${endOffset.toString(16).toUpperCase()}`}
           </div>
@@ -594,7 +594,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
           )}
         </div>
 
-        <div className="flex justify-end gap-2 border-t border-kiviBorder bg-kiviElevated px-5 py-3">
+        <div className="flex justify-end gap-2 border-t border-kiviBorder bg-kiviSurface px-5 py-3">
           <button
             type="button"
             onClick={onClose}

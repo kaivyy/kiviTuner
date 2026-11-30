@@ -1,5 +1,6 @@
 import {
   bridgeOpenToolWindow,
+  bridgeOpenWorkspaceTabWindow,
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
 import { isDesktopApp } from '../../lib/tauriBridge';
@@ -150,4 +151,49 @@ export async function openToolOrFloating(
     if (opened) return;
   }
   openInApp();
+}
+
+export function isPopoutCapableTabKind(kind: string | undefined): boolean {
+  return (
+    kind === 'map-table' ||
+    kind === 'map-3d' ||
+    kind === 'map-split' ||
+    kind === 'hex' ||
+    kind === 'waveform'
+  );
+}
+
+/**
+ * Opens a workspace tab (2D Table, Split 3D, Full 3D, Hex, or Waveform)
+ * in a separate frameless OS window on desktop builds, falling back to an
+ * in-app floating window when running in the browser.
+ */
+export async function popOutWorkspaceTab(params: {
+  tab: { id: string; kind: string; title: string; mapId?: string };
+  onOpenedExternal?: (tabId: string) => void;
+  onFallbackDetach?: (tabId: string) => void;
+}): Promise<boolean> {
+  const { tab, onOpenedExternal, onFallbackDetach } = params;
+  if (!isPopoutCapableTabKind(tab.kind)) return false;
+
+  if (isDesktopApp()) {
+    const ok = await bridgeOpenWorkspaceTabWindow({
+      tabId: tab.id,
+      kind: tab.kind,
+      title: tab.title,
+      mapId: tab.mapId,
+      width: tab.kind === 'map-split' ? 960 : 760,
+      height: 580,
+    });
+    if (ok) {
+      onOpenedExternal?.(tab.id);
+      return true;
+    }
+  }
+
+  if (onFallbackDetach) {
+    onFallbackDetach(tab.id);
+    return true;
+  }
+  return false;
 }

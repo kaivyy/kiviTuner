@@ -571,7 +571,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
               <button
                 type="button"
                 onClick={() => setIsBigEndian(false)}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                className={`px-2 py-0.5 rounded text-[11px] font-sans transition-colors ${
                   !isBigEndian
                     ? 'bg-kiviAccent/15 text-kiviAccent font-semibold border border-kiviAccent/40'
                     : 'text-kiviMuted hover:text-kiviInk'
@@ -583,7 +583,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
               <button
                 type="button"
                 onClick={() => setIsBigEndian(true)}
-                className={`px-2 py-0.5 rounded text-[11px] font-mono transition-colors ${
+                className={`px-2 py-0.5 rounded text-[11px] font-sans transition-colors ${
                   isBigEndian
                     ? 'bg-kiviAccent/15 text-kiviAccent font-semibold border border-kiviAccent/40'
                     : 'text-kiviMuted hover:text-kiviInk'
@@ -599,7 +599,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           {/* Column Pitch Guide Controls */}
           <div className="flex items-center gap-1">
             <span className="text-[11px] text-kiviMuted">Pitch:</span>
-            <div className="flex items-center rounded border border-kiviBorder bg-kiviSurface font-mono">
+            <div className="flex items-center rounded border border-kiviBorder bg-kiviSurface font-sans">
               <button
                 type="button"
                 onClick={() => updatePitch(pitch - 1)}
@@ -622,7 +622,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
             </div>
 
             {/* Quick pitch presets */}
-            <div className="flex items-center gap-0.5 text-[10px] font-mono text-kiviMuted">
+            <div className="flex items-center gap-0.5 text-[10px] font-sans text-kiviMuted">
               {[8, 12, 16, 20, 32].map((pVal) => (
                 <button
                   key={pVal}
@@ -652,7 +652,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
 
         {/* Center: Selected range summary */}
         {selectedRange && (
-          <div className="flex items-center gap-1.5 rounded bg-kiviAccent/10 border border-kiviAccent/40 px-2 py-0.5 text-[11px] font-mono text-kiviAccent tabular-nums">
+          <div className="flex items-center gap-1.5 rounded bg-kiviAccent/10 border border-kiviAccent/40 px-2 py-0.5 text-[11px] font-sans text-kiviAccent tabular-nums">
             <MousePointer className="h-3 w-3 text-kiviAccent" />
             <span>
               0x{(selectedRange.start * stepBytes).toString(16).toUpperCase()}..0x
@@ -784,7 +784,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           );
 
           return (
-            <div className="pointer-events-none absolute bottom-8 right-2 flex min-w-[236px] items-center gap-2 whitespace-nowrap rounded-lg kivi-panel-surface bg-kiviSurface/95 px-2.5 py-1 font-mono text-[10px] text-kiviSecondary tabular-nums">
+            <div className="pointer-events-none absolute bottom-8 right-2 flex min-w-[236px] items-center gap-2 whitespace-nowrap rounded-lg kivi-panel-surface bg-kiviSurface/95 px-2.5 py-1 font-sans text-[10px] text-kiviSecondary tabular-nums">
               <span>
                 Addr: <span className="text-kiviAccent">0x{hoverInfo.byteOffset.toString(16).toUpperCase().padStart(6, '0')}</span>
               </span>
@@ -832,10 +832,10 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
             }}
           />
         )}
-        <div className="absolute left-2 text-[9px] font-mono text-kiviMuted pointer-events-none tabular-nums">
+        <div className="absolute left-2 text-[9px] font-sans text-kiviMuted pointer-events-none tabular-nums">
           ROM Extent: {byteLen} bytes ({totalSamples} samples)
         </div>
-        <div className="absolute right-2 text-[9px] font-mono text-kiviMuted pointer-events-none tabular-nums">
+        <div className="absolute right-2 text-[9px] font-sans text-kiviMuted pointer-events-none tabular-nums">
           Viewing {viewOffset}..{Math.min(totalSamples, viewOffset + zoom)}
         </div>
       </div>

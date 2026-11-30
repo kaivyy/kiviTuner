@@ -81,7 +81,7 @@ export function renderWaveformFrame({
   // Amplitude horizontal guide lines (0%, 25%, 50%, 75%, 100%)
   ctx.strokeStyle = gridHex;
   ctx.lineWidth = 1;
-  ctx.font = '10px monospace';
+  ctx.font = '10px "Google Sans Variable", "Google Sans", sans-serif';
   ctx.fillStyle = labelHex;
   ctx.textBaseline = 'middle';
 
@@ -99,7 +99,7 @@ export function renderWaveformFrame({
 
   if (totalSamples === 0) {
     ctx.fillStyle = labelHex;
-    ctx.font = '12px sans-serif';
+    ctx.font = '12px "Google Sans Variable", "Google Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillText('No binary ROM data loaded in viewport', width / 2, h / 2);
     ctx.restore();
@@ -139,7 +139,7 @@ export function renderWaveformFrame({
 
       if (pixelsPerPitch >= 28 && isMajor) {
         ctx.fillStyle = labelHex;
-        ctx.font = '9px monospace';
+        ctx.font = '9px "Google Sans Variable", "Google Sans", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(`R${k}`, x, 12);
       }
@@ -246,7 +246,7 @@ export function renderWaveformFrame({
       ctx.strokeRect(boxX, topMargin, boxW, plotHeight);
 
       const tagText = `${candidate.cols}x${candidate.rows} (${candidate.confidence}%)`;
-      ctx.font = '9px monospace';
+      ctx.font = '9px "Google Sans Variable", "Google Sans", sans-serif';
       const tagW = ctx.measureText(tagText).width + 8;
       if (boxW >= 20) {
         const tagX = Math.max(2, Math.min(width - tagW - 2, boxX + 2));
@@ -283,7 +283,7 @@ export function renderWaveformFrame({
       ctx.strokeRect(boxX, topMargin, boxW, plotHeight);
 
       const tagText = `Diff: ${region.byte_len}B (Δ${region.max_abs_delta})`;
-      ctx.font = '9px monospace';
+      ctx.font = '9px "Google Sans Variable", "Google Sans", sans-serif';
       const tagW = ctx.measureText(tagText).width + 8;
       if (boxW >= 20) {
         const tagX = Math.max(2, Math.min(width - tagW - 2, boxX + 2));
@@ -338,7 +338,7 @@ export function renderWaveformFrame({
 
       const badgeText = `${selBytes} B (${selRows}×${pitch} cols) [0x${(activeSelection.start * stepBytes).toString(16).toUpperCase()}..0x${((activeSelection.end + 1) * stepBytes).toString(16).toUpperCase()}]`;
 
-      ctx.font = '10px monospace';
+      ctx.font = '10px "Google Sans Variable", "Google Sans", sans-serif';
       const textMetrics = ctx.measureText(badgeText);
       const badgeW = textMetrics.width + 12;
       const badgeX = Math.max(4, Math.min(width - badgeW - 4, boxX));
@@ -364,7 +364,7 @@ export function renderWaveformFrame({
   ctx.stroke();
 
   ctx.fillStyle = labelHex;
-  ctx.font = '9px monospace';
+  ctx.font = '9px "Google Sans Variable", "Google Sans", sans-serif';
   ctx.textAlign = 'left';
 
   const tickCount = 6;

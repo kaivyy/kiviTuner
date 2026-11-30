@@ -40,6 +40,35 @@ use kivi_scanner::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+static OSTRICH_HARDWARE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// Snapshots the active ROM buffer alongside its current revision and SHA-256 hash.
+fn snapshot_active_rom_with_rev(state: &AppState) -> Result<(Vec<u8>, u64, String), String> {
+    let guard = super::lock_or_err(&state.memory, "memory")?;
+    let rev = state.revisions().rom_revision;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    Ok((mem.as_slice().to_vec(), rev, mem.hashes().sha256.clone()))
+}
+
+/// Applies a validated ROM repair to active workspace memory (when `apply_to_loaded && data.is_none()`)
+/// or computes the repaired bytes on a temporary clone without touching workspace memory.
+fn apply_or_return_repaired<T, P>(
+    apply_to_loaded: bool,
+    data: Option<&[u8]>,
+    state: &AppState,
+    undo_label: &str,
+    op: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), String>,
+    build: impl FnOnce(T, Option<Vec<u8>>, Option<String>) -> P,
+) -> Result<P, String> {
+    if apply_to_loaded && data.is_none() {
+        let (_repaired, hashes, _undo, report) =
+            mutate_active_rom_with_undo(state, undo_label, op)?;
+        return Ok(build(report, None, Some(hashes.sha256)));
+    }
+    let (repaired, report) = with_workspace_rom(data, state, op)?;
+    Ok(build(report, Some(repaired), None))
+}
+
 /// Executes a read-only closure over either explicit bytes or the active workspace ROM without cloning.
 fn with_workspace_rom<T>(
     data: Option<&[u8]>,
@@ -176,26 +205,18 @@ pub fn repair_oem_checksum_inner(
     apply_to_loaded: bool,
     state: &AppState,
 ) -> Result<OemRepairPayload, String> {
-    if apply_to_loaded && data.is_none() {
-        let (_repaired, hashes, _undo, report) = mutate_active_rom_with_undo(
-            state,
-            &format!("Repair OEM Checksum ({algorithm_id})"),
-            |bytes| repair_oem_by_id(bytes, algorithm_id),
-        )?;
-        return Ok(OemRepairPayload {
+    apply_or_return_repaired(
+        apply_to_loaded,
+        data.as_deref(),
+        state,
+        &format!("Repair OEM Checksum ({algorithm_id})"),
+        |bytes| repair_oem_by_id(bytes, algorithm_id),
+        |report, repaired_bytes, sha256| OemRepairPayload {
             report,
-            repaired_bytes: None,
-            sha256: Some(hashes.sha256),
-        });
-    }
-    let (repaired, report) = with_workspace_rom(data.as_deref(), state, |bytes| {
-        repair_oem_by_id(bytes, algorithm_id)
-    })?;
-    Ok(OemRepairPayload {
-        report,
-        repaired_bytes: Some(repaired),
-        sha256: None,
-    })
+            repaired_bytes,
+            sha256,
+        },
+    )
 }
 
 #[tauri::command]
@@ -232,26 +253,18 @@ pub fn repair_edc17_crc32c_cmd(
     if specs.is_empty() {
         return Err("At least one EDC17 CRC-32C block spec is required".to_string());
     }
-    let apply = apply_to_loaded.unwrap_or(true);
-    if apply && data.is_none() {
-        let (_repaired, hashes, _undo, report) =
-            mutate_active_rom_with_undo(&state, "Repair EDC17 CRC-32C", |bytes| {
-                repair_edc17_crc32c_owned(bytes, &specs)
-            })?;
-        return Ok(OemRepairPayload {
+    apply_or_return_repaired(
+        apply_to_loaded.unwrap_or(true),
+        data.as_deref(),
+        &state,
+        "Repair EDC17 CRC-32C",
+        |bytes| repair_edc17_crc32c_owned(bytes, &specs),
+        |report, repaired_bytes, sha256| OemRepairPayload {
             report,
-            repaired_bytes: None,
-            sha256: Some(hashes.sha256),
-        });
-    }
-    let (repaired, report) = with_workspace_rom(data.as_deref(), &state, |bytes| {
-        repair_edc17_crc32c_owned(bytes, &specs)
-    })?;
-    Ok(OemRepairPayload {
-        report,
-        repaired_bytes: Some(repaired),
-        sha256: None,
-    })
+            repaired_bytes,
+            sha256,
+        },
+    )
 }
 
 pub fn sweep_blind_checksums_inner(
@@ -274,12 +287,7 @@ pub async fn sweep_blind_checksums_stream(
     on_progress: tauri::ipc::Channel<ScanProgressEvent>,
     state: State<'_, AppState>,
 ) -> Result<Vec<SweepMatch>, String> {
-    let (snapshot, start_rom_rev) = {
-        let guard = super::lock_or_err(&state.memory, "memory")?;
-        let rev = state.revisions().rom_revision;
-        let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        (mem.as_slice().to_vec(), rev)
-    };
+    let (snapshot, start_rom_rev, _) = snapshot_active_rom_with_rev(&state)?;
     let _ = on_progress.send(ScanProgressEvent {
         stage: "sweeping".to_string(),
         percent: 25,
@@ -298,7 +306,7 @@ pub async fn sweep_blind_checksums_stream(
         percent: 100,
         message: if is_stale {
             format!(
-                "ROM changed during sweep; {} matches belong to revision {}",
+                "ROM changed during sweep; {} matches belong to stale revision {}",
                 result.len(),
                 start_rom_rev
             )
@@ -306,6 +314,11 @@ pub async fn sweep_blind_checksums_stream(
             format!("Sweep finished ({} candidate matches)", result.len())
         },
     });
+    if is_stale {
+        return Err(format!(
+            "ROM changed during blind checksum sweep (started at revision {start_rom_rev}); re-run sweep"
+        ));
+    }
     Ok(result)
 }
 
@@ -344,25 +357,18 @@ pub fn repair_xdf_checksums_inner(
     state: &AppState,
 ) -> Result<XdfRepairPayload, String> {
     let specs = parse_xdf_checksums(xml)?;
-    if apply_to_loaded && data.is_none() {
-        let (_repaired, hashes, _undo, results) =
-            mutate_active_rom_with_undo(state, "Repair XDF Checksums", |bytes| {
-                repair_xdf_checksums(bytes, &specs)
-            })?;
-        return Ok(XdfRepairPayload {
+    apply_or_return_repaired(
+        apply_to_loaded,
+        data.as_deref(),
+        state,
+        "Repair XDF Checksums",
+        |bytes| repair_xdf_checksums(bytes, &specs),
+        |results, repaired_bytes, sha256| XdfRepairPayload {
             results,
-            repaired_bytes: None,
-            sha256: Some(hashes.sha256),
-        });
-    }
-    let (repaired, results) = with_workspace_rom(data.as_deref(), state, |bytes| {
-        repair_xdf_checksums(bytes, &specs)
-    })?;
-    Ok(XdfRepairPayload {
-        results,
-        repaired_bytes: Some(repaired),
-        sha256: None,
-    })
+            repaired_bytes,
+            sha256,
+        },
+    )
 }
 
 #[tauri::command]
@@ -409,25 +415,18 @@ pub fn repair_xdf_checksum_specs_inner(
     if specs.is_empty() {
         return Err("No XDF checksum definitions supplied".to_string());
     }
-    if apply_to_loaded && data.is_none() {
-        let (_repaired, hashes, _undo, results) =
-            mutate_active_rom_with_undo(state, "Repair XDF Checksums", |bytes| {
-                repair_xdf_checksums(bytes, specs)
-            })?;
-        return Ok(XdfRepairPayload {
+    apply_or_return_repaired(
+        apply_to_loaded,
+        data.as_deref(),
+        state,
+        "Repair XDF Checksums",
+        |bytes| repair_xdf_checksums(bytes, specs),
+        |results, repaired_bytes, sha256| XdfRepairPayload {
             results,
-            repaired_bytes: None,
-            sha256: Some(hashes.sha256),
-        });
-    }
-    let (repaired, results) = with_workspace_rom(data.as_deref(), state, |bytes| {
-        repair_xdf_checksums(bytes, specs)
-    })?;
-    Ok(XdfRepairPayload {
-        results,
-        repaired_bytes: Some(repaired),
-        sha256: None,
-    })
+            repaired_bytes,
+            sha256,
+        },
+    )
 }
 
 #[tauri::command]
@@ -563,33 +562,22 @@ pub fn repair_custom_checksum_plugin_inner(
     state: &AppState,
 ) -> Result<CustomChecksumRepairPayload, String> {
     let plugin = parse_custom_checksum_plugin(plugin_json)?;
-    if apply_to_loaded && data.is_none() {
-        let (_repaired, hashes, _undo, report) = mutate_active_rom_with_undo(
-            state,
-            &format!("Repair Custom Checksum ({})", plugin.id),
-            |bytes| {
-                let mut working = bytes.to_vec();
-                let report = repair_custom_checksum_plugin(&mut working, &plugin)?;
-                Ok((working, report))
-            },
-        )?;
-        return Ok(CustomChecksumRepairPayload {
+    apply_or_return_repaired(
+        apply_to_loaded,
+        data.as_deref(),
+        state,
+        &format!("Repair Custom Checksum ({})", plugin.id),
+        |bytes| {
+            let mut working = bytes.to_vec();
+            let report = repair_custom_checksum_plugin(&mut working, &plugin)?;
+            Ok((working, report))
+        },
+        |report, repaired_bytes, sha256| CustomChecksumRepairPayload {
             report,
-            repaired_bytes: None,
-            sha256: Some(hashes.sha256),
-        });
-    }
-
-    let (repaired, report) = with_workspace_rom(data.as_deref(), state, |bytes| {
-        let mut working = bytes.to_vec();
-        let report = repair_custom_checksum_plugin(&mut working, &plugin)?;
-        Ok((working, report))
-    })?;
-    Ok(CustomChecksumRepairPayload {
-        report,
-        repaired_bytes: Some(repaired),
-        sha256: None,
-    })
+            repaired_bytes,
+            sha256,
+        },
+    )
 }
 
 #[tauri::command]
@@ -611,6 +599,7 @@ pub async fn ostrich_probe_cmd(
     port: String,
     baud_rate: Option<u32>,
 ) -> Result<OstrichVersion, String> {
+    let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
     let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
     let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
     let mut client = OstrichClient::new(transport);
@@ -625,6 +614,7 @@ pub async fn ostrich_write_range_cmd(
     bytes: Vec<u8>,
     baud_rate: Option<u32>,
 ) -> Result<OstrichTransferSummary, String> {
+    let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
     let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
     let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
     let mut client = OstrichClient::new(transport);
@@ -642,18 +632,22 @@ pub async fn ostrich_upload_active_rom_cmd(
     baud_rate: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<OstrichTransferSummary, String> {
-    let rom_bytes = {
-        let guard = super::lock_or_err(&state.memory, "memory")?;
-        let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        mem.as_slice().to_vec()
-    };
+    let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
+    let (rom_bytes, pre_rev, pre_sha) = snapshot_active_rom_with_rev(&state)?;
     let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
     let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
     let mut client = OstrichClient::new(transport);
-    client
+    let summary = client
         .write_range(bank, base_addr.unwrap_or(0), &rom_bytes)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let (_, post_rev, post_sha) = snapshot_active_rom_with_rev(&state)?;
+    if post_rev != pre_rev || post_sha != pre_sha {
+        return Err(format!(
+            "Active workspace ROM changed during Ostrich upload (started rev {pre_rev}, now rev {post_rev}); re-upload current ROM"
+        ));
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -664,18 +658,22 @@ pub async fn ostrich_verify_active_rom_cmd(
     baud_rate: Option<u32>,
     state: State<'_, AppState>,
 ) -> Result<OstrichVerifyReport, String> {
-    let rom_bytes = {
-        let guard = super::lock_or_err(&state.memory, "memory")?;
-        let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        mem.as_slice().to_vec()
-    };
+    let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
+    let (rom_bytes, pre_rev, pre_sha) = snapshot_active_rom_with_rev(&state)?;
     let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
     let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
     let mut client = OstrichClient::new(transport);
-    client
+    let report = client
         .verify_range(bank, base_addr.unwrap_or(0), &rom_bytes)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let (_, post_rev, post_sha) = snapshot_active_rom_with_rev(&state)?;
+    if post_rev != pre_rev || post_sha != pre_sha {
+        return Err(format!(
+            "Active workspace ROM changed during Ostrich verify (started rev {pre_rev}, now rev {post_rev}); re-verify current ROM"
+        ));
+    }
+    Ok(report)
 }
 
 // ---------------------------------------------------------------------------

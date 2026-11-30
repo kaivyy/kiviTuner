@@ -40,7 +40,7 @@ const Field: React.FC<{
   <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
     <span className="flex items-center gap-1.5">
       <span>{label}</span>
-      {hint && <span className="font-mono text-[10px] text-kiviSecondary">{hint}</span>}
+      {hint && <span className="font-sans text-[10px] text-kiviSecondary">{hint}</span>}
     </span>
     <input
       type="text"
@@ -48,7 +48,7 @@ const Field: React.FC<{
       aria-label={ariaLabel}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-32 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviInk"
+      className="w-32 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-sans text-kiviInk"
     />
   </label>
 );
@@ -204,7 +204,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
         </select>
       </div>
 
-      <div className="grid grid-cols-2 gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px] sm:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px] sm:grid-cols-4">
         <div>
           <span className="block text-kiviMuted">Start</span>
           <span className="text-kiviInk">
@@ -246,11 +246,11 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
                 {selectedMotoProfile.make} {selectedMotoProfile.model}
               </span>
             </div>
-            <span className="font-mono text-[10px] text-kiviMuted">
+            <span className="font-sans text-[10px] text-kiviMuted">
               {selectedMotoProfile.mcu} | {selectedMotoProfile.part_number}
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-1 font-mono text-[10px] text-kiviSecondary sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-1 font-sans text-[10px] text-kiviSecondary sm:grid-cols-2">
             <span>
               Read full ROM: 0x00000..={formatHexAddr(selectedMotoProfile.rom_size_bytes - 1, 5)}
             </span>
@@ -385,7 +385,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
           Configure Session
         </button>
         {sessionStatus && (
-          <span className="font-mono text-[10px] text-kiviSecondary">{sessionStatus}</span>
+          <span className="font-sans text-[10px] text-kiviSecondary">{sessionStatus}</span>
         )}
       </div>
     </section>
@@ -486,7 +486,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       />
       <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
         <span>
-          Type <code className="rounded bg-kiviElevated px-1 font-mono">{CONFIRM_WORD}</code> to
+          Type <code className="rounded bg-kiviElevated px-1 font-sans">{CONFIRM_WORD}</code> to
           enable
         </span>
         <input
@@ -494,7 +494,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
           aria-label="Flash confirmation word"
           value={confirmText}
           onChange={(e) => setConfirmText(e.target.value)}
-          className="w-28 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-kiviInk"
+          className="w-28 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-sans text-kiviInk"
         />
       </label>
       <button

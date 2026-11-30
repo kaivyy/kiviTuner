@@ -20,11 +20,15 @@ export const UpdateModal: React.FC = () => {
     error,
     checkForUpdates,
     downloadAndInstall,
+    cancelPending,
+    resetError,
     restartToApply,
   } = useUpdateStore();
 
   const currentVersion = info?.currentVersion ?? APP_VERSION;
   const latestVersion = info?.latestVersion ?? currentVersion;
+  const isManualPackageOutcome =
+    installOutcome?.mode === 'deb_package_ready' || installOutcome?.mode === 'package_opened';
 
   return (
     <FloatingWindow
@@ -42,7 +46,7 @@ export const UpdateModal: React.FC = () => {
       dock="center"
       closeLabel="Close Software Updates dialog"
       footer={
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviElevated px-4 py-2.5">
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-2.5">
           <a
             href={info?.releaseUrl ?? GITHUB_RELEASE_PAGE}
             target="_blank"
@@ -64,6 +68,30 @@ export const UpdateModal: React.FC = () => {
               <span>Check Again</span>
             </button>
 
+            {status === 'downloading' && (
+              <button
+                type="button"
+                onClick={cancelPending}
+                className="inline-flex items-center gap-1.5 rounded border border-kiviRed/50 bg-kiviRed/10 px-3 py-1.5 text-xs font-medium text-kiviRed hover:bg-kiviRed/20"
+              >
+                <span>Cancel</span>
+              </button>
+            )}
+
+            {status === 'error' && info?.updateAvailable && (
+              <button
+                type="button"
+                onClick={() => {
+                  resetError();
+                  void downloadAndInstall();
+                }}
+                className="inline-flex items-center gap-1.5 rounded bg-kiviAccent px-3 py-1.5 text-xs font-semibold text-kiviAccentFg hover:opacity-90"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Retry Download</span>
+              </button>
+            )}
+
             {status === 'available' && (
               <button
                 type="button"
@@ -75,14 +103,24 @@ export const UpdateModal: React.FC = () => {
               </button>
             )}
 
-            {status === 'ready-to-restart' && (
+            {status === 'ready-to-restart' && !isManualPackageOutcome && (
               <button
                 type="button"
                 onClick={() => void restartToApply()}
                 className="inline-flex items-center gap-1.5 rounded bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
               >
                 <RotateCw className="h-3.5 w-3.5" />
-                <span>Restart App Now</span>
+                <span>{installOutcome?.shouldExit ? 'Exit to Finish Update' : 'Restart App Now'}</span>
+              </button>
+            )}
+
+            {status === 'ready-to-restart' && isManualPackageOutcome && (
+              <button
+                type="button"
+                onClick={closeModal}
+                className="inline-flex items-center gap-1.5 rounded bg-kiviSurface border border-kiviBorder px-3 py-1.5 text-xs font-semibold text-kiviInk hover:bg-kiviBg"
+              >
+                <span>Done</span>
               </button>
             )}
           </div>
@@ -90,7 +128,7 @@ export const UpdateModal: React.FC = () => {
       }
     >
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4 text-xs text-kiviSecondary">
-        <div className="grid grid-cols-2 gap-2 rounded-md border border-kiviBorder bg-kiviBg p-3 font-mono text-[11px] tabular-nums">
+        <div className="grid grid-cols-2 gap-2 rounded-md border border-kiviBorder bg-kiviBg p-3 font-sans text-[11px] tabular-nums">
           <div>
             <div className="text-[10px] uppercase text-kiviMuted">Installed</div>
             <div className="mt-0.5 text-sm font-bold text-kiviInk">v{currentVersion}</div>
@@ -134,7 +172,7 @@ export const UpdateModal: React.FC = () => {
               </span>
             </div>
             {info.assetSize && (
-              <span className="font-mono text-[11px] text-kiviMuted tabular-nums">
+              <span className="font-sans text-[11px] text-kiviMuted tabular-nums">
                 {formatBytesMb(info.assetSize)}
               </span>
             )}
@@ -145,7 +183,7 @@ export const UpdateModal: React.FC = () => {
           <div className="space-y-1.5 rounded border border-kiviBorder bg-kiviBg p-3">
             <div className="flex items-center justify-between gap-2 text-[11px] text-kiviInk">
               <span className="truncate">{progress.phase}</span>
-              <span className="font-mono font-semibold text-kiviAccent tabular-nums">
+              <span className="font-sans font-semibold text-kiviAccent tabular-nums">
                 {progress.percent}%
               </span>
             </div>
@@ -156,7 +194,7 @@ export const UpdateModal: React.FC = () => {
               />
             </div>
             {progress.total && (
-              <div className="font-mono text-[10px] text-kiviMuted tabular-nums">
+              <div className="font-sans text-[10px] text-kiviMuted tabular-nums">
                 {formatBytesMb(progress.downloaded)} / {formatBytesMb(progress.total)}
               </div>
             )}
@@ -172,11 +210,15 @@ export const UpdateModal: React.FC = () => {
           </div>
         )}
 
+        <div className="rounded border border-kiviBorder/70 bg-kiviBg/60 px-3 py-2 text-[11px] text-kiviMuted">
+          User projects, ROM backups, preferences, and custom Blind V3 rulepacks are preserved during upgrades.
+        </div>
+
         <div className="flex flex-1 flex-col rounded border border-kiviBorder bg-kiviBg p-3">
           <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wide text-kiviMuted">
             Release Notes
           </div>
-          <pre className="flex-1 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-kiviSecondary">
+          <pre className="flex-1 whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-kiviSecondary">
             {info?.releaseNotes?.trim() ||
               'Click "Check Again" to fetch the newest release notes and installer assets.'}
           </pre>

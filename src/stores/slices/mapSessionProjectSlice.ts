@@ -69,6 +69,28 @@ import {
   type StoreSet,
 } from '../mapStoreState.ts';
 
+function buildSavedDesktopMetaPatch(
+  savedMeta: ReturnType<typeof desktopDocMeta.get>
+): Partial<MapStoreState> {
+  return {
+    maps: savedMeta?.maps ?? [],
+    xdfPatches: savedMeta?.xdfPatches ?? [],
+    xdfChecksums: savedMeta?.xdfChecksums ?? [],
+    xdfFunctions: savedMeta?.xdfFunctions ?? [],
+    ...extractExtendedXdfMeta(savedMeta),
+    checksumStatus: savedMeta?.checksumStatus ?? null,
+    checksumAlgorithmId: savedMeta?.checksumAlgorithmId ?? null,
+    checksumAlgorithmName: savedMeta?.checksumAlgorithmName ?? null,
+    checksumNotice: savedMeta?.checksumNotice ?? null,
+    checksumCoverage: savedMeta?.checksumCoverage ?? 'unverified',
+    flasherMayBeRequired: savedMeta?.flasherMayBeRequired ?? false,
+    verificationVerdict: savedMeta?.verificationVerdict ?? null,
+    memoryMap: savedMeta?.memoryMap ?? null,
+    coupledLinks: savedMeta?.coupledLinks ?? [],
+    projectCommits: savedMeta?.projectCommits ?? [],
+  };
+}
+
 export function createSessionAndProjectSlice(
   set: StoreSet,
   get: StoreGet,
@@ -123,8 +145,10 @@ export function createSessionAndProjectSlice(
       ...EMPTY_XDF_EXTENDED_META,
       selectedMapId: null,
       baseAddress: null,
+      checksumStatus: null,
       checksumAlgorithmId: null,
       checksumAlgorithmName: null,
+      checksumNotice: null,
       checksumCoverage: 'unverified',
       flasherMayBeRequired: false,
       verificationVerdict: null,
@@ -197,26 +221,18 @@ export function createSessionAndProjectSlice(
       const summary = await bridgeSwitchRomDocument(docId);
       if (myDocSeq !== rt.docOpSeq || !summary) return;
       const savedMeta = summary.active_doc_id ? desktopDocMeta.get(summary.active_doc_id) : undefined;
-      const nextMaps = savedMeta?.maps ?? [];
+      const metaPatch = buildSavedDesktopMetaPatch(savedMeta);
+      const nextMaps = metaPatch.maps ?? [];
       set((s) => ({
         ...EMPTY_ROM_FIELDS,
         ...applySessionSummaryState(summary, savedMeta?.selectedMapId ?? null),
-        maps: nextMaps,
-        xdfPatches: savedMeta?.xdfPatches ?? [],
-        xdfChecksums: savedMeta?.xdfChecksums ?? [],
-        xdfFunctions: savedMeta?.xdfFunctions ?? [],
-        ...extractExtendedXdfMeta(savedMeta),
-        checksumAlgorithmId: savedMeta?.checksumAlgorithmId ?? null,
-        checksumAlgorithmName: savedMeta?.checksumAlgorithmName ?? null,
-        checksumCoverage: savedMeta?.checksumCoverage ?? 'unverified',
-        flasherMayBeRequired: savedMeta?.flasherMayBeRequired ?? false,
-        verificationVerdict: savedMeta?.verificationVerdict ?? null,
-        memoryMap: savedMeta?.memoryMap ?? null,
-        coupledLinks: savedMeta?.coupledLinks ?? [],
-        projectCommits: savedMeta?.projectCommits ?? [],
+        ...metaPatch,
         romRevision: s.romRevision + 1,
       }));
       void hydrateAndSyncMaps(nextMaps, null, summary.active_doc_id, myDocSeq, myDefSeq);
+      if (metaPatch.checksumStatus === null && summary.loaded) {
+        void get().verifyChecksum();
+      }
       void get().refreshSafetyOverview();
       return;
     }
@@ -236,8 +252,10 @@ export function createSessionAndProjectSlice(
       romData: slot.romData,
       originalRomData: slot.originalRomData,
       hashes: slot.hashes,
+      checksumStatus: slot.checksumStatus,
       checksumAlgorithmId: slot.checksumAlgorithmId,
       checksumAlgorithmName: slot.checksumAlgorithmName,
+      checksumNotice: slot.checksumNotice,
       checksumCoverage: slot.checksumCoverage,
       flasherMayBeRequired: slot.flasherMayBeRequired,
       verificationVerdict: slot.verificationVerdict,
@@ -253,6 +271,9 @@ export function createSessionAndProjectSlice(
     void hydrateAndSyncMaps(slot.maps, slot.romData, slot.id, myDocSeq, myDefSeq);
     if (slot.baseAddress !== null) {
       get().setRomBaseAddress(slot.baseAddress);
+    }
+    if (slot.checksumStatus === null) {
+      void get().verifyChecksum();
     }
     void get().refreshSafetyOverview();
   },
@@ -279,26 +300,18 @@ export function createSessionAndProjectSlice(
       const summary = await bridgeCloseRomDocument(docId);
       if (myDocSeq !== rt.docOpSeq || !summary) return;
       const savedMeta = summary.active_doc_id ? desktopDocMeta.get(summary.active_doc_id) : undefined;
-      const nextMaps = savedMeta?.maps ?? [];
+      const metaPatch = buildSavedDesktopMetaPatch(savedMeta);
+      const nextMaps = metaPatch.maps ?? [];
       set((s) => ({
         ...EMPTY_ROM_FIELDS,
         ...applySessionSummaryState(summary, savedMeta?.selectedMapId ?? null),
-        maps: nextMaps,
-        xdfPatches: savedMeta?.xdfPatches ?? [],
-        xdfChecksums: savedMeta?.xdfChecksums ?? [],
-        xdfFunctions: savedMeta?.xdfFunctions ?? [],
-        ...extractExtendedXdfMeta(savedMeta),
-        checksumAlgorithmId: savedMeta?.checksumAlgorithmId ?? null,
-        checksumAlgorithmName: savedMeta?.checksumAlgorithmName ?? null,
-        checksumCoverage: savedMeta?.checksumCoverage ?? 'unverified',
-        flasherMayBeRequired: savedMeta?.flasherMayBeRequired ?? false,
-        verificationVerdict: savedMeta?.verificationVerdict ?? null,
-        memoryMap: savedMeta?.memoryMap ?? null,
-        coupledLinks: savedMeta?.coupledLinks ?? [],
-        projectCommits: savedMeta?.projectCommits ?? [],
+        ...metaPatch,
         romRevision: s.romRevision + 1,
       }));
       void hydrateAndSyncMaps(nextMaps, null, summary.active_doc_id, myDocSeq, myDefSeq);
+      if (metaPatch.checksumStatus === null && summary.loaded) {
+        void get().verifyChecksum();
+      }
       return;
     }
 
@@ -336,8 +349,10 @@ export function createSessionAndProjectSlice(
       originalRomData: next.originalRomData,
       hashes: next.hashes,
       romBaseAddress: next.baseAddress,
+      checksumStatus: next.checksumStatus,
       checksumAlgorithmId: next.checksumAlgorithmId,
       checksumAlgorithmName: next.checksumAlgorithmName,
+      checksumNotice: next.checksumNotice,
       checksumCoverage: next.checksumCoverage,
       flasherMayBeRequired: next.flasherMayBeRequired,
       verificationVerdict: next.verificationVerdict,
@@ -351,6 +366,9 @@ export function createSessionAndProjectSlice(
       activeDocId: next.id,
     });
     void hydrateAndSyncMaps(next.maps, next.romData, next.id, myDocSeq, myDefSeq);
+    if (next.checksumStatus === null) {
+      void get().verifyChecksum();
+    }
   },
 
   closeActiveRom: async () => {
@@ -396,18 +414,37 @@ export function createSessionAndProjectSlice(
     const myDocSeq = rt.docOpSeq;
     const summary = await bridgeGetRomSessionSummary();
     if (myDocSeq !== rt.docOpSeq || !summary) return;
+    const curState = get();
+    const docChangedBefore = summary.active_doc_id !== curState.activeDocId;
     let backendMaps: MapDef[] | null = null;
-    if (get().maps.length === 0 && summary.map_count > 0) {
+    if (
+      summary.map_count > 0 &&
+      (docChangedBefore || curState.maps.length === 0 || curState.maps.length !== summary.map_count)
+    ) {
       backendMaps = await bridgeGetWorkspaceMaps();
       if (myDocSeq !== rt.docOpSeq) return;
     }
+    const savedMeta =
+      docChangedBefore && summary.active_doc_id
+        ? desktopDocMeta.get(summary.active_doc_id)
+        : undefined;
     set((s) => {
       const sameDoc = summary.active_doc_id === s.activeDocId;
       const sameHash =
         Boolean(summary.hashes?.sha256) && summary.hashes?.sha256 === s.hashes?.sha256;
       const preserveChecksum = sameDoc && sameHash;
+      const nextMaps =
+        backendMaps && backendMaps.length > 0 && (!sameDoc || s.maps.length !== summary.map_count)
+          ? backendMaps
+          : !sameDoc && savedMeta
+            ? savedMeta.maps
+            : s.maps;
       return {
-        ...applySessionSummaryState(summary, s.selectedMapId),
+        ...applySessionSummaryState(
+          summary,
+          sameDoc ? s.selectedMapId : savedMeta?.selectedMapId ?? nextMaps[0]?.id ?? null
+        ),
+        maps: nextMaps,
         ...(preserveChecksum
           ? {
               checksumStatus: s.checksumStatus,
@@ -417,13 +454,16 @@ export function createSessionAndProjectSlice(
               checksumCoverage: s.checksumCoverage,
               flasherMayBeRequired: s.flasherMayBeRequired,
             }
-          : {}),
-        ...(backendMaps && backendMaps.length > 0 && s.maps.length === 0
-          ? {
-              maps: backendMaps,
-              selectedMapId: s.selectedMapId ?? backendMaps[0]?.id ?? null,
-            }
-          : {}),
+          : !sameDoc && savedMeta
+            ? buildSavedDesktopMetaPatch(savedMeta)
+            : {
+                checksumStatus: null,
+                checksumAlgorithmId: null,
+                checksumAlgorithmName: null,
+                checksumNotice: null,
+                checksumCoverage: 'unverified' as const,
+                flasherMayBeRequired: false,
+              }),
         romRevision: sameDoc && sameHash ? s.romRevision : s.romRevision + 1,
       };
     });
@@ -507,6 +547,7 @@ export function createSessionAndProjectSlice(
           undoStatus: res.undo,
           projectCommits: res.commits,
           checksumStatus: null,
+          checksumNotice: null,
           romRevision: s.romRevision + 1,
           ...(refreshed !== undefined && selectedMap && s.selectedMapId === selectedMap.id
             ? { activeMatrix: refreshed, rawMatrix: nextRaw ?? null }
@@ -514,6 +555,7 @@ export function createSessionAndProjectSlice(
         }));
         saveDesktopDocMeta(get());
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        void get().verifyChecksum();
         return true;
       }
 
@@ -533,6 +575,10 @@ export function createSessionAndProjectSlice(
         slot.romData = nextRom;
         slot.hashes = hashes;
       }
+      if (slot) {
+        slot.checksumStatus = null;
+        slot.checksumNotice = null;
+      }
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
       const nextMatrix = selectedMap
         ? extractMatrixFromRom(nextRom, selectedMap, state.maps)
@@ -544,6 +590,7 @@ export function createSessionAndProjectSlice(
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -551,6 +598,7 @@ export function createSessionAndProjectSlice(
         rawMatrix: nextRaw,
       });
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
+      void get().verifyChecksum();
       return true;
     });
   },
@@ -628,8 +676,10 @@ export function createSessionAndProjectSlice(
       ...extMeta,
       selectedMapId: parsed.maps[0]?.id ?? null,
       baseAddress: parsed.baseAddress,
+      checksumStatus: null,
       checksumAlgorithmId: null,
       checksumAlgorithmName: null,
+      checksumNotice: null,
       checksumCoverage: 'unverified',
       flasherMayBeRequired: false,
       verificationVerdict: null,
@@ -710,12 +760,15 @@ export function createSessionAndProjectSlice(
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           checksumStatus: null,
+          checksumNotice: null,
           romRevision: s.romRevision + 1,
           ...(refreshed !== undefined && s.selectedMapId === targetMap.id
             ? { activeMatrix: refreshed, rawMatrix: nextRaw ?? null }
             : {}),
         }));
+        saveDesktopDocMeta(get());
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        void get().verifyChecksum();
         return true;
       }
 
@@ -749,10 +802,15 @@ export function createSessionAndProjectSlice(
         activeSlot.romData = nextRom;
         activeSlot.hashes = hashes;
       }
+      if (activeSlot) {
+        activeSlot.checksumStatus = null;
+        activeSlot.checksumNotice = null;
+      }
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         undoStatus: toBrowserUndoStatus(activeSlot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -761,6 +819,7 @@ export function createSessionAndProjectSlice(
           : {}),
       }));
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
+      void get().verifyChecksum();
       return true;
     });
   },
@@ -802,11 +861,17 @@ export function createSessionAndProjectSlice(
         rt.verifySeq += 1;
         const selectedId =
           outcome.maps.length > 0 ? outcome.maps[0].id : get().selectedMapId;
+        const importedChecksums = Boolean(
+          xdfPayloadSource?.checksums && xdfPayloadSource.checksums.length > 0
+        );
+        const shouldResetChecksum =
+          !outcome.loaded_rom && !outcome.loaded_project && importedChecksums;
         set((s) => ({
           ...(outcome.loaded_rom || outcome.loaded_project ? EMPTY_ROM_FIELDS : {}),
           ...applySessionSummaryState(outcome.session, selectedId),
           maps: outcome.loaded_definitions || outcome.loaded_project || outcome.maps.length > 0 ? outcome.maps : s.maps,
           ...smartXdfFields,
+          ...(shouldResetChecksum ? { checksumStatus: null, checksumNotice: null } : {}),
           verificationVerdict: outcome.verification ?? s.verificationVerdict,
           romRevision: s.romRevision + 1,
           mapsRevision: s.mapsRevision + (outcome.loaded_definitions ? 1 : 0),
@@ -814,6 +879,9 @@ export function createSessionAndProjectSlice(
         }));
         saveDesktopDocMeta(get());
         void hydrateAndSyncMaps(get().maps, null, outcome.session.active_doc_id, myDocSeq, myDefSeq);
+        if (shouldResetChecksum) {
+          void get().verifyChecksum();
+        }
         void get().refreshSafetyOverview();
         return outcome;
       }
@@ -853,6 +921,7 @@ export function createSessionAndProjectSlice(
         const localXdfPatches = outcome.localXdfMeta?.patches;
         const localXdfChecksums = outcome.localXdfMeta?.checksums;
         const localXdfFunctions = outcome.localXdfMeta?.functions;
+        const importedBrowserChecksums = Boolean(localXdfChecksums && localXdfChecksums.length > 0);
         if (slot) {
           slot.maps = outcome.maps;
           slot.selectedMapId = outcome.maps[0]?.id ?? null;
@@ -861,6 +930,10 @@ export function createSessionAndProjectSlice(
           if (localXdfChecksums) slot.xdfChecksums = localXdfChecksums;
           if (localXdfFunctions) slot.xdfFunctions = localXdfFunctions;
           Object.assign(slot, smartXdfFields);
+          if (importedBrowserChecksums) {
+            slot.checksumStatus = null;
+            slot.checksumNotice = null;
+          }
         }
         set((s) => ({
           maps: outcome.maps,
@@ -870,6 +943,7 @@ export function createSessionAndProjectSlice(
           ...(localXdfChecksums ? { xdfChecksums: localXdfChecksums } : {}),
           ...(localXdfFunctions ? { xdfFunctions: localXdfFunctions } : {}),
           ...smartXdfFields,
+          ...(importedBrowserChecksums ? { checksumStatus: null, checksumNotice: null } : {}),
           mapsRevision: s.mapsRevision + 1,
           workspaceRevision: s.workspaceRevision + 1,
           activeMatrix: null,
@@ -879,6 +953,9 @@ export function createSessionAndProjectSlice(
         await hydrateAndSyncMaps(outcome.maps, romBytes, activeDocId, myDocSeq, myDefSeq);
         if (rt.docOpSeq !== myDocSeq || get().activeDocId !== activeDocId) {
           return outcome;
+        }
+        if (importedBrowserChecksums && (romBytes || get().romLoaded)) {
+          void get().verifyChecksum();
         }
       } else if (outcome.verification || outcome.signature_match !== undefined) {
         set((s) => ({

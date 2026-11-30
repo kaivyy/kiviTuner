@@ -679,7 +679,7 @@ export const SupercarCluster: React.FC<SupercarClusterProps> = ({ latestFrame, h
   };
 
   return (
-    <div className="space-y-3 font-mono">
+    <div className="space-y-3 font-sans">
       {isWideCockpit ? (
         <div className="grid grid-cols-[216px_minmax(340px,1fr)_216px] items-stretch gap-3">
           {renderLeftWingPods()}

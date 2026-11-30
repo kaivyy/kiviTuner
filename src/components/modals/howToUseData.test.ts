@@ -98,6 +98,8 @@ test('filterTutorialChapters matches real workflows and handles empty/missing qu
 
   const checksum = filterTutorialChapters(TUTORIAL_CHAPTERS, 'checksum');
   assert.ok(checksum.some((c) => c.id === 'diff-checksum'));
+  assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'mss54 plugin').some((c) => c.id === 'diff-checksum'));
+  assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'sid209').some((c) => c.id === 'diff-checksum'));
 
   assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'phf').some((c) => c.id === 'workspace'));
   assert.ok(filterTutorialChapters(TUTORIAL_CHAPTERS, 'capability').some((c) => c.id === 'telemetry-ecu'));

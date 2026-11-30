@@ -193,7 +193,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
         data-testid="heatmap-lookup-strip"
         className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviBg/60 px-2.5 py-1.5 text-[11px]"
       >
-        <span className="font-mono text-kiviSecondary">
+        <span className="font-sans text-kiviSecondary">
           Lookup Enum ({lookupTable.title || lookupTable.id}) — arbitrary entry disabled:
         </span>
         <select
@@ -224,7 +224,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
               }
             });
           }}
-          className="h-7 rounded border border-kiviBorder bg-kiviSurface px-2 font-mono text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+          className="h-7 rounded border border-kiviBorder bg-kiviSurface px-2 font-sans text-[11px] text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
         >
           <option value="">Pick enum value for selection...</option>
           {lookupTable.entries.map((entry, idx) => (
@@ -245,7 +245,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
         fillHeight ? 'min-h-0 flex-1' : 'max-h-[540px]'
       }`}
     >
-      <table className="w-max min-w-full border-collapse text-center font-mono text-xs">
+      <table className="w-max min-w-full border-collapse text-center font-sans text-xs">
         <thead>
           <tr>
             <th

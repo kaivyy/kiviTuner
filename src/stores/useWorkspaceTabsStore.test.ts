@@ -78,7 +78,14 @@ test('syncMapTab respects forceKind so switching from split_3d back to 2D table 
   s.getState().syncMapTab(fuelMap, 'map-3d', true);
   assert.strictEqual(s.getState().tabs.find((t) => t.id === 'map:fuel_main')?.kind, 'map-3d');
 
+  // Must emit a single atomic store update so active pill never glitches between renders
+  let emitCount = 0;
+  const unsub = s.subscribe(() => {
+    emitCount += 1;
+  });
   s.getState().syncMapTab(fuelMap, 'map-table', true);
+  unsub();
+  assert.strictEqual(emitCount, 1);
   assert.strictEqual(s.getState().tabs.find((t) => t.id === 'map:fuel_main')?.kind, 'map-table');
   s.getState().reset();
 });

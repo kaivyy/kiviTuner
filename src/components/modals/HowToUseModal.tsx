@@ -54,7 +54,7 @@ const HowToUseBody: React.FC<{
         type="text"
         value={searchQuery}
         onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="Cari topik (ELM327, Hex, 1x1)..."
+        placeholder="Cari topik (51 OEM, Plugin, Split 3D, ELM327, 1x1)..."
         className="w-full rounded-md border border-kiviBorder/70 bg-kiviBg py-1.5 pl-8 pr-7 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent"
       />
       {searchQuery && (
@@ -125,7 +125,7 @@ const HowToUseBody: React.FC<{
       ) : (
         <div
           data-testid="guide-compact-nav-card"
-          className="flex shrink-0 flex-col gap-1.5 border-b border-kiviBorder bg-kiviBg px-3 pt-2.5 pb-1.5"
+          className="flex shrink-0 flex-col gap-1.5 border-b border-kiviBorder bg-kiviSurface px-3 pt-2.5 pb-1.5"
         >
           {searchBox}
           <HorizontalScrollStrip
@@ -251,7 +251,7 @@ const HowToUseBody: React.FC<{
                     <span className="inline-flex items-center gap-0.5">
                       {sc.keys.map((k, kIdx) => (
                         <React.Fragment key={kIdx}>
-                          <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1 font-mono text-[10px] font-bold text-kiviInk">
+                          <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1 font-sans text-[10px] font-bold text-kiviInk">
                             {k}
                           </kbd>
                           {kIdx < sc.keys.length - 1 && <span className="text-kiviMuted">+</span>}
@@ -287,7 +287,7 @@ const HowToUseFooter: React.FC<{
 }> = ({ activeChapter, prevId, nextId, onSelectChapter, onClose }) => {
   const { width } = useFloatingWindowContext();
   return (
-    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-kiviBorder bg-kiviBg px-4 py-2 text-[11px] text-kiviMuted">
+    <div className="flex shrink-0 items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-2 text-[11px] text-kiviMuted">
       <div className="flex items-center gap-3 tabular-nums">
         <span>Bab {activeChapter ? activeChapter.index : 0} / {TUTORIAL_CHAPTERS.length}</span>
         {width >= 520 && (
@@ -360,7 +360,7 @@ export const HowToUseModal: React.FC<HowToUseModalProps> = ({ isOpen, onClose, s
       titleId="how-to-use-modal-title"
       badge="Panduan Interaktif"
       icon={<BookOpen className="h-4 w-4" aria-hidden="true" />}
-      titlebarTone="sidebar"
+      titlebarTone="surface"
       defaultWidth={spec.width}
       defaultHeight={spec.height}
       minWidth={spec.minWidth}
