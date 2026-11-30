@@ -118,7 +118,7 @@ struct ParseState {
     active_region: Option<RegionDraft>,
 }
 
-#[derive(Copy, Clone)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 enum TextField {
     BaseOffset,
     Title,
@@ -173,7 +173,10 @@ fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDra
             }
             b"DATASIZEBITS" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
-                    Some(bits) => reg.data_bits = bits,
+                    Some(bits) => {
+                        reg.data_bits = bits;
+                        reg.invalid_width = None;
+                    }
                     None => {
                         reg.invalid_width = Some(format!("unsupported datasizebits '{v}'"));
                     }
@@ -181,7 +184,10 @@ fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDra
             }
             b"STORESIZEBITS" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
-                    Some(bits) => reg.sum_bits = bits,
+                    Some(bits) => {
+                        reg.sum_bits = bits;
+                        reg.invalid_width = None;
+                    }
                     None => {
                         reg.invalid_width = Some(format!("unsupported storesizebits '{v}'"));
                     }
@@ -189,7 +195,10 @@ fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDra
             }
             b"DATASIZE" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
-                    Some(bits) => reg.data_bits = bits,
+                    Some(bits) => {
+                        reg.data_bits = bits;
+                        reg.invalid_width = None;
+                    }
                     None => {
                         reg.invalid_width = Some(format!("unsupported datasize '{v}'"));
                     }
@@ -197,7 +206,10 @@ fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDra
             }
             b"SUMSIZE" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
-                    Some(bits) => reg.sum_bits = bits,
+                    Some(bits) => {
+                        reg.sum_bits = bits;
+                        reg.invalid_width = None;
+                    }
                     None => {
                         reg.invalid_width = Some(format!("unsupported sumsize '{v}'"));
                     }
@@ -283,12 +295,14 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
     let mut base_subtract = false;
     let mut cur: Option<ParseState> = None;
     let mut field: Option<TextField> = None;
+    let mut field_buf = String::new();
     let mut specs = Vec::new();
 
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(ref e)) => {
                 let tag = e.name().into_inner().to_ascii_uppercase();
+                let prev_field = field;
                 match tag.as_slice() {
                     b"BASEOFFSET" => {
                         apply_base_offset_attrs(e, &mut base_offset, &mut base_subtract);
@@ -364,6 +378,9 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
                     b"FILENAME" if cur.is_some() => field = Some(TextField::Filename),
                     _ => {}
                 }
+                if field != prev_field {
+                    field_buf.clear();
+                }
             }
             Ok(Event::Empty(ref e)) => {
                 let tag = e.name().into_inner().to_ascii_uppercase();
@@ -382,98 +399,120 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
                 }
             }
             Ok(Event::Text(ref e)) => {
-                let Some(f) = field else {
-                    buf.clear();
-                    continue;
-                };
-                let txt = e.unescape().map_err(|err| err.to_string())?;
-                if matches!(f, TextField::BaseOffset) {
-                    if let Some(parsed) = parse_xdf_signed(&txt) {
-                        base_offset = parsed;
-                    }
-                    buf.clear();
-                    continue;
+                if field.is_some() {
+                    let txt = e.unescape().map_err(|err| err.to_string())?;
+                    field_buf.push_str(&txt);
                 }
-                if let Some(ref mut cs) = cur {
-                    match f {
-                        TextField::Title => cs.name.push_str(&txt),
-                        TextField::PluginModuleId => cs.plugin_module_id = txt.trim().to_string(),
-                        TextField::Filename => cs.filename = txt.trim().to_string(),
-                        TextField::DataStart => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                if let Some(v) = parse_xdf_usize(&txt) {
-                                    reg.start_address = v;
-                                }
-                            }
-                        }
-                        TextField::DataEnd => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                if let Some(v) = parse_xdf_usize(&txt) {
-                                    reg.end_address = v;
-                                }
-                            }
-                        }
-                        TextField::StoreAddress => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                if let Some(v) = parse_xdf_usize(&txt) {
-                                    reg.store_address = v;
-                                }
-                            }
-                        }
-                        TextField::DataSize => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                match parse_xdf_usize(&txt).and_then(normalize_checksum_byte_or_bit_size) {
-                                    Some(bits) => reg.data_bits = bits,
-                                    None => reg.invalid_width = Some(format!("unsupported datasize '{txt}'")),
-                                }
-                            }
-                        }
-                        TextField::DataSizeBits => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                match parse_xdf_usize(&txt).and_then(normalize_checksum_exact_bits) {
-                                    Some(bits) => reg.data_bits = bits,
-                                    None => {
-                                        reg.invalid_width = Some(format!("unsupported datasizebits '{txt}'"))
-                                    }
-                                }
-                            }
-                        }
-                        TextField::SumSize => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                match parse_xdf_usize(&txt).and_then(normalize_checksum_byte_or_bit_size) {
-                                    Some(bits) => reg.sum_bits = bits,
-                                    None => reg.invalid_width = Some(format!("unsupported sumsize '{txt}'")),
-                                }
-                            }
-                        }
-                        TextField::StoreSizeBits => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                match parse_xdf_usize(&txt).and_then(normalize_checksum_exact_bits) {
-                                    Some(bits) => reg.sum_bits = bits,
-                                    None => {
-                                        reg.invalid_width = Some(format!("unsupported storesizebits '{txt}'"))
-                                    }
-                                }
-                            }
-                        }
-                        TextField::CalculationMethod => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                reg.calculation_method = txt.trim().to_string();
-                            }
-                        }
-                        TextField::Flags => {
-                            if let Some(ref mut reg) = cs.active_region {
-                                if let Some(v) = parse_xdf_usize(&txt) {
-                                    reg.little_endian = (v & 0x02) != 0;
-                                }
-                            }
-                        }
-                        TextField::BaseOffset => {}
-                    }
+            }
+            Ok(Event::CData(ref e)) => {
+                if field.is_some() {
+                    field_buf.push_str(&String::from_utf8_lossy(e.as_ref()));
                 }
             }
             Ok(Event::End(ref e)) => {
                 let tag = e.name().into_inner().to_ascii_uppercase();
+                if let Some(active_field) = field {
+                    let txt = field_buf.as_str();
+                    match active_field {
+                        TextField::BaseOffset => {
+                            if let Some(parsed) = parse_xdf_signed(txt) {
+                                base_offset = parsed;
+                            }
+                        }
+                        _ if cur.is_some() => {
+                            let cs = cur.as_mut().expect("checked");
+                            match active_field {
+                                TextField::Title => cs.name.push_str(txt),
+                                TextField::PluginModuleId => cs.plugin_module_id = txt.trim().to_string(),
+                                TextField::Filename => cs.filename = txt.trim().to_string(),
+                                TextField::DataStart => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        if let Some(v) = parse_xdf_usize(txt) {
+                                            reg.start_address = v;
+                                        }
+                                    }
+                                }
+                                TextField::DataEnd => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        if let Some(v) = parse_xdf_usize(txt) {
+                                            reg.end_address = v;
+                                        }
+                                    }
+                                }
+                                TextField::StoreAddress => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        if let Some(v) = parse_xdf_usize(txt) {
+                                            reg.store_address = v;
+                                        }
+                                    }
+                                }
+                                TextField::DataSize => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        match parse_xdf_usize(txt).and_then(normalize_checksum_byte_or_bit_size) {
+                                            Some(bits) => {
+                                                reg.data_bits = bits;
+                                                reg.invalid_width = None;
+                                            }
+                                            None => reg.invalid_width = Some(format!("unsupported datasize '{txt}'")),
+                                        }
+                                    }
+                                }
+                                TextField::DataSizeBits => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        match parse_xdf_usize(txt).and_then(normalize_checksum_exact_bits) {
+                                            Some(bits) => {
+                                                reg.data_bits = bits;
+                                                reg.invalid_width = None;
+                                            }
+                                            None => {
+                                                reg.invalid_width = Some(format!("unsupported datasizebits '{txt}'"))
+                                            }
+                                        }
+                                    }
+                                }
+                                TextField::SumSize => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        match parse_xdf_usize(txt).and_then(normalize_checksum_byte_or_bit_size) {
+                                            Some(bits) => {
+                                                reg.sum_bits = bits;
+                                                reg.invalid_width = None;
+                                            }
+                                            None => reg.invalid_width = Some(format!("unsupported sumsize '{txt}'")),
+                                        }
+                                    }
+                                }
+                                TextField::StoreSizeBits => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        match parse_xdf_usize(txt).and_then(normalize_checksum_exact_bits) {
+                                            Some(bits) => {
+                                                reg.sum_bits = bits;
+                                                reg.invalid_width = None;
+                                            }
+                                            None => {
+                                                reg.invalid_width = Some(format!("unsupported storesizebits '{txt}'"))
+                                            }
+                                        }
+                                    }
+                                }
+                                TextField::CalculationMethod => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        reg.calculation_method = txt.trim().to_string();
+                                    }
+                                }
+                                TextField::Flags => {
+                                    if let Some(ref mut reg) = cs.active_region {
+                                        if let Some(v) = parse_xdf_usize(txt) {
+                                            reg.little_endian = (v & 0x02) != 0;
+                                        }
+                                    }
+                                }
+                                TextField::BaseOffset => {}
+                            }
+                        }
+                        _ => {}
+                    }
+                    field_buf.clear();
+                }
                 match tag.as_slice() {
                     b"BASEOFFSET"
                     | b"TITLE"
@@ -699,18 +738,22 @@ pub fn compute_xdf_checksum_u64(rom: &[u8], spec: &XdfChecksumSpec) -> Result<u6
         return Err(format!("unsupported data_bits {}", spec.data_bits));
     }
     let data_bytes = (spec.data_bits / 8) as usize;
-    let payload = collect_non_store_bytes(
-        rom,
-        spec.start_address,
-        spec.end_address,
-        store_start,
-        store_end_excl,
-    );
-
     let val: u64 = match method {
-        XdfCalcMethod::Crc16Ccitt => (crc16_ccitt(&payload) as u64) & sum_mask,
-        XdfCalcMethod::Crc16Arc => (crc16_arc(&payload, 0) as u64) & sum_mask,
-        XdfCalcMethod::Crc32Ieee => (compute_crc32(&payload) as u64) & sum_mask,
+        XdfCalcMethod::Crc16Ccitt | XdfCalcMethod::Crc16Arc | XdfCalcMethod::Crc32Ieee => {
+            let payload = collect_non_store_bytes(
+                rom,
+                spec.start_address,
+                spec.end_address,
+                store_start,
+                store_end_excl,
+            );
+            match method {
+                XdfCalcMethod::Crc16Ccitt => (crc16_ccitt(&payload) as u64) & sum_mask,
+                XdfCalcMethod::Crc16Arc => (crc16_arc(&payload, 0) as u64) & sum_mask,
+                XdfCalcMethod::Crc32Ieee => (compute_crc32(&payload) as u64) & sum_mask,
+                _ => unreachable!(),
+            }
+        }
         XdfCalcMethod::Sum
         | XdfCalcMethod::TwosComplement
         | XdfCalcMethod::OnesComplement
@@ -775,9 +818,12 @@ pub fn repair_xdf_checksums(
     specs: &[XdfChecksumSpec],
 ) -> Result<(Vec<u8>, Vec<XdfChecksumResult>), String> {
     let mut out = rom.to_vec();
-    for spec in specs {
-        let computed = compute_xdf_checksum_u64(&out, spec)?;
-        write_word_u64(&mut out, spec.store_address, spec.sum_bits, spec.little_endian, computed)?;
+    let passes = if specs.len() > 1 { 2 } else { 1 };
+    for _ in 0..passes {
+        for spec in specs {
+            let computed = compute_xdf_checksum_u64(&out, spec)?;
+            write_word_u64(&mut out, spec.store_address, spec.sum_bits, spec.little_endian, computed)?;
+        }
     }
     let mut results = Vec::with_capacity(specs.len());
     for spec in specs {
@@ -817,5 +863,34 @@ mod tests {
         let (repaired, res) = repair_xdf_checksums(&rom, &specs).expect("repair");
         assert!(res[0].ok);
         assert_eq!(u16::from_le_bytes([repaired[0x0E], repaired[0x0F]]), 14);
+    }
+
+    #[test]
+    fn parses_cdata_entities_and_repairs_nested_regions_in_two_passes() {
+        let xml = r#"
+        <XDFFORMAT version="1.70">
+          <XDFCHECKSUM uniqueid="0xC1">
+            <title><![CDATA[Outer & Main]]></title>
+            <REGION>
+              <datastart>0x00</datastart>
+              <dataend>0x0F</dataend>
+              <storeaddress>0x0E</storeaddress>
+              <datasize>8</datasize>
+              <sumsize>16</sumsize>
+              <calculationmethod><![CDATA[SUM1.0]]></calculationmethod>
+            </REGION>
+          </XDFCHECKSUM>
+          <XDFCHECKSUM uniqueid="0xC2">
+            <title>Inner Block</title>
+            <REGION datastart="0x00" dataend="0x07" storeaddress="0x06" datasize="8" sumsize="16" calculationmethod="SUM1.0" />
+          </XDFCHECKSUM>
+        </XDFFORMAT>
+        "#;
+        let specs = parse_xdf_checksums(xml).expect("parse nested");
+        assert_eq!(specs.len(), 2);
+        assert_eq!(specs[0].name, "Outer & Main");
+        let rom = vec![2u8; 16];
+        let (_repaired, res) = repair_xdf_checksums(&rom, &specs).expect("two-pass repair");
+        assert!(res.iter().all(|r| r.ok), "both outer and inner checksums must converge: {res:?}");
     }
 }

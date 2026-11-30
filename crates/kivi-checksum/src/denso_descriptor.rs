@@ -169,7 +169,13 @@ pub fn verify_descriptor_checksums(
     rom: &[u8],
     entries: &[DescriptorEntry],
 ) -> Result<bool, DescriptorError> {
+    if all_checksums_disabled(entries) {
+        return Ok(true);
+    }
     for entry in entries {
+        if entry.start == 0 && entry.end == 0 && entry.stored == DISABLED_MAGIC {
+            continue;
+        }
         let excl = validate(rom, entry)?;
         if entry.stored == DISABLED_MAGIC {
             continue;
@@ -352,8 +358,10 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
         if eff_end <= start as usize || eff_end > rom.len() || !eff_end.is_multiple_of(4) {
             return None;
         }
-        let mut sum = prefix[eff_end / 4].wrapping_sub(prefix[start as usize / 4]);
+        let std_sum = prefix[eff_end / 4].wrapping_sub(prefix[start as usize / 4]);
+        let std_ok = std_sum.wrapping_add(stored) == DISABLED_MAGIC;
         // Account for Subaru SH705x Diesel self-reference word overrides when validating table integrity.
+        let mut diesel_ok = false;
         for &(table_off, ov_off) in &[(0x0FFB80usize, 0x0FFAFCusize), (0x17FB80usize, 0x17FAFCusize)] {
             if off / DESCRIPTOR_RECORD_LEN * DESCRIPTOR_RECORD_LEN >= table_off
                 && off <= table_off + DESCRIPTOR_RECORD_LEN * 32
@@ -367,58 +375,103 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
                     rom[ov_off + 2],
                     rom[ov_off + 3],
                 ]);
-                sum = sum.wrapping_sub(actual).wrapping_add(0xFFFF_FFFF);
+                let adj = std_sum.wrapping_sub(actual).wrapping_add(0xFFFF_FFFF);
+                if adj.wrapping_add(stored) == DISABLED_MAGIC {
+                    diesel_ok = true;
+                }
             }
         }
-        let ok = stored == DISABLED_MAGIC || sum.wrapping_add(stored) == DISABLED_MAGIC;
+        let ok = stored == DISABLED_MAGIC || std_ok || diesel_ok;
         Some((DescriptorEntry { start, end, stored }, ok))
+    };
+
+    let collect_table = |at: usize| -> Option<(Vec<DescriptorEntry>, usize)> {
+        let (first, first_ok) = classify(at)?;
+        if first.start == 0 && first.end == 0 {
+            return None;
+        }
+        let mut entries = vec![first];
+        let mut ok_count = usize::from(first_ok);
+        let mut j = at + DESCRIPTOR_RECORD_LEN;
+        while entries.len() < 32 {
+            let Some((next, next_ok)) = classify(j) else {
+                break;
+            };
+            if next.start == 0 && next.end == 0 {
+                entries.push(next);
+                break;
+            }
+            entries.push(next);
+            if next_ok {
+                ok_count += 1;
+            }
+            j += DESCRIPTOR_RECORD_LEN;
+        }
+        Some((entries, ok_count))
     };
 
     let mut i = 0usize;
     while i + DESCRIPTOR_RECORD_LEN * 3 <= rom.len() {
-        if let Some((first, first_ok)) = classify(i) {
-            if !(first.start == 0 && first.end == 0) {
-                let mut entries = vec![first];
-                let mut ok_count = usize::from(first_ok);
-                let mut j = i + DESCRIPTOR_RECORD_LEN;
-                while entries.len() < 32 {
-                    let Some((next, next_ok)) = classify(j) else {
-                        break;
-                    };
-                    if next.start == 0 && next.end == 0 {
-                        entries.push(next);
-                        break;
-                    }
-                    entries.push(next);
-                    if next_ok {
-                        ok_count += 1;
-                    }
-                    j += DESCRIPTOR_RECORD_LEN;
-                }
-                let active: Vec<&DescriptorEntry> = entries
+        if let Some((entries, ok_count)) = collect_table(i) {
+            let active: Vec<&DescriptorEntry> = entries
+                .iter()
+                .filter(|e| !(e.start == 0 && e.end == 0))
+                .collect();
+            // Accept >= 3 verifying descriptors, or >= 2 verifying out of >= 3 strictly
+            // non-overlapping descriptors spanning >= 64 KiB (so editing 1 region in a 3-entry
+            // Subaru ROM still discovers and repairs the table).
+            let structurally_disjoint = active.len() >= 3 && {
+                let mut spans: Vec<(u32, u32)> =
+                    active.iter().map(|e| (e.start, e.end)).collect();
+                spans.sort_unstable();
+                let non_overlap = spans.windows(2).all(|w| w[0].1 < w[1].0);
+                let total_bytes: u64 = spans
                     .iter()
-                    .filter(|e| !(e.start == 0 && e.end == 0))
-                    .collect();
-                // Accept >= 3 verifying descriptors, or >= 2 verifying out of >= 3 strictly
-                // non-overlapping descriptors spanning >= 64 KiB (so editing 1 region in a 3-entry
-                // Subaru ROM still discovers and repairs the table).
-                let structurally_disjoint = active.len() >= 3 && {
-                    let mut spans: Vec<(u32, u32)> =
-                        active.iter().map(|e| (e.start, e.end)).collect();
-                    spans.sort_unstable();
-                    let non_overlap = spans.windows(2).all(|w| w[0].1 < w[1].0);
-                    let total_bytes: u64 = spans
-                        .iter()
-                        .map(|(s, e)| (*e as u64).saturating_sub(*s as u64) + 1)
-                        .sum();
-                    non_overlap && total_bytes >= 0x10000
-                };
-                if ok_count >= 3 || (ok_count >= 2 && structurally_disjoint) {
-                    return Some((i, entries));
-                }
+                    .map(|(s, e)| (*e as u64).saturating_sub(*s as u64) + 1)
+                    .sum();
+                non_overlap && total_bytes >= 0x10000
+            };
+            if ok_count >= 3 || (ok_count >= 2 && structurally_disjoint) {
+                return Some((i, entries));
             }
         }
         i += 4;
+    }
+
+    // Pass 2: Denso SH725xx 2-record descriptor tables (e.g. Mazda SkyActiv-D @0x3BFC00)
+    // require strict alignment, non-overlap, large flash span (>= 256 KiB total / >= 64 KiB max),
+    // and at least one verified record.
+    let mut k = 0usize;
+    while k + DESCRIPTOR_RECORD_LEN * 2 <= rom.len() {
+        if let Some((entries, ok_count)) = collect_table(k) {
+            let active: Vec<&DescriptorEntry> = entries
+                .iter()
+                .filter(|e| !(e.start == 0 && e.end == 0))
+                .collect();
+            if active.len() == 2 && ok_count >= 1 {
+                let mut spans: Vec<(u32, u32)> =
+                    active.iter().map(|e| (e.start, e.end)).collect();
+                spans.sort_unstable();
+                let non_overlap = spans[0].1 < spans[1].0;
+                let max_span = spans
+                    .iter()
+                    .map(|(s, e)| (*e as u64).saturating_sub(*s as u64) + 1)
+                    .max()
+                    .unwrap_or(0);
+                let total_bytes: u64 = spans
+                    .iter()
+                    .map(|(s, e)| (*e as u64).saturating_sub(*s as u64) + 1)
+                    .sum();
+                if non_overlap
+                    && total_bytes >= 0x40000
+                    && max_span >= 0x10000
+                    && (spans[0].0 <= 0x20000 || ok_count == 2)
+                {
+                    return Some((k, entries));
+                }
+            }
+        }
+        k += 4;
     }
     None
 }

@@ -12,9 +12,10 @@ use super::{
 use crate::primitives::compute_crc32;
 use std::collections::{HashMap, HashSet};
 
-const BASES: [u32; 6] = [
+const BASES: [u32; 7] = [
     0x0000_0000,
     0x0080_0000,
+    0x0081_0000,
     0x8000_0000,
     0xA000_0000,
     0x0040_0000,
@@ -126,10 +127,6 @@ impl MultipointBlock {
     fn self_covering(&self) -> bool {
         self.start <= self.record + 15 && self.record + 8 <= self.end
     }
-
-    fn unsolvable(&self) -> bool {
-        self.self_covering() && self.algorithm.is_none_or(|a| !a.is_sum())
-    }
 }
 
 fn algo_order(little_endian: bool) -> [MpAlgo; 6] {
@@ -168,7 +165,16 @@ fn find_multipoint_records(rom: &[u8]) -> Vec<MultipointBlock> {
             // Bitwise XOR with complement commutes with endianness, letting us skip 99.99999998% in 1 check.
             let v_le = u32_le(rom, off + 8);
             let c_le = u32_le(rom, off + 12);
-            if (v_le ^ c_le) == 0xFFFF_FFFF {
+            if (v_le ^ c_le) == 0xFFFF_FFFF
+                && !matches!(
+                    v_le,
+                    0 | 0xFFFF_FFFF
+                        | 0xCAFE_AFFE
+                        | 0xFECA_AFFE
+                        | 0xFADE_CAFE
+                        | 0xDEAD_BEEF
+                )
+            {
                 for little in [true, false] {
                     let (s_raw, e_raw, val) = if little {
                         (u32_le(rom, off), u32_le(rom, off + 4), v_le)
@@ -178,6 +184,8 @@ fn find_multipoint_records(rom: &[u8]) -> Vec<MultipointBlock> {
                     if val == 0 || val == 0xFFFF_FFFF || e_raw <= s_raw || (e_raw - s_raw) as usize > n {
                         continue;
                     }
+                    let mut fallback: Option<MultipointBlock> = None;
+                    let mut chosen: Option<MultipointBlock> = None;
                     for &base in &BASES {
                         if s_raw < base {
                             continue;
@@ -187,14 +195,11 @@ fn find_multipoint_records(rom: &[u8]) -> Vec<MultipointBlock> {
                         if a >= b || b >= n {
                             continue;
                         }
-                        if !seen.insert((off, a, b)) {
-                            break;
-                        }
                         let slice = &rom[a..=b];
                         let matched = algo_order(little)
                             .into_iter()
                             .find(|alg| alg.eval(slice) == Some(val));
-                        out.push(MultipointBlock {
+                        let cand = MultipointBlock {
                             record: off,
                             start: a,
                             end: b,
@@ -202,8 +207,19 @@ fn find_multipoint_records(rom: &[u8]) -> Vec<MultipointBlock> {
                             little_endian: little,
                             base,
                             algorithm: matched,
-                        });
-                        break;
+                        };
+                        if matched.is_some() {
+                            chosen = Some(cand);
+                            break;
+                        }
+                        if fallback.is_none() {
+                            fallback = Some(cand);
+                        }
+                    }
+                    if let Some(pick) = chosen.or(fallback) {
+                        if seen.insert((off, pick.start, pick.end)) {
+                            out.push(pick);
+                        }
                     }
                     if out.len() >= MAX_RECORDS {
                         out.sort_by_key(|r| r.record);
@@ -224,18 +240,39 @@ fn find_multipoint_records(rom: &[u8]) -> Vec<MultipointBlock> {
 fn detect_flanked_stale_algos(records: &[MultipointBlock]) -> HashMap<usize, MpAlgo> {
     let mut result = HashMap::new();
     let by_rec: HashMap<usize, usize> = records.iter().enumerate().map(|(i, r)| (r.record, i)).collect();
+    let mut cluster_algos: HashMap<(bool, u32), (usize, HashMap<MpAlgo, usize>)> = HashMap::new();
+    for r in records {
+        if let Some(a) = r.algorithm.filter(|a| a.is_sum()) {
+            let entry = cluster_algos.entry((r.little_endian, r.base)).or_default();
+            entry.0 += 1;
+            *entry.1.entry(a).or_insert(0) += 1;
+        }
+    }
 
     for (idx, r) in records.iter().enumerate() {
         if r.algorithm.is_some() {
             continue;
         }
-        // Skip trivial 16-bit sentinel noise such as 0xFFFF0000 / 0x66666666
-        if matches!(r.stored, 0xFFFF_0000 | 0x0000_FFFF | 0x6666_6666 | 0x7FFF_8000) {
+        // Skip sentinel & marker noise (both 16-bit padding and Bosch TriCore FADECAFE/CAFEAFFE/DEADBEEF).
+        if matches!(
+            r.stored,
+            0xFFFF_0000
+                | 0x0000_FFFF
+                | 0x6666_6666
+                | 0x7FFF_8000
+                | 0xCAFE_AFFE
+                | 0xFECA_AFFE
+                | 0xFADE_CAFE
+                | 0xDEAD_BEEF
+        ) {
             continue;
         }
         // Walk left & right in +16 record steps sharing endianness + base
         let mut peers: Vec<(usize, MpAlgo)> = Vec::new();
+        let mut left_adj: Option<&MultipointBlock> = None;
+        let mut right_adj: Option<&MultipointBlock> = None;
         for dir in [-1isize, 1] {
+            let mut step = 1isize;
             let mut cur = r.record as isize + dir * 16;
             while cur >= 0 {
                 let Some(&ni) = by_rec.get(&(cur as usize)) else {
@@ -248,20 +285,47 @@ fn detect_flanked_stale_algos(records: &[MultipointBlock]) -> HashMap<usize, MpA
                 if let Some(a) = nb.algorithm {
                     if a.is_sum() {
                         peers.push((dir.signum() as usize, a));
+                        if step == 1 {
+                            if dir < 0 {
+                                left_adj = Some(nb);
+                            } else {
+                                right_adj = Some(nb);
+                            }
+                        }
                     }
                 }
+                step += 1;
                 cur += dir * 16;
             }
         }
         let has_left = peers.iter().any(|&(d, _)| d == usize::MAX);
         let has_right = peers.iter().any(|&(d, _)| d == 1);
-        if has_left && has_right && peers.len() >= 4 {
+        let interior_match = has_left && has_right && peers.len() >= 2;
+        let contiguous_edge = (has_left ^ has_right)
+            && peers.len() >= 2
+            && r.end.saturating_sub(r.start) >= 0x200
+            && r.stored != r.stored.swap_bytes()
+            && (left_adj.is_some_and(|la| la.end < r.start && r.start - la.end <= 0x4000)
+                || right_adj.is_some_and(|ra| r.end < ra.start && ra.start - r.end <= 0x4000));
+        if interior_match || contiguous_edge {
             let mut counts: HashMap<MpAlgo, usize> = HashMap::new();
             for &(_, a) in &peers {
                 *counts.entry(a).or_insert(0) += 1;
             }
             if let Some((&dom_algo, _)) = counts.iter().max_by_key(|kv| kv.1) {
                 result.insert(idx, dom_algo);
+            }
+        } else if r.record + 16 == r.end + 1
+            && (r.start & 0xFF) == 0
+            && r.end.saturating_sub(r.start) >= 0x400
+            && r.stored != r.stored.swap_bytes()
+        {
+            if let Some((total, counts)) = cluster_algos.get(&(r.little_endian, r.base)) {
+                if *total >= 4 {
+                    if let Some((&dom_algo, _)) = counts.iter().max_by_key(|kv| kv.1) {
+                        result.insert(idx, dom_algo);
+                    }
+                }
             }
         }
     }
@@ -273,7 +337,16 @@ fn build_report(
     proven: &[(usize, MultipointBlock, MpAlgo, bool)],
     unknown_count: usize,
 ) -> Option<OemChecksumReport> {
-    if proven.len() < 2 {
+    build_report_min(rom, proven, unknown_count, 2)
+}
+
+fn build_report_min(
+    rom: &[u8],
+    proven: &[(usize, MultipointBlock, MpAlgo, bool)],
+    unknown_count: usize,
+    min_blocks: usize,
+) -> Option<OemChecksumReport> {
+    if proven.len() < min_blocks {
         return None;
     }
     let mut blocks = Vec::with_capacity(proven.len());
@@ -379,7 +452,7 @@ fn repair_records_multipass(
                 u32_be(&out, b.record + 12)
             };
             if stored_now != val || compl_now != !val {
-                if b.unsolvable() {
+                if b.self_covering() && !algo.is_sum() {
                     return Err(format!(
                         "multipoint block @0x{:X} covers its own non-additive CRC",
                         b.record
@@ -396,8 +469,17 @@ fn repair_records_multipass(
             }
         }
         if !changed {
-            let rep = verify_multipoint(&out)
-                .ok_or_else(|| "multipoint post-repair verification returned empty report".to_string())?;
+            let tracked: Vec<(usize, MultipointBlock, MpAlgo, bool)> = targets
+                .iter()
+                .enumerate()
+                .map(|(i, &(b, alg))| (i, (*b).clone(), alg, false))
+                .collect();
+            let rep = if targets.len() >= 2 {
+                verify_multipoint(&out)
+            } else {
+                build_report_min(&out, &tracked, 0, 1)
+            }
+            .ok_or_else(|| "multipoint post-repair verification returned empty report".to_string())?;
             return Ok((out, rep));
         }
     }

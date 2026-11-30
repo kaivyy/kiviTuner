@@ -1,8 +1,8 @@
 //! Hyundai/Kia SIMK, Saab Trionic 5, and Isuzu Transtron OEM checksum routines.
 
 use super::{
-    find_subslice, u16_be, u16_le, u32_be, write_u16_be, write_u32_be, ChecksumCoverage,
-    OemChecksumBlock, OemChecksumReport,
+    find_subslice, u16_be, u16_le, u32_be, write_u16_be, write_u32_be, write_u32_le,
+    ChecksumCoverage, OemChecksumBlock, OemChecksumReport,
 };
 use crate::primitives::crc16_arc;
 
@@ -52,9 +52,14 @@ pub fn calculate_smartra_pin(last_6_vin_digits: u32) -> u32 {
 }
 
 fn find_simk_layout(rom: &[u8]) -> Option<(usize, usize, usize, usize)> {
+    if rom.len() > 0x8_0004 {
+        return None;
+    }
     let has_tag = find_subslice(rom, b"SIMK", 0).is_some()
         || find_subslice(rom, b"5WP4", 0).is_some()
-        || find_subslice(rom, b"ca6", 0).is_some();
+        || find_subslice(rom, b"ca65", 0).is_some()
+        || find_subslice(rom, b"ca66", 0).is_some()
+        || find_subslice(rom, b"ca67", 0).is_some();
     if rom.len() >= 0x2_0000 && has_tag {
         return Some((0x1FFE0, 0x10000, 0x10004, 0x1FFE0));
     }
@@ -289,4 +294,167 @@ pub fn repair_isuzu_transtron(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport)
     let _ = correct_isuzu_transtron_rom_checksum(&mut out)?;
     let val = u32_be(&out, csum_off);
     Ok((out, transtron_report(start, end, csum_off, val, val)))
+}
+
+// ===========================================================================
+// 5. Saab Trionic 7 (512 KiB M68332, backward TLV footer + FB BE32 + F2 Keyed XOR)
+// ===========================================================================
+
+const TRIONIC7_SIZE: usize = 0x8_0000;
+const TRIONIC7_KEYS: [u32; 8] = [
+    0x8118_4224,
+    0x2442_1881,
+    0xC33C_6666,
+    0x3CC3_C3C3,
+    0x1188_2244,
+    0x1824_1824,
+    0x8421_1248,
+    0x1234_5678,
+];
+
+struct Trionic7Footer {
+    fw_len: usize,
+    fb_off: usize,
+    fb_stored: u32,
+    f2_off: usize,
+    f2_stored: u32,
+    has_rom_end_tag: bool,
+}
+
+fn parse_trionic7_footer(rom: &[u8]) -> Option<Trionic7Footer> {
+    if rom.len() != TRIONIC7_SIZE {
+        return None;
+    }
+    let mut pos = TRIONIC7_SIZE;
+    let mut fw_len = None;
+    let mut fb = None;
+    let mut f2 = None;
+    let mut has_rom_end_tag = false;
+    for _ in 0..24 {
+        if pos < 2 {
+            break;
+        }
+        let flen = rom[pos - 1] as usize;
+        let fid = rom[pos - 2];
+        if flen == 0 || flen > 64 || pos < flen + 2 {
+            break;
+        }
+        let val_start = pos - 2 - flen;
+        let val_rev: Vec<u8> = rom[val_start..pos - 2].iter().copied().rev().collect();
+        if val_rev.len() == 4 {
+            let v = u32::from_be_bytes([val_rev[0], val_rev[1], val_rev[2], val_rev[3]]);
+            match fid {
+                0xFE => fw_len = Some(v as usize),
+                0xFC => has_rom_end_tag = v == 0x0007_FFFF,
+                0xFB => fb = Some((val_start, v)),
+                0xF2 => f2 = Some((val_start, v)),
+                _ => {}
+            }
+        }
+        pos = val_start;
+        if pos >= 2 && rom[pos - 1] == 0xFF && rom[pos - 2] == 0xFF {
+            break;
+        }
+    }
+    let fw_len = fw_len?;
+    if !(0x1_0000..=0x7_FF00).contains(&fw_len) || fw_len % 4 != 0 {
+        return None;
+    }
+    let (fb_off, fb_stored) = fb?;
+    let (f2_off, f2_stored) = f2?;
+    Some(Trionic7Footer {
+        fw_len,
+        fb_off,
+        fb_stored,
+        f2_off,
+        f2_stored,
+        has_rom_end_tag,
+    })
+}
+
+fn eval_trionic7_sums(rom: &[u8], fw_len: usize) -> (u32, u32) {
+    let mut fb_sum = 0u32;
+    let mut f2_acc = 0u32;
+    let mut ki = 1usize;
+    let mut i = 0usize;
+    while i + 4 <= fw_len {
+        let w = u32_be(rom, i);
+        fb_sum = fb_sum.wrapping_add(w);
+        f2_acc = f2_acc.wrapping_add(w ^ TRIONIC7_KEYS[ki]);
+        ki = if ki >= 7 { 0 } else { ki + 1 };
+        i += 4;
+    }
+    let f2_calc = (f2_acc ^ 0x4031_4081).wrapping_sub(0x7FEF_DFD0);
+    (fb_sum, f2_calc)
+}
+
+/// Verifies Saab Trionic 7 (M68332 512 KiB) backward TLV footer and `0xFB` / `0xF2` dual checksums.
+pub fn verify_saab_trionic7(rom: &[u8]) -> Option<OemChecksumReport> {
+    let ft = parse_trionic7_footer(rom)?;
+    let (fb_calc, f2_calc) = eval_trionic7_sums(rom, ft.fw_len);
+    let fb_ok = ft.fb_stored == fb_calc;
+    let f2_ok = ft.f2_stored == f2_calc;
+    let blocks = vec![
+        OemChecksumBlock {
+            label: "Trionic 7 Layer-1 BE32 Sum (0xFB)".to_string(),
+            start: 0,
+            end: ft.fw_len.saturating_sub(1),
+            store_offset: Some(ft.fb_off),
+            stored: Some(ft.fb_stored),
+            computed: Some(fb_calc),
+            width_bits: 32,
+            correctable: true,
+            ok: fb_ok,
+            status: if fb_ok { "ok" } else { "stale" }.to_string(),
+        },
+        OemChecksumBlock {
+            label: "Trionic 7 Layer-2 Keyed XOR (0xF2)".to_string(),
+            start: 0,
+            end: ft.fw_len.saturating_sub(1),
+            store_offset: Some(ft.f2_off),
+            stored: Some(ft.f2_stored),
+            computed: Some(f2_calc),
+            width_bits: 32,
+            correctable: true,
+            ok: f2_ok,
+            status: if f2_ok { "ok" } else { "stale" }.to_string(),
+        },
+    ];
+    let all_ok = fb_ok && f2_ok;
+    Some(OemChecksumReport {
+        algorithm_id: "saab_trionic7".to_string(),
+        algorithm_name: "Saab Trionic 7 (M68332 Footer 0xFB BE32 + 0xF2 Keyed XOR)".to_string(),
+        family: "Saab Trionic".to_string(),
+        variant: format!("512 KiB (fw_len=0x{:X})", ft.fw_len),
+        blocks,
+        all_ok,
+        notes: vec![
+            "TLV footer parsed backward from 0x80000; both 0xFB and 0xF2 fields stored byte-reversed in footer.".to_string(),
+        ],
+        coverage: ChecksumCoverage::Full,
+        flasher_may_be_required: false,
+    })
+}
+
+/// Signature-gated Trionic 7 detector for `auto_detect_oem_checksums`.
+pub fn auto_detect_saab_trionic7(rom: &[u8]) -> Option<OemChecksumReport> {
+    let ft = parse_trionic7_footer(rom)?;
+    if ft.has_rom_end_tag {
+        verify_saab_trionic7(rom)
+    } else {
+        None
+    }
+}
+
+/// Repairs both `0xFB` and `0xF2` Trionic 7 footer checksum fields (byte-reversed in TLV footer).
+pub fn repair_saab_trionic7(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
+    let ft = parse_trionic7_footer(rom)
+        .ok_or_else(|| "ROM does not match Saab Trionic 7 backward TLV footer layout".to_string())?;
+    let mut out = rom.to_vec();
+    let (fb_calc, f2_calc) = eval_trionic7_sums(&out, ft.fw_len);
+    write_u32_le(&mut out, ft.fb_off, fb_calc);
+    write_u32_le(&mut out, ft.f2_off, f2_calc);
+    let rep = verify_saab_trionic7(&out)
+        .ok_or_else(|| "Saab Trionic 7 post-repair verification failed".to_string())?;
+    Ok((out, rep))
 }

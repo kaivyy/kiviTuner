@@ -2,9 +2,10 @@
 //! motorcycle engines (`multi_ecu::*`) without duplicating any implementation.
 
 use super::{
-    asia_and_trionic, bosch_edc15, bosch_edc16, bosch_edc17, bosch_multipoint, gm_pcm,
-    siemens_bmw, simos_vag_dsg, subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7,
-    ChecksumCoverage, OemAlgorithmInfo, OemChecksumBlock, OemChecksumReport,
+    asia_and_trionic, bmw_motronic_classic, bosch_edc15, bosch_edc16, bosch_edc17,
+    bosch_multipoint, continental_mpeg2, gm_pcm, siemens_bmw, simos_vag_dsg,
+    subaru_hitachi_mitsu, suzuki_rh850, vag_haldex_me7, ChecksumCoverage, OemAlgorithmInfo,
+    OemChecksumBlock, OemChecksumReport,
 };
 use crate::multi_ecu::{
     auto_detect_checksums as auto_detect_moto, list_supported_checksum_engines,
@@ -100,7 +101,61 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             name: "BMW Siemens GS20 TCU".to_string(),
             family: "Siemens BMW".to_string(),
             supports_repair: true,
-            description: "64 KiB calibration (BE16 @0x0D) / 256 KiB program CRC-16/ARC".to_string(),
+            description: "64 KiB calibration (LE16 @0x0D) / 256 KiB program CRC-16/ARC".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "bmw_ms45".to_string(),
+            name: "BMW Siemens MS45 / MS45.1".to_string(),
+            family: "Siemens BMW".to_string(),
+            supports_repair: true,
+            description: "1 MiB full / 118 KiB partial MPC555 big-endian CRC-32/MPEG-2 blocks".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "bmw_msd80".to_string(),
+            name: "BMW Siemens MSD80 / MSD81 / MSV80 / MSV90".to_string(),
+            family: "Siemens BMW".to_string(),
+            supports_repair: true,
+            description: "2 MiB full / 250 KiB partial TriCore LE CRC-32/MPEG-2 blocks (RSA preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "bmw_mss54".to_string(),
+            name: "BMW Siemens MSS52 / MSS54 / MSS54HP".to_string(),
+            family: "Siemens BMW".to_string(),
+            supports_repair: true,
+            description: "32/64 KiB partial & 512 KiB/1 MiB full Master/Slave CRC-16/ARC boot & calibration".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "bmw_mss60".to_string(),
+            name: "BMW Siemens MSS60 (M3 S65 Program CRC-32)".to_string(),
+            family: "Siemens BMW".to_string(),
+            supports_repair: true,
+            description: "MPC563 IGN/INJ 5A5A5A5A Program IEEE CRC-32 (RSA/cal zone preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "bmw_motronic_classic".to_string(),
+            name: "BMW Bosch Motronic M1.x / M3.x Classic DME".to_string(),
+            family: "Bosch BMW Motronic".to_string(),
+            supports_repair: true,
+            description: "32/64 KiB DME 157/173/402/403/404/405/413/484/590/950/990 16-bit byte sum".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "volvo_m44".to_string(),
+            name: "Volvo Bosch Motronic M4.4".to_string(),
+            family: "Bosch Volvo Motronic".to_string(),
+            supports_repair: true,
+            description: "128 KiB dual 64 KiB banks BE16 byte sum @0xFF00 & @0x1FF00".to_string(),
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
         },
@@ -259,10 +314,10 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
         },
         OemAlgorithmInfo {
             id: "subaru_hitachi_sh72543r".to_string(),
-            name: "Subaru Hitachi SH72543R".to_string(),
+            name: "Subaru Hitachi SH72531 / SH72543R".to_string(),
             family: "Subaru Hitachi".to_string(),
             supports_repair: true,
-            description: "2 MiB BE16 sum = 0x5AA5 balanced @0x1FFFFE".to_string(),
+            description: "1.5/2/2.5 MiB BE16 sum = 0x5AA5 balanced at end-2 (0x5555..0xAAAA markers)".to_string(),
             coverage: ChecksumCoverage::Experimental,
             flasher_may_be_required: true,
         },
@@ -330,11 +385,47 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
+            id: "hyundai_sim2k250".to_string(),
+            name: "Hyundai/Kia Continental SIM2K-250 / SIM2K-260".to_string(),
+            family: "Continental Hyundai/Kia".to_string(),
+            supports_repair: true,
+            description: "2.5/2.62 MiB TriCore CRC-32/MPEG-2 container verification & repair (RSA preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "ford_sid208_209".to_string(),
+            name: "Ford Continental SID208 / SID209".to_string(),
+            family: "Continental Ford".to_string(),
+            supports_repair: true,
+            description: "2/4 MiB TriCore CRC-32/MPEG-2 block descriptors + 64-bit accumulator MAC (RSA preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
+            id: "psa_sid803".to_string(),
+            name: "PSA Siemens SID803 / SID803A".to_string(),
+            family: "Siemens PSA".to_string(),
+            supports_repair: true,
+            description: "2 MiB MPC555 Boot/Program/Cal BE CRC-32/MPEG-2 descriptors (Cks2 external)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
             id: "saab_trionic5".to_string(),
             name: "Saab Trionic 5 End-Marker BE32 Sum".to_string(),
             family: "Saab Trionic".to_string(),
             supports_repair: true,
             description: "M68332 0x4EFAFBC marker end BE32 byte sum at trailer".to_string(),
+            coverage: ChecksumCoverage::Full,
+            flasher_may_be_required: false,
+        },
+        OemAlgorithmInfo {
+            id: "saab_trionic7".to_string(),
+            name: "Saab Trionic 7 Dual Footer BE32 + Keyed XOR".to_string(),
+            family: "Saab Trionic".to_string(),
+            supports_repair: true,
+            description: "512 KiB M68332 backward TLV footer 0xFB word sum + 0xF2 keyed XOR sum".to_string(),
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
         },
@@ -357,6 +448,15 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             flasher_may_be_required: true,
         },
         OemAlgorithmInfo {
+            id: "bosch_mg1_auto".to_string(),
+            name: "Bosch MG1 / MD1 (PowerPC BE & TriCore LE CRC-32)".to_string(),
+            family: "Bosch MG1/MD1".to_string(),
+            supports_repair: true,
+            description: "0x00090002/0x09000002 + 12345678 fill standard IEEE CRC-32 blocks (RSA FEEDAFFE preserved)".to_string(),
+            coverage: ChecksumCoverage::Partial,
+            flasher_may_be_required: true,
+        },
+        OemAlgorithmInfo {
             id: "bosch_multipoint".to_string(),
             name: "Bosch ME7/MED9 Self-Describing Multipoint Tables".to_string(),
             family: "Bosch ME7/MED9".to_string(),
@@ -367,6 +467,29 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
         },
     ]);
     out
+}
+
+/// Returns `true` when multiple matched reports represent compatible co-layered checks on the
+/// same ECU (e.g. Bosch TriCore `FADECAFE` block headers alongside Bosch multipoint page sums).
+pub fn are_reports_co_layered(reports: &[OemChecksumReport]) -> bool {
+    if reports.len() <= 1 {
+        return true;
+    }
+    if reports.len() == 2 {
+        let mut ids = [reports[0].algorithm_id.as_str(), reports[1].algorithm_id.as_str()];
+        ids.sort_unstable();
+        return ids == ["bosch_multipoint", "bosch_tricore_med17_auto"];
+    }
+    false
+}
+
+/// Drops strictly superseded `Partial` subsets (such as `bosch_multipoint` when `vag_me7xx_crc`
+/// `Full` matches the same ME7.x ROM) while keeping independent co-layered reports intact.
+pub fn reconcile_oem_reports(mut reports: Vec<OemChecksumReport>) -> Vec<OemChecksumReport> {
+    if reports.iter().any(|r| r.algorithm_id == "vag_me7xx_crc") {
+        reports.retain(|r| r.algorithm_id != "bosch_multipoint");
+    }
+    reports
 }
 
 /// Auto-detects matching checksum schemes (motorcycle + automotive OEM) for `rom`.
@@ -380,6 +503,12 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         siemens_bmw::verify_ms41(rom),
         siemens_bmw::verify_ms42(rom),
         siemens_bmw::verify_ms43(rom),
+        continental_mpeg2::verify_ms45(rom),
+        continental_mpeg2::verify_msd80(rom),
+        siemens_bmw::auto_detect_mss54(rom),
+        siemens_bmw::verify_mss60(rom),
+        bmw_motronic_classic::verify_motronic_classic(rom),
+        bmw_motronic_classic::auto_detect_volvo_m44(rom),
         siemens_bmw::auto_detect_gs20(rom),
         siemens_bmw::auto_detect_smg2(rom),
         siemens_bmw::verify_ems2k(rom),
@@ -394,21 +523,27 @@ pub fn auto_detect_oem_checksums(rom: &[u8]) -> Vec<OemChecksumReport> {
         vag_haldex_me7::verify_citroen_me745(rom),
         vag_haldex_me7::verify_sagem_samand(rom),
         subaru_hitachi_mitsu::verify_subaru_denso_auto(rom),
+        subaru_hitachi_mitsu::auto_detect_hitachi_sh72543r(rom),
         suzuki_rh850::verify_suzuki_rh850(rom),
         simos_vag_dsg::auto_detect_simos_crc32(rom),
         simos_vag_dsg::auto_detect_dq250_jamcrc(rom),
         simos_vag_dsg::auto_detect_dq381_crc32(rom),
         asia_and_trionic::auto_detect_simk4x(rom),
+        continental_mpeg2::verify_sim2k250(rom),
+        continental_mpeg2::verify_ford_sid208_209(rom),
+        continental_mpeg2::verify_psa_sid803(rom),
         asia_and_trionic::auto_detect_trionic5(rom),
+        asia_and_trionic::auto_detect_saab_trionic7(rom),
         asia_and_trionic::auto_detect_isuzu_transtron(rom),
         bosch_edc17::auto_detect_tricore_med17(rom),
+        bosch_edc17::verify_bosch_mg1_auto(rom),
     ]
     .into_iter()
     .flatten()
     {
         out.push(opt);
     }
-    out
+    reconcile_oem_reports(out)
 }
 
 pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumReport, String> {
@@ -420,10 +555,17 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         "bmw_ms41" => siemens_bmw::verify_ms41(rom),
         "bmw_ms42" => siemens_bmw::verify_ms42(rom),
         "bmw_ms43" => siemens_bmw::verify_ms43(rom),
+        "bmw_ms45" => continental_mpeg2::verify_ms45(rom),
+        "bmw_msd80" => continental_mpeg2::verify_msd80(rom),
+        "bmw_mss54" => siemens_bmw::verify_mss54(rom),
+        "bmw_mss60" => siemens_bmw::verify_mss60(rom),
+        "bmw_motronic_classic" => bmw_motronic_classic::verify_motronic_classic(rom),
+        "volvo_m44" => bmw_motronic_classic::verify_volvo_m44(rom),
         "bmw_gs20" => siemens_bmw::verify_gs20(rom),
         "bmw_smg2" => siemens_bmw::verify_smg2(rom),
         "mini_ems2k" => siemens_bmw::verify_ems2k(rom),
-        "gm_pcm" | "gm_p01" | "gm_p59" | "gm_e38" | "gm_e39" | "gm_e92" => gm_pcm::verify_gm_pcm(rom),
+        "gm_pcm" | "gm_p01" | "gm_p59" | "gm_p10" | "gm_p08" | "gm_e54" | "gm_e38" | "gm_e39"
+        | "gm_e92" | "gm_p12" | "gm_blackbox" => gm_pcm::verify_gm_pcm(rom),
         "bosch_edc15" => bosch_edc15::verify_edc15(rom),
         "bosch_edc16" => bosch_edc16::verify_edc16(rom),
         "vag_haldex_cal" => return vag_haldex_me7::verify_haldex_block(rom, 2),
@@ -446,9 +588,14 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
         "vag_dq250_jamcrc" => simos_vag_dsg::verify_dq250_jamcrc(rom),
         "vag_dq381_crc32" => simos_vag_dsg::verify_dq381_crc32(rom),
         "hyundai_simk4x" => asia_and_trionic::verify_simk4x(rom),
+        "hyundai_sim2k250" => continental_mpeg2::verify_sim2k250(rom),
+        "ford_sid208_209" => continental_mpeg2::verify_ford_sid208_209(rom),
+        "psa_sid803" => continental_mpeg2::verify_psa_sid803(rom),
         "saab_trionic5" => asia_and_trionic::verify_trionic5(rom),
+        "saab_trionic7" => asia_and_trionic::verify_saab_trionic7(rom),
         "isuzu_transtron" => asia_and_trionic::verify_isuzu_transtron(rom),
         "bosch_tricore_med17_auto" => bosch_edc17::discover_and_verify_tricore_blocks(rom),
+        "bosch_mg1_auto" => bosch_edc17::verify_bosch_mg1_auto(rom),
         "bosch_multipoint" => bosch_multipoint::verify_multipoint(rom),
         other => return Err(format!("unknown OEM checksum algorithm '{other}'")),
     };
@@ -464,10 +611,17 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         "bmw_ms41" => siemens_bmw::repair_ms41(rom),
         "bmw_ms42" => siemens_bmw::repair_ms42(rom),
         "bmw_ms43" => siemens_bmw::repair_ms43(rom),
+        "bmw_ms45" => continental_mpeg2::repair_ms45(rom),
+        "bmw_msd80" => continental_mpeg2::repair_msd80(rom),
+        "bmw_mss54" => siemens_bmw::repair_mss54(rom),
+        "bmw_mss60" => siemens_bmw::repair_mss60(rom),
+        "bmw_motronic_classic" => bmw_motronic_classic::repair_motronic_classic(rom),
+        "volvo_m44" => bmw_motronic_classic::repair_volvo_m44(rom),
         "bmw_gs20" => siemens_bmw::repair_gs20(rom),
         "bmw_smg2" => siemens_bmw::repair_smg2(rom),
         "mini_ems2k" => siemens_bmw::repair_ems2k(rom),
-        "gm_pcm" | "gm_p01" | "gm_p59" | "gm_e38" | "gm_e39" | "gm_e92" => gm_pcm::repair_gm_pcm(rom),
+        "gm_pcm" | "gm_p01" | "gm_p59" | "gm_p10" | "gm_p08" | "gm_e54" | "gm_e38" | "gm_e39"
+        | "gm_e92" | "gm_p12" | "gm_blackbox" => gm_pcm::repair_gm_pcm(rom),
         "bosch_edc15" => bosch_edc15::repair_edc15(rom),
         "bosch_edc16" => bosch_edc16::repair_edc16(rom),
         "vag_haldex_cal" => vag_haldex_me7::repair_haldex_block(rom, 2),
@@ -490,9 +644,14 @@ pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemC
         "vag_dq250_jamcrc" => simos_vag_dsg::repair_dq250_jamcrc(rom),
         "vag_dq381_crc32" => simos_vag_dsg::repair_dq381_crc32(rom),
         "hyundai_simk4x" => asia_and_trionic::repair_simk4x(rom),
+        "hyundai_sim2k250" => continental_mpeg2::repair_sim2k250(rom),
+        "ford_sid208_209" => continental_mpeg2::repair_ford_sid208_209(rom),
+        "psa_sid803" => continental_mpeg2::repair_psa_sid803(rom),
         "saab_trionic5" => asia_and_trionic::repair_trionic5(rom),
+        "saab_trionic7" => asia_and_trionic::repair_saab_trionic7(rom),
         "isuzu_transtron" => asia_and_trionic::repair_isuzu_transtron(rom),
         "bosch_tricore_med17_auto" => bosch_edc17::repair_medc17_blocks(rom),
+        "bosch_mg1_auto" => bosch_edc17::repair_bosch_mg1_auto(rom),
         "bosch_multipoint" => bosch_multipoint::repair_multipoint(rom),
         other => Err(format!("repair not supported or unknown algorithm '{other}'")),
     }

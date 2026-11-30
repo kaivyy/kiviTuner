@@ -13,8 +13,8 @@ fn mg1_zlib_seed_matches_reference_python_and_js_oracle() {
 }
 
 #[test]
-fn all_eight_checksum_engines_verify_corrupt_repair_and_reverify() {
-    assert_eq!(list_supported_checksum_engines().len(), 9);
+fn all_ten_checksum_engines_verify_corrupt_repair_and_reverify() {
+    assert_eq!(list_supported_checksum_engines().len(), 10);
 
     // 1. honda_keihin_moto (X-ADV 750)
     {
@@ -226,4 +226,58 @@ fn real_honda_xadv_38770_mkh_d42_auto_detects_and_verifies_valid_checksum() {
         .find(|d| d.algorithm_id == "honda_keihin_moto")
         .expect("expected honda_keihin_moto on 38770-MKH-D42.bin");
     assert!(m.all_ok, "expected valid stock X-ADV checksum: {m:?}");
+}
+
+#[test]
+fn expanded_honda_keihin_and_yamaha_aerox_roundtrips_and_negative_collision_checks() {
+    // 10. yamaha_aerox_rh850 (`PBL_RH_TMC`, calibration BE32 word balance = 0x695A00A0 @0x0BFBFC)
+    let mut aerox = vec![0xFFu8; 0x10_0000];
+    aerox[0x24..0x2C].copy_from_slice(&[0xA5, 0x5A, 0x5A, 0xA5, 0xA5, 0x5A, 0x5A, 0xA5]);
+    aerox[0x30..0x40].copy_from_slice(b"PBL_RH_TMC_010B_");
+    aerox[0x0B_F9F8..0x0B_FA00].copy_from_slice(&[0x5A, 0xA5, 0xA5, 0x5A, 0xA5, 0x5A, 0x5A, 0xA5]);
+    aerox[0x0B_FE00..0x0B_FE04].copy_from_slice(&[0x5A, 0xA5, 0xA5, 0x5A]);
+    aerox[0x08_0000..0x08_0100].fill(0x33);
+    let (aerox_fixed, ma) =
+        repair_checksum_by_id(&aerox, "yamaha_aerox_rh850", ChecksumRepairMode::UpdateChecksum)
+            .expect("repair aerox");
+    assert!(ma.all_ok);
+    assert!(auto_detect_checksums(&aerox_fixed)
+        .iter()
+        .any(|d| d.algorithm_id == "yamaha_aerox_rh850" && d.all_ok));
+    let mut aerox_bad = aerox_fixed;
+    aerox_bad[0x08_0040] ^= 0x77;
+    assert!(!verify_checksum_by_id(&aerox_bad, "yamaha_aerox_rh850").unwrap().all_ok);
+    let (_aerox_refixed, ma2) =
+        repair_checksum_by_id(&aerox_bad, "yamaha_aerox_rh850", ChecksumRepairMode::UpdateChecksum)
+            .expect("re-repair aerox");
+    assert!(ma2.all_ok);
+
+    // Honda Keihin 4xAA 1 MiB (CBR1000RR MKF / CBR250RR K64-ND1)
+    let mut mkf = vec![0xFFu8; 0x10_0000];
+    mkf[0x1000] = 0x5A;
+    mkf[0x10_0000 - 4..].copy_from_slice(&[0xAA, 0xAA, 0xAA, 0xAA]);
+    let (mkf_fixed, m_mkf) =
+        repair_checksum_by_id(&mkf, "honda_keihin_moto", ChecksumRepairMode::UpdateChecksum)
+            .expect("repair MKF 4xAA");
+    assert!(m_mkf.all_ok);
+    assert!(auto_detect_checksums(&mkf_fixed)
+        .iter()
+        .any(|d| d.algorithm_id == "honda_keihin_moto" && d.all_ok));
+
+    // Honda Keihin 48 KiB Scooter/Wave
+    let mut k48 = vec![0xFFu8; 0xC000];
+    k48[0xC000 - 16..0xC000 - 1].copy_from_slice(&[
+        0x43, 0xE2, 0x00, 0xFF, 0x00, 0xE2, 0x00, 0xFF, 0x00, 0xE2, 0x00, 0xFF, 0x4D, 0xE2, 0x00,
+    ]);
+    let (k48_fixed, m48) =
+        repair_checksum_by_id(&k48, "honda_keihin_moto", ChecksumRepairMode::UpdateChecksum)
+            .expect("repair 48K");
+    assert!(m48.all_ok);
+    assert_eq!(k48_fixed.iter().fold(0u8, |a, &b| a.wrapping_add(b)), 0);
+
+    // Negative collision test: plain 1 MiB / 512 KiB 0xFF ROM without Honda/Aerox markers must not match
+    let plain = vec![0xFFu8; 0x10_0000];
+    assert!(auto_detect_checksums(&plain).is_empty());
+    let plain_512 = vec![0xFFu8; 0x8_0000];
+    assert!(auto_detect_checksums(&plain_512).is_empty());
 }

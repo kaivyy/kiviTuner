@@ -4,7 +4,7 @@ use super::{
     find_subslice, u32_be, u32_le, write_u32_be, write_u32_le, ChecksumCoverage,
     OemChecksumBlock, OemChecksumReport,
 };
-use crate::primitives::{compute_crc32, crc32_unreflected};
+use crate::primitives::{compute_crc32, crc32_mpeg2};
 
 /// Exact 256-byte substitution table extracted from `DQ250_MQB_0D9300012L_4516` (`0x8001053C`).
 pub const MQB_DSG_SBOX: [u8; 256] = [
@@ -28,7 +28,7 @@ pub const MQB_DSG_SBOX: [u8; 256] = [
 
 /// Non-reflected `CRC32` (`poly = 0x04C11DB7`, `init = init_crc`, `xor_out = 0x0`) used by Simos 8/12/18.
 pub fn crc32_vw_mpeg2(data: &[u8], init_crc: u32) -> u32 {
-    crc32_unreflected(data, 0x04C1_1DB7, init_crc, 0)
+    crc32_mpeg2(data, init_crc)
 }
 
 /// Simos Counter-XOR stream transformation: `out[i] = data[i] ^ (i as u8)`.
@@ -63,13 +63,14 @@ fn compute_simos_block_ranges(
     if block_data.len() < hoff + 20 {
         return Err("Simos block too small for CRC32 descriptor table".to_string());
     }
+    let init_crc = u32_le(block_data, hoff);
     let stored_crc = u32_le(block_data, hoff + 4);
     let n_areas = block_data[hoff + 8] as usize;
     if n_areas == 0 || n_areas > 16 || hoff + 12 + n_areas * 8 > block_data.len() {
         return Err(format!("Invalid Simos CRC32 area count: {n_areas}"));
     }
 
-    let mut calc_crc = 0u32;
+    let mut calc_crc = init_crc;
     let mut min_start = usize::MAX;
     let mut max_end = 0usize;
     for i in 0..n_areas {
@@ -108,6 +109,9 @@ pub fn simos_block_crc32_header(
 }
 
 /// Validates and fixes the Simos `ECM3` 64-bit runtime monitor checksum (`CAL + 0x400`).
+///
+/// Confirmed from `VW_Flash/lib/checksum.py` and factory `Simos18.1 @0x200400`:
+/// TriCore Simos packs the 64-bit sum as `[hi32_le, lo32_le]` (two 32-bit LE words).
 pub fn simos_ecm3_64bit(
     cal_data: &mut [u8],
     cal_base_address: u32,
@@ -117,16 +121,9 @@ pub fn simos_ecm3_64bit(
     if cal_data.len() < 0x408 {
         return Err("Simos CAL block too small for ECM3 64-bit checksum at 0x400".to_string());
     }
-    let stored_sum = u64::from_le_bytes([
-        cal_data[0x400],
-        cal_data[0x401],
-        cal_data[0x402],
-        cal_data[0x403],
-        cal_data[0x404],
-        cal_data[0x405],
-        cal_data[0x406],
-        cal_data[0x407],
-    ]);
+    let hi_stored = u32_le(cal_data, 0x400) as u64;
+    let lo_stored = u32_le(cal_data, 0x404) as u64;
+    let stored_sum = (hi_stored << 32) | lo_stored;
 
     let mut total_sum = asw1_base_sum;
     for &(start_abs, end_abs) in cal_regions {
@@ -147,7 +144,8 @@ pub fn simos_ecm3_64bit(
 
     let valid = stored_sum == total_sum;
     if !valid {
-        cal_data[0x400..0x408].copy_from_slice(&total_sum.to_le_bytes());
+        write_u32_le(cal_data, 0x400, (total_sum >> 32) as u32);
+        write_u32_le(cal_data, 0x404, (total_sum & 0xFFFF_FFFF) as u32);
     }
     Ok((stored_sum, total_sum, valid))
 }
@@ -244,54 +242,178 @@ pub fn verify_and_fix_dq381_block(
     Ok((stored, calc, valid))
 }
 
-fn find_simos_layout(rom: &[u8]) -> Option<(usize, u32, u32, u32, usize, usize)> {
-    for hoff in [0x300usize, 0x340usize] {
-        if rom.len() < hoff + 20 {
-            continue;
+#[derive(Debug, Clone)]
+struct SimosDescriptorBlock {
+    hoff: usize,
+    blk_start: usize,
+    vbase: u32,
+    stored: u32,
+    calc: u32,
+    start: usize,
+    end: usize,
+}
+
+fn eval_simos_descriptor_at(rom: &[u8], hoff: usize, blk_start: usize) -> Option<SimosDescriptorBlock> {
+    if hoff + 20 > rom.len() {
+        return None;
+    }
+    let init = u32_le(rom, hoff);
+    let stored = u32_le(rom, hoff + 4);
+    let n_areas = rom[hoff + 8] as usize;
+    if !(1..=16).contains(&n_areas)
+        || rom[hoff + 9..hoff + 12] != [0, 0, 0]
+        || hoff + 12 + n_areas * 8 > rom.len()
+        || stored == 0xFFFF_FFFF
+    {
+        return None;
+    }
+    let first_start = u32_le(rom, hoff + 12);
+    let first_end = u32_le(rom, hoff + 16);
+    if first_end <= first_start {
+        return None;
+    }
+
+    let mut vbase_candidates: Vec<u32> = Vec::new();
+    if blk_start == 0 {
+        for cand in [
+            0u32,
+            first_start & 0xFFFF_0000,
+            first_start & 0xFFF8_0000,
+            first_start & 0xFFF0_0000,
+            first_start & 0xFFFF_F000,
+        ] {
+            if !vbase_candidates.contains(&cand) {
+                vbase_candidates.push(cand);
+            }
         }
-        let n_areas = rom[hoff + 8] as usize;
-        if !(1..=16).contains(&n_areas)
-            || rom[hoff + 9..hoff + 12] != [0, 0, 0]
-            || hoff + 12 + n_areas * 8 > rom.len()
-        {
-            continue;
+    } else {
+        for cand in [
+            first_start & 0xFFF0_0000,
+            first_start & 0xFFF8_0000,
+            first_start & 0xFFFF_0000,
+            first_start,
+        ] {
+            if !vbase_candidates.contains(&cand) {
+                vbase_candidates.push(cand);
+            }
         }
-        let start_abs = u32_le(rom, hoff + 12);
-        let end_abs = u32_le(rom, hoff + 16);
-        let Some(base) = infer_flash_base(start_abs, end_abs, rom.len(), 0) else {
-            continue;
-        };
-        if let Ok((stored, calc, start, end)) = compute_simos_block_ranges(rom, base, hoff) {
-            return Some((hoff, base, stored, calc, start, end));
+    }
+
+    for vbase in vbase_candidates {
+        let mut calc = init;
+        let mut min_start = usize::MAX;
+        let mut max_end = 0usize;
+        let mut valid = true;
+        for i in 0..n_areas {
+            let off = hoff + 12 + i * 8;
+            let s_abs = u32_le(rom, off);
+            let e_abs = u32_le(rom, off + 4);
+            if s_abs < vbase || e_abs <= s_abs {
+                valid = false;
+                break;
+            }
+            let Some(s_rel) = blk_start.checked_add((s_abs - vbase) as usize) else {
+                valid = false;
+                break;
+            };
+            let Some(e_rel) = blk_start.checked_add((e_abs - vbase) as usize + 1) else {
+                valid = false;
+                break;
+            };
+            if e_rel > rom.len() || s_rel >= e_rel {
+                valid = false;
+                break;
+            }
+            min_start = min_start.min(s_rel);
+            max_end = max_end.max(e_rel);
+            calc = crc32_mpeg2(&rom[s_rel..e_rel], calc);
+        }
+        if valid {
+            // Standalone block@0: descriptor hoff must fit within block bounds (e.g. 0x300/0x340).
+            if blk_start > 0 || max_end > hoff {
+                return Some(SimosDescriptorBlock {
+                    hoff,
+                    blk_start,
+                    vbase,
+                    stored,
+                    calc,
+                    start: min_start,
+                    end: max_end,
+                });
+            }
         }
     }
     None
 }
 
-fn simos_report(hoff: usize, stored: u32, calc: u32, start: usize, end: usize) -> OemChecksumReport {
-    let ok = stored == calc;
+fn find_simos_blocks(rom: &[u8]) -> Vec<SimosDescriptorBlock> {
+    let mut blocks = Vec::new();
+    // 1. Standalone Simos binary blocks (descriptor at 0x300 / 0x340 relative to start)
+    if rom.len() < 0x4_0000 {
+        for hoff in [0x300usize, 0x340usize] {
+            if let Some(b) = eval_simos_descriptor_at(rom, hoff, 0) {
+                blocks.push(b);
+                return blocks;
+            }
+        }
+        return blocks;
+    }
+    // 2. Full-flash TriCore Simos 8/10/12/18 images (blocks aligned on 0x1000 boundaries, desc at +0x300/+0x340)
+    let mut blk = 0usize;
+    while blk + 0x400 <= rom.len() {
+        for rel in [0x300usize, 0x340usize] {
+            let hoff = blk + rel;
+            if let Some(b) = eval_simos_descriptor_at(rom, hoff, blk) {
+                // Require TriCore flash virtual address space (0x8xxxxxxx or 0xAxxxxxxx) to prevent noise hits
+                if (b.vbase >> 28) == 0x8 || (b.vbase >> 28) == 0xA {
+                    blocks.push(b);
+                }
+            }
+        }
+        blk += 0x1000;
+    }
+    blocks
+}
+
+fn simos_report(blocks_found: &[SimosDescriptorBlock]) -> OemChecksumReport {
+    let variant = if blocks_found.len() == 1 && blocks_found[0].hoff == 0x340 {
+        "CBOOT_TEMP @0x340".to_string()
+    } else if blocks_found.len() == 1 && blocks_found[0].hoff == 0x300 {
+        "Standard Block @0x300".to_string()
+    } else {
+        format!("Full-Flash Container ({} block(s))", blocks_found.len())
+    };
+    let blocks: Vec<OemChecksumBlock> = blocks_found
+        .iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let ok = b.stored == b.calc;
+            OemChecksumBlock {
+                label: if blocks_found.len() == 1 {
+                    "Simos Descriptor CRC32-MPEG2".to_string()
+                } else {
+                    format!("Simos Block #{} CRC32-MPEG2 @0x{:X}", i + 1, b.hoff)
+                },
+                start: b.start,
+                end: b.end.saturating_sub(1),
+                store_offset: Some(b.hoff + 4),
+                stored: Some(b.stored),
+                computed: Some(b.calc),
+                width_bits: 32,
+                correctable: true,
+                ok,
+                status: if ok { "ok" } else { "stale" }.to_string(),
+            }
+        })
+        .collect();
+    let all_ok = blocks.iter().all(|b| b.ok);
     OemChecksumReport {
         algorithm_id: "vag_simos_crc32".to_string(),
         algorithm_name: "VAG Continental Simos 8/12/18 Block CRC-32".to_string(),
         family: "VAG Continental Simos".to_string(),
-        variant: if hoff == 0x340 {
-            "CBOOT_TEMP @0x340".to_string()
-        } else {
-            "Standard Block @0x300".to_string()
-        },
-        blocks: vec![OemChecksumBlock {
-            label: "Simos Descriptor CRC32-MPEG2".to_string(),
-            start,
-            end: end.saturating_sub(1),
-            store_offset: Some(hoff + 4),
-            stored: Some(stored),
-            computed: Some(calc),
-            width_bits: 32,
-            correctable: true,
-            ok,
-            status: if ok { "ok" } else { "stale" }.to_string(),
-        }],
-        all_ok: ok,
+        variant,
+        blocks,
+        all_ok,
         notes: vec![
             "Simos 8/12/18 CRC32-MPEG2 block integrity only; ECM3 64-bit CAL monitor and RSA boot signatures require flasher unlock.".to_string(),
         ],
@@ -301,26 +423,49 @@ fn simos_report(hoff: usize, stored: u32, calc: u32, start: usize, end: usize) -
 }
 
 pub fn verify_simos_crc32(rom: &[u8]) -> Option<OemChecksumReport> {
-    let (hoff, _, stored, calc, start, end) = find_simos_layout(rom)?;
-    Some(simos_report(hoff, stored, calc, start, end))
+    let found = find_simos_blocks(rom);
+    if found.is_empty() {
+        return None;
+    }
+    Some(simos_report(&found))
 }
 
 pub fn auto_detect_simos_crc32(rom: &[u8]) -> Option<OemChecksumReport> {
-    let (hoff, _, stored, calc, start, end) = find_simos_layout(rom)?;
-    if stored == calc || find_subslice(rom, b"SIMOS", 0).is_some() {
-        Some(simos_report(hoff, stored, calc, start, end))
+    if super::continental_mpeg2::verify_msd80(rom).is_some()
+        || super::continental_mpeg2::verify_sim2k250(rom).is_some()
+        || super::continental_mpeg2::verify_ford_sid208_209(rom).is_some()
+    {
+        return None;
+    }
+    let found = find_simos_blocks(rom);
+    if found.is_empty() {
+        return None;
+    }
+    let has_sig = find_subslice(rom, b"SIMOS", 0).is_some()
+        || find_subslice(rom, b"SC8", 0).is_some()
+        || find_subslice(rom, b"SC1", 0).is_some()
+        || find_subslice(rom, b"SCG", 0).is_some()
+        || find_subslice(rom, b"CBOOT", 0).is_some();
+    if found.iter().any(|b| b.stored == b.calc && b.stored != 0) || has_sig {
+        Some(simos_report(&found))
     } else {
         None
     }
 }
 
 pub fn repair_simos_crc32(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
-    let (hoff, base, _, _, start, end) =
-        find_simos_layout(rom).ok_or_else(|| "ROM does not match Simos descriptor layout".to_string())?;
+    let found = find_simos_blocks(rom);
+    if found.is_empty() {
+        return Err("ROM does not match Simos descriptor layout".to_string());
+    }
     let mut out = rom.to_vec();
-    let is_cboot = hoff == 0x340;
-    let (_, calc, _) = simos_block_crc32_header(&mut out, base, is_cboot)?;
-    Ok((out, simos_report(hoff, calc, calc, start, end)))
+    for b in &found {
+        let slice = &mut out[b.blk_start..];
+        let is_cboot = (b.hoff - b.blk_start) == 0x340;
+        let _ = simos_block_crc32_header(slice, b.vbase, is_cboot)?;
+    }
+    let rep = verify_simos_crc32(&out).ok_or_else(|| "Simos post-repair verification failed".to_string())?;
+    Ok((out, rep))
 }
 
 fn dq250_report(stored: u32, calc: u32, cks_off: usize) -> OemChecksumReport {

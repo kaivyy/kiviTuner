@@ -347,27 +347,36 @@ pub fn repair_hitachi_sh7058(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport),
 // 3. Hitachi SH72543R (2 MiB) & TCUs (Hitachi M32R TCU, Denso SH7055 TCU, Mitsu MH8104 TCU)
 // ===========================================================================
 
-pub fn verify_hitachi_sh72543r(rom: &[u8]) -> Result<OemChecksumReport, String> {
-    if rom.len() != 0x20_0000 {
-        return Err("Hitachi SH72543R requires 2 MiB ROM".to_string());
+fn hitachi_sh725xx_layout(rom: &[u8]) -> Option<(&'static str, usize)> {
+    match rom.len() {
+        0x18_0000 => Some(("1.5 MiB (SH72531)", 0x8000)),
+        0x20_0000 => Some(("2 MiB (SH72543R)", 0x6000)),
+        0x28_0000 => Some(("2.5 MiB (SH72544)", 0x6000)),
+        _ => None,
     }
-    let (chunks, _) = rom[0x6000..0x20_0000].as_chunks::<2>();
+}
+
+pub fn verify_hitachi_sh72543r(rom: &[u8]) -> Result<OemChecksumReport, String> {
+    let (variant, start) = hitachi_sh725xx_layout(rom)
+        .ok_or_else(|| "Hitachi SH725xx requires 1.5 MiB, 2 MiB, or 2.5 MiB ROM".to_string())?;
+    let store_off = rom.len() - 2;
+    let (chunks, _) = rom[start..rom.len()].as_chunks::<2>();
     let sum: u16 = chunks
         .iter()
         .fold(0u16, |acc, &c| acc.wrapping_add(u16::from_be_bytes(c)));
-    let bal = u16_be(rom, 0x1FFFFE);
+    let bal = u16_be(rom, store_off);
     let needed = bal.wrapping_add(0x5AA5u16.wrapping_sub(sum));
     let ok = sum == 0x5AA5;
     Ok(OemChecksumReport {
         algorithm_id: "subaru_hitachi_sh72543r".to_string(),
-        algorithm_name: "Subaru Hitachi SH72543R".to_string(),
+        algorithm_name: "Subaru Hitachi SH72531 / SH72543R".to_string(),
         family: "Subaru Hitachi".to_string(),
-        variant: "2 MiB".to_string(),
+        variant: variant.to_string(),
         blocks: vec![OemChecksumBlock {
-            label: "Balance16 @0x1FFFFE -> 0x5AA5".to_string(),
-            start: 0x6000,
-            end: 0x1FFFFF,
-            store_offset: Some(0x1FFFFE),
+            label: format!("Balance16 @0x{store_off:X} -> 0x5AA5"),
+            start,
+            end: rom.len() - 1,
+            store_offset: Some(store_off),
             stored: Some(bal as u32),
             computed: Some(needed as u32),
             width_bits: 16,
@@ -382,11 +391,25 @@ pub fn verify_hitachi_sh72543r(rom: &[u8]) -> Result<OemChecksumReport, String> 
     })
 }
 
+/// Signature-gated detector for Subaru Hitachi SH72531 (1.5 MiB) & SH72543R (2/2.5 MiB).
+pub fn auto_detect_hitachi_sh72543r(rom: &[u8]) -> Option<OemChecksumReport> {
+    let (_, start) = hitachi_sh725xx_layout(rom)?;
+    if rom.len() < start + 0x100 {
+        return None;
+    }
+    if u16_be(rom, start) == 0x5555 && u16_be(rom, rom.len() - 0x0E) == 0xAAAA {
+        verify_hitachi_sh72543r(rom).ok()
+    } else {
+        None
+    }
+}
+
 pub fn repair_hitachi_sh72543r(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
     let rep = verify_hitachi_sh72543r(rom)?;
     let mut out = rom.to_vec();
     if let Some(val) = rep.blocks[0].computed {
-        write_u16_be(&mut out, 0x1FFFFE, val as u16);
+        let store_off = out.len() - 2;
+        write_u16_be(&mut out, store_off, val as u16);
     }
     let after = verify_hitachi_sh72543r(&out)?;
     Ok((out, after))
@@ -571,9 +594,35 @@ pub fn repair_mitsu_mh8104_tcu(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport
     Ok((out, after))
 }
 
+fn is_diesel_descriptor_mode(
+    rom: &[u8],
+    entries: &[crate::denso_descriptor::DescriptorEntry],
+    offset: usize,
+) -> bool {
+    if offset != 0x0FFB80 && offset != 0x17FB80 {
+        return false;
+    }
+    let mut std_ok = 0usize;
+    let mut diesel_ok = 0usize;
+    for e in entries {
+        if (e.start == 0 && e.end == 0) || e.stored == DISABLED_MAGIC {
+            continue;
+        }
+        if crate::denso_descriptor::expected_stored(rom, e) == e.stored {
+            std_ok += 1;
+        }
+        let d_calc = DISABLED_MAGIC
+            .wrapping_sub(sum_words_diesel(rom, e.start as usize, e.end as usize, offset));
+        if d_calc == e.stored {
+            diesel_ok += 1;
+        }
+    }
+    diesel_ok > std_ok || (std_ok == 0 && diesel_ok == 0 && offset == 0x17FB80)
+}
+
 pub fn verify_subaru_denso_auto(rom: &[u8]) -> Option<OemChecksumReport> {
     let (offset, entries) = discover_denso_descriptor_table(rom)?;
-    let diesel = offset == 0x0FFB80 || offset == 0x17FB80;
+    let diesel = is_diesel_descriptor_mode(rom, &entries, offset);
     let ok = if diesel {
         verify_diesel_descriptor_checksums(rom, &entries, offset).ok()?
     } else {
@@ -615,9 +664,13 @@ pub fn verify_subaru_denso_auto(rom: &[u8]) -> Option<OemChecksumReport> {
     let disabled = all_checksums_disabled(&entries);
     Some(OemChecksumReport {
         algorithm_id: "subaru_denso_sh7xxx".to_string(),
-        algorithm_name: "Subaru Denso SH705x/SH7xxx (Inclusive Descriptor Table)".to_string(),
-        family: "Subaru Denso".to_string(),
-        variant: format!("Table @{offset:#X}"),
+        algorithm_name: "Subaru/Denso SH705x/SH725xx (Inclusive Descriptor Table)".to_string(),
+        family: "Subaru / Mazda Denso".to_string(),
+        variant: if diesel {
+            format!("Diesel Table @{offset:#X}")
+        } else {
+            format!("Table @{offset:#X}")
+        },
         blocks,
         all_ok: disabled || ok,
         notes: vec![],
@@ -629,7 +682,7 @@ pub fn verify_subaru_denso_auto(rom: &[u8]) -> Option<OemChecksumReport> {
 pub fn repair_subaru_denso_auto(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
     let (offset, entries) = discover_denso_descriptor_table(rom)
         .ok_or_else(|| "No Subaru Denso descriptor table found".to_string())?;
-    let diesel = offset == 0x0FFB80 || offset == 0x17FB80;
+    let diesel = is_diesel_descriptor_mode(rom, &entries, offset);
     let out = correct_descriptor_checksums_with_mode(rom, &entries, offset, diesel)
         .map_err(|e| e.to_string())?;
     let rep = verify_subaru_denso_auto(&out)

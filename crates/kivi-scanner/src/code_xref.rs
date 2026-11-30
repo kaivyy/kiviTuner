@@ -12,6 +12,10 @@ use std::time::Instant;
 
 use rayon::prelude::*;
 
+pub use crate::firmware_containers::{
+    extract_firmware_containers, ExtractedFirmwareBlock, FirmwareBlockRole,
+};
+
 /// Detected ECU instruction-set architecture.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +59,12 @@ pub struct CodeXrefReport {
     pub virtual_pointer_arrays: Vec<(usize, usize, bool)>,
     pub code_bytes_scanned: usize,
     pub elapsed_ms: u64,
+    /// Extracted OEM firmware blocks/containers (MG1/MED17/MSS60/SID803/Denso/Hitachi/Keihin).
+    #[serde(default)]
+    pub firmware_blocks: Vec<ExtractedFirmwareBlock>,
+    /// Read-only OEM RSA/signature protection boundaries `(start_offset, end_offset, label)`.
+    #[serde(default)]
+    pub rsa_signature_ranges: Vec<(usize, usize, String)>,
 }
 
 impl CodeXrefReport {
@@ -67,6 +77,8 @@ impl CodeXrefReport {
             virtual_pointer_arrays: Vec::new(),
             code_bytes_scanned: 0,
             elapsed_ms: 0,
+            firmware_blocks: Vec::new(),
+            rsa_signature_ranges: Vec::new(),
         }
     }
 
@@ -623,14 +635,27 @@ pub fn resolve_virtual_flash_base(
     raw_va: &[u32],
     cal_ranges: &[(usize, usize)],
 ) -> u32 {
-    if rom_len == 0 || raw_va.is_empty() {
+    resolve_virtual_flash_base_with_priors(rom_len, raw_va, cal_ranges, &[])
+}
+
+fn resolve_virtual_flash_base_with_priors(
+    rom_len: usize,
+    raw_va: &[u32],
+    cal_ranges: &[(usize, usize)],
+    priors: &[u32],
+) -> u32 {
+    if rom_len == 0 {
         return 0;
+    }
+    if raw_va.is_empty() {
+        return priors.first().copied().unwrap_or(0);
     }
     let cal_lo = cal_ranges.first().map(|r| r.0).unwrap_or(0);
     let cal_hi = cal_ranges.last().map(|r| r.1).unwrap_or(rom_len).max(cal_lo + 1);
     let cal_mid = (cal_lo + cal_hi) / 2;
 
-    let mut candidates: Vec<u32> = vec![
+    let mut candidates: Vec<u32> = priors.to_vec();
+    for std_c in [
         0x0000_0000,
         0x8000_0000,
         0xA000_0000,
@@ -642,7 +667,11 @@ pub fn resolve_virtual_flash_base(
         0x0010_0000,
         0x08FC_0000,
         0x0900_0000,
-    ];
+    ] {
+        if !candidates.contains(&std_c) {
+            candidates.push(std_c);
+        }
+    }
 
     // Also add 64 KiB-aligned bank bases derived dynamically from top high-halfword clusters.
     let mut bank_hist: HashMap<u16, usize> = HashMap::new();
@@ -671,6 +700,7 @@ pub fn resolve_virtual_flash_base(
     let mut best_hits = 0usize;
 
     for &base in &candidates {
+        let is_prior = priors.contains(&base);
         let mut hits = 0usize;
         let mut cal_hits = 0usize;
         for &va in raw_va {
@@ -685,7 +715,8 @@ pub fn resolve_virtual_flash_base(
             }
         }
         // Require a meaningful cluster before inferring a custom non-zero virtual base.
-        if base != 0 && hits < 16 {
+        let min_hits = if is_prior { 4 } else { 16 };
+        if base != 0 && hits < min_hits {
             continue;
         }
         let std_bonus = if matches!(base, 0x0000_0000 | 0x8000_0000 | 0xA000_0000) {
@@ -693,13 +724,17 @@ pub fn resolve_virtual_flash_base(
         } else {
             0
         };
-        let score = cal_hits * 4 + hits + std_bonus;
+        let prior_bonus = if is_prior { 48 } else { 0 };
+        let score = cal_hits * 4 + hits + std_bonus + prior_bonus;
         if score > best_hits {
             best_hits = score;
             best_base = base;
         }
     }
 
+    if best_base == 0 && !priors.is_empty() {
+        return priors[0];
+    }
     best_base
 }
 
@@ -767,13 +802,15 @@ fn scan_virtual_pointer_arrays(
 }
 
 /// Runs Mini-Ghidra CPU architecture detection, virtual base resolution,
-/// code cross-reference extraction, and virtual pointer-array detection.
+/// code cross-reference extraction, firmware container/RSA extraction, and
+/// virtual pointer-array detection.
 pub fn analyze_code_xrefs(rom: &[u8], cal_ranges: &[(usize, usize)]) -> CodeXrefReport {
     let t0 = Instant::now();
     if rom.len() < 64 {
         return CodeXrefReport::empty();
     }
 
+    let containers = extract_firmware_containers(rom);
     let code_windows = collect_code_windows(rom, cal_ranges);
     let code_bytes_scanned: usize = code_windows.iter().map(|&(s, e)| e - s).sum();
     let (arch, confidence_pairs) = detect_cpu_arch(rom, &code_windows);
@@ -782,16 +819,23 @@ pub fn analyze_code_xrefs(rom: &[u8], cal_ranges: &[(usize, usize)]) -> CodeXref
         return CodeXrefReport {
             arch,
             confidence_pairs: 0,
-            inferred_flash_base: 0,
+            inferred_flash_base: containers.base_priors.first().copied().unwrap_or(0),
             target_offsets: Vec::new(),
             virtual_pointer_arrays: Vec::new(),
             code_bytes_scanned,
             elapsed_ms: t0.elapsed().as_millis() as u64,
+            firmware_blocks: containers.blocks,
+            rsa_signature_ranges: containers.rsa_signature_ranges,
         };
     }
 
     let raw_va = extract_raw_va_candidates(rom, arch, &code_windows);
-    let base = resolve_virtual_flash_base(rom.len(), &raw_va, cal_ranges);
+    let base = resolve_virtual_flash_base_with_priors(
+        rom.len(),
+        &raw_va,
+        cal_ranges,
+        &containers.base_priors,
+    );
 
     let mut targets: Vec<usize> = raw_va
         .into_iter()
@@ -806,10 +850,11 @@ pub fn analyze_code_xrefs(rom: &[u8], cal_ranges: &[(usize, usize)]) -> CodeXref
 
     let mut virtual_pointer_arrays = Vec::new();
     if base > 0 {
-        let le = matches!(
+        let default_le = matches!(
             arch,
             CpuArch::Tricore | CpuArch::Rh850V850 | CpuArch::C166 | CpuArch::ArmCortex
         );
+        let le = containers.inferred_endian_le.unwrap_or(default_le);
         virtual_pointer_arrays = scan_virtual_pointer_arrays(rom, base, le, 3);
     }
 
@@ -821,5 +866,7 @@ pub fn analyze_code_xrefs(rom: &[u8], cal_ranges: &[(usize, usize)]) -> CodeXref
         virtual_pointer_arrays,
         code_bytes_scanned,
         elapsed_ms: t0.elapsed().as_millis() as u64,
+        firmware_blocks: containers.blocks,
+        rsa_signature_ranges: containers.rsa_signature_ranges,
     }
 }

@@ -336,11 +336,17 @@ fn parse_descriptor(buf: &[u8], fade_off: usize) -> Option<OlsSegment> {
     if d[5] != SENTINEL_A || d[6] != SENTINEL_B {
         return None;
     }
-    let fb = d[3] & 0x7FFF_FFFF;
-    let fe = d[4] & 0x7FFF_FFFF;
-    if fb >= fe {
-        return None;
-    }
+    let (fb, fe) = if d[3] < d[4] && (d[4] - d[3] + 1) <= MAX_SEG_SIZE {
+        (d[3], d[4])
+    } else {
+        let fb_m = d[3] & 0x7FFF_FFFF;
+        let fe_m = d[4] & 0x7FFF_FFFF;
+        if fb_m < fe_m && (fe_m - fb_m + 1) <= MAX_SEG_SIZE {
+            (fb_m, fe_m)
+        } else {
+            return None;
+        }
+    };
     let sz = fe - fb + 1;
     if sz > MAX_SEG_SIZE {
         return None;
@@ -850,8 +856,27 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
             }
         }
     } else if !segs.is_empty() {
-        let primaries: Vec<OlsSegment> = segs.iter().filter(|s| s.is_primary).cloned().collect();
-        let active = if primaries.is_empty() { segs.clone() } else { primaries };
+        let primaries_exist = segs.iter().any(|s| s.is_primary);
+        let mut active: Vec<OlsSegment> = Vec::new();
+        let mut secondary: Vec<OlsSegment> = Vec::new();
+        for seg in segs {
+            if primaries_exist && !seg.is_primary {
+                secondary.push(seg);
+                continue;
+            }
+            let first_tag = active.first().map(|s| s.proj_tag.as_str());
+            let tag_compatible = first_tag.is_none_or(|t| seg.proj_tag == t);
+            let overlaps_primary = active.iter().any(|existing| {
+                let e_end = existing.flash_base.saturating_add(existing.flash_size);
+                let s_end = seg.flash_base.saturating_add(seg.flash_size);
+                seg.flash_base < e_end && existing.flash_base < s_end
+            });
+            if tag_compatible && !overlaps_primary {
+                active.push(seg);
+            } else {
+                secondary.push(seg);
+            }
+        }
         let (rom_data, base_address) = assemble_rom(data, &active);
         if !rom_data.is_empty() {
             versions.push(OlsVersionImage {
@@ -863,8 +888,7 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
             });
         }
 
-        // Assemble any additional non-primary version groups cleanly by project tag or non-overlapping flash range.
-        let secondary: Vec<OlsSegment> = segs.into_iter().filter(|s| !s.is_primary).collect();
+        // Assemble any additional version groups cleanly by project tag or non-overlapping flash range.
         let mut groups: Vec<(String, Vec<OlsSegment>)> = Vec::new();
         for seg in secondary {
             if !seg.proj_tag.is_empty() {

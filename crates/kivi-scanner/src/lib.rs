@@ -3,6 +3,7 @@ pub mod denso;
 pub mod denso_descriptor_maps;
 pub mod dtc_table_scan;
 pub mod ecu_fingerprint;
+pub mod firmware_containers;
 pub mod a2l_parse;
 pub mod coherence;
 pub mod ecu_families_ext;

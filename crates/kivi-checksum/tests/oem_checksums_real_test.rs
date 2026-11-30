@@ -21,7 +21,7 @@ use std::path::Path;
 #[test]
 fn registry_lists_motorcycle_and_oem_engines_without_duplicates() {
     let list = list_oem_algorithms();
-    assert!(list.len() >= 43, "expected >=43 engines, got {}", list.len());
+    assert!(list.len() >= 51, "expected >=51 engines, got {}", list.len());
     let mut ids = std::collections::HashSet::new();
     for item in &list {
         assert!(ids.insert(item.id.clone()), "duplicate engine id {}", item.id);
@@ -66,37 +66,55 @@ fn real_gm_6e_xdf_apyp_arap_roundtrip() {
     }
 }
 
-#[test]
-fn real_bmw_gs20_uncorrected_repairs_exact_match() {
-    let raw_p = Path::new("/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB.bin");
-    let cor_p = Path::new("/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB_corrected.bin");
-    if !raw_p.exists() || !cor_p.exists() {
-        return;
-    }
-    let raw = std::fs::read(raw_p).unwrap();
-    let cor = std::fs::read(cor_p).unwrap();
+fn bin_archive_path(rel: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("KIVI_BIN_ARCHIVE_DIR")
+        .map(std::path::PathBuf::from)
+        .map(|base| base.join(rel))
+        .filter(|p| p.exists())
+}
 
+#[test]
+fn real_bmw_gs20_factory_le16_and_repair_roundtrip() {
+    let (Some(base_p), Some(raw_p), Some(cor_p)) = (
+        bin_archive_path("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/base/GS20_90C0_64KB.bin"),
+        bin_archive_path("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB.bin"),
+        bin_archive_path("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB_corrected.bin"),
+    ) else {
+        return;
+    };
+    let base = std::fs::read(&base_p).unwrap();
+    let v_base = verify_oem_by_id(&base, "bmw_gs20").unwrap();
+    assert!(v_base.all_ok, "factory GS20 stock must verify OK (LE16): {v_base:?}");
+    assert_eq!(v_base.blocks[0].stored, Some(0x2F56));
+
+    let raw = std::fs::read(&raw_p).unwrap();
     let v_raw = verify_oem_by_id(&raw, "bmw_gs20").unwrap();
     assert!(!v_raw.all_ok);
+
+    // Community `_corrected.bin` swapped endianness at 0x0D (BE16 `19 0B` instead of C166 LE16 `0B 19`).
+    let cor = std::fs::read(&cor_p).unwrap();
     let v_cor = verify_oem_by_id(&cor, "bmw_gs20").unwrap();
-    assert!(v_cor.all_ok);
-    assert_eq!(v_cor.blocks[0].stored, Some(0x190B));
+    assert!(!v_cor.all_ok);
+    assert!(
+        v_cor.notes.iter().any(|n| n.contains("BE16")),
+        "expected byte-swapped BE16 diagnostic note: {v_cor:?}"
+    );
 
     let (repaired, rep) = repair_oem_by_id(&raw, "bmw_gs20").unwrap();
     assert!(rep.all_ok);
-    assert_eq!(repaired, cor, "repaired GS20 must match real corrected binary byte-for-byte");
+    assert_eq!(rep.blocks[0].stored, Some(0x190B));
+    assert_eq!(&repaired[0x0D..0x0F], &0x190Bu16.to_le_bytes());
 }
 
 #[test]
 fn real_bmw_ms43_verify_and_roundtrip() {
-    let p = Path::new("/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin");
-    if !p.exists() {
+    let Some(p) = bin_archive_path("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin") else {
         return;
-    }
-    let mut rom = std::fs::read(p).unwrap();
+    };
+    let mut rom = std::fs::read(&p).unwrap();
     let rep = verify_oem_by_id(&rom, "bmw_ms43").unwrap();
     assert!(rep.all_ok);
-    assert_eq!(rep.blocks.len(), 3);
+    assert_eq!(rep.blocks.len(), 5);
     assert_eq!(rep.blocks[0].stored, Some(0xC6D5));
     assert_eq!(rep.blocks[1].stored, Some(0x727E));
     assert_eq!(rep.blocks[2].stored, Some(0x0CF9));
@@ -111,13 +129,14 @@ fn real_bmw_ms43_verify_and_roundtrip() {
 
 #[test]
 fn real_gm_p01_and_p59_verify_and_roundtrip() {
-    let p01_p = Path::new("/root/.hermes/workspace/_bin_archive/cloned_mega/Snoman002_Mega/General Motors/P01/Software/00_File_Dropoff_Zone/OS_12212156/P01-2002-Express-5.0-4L60E-12212156.bin");
-    let p59_p = Path::new("/root/.hermes/workspace/_bin_archive/cloned_mega/Snoman002_Mega/General Motors/P59/Software/00_File_Dropoff_Zone/OldBlueFactory.bin");
-    for path in [p01_p, p59_p] {
-        if !path.exists() {
+    for rel in [
+        "cloned_mega/Snoman002_Mega/General Motors/P01/Software/00_File_Dropoff_Zone/OS_12212156/P01-2002-Express-5.0-4L60E-12212156.bin",
+        "cloned_mega/Snoman002_Mega/General Motors/P59/Software/00_File_Dropoff_Zone/OldBlueFactory.bin",
+    ] {
+        let Some(path) = bin_archive_path(rel) else {
             continue;
-        }
-        let mut rom = std::fs::read(path).unwrap();
+        };
+        let mut rom = std::fs::read(&path).unwrap();
         let rep = verify_gm_pcm(&rom).unwrap();
         assert!(rep.all_ok, "GM verify failed for {:?}", path);
         assert_eq!(rep.blocks.len(), 8);
@@ -475,8 +494,9 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
     let db = "/root/ecu_master_database";
 
     // MS43 430069 dual SUM32 mutation + repair
-    let ms43_p = "/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin";
-    if Path::new(ms43_p).exists() {
+    if let Some(ms43_p) = bin_archive_path(
+        "cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin",
+    ) {
         let mut rom = std::fs::read(ms43_p).unwrap();
         assert!(verify_oem_by_id(&rom, "bmw_ms43").unwrap().all_ok);
         // Mutate inside Cal SUM32 range (0x712C6..0x71316) -> all_ok must turn false!
@@ -536,4 +556,403 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
         assert!(rep2.all_ok, "repair failed on {path_s}: {rep2:?}");
         assert!(verify_oem_by_id(&repaired, id).unwrap().all_ok);
     }
+}
+
+#[test]
+fn empirical_fixes_gm_e38_ms43_430055_edc16_simos18_and_mevd17_multipoint() {
+    let db = "/root/ecu_master_database/02_CARS";
+
+    // 1. GM E38 2 MiB must NOT false-trigger hyundai_simk4x (`ca6` false hit)
+    let e38_p = format!("{db}/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12624402_6G2EC57Y18L120977.bin");
+    if Path::new(&e38_p).exists() {
+        let e38 = std::fs::read(&e38_p).unwrap();
+        let det = auto_detect_oem_checksums(&e38);
+        assert!(
+            !det.iter().any(|r| r.algorithm_id == "hyundai_simk4x"),
+            "GM E38 false-triggered hyundai_simk4x: {det:?}"
+        );
+        assert!(det.iter().any(|r| r.algorithm_id == "gm_e38" && r.all_ok), "expected gm_e38 OK: {det:?}");
+    }
+
+    // 2. BMW MS43 non-430069 (SW 430055 `75181111.bin`) resolves inits via C166 far pointers
+    let ms43_55_p = format!("{db}/BMW/SIEMENS_MS43/75181111.bin");
+    if Path::new(&ms43_55_p).exists() {
+        let mut rom = std::fs::read(&ms43_55_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "bmw_ms43").unwrap();
+        assert!(rep.all_ok, "MS43 430055 failed verify: {rep:?}");
+        rom[0x74100] ^= 0x33;
+        assert!(!verify_oem_by_id(&rom, "bmw_ms43").unwrap().all_ok);
+        let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_ms43").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "bmw_ms43").unwrap().all_ok);
+    }
+
+    // 3. BMW EDC16 330XD (4-byte aligned spans, base 0) & multi-brand EDC16 repair roundtrip
+    for (rel, mut_off) in [
+        ("BMW/EDC16_320D_330XD/BMW 330XD - ORI.bin", 0xC1000usize),
+        ("EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori", 0xC1000usize),
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let rep = verify_oem_by_id(&rom, "bosch_edc16").unwrap();
+            assert!(rep.all_ok, "EDC16 verify failed on {rel}: {rep:?}");
+            rom[mut_off] ^= 0x55;
+            assert!(!verify_oem_by_id(&rom, "bosch_edc16").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bosch_edc16").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bosch_edc16").unwrap().all_ok);
+        }
+    }
+
+    // 4. VAG Simos 18.1 full-flash 4.5 MiB CAL descriptor @0x200300 & Simos18 ECM3 64-bit word packing
+    let s18_p = format!("{db}/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori");
+    if Path::new(&s18_p).exists() {
+        let mut rom = std::fs::read(&s18_p).unwrap();
+        let det = auto_detect_oem_checksums(&rom);
+        let simos = det.iter().find(|r| r.algorithm_id == "vag_simos_crc32").expect("detect Simos 18.1");
+        assert!(simos.all_ok, "Simos 18.1 CAL block must verify OK: {simos:?}");
+        assert_eq!(simos.blocks[0].store_offset, Some(0x200304));
+        rom[0x21_0000] ^= 0xA5;
+        let stale = auto_detect_oem_checksums(&rom);
+        assert!(stale.iter().any(|r| r.algorithm_id == "vag_simos_crc32" && !r.all_ok));
+        let (fixed, rep2) = repair_oem_by_id(&rom, "vag_simos_crc32").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "vag_simos_crc32").unwrap().all_ok);
+    }
+
+    // 5. Stock BMW MEVD17 N55 (98G0B) verifies both TriCore & multipoint OK; MapSwitchBase flags flanked 0x1C/0x1D tables
+    let n55_p = format!("{db}/BMW/N55E_335I_135I/98G0B_original.bin");
+    if Path::new(&n55_p).exists() {
+        let rom = std::fs::read(&n55_p).unwrap();
+        let det = auto_detect_oem_checksums(&rom);
+        let mp = det.iter().find(|r| r.algorithm_id == "bosch_multipoint").expect("N55 multipoint");
+        assert!(mp.all_ok, "stock N55 MEVD17 multipoint must verify OK: {mp:?}");
+    }
+    let msb_p = format!("{db}/BMW/M_POWER_S55_F80_M3_F82_M4/00000D07596401_MapSwitchBase.bin");
+    if Path::new(&msb_p).exists() {
+        let rom = std::fs::read(&msb_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "bosch_multipoint").unwrap();
+        assert!(!rep.all_ok, "custom MapSwitchBase patched calibration ranges should flag stale multipoint");
+        assert!(rep.blocks.iter().any(|b| b.status == "stale_flanked"));
+    }
+}
+
+#[test]
+fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
+    let db = "/root/ecu_master_database/02_CARS";
+
+    // A. Synthetic roundtrips for all 4 new engines (MS45, MSD80 partial, SIM2K-250, Motronic 413/715)
+    {
+        use kivi_checksum::ChecksumCoverage;
+        // 1. BMW MS45 partial 118,784 B
+        let mut ms45p = vec![0x31u8; 118_784];
+        ms45p[0x104..0x108].copy_from_slice(&1u32.to_be_bytes());
+        ms45p[0x108..0x10C].copy_from_slice(&0xFFE4_0200u32.to_be_bytes());
+        ms45p[0x10C..0x110].copy_from_slice(&0xFFE5_BFFFu32.to_be_bytes());
+        let (fixed, rep) = repair_oem_by_id(&ms45p, "bmw_ms45").unwrap();
+        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Full);
+        assert!(verify_oem_by_id(&fixed, "bmw_ms45").unwrap().all_ok);
+
+        // 2. BMW MSD80 partial 255,744 B
+        let mut msd80p = vec![0x42u8; 255_744];
+        msd80p[0x300..0x304].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+        msd80p[0x308..0x30C].copy_from_slice(&1u32.to_le_bytes());
+        msd80p[0x30C..0x310].copy_from_slice(&0xA004_0700u32.to_le_bytes());
+        msd80p[0x310..0x314].copy_from_slice(&0xA005_00FFu32.to_le_bytes());
+        let (fixed, rep) = repair_oem_by_id(&msd80p, "bmw_msd80").unwrap();
+        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Partial);
+        let det = auto_detect_oem_checksums(&fixed);
+        assert!(det.iter().any(|r| r.algorithm_id == "bmw_msd80" && r.all_ok));
+        assert!(!det.iter().any(|r| r.algorithm_id == "vag_simos_crc32"));
+
+        // 3. Hyundai SIM2K-250 2.5 MiB
+        let mut s2k = vec![0x53u8; 2_621_440];
+        s2k[0x20_0400..0x20_0404].copy_from_slice(&0u32.to_le_bytes());
+        s2k[0x20_0408..0x20_040C].copy_from_slice(&1u32.to_le_bytes());
+        s2k[0x20_040C..0x20_0410].copy_from_slice(&0xA020_0700u32.to_le_bytes());
+        s2k[0x20_0410..0x20_0414].copy_from_slice(&0xA021_00FFu32.to_le_bytes());
+        let (fixed, rep) = repair_oem_by_id(&s2k, "hyundai_sim2k250").unwrap();
+        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Partial);
+        let det = auto_detect_oem_checksums(&fixed);
+        assert!(det.iter().any(|r| r.algorithm_id == "hyundai_sim2k250" && r.all_ok));
+        assert!(!det.iter().any(|r| r.algorithm_id == "vag_simos_crc32"));
+
+        // 4. BMW Classic Motronic 413 SW 715
+        let mut mot = vec![0x1Au8; 0x1_0000];
+        mot[0xD000..0xD003].copy_from_slice(&[0x00, 0x00, 0x02]);
+        mot[0xE7BE..0xE7C2].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0x44]);
+        let (fixed, rep) = repair_oem_by_id(&mot, "bmw_motronic_classic").unwrap();
+        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Full);
+        assert!(verify_oem_by_id(&fixed, "bmw_motronic_classic").unwrap().all_ok);
+    }
+
+    // B. Real BMW MS45 full (1 MiB) & partial (118,784 B)
+    for (rel, mut_off) in [
+        ("BMW/SIEMENS_MS45/07541335_flash.bin", 0x42000usize),
+        ("BMW/SIEMENS_MS45/7561448_0044560BO00S0CO0R.bin", 0x5000usize),
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            let rep = det.iter().find(|r| r.algorithm_id == "bmw_ms45").expect("detect bmw_ms45");
+            assert!(rep.all_ok, "MS45 real verify failed on {rel}: {rep:?}");
+            rom[mut_off] ^= 0x5A;
+            assert!(!verify_oem_by_id(&rom, "bmw_ms45").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_ms45").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bmw_ms45").unwrap().all_ok);
+        }
+    }
+
+    // C. Real BMW MSD80/MSD81 N54 (2 MiB full stock, MapSwitchBase CAL stale, 255,744 B partial) + no Simos collision
+    for rel in [
+        "BMW/BMW_N54_335I_135I_MSD80_MSD81/I8A0S_original.bin",
+        "BMW/BMW_N54_335I_135I_MSD80_MSD81/568313_D.org.bin",
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            assert!(!det.iter().any(|r| r.algorithm_id == "vag_simos_crc32"), "MSD80 collided with Simos");
+            let rep = det.iter().find(|r| r.algorithm_id == "bmw_msd80").expect("detect bmw_msd80");
+            assert!(rep.all_ok, "MSD80 stock failed verify on {rel}: {rep:?}");
+            let mut_off = if rom.len() == 255_744 { 0x5000 } else { 0x45000 };
+            rom[mut_off] ^= 0x3C;
+            assert!(!verify_oem_by_id(&rom, "bmw_msd80").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_msd80").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bmw_msd80").unwrap().all_ok);
+        }
+    }
+    let msd80_mod_p = format!("{db}/BMW/BMW_N54_335I_135I_MSD80_MSD81/I8A0S_MapSwitchBase.bin");
+    if Path::new(&msd80_mod_p).exists() {
+        let rom = std::fs::read(&msd80_mod_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "bmw_msd80").unwrap();
+        assert!(!rep.all_ok, "I8A0S_MapSwitchBase CAL should flag stale");
+        assert!(rep.blocks.iter().any(|b| b.store_offset == Some(0x40304) && !b.ok));
+    }
+
+    // D. Real Hyundai/Kia SIM2K-250/260 (2.5 MiB & 2.62 MiB Originals vs GCC_FuelQuality modified)
+    for rel in [
+        "HYUNDAI_KIA/SIM2K_250_HYUNDAI_N_SERIES/Original [CNNKKM___TAA].bin",
+        "HYUNDAI_KIA/SIM2K_250_HYUNDAI_N_SERIES/Original [CPQDDGMCXXXSDU50].bin",
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            assert!(!det.iter().any(|r| r.algorithm_id == "vag_simos_crc32"), "SIM2K collided with Simos");
+            let rep = det.iter().find(|r| r.algorithm_id == "hyundai_sim2k250").expect("detect sim2k250");
+            assert!(rep.all_ok, "SIM2K-250 Original failed on {rel}: {rep:?}");
+            rom[0x21_0000] ^= 0x77;
+            assert!(!verify_oem_by_id(&rom, "hyundai_sim2k250").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "hyundai_sim2k250").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "hyundai_sim2k250").unwrap().all_ok);
+        }
+    }
+    let s2k_mod_p = format!("{db}/HYUNDAI_KIA/SIM2K_250_GENESIS/SIM2K-250_606X0A5000000_GCC_FuelQuality.bin");
+    if Path::new(&s2k_mod_p).exists() {
+        let rom = std::fs::read(&s2k_mod_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "hyundai_sim2k250").unwrap();
+        assert!(!rep.all_ok, "SIM2K-250 GCC_FuelQuality CAL @0x200400 must flag stale");
+        let (fixed, rep2) = repair_oem_by_id(&rom, "hyundai_sim2k250").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "hyundai_sim2k250").unwrap().all_ok);
+    }
+
+    // E. Real BMW Classic Motronic M1.x/M3.x (157, 173, 402, 404, 413, 950, 990 + tuned Hakentt)
+    for (rel, mut_off) in [
+        ("BMW/BOSCH_MOTRONIC_M1_M3/0261200157_1267356165_E30_318i_M40.bin", 0x3000usize),
+        ("BMW/BOSCH_MOTRONIC_M1_M3/BMW E30 325i 0261200173 355705.bin", 0x3000usize),
+        ("BMW/BOSCH_MOTRONIC_M1_M3/0261200402_1267358599_silver.bin", 0x7000usize),
+        ("BMW/BOSCH_MOTRONIC_M1_M3/0261200404-1267357689.bin", 0xC500usize),
+        ("BMW/BOSCH_MOTRONIC_M1_M3/BMW E36 M50tub25 325I 192HP 0261200413 357609.bin", 0xE500usize),
+        ("BMW/BOSCH_MOTRONIC_M1_M3/BMW_318IS_0261200950_1267357108.bin", 0x3000usize),
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            let rep = det.iter().find(|r| r.algorithm_id == "bmw_motronic_classic").expect("detect motronic classic");
+            assert!(rep.all_ok, "Motronic stock verify failed on {rel}: {rep:?}");
+            rom[mut_off] ^= 0x22;
+            assert!(!verify_oem_by_id(&rom, "bmw_motronic_classic").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_motronic_classic").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bmw_motronic_classic").unwrap().all_ok);
+        }
+    }
+    let hak_p = format!("{db}/BMW/BOSCH_MOTRONIC_M1_M3/BMW173Hakentt_bigger_mapsv11.bin");
+    if Path::new(&hak_p).exists() {
+        let rom = std::fs::read(&hak_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "bmw_motronic_classic").unwrap();
+        assert!(!rep.all_ok, "Hakentt tuned E30 bin with stock CS must flag stale");
+        let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_motronic_classic").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "bmw_motronic_classic").unwrap().all_ok);
+    }
+
+    // F. Real BMW MSS52/MSS54/MSS54HP (32K, 64K, 512K, 1M) + no MS43/GS20/SMG2 collision
+    for (rel, mut_off) in [
+        ("BMW/BMW_E46_M3_MSS54_MSS54HP/211322000701J404.bin", 0x100usize),
+        ("BMW/BMW_E46_M3_MSS54_MSS54HP/211323001601J424 (EU3 6MT).bin", 0x100usize),
+        ("BMW/BMW_E46_M3_MSS54_MSS54HP/Full 211322001701JD34.bin", 0x8200usize),
+        ("BMW/BMW_E46_M3_MSS54_MSS54HP/Full 211323000401PD31_TERRA.bin", 0x8200usize),
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            let rep = det.iter().find(|r| r.algorithm_id == "bmw_mss54").expect("detect bmw_mss54");
+            assert!(rep.all_ok, "MSS54 stock verify failed on {rel}: {rep:?}");
+            assert!(!det.iter().any(|r| r.algorithm_id == "bmw_smg2"), "MSS54 32K collided with SMG2");
+            assert!(!det.iter().any(|r| r.algorithm_id == "bmw_gs20"), "MSS54 64K collided with GS20");
+            rom[mut_off] ^= 0x5A;
+            assert!(!verify_oem_by_id(&rom, "bmw_mss54").unwrap().all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bmw_mss54").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bmw_mss54").unwrap().all_ok);
+        }
+    }
+
+    // G. Real BMW ME7.2 64 KiB calibration dumps + VW Golf V MED9 (first, middle & last rows in bosch_multipoint)
+    let me72_e53_p = format!("{db}/BMW/BOSCH_ME72_V8_M62TU_X5_E39/Me7.2_m62tub44_e53.bin");
+    if Path::new(&me72_e53_p).exists() {
+        let orig = std::fs::read(&me72_e53_p).unwrap();
+        let det = auto_detect_oem_checksums(&orig);
+        let rep = det.iter().find(|r| r.algorithm_id == "bosch_multipoint").expect("detect bosch_multipoint on ME7.2");
+        assert!(rep.all_ok, "BMW ME7.2 E53 stock failed verify: {rep:?}");
+        for mut_off in [0x1000usize, 0x5000usize, 0xD000usize] {
+            let mut rom = orig.clone();
+            rom[mut_off] ^= 0x33;
+            assert!(
+                !verify_oem_by_id(&rom, "bosch_multipoint").unwrap().all_ok,
+                "ME7.2 mutation at 0x{mut_off:X} must fail multipoint verify"
+            );
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bosch_multipoint").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bosch_multipoint").unwrap().all_ok);
+        }
+    }
+    let med9_p = format!("{db}/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/MED9_STOCK.bin");
+    if Path::new(&med9_p).exists() {
+        let orig = std::fs::read(&med9_p).unwrap();
+        for mut_off in [0x11000usize, 0x1D000usize] {
+            let mut rom = orig.clone();
+            rom[mut_off] ^= 0x4B;
+            assert!(
+                !verify_oem_by_id(&rom, "bosch_multipoint").unwrap().all_ok,
+                "MED9 edge mutation at 0x{mut_off:X} must fail multipoint verify"
+            );
+            let (fixed, rep2) = repair_oem_by_id(&rom, "bosch_multipoint").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "bosch_multipoint").unwrap().all_ok);
+        }
+    }
+    let me72_540i_p = format!("{db}/BMW/BOSCH_ME72_V8_M62TU_X5_E39/5A01_1999_540i_DME72_64K_DUMP.bin");
+    if Path::new(&me72_540i_p).exists() {
+        let rom = std::fs::read(&me72_540i_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "bosch_multipoint").unwrap();
+        assert!(!rep.all_ok, "BMW 540i DME72 community dump @0xEAF6 must flag stale_flanked");
+        let (fixed, rep2) = repair_oem_by_id(&rom, "bosch_multipoint").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "bosch_multipoint").unwrap().all_ok);
+    }
+
+    // H. Real Volvo Bosch Motronic M4.4 (128 KiB Stock + S90 V0002 tuned w/ fixed CS)
+    for rel in [
+        "VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/Stock S90.BIN",
+        "VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/S90 V0002 XDF0002 .BIN",
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            let rep = det.iter().find(|r| r.algorithm_id == "volvo_m44").expect("detect volvo_m44");
+            assert!(rep.all_ok, "Volvo M4.4 stock failed on {rel}: {rep:?}");
+            rom[0x1200] ^= 0x11;
+            rom[0x11200] ^= 0x22;
+            let stale = verify_oem_by_id(&rom, "volvo_m44").unwrap();
+            assert!(!stale.all_ok);
+            assert!(stale.blocks.iter().all(|b| !b.ok));
+            let (fixed, rep2) = repair_oem_by_id(&rom, "volvo_m44").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "volvo_m44").unwrap().all_ok);
+        }
+    }
+
+    // I. Real Ford Continental SID209 (Ranger 2.2 ORI & Everest 3.2 MPC + stale EGR MOD detection/repair)
+    for rel in [
+        "FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_2016_ranger_2_2_SID209.ORI",
+        "FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/FORD_EVEREST_2016_3.2L_TDCI_CONTINENTAL_SID209_EB3A-12B684-FC.mpc",
+    ] {
+        let p = format!("{db}/{rel}");
+        if Path::new(&p).exists() {
+            let mut rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            assert!(!det.iter().any(|r| r.algorithm_id == "vag_simos_crc32"), "SID209 collided with Simos on {rel}");
+            let rep = det.iter().find(|r| r.algorithm_id == "ford_sid208_209").expect("detect ford_sid208_209");
+            assert!(rep.all_ok, "Ford SID209 stock failed on {rel}: {rep:?}");
+            assert!(rep.blocks.len() >= 6, "expected 4 MPEG2 + 2 MAC64 blocks, got {:?}", rep.blocks);
+            // Mutate both the MPEG2 region & 64-bit MAC region
+            rom[0x21000] ^= 0x44;
+            let stale = verify_oem_by_id(&rom, "ford_sid208_209").unwrap();
+            assert!(!stale.all_ok);
+            let (fixed, rep2) = repair_oem_by_id(&rom, "ford_sid208_209").unwrap();
+            assert!(rep2.all_ok);
+            assert!(verify_oem_by_id(&fixed, "ford_sid208_209").unwrap().all_ok);
+        }
+    }
+    let ranger_mod_p = format!("{db}/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford-ranger-2-2-SID209-mod-egr.MOD");
+    if Path::new(&ranger_mod_p).exists() {
+        let rom = std::fs::read(&ranger_mod_p).unwrap();
+        let rep = verify_oem_by_id(&rom, "ford_sid208_209").unwrap();
+        assert!(!rep.all_ok, "Ford Ranger EGR mod should flag stale @0x20304");
+        let (fixed, rep2) = repair_oem_by_id(&rom, "ford_sid208_209").unwrap();
+        assert!(rep2.all_ok);
+        assert!(verify_oem_by_id(&fixed, "ford_sid208_209").unwrap().all_ok);
+    }
+}
+
+#[test]
+fn real_saab_trionic7_s19_verify_and_repair_roundtrip() {
+    let s19_path = Path::new("/root/repos/ecu/TuningSuites/CommonSuiteTest/Resources/t7.s19");
+    if !s19_path.exists() {
+        return;
+    }
+    let mut rom = vec![0xFFu8; 0x8_0000];
+    for line in std::fs::read_to_string(s19_path).unwrap().lines() {
+        let line = line.trim();
+        let alen = match line.get(..2) {
+            Some("S1") => 4,
+            Some("S2") => 6,
+            Some("S3") => 8,
+            _ => continue,
+        };
+        let cnt = usize::from_str_radix(&line[2..4], 16).unwrap();
+        let addr = usize::from_str_radix(&line[4..4 + alen], 16).unwrap();
+        let data_hex = &line[4 + alen..4 + cnt * 2 - 2];
+        for (i, pair) in data_hex.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+            let b = u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap();
+            if addr + i < rom.len() {
+                rom[addr + i] = b;
+            }
+        }
+    }
+    let det = auto_detect_oem_checksums(&rom);
+    let rep = det.iter().find(|r| r.algorithm_id == "saab_trionic7").expect("detect saab_trionic7");
+    assert!(rep.all_ok, "Saab T7 stock verify failed: {rep:?}");
+    assert_eq!(rep.blocks.len(), 2);
+
+    rom[0x1_2000] ^= 0x55;
+    let stale = verify_oem_by_id(&rom, "saab_trionic7").unwrap();
+    assert!(!stale.all_ok);
+    assert!(stale.blocks.iter().all(|b| !b.ok));
+
+    let (fixed, rep2) = repair_oem_by_id(&rom, "saab_trionic7").unwrap();
+    assert!(rep2.all_ok);
+    assert!(verify_oem_by_id(&fixed, "saab_trionic7").unwrap().all_ok);
 }

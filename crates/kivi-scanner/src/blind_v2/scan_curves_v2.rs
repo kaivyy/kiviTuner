@@ -724,7 +724,7 @@ pub(super) fn scan_xref_seeded_short_curves(
 
     let mut out = Vec::new();
     for &xref in &xrefs.target_offsets {
-        if xref < 0x400 || xref + 12 > rom.len() || occupied.get(xref).copied().unwrap_or(true) {
+        if xref < 0x20 || xref + 12 > rom.len() || occupied.get(xref).copied().unwrap_or(true) {
             continue;
         }
         // Try u16 length prefix at `xref` -> Z at `xref + 2`, or u8 length prefix at `xref` -> Z at `xref + 1`

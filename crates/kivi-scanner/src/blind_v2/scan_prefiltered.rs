@@ -625,6 +625,8 @@ fn scan_int_index_shape(
 
     let stride = if range_bytes < 16_384 {
         1
+    } else if range_bytes <= 65_536 && !is_byte {
+        if total_cells <= 24 { 1 } else if total_cells < 48 { 2 } else { 4 }
     } else if is_byte || total_cells >= 48 {
         4
     } else if total_cells >= 16 {
@@ -716,7 +718,7 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
         NON_DOM_U16_SHAPES.to_vec()
     };
     let mut dom_i16_shapes: Vec<(usize, usize)> = I16_CORE_SHAPES.to_vec();
-    let mut u8_shapes: Vec<(usize, usize)> = if rom.len() < 131_072 {
+    let mut u8_shapes: Vec<(usize, usize)> = if rom.len() <= 131_072 {
         valid_shapes.clone()
     } else {
         U8_CORE_SHAPES.to_vec()

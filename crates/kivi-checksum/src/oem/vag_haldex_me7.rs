@@ -36,11 +36,15 @@ pub fn verify_haldex_block(rom: &[u8], block_num: u8) -> Result<OemChecksumRepor
     }
     let computed = 0xFFFFu16.wrapping_sub(sum);
     let ok = stored == computed;
+    let (alg_id, variant_label) = match block_num {
+        2 => ("vag_haldex_cal", "CAL (block 2)"),
+        _ => ("vag_haldex_asw", "ASW (block 3)"),
+    };
     Ok(OemChecksumReport {
-        algorithm_id: "vag_haldex".to_string(),
+        algorithm_id: alg_id.to_string(),
         algorithm_name: "VAG Haldex 4Motion Block Checksum".to_string(),
         family: "VAG Haldex".to_string(),
-        variant: if block_num == 2 { "CAL (block 2)".to_string() } else { "ASW (block 3)".to_string() },
+        variant: variant_label.to_string(),
         blocks: vec![OemChecksumBlock {
             label: format!("Haldex Block {block_num}"),
             start: 0,
@@ -103,19 +107,6 @@ fn sumb_pages(d: &[u8], s: usize, e_incl: usize) -> u32 {
         pos += 0x2000;
     }
     total
-}
-
-fn verify_pair_inv(rom: &[u8], store: usize) -> Option<(u32, u32)> {
-    if store + 8 > rom.len() {
-        return None;
-    }
-    let stored = u32_le(rom, store);
-    let inv = u32_le(rom, store + 4);
-    if stored != !inv {
-        None
-    } else {
-        Some((stored, inv))
-    }
 }
 
 fn locate_bosch_me3x_layout(rom: &[u8]) -> Option<(usize, usize, usize, usize)> {
@@ -207,8 +198,9 @@ fn hyundai_m797_total(rom: &[u8]) -> Option<u32> {
 
 pub fn verify_hyundai_m797(rom: &[u8]) -> Option<OemChecksumReport> {
     let total = hyundai_m797_total(rom)?;
-    let (stored, _) = verify_pair_inv(rom, 0x7FFE0)?;
-    let ok = stored == total;
+    let stored = u32_le(rom, 0x7FFE0);
+    let inv = u32_le(rom, 0x7FFE4);
+    let ok = stored == total && inv == !total;
     Some(OemChecksumReport {
         algorithm_id: "bosch_m797".to_string(),
         algorithm_name: "Hyundai Bosch M7.9.7".to_string(),
@@ -263,8 +255,9 @@ fn china_m797_total(rom: &[u8]) -> Option<u32> {
 
 pub fn verify_china_m797(rom: &[u8]) -> Option<OemChecksumReport> {
     let total = china_m797_total(rom)?;
-    let (stored, _) = verify_pair_inv(rom, 0xFFFE8)?;
-    let ok = stored == total;
+    let stored = u32_le(rom, 0xFFFE8);
+    let inv = u32_le(rom, 0xFFFEC);
+    let ok = stored == total && inv == !total;
     Some(OemChecksumReport {
         algorithm_id: "bosch_china_m797".to_string(),
         algorithm_name: "China Bosch M7.9.7 (1 MiB)".to_string(),

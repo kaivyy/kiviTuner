@@ -102,13 +102,45 @@ pub fn crc32_unreflected(data: &[u8], poly: u32, init: u32, xor_out: u32) -> u32
     crc ^ xor_out
 }
 
+const fn build_crc32_mpeg2_table() -> [u32; 256] {
+    let mut table = [0u32; 256];
+    let mut i = 0usize;
+    while i < 256 {
+        let mut crc = (i as u32) << 24;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if (crc & 0x8000_0000) != 0 {
+                (crc << 1) ^ 0x04C1_1DB7
+            } else {
+                crc << 1
+            };
+            bit += 1;
+        }
+        table[i] = crc;
+        i += 1;
+    }
+    table
+}
+
+const CRC32_MPEG2_TABLE: [u32; 256] = build_crc32_mpeg2_table();
+
+/// Fast table-driven non-reflected `CRC-32/MPEG-2` (`poly = 0x04C11DB7`, `xor_out = 0`).
+pub fn crc32_mpeg2(data: &[u8], init: u32) -> u32 {
+    let mut crc = init;
+    for &byte in data {
+        let idx = (((crc >> 24) as u8) ^ byte) as usize;
+        crc = (crc << 8) ^ CRC32_MPEG2_TABLE[idx];
+    }
+    crc
+}
+
 /// Simos 8 / 12 / 18 block CRC-32.
 ///
 /// Ported from `ecu_engine_rust::math::checksum::ChecksumEngine::crc32_simos`.
 /// Equivalent to [`crc32_unreflected`] with polynomial `0x04C11DB7`,
 /// initial value `0x00000000`, and final XOR `0x00000000`.
 pub fn crc32_simos(data: &[u8]) -> u32 {
-    crc32_unreflected(data, 0x04C1_1DB7, 0x0000_0000, 0x0000_0000)
+    crc32_mpeg2(data, 0x0000_0000)
 }
 
 /// CRC-16/CCITT-FALSE.

@@ -141,6 +141,31 @@ fn classify_single_block(
         return (RomRegionKind::Calibration, true);
     }
 
+    if code_xref
+        .rsa_signature_ranges
+        .iter()
+        .any(|&(rs, re, _)| rs < e && re >= s)
+        || code_xref.firmware_blocks.iter().any(|b| {
+            matches!(
+                b.role,
+                crate::code_xref::FirmwareBlockRole::RsaSignature
+                    | crate::code_xref::FirmwareBlockRole::TrailerChecksum
+            ) && b.file_start < e
+                && b.file_end >= s
+        })
+    {
+        return (RomRegionKind::TrailerChecksum, false);
+    }
+
+    if code_xref.firmware_blocks.iter().any(|b| {
+        b.role == crate::code_xref::FirmwareBlockRole::DescriptorTable
+            && b.file_start < e
+            && b.file_end >= s
+    }) && !stat.is_machine_code
+    {
+        return (RomRegionKind::DescriptorOrPointers, false);
+    }
+
     if stat.is_encrypted {
         return (RomRegionKind::EncryptedOrCompressed, false);
     }

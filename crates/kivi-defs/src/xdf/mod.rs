@@ -2,6 +2,7 @@ mod attrs;
 pub mod crypto;
 mod finalize;
 mod hydrate;
+mod legacy_v111;
 mod merge;
 mod parser;
 mod parser_end;

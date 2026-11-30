@@ -2,7 +2,7 @@
 //!
 //! Ported from ZedSuite's `edc15p-checksum.ts`.
 
-use super::{find_subslice, u32_le, write_u32_le, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
+use super::{u32_le, write_u32_le, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 
 const MIN_EDC15_SIZE: usize = 0x80000;
 const V41_SIG: [u8; 11] = [0x67, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x56, 0x34, 0x2E, 0x31];
@@ -12,16 +12,6 @@ fn is_empty_c3(buf: &[u8], start: usize, end: usize) -> bool {
         return true;
     }
     buf[start..end - 4].iter().all(|&b| b == 0xC3)
-}
-
-fn find_v41_sigs(buf: &[u8]) -> Vec<usize> {
-    let mut out = Vec::new();
-    let mut pos = 0;
-    while let Some(idx) = find_subslice(buf, &V41_SIG, pos) {
-        out.push(idx);
-        pos = idx + 1;
-    }
-    out
 }
 
 fn tdi41_calc(buf: &[u8], mut addr: usize, end: usize, init_a: u16, init_b: u16) -> u32 {
@@ -158,7 +148,7 @@ pub fn detect_edc15_variant(rom: &[u8]) -> Option<Edc15Variant> {
     if rom.len() < MIN_EDC15_SIZE {
         return None;
     }
-    let sigs = find_v41_sigs(rom);
+    let sigs = super::find_all(rom, &V41_SIG);
     if sigs.is_empty() {
         return None;
     }

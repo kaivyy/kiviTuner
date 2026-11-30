@@ -169,11 +169,12 @@ fn simos_block_crc32_rejects_short_and_malformed_blocks() {
 
 #[test]
 fn simos_ecm3_sums_32bit_le_words_plus_the_asw1_base() {
-    // Region [0, 8) relative to base 0: words 1 and 2. base_sum 5 => 8.
+    // Region [0, 8) relative to base 0: words 1 and 2. base_sum 5 => 8 (stored as [hi32_le, lo32_le]).
     let mut cal = vec![0u8; 0x408];
     cal[0..4].copy_from_slice(&1u32.to_le_bytes());
     cal[4..8].copy_from_slice(&2u32.to_le_bytes());
-    cal[0x400..0x408].copy_from_slice(&8u64.to_le_bytes());
+    cal[0x400..0x404].copy_from_slice(&0u32.to_le_bytes());
+    cal[0x404..0x408].copy_from_slice(&8u32.to_le_bytes());
 
     let (stored, total, valid) =
         SimosChecksumAndCrypto::validate_and_fix_simos_ecm3_64bit(&mut cal, 0, &[(0, 7)], 5)
@@ -196,7 +197,21 @@ fn simos_ecm3_writes_the_computed_u64_when_stored_differs() {
     assert_eq!(stored, 0);
     assert_eq!(total, 0x1_0000_0001u64); // wraps out of 32 bits into the u64 accumulator
     assert!(!valid);
-    assert_eq!(&cal[0x400..0x408], &total.to_le_bytes());
+    // High 32-bit LE word first at 0x400, low 32-bit LE word at 0x404
+    assert_eq!(&cal[0x400..0x404], &1u32.to_le_bytes());
+    assert_eq!(&cal[0x404..0x408], &1u32.to_le_bytes());
+
+    // Carry difference check: value 0x0000_0002_0000_0003 packs hi=2 first, lo=3 second
+    let mut cal2 = vec![0u8; 0x408];
+    cal2[0..4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+    cal2[4..8].copy_from_slice(&4u32.to_le_bytes());
+    let (_, total2, valid2) =
+        SimosChecksumAndCrypto::validate_and_fix_simos_ecm3_64bit(&mut cal2, 0, &[(0, 7)], 0x1_0000_0000)
+            .unwrap();
+    assert!(!valid2);
+    assert_eq!(total2, 0x2_0000_0003u64);
+    assert_eq!(&cal2[0x400..0x404], &2u32.to_le_bytes());
+    assert_eq!(&cal2[0x404..0x408], &3u32.to_le_bytes());
 }
 
 #[test]

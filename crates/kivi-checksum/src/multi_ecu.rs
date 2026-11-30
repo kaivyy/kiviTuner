@@ -96,56 +96,146 @@ fn write_u32_be(bytes: &mut [u8], off: usize, v: u32) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. honda_keihin_moto (X-ADV 750 512 KiB & ADV350 768 KiB)
+// 1. honda_keihin_moto (48K..1 MiB Keihin R8C/SH705x/RH850 8-bit sum = 0 mod 256)
 // ---------------------------------------------------------------------------
 
-fn has_mkh_cal_id(rom: &[u8]) -> bool {
-    let mut from = 0usize;
-    while let Some(pos) = find_subslice(rom, b"MKH", from) {
-        if pos + 8 <= rom.len()
-            && rom[pos + 3..pos + 7]
-                .iter()
-                .all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase())
-            && rom[pos + 7] == 0x00
-        {
-            return true;
+const KEIHIN_PART_MARKERS: &[&[u8]] = &[
+    b"MKH", b"MKF", b"MKN", b"MJE", b"MGZ", b"MJW", b"MGP", b"MJC", b"N1A",
+    b"MEL", b"MEE", b"MFL", b"MFN", b"MGJ", b"MFJ", b"MGM", b"K64", b"K26",
+    b"KYK", b"KPP", b"KWW", b"K16", b"KZL", b"KVB", b"KZV", b"KYZ", b"K03",
+    b"38770", b"KEIHIN",
+];
+
+fn has_honda_keihin_cal_id(rom: &[u8]) -> bool {
+    let tail_id = rom.len() >= 36
+        && rom[rom.len() - 36..rom.len() - 34] == [0x00, 0x00]
+        && rom[rom.len() - 34..rom.len() - 26]
+            .iter()
+            .all(|&c| c.is_ascii_alphanumeric() || c == b' ');
+    if tail_id {
+        return true;
+    }
+    for &marker in KEIHIN_PART_MARKERS {
+        let mut from = 0usize;
+        while let Some(pos) = find_subslice(rom, marker, from) {
+            if marker.len() >= 5 {
+                return true;
+            }
+            if pos + 8 <= rom.len()
+                && rom[pos + marker.len()..pos + 7]
+                    .iter()
+                    .all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase())
+                && matches!(rom[pos + 7], 0x00 | b' ' | b'-' | 0xFF)
+            {
+                return true;
+            }
+            from = pos + 1;
         }
-        from = pos + 1;
     }
     false
 }
 
-fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize)> {
+fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, usize)> {
+    const VALID_SIZES: &[usize] = &[
+        0xC000,   // 48 KiB
+        0xE000,   // 56 KiB
+        0x10000,  // 64 KiB
+        0x18000,  // 96 KiB
+        0x40000,  // 256 KiB
+        0x80000,  // 512 KiB
+        0xC0000,  // 768 KiB
+        0x100000, // 1 MiB
+    ];
     let n = rom.len();
-    if n < 16 {
+    if n < 36 || !VALID_SIZES.contains(&n) {
         return None;
     }
-    let loc = n - 8;
-    for (i, &b) in rom[n - 16..n].iter().enumerate() {
-        let abs = n - 16 + i;
-        if abs != loc && b != 0xFF {
-            return None;
+
+    // 1. Legacy 512 KiB X-ADV 750 (`MKH`) & 768 KiB ADV350 (`KN6`).
+    let loc_n8 = n - 8;
+    let ff_n8_pad = rom[n - 16..loc_n8].iter().all(|&b| b == 0xFF)
+        && rom[loc_n8 + 1..n].iter().all(|&b| b == 0xFF);
+    if ff_n8_pad {
+        if n == 0x80000 && has_honda_keihin_cal_id(rom) {
+            return Some(("X-ADV 750 / 512K FF-tail", 0, n, loc_n8));
+        }
+        if n == 0xC0000 && n >= 0x80 {
+            let id_off = n - 0x80;
+            let is_kn6 = &rom[id_off..id_off + 3] == b"KN6"
+                && rom[id_off + 3..id_off + 8]
+                    .iter()
+                    .all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase());
+            if is_kn6 {
+                return Some(("ADV350", 0x10000, n, loc_n8));
+            }
+        }
+        if (n == 0x40000 || n == 0x80000) && has_honda_keihin_cal_id(rom) {
+            return Some(("Honda Keihin FF-tail", 0, n, loc_n8));
         }
     }
-    if n == 0x80000 && has_mkh_cal_id(rom) {
-        return Some(("X-ADV 750", 0, loc));
+
+    // 2. 0xAAAAAAAA trailer (MKF, CBR250RR K64-ND1, CBR600RR/1000RR MEL/MFL/MFN/MGJ/MGM).
+    if matches!(n, 0x40000 | 0x80000 | 0x100000)
+        && rom[n - 4..n] == [0xAA, 0xAA, 0xAA, 0xAA]
+        && rom[n - 16..n - 8] == [0xFF; 8]
+        && rom[n - 7..n - 4] == [0xFF; 3]
+    {
+        return Some(("Honda Keihin 4xAA trailer", 0, n, n - 8));
     }
-    if n == 0xC0000 && n >= 0x80 {
-        let id_off = n - 0x80;
-        let is_kn6 = &rom[id_off..id_off + 3] == b"KN6"
-            && rom[id_off + 3..id_off + 8]
-                .iter()
-                .all(|&c| c.is_ascii_digit() || c.is_ascii_uppercase());
-        if is_kn6 {
-            return Some(("ADV350", 0x10000, loc));
-        }
+
+    // 3. Half-blank 1 MiB K64-N01/N04 (active 512 KiB ends at 0x80000, upper 512 KiB is 0xFF).
+    if n == 0x100000
+        && rom[0x7FFFC..0x80000] == [0xAA, 0xAA, 0xAA, 0xAA]
+        && rom[0x7FFF0..0x7FFF8] == [0xFF; 8]
+        && rom[0x7FFF9..0x7FFFC] == [0xFF; 3]
+        && rom[0x80000..n].iter().all(|&b| b == 0xFF)
+    {
+        return Some(("Honda Keihin K64 (512K active in 1M)", 0, 0x80000, 0x7FFF8));
     }
+
+    // 4. 256 KiB MEL-6xx/D01 (`end - 4` byte surrounded by 0xFF + ASCII ID at n-34).
+    if n == 0x40000
+        && rom[n - 34..n - 31] == *b"MEL"
+        && rom[n - 26..n - 4].iter().all(|&b| b == 0xFF)
+        && rom[n - 3..n] == [0xFF; 3]
+    {
+        return Some(("Honda Keihin MEL (256K end-4)", 0, n, n - 4));
+    }
+
+    // 5. 56 KiB KPP (`[csum][ID:8][00 00 FF FF FF FF AA AA]`).
+    if n == 0xE000
+        && rom[n - 8..n] == [0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xAA, 0xAA]
+        && rom[n - 15..n - 8].iter().all(|&b| b.is_ascii_alphanumeric() || b == b' ')
+    {
+        return Some(("Honda Keihin KPP (56K)", 0, n, n - 16));
+    }
+
+    // 6. 48 KiB Scooter/Small Moto (fixed `43 E2 00 FF ... 4D E2 00 <csum>` tail).
+    if n == 0xC000
+        && rom[n - 16..n - 1]
+            == [
+                0x43, 0xE2, 0x00, 0xFF, 0x00, 0xE2, 0x00, 0xFF, 0x00, 0xE2, 0x00, 0xFF, 0x4D, 0xE2,
+                0x00,
+            ]
+    {
+        return Some(("Honda Keihin 48K", 0, n, n - 1));
+    }
+
+    // 7. 256 KiB MEE-6xx (`end - 32` byte surrounded by 0xFF with Keihin ID marker).
+    if n == 0x40000
+        && rom[n - 36..n - 32] == [0xFF; 4]
+        && rom[n - 31..n].iter().all(|&b| b == 0xFF)
+        && has_honda_keihin_cal_id(rom)
+    {
+        return Some(("Honda Keihin MEE (256K end-32)", 0, n, n - 32));
+    }
+
     None
 }
 
-fn honda_keihin_moto_sum(rom: &[u8], start: usize, loc: usize) -> u8 {
+fn honda_keihin_moto_sum(rom: &[u8], start: usize, end_excl: usize, loc: usize) -> u8 {
     let mut sum: u32 = 0;
-    for (i, &b) in rom.iter().enumerate().skip(start) {
+    for (i, &b) in rom[..end_excl].iter().enumerate().skip(start) {
         if i != loc {
             sum = sum.wrapping_add(b as u32);
         }
@@ -154,21 +244,21 @@ fn honda_keihin_moto_sum(rom: &[u8], start: usize, loc: usize) -> u8 {
 }
 
 fn verify_honda_keihin_moto(rom: &[u8]) -> Option<DetectedChecksumMatch> {
-    let (model, start, loc) = honda_keihin_moto_layout(rom)?;
+    let (model, start, end_excl, loc) = honda_keihin_moto_layout(rom)?;
     let stored = rom[loc] as u32;
-    let computed = honda_keihin_moto_sum(rom, start, loc) as u32;
+    let computed = honda_keihin_moto_sum(rom, start, end_excl, loc) as u32;
     let ok = stored == computed;
     Some(DetectedChecksumMatch {
         algorithm_id: "honda_keihin_moto".to_string(),
         algorithm_name: "Honda (Keihin)".to_string(),
         status: "confirmed".to_string(),
-        notes: format!("{model} 8-bit checksum at end - 8"),
+        notes: format!("{model}: 8-bit checksum at 0x{loc:X}"),
         supports_keep_crc_mode: false,
         blocks: vec![ChecksumBlockStatus {
             label: format!("{model}: byte sum = 0 (mod 256)"),
             offset: loc,
             start,
-            end: rom.len() - 1,
+            end: end_excl - 1,
             stored,
             computed,
             width_bits: 8,
@@ -181,10 +271,10 @@ fn verify_honda_keihin_moto(rom: &[u8]) -> Option<DetectedChecksumMatch> {
 }
 
 fn repair_honda_keihin_moto(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch), String> {
-    let (_model, start, loc) =
-        honda_keihin_moto_layout(rom).ok_or_else(|| "not a Honda Keihin X-ADV/ADV350 image".to_string())?;
+    let (_model, start, end_excl, loc) =
+        honda_keihin_moto_layout(rom).ok_or_else(|| "not a Honda Keihin motorcycle image".to_string())?;
     let mut out = rom.to_vec();
-    out[loc] = honda_keihin_moto_sum(&out, start, loc);
+    out[loc] = honda_keihin_moto_sum(&out, start, end_excl, loc);
     let m = verify_honda_keihin_moto(&out).ok_or_else(|| "self-verify failed".to_string())?;
     Ok((out, m))
 }
@@ -259,6 +349,73 @@ fn repair_yamaha_mt(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch), Stri
     let v = yamaha_mt_compute(&out, loc, target);
     write_u16_be(&mut out, loc, v);
     let m = verify_yamaha_mt(&out).ok_or_else(|| "self-verify failed".to_string())?;
+    Ok((out, m))
+}
+
+// ---------------------------------------------------------------------------
+// 2b. yamaha_aerox_rh850 (1 MiB PBL_RH_TMC: BE32 word sum 0x080000..0x0BFC00 = 0x695A00A0 @0x0BFBFC)
+// ---------------------------------------------------------------------------
+
+const AEROX_CAL_START: usize = 0x08_0000;
+const AEROX_CAL_STORE: usize = 0x0B_FBFC;
+const AEROX_CAL_END_EXCL: usize = 0x0B_FC00;
+const AEROX_CAL_TARGET: u32 = 0x695A_00A0;
+
+fn yamaha_aerox_rh850_recognised(rom: &[u8]) -> bool {
+    rom.len() == 0x10_0000
+        && rom[0x24..0x2C] == [0xA5, 0x5A, 0x5A, 0xA5, 0xA5, 0x5A, 0x5A, 0xA5]
+        && rom[0x30..0x3A] == *b"PBL_RH_TMC"
+        && rom[0x0B_F9F8..0x0B_FA00] == [0x5A, 0xA5, 0xA5, 0x5A, 0xA5, 0x5A, 0x5A, 0xA5]
+        && rom[0x0B_FE00..0x0B_FE04] == [0x5A, 0xA5, 0xA5, 0x5A]
+}
+
+fn yamaha_aerox_rh850_compute(rom: &[u8]) -> u32 {
+    let mut sum = 0u32;
+    let mut i = AEROX_CAL_START;
+    while i < AEROX_CAL_STORE {
+        sum = sum.wrapping_add(read_u32_be(rom, i));
+        i += 4;
+    }
+    AEROX_CAL_TARGET.wrapping_sub(sum)
+}
+
+fn verify_yamaha_aerox_rh850(rom: &[u8]) -> Option<DetectedChecksumMatch> {
+    if !yamaha_aerox_rh850_recognised(rom) {
+        return None;
+    }
+    let stored = read_u32_be(rom, AEROX_CAL_STORE);
+    let computed = yamaha_aerox_rh850_compute(rom);
+    let ok = stored == computed;
+    Some(DetectedChecksumMatch {
+        algorithm_id: "yamaha_aerox_rh850".to_string(),
+        algorithm_name: "Yamaha Aerox Connected (RH850)".to_string(),
+        status: "experimental".to_string(),
+        notes: "Empirical BE32 calibration word balance (0x080000..0x0BFC00 = 0x695A00A0 at 0x0BFBFC); bootloader/RSA signature checks may also apply".to_string(),
+        supports_keep_crc_mode: false,
+        blocks: vec![ChecksumBlockStatus {
+            label: "Calibration BE32 word balance -> 0x695A00A0".to_string(),
+            offset: AEROX_CAL_STORE,
+            start: AEROX_CAL_START,
+            end: AEROX_CAL_END_EXCL - 1,
+            stored,
+            computed,
+            width_bits: 32,
+            ok,
+        }],
+        all_ok: ok,
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
+    })
+}
+
+fn repair_yamaha_aerox_rh850(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch), String> {
+    if !yamaha_aerox_rh850_recognised(rom) {
+        return Err("not a Yamaha Aerox Connected (PBL_RH_TMC) image".to_string());
+    }
+    let mut out = rom.to_vec();
+    let val = yamaha_aerox_rh850_compute(&out);
+    write_u32_be(&mut out, AEROX_CAL_STORE, val);
+    let m = verify_yamaha_aerox_rh850(&out).ok_or_else(|| "self-verify failed".to_string())?;
     Ok((out, m))
 }
 
@@ -989,14 +1146,14 @@ fn repair_continental_m3c(rom: &[u8]) -> Result<(Vec<u8>, DetectedChecksumMatch)
 // Public Dispatch Registry
 // ---------------------------------------------------------------------------
 
-/// Lists all 9 registered multi-ECU checksum engines.
+/// Lists all 10 registered multi-ECU checksum engines.
 pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
     vec![
         ChecksumEngineInfo {
             id: "honda_keihin_moto".to_string(),
             name: "Honda (Keihin)".to_string(),
             status: "confirmed".to_string(),
-            description: "X-ADV 750 (512 KiB MKH) & ADV350 (768 KiB KN6) 8-bit sum = 0 mod 256".to_string(),
+            description: "48K-1 MiB Honda Keihin (MKH, MKF, MKN, K64, MEL, MFL, KPP, KN6, etc.) 8-bit sum = 0 mod 256".to_string(),
             supports_keep_crc_mode: false,
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
@@ -1009,6 +1166,15 @@ pub fn list_supported_checksum_engines() -> Vec<ChecksumEngineInfo> {
             supports_keep_crc_mode: false,
             coverage: ChecksumCoverage::Full,
             flasher_may_be_required: false,
+        },
+        ChecksumEngineInfo {
+            id: "yamaha_aerox_rh850".to_string(),
+            name: "Yamaha Aerox Connected (RH850)".to_string(),
+            status: "experimental".to_string(),
+            description: "1 MiB BBP-H594A PBL_RH_TMC calibration BE32 balance 0x080000..0x0BFC00 = 0x695A00A0 @0x0BFBFC".to_string(),
+            supports_keep_crc_mode: false,
+            coverage: ChecksumCoverage::Experimental,
+            flasher_may_be_required: true,
         },
         ChecksumEngineInfo {
             id: "bosch_mse6".to_string(),
@@ -1082,6 +1248,7 @@ pub fn auto_detect_checksums(rom: &[u8]) -> Vec<DetectedChecksumMatch> {
     for verifier in [
         verify_honda_keihin_moto,
         verify_yamaha_mt,
+        verify_yamaha_aerox_rh850,
         verify_bosch_mse6,
         verify_bosch_mse8,
         verify_bosch_mg1,
@@ -1102,6 +1269,7 @@ pub fn verify_checksum_by_id(rom: &[u8], algorithm_id: &str) -> Result<DetectedC
     let res = match algorithm_id {
         "honda_keihin_moto" => verify_honda_keihin_moto(rom),
         "yamaha_mt" => verify_yamaha_mt(rom),
+        "yamaha_aerox_rh850" => verify_yamaha_aerox_rh850(rom),
         "bosch_mse6" => verify_bosch_mse6(rom),
         "bosch_mse8" => verify_bosch_mse8(rom),
         "bosch_mg1" => verify_bosch_mg1(rom),
@@ -1128,6 +1296,7 @@ pub fn repair_checksum_by_id(
     match algorithm_id {
         "honda_keihin_moto" => repair_honda_keihin_moto(rom),
         "yamaha_mt" => repair_yamaha_mt(rom),
+        "yamaha_aerox_rh850" => repair_yamaha_aerox_rh850(rom),
         "bosch_mse6" => repair_bosch_mse6(rom),
         "bosch_mse8" => repair_bosch_mse8(rom),
         "bosch_mg1" => repair_bosch_mg1(rom, mode),

@@ -2,7 +2,7 @@
 //!
 //! Validates and repairs standard GM Delco/Delphi segment checksum and CVN layouts.
 
-use super::{find_subslice, u16_be, u32_be, write_u16_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
+use super::{u16_be, u32_be, write_u16_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 use crate::primitives::crc16_arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -11,7 +11,6 @@ pub enum GmPcmFamily {
     P59,
     P10,
     P08,
-    P11,
     P12,
     BlackBox,
     E54,
@@ -27,7 +26,6 @@ impl GmPcmFamily {
             Self::P59 => "GM P59 (1 MiB)",
             Self::P10 => "GM P10 (512 KiB)",
             Self::P08 => "GM P08 (512 KiB)",
-            Self::P11 => "GM P11",
             Self::P12 => "GM P12 (1 MiB)",
             Self::BlackBox => "GM Vortec BlackBox (512 KiB)",
             Self::E54 => "GM E54 (512 KiB)",
@@ -89,11 +87,6 @@ fn validate_range_word_sum(
             GmPcmFamily::P10 => match addr {
                 0x4000 => addr = 0x20000,
                 0x7FFFA => end = 0x7FFFA,
-                _ => {}
-            },
-            GmPcmFamily::P11 => match addr {
-                0x4000 => addr = 0x8002,
-                0x18000 => addr = 0x20000,
                 _ => {}
             },
             _ => {}
@@ -496,9 +489,7 @@ pub fn verify_gm_pcm(rom: &[u8]) -> Option<OemChecksumReport> {
             }
             ("gm_blackbox", b)
         }
-        GmPcmFamily::P11 => return None,
     };
-    let _ = find_subslice;
     let all_ok = !blocks.is_empty() && blocks.iter().all(|b| b.ok);
     Some(OemChecksumReport {
         algorithm_id: id.to_string(),

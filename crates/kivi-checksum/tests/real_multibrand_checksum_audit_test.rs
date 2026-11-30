@@ -38,44 +38,56 @@ fn reveng_standard_crc_check_vectors_and_arithmetic_primitives() {
     assert_eq!(0x1234u16.wrapping_add(twos_complement_16(0x1234)), 0);
 }
 
+fn bin_archive_file(rel: &str) -> Option<std::path::PathBuf> {
+    std::env::var_os("KIVI_BIN_ARCHIVE_DIR")
+        .map(std::path::PathBuf::from)
+        .map(|base| base.join(rel))
+        .filter(|p| p.exists())
+}
+
 #[test]
 fn real_multibrand_oem_checksum_stock_mutate_fail_repair_diff_audit() {
-    let real_roms: &[(&str, &str)] = &[
+    let archive = |rel: &str| {
+        std::env::var_os("KIVI_BIN_ARCHIVE_DIR")
+            .map(|b| std::path::PathBuf::from(b).join(rel))
+            .unwrap_or_default()
+    };
+    let real_roms: Vec<(&str, std::path::PathBuf)> = vec![
         (
             "Honda_XADV_MKH_D42",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin",
+            std::path::PathBuf::from("/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin"),
         ),
         (
             "Honda_XADV_MKH_D22",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin",
+            std::path::PathBuf::from("/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin"),
         ),
         (
-            "BMW_GS20_TCU_Corrected",
-            "/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB_corrected.bin",
+            "BMW_GS20_TCU_Base",
+            archive("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/base/GS20_90C0_64KB.bin"),
         ),
         (
             "BMW_MS43_512KB",
-            "/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin",
+            archive("cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/ecu/base/MS43_WBABW510X0PK46741_430069_512KB.bin"),
         ),
         (
             "GM_P01_Express_512KB",
-            "/root/.hermes/workspace/_bin_archive/cloned_mega/Snoman002_Mega/General Motors/P01/Software/00_File_Dropoff_Zone/OS_12212156/P01-2002-Express-5.0-4L60E-12212156.bin",
+            archive("cloned_mega/Snoman002_Mega/General Motors/P01/Software/00_File_Dropoff_Zone/OS_12212156/P01-2002-Express-5.0-4L60E-12212156.bin"),
         ),
         (
             "GM_P59_OldBlue_1MB",
-            "/root/.hermes/workspace/_bin_archive/cloned_mega/Snoman002_Mega/General Motors/P59/Software/00_File_Dropoff_Zone/OldBlueFactory.bin",
+            archive("cloned_mega/Snoman002_Mega/General Motors/P59/Software/00_File_Dropoff_Zone/OldBlueFactory.bin"),
         ),
         (
             "Opel_EDC16_0281012549",
-            "/root/ecu_master_database/02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori",
+            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori"),
         ),
         (
             "Volvo_ME7_50WRHJ",
-            "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin",
+            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin"),
         ),
         (
             "VW_M383_06A906018CG",
-            "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin",
+            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin"),
         ),
     ];
 
@@ -86,13 +98,13 @@ fn real_multibrand_oem_checksum_stock_mutate_fail_repair_diff_audit() {
 
     let mut present_roms = 0usize;
     let mut verified_roundtrips = 0usize;
-    for &(label, path_str) in real_roms {
-        if !Path::new(path_str).exists() {
+    for (label, path_buf) in &real_roms {
+        if path_buf.as_os_str().is_empty() || !path_buf.exists() {
             eprintln!("{:<24} {:>8} {:<24}", label, "-", "MISSING");
             continue;
         }
         present_roms += 1;
-        let rom = std::fs::read(path_str).expect("read ROM");
+        let rom = std::fs::read(path_buf).expect("read ROM");
         let reports = auto_detect_oem_checksums(&rom);
         if reports.is_empty() {
             eprintln!(
@@ -246,9 +258,10 @@ fn size_matched_non_bmw_roms_do_not_false_trigger_gs20_or_smg2() {
         "32 KiB non-BMW buffer false-triggered bmw_smg2"
     );
 
-    // 4. Real 64 KiB BMW GS20 TCU must STILL auto-detect cleanly with all_ok == true.
-    let gs20_path = "/root/.hermes/workspace/_bin_archive/cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/modified/1. Show Gear in SportMode/GS20_90C0_64KB_corrected.bin";
-    if Path::new(gs20_path).exists() {
+    // 4. Real factory 64 KiB BMW GS20 TCU must STILL auto-detect cleanly with all_ok == true (LE16 @0x0D).
+    if let Some(gs20_path) = bin_archive_file(
+        "cloned_real_bins/chookees_ecu_tcu/BMW/3/E46/M54B30/WBABW510X0/tcu/base/GS20_90C0_64KB.bin",
+    ) {
         let gs20 = std::fs::read(gs20_path).expect("read GS20");
         let det = auto_detect_oem_checksums(&gs20);
         assert!(

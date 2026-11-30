@@ -255,3 +255,49 @@
             cands.iter().map(|c| (c.address, c.rows, c.cols, &c.dtype_label, c.smoothness)).collect::<Vec<_>>()
         );
     }
+
+    #[test]
+    fn uncapped_dynamic_selector_keeps_all_structured_tables_beyond_250_and_prunes_weak_micro_noise() {
+        let mut candidates = Vec::new();
+        for i in 0..320usize {
+            candidates.push(BlindV2Candidate {
+                address: 0x1000 + i * 0x100,
+                rows: 8,
+                cols: 12,
+                elem_bytes: 2,
+                little_endian: true,
+                dtype_label: "u16_le".to_string(),
+                is_curve: false,
+                is_flat: false,
+                x_axis: None,
+                y_axis: None,
+                smoothness: 0.14,
+                p23: None,
+                quality_score: 0.72,
+                status: DiscoveryStatus::StructurallySupported,
+                detection_source: "bosch_siemens_struct(u16_le)".to_string(),
+            });
+        }
+        // Inject weak unanchored Tier-1 micro-table noise that must be pruned dynamically.
+        candidates.push(BlindV2Candidate {
+            address: 0x90000,
+            rows: 3,
+            cols: 4,
+            elem_bytes: 1,
+            little_endian: false,
+            dtype_label: "u8".to_string(),
+            is_curve: false,
+            is_flat: false,
+            x_axis: None,
+            y_axis: None,
+            smoothness: 0.34,
+            p23: None,
+            quality_score: 0.31,
+            status: DiscoveryStatus::Discovered,
+            detection_source: "prefiltered_v2(u8)".to_string(),
+        });
+
+        let selected = select_top_blind_v2_candidates(candidates, None, false);
+        assert_eq!(selected.len(), 320);
+        assert!(selected.iter().all(|c| c.address != 0x90000));
+    }

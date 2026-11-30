@@ -8,9 +8,10 @@
 
 use super::{u32_be, write_u32_be, ChecksumCoverage, OemChecksumBlock, OemChecksumReport};
 
+use std::collections::HashSet;
+
 const EDC16_MAGIC: [u8; 8] = [0xFA, 0xDE, 0xCA, 0xFE, 0xCA, 0xFE, 0xAF, 0xFE];
 const MAGIC_OFFSET: usize = 0x3C;
-const REGION_ALIGN: usize = 0x100;
 const TARGET_SUM: u32 = 0xD01F_E500;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,9 +21,23 @@ pub struct Edc16Region {
     pub checksum_offset: usize,
 }
 
-/// Locates every valid aligned EDC16 checksum region in `rom`.
+fn try_edc16_base(rom: &[u8], start_addr: usize, end_addr: usize, base: usize) -> Option<(usize, usize, bool)> {
+    if start_addr < base || end_addr <= start_addr {
+        return None;
+    }
+    let start = start_addr - base;
+    let end = end_addr - base;
+    if end >= rom.len() || end - start < 0x3F || !(end + 1 - start).is_multiple_of(4) {
+        return None;
+    }
+    let sum = sum_u32_be_inclusive(rom, start, end);
+    Some((start, end, sum == TARGET_SUM))
+}
+
+/// Locates every valid aligned EDC16 checksum region in `rom` (VAG, BMW, PSA, Opel, Alfa).
 pub fn find_edc16_regions(rom: &[u8]) -> Vec<Edc16Region> {
     let mut regions = Vec::new();
+    let mut seen: HashSet<(usize, usize)> = HashSet::new();
     if rom.len() < 8 + EDC16_MAGIC.len() {
         return regions;
     }
@@ -32,27 +47,50 @@ pub fn find_edc16_regions(rom: &[u8]) -> Vec<Edc16Region> {
         }
         let start_addr = u32_be(rom, i - 8) as usize;
         let end_addr = u32_be(rom, i - 4) as usize;
-        let Some(anchor_off) = i.checked_sub(MAGIC_OFFSET) else {
-            continue;
-        };
-        if start_addr < anchor_off || end_addr <= start_addr {
+        if end_addr <= start_addr || end_addr - start_addr < 0x3F || !(end_addr - start_addr + 1).is_multiple_of(4) {
             continue;
         }
-        let base = start_addr - anchor_off;
-        let start = start_addr - base;
-        let end = end_addr - base;
-        if end >= rom.len()
-            || !start.is_multiple_of(REGION_ALIGN)
-            || !(end + 1).is_multiple_of(REGION_ALIGN)
-            || !(end + 1 - start).is_multiple_of(4)
-        {
-            continue;
+        let legacy_base = i
+            .checked_sub(MAGIC_OFFSET)
+            .and_then(|anchor| start_addr.checked_sub(anchor));
+        let mut bases = Vec::with_capacity(7);
+        if let Some(lb) = legacy_base {
+            bases.push(lb);
         }
-        regions.push(Edc16Region {
-            start,
-            end,
-            checksum_offset: end + 1 - 4,
-        });
+        bases.extend([0usize, 0x0080_0000, 0x0010_0000, 0x01C0_0000]);
+        bases.push(start_addr & !0x000F_FFFF);
+        bases.push(start_addr & !0x001F_FFFF);
+
+        let mut chosen: Option<(usize, usize)> = None;
+        let mut fallback: Option<(usize, usize)> = None;
+        for base in bases {
+            if let Some((start, end, matches_sum)) = try_edc16_base(rom, start_addr, end_addr, base) {
+                if matches_sum {
+                    chosen = Some((start, end));
+                    break;
+                }
+                // Accept edited/stale calibration spans if mapped via standard bases or aligned +0x3C anchor.
+                let standard_base = matches!(base, 0 | 0x0080_0000 | 0x0010_0000 | 0x01C0_0000)
+                    || (Some(base) == legacy_base
+                        && start.is_multiple_of(0x100)
+                        && (end + 1).is_multiple_of(0x100));
+                if fallback.is_none()
+                    && standard_base
+                    && ((i & !0xFFFF) == (start & !0xFFFF) || i <= start + 0x100)
+                {
+                    fallback = Some((start, end));
+                }
+            }
+        }
+        if let Some((start, end)) = chosen.or(fallback) {
+            if seen.insert((start, end)) {
+                regions.push(Edc16Region {
+                    start,
+                    end,
+                    checksum_offset: end + 1 - 4,
+                });
+            }
+        }
     }
     regions
 }

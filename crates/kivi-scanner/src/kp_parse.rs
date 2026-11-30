@@ -188,13 +188,14 @@ fn extract_inner_zip(data: &[u8]) -> Option<Vec<u8>> {
 }
 
 // ===========================================================================
-// 2. Binary Map-Pack (.kp V1 & V2) Decoder
+// 2. Binary Map-Pack (.kp V1, V2 & V3) Decoder
 // ===========================================================================
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KpLayout {
     V1,
     V2,
+    V3,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -344,21 +345,33 @@ impl<'a> KpCursor<'a> {
         if nul != 0 {
             return Err(format!("KP string missing NUL @0x{:X}", self.pos - 1));
         }
-        Ok(raw
-            .iter()
-            .map(|&c| match c {
-                0xA4 => '€',
-                0xA6 => 'Š',
-                0xA8 => 'š',
-                0xB4 => 'Ž',
-                0xB8 => 'ž',
-                0xBC => 'Œ',
-                0xBD => 'œ',
-                0xBE => 'Ÿ',
-                other => other as char,
-            })
-            .collect())
+        Ok(latin9_bytes_to_string(raw))
     }
+
+    fn str_latin9_v3(&mut self) -> Result<String, String> {
+        let n = self.i32()?;
+        if n <= 0 {
+            return Ok(String::new());
+        }
+        let raw = self.take(n as usize)?;
+        Ok(latin9_bytes_to_string(raw))
+    }
+}
+
+fn latin9_bytes_to_string(raw: &[u8]) -> String {
+    raw.iter()
+        .map(|&c| match c {
+            0xA4 => '€',
+            0xA6 => 'Š',
+            0xA8 => 'š',
+            0xB4 => 'Ž',
+            0xB8 => 'ž',
+            0xBC => 'Œ',
+            0xBD => 'œ',
+            0xBE => 'Ÿ',
+            other => other as char,
+        })
+        .collect()
 }
 
 fn read_value(c: &mut KpCursor<'_>) -> Result<KpValueSpec, String> {
@@ -627,8 +640,12 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     let layout = match header_id {
         0x71 | 0x74 => KpLayout::V1,
         0x124 | 0x149 => KpLayout::V2,
+        h if h >= 0x200 => KpLayout::V3,
         other => return Err(format!("KP unsupported header ID 0x{other:X}")),
     };
+    if layout == KpLayout::V3 {
+        return parse_kp_binary_v3(data, signature, header_id);
+    }
     c.layout = layout;
     let fixed_end = if layout == KpLayout::V1 { 0x5Cusize } else { 0x60usize };
     if fixed_end < c.pos {
@@ -735,14 +752,212 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     })
 }
 
+fn skip_alt_strs_v3(c: &mut KpCursor<'_>) -> Result<(), String> {
+    let _ = c.take(8)?;
+    let count = c.count()?;
+    for _ in 0..count {
+        let _ = c.str_latin9_v3()?;
+        let _ = c.u32()?;
+    }
+    Ok(())
+}
+
+fn read_axis_v3(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
+    let sym = c.str_latin9_v3()?;
+    skip_alt_strs_v3(c)?;
+    let units = c.str_latin9_v3()?;
+    let factor = c.f64()?;
+    let offset = c.f64()?;
+    let data_source = c.i32()?;
+    let addr = c.u32()?;
+    let elem_bytes = c.i32()?;
+    let width = c.i32()?;
+    let _ = c.take(8 + 10)?;
+    let elem_type = match elem_bytes {
+        1 => 1,
+        2 => 3,
+        4 => 5,
+        other => other.clamp(1, 7),
+    };
+    Ok(KpBinaryAxis {
+        defined: data_source != 0 || addr != 0 || !units.is_empty() || !sym.is_empty(),
+        value: KpValueSpec {
+            description: sym,
+            units,
+            factor,
+            offset,
+        },
+        data_source,
+        addr,
+        elem_type,
+        width,
+        mirror: false,
+        precision: 0,
+        signed: false,
+        values_raw: Vec::new(),
+    })
+}
+
+fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String> {
+    let marked = c.u8()? != 0;
+    let folder_id = c.i32()?;
+    let mut comment = c.str_latin9_v3()?;
+    let _ = c.take(13)?;
+    let raw_name = c.str_latin9_v3()?;
+    skip_alt_strs_v3(c)?;
+    let organization = c.i32()?;
+    let _view_mode = c.i32()?;
+    let elem_bytes = c.i32()?;
+    let _elem_flags = c.i32()?;
+    let _base = c.i32()?;
+    let _prec_hdr = c.i32()?;
+    let id = c.str_latin9_v3()?;
+    let alt_comment = c.str_latin9_v3()?;
+    if comment.is_empty() {
+        comment = alt_comment;
+    }
+    let _ = c.take(113)?;
+    let cols = c.i32()?;
+    let rows = c.i32()?;
+    let _z_et = c.i32()?;
+    let _z_org = c.i32()?;
+    let precision = c.i32()?;
+    let z_desc = c.str_latin9_v3()?;
+    let z_units = c.str_latin9_v3()?;
+    let factor = c.f64()?;
+    let offset = c.f64()?;
+    let start = c.u32()?;
+    let end = c.u32()?;
+    let _ = c.take(16 + 16)?;
+    let x = read_axis_v3(c)?;
+    let _ = c.take(17)?;
+    let _y_hdr = c.str_latin9_v3()?;
+    let _ = c.take(8)?;
+    let y = read_axis_v3(c)?;
+    let _ = c.take(17)?;
+    let _z_post = c.str_latin9_v3()?;
+    let _ = c.take(85 + 71)?;
+
+    let name = if raw_name.trim().is_empty() {
+        id.clone()
+    } else {
+        raw_name
+    };
+    let elem_type = match elem_bytes {
+        1 => 1,
+        2 => 3,
+        4 => 5,
+        other => other.clamp(1, 7),
+    };
+    Ok(KpBinaryMap {
+        index,
+        marked,
+        comment,
+        name,
+        organization,
+        elem_type,
+        width: elem_bytes,
+        folder_id,
+        id,
+        signed: false,
+        cols,
+        rows,
+        precision,
+        value: KpValueSpec {
+            description: z_desc,
+            units: z_units,
+            factor,
+            offset,
+        },
+        start,
+        end,
+        x,
+        y,
+    })
+}
+
+fn parse_kp_folders_v3(data: &[u8]) -> Vec<KpFolder> {
+    let Some(eocd) = data.windows(4).rposition(|w| w == b"PK\x05\x06") else {
+        return Vec::new();
+    };
+    if eocd + 22 > data.len() {
+        return Vec::new();
+    }
+    let comment_len = u16::from_le_bytes([data[eocd + 20], data[eocd + 21]]) as usize;
+    let tail_start = eocd + 22 + comment_len;
+    if tail_start + 16 > data.len() {
+        return Vec::new();
+    }
+    let mut c = KpCursor {
+        buf: &data[tail_start..],
+        pos: 0,
+        layout: KpLayout::V3,
+    };
+    let Ok(_) = c.take(12) else {
+        return Vec::new();
+    };
+    let Ok(nfolders) = c.count() else {
+        return Vec::new();
+    };
+    let mut folders = Vec::with_capacity(nfolders.min(1024));
+    for _ in 0..nfolders {
+        let (Ok(id), Ok(built_in), Ok(name)) = (c.i32(), c.i32(), c.str_latin9_v3()) else {
+            break;
+        };
+        if c.take(13).is_err() {
+            break;
+        }
+        let Ok(sub_bytes) = c.count() else {
+            break;
+        };
+        if c.take(sub_bytes + 17 + 8).is_err() {
+            break;
+        }
+        folders.push(KpFolder { id, built_in, name });
+    }
+    folders
+}
+
+fn parse_kp_binary_v3(data: &[u8], signature: String, header_id: i32) -> Result<KpBinaryFile, String> {
+    let intern = extract_zip_entry_by_name(data, Some("intern"))
+        .ok_or_else(|| format!("KP v3 (0x{header_id:X}): failed to inflate 'intern' ZIP entry"))?;
+    let mut ic = KpCursor {
+        buf: &intern,
+        pos: 0,
+        layout: KpLayout::V3,
+    };
+    let _flag0 = ic.u8()?;
+    let n = ic.count()?;
+    let mut maps = Vec::with_capacity(n.min(65536));
+    for i in 0..n {
+        maps.push(read_map_v3(&mut ic, i)?);
+    }
+    Ok(KpBinaryFile {
+        signature,
+        header_id,
+        layout: KpLayout::V3,
+        filename: String::new(),
+        version: String::new(),
+        project_name: String::new(),
+        project_version: String::new(),
+        folders: parse_kp_folders_v3(data),
+        maps,
+    })
+}
+
 /// Parses either a binary `.kp` pack or falls back to plaintext `(AR hex)`.
 pub fn parse_kp_any(data: &[u8]) -> Result<KpParsedAny, String> {
-    if let Ok(bin) = parse_kp_binary(data) {
-        return Ok(KpParsedAny::Binary(bin));
+    match parse_kp_binary(data) {
+        Ok(bin) => Ok(KpParsedAny::Binary(bin)),
+        Err(bin_err) => {
+            if data.get(4..16) == Some(b"WinOLS File\0") {
+                return Err(bin_err);
+            }
+            parse_map_pack(data)
+                .map(KpParsedAny::PlaintextAr)
+                .map_err(|e| e.to_string())
+        }
     }
-    parse_map_pack(data)
-        .map(KpParsedAny::PlaintextAr)
-        .map_err(|e| e.to_string())
 }
 
 /// Exports map definitions in plaintext `(AR hex)` map-pack notation.

@@ -1,7 +1,9 @@
 use kivi_checksum::oem::asia_and_trionic::simk_zones_checksum;
 use kivi_checksum::oem::registry::{
-    auto_detect_oem_checksums, list_oem_algorithms, repair_oem_by_id, verify_oem_by_id,
+    are_reports_co_layered, auto_detect_oem_checksums, list_oem_algorithms,
+    reconcile_oem_reports, repair_oem_by_id, verify_oem_by_id,
 };
+use kivi_checksum::oem::OemChecksumReport;
 use kivi_checksum::oem::simos_vag_dsg::{
     simos_block_crc32_header, simos_ecm3_64bit, verify_and_fix_dq381_block,
 };
@@ -11,12 +13,25 @@ use kivi_checksum::primitives::{compute_crc32, crc32_unreflected};
 #[test]
 fn registry_exposes_simos_dq250_dq381_simk_trionic5_and_transtron() {
     let ids: Vec<String> = list_oem_algorithms().into_iter().map(|a| a.id).collect();
+    assert_eq!(ids.len(), 55, "unexpected total registered OEM engines: {ids:?}");
     for expected in [
+        "yamaha_aerox_rh850",
+        "bosch_mg1_auto",
+        "psa_sid803",
+        "bmw_mss60",
         "vag_simos_crc32",
         "vag_dq250_jamcrc",
         "vag_dq381_crc32",
         "hyundai_simk4x",
+        "hyundai_sim2k250",
+        "ford_sid208_209",
+        "bmw_ms45",
+        "bmw_msd80",
+        "bmw_mss54",
+        "bmw_motronic_classic",
+        "volvo_m44",
         "saab_trionic5",
+        "saab_trionic7",
         "isuzu_transtron",
     ] {
         assert!(ids.iter().any(|id| id == expected), "missing {expected}");
@@ -115,4 +130,43 @@ fn registry_verifies_and_repairs_simos_crc32_trionic5_transtron_and_simk4x() {
     zone_buf[0x10..0x12].copy_from_slice(&0xFFFFu16.to_le_bytes());
     let (_, _, simk_z_ok) = simk_zones_checksum(&mut zone_buf, 0x20, 0x10, &[(0x100, 0x400)]).unwrap();
     assert!(!simk_z_ok);
+}
+
+fn synthetic_report(id: &str, coverage: ChecksumCoverage, all_ok: bool) -> OemChecksumReport {
+    OemChecksumReport {
+        algorithm_id: id.to_string(),
+        algorithm_name: id.to_string(),
+        family: "Test".to_string(),
+        variant: "Test".to_string(),
+        blocks: Vec::new(),
+        all_ok,
+        notes: Vec::new(),
+        coverage,
+        flasher_may_be_required: coverage == ChecksumCoverage::Partial,
+    }
+}
+
+#[test]
+fn reconcile_and_co_layer_rules_behave_cleanly() {
+    let me7 = synthetic_report("vag_me7xx_crc", ChecksumCoverage::Full, true);
+    let mp = synthetic_report("bosch_multipoint", ChecksumCoverage::Partial, false);
+    let med17 = synthetic_report("bosch_tricore_med17_auto", ChecksumCoverage::Partial, true);
+    let ms43 = synthetic_report("bmw_ms43", ChecksumCoverage::Full, false);
+
+    // Full VAG ME7.x report suppresses the overlapping Partial bosch_multipoint subset.
+    let reconciled_me7 = reconcile_oem_reports(vec![me7.clone(), mp.clone()]);
+    assert_eq!(reconciled_me7.len(), 1);
+    assert_eq!(reconciled_me7[0].algorithm_id, "vag_me7xx_crc");
+
+    // Additive Bosch TriCore FADECAFE + multipoint co-layering is preserved and permitted.
+    let co_layered = reconcile_oem_reports(vec![med17.clone(), mp.clone()]);
+    assert_eq!(co_layered.len(), 2);
+    assert!(are_reports_co_layered(&co_layered));
+    assert!(are_reports_co_layered(&[mp.clone(), med17.clone()]));
+    assert!(are_reports_co_layered(std::slice::from_ref(&me7)));
+    assert!(are_reports_co_layered(&[]));
+
+    // Unrelated competing families must never be treated as co-layered.
+    assert!(!are_reports_co_layered(&[ms43.clone(), mp.clone()]));
+    assert!(!are_reports_co_layered(&[med17, mp, ms43]));
 }

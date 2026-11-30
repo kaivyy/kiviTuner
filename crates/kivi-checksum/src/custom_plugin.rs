@@ -350,7 +350,11 @@ fn write_stored_word(rom: &mut [u8], blk: &CustomChecksumBlock, val: u32) -> Res
     Ok(())
 }
 
-fn build_effective_bytes(rom: &[u8], blk: &CustomChecksumBlock) -> Result<Vec<u8>, String> {
+fn build_effective_bytes(
+    rom: &[u8],
+    blk: &CustomChecksumBlock,
+    zero_store_for_words: bool,
+) -> Result<Vec<u8>, String> {
     if blk.end_inclusive >= rom.len() {
         return Err(format!(
             "Block '{}': end_inclusive {:#X} exceeds ROM length {:#X}",
@@ -373,6 +377,16 @@ fn build_effective_bytes(rom: &[u8], blk: &CustomChecksumBlock) -> Result<Vec<u8
         return Ok(rom[blk.start..range_end].to_vec());
     }
 
+    if zero_store_for_words && blk.width_bits > 8 {
+        let mut slice = rom[blk.start..range_end].to_vec();
+        let z_start = blk.store_offset.saturating_sub(blk.start);
+        let z_end = store_end.min(range_end).saturating_sub(blk.start);
+        if z_start < z_end {
+            slice[z_start..z_end].fill(0);
+        }
+        return Ok(slice);
+    }
+
     let mut slice = Vec::with_capacity(range_end - blk.start);
     if blk.start < blk.store_offset {
         slice.extend_from_slice(&rom[blk.start..blk.store_offset]);
@@ -383,56 +397,10 @@ fn build_effective_bytes(rom: &[u8], blk: &CustomChecksumBlock) -> Result<Vec<u8
     Ok(slice)
 }
 
-fn sum_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
+fn fold_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness, is_xor: bool) -> u32 {
+    let combine = |acc: u32, w: u32| if is_xor { acc ^ w } else { acc.wrapping_add(w) };
     match width_bits {
-        8 => bytes.iter().fold(0u32, |acc, &b| acc.wrapping_add(b as u32)),
-        16 => {
-            let mut sum = 0u32;
-            let (chunks, rem) = bytes.as_chunks::<2>();
-            for c in chunks {
-                let w = match endian {
-                    CustomEndianness::Big => u16::from_be_bytes(*c),
-                    CustomEndianness::Little => u16::from_le_bytes(*c),
-                };
-                sum = sum.wrapping_add(w as u32);
-            }
-            if !rem.is_empty() {
-                let w = match endian {
-                    CustomEndianness::Big => u16::from_be_bytes([rem[0], 0]),
-                    CustomEndianness::Little => u16::from_le_bytes([rem[0], 0]),
-                };
-                sum = sum.wrapping_add(w as u32);
-            }
-            sum & 0xFFFF
-        }
-        32 => {
-            let mut sum = 0u32;
-            let (chunks, rem) = bytes.as_chunks::<4>();
-            for c in chunks {
-                let w = match endian {
-                    CustomEndianness::Big => u32::from_be_bytes(*c),
-                    CustomEndianness::Little => u32::from_le_bytes(*c),
-                };
-                sum = sum.wrapping_add(w);
-            }
-            if !rem.is_empty() {
-                let mut tail = [0u8; 4];
-                tail[..rem.len()].copy_from_slice(rem);
-                let w = match endian {
-                    CustomEndianness::Big => u32::from_be_bytes(tail),
-                    CustomEndianness::Little => u32::from_le_bytes(tail),
-                };
-                sum = sum.wrapping_add(w);
-            }
-            sum
-        }
-        _ => 0,
-    }
-}
-
-fn xor_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
-    match width_bits {
-        8 => bytes.iter().fold(0u32, |acc, &b| acc ^ (b as u32)),
+        8 => bytes.iter().fold(0u32, |acc, &b| combine(acc, b as u32)),
         16 => {
             let mut acc = 0u32;
             let (chunks, rem) = bytes.as_chunks::<2>();
@@ -441,14 +409,14 @@ fn xor_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
                     CustomEndianness::Big => u16::from_be_bytes(*c),
                     CustomEndianness::Little => u16::from_le_bytes(*c),
                 };
-                acc ^= w as u32;
+                acc = combine(acc, w as u32);
             }
             if !rem.is_empty() {
                 let w = match endian {
                     CustomEndianness::Big => u16::from_be_bytes([rem[0], 0]),
                     CustomEndianness::Little => u16::from_le_bytes([rem[0], 0]),
                 };
-                acc ^= w as u32;
+                acc = combine(acc, w as u32);
             }
             acc & 0xFFFF
         }
@@ -460,7 +428,7 @@ fn xor_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
                     CustomEndianness::Big => u32::from_be_bytes(*c),
                     CustomEndianness::Little => u32::from_le_bytes(*c),
                 };
-                acc ^= w;
+                acc = combine(acc, w);
             }
             if !rem.is_empty() {
                 let mut tail = [0u8; 4];
@@ -469,7 +437,7 @@ fn xor_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
                     CustomEndianness::Big => u32::from_be_bytes(tail),
                     CustomEndianness::Little => u32::from_le_bytes(tail),
                 };
-                acc ^= w;
+                acc = combine(acc, w);
             }
             acc
         }
@@ -478,11 +446,18 @@ fn xor_words(bytes: &[u8], width_bits: u8, endian: CustomEndianness) -> u32 {
 }
 
 fn compute_block_value(rom: &[u8], blk: &CustomChecksumBlock) -> Result<u32, String> {
-    let data = build_effective_bytes(rom, blk)?;
+    let zero_store = matches!(
+        blk.algorithm,
+        CustomChecksumAlgorithm::Sum
+            | CustomChecksumAlgorithm::TwosComplement
+            | CustomChecksumAlgorithm::OnesComplement
+            | CustomChecksumAlgorithm::Xor
+    );
+    let data = build_effective_bytes(rom, blk, zero_store)?;
     let mask = width_mask(blk.width_bits);
     let computed = match blk.algorithm {
         CustomChecksumAlgorithm::Sum => {
-            let sum = sum_words(&data, blk.width_bits, blk.endianness);
+            let sum = fold_words(&data, blk.width_bits, blk.endianness, false);
             if let Some(magic) = blk.target_magic {
                 magic.wrapping_sub(sum)
             } else {
@@ -490,14 +465,14 @@ fn compute_block_value(rom: &[u8], blk: &CustomChecksumBlock) -> Result<u32, Str
             }
         }
         CustomChecksumAlgorithm::TwosComplement => {
-            let sum = sum_words(&data, blk.width_bits, blk.endianness);
+            let sum = fold_words(&data, blk.width_bits, blk.endianness, false);
             let base = blk.target_magic.unwrap_or(0);
             base.wrapping_sub(sum)
         }
         CustomChecksumAlgorithm::OnesComplement => {
-            !sum_words(&data, blk.width_bits, blk.endianness)
+            !fold_words(&data, blk.width_bits, blk.endianness, false)
         }
-        CustomChecksumAlgorithm::Xor => xor_words(&data, blk.width_bits, blk.endianness),
+        CustomChecksumAlgorithm::Xor => fold_words(&data, blk.width_bits, blk.endianness, true),
         CustomChecksumAlgorithm::Crc8Maxim => crc8_maxim(&data, 0) as u32,
         CustomChecksumAlgorithm::Crc16Ccitt => crc16_ccitt(&data) as u32,
         CustomChecksumAlgorithm::Crc16Arc => crc16_arc(&data, 0) as u32,
@@ -575,12 +550,21 @@ pub fn repair_custom_checksum_plugin(
     plugin: &CustomChecksumPlugin,
 ) -> Result<CustomChecksumReport, String> {
     check_rom_size(rom, plugin)?;
-    for blk in &plugin.blocks {
-        validate_block_spec(blk)?;
-        let computed = compute_block_value(rom, blk)?;
-        write_stored_word(rom, blk, computed)?;
+    for _pass in 0..2 {
+        for blk in &plugin.blocks {
+            validate_block_spec(blk)?;
+            let computed = compute_block_value(rom, blk)?;
+            write_stored_word(rom, blk, computed)?;
+        }
+        let report = verify_custom_checksum_plugin(rom, plugin)?;
+        if report.all_valid {
+            return Ok(report);
+        }
     }
-    verify_custom_checksum_plugin(rom, plugin)
+    Err(format!(
+        "Custom plugin '{}' repair left invalid blocks (overlapping or self-covering store range)",
+        plugin.name
+    ))
 }
 
 #[cfg(test)]

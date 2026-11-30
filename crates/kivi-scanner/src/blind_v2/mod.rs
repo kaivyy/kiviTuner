@@ -459,6 +459,30 @@ pub fn blind_discover_v2(rom: &[u8], opts: &BlindV2Options) -> Vec<BlindV2Candid
     kept_2d
 }
 
+#[inline]
+fn is_acceptable_uncapped_candidate(c: &BlindV2Candidate, structured_count: usize) -> bool {
+    if detector_tier(&c.detection_source) >= 2 || c.x_axis.is_some() || c.y_axis.is_some() {
+        return true;
+    }
+    if c.is_curve || c.rows <= 1 {
+        let min_q = if structured_count >= 160 { 2.4 } else if structured_count >= 40 { 1.8 } else { 0.8 };
+        return c.cols >= 8 && c.quality_score >= min_q;
+    }
+    let cells = c.rows.saturating_mul(c.cols);
+    if cells < 16 {
+        let micro_floor = if structured_count < 24 { 0.50 } else { 0.62 };
+        return c.quality_score >= micro_floor;
+    }
+    let q_floor = if structured_count >= 160 {
+        0.42
+    } else if structured_count >= 40 {
+        0.28
+    } else {
+        0.15
+    };
+    c.quality_score >= q_floor
+}
+
 /// Deterministic stratified ranker & filter that keeps high-value varying 2D maps and 1D curves
 /// separated from flat/unused tables and avoids tiny micro-tables saturating `max_tables`.
 pub fn select_top_blind_v2_candidates(
@@ -534,8 +558,21 @@ pub fn select_top_blind_v2_candidates(
             out.extend(flat_all.into_iter().take(rem));
         }
     } else {
-        out.extend(var_2d);
-        out.extend(var_1d);
+        let structured_count = var_2d
+            .iter()
+            .chain(var_1d.iter())
+            .filter(|c| detector_tier(&c.detection_source) >= 2 || c.x_axis.is_some() || c.y_axis.is_some())
+            .count();
+        out.extend(
+            var_2d
+                .into_iter()
+                .filter(|c| is_acceptable_uncapped_candidate(c, structured_count)),
+        );
+        out.extend(
+            var_1d
+                .into_iter()
+                .filter(|c| is_acceptable_uncapped_candidate(c, structured_count)),
+        );
         if allow_flat_backfill {
             out.extend(flat_all);
         }

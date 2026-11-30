@@ -150,18 +150,105 @@ fn real_medc17_repair_and_mg1_simos_non_false_positive_regression() {
         assert!(verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap().all_ok);
     }
 
-    for non_med17 in [
+    for mg1_path in [
         "/root/ecu_master_database/02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
         "/root/ecu_master_database/02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
-        "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori",
     ] {
-        if std::path::Path::new(non_med17).exists() {
-            let rom = std::fs::read(non_med17).unwrap();
+        if std::path::Path::new(mg1_path).exists() {
+            let rom = std::fs::read(mg1_path).unwrap();
             let det = auto_detect_oem_checksums(&rom);
             assert!(
-                det.is_empty(),
-                "{non_med17} unexpectedly triggered auto_detect: {det:?}"
+                !det.iter().any(|r| r.algorithm_id == "bosch_tricore_med17_auto"),
+                "{mg1_path} must not false-trigger bosch_tricore_med17_auto: {det:?}"
+            );
+            assert!(
+                det.len() == 1
+                    && det[0].algorithm_id == "bosch_mg1_auto"
+                    && det[0].all_ok
+                    && det[0].coverage == ChecksumCoverage::Partial
+                    && det[0].flasher_may_be_required,
+                "{mg1_path} expected valid bosch_mg1_auto report: {det:?}"
             );
         }
+    }
+
+    let simos18_p = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori";
+    if std::path::Path::new(simos18_p).exists() {
+        let rom = std::fs::read(simos18_p).unwrap();
+        let det = auto_detect_oem_checksums(&rom);
+        assert!(
+            !det.iter().any(|r| r.algorithm_id == "bosch_tricore_med17_auto"),
+            "Simos18.1 must not false-trigger bosch_tricore_med17_auto: {det:?}"
+        );
+        assert!(
+            det.iter().any(|r| r.algorithm_id == "vag_simos_crc32" && r.all_ok),
+            "Simos18.1 must verify vag_simos_crc32: {det:?}"
+        );
+    }
+}
+
+#[test]
+fn med17_rsa_1024_public_verifier_authenticates_real_edc17_and_detects_modified_immoff() {
+    use kivi_checksum::oem::bosch_med17_rsa::{
+        calculate_med17_descriptor_digest, parse_med17_public_key_le, verify_med17_rsa_blocks,
+        Med17RsaBlockStatus,
+    };
+
+    // 1. Standard RIPEMD-160 vector for "abc": 8eb208f7 e05d987a 9b044a8e 98c6b087 f15a0bfc
+    let digest = calculate_med17_descriptor_digest(b"abc");
+    assert_eq!(
+        digest,
+        [
+            0x8e, 0xb2, 0x08, 0xf7, 0xe0, 0x5d, 0x98, 0x7a, 0x9b, 0x04,
+            0x4a, 0x8e, 0x98, 0xc6, 0xb0, 0x87, 0xf1, 0x5a, 0x0b, 0xfc
+        ]
+    );
+    assert!(parse_med17_public_key_le(0).is_some());
+    assert!(parse_med17_public_key_le(139).is_some());
+    assert!(parse_med17_public_key_le(140).is_none());
+
+    // 2. Real Audi Q5 EDC17CP14 (03L906022NH): 2/2 RSA-1024 signatures VALID under Key #2
+    let q5_p = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2,0 edc17.bin";
+    if std::path::Path::new(q5_p).exists() {
+        let q5 = std::fs::read(q5_p).unwrap();
+        let rsa = verify_med17_rsa_blocks(&q5);
+        assert_eq!(rsa.total_signed_blocks, 2, "expected 2 signed blocks in Q5 EDC17: {rsa:?}");
+        assert_eq!(rsa.valid_blocks, 2);
+        assert_eq!(rsa.invalid_digest_blocks, 0);
+        assert_eq!(rsa.key_indices, vec![2]);
+        let rep = verify_oem_by_id(&q5, "bosch_tricore_med17_auto").unwrap();
+        assert!(
+            rep.notes.iter().any(|n| n.contains("RSA-1024 (e=3) Key #2") && n.contains("2/2 VALID")),
+            "expected RSA note on Q5 report: {rep:?}"
+        );
+    }
+
+    // 3. Real BMW N55 MEVD17 (98G0B): valid OEM RSA signature under Key #25
+    let n55_p = "/root/ecu_master_database/02_CARS/BMW/N55E_335I_135I/98G0B_original.bin";
+    if std::path::Path::new(n55_p).exists() {
+        let n55 = std::fs::read(n55_p).unwrap();
+        let rsa = verify_med17_rsa_blocks(&n55);
+        assert!(rsa.valid_blocks >= 1 && rsa.invalid_digest_blocks == 0, "{rsa:?}");
+        assert!(rsa.key_indices.contains(&25), "expected Key #25 on BMW N55: {rsa:?}");
+    }
+
+    // 4. Real BMW X5d EDC17CP09 ImmoOff: flags 3 modified blocks INVALID_DIGEST under Key #9 even after CRC repair!
+    let immo_p = "/root/ecu_master_database/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin";
+    if std::path::Path::new(immo_p).exists() {
+        let immo = std::fs::read(immo_p).unwrap();
+        let rsa = verify_med17_rsa_blocks(&immo);
+        assert_eq!(rsa.valid_blocks, 3);
+        assert_eq!(rsa.invalid_digest_blocks, 3);
+        assert!(rsa.key_indices.contains(&9));
+        assert!(rsa.blocks.iter().any(|b| b.header_offset == 0x20000 && b.status == Med17RsaBlockStatus::InvalidDigest));
+        let (rep_bytes, _) = kivi_checksum::oem::registry::repair_oem_by_id(&immo, "bosch_tricore_med17_auto").unwrap();
+        let rsa_after_crc_fix = verify_med17_rsa_blocks(&rep_bytes);
+        // CRC repair does not forge RSA signatures; modified blocks still transparently report InvalidDigest.
+        assert_eq!(rsa_after_crc_fix.invalid_digest_blocks, 3);
+        let rep = verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap();
+        assert!(
+            rep.notes.iter().any(|n| n.contains("3 INVALID DIGEST")),
+            "expected honest invalid RSA advisory after CRC-only repair: {rep:?}"
+        );
     }
 }

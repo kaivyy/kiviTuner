@@ -562,6 +562,12 @@ pub fn discover_and_verify_tricore_blocks(rom: &[u8]) -> Option<OemChecksumRepor
     } else {
         "OEM RSA/TPROT signature blocks cannot be forged offline; flasher boot/service unlock required.".to_string()
     }];
+    if has_medc {
+        let rsa_summary = super::bosch_med17_rsa::verify_med17_rsa_blocks(rom);
+        if let Some(rsa_note) = rsa_summary.format_advisory_note() {
+            notes.push(rsa_note);
+        }
+    }
     if report.tprot_detected {
         notes.push("TPROT tuning protection marker detected in firmware image.".to_string());
     }
@@ -839,6 +845,147 @@ pub fn repair_edc17_crc32c_owned(
 }
 
 // ===========================================================================
+// Bosch MG1 / MD1 Auto Descriptor Block Engine (PowerPC BE & TriCore LE)
+// ===========================================================================
+
+#[derive(Clone, Debug)]
+struct Mg1AutoBlock {
+    rec_off: usize,
+    start_va: u32,
+    start_file: usize,
+    end_file: usize,
+    store_file: usize,
+    little_endian: bool,
+}
+
+fn find_mg1_auto_blocks(rom: &[u8]) -> Vec<Mg1AutoBlock> {
+    if rom.len() < 0x1_0000 {
+        return Vec::new();
+    }
+    const BE_TAG: [u8; 4] = [0x00, 0x09, 0x00, 0x02];
+    const LE_TAG: [u8; 4] = [0x09, 0x00, 0x00, 0x02];
+    const FILL: [u8; 4] = [0x12, 0x34, 0x56, 0x78];
+
+    let mut out = Vec::new();
+    let mut i = 8usize;
+    while i + 8 <= rom.len() {
+        if (i & 0xFFF) < 0x400 {
+            let tag = &rom[i..i + 4];
+            if tag == BE_TAG || tag == LE_TAG {
+                let le = tag == LE_TAG;
+                let rec = i - 8;
+                let (s_va, e_va, st_va) = if le {
+                    (u32_le(rom, rec), u32_le(rom, rec + 4), u32_le(rom, rec + 12))
+                } else {
+                    (u32_be(rom, rec), u32_be(rom, rec + 4), u32_be(rom, rec + 12))
+                };
+                if e_va > s_va
+                    && (e_va - s_va) >= 0x100
+                    && e_va.checked_add(1) == Some(st_va)
+                    && (s_va & 0xFFF) < 0x400
+                {
+                    let blk_base = rec & !0xFFF;
+                    let sf = blk_base + (s_va as usize & 0xFFF);
+                    let ef = sf + (e_va - s_va) as usize;
+                    let stf = ef + 1;
+                    if stf + 4 <= rom.len()
+                        && stf >= 4
+                        && rom[stf - 4..stf] == FILL
+                        && out.iter().all(|b: &Mg1AutoBlock| b.store_file != stf)
+                    {
+                        out.push(Mg1AutoBlock {
+                            rec_off: rec,
+                            start_va: s_va,
+                            start_file: sf,
+                            end_file: ef,
+                            store_file: stf,
+                            little_endian: le,
+                        });
+                    }
+                }
+            }
+        }
+        i += 4;
+    }
+    out
+}
+
+/// Verifies automotive Bosch MG1 / MD1 (PowerPC BE SPC5777M & TriCore LE TC298/TC3xx)
+/// `0x00090002` / `0x09000002` descriptor CRC-32 IEEE blocks.
+pub fn verify_bosch_mg1_auto(rom: &[u8]) -> Option<OemChecksumReport> {
+    let blks = find_mg1_auto_blocks(rom);
+    if blks.is_empty() {
+        return None;
+    }
+    let is_le = blks[0].little_endian;
+    let virt_base = blks[0].start_va.wrapping_sub(blks[0].start_file as u32);
+    let mut blocks = Vec::with_capacity(blks.len());
+    for (idx, b) in blks.iter().enumerate() {
+        let stored = if b.little_endian {
+            u32_le(rom, b.store_file)
+        } else {
+            u32_be(rom, b.store_file)
+        };
+        let computed = compute_crc32(&rom[b.start_file..=b.end_file]);
+        let ok = stored == computed;
+        blocks.push(OemChecksumBlock {
+            label: format!("MG1/MD1 Block #{} (@desc 0x{:X})", idx + 1, b.rec_off),
+            start: b.start_file,
+            end: b.end_file,
+            store_offset: Some(b.store_file),
+            stored: Some(stored),
+            computed: Some(computed),
+            width_bits: 32,
+            correctable: true,
+            ok,
+            status: if ok { "ok" } else { "stale" }.to_string(),
+        });
+    }
+    let all_ok = blocks.iter().all(|b| b.ok);
+    let has_rsa = find_subslice(rom, &[0xFE, 0xED, 0xAF, 0xFE], 0).is_some()
+        || find_subslice(rom, &[0xFE, 0xAF, 0xED, 0xFE], 0).is_some();
+    let mut notes = vec![format!(
+        "Bosch MG1/MD1 {} IEEE CRC-32 across {} descriptor block(s) (inferred flash base 0x{virt_base:08X}); secondary seeds & OEM RSA signatures are outside CRC repair.",
+        if is_le { "TriCore LE" } else { "PowerPC BE" },
+        blocks.len()
+    )];
+    if has_rsa {
+        notes.push("OEM RSA signature trailer (FEEDAFFE/FEAFEDFE) detected — flasher unlock/resign required.".to_string());
+    }
+    Some(OemChecksumReport {
+        algorithm_id: "bosch_mg1_auto".to_string(),
+        algorithm_name: "Bosch MG1 / MD1 (PowerPC BE & TriCore LE CRC-32)".to_string(),
+        family: "Bosch MG1/MD1".to_string(),
+        variant: if is_le { "TriCore LE" } else { "PowerPC BE" }.to_string(),
+        blocks,
+        all_ok,
+        notes,
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
+    })
+}
+
+/// Repairs standard IEEE CRC-32 descriptors on Bosch MG1 / MD1 images (RSA/secondary seeds untouched).
+pub fn repair_bosch_mg1_auto(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
+    let blks = find_mg1_auto_blocks(rom);
+    if blks.is_empty() {
+        return Err("ROM does not match Bosch MG1 / MD1 descriptor layout".to_string());
+    }
+    let mut out = rom.to_vec();
+    for b in blks {
+        let computed = compute_crc32(&out[b.start_file..=b.end_file]);
+        if b.little_endian {
+            write_u32_le(&mut out, b.store_file, computed);
+        } else {
+            write_u32_be(&mut out, b.store_file, computed);
+        }
+    }
+    let rep = verify_bosch_mg1_auto(&out)
+        .ok_or_else(|| "Bosch MG1 / MD1 post-repair verify failed".to_string())?;
+    Ok((out, rep))
+}
+
+// ===========================================================================
 // Native Blind Checksum Sweep (ported from OpenRemap checksum.rs + checksum.py)
 // ===========================================================================
 
@@ -960,6 +1107,9 @@ fn eval_sweep(algo: SweepAlgo, data: &[u8], init: u32) -> u32 {
         }
         SweepAlgo::Crc8 => crc8_maxim(data, init as u8) as u32,
         SweepAlgo::Crc16Ccitt => {
+            if init == 0xFFFF {
+                return crc16_ccitt(data) as u32;
+            }
             let mut crc = init as u16;
             for &b in data {
                 crc ^= (b as u16) << 8;
@@ -967,7 +1117,6 @@ fn eval_sweep(algo: SweepAlgo, data: &[u8], init: u32) -> u32 {
                     crc = if (crc & 0x8000) != 0 { (crc << 1) ^ 0x1021 } else { crc << 1 };
                 }
             }
-            let _ = crc16_ccitt;
             crc as u32
         }
         SweepAlgo::Crc16Arc => crc16_arc(data, init as u16) as u32,

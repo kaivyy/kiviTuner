@@ -64,6 +64,10 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
         }
     }
 
+    if super::legacy_v111::is_legacy_xdf_v111(trimmed) {
+        return super::legacy_v111::parse_legacy_xdf_v111(trimmed);
+    }
+
     let mut reader = Reader::from_str(trimmed);
     reader.config_mut().trim_text(true);
 

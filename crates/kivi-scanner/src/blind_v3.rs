@@ -55,12 +55,9 @@ pub fn recommended_blind_v3_max_tables(rom_len: usize) -> usize {
 }
 
 impl BlindV3ScanOptions {
-    /// Returns default V3 scan options with `max_tables` sized for `rom_len`.
-    pub fn default_for_rom_len(rom_len: usize) -> Self {
-        Self {
-            max_tables: Some(recommended_blind_v3_max_tables(rom_len)),
-            ..Self::default()
-        }
+    /// Returns uncapped dynamic V3 scan options (`max_tables: None`) across all ROM sizes.
+    pub fn default_for_rom_len(_rom_len: usize) -> Self {
+        Self::default()
     }
 }
 
@@ -71,7 +68,7 @@ impl Default for BlindV3ScanOptions {
             include_8bit: None,
             include_32bit: None,
             include_flat: false,
-            max_tables: Some(250),
+            max_tables: None,
             dtc_min_entries: 10,
             custom_rules_json: None,
         }
@@ -121,12 +118,64 @@ fn family_contains_any(fp: &EcuFingerprint, needles: &[&str]) -> bool {
         .any(|n| mfg.contains(n) || fam.contains(n))
 }
 
-fn preferred_shapes_for_family(fp: &EcuFingerprint, is_bike: bool, rom_len: usize) -> Vec<(usize, usize)> {
-    // Keep extra_shapes minimal so NMS never lets huge speculative grids suppress smaller maps.
+fn preferred_shapes_for_family(
+    fp: &EcuFingerprint,
+    arch: CpuArch,
+    is_bike: bool,
+    rom_len: usize,
+) -> Vec<(usize, usize)> {
+    let mut shapes = Vec::new();
+    let mut push_unique = |list: &[(usize, usize)]| {
+        for &s in list {
+            if !shapes.contains(&s) {
+                shapes.push(s);
+            }
+        }
+    };
+
     if is_bike && rom_len <= 131_072 && !family_contains_any(fp, &["bosch", "me7", "denso"]) {
-        return vec![(17, 12), (15, 12)];
+        push_unique(&[(17, 12), (15, 12), (5, 8), (6, 10), (8, 10)]);
     }
-    Vec::new()
+
+    // Note: Do NOT inject large speculative square grids (e.g. 17x17 / 19x19) for M68k:
+    // adjacent smaller calibration tables get swallowed in overlapping NMS deduplication.
+
+    // Bosch/Siemens MPC5xx/C166/ME9 calibration blocks (not TriCore MED17/EDC17 where huge speculative grids hurt NMS).
+    if !family_contains_any(fp, &["med17", "edc17", "mg1", "md1"])
+        && (matches!(arch, CpuArch::PowerPcBookE | CpuArch::C166)
+            || (rom_len <= 131_072
+                && family_contains_any(fp, &["me9", "med9", "edc16", "motronic"])))
+    {
+        push_unique(&[
+            (5, 8),
+            (8, 5),
+            (6, 10),
+            (10, 6),
+            (4, 10),
+            (10, 4),
+            (4, 12),
+            (12, 4),
+            (3, 8),
+            (8, 3),
+        ]);
+    }
+
+    // Classic small-EPROM automotive & KE-Jetronic calibration blocks.
+    if rom_len <= 65_536 && !is_bike {
+        push_unique(&[
+            (5, 8),
+            (8, 5),
+            (6, 10),
+            (10, 6),
+            (4, 8),
+            (8, 4),
+            (8, 12),
+            (12, 12),
+            (16, 16),
+        ]);
+    }
+
+    shapes
 }
 
 /// Derives hardware/endianness/shape priors from `ecu_fingerprint` and `code_xref`.
@@ -156,7 +205,7 @@ pub fn infer_blind_v3_priors(rom: &[u8]) -> BlindV3Priors {
             CpuArch::Tricore | CpuArch::PowerPcVle | CpuArch::PowerPcBookE | CpuArch::Rh850V850 | CpuArch::ArmCortex
         );
 
-    let preferred_shapes = preferred_shapes_for_family(&fingerprint, is_bike, rom.len());
+    let preferred_shapes = preferred_shapes_for_family(&fingerprint, xref.arch, is_bike, rom.len());
 
     BlindV3Priors {
         fingerprint,
@@ -307,5 +356,17 @@ mod tests {
         assert_eq!(recommended_blind_v3_max_tables(2 * 1024 * 1024), 600);
         assert_eq!(recommended_blind_v3_max_tables(4 * 1024 * 1024), 1200);
         assert_eq!(recommended_blind_v3_max_tables(8 * 1024 * 1024), 2000);
+    }
+
+    #[test]
+    fn default_v3_options_are_dynamically_uncapped_across_rom_sizes() {
+        assert_eq!(BlindV3ScanOptions::default().max_tables, None);
+        for &sz in &[128 * 1024, 512 * 1024, 2 * 1024 * 1024, 8 * 1024 * 1024] {
+            assert_eq!(
+                BlindV3ScanOptions::default_for_rom_len(sz).max_tables,
+                None,
+                "ROM size {sz} must default to uncapped dynamic discovery"
+            );
+        }
     }
 }
