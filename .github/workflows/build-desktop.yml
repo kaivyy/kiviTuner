@@ -40,12 +40,42 @@ jobs:
             if (existing) {
               return String(existing.id);
             }
+            const ver = tag.startsWith('v') ? tag.slice(1) : tag;
+            let body = '';
+            try {
+              const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+              const lines = changelog.split(/\r?\n/);
+              const startIdx = lines.findIndex((l) => l.startsWith(`## [${ver}]`));
+              if (startIdx >= 0) {
+                const sectionLines = [];
+                for (let i = startIdx + 1; i < lines.length; i++) {
+                  if (lines[i].startsWith('## [')) break;
+                  sectionLines.push(lines[i]);
+                }
+                const section = sectionLines.join('\n').trim();
+                if (section) {
+                  body = [
+                    `# kiviTuner ${tag}`,
+                    '',
+                    section,
+                    '',
+                    '---',
+                    '',
+                    `**Full Changelog:** https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md`,
+                    '**Integrity:** Verify installers against `SHA256SUMS.txt` (`sha256sum -c --ignore-missing SHA256SUMS.txt` or `Get-FileHash`).',
+                  ].join('\n');
+                }
+              }
+            } catch (_) {}
+            if (!body) {
+              body = `Cross-platform ECU Calibration & Flashing Workbench installers (.exe, .msi, .deb, .rpm, .AppImage, .dmg) for ${tag}. See [CHANGELOG.md](https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md).`;
+            }
             const created = await github.rest.repos.createRelease({
               owner,
               repo,
               tag_name: tag,
               name: `kiviTuner ${tag}`,
-              body: 'Cross-platform ECU Calibration & Flashing Workbench installers (.exe, .msi, .deb, .rpm, .AppImage, .dmg).',
+              body,
               draft: true,
               prerelease: false,
             });
