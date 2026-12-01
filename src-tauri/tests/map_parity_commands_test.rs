@@ -47,8 +47,8 @@ fn a2l_and_damos_commands_parse_synthetic_and_real_ecu_definitions() {
     let a2l = parse_a2l_content_inner(sample_a2l).expect("parse sample a2l");
     assert_eq!(a2l.map_count, 1);
     assert_eq!(a2l.ecu_base_suggestions, vec![0x80_0000]);
-    assert_eq!(a2l.entries[0].rows, 12);
-    assert_eq!(a2l.entries[0].cols, 16);
+    assert_eq!(a2l.entries[0].rows, 16);
+    assert_eq!(a2l.entries[0].cols, 12);
     assert_eq!(a2l.entries[0].unit, "rpm");
 
     let real_a2l = format!("{DB}/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");

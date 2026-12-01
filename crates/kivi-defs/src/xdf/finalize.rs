@@ -3,7 +3,8 @@ use super::types::{
     AxisState, TableState, MAX_AXIS_POINTS, MAX_LINK_DEPTH, MAX_TABLE_CELLS,
 };
 use crate::model::{
-    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind, Scaling,
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind,
+    Scaling,
 };
 use kivi_core::types::{DType, Endian};
 use std::collections::HashMap;
@@ -26,22 +27,7 @@ pub(super) fn finalize_axis(
     }
     .min(MAX_AXIS_POINTS);
 
-    let source = match axis.embed_type {
-        Some(1) => AxisSource::InternalPure,
-        Some(2) => AxisSource::LinkedFunction,
-        Some(3) => AxisSource::LinkedTable,
-        _ => {
-            if !axis.labels.is_empty() {
-                AxisSource::External
-            } else if axis.address_explicit {
-                AxisSource::InternalPure
-            } else {
-                AxisSource::External
-            }
-        }
-    };
-
-    let address = if axis.has_embedded_data && axis.address_explicit {
+    let shifted_address = if axis.has_embedded_data && axis.address_explicit {
         apply_base_offset(axis.address, base_offset, base_subtract)
     } else {
         axis.address
@@ -49,6 +35,71 @@ pub(super) fn finalize_axis(
 
     let literal_labels = build_literal_axis_labels(&axis.labels, len);
     let values = extract_axis_breakpoints(&axis.labels, axis.indexcount);
+    let has_labels = !literal_labels.is_empty() || !values.is_empty();
+
+    let linked_fn = axis.embed_type == Some(2) && !axis.link_obj_id.is_empty();
+    let linked_tbl = axis.embed_type == Some(3) && !axis.link_obj_id.is_empty();
+    let rom_backed_direct = !linked_fn
+        && !linked_tbl
+        && ((axis.has_embedded_data && shifted_address > 0)
+            || (axis.embed_type == Some(1) && axis.address_explicit && !has_labels));
+
+    let (source, provenance, address, state_reason) = if linked_fn {
+        (
+            AxisSource::LinkedFunction,
+            AxisProvenance::RomBacked,
+            shifted_address,
+            None,
+        )
+    } else if linked_tbl {
+        (
+            AxisSource::LinkedTable,
+            AxisProvenance::RomBacked,
+            shifted_address,
+            None,
+        )
+    } else if rom_backed_direct {
+        (
+            AxisSource::InternalPure,
+            AxisProvenance::RomBacked,
+            shifted_address,
+            None,
+        )
+    } else if has_labels {
+        let reason = if values.is_empty() && !literal_labels.is_empty() {
+            Some("fixed non-numeric or uncounted XDF axis labels".to_string())
+        } else {
+            None
+        };
+        (AxisSource::External, AxisProvenance::Fixed, 0, reason)
+    } else if matches!(axis.embed_type, Some(2 | 3)) && axis.link_obj_id.is_empty() {
+        (
+            AxisSource::External,
+            AxisProvenance::Missing,
+            0,
+            Some("linked axis missing linkobjid".to_string()),
+        )
+    } else if len > 1 || axis.has_embedded_data {
+        let (prov, reason) = if len > 1 {
+            (
+                AxisProvenance::Virtual,
+                Some("virtual index axis (no ROM breakpoint address)".to_string()),
+            )
+        } else {
+            (
+                AxisProvenance::Missing,
+                Some("axis has no ROM breakpoint address or fixed labels".to_string()),
+            )
+        };
+        (AxisSource::External, prov, 0, Some(reason.unwrap()))
+    } else {
+        (
+            AxisSource::External,
+            AxisProvenance::Missing,
+            0,
+            Some("axis has no breakpoint definition".to_string()),
+        )
+    };
 
     let major_stride_bits = if axis.major_stride_bits == axis.bits as i32 {
         0
@@ -99,6 +150,10 @@ pub(super) fn finalize_axis(
         data_type: axis.data_type,
         unit_type: axis.unit_type,
         math_vars: axis.math_vars.clone(),
+        provenance,
+        raw_values: Vec::new(),
+        state_reason,
+        conversion_error: None,
     }
 }
 
@@ -322,7 +377,18 @@ pub(super) fn resolve_joined_category(cat_mems: &[(usize, String)], fallback: &s
     }
 }
 
-pub(super) type TableLinkMeta = (usize, usize, usize, DType, Endian, i32, i32, Scaling);
+pub(super) type TableLinkMeta = (
+    usize,
+    usize,
+    usize,
+    DType,
+    Endian,
+    i32,
+    i32,
+    Scaling,
+    Vec<f64>,
+    Vec<String>,
+);
 
 pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
     let mut table_lookup: HashMap<String, TableLinkMeta> = HashMap::new();
@@ -339,6 +405,8 @@ pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
                     m.major_stride_bits,
                     m.minor_stride_bits,
                     m.scaling.clone(),
+                    m.x_axis.as_ref().map(|a| a.values.clone()).unwrap_or_default(),
+                    m.x_axis.as_ref().map(|a| a.labels.clone()).unwrap_or_default(),
                 ),
             );
         }
@@ -346,7 +414,7 @@ pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
 
     let mut func_lookup: HashMap<String, AxisDef> = HashMap::new();
     for f in &definitions.functions {
-        let chosen = if f.y_axis.address > 0 || !f.y_axis.labels.is_empty() {
+        let chosen = if f.y_axis.address > 0 || !f.y_axis.labels.is_empty() || !f.y_axis.values.is_empty() {
             f.y_axis.clone()
         } else {
             f.x_axis.clone()
@@ -365,9 +433,12 @@ pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
                     AxisSource::LinkedTable => {
                         let Some(ref link_id) = axis.link_obj_id else {
                             axis.source = AxisSource::External;
+                            axis.address = 0;
+                            axis.provenance = AxisProvenance::Missing;
+                            axis.state_reason = Some("linked axis missing linkobjid".to_string());
                             continue;
                         };
-                        if let Some((addr, t_rows, t_cols, dt, end, maj, min, sc)) =
+                        if let Some((addr, t_rows, t_cols, dt, end, maj, min, sc, t_vals, t_lbls)) =
                             table_lookup.get(link_id)
                         {
                             let target_len = (*t_rows).max(*t_cols).min(MAX_AXIS_POINTS);
@@ -388,14 +459,38 @@ pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
                             axis.major_stride_bits = *maj;
                             axis.minor_stride_bits = *min;
                             axis.scaling = sc.clone();
+                            if *addr > 0 {
+                                axis.provenance = AxisProvenance::RomBacked;
+                                axis.state_reason = None;
+                            } else if !t_vals.is_empty() || !t_lbls.is_empty() {
+                                if axis.values.is_empty() {
+                                    axis.values = t_vals.clone();
+                                }
+                                if axis.labels.is_empty() {
+                                    axis.labels = t_lbls.clone();
+                                }
+                                axis.provenance = AxisProvenance::Fixed;
+                                axis.state_reason = None;
+                            } else {
+                                axis.provenance = AxisProvenance::Virtual;
+                                axis.state_reason = Some(format!(
+                                    "linked table '{link_id}' has no ROM address"
+                                ));
+                            }
                         } else {
                             // Unresolvable link: do not hydrate bogus offset 0 bytes.
                             axis.source = AxisSource::External;
+                            axis.address = 0;
+                            axis.provenance = AxisProvenance::Missing;
+                            axis.state_reason = Some(format!("unresolved linked table '{link_id}'"));
                         }
                     }
                     AxisSource::LinkedFunction => {
                         let Some(ref link_id) = axis.link_obj_id else {
                             axis.source = AxisSource::External;
+                            axis.address = 0;
+                            axis.provenance = AxisProvenance::Missing;
+                            axis.state_reason = Some("linked axis missing linkobjid".to_string());
                             continue;
                         };
                         if let Some(f_ax) = func_lookup.get(link_id) {
@@ -418,9 +513,25 @@ pub(super) fn resolve_linked_axes(definitions: &mut Definitions) {
                             if !f_ax.values.is_empty() && axis.values.is_empty() {
                                 axis.values = f_ax.values.clone();
                             }
+                            axis.provenance = if f_ax.address > 0 {
+                                AxisProvenance::RomBacked
+                            } else if !axis.labels.is_empty() || !axis.values.is_empty() {
+                                AxisProvenance::Fixed
+                            } else {
+                                f_ax.effective_provenance()
+                            };
+                            axis.state_reason = if axis.provenance == AxisProvenance::RomBacked {
+                                None
+                            } else {
+                                f_ax.state_reason.clone()
+                            };
                             any_changed = true;
                         } else {
                             axis.source = AxisSource::External;
+                            axis.address = 0;
+                            axis.provenance = AxisProvenance::Missing;
+                            axis.state_reason =
+                                Some(format!("unresolved linked function '{link_id}'"));
                         }
                     }
                     _ => {}

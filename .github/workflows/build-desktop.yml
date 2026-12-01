@@ -170,9 +170,13 @@ jobs:
           New-Item -ItemType Directory -Force -Path src-tauri/binaries | Out-Null
           Copy-Item target/i686-pc-windows-msvc/release/kivi-j2534-bridge.exe src-tauri/binaries/kivi-j2534-bridge-x86.exe -Force
 
-      - name: Verify core, flashing & installer tests on target
+      - name: Verify core, flashing, parser fidelity & differential gates on target
         if: matrix.platform == 'windows-latest' || matrix.platform == 'ubuntu-22.04' || matrix.os_name == 'macos-arm64'
-        run: cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
+        run: |
+          cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
+          cargo test --target ${{ matrix.target }} -p kivi-defs --lib
+          cargo test --target ${{ matrix.target }} -p kivi-formats --test ols_wave2_test --test ols_export_roundtrip_test --test phase3_formats_test
+          cargo test --target ${{ matrix.target }} -p kivi-scanner --lib --test kp_parse_test --test damos_parse_test --test damos_wave2_parity_test --test differential_regression_gate_test --test a2l_kp_fidelity_test --test damos_ols_fidelity_test --test pair_verify_detailed_test
 
       - name: Verify installer assets, packager scripts & Linux setup wizard
         shell: bash

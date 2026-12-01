@@ -68,6 +68,7 @@ export interface Surface3DViewProps {
   onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
   palette?: 'classic' | 'thermal' | 'spectrum' | 'monochrome';
   readOnly?: boolean;
+  diagnosticNotice?: string | null;
   headerActions?: React.ReactNode;
 }
 
@@ -90,6 +91,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   onPatchCells,
   palette: initialPalette = 'classic',
   readOnly = false,
+  diagnosticNotice = null,
   headerActions,
 }) => {
   const cacheKey = tableId ?? '__default__';
@@ -900,6 +902,16 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
         </div>
         {headerActions && <div className="flex shrink-0 items-center gap-1">{headerActions}</div>}
       </div>
+
+      {diagnosticNotice && (
+        <div
+          data-testid="surface3d-diagnostic-notice"
+          role="status"
+          className="mx-2 mt-1.5 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-200"
+        >
+          {diagnosticNotice}
+        </div>
+      )}
 
       {/* Dedicated Fixed-Bounds Canvas Host with Craftlab + Map Overlay HUD */}
       <div

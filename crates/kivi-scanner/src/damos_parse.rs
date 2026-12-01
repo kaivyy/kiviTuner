@@ -33,7 +33,21 @@
 //! is **plaintext**, so it can be read completely — addresses, dimensions,
 //! conversions and limits.
 
-/// One map entry (`/UMP`).
+use kivi_core::types::Endian;
+
+/// How inline Type-2, Type-3, and Type-6 `/SPZ` tables encode their leading axis headers in ROM.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DamosInlineHeaderStyle {
+    /// ME7 / modern count-only headers (`[nx (x_eb B)]`, `[nx, ny]`, `[count]`).
+    #[default]
+    CountOnly,
+    /// Motronic M3.8 / M5.2 headers (`[1B src_id, 1B count]`).
+    SrcIdU8AndCountU8,
+    /// Bosch EDC15 / MSA15 headers (`[2B src_id, 2B count]`).
+    SrcIdU16AndCountU16,
+}
+
+/// One map or variable entry (`/UMP`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DamosMap {
     pub name: String,
@@ -42,6 +56,12 @@ pub struct DamosMap {
     pub address: u32,
     pub rows: usize,
     pub cols: usize,
+    /// Element byte width (`1`, `2`, or `4`) decoded from the `/UMP` type/dimension word or mask.
+    pub elem_bytes: usize,
+    /// Whether element values are signed (`dim_word & 0x10 != 0` or signed conversion hint).
+    pub is_signed: bool,
+    /// True when the `/UMP` word uses Bosch scalar encoding (`0x02xx`) rather than 2-D table dims.
+    pub is_scalar_dim: bool,
     /// Name of the conversion function.
     pub conversion: String,
     /// Bit mask for flag-style entries.
@@ -65,25 +85,34 @@ pub struct DamosConversion {
     pub b: f64,
     pub c: f64,
     pub d: f64,
+    pub e: f64,
+    pub f: f64,
     pub decimals: u8,
 }
 
 impl DamosConversion {
-    /// Solves `INT = (a*P + b) / (c*P + d)` for `P(X)` in engineering units.
+    /// Solves `INT = (a*P + b) / (c*P + d) + e` for `P(X)` in engineering units (`X' = X - e`).
     pub fn to_equation(&self) -> String {
-        let (a, b, c, d) = (self.a, self.b, self.c, self.d);
+        let (a, b, c, d, e) = (self.a, self.b, self.c, self.d, self.e);
+        let x_expr = if e.abs() < 1e-12 {
+            "X".to_string()
+        } else {
+            format!("(X - ({e}))")
+        };
         if c.abs() < 1e-15 {
-            if a.abs() < 1e-15 || (b.abs() < 1e-15 && (d - a).abs() < 1e-12) {
+            if a.abs() < 1e-15
+                || (b.abs() < 1e-15 && (d - a).abs() < 1e-12 && e.abs() < 1e-12)
+            {
                 "X".to_string()
             } else if b.abs() < 1e-15 && (a - 1.0).abs() < 1e-12 {
-                format!("X * {d}")
+                format!("{x_expr} * {d}")
             } else if b.abs() < 1e-15 {
-                format!("({d} * X) / ({a})")
+                format!("({d} * {x_expr}) / ({a})")
             } else {
-                format!("({d} * X - ({b})) / ({a})")
+                format!("({d} * {x_expr} - ({b})) / ({a})")
             }
         } else {
-            format!("(({d}) * X - ({b})) / (({a}) - ({c}) * X)")
+            format!("(({d}) * {x_expr} - ({b})) / (({a}) - ({c}) * {x_expr})")
         }
     }
 }
@@ -96,6 +125,10 @@ pub struct DamosSpzObject {
     pub description: String,
     pub spz_kind: u8,
     pub address: u32,
+    /// Optional descriptor/pointer address `$addr1` when distinct from `$addr2`.
+    pub pointer_address: Option<u32>,
+    /// True when `/SPW` declared a non-zero type/conversion width (`0` for real Type-6 SSTs).
+    pub has_spw_nonzero: bool,
     pub elem_bytes: usize,
     pub is_signed: bool,
     pub rows: usize,
@@ -105,6 +138,8 @@ pub struct DamosSpzObject {
     pub z_conv_idx: Option<u32>,
     pub x_conv_idx: Option<u32>,
     pub y_conv_idx: Option<u32>,
+    pub has_spx: bool,
+    pub has_spy: bool,
     pub x_elem_bytes: usize,
     pub x_is_signed: bool,
     pub y_elem_bytes: usize,
@@ -130,13 +165,28 @@ pub struct DamosDocument {
     pub ecu: Option<String>,
     /// ECU family from `/SGB`.
     pub family: Option<String>,
-    /// Base address from `/EAD`.
+    /// Project name from `/PRO`.
+    pub project: Option<String>,
+    /// EPK string from `/EPK`.
+    pub epk: Option<String>,
+    /// Base address from `/EAD` (excluding `$FFFF` placeholder).
     pub base_address: Option<u32>,
+    /// Verified target CPU/project byte order when evidenced by header directives or ECU family.
+    pub byte_order: Option<Endian>,
+    /// Inline table prefix layout determined from project/family evidence.
+    pub inline_header_style: DamosInlineHeaderStyle,
     pub maps: Vec<DamosMap>,
     pub characteristics: Vec<DamosCharacteristic>,
     /// Multi-line `/SPZ` calibration objects (Types 1..13), including resolved flash maps & curves.
     pub spz_objects: Vec<DamosSpzObject>,
     pub conversions: Vec<DamosConversion>,
+}
+
+impl DamosDocument {
+    /// Returns the verified byte order if known, else records uncertainty as `None`.
+    pub fn verified_byte_order(&self) -> Option<Endian> {
+        self.byte_order
+    }
 }
 
 /// Why a DAMOS file could not be read.
@@ -202,6 +252,123 @@ fn split_fields(line: &str) -> Vec<String> {
     out
 }
 
+/// Extract text inside `{…}` or `[…]`, or fall back to the first comma-delimited field.
+fn extract_directive_value(text: &str) -> Option<String> {
+    let trimmed = text.trim();
+    if let Some((v, _)) = brace_text(trimmed, 0) {
+        let vt = v.trim();
+        if !vt.is_empty() {
+            return Some(vt.to_string());
+        }
+        return None;
+    }
+    if let Some(open) = trimmed.find('[') {
+        if let Some(close) = trimmed[open..].find(']') {
+            let inner = trimmed[open + 1..open + close].trim();
+            if !inner.is_empty() {
+                return Some(inner.to_string());
+            }
+            return None;
+        }
+    }
+    let first = split_fields(trimmed).into_iter().next()?;
+    let ft = first.trim().trim_matches(|c| c == '{' || c == '}');
+    if ft.is_empty() {
+        None
+    } else {
+        Some(ft.to_string())
+    }
+}
+
+/// Returns `(selected_data_address, optional_distinct_pointer_address)`.
+///
+/// When DAMOS provides `$addr1, $addr2` and `$addr2 != 0`, `$addr2` is the target ROM map data
+/// address while `$addr1` is the descriptor/pointer cell address.
+fn select_spz_addresses(fields: &[String]) -> Option<(u32, Option<u32>)> {
+    let mut addrs = fields.iter().filter_map(|f| {
+        let t = f.trim().trim_end_matches(';');
+        t.starts_with('$').then(|| parse_address(t)).flatten()
+    });
+    let first = addrs.next()?;
+    let second = addrs.next();
+    match second {
+        Some(a2) if a2 != 0 && a2 != first => Some((a2, Some(first))),
+        Some(a2) if a2 != 0 => Some((a2, None)),
+        _ => Some((first, None)),
+    }
+}
+
+/// Checks if a line starts a new numbered DAMOS block (`<digits>, ...`), ignoring continuation
+/// numeric literals such as `1.599951` inside wrapped `/REG` headers.
+fn starts_numbered_entry(line: &str) -> bool {
+    let Some(comma) = line.find(',') else {
+        return false;
+    };
+    let head = line[..comma].trim();
+    !head.is_empty() && head.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Determines target CPU byte order and inline table header layout strictly from verified
+/// header identifiers without guessing a universal encoding when evidence is absent.
+fn infer_project_evidence(doc: &mut DamosDocument, line: &str) {
+    let upper = line.to_ascii_uppercase();
+    if upper.contains("BYTE_ORDER") {
+        if upper.contains("MSB_FIRST") || upper.contains("BIG_ENDIAN") {
+            doc.byte_order = Some(Endian::Big);
+        } else if upper.contains("MSB_LAST") || upper.contains("LITTLE_ENDIAN") {
+            doc.byte_order = Some(Endian::Little);
+        }
+    }
+    if doc.inline_header_style == DamosInlineHeaderStyle::CountOnly {
+        for t in [doc.project.as_deref(), doc.family.as_deref(), doc.epk.as_deref(), doc.ecu.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let tu = t.to_ascii_uppercase();
+            if tu.contains("EDC15") || tu.contains("MSA15") {
+                doc.inline_header_style = DamosInlineHeaderStyle::SrcIdU16AndCountU16;
+                if doc.byte_order.is_none() {
+                    doc.byte_order = Some(Endian::Little);
+                }
+                break;
+            }
+            if tu.contains("M5.2") || tu.contains("M3.8") {
+                doc.inline_header_style = DamosInlineHeaderStyle::SrcIdU8AndCountU8;
+                if doc.byte_order.is_none() {
+                    doc.byte_order = Some(Endian::Little);
+                }
+                break;
+            }
+        }
+    }
+    if doc.byte_order.is_none() {
+        for t in [doc.family.as_deref(), doc.project.as_deref(), doc.epk.as_deref(), doc.ecu.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            let tu = t.to_ascii_uppercase();
+            if tu.contains("ME7")
+                || tu.contains("EDC15")
+                || tu.contains("MSA15")
+                || tu.contains("M5.2")
+                || tu.contains("M3.8")
+            {
+                doc.byte_order = Some(Endian::Little);
+                break;
+            }
+            if tu.contains("EDC16")
+                || tu.contains("MED9")
+                || tu.contains("ME9")
+                || tu.contains("MPC5")
+                || tu.contains("M68K")
+            {
+                doc.byte_order = Some(Endian::Big);
+                break;
+            }
+        }
+    }
+}
+
 fn parse_spz_header(line: &str) -> Option<DamosSpzObject> {
     let pos = line.find("/SPZ,")?;
     let index = line[..pos]
@@ -212,7 +379,7 @@ fn parse_spz_header(line: &str) -> Option<DamosSpzObject> {
         .ok()
         .unwrap_or(0);
     let fields = split_fields(&line[pos + 5..]);
-    if fields.len() < 4 {
+    if fields.len() < 3 {
         return None;
     }
     let name = fields[0].trim().to_string();
@@ -224,13 +391,19 @@ fn parse_spz_header(line: &str) -> Option<DamosSpzObject> {
         .trim_matches(|c| c == '{' || c == '}')
         .to_string();
     let spz_kind = fields[2].trim().parse::<u8>().ok()?;
-    let address = fields.iter().skip(3).find_map(|f| parse_address(f))?;
+    let (address, pointer_address) = if fields.len() > 3 {
+        select_spz_addresses(&fields[3..]).unwrap_or((0, None))
+    } else {
+        (0, None)
+    };
     Some(DamosSpzObject {
         index,
         name,
         description,
         spz_kind,
         address,
+        pointer_address,
+        has_spw_nonzero: false,
         elem_bytes: 1,
         is_signed: false,
         rows: 0,
@@ -240,6 +413,8 @@ fn parse_spz_header(line: &str) -> Option<DamosSpzObject> {
         z_conv_idx: None,
         x_conv_idx: None,
         y_conv_idx: None,
+        has_spx: false,
+        has_spy: false,
         x_elem_bytes: 1,
         x_is_signed: false,
         y_elem_bytes: 1,
@@ -248,6 +423,14 @@ fn parse_spz_header(line: &str) -> Option<DamosSpzObject> {
 }
 
 fn apply_spz_subtag(obj: &mut DamosSpzObject, line: &str) {
+    if !line.starts_with('/') && obj.address == 0 && line.contains('$') {
+        let f = split_fields(line);
+        if let Some((addr, ptr)) = select_spz_addresses(&f) {
+            obj.address = addr;
+            obj.pointer_address = ptr;
+        }
+        return;
+    }
     if let Some(rest) = line.strip_prefix("/SPW,") {
         let f = split_fields(rest);
         if let Some(conv) = f.first().and_then(|s| s.trim().parse::<u32>().ok()) {
@@ -257,6 +440,7 @@ fn apply_spz_subtag(obj: &mut DamosSpzObject, line: &str) {
         }
         if f.len() >= 2 {
             if let Ok(sb) = f[1].trim().parse::<i32>() {
+                obj.has_spw_nonzero = sb != 0;
                 obj.is_signed = sb < 0;
                 let abs_b = sb.unsigned_abs() as usize;
                 obj.elem_bytes = if matches!(abs_b, 1 | 2 | 4) { abs_b } else { 1 };
@@ -271,6 +455,7 @@ fn apply_spz_subtag(obj: &mut DamosSpzObject, line: &str) {
         }
         if let Some(sb) = f.get(1).and_then(|s| s.trim().parse::<i32>().ok()) {
             if sb != 0 {
+                obj.has_spx = true;
                 obj.x_is_signed = sb < 0;
                 let abs_b = sb.unsigned_abs() as usize;
                 obj.x_elem_bytes = if matches!(abs_b, 1 | 2 | 4) { abs_b } else { 1 };
@@ -292,6 +477,7 @@ fn apply_spz_subtag(obj: &mut DamosSpzObject, line: &str) {
         }
         if let Some(sb) = f.get(1).and_then(|s| s.trim().parse::<i32>().ok()) {
             if sb != 0 {
+                obj.has_spy = true;
                 obj.y_is_signed = sb < 0;
                 let abs_b = sb.unsigned_abs() as usize;
                 obj.y_elem_bytes = if matches!(abs_b, 1 | 2 | 4) { abs_b } else { 1 };
@@ -347,22 +533,38 @@ fn parse_reg_header(line: &str) -> Option<DamosConversion> {
         b: 0.0,
         c: 0.0,
         d: 1.0,
+        e: 0.0,
+        f: 0.0,
         decimals,
     })
 }
 
 fn apply_rep_line(conv: &mut DamosConversion, rest: &str) {
-    let f = split_fields(rest);
-    if f.len() >= 4 {
-        let a = f[0].trim().parse::<f64>().unwrap_or(1.0);
-        let b = f[1].trim().parse::<f64>().unwrap_or(0.0);
-        let c = f[2].trim().parse::<f64>().unwrap_or(0.0);
-        let d = f[3].trim().parse::<f64>().unwrap_or(1.0);
+    let fields = split_fields(rest);
+    if fields.len() >= 4 {
+        let a = fields[0].trim().parse::<f64>().unwrap_or(1.0);
+        let b = fields[1].trim().parse::<f64>().unwrap_or(0.0);
+        let c = fields[2].trim().parse::<f64>().unwrap_or(0.0);
+        let d = fields[3].trim().parse::<f64>().unwrap_or(1.0);
+        let e = fields
+            .get(4)
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
+        let f = fields
+            .get(5)
+            .and_then(|s| s.trim().parse::<f64>().ok())
+            .unwrap_or(0.0);
         if a.is_finite() && b.is_finite() && c.is_finite() && d.is_finite() {
             conv.a = a;
             conv.b = b;
             conv.c = c;
             conv.d = d;
+            if e.is_finite() {
+                conv.e = e;
+            }
+            if f.is_finite() {
+                conv.f = f;
+            }
         }
     }
 }
@@ -376,60 +578,87 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
     let mut current_spz: Option<DamosSpzObject> = None;
     let mut current_reg: Option<DamosConversion> = None;
 
+    let flush_spz = |doc: &mut DamosDocument, obj: DamosSpzObject| {
+        if obj.address != 0 {
+            doc.characteristics.push(DamosCharacteristic {
+                name: obj.name.clone(),
+                address: obj.address,
+            });
+        }
+        doc.spz_objects.push(obj);
+    };
+
     for raw in src.lines() {
         let line = raw.trim();
         if line.is_empty() {
             continue;
         }
 
-        // A new numbered line ends any previous incomplete /SPZ or /REG block cleanly.
-        if line
-            .chars()
-            .next()
-            .is_some_and(|ch| ch.is_ascii_digit())
-            && !line.contains("/SPZ,")
-            && !line.contains("/REG,")
-        {
+        // Only a true numbered object record (`<digits>, ...`) closes a prior open block; wrapped
+        // float limits (`1.599951`) inside `/REG` blocks must continue feeding `current_reg`.
+        if starts_numbered_entry(line) && !line.contains("/SPZ,") && !line.contains("/REG,") {
             if let Some(obj) = current_spz.take() {
-                doc.spz_objects.push(obj);
+                flush_spz(&mut doc, obj);
             }
             if let Some(reg) = current_reg.take() {
                 doc.conversions.push(reg);
             }
         }
 
-        // Header directives.
+        // Header directives & explicit project/encoding metadata.
+        infer_project_evidence(&mut doc, line);
         if let Some(rest) = line.strip_prefix("/EPR,") {
-            if let Some((v, _)) = brace_text(rest, 0) {
-                if doc.ecu.is_none() && !v.trim().is_empty() {
-                    doc.ecu = Some(v.trim().to_string());
+            if let Some(v) = extract_directive_value(rest) {
+                if doc.ecu.is_none() {
+                    doc.ecu = Some(v);
                 }
             }
+            infer_project_evidence(&mut doc, line);
             continue;
         }
         if let Some(rest) = line.strip_prefix("/PNR,") {
-            if let Some((v, _)) = brace_text(rest, 0) {
-                if doc.ecu.is_none() && !v.trim().is_empty() {
-                    doc.ecu = Some(v.trim().to_string());
+            if let Some(v) = extract_directive_value(rest) {
+                if doc.ecu.is_none() {
+                    doc.ecu = Some(v);
                 }
             }
+            infer_project_evidence(&mut doc, line);
             continue;
         }
         if let Some(rest) = line.strip_prefix("/SGB,") {
-            if let Some((v, _)) = brace_text(rest, 0) {
-                doc.family = Some(v.trim().to_string());
+            if let Some(v) = extract_directive_value(rest) {
+                doc.family = Some(v);
+            } else if doc.family.is_none() {
+                doc.family = Some(String::new());
             }
+            infer_project_evidence(&mut doc, line);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("/PRO,") {
+            if let Some(v) = extract_directive_value(rest) {
+                doc.project = Some(v);
+            }
+            infer_project_evidence(&mut doc, line);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("/EPK,") {
+            if let Some(v) = extract_directive_value(rest) {
+                doc.epk = Some(v);
+            }
+            infer_project_evidence(&mut doc, line);
             continue;
         }
         if let Some(rest) = line.strip_prefix("/EAD,") {
-            doc.base_address = parse_address(rest);
+            if let Some(addr) = parse_address(rest).filter(|&a| a != 0xFFFF) {
+                doc.base_address = Some(addr);
+            }
             continue;
         }
 
-        // /UMP map entry.
+        // /UMP map/variable entry.
         if let Some(rest) = line.strip_prefix("/UMP,") {
             if let Some(obj) = current_spz.take() {
-                doc.spz_objects.push(obj);
+                flush_spz(&mut doc, obj);
             }
             if let Some(reg) = current_reg.take() {
                 doc.conversions.push(reg);
@@ -443,7 +672,7 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
         // /REG conversion entry.
         if line.contains("/REG,") {
             if let Some(obj) = current_spz.take() {
-                doc.spz_objects.push(obj);
+                flush_spz(&mut doc, obj);
             }
             if let Some(prev) = current_reg.take() {
                 doc.conversions.push(prev);
@@ -466,20 +695,17 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
             continue;
         }
 
-        // Multi-line /SPZ block start: "<index>, /SPZ, <name>, {desc}, <kind>, $addr, $addr"
-        if let Some(pos) = line.find("/SPZ,") {
+        // Multi-line /SPZ block start: 1-line or 2-line header with `$addr1, $addr2`.
+        if line.contains("/SPZ,") {
             if let Some(obj) = current_spz.take() {
-                doc.spz_objects.push(obj);
+                flush_spz(&mut doc, obj);
             }
             if let Some(reg) = current_reg.take() {
                 doc.conversions.push(reg);
             }
-            if let Some(c) = parse_spz(&line[pos + 5..]) {
-                doc.characteristics.push(c);
-            }
             if let Some(spz) = parse_spz_header(line) {
                 if line.ends_with(';') {
-                    doc.spz_objects.push(spz);
+                    flush_spz(&mut doc, spz);
                 } else {
                     current_spz = Some(spz);
                 }
@@ -487,11 +713,11 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
             continue;
         }
 
-        // Sub-tag lines inside an open /SPZ block.
+        // Sub-tag / continuation address lines inside an open /SPZ block.
         if let Some(mut obj) = current_spz.take() {
             apply_spz_subtag(&mut obj, line);
             if line.ends_with(';') {
-                doc.spz_objects.push(obj);
+                flush_spz(&mut doc, obj);
             } else {
                 current_spz = Some(obj);
             }
@@ -499,7 +725,7 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
     }
 
     if let Some(obj) = current_spz.take() {
-        doc.spz_objects.push(obj);
+        flush_spz(&mut doc, obj);
     }
     if let Some(reg) = current_reg.take() {
         doc.conversions.push(reg);
@@ -543,6 +769,51 @@ pub fn parse_damos(src: &str) -> Result<DamosDocument, DamosError> {
     Ok(doc)
 }
 
+fn align_even(addr: usize, eb: usize) -> usize {
+    if eb >= 2 && !addr.is_multiple_of(2) {
+        addr + 1
+    } else {
+        addr
+    }
+}
+
+fn to_damos_dtype(bytes: usize, signed: bool) -> kivi_core::types::DType {
+    use kivi_core::types::DType;
+    match (bytes, signed) {
+        (2, true) => DType::I16,
+        (2, false) => DType::U16,
+        (4, true) => DType::I32,
+        (4, false) => DType::U32,
+        (1, true) => DType::I8,
+        _ => DType::U8,
+    }
+}
+
+fn infer_ump_encoding(dims: u32, mask: u32, conversion: &str) -> Option<(usize, usize, usize, bool, bool)> {
+    if dims == 1 {
+        return Some((1, 1, 1, false, true));
+    }
+    let rows = ((dims >> 8) & 0xFF) as usize;
+    let cols = (dims & 0xFF) as usize;
+    if rows == 0 || cols == 0 {
+        return None;
+    }
+    let low_eb = dims & 0x0F;
+    if (dims & 0xFF00) == 0x0200 && matches!(low_eb, 1 | 2 | 4) && (dims & 0xF0) <= 0x10 {
+        return Some((rows, cols, low_eb as usize, (dims & 0x10) != 0, true));
+    }
+    let eb = if mask > 0xFFFF {
+        4
+    } else if mask > 0xFF {
+        2
+    } else {
+        1
+    };
+    let lower = conversion.to_ascii_lowercase();
+    let signed = lower.contains("_sb_") || lower.contains("_sw_") || lower.contains("_sl_");
+    Some((rows, cols, eb, signed, false))
+}
+
 impl DamosDocument {
     /// Looks up a `/REG` conversion rule by numeric index.
     pub fn conversion_by_index(&self, idx: u32) -> Option<&DamosConversion> {
@@ -555,12 +826,27 @@ impl DamosDocument {
     }
 
     /// Converts parsed DAMOS `/SPZ` (with `/REG`+`/REP` and Type-6 SST axes) and `/UMP` maps
-    /// into unified [`kivi_defs::model::Definitions`].
+    /// into unified [`kivi_defs::model::Definitions`], preserving verified byte order when present
+    /// and falling back to Little-Endian only when no endian hint was supplied.
     pub fn to_definitions(&self, base_offset: Option<u32>) -> kivi_defs::model::Definitions {
-        use kivi_core::types::{DType, Endian};
-        use kivi_defs::model::{AxisDef, AxisSource, Definitions, MapDef, Scaling};
+        self.to_definitions_with_endian(base_offset, None)
+    }
+
+    /// Variant of [`Self::to_definitions`] allowing an explicit fallback [`Endian`] when the
+    /// DAMOS header lacks CPU/project byte-order evidence.
+    pub fn to_definitions_with_endian(
+        &self,
+        base_offset: Option<u32>,
+        fallback_endian: Option<kivi_core::types::Endian>,
+    ) -> kivi_defs::model::Definitions {
+        use kivi_core::types::Endian;
+        use kivi_defs::model::{AxisDef, AxisSource, Definitions, MapDef, MapKind, Scaling};
         use std::collections::HashMap;
 
+        let resolved_endian = self
+            .byte_order
+            .or(fallback_endian)
+            .unwrap_or(Endian::Little);
         let inferred_base = base_offset.unwrap_or_else(|| {
             self.base_address
                 .filter(|&b| b >= 0x10_0000)
@@ -572,16 +858,6 @@ impl DamosDocument {
                 (addr - inferred_base) as usize
             } else {
                 addr as usize
-            }
-        };
-        let to_dtype = |bytes: usize, signed: bool| -> DType {
-            match (bytes, signed) {
-                (2, true) => DType::I16,
-                (2, false) => DType::U16,
-                (4, true) => DType::I32,
-                (4, false) => DType::U32,
-                (1, true) => DType::I8,
-                _ => DType::U8,
             }
         };
         let scaling_from_idx = |idx: Option<u32>| -> Scaling {
@@ -611,16 +887,49 @@ impl DamosDocument {
             let sst = sst_map.get(&sst_id)?;
             let eff_bytes = if ax_bytes > 0 { ax_bytes } else { sst.elem_bytes };
             let eff_signed = ax_signed || sst.is_signed;
+            let raw_sst_addr = rebase(sst.address);
+            // Real Bosch Type-6 SSTs carry a leading count (or src_id+count) header and report
+            // `/SPW, 0, 0, ...` + `/SPX` element width; synthetic SSTs omit `/SPX` and place raw
+            // breakpoints directly at `sst.address`.
+            let bp_addr = if sst.has_spx && !sst.has_spw_nonzero {
+                match self.inline_header_style {
+                    DamosInlineHeaderStyle::CountOnly => {
+                        raw_sst_addr + sst.x_elem_bytes.max(1)
+                    }
+                    DamosInlineHeaderStyle::SrcIdU8AndCountU8 => raw_sst_addr + 2,
+                    DamosInlineHeaderStyle::SrcIdU16AndCountU16 => raw_sst_addr + 4,
+                }
+            } else {
+                raw_sst_addr
+            };
             Some(AxisDef {
-                address: rebase(sst.address),
+                address: bp_addr,
                 length: sst.cols.max(len_fallback).max(1),
-                dtype: to_dtype(eff_bytes, eff_signed),
-                endian: Endian::Little,
+                dtype: to_damos_dtype(eff_bytes, eff_signed),
+                endian: resolved_endian,
                 scaling: scaling_from_idx(conv_idx.or(sst.z_conv_idx)),
                 values: Vec::new(),
                 source: AxisSource::InternalPure,
                 ..Default::default()
             })
+        };
+
+        let make_inline_axis = |addr: usize,
+                                len: usize,
+                                eb: usize,
+                                signed: bool,
+                                conv_idx: Option<u32>|
+         -> AxisDef {
+            AxisDef {
+                address: addr,
+                length: len.max(1),
+                dtype: to_damos_dtype(eb, signed),
+                endian: resolved_endian,
+                scaling: scaling_from_idx(conv_idx),
+                values: Vec::new(),
+                source: AxisSource::InternalPure,
+                ..Default::default()
+            }
         };
 
         let mut defs = Definitions::default();
@@ -632,39 +941,109 @@ impl DamosDocument {
             }
             let rows = if is_2d { o.rows.max(1) } else { 1 };
             let cols = o.cols.max(1);
-            let x_axis = make_sst_axis(
-                o.x_axis_spz_ref,
-                cols,
-                o.x_conv_idx,
-                o.x_elem_bytes,
-                o.x_is_signed,
-            );
-            let y_axis = if is_2d {
-                make_sst_axis(
-                    o.y_axis_spz_ref,
-                    rows,
-                    o.y_conv_idx,
-                    o.y_elem_bytes,
-                    o.y_is_signed,
+            let raw_addr = rebase(o.address);
+
+            let (z_addr, x_axis, y_axis, column_major) = if o.spz_kind == 2 && o.has_spx {
+                let x_eb = o.x_elem_bytes.max(1);
+                let z_eb = o.elem_bytes.max(1);
+                let x_addr = match self.inline_header_style {
+                    DamosInlineHeaderStyle::CountOnly => raw_addr + x_eb,
+                    DamosInlineHeaderStyle::SrcIdU8AndCountU8 => raw_addr + 2,
+                    DamosInlineHeaderStyle::SrcIdU16AndCountU16 => raw_addr + 4,
+                };
+                let z_addr = align_even(x_addr + cols * x_eb, z_eb);
+                (
+                    z_addr,
+                    Some(make_inline_axis(
+                        x_addr,
+                        cols,
+                        x_eb,
+                        o.x_is_signed,
+                        o.x_conv_idx,
+                    )),
+                    None,
+                    false,
+                )
+            } else if o.spz_kind == 3 && o.has_spx && o.has_spy {
+                let x_eb = o.x_elem_bytes.max(1);
+                let y_eb = o.y_elem_bytes.max(1);
+                let z_eb = o.elem_bytes.max(1);
+                let (x_addr, y_addr, z_addr) = match self.inline_header_style {
+                    DamosInlineHeaderStyle::CountOnly => {
+                        let heb = x_eb.min(y_eb);
+                        let xa = align_even(raw_addr + 2 * heb, x_eb);
+                        let ya = align_even(xa + cols * x_eb, y_eb);
+                        let za = align_even(ya + rows * y_eb, z_eb);
+                        (xa, ya, za)
+                    }
+                    DamosInlineHeaderStyle::SrcIdU8AndCountU8 => {
+                        let xa = align_even(raw_addr + 2, x_eb);
+                        let ya = align_even(xa + cols * x_eb + 2, y_eb);
+                        let za = align_even(ya + rows * y_eb, z_eb);
+                        (xa, ya, za)
+                    }
+                    DamosInlineHeaderStyle::SrcIdU16AndCountU16 => {
+                        let xa = align_even(raw_addr + 4, x_eb);
+                        let ya = align_even(xa + cols * x_eb + 4, y_eb);
+                        let za = align_even(ya + rows * y_eb, z_eb);
+                        (xa, ya, za)
+                    }
+                };
+                (
+                    z_addr,
+                    Some(make_inline_axis(
+                        x_addr,
+                        cols,
+                        x_eb,
+                        o.x_is_signed,
+                        o.x_conv_idx,
+                    )),
+                    Some(make_inline_axis(
+                        y_addr,
+                        rows,
+                        y_eb,
+                        o.y_is_signed,
+                        o.y_conv_idx,
+                    )),
+                    true,
                 )
             } else {
-                None
+                let x_ax = make_sst_axis(
+                    o.x_axis_spz_ref,
+                    cols,
+                    o.x_conv_idx,
+                    o.x_elem_bytes,
+                    o.x_is_signed,
+                );
+                let y_ax = if is_2d {
+                    make_sst_axis(
+                        o.y_axis_spz_ref,
+                        rows,
+                        o.y_conv_idx,
+                        o.y_elem_bytes,
+                        o.y_is_signed,
+                    )
+                } else {
+                    None
+                };
+                (raw_addr, x_ax, y_ax, matches!(o.spz_kind, 3 | 8))
             };
+
             let scaling = scaling_from_idx(o.z_conv_idx);
-            let addr = rebase(o.address);
             defs.maps.push(MapDef {
-                id: format!("damos_{}_{:x}", o.name, addr),
+                id: format!("damos_{}_{:x}", o.name, z_addr),
                 name: o.name.clone(),
                 category: if is_1d {
                     "DAMOS Curves".to_string()
                 } else {
                     "DAMOS Maps".to_string()
                 },
-                address: addr,
+                address: z_addr,
                 rows,
                 cols,
-                dtype: to_dtype(o.elem_bytes, o.is_signed),
-                endian: Endian::Little,
+                dtype: to_damos_dtype(o.elem_bytes, o.is_signed),
+                endian: resolved_endian,
+                column_major,
                 scaling,
                 x_axis,
                 y_axis,
@@ -686,21 +1065,32 @@ impl DamosDocument {
                 })
                 .unwrap_or_default();
             let addr = rebase(m.address);
+            let (rows, cols, kind, category) = if m.is_scalar_dim {
+                (1, 1, MapKind::Constant, "DAMOS Constants".to_string())
+            } else {
+                (
+                    m.rows,
+                    m.cols,
+                    MapKind::Table,
+                    if m.rows <= 1 {
+                        "DAMOS Curves".to_string()
+                    } else {
+                        "DAMOS Maps".to_string()
+                    },
+                )
+            };
             defs.maps.push(MapDef {
                 id: format!("damos_ump_{}_{:x}", m.name, addr),
                 name: m.name.clone(),
-                category: if m.rows <= 1 {
-                    "DAMOS Curves".to_string()
-                } else {
-                    "DAMOS Maps".to_string()
-                },
+                category,
                 address: addr,
-                rows: m.rows,
-                cols: m.cols,
-                dtype: DType::U8,
-                endian: Endian::Little,
+                rows,
+                cols,
+                dtype: to_damos_dtype(m.elem_bytes, m.is_signed),
+                endian: resolved_endian,
                 scaling,
                 description: m.description.clone(),
+                kind,
                 ..Default::default()
             });
         }
@@ -726,13 +1116,6 @@ fn parse_ump(body: &str) -> Option<DamosMap> {
     let address = parse_address(&fields[3])?;
 
     let dims: u32 = fields[4].trim().parse().ok()?;
-    let rows = ((dims >> 8) & 0xFF) as usize;
-    let cols = (dims & 0xFF) as usize;
-    // A zero in either axis means the word is not a dimension pair.
-    if rows == 0 || cols == 0 {
-        return None;
-    }
-
     let conversion = fields[6].trim().to_string();
     // The mask is the last `$…` field; the first one is the address, which was
     // already consumed from fields[3].
@@ -743,36 +1126,19 @@ fn parse_ump(body: &str) -> Option<DamosMap> {
         .next_back()
         .unwrap_or(0);
 
+    let (rows, cols, elem_bytes, is_signed, is_scalar_dim) =
+        infer_ump_encoding(dims, mask, &conversion)?;
+
     Some(DamosMap {
         name,
         description,
         address,
         rows,
         cols,
+        elem_bytes,
+        is_signed,
+        is_scalar_dim,
         conversion,
         mask,
     })
-}
-
-/// Parse the body of a `/SPZ` line: `name, {desc}, flags, $addr, $addr`.
-fn parse_spz(body: &str) -> Option<DamosCharacteristic> {
-    let fields = split_fields(body);
-    if fields.len() < 2 {
-        return None;
-    }
-    let name = fields[0].trim().to_string();
-    if name.is_empty() {
-        return None;
-    }
-    // Only `$`-prefixed fields are addresses; the bare numbers are flags
-    // (`1` = element count, `0` = offset) and must not be read as addresses.
-    let address = fields
-        .iter()
-        .skip(1)
-        .find_map(|f| {
-            let t = f.trim();
-            t.strip_prefix('$')
-                .and_then(|h| u32::from_str_radix(h, 16).ok())
-        })?;
-    Some(DamosCharacteristic { name, address })
 }

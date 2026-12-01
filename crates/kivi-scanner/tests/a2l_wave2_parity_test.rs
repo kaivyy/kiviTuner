@@ -112,12 +112,13 @@ fn a2l_rat_func_inversion_linear_form_identical_and_axes() {
     hydrate_definitions_axes_from_rom(&mut defs, &rom);
 
     let main_fuel = defs.maps.iter().find(|m| m.name == "MAIN_FUEL").unwrap();
-    let com_x = main_fuel.x_axis.as_ref().unwrap();
-    assert_eq!(com_x.address, 0x101);
-    assert_eq!(com_x.values, vec![1000.0, 8000.0, 12000.0, 16000.0]);
-    let fix_y = main_fuel.y_axis.as_ref().unwrap();
-    assert_eq!(fix_y.source, AxisSource::External);
-    assert_eq!(fix_y.values, vec![0.0, 20.0, 40.0]);
+    assert_eq!((main_fuel.rows, main_fuel.cols), (4, 3));
+    let fix_x = main_fuel.x_axis.as_ref().unwrap();
+    assert_eq!(fix_x.source, AxisSource::External);
+    assert_eq!(fix_x.values, vec![0.0, 20.0, 40.0]);
+    let com_y = main_fuel.y_axis.as_ref().unwrap();
+    assert_eq!(com_y.address, 0x101);
+    assert_eq!(com_y.values, vec![1000.0, 8000.0, 12000.0, 16000.0]);
 
     let std_curve = defs.maps.iter().find(|m| m.name == "STD_CURVE").unwrap();
     assert!(std_curve.column_major);

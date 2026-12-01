@@ -24,6 +24,14 @@ export type AxisSource =
   | 'linked_function'
   | 'linked_table';
 
+export type AxisProvenance =
+  | 'rom_backed'
+  | 'fixed'
+  | 'virtual'
+  | 'inferred'
+  | 'missing'
+  | 'unsupported';
+
 export type MapKind = 'table' | 'constant' | 'flag' | 'function';
 
 export type MapOrigin = 'definition' | 'blind_scan' | 'custom';
@@ -180,6 +188,10 @@ export interface AxisDef {
   data_type?: number | null;
   unit_type?: number | null;
   math_vars?: MathVarDef[];
+  provenance?: AxisProvenance;
+  raw_values?: number[];
+  state_reason?: string | null;
+  conversion_error?: string | null;
 }
 
 export interface MapDef {

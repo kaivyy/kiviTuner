@@ -1,6 +1,8 @@
 use super::types::MAX_AXIS_POINTS;
 use crate::expr::evaluate_scaling;
-use crate::model::{axis_element_byte_offset, AxisDef, AxisSource, Definitions, MapDef};
+use crate::model::{
+    axis_element_byte_offset, AxisDef, AxisProvenance, Definitions, MapDef,
+};
 use kivi_core::types::{DType, Endian};
 
 pub(super) fn read_rom_axis_value(rom: &[u8], off: usize, dtype: DType, endian: Endian) -> Option<f64> {
@@ -47,44 +49,87 @@ pub(super) fn format_axis_label(val: f64, decimals: u8) -> String {
 }
 
 pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
-    let rom_backed = matches!(
-        axis.source,
-        AxisSource::InternalPure | AxisSource::LinkedFunction | AxisSource::LinkedTable
-    ) || (axis.source == AxisSource::External && axis.address > 0);
-    if !rom_backed {
+    let provenance = axis.effective_provenance();
+    axis.provenance = provenance;
+
+    if provenance != AxisProvenance::RomBacked {
+        if provenance == AxisProvenance::Fixed && axis.labels.is_empty() && !axis.values.is_empty() {
+            axis.labels = axis
+                .values
+                .iter()
+                .map(|v| format_axis_label(*v, axis.scaling.decimals))
+                .collect();
+        }
         return;
     }
     if axis.length == 0 || axis.length > MAX_AXIS_POINTS {
+        axis.values.clear();
+        axis.raw_values.clear();
+        axis.conversion_error = None;
+        if axis.length == 0 {
+            axis.provenance = AxisProvenance::Missing;
+            axis.state_reason = Some("ROM-backed axis has length 0".to_string());
+        } else {
+            axis.provenance = AxisProvenance::Unsupported;
+            axis.state_reason = Some(format!(
+                "axis length {} exceeds MAX_AXIS_POINTS ({MAX_AXIS_POINTS})",
+                axis.length
+            ));
+        }
         return;
     }
 
-    let mut scaled_vals = Vec::with_capacity(axis.length);
+    let mut raw_vals = Vec::with_capacity(axis.length);
     for idx in 0..axis.length {
         let off = axis_element_byte_offset(axis, idx);
         let Some(raw) = read_rom_axis_value(rom, off, axis.dtype, axis.endian) else {
+            axis.values.clear();
+            axis.raw_values.clear();
+            axis.conversion_error = None;
+            axis.state_reason = Some(format!(
+                "axis breakpoint[{idx}] at 0x{off:X} exceeds ROM bounds ({} B) or is non-finite",
+                rom.len()
+            ));
             return;
         };
-        let Ok(scaled) = evaluate_scaling(&axis.scaling.equation, raw) else {
-            return;
-        };
-        if !scaled.is_finite() {
-            return;
-        }
-        scaled_vals.push(scaled);
+        raw_vals.push(raw);
     }
 
+    // Preserve raw ROM breakpoints independently from scaling evaluation.
+    axis.raw_values = raw_vals;
+
+    let mut scaled_vals = Vec::with_capacity(axis.length);
+    for (idx, &raw) in axis.raw_values.iter().enumerate() {
+        match evaluate_scaling(&axis.scaling.equation, raw) {
+            Ok(scaled) if scaled.is_finite() => scaled_vals.push(scaled),
+            Ok(_) => {
+                let err = format!(
+                    "scaling '{}' produced non-finite value at index {idx} (raw={raw})",
+                    axis.scaling.equation
+                );
+                axis.values.clear();
+                axis.conversion_error = Some(err.clone());
+                axis.state_reason = Some(err);
+                return;
+            }
+            Err(e) => {
+                let err = format!("scaling '{}' failed at index {idx}: {e}", axis.scaling.equation);
+                axis.values.clear();
+                axis.conversion_error = Some(err.clone());
+                axis.state_reason = Some(err);
+                return;
+            }
+        }
+    }
+
+    axis.conversion_error = None;
+    axis.state_reason = None;
     axis.labels = scaled_vals
         .iter()
         .map(|v| format_axis_label(*v, axis.scaling.decimals))
         .collect();
-
-    let strictly_inc = scaled_vals.len() >= 2 && scaled_vals.windows(2).all(|w| w[1] > w[0]);
-    let strictly_dec = scaled_vals.len() >= 2 && scaled_vals.windows(2).all(|w| w[1] < w[0]);
-    if strictly_inc || strictly_dec {
-        axis.values = scaled_vals;
-    } else {
-        axis.values.clear();
-    }
+    // Preserve physical breakpoints unconditionally (1-point, constant, decreasing, repeated, or non-monotonic).
+    axis.values = scaled_vals;
 }
 
 /// Hydrates ROM-embedded (`type="1"`) and linked (`type="2|3"`) X/Y axis values & labels from `rom`.

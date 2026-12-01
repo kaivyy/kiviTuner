@@ -386,3 +386,45 @@ test('blindTableToMapDef applies inferred axis scaling/values and places flat ma
   );
   assert.equal(flat.category, 'Auto-Detected / Unused & Flat');
 });
+
+test('damosEntryToMapDef honors endian and column_major with clean defaults', () => {
+  const bigCol = damosEntryToMapDef(
+    {
+      source: 'spz',
+      name: 'KF_BIG',
+      description: 'Big endian col-major',
+      address: 0x10200,
+      rows: 4,
+      cols: 6,
+      elem_bytes: 2,
+      is_signed: true,
+      endian: 'big',
+      column_major: true,
+      is_2d_map: true,
+      is_1d_curve: false,
+      equation: 'X * 0.1',
+      unit: 'deg',
+    },
+    0x10000
+  );
+  assert.equal(bigCol.address, 0x200);
+  assert.equal(bigCol.dtype, 'i16');
+  assert.equal(bigCol.endian, 'big');
+  assert.equal(bigCol.column_major, true);
+
+  const defLt = damosEntryToMapDef({
+    source: 'spz',
+    name: 'KL_DEFAULT',
+    description: 'Default endian/layout',
+    address: 0x300,
+    rows: 1,
+    cols: 8,
+    elem_bytes: 1,
+    is_signed: false,
+    is_2d_map: false,
+    is_1d_curve: true,
+  });
+  assert.equal(defLt.dtype, 'u8');
+  assert.equal(defLt.endian, 'little');
+  assert.equal(defLt.column_major, false);
+});

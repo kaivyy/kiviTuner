@@ -148,8 +148,11 @@ fn preserves_descending_labels_without_breaking_strict_breakpoints() {
     let rom = vec![0u8; 512];
     hydrate_maps_axes_from_rom(&mut defs.maps, &rom);
     let ax = defs.maps[0].x_axis.as_ref().unwrap();
-    // Search interval requires strictly increasing `values`, while display `labels` preserves 16000..4000:
-    assert!(ax.values.is_empty());
+    // Phase 1B: Fixed descending axis preserves physical values AND display labels,
+    // while excluding non-ascending axes from binary-search interpolation (`strict_ascending_values`):
+    assert_eq!(ax.provenance, kivi_defs::AxisProvenance::Fixed);
+    assert_eq!(ax.values, vec![16000.0, 12000.0, 8000.0, 4000.0]);
+    assert!(ax.strict_ascending_values().is_none());
     assert_eq!(ax.labels, vec!["16000", "12000", "8000", "4000"]);
 }
 

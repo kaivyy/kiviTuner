@@ -315,7 +315,10 @@ pub fn parse_kp_file_cmd(
     parse_kp_file_inner(&data, load_into_workspace.unwrap_or(false), &state)
 }
 
-fn ols_dtype(data_size: usize, signed: bool) -> DType {
+fn ols_dtype(data_size: usize, signed: bool, dt_code: u32) -> DType {
+    if data_size == 4 && matches!(dt_code, 6 | 7) {
+        return DType::F32;
+    }
     match (data_size, signed) {
         (2, true) => DType::I16,
         (2, false) => DType::U16,
@@ -362,7 +365,7 @@ pub fn ols_project_to_definitions(proj: &OlsProject) -> Definitions {
         Some(AxisDef {
             address: ax_addr,
             length: ax.pts_count.max(len).max(1),
-            dtype: ols_dtype(ax.pts_data_size, ax.pts_signed),
+            dtype: ols_dtype(ax.pts_data_size, ax.pts_signed, ax.pts_data_type),
             endian: if ax.pts_big_endian { Endian::Big } else { Endian::Little },
             scaling: Scaling {
                 equation: ols_equation(ax.has_scaling, ax.scale, ax.offset),
@@ -405,7 +408,7 @@ pub fn ols_project_to_definitions(proj: &OlsProject) -> Definitions {
             address: m.address as usize,
             rows,
             cols,
-            dtype: ols_dtype(m.data_size, m.data_signed),
+            dtype: ols_dtype(m.data_size, m.data_signed, m.cell_data_type),
             endian: if m.cell_big_endian { Endian::Big } else { Endian::Little },
             column_major: m.column_major,
             scaling: Scaling {

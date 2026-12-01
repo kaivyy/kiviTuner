@@ -96,7 +96,7 @@ pub(super) fn handle_embedinfo(e: &quick_xml::events::BytesStart, current_axis: 
         let key = attr.key.into_inner().to_ascii_uppercase();
         let val_str = String::from_utf8_lossy(&attr.value);
         match key.as_slice() {
-            b"TYPE" => {
+            b"TYPE" | b"_TYPE" => {
                 if let Some(t) = parse_usize(&val_str) {
                     axis.embed_type = Some(t.min(255) as u8);
                 }

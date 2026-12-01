@@ -302,11 +302,13 @@ pub fn interpolate_map_at_inner(
     })
 }
 
-/// Builds a breakpoint vector for an axis, falling back to cell indices when
-/// the definition provides no usable label values.
+/// Builds strictly ascending numeric breakpoints for interpolation, falling back
+/// to cell indices when the axis carries no strictly ascending coordinate vector.
 fn axis_breakpoints(axis: &Option<kivi_defs::model::AxisDef>, len: usize) -> Vec<f64> {
     match axis {
-        Some(a) if a.values.len() == len && len >= 2 => a.values.clone(),
+        Some(a) if a.values.len() == len && a.strict_ascending_values().is_some() => {
+            a.values.clone()
+        }
         _ => (0..len).map(|i| i as f64).collect(),
     }
 }

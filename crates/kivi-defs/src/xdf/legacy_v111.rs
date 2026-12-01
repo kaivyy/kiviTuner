@@ -553,22 +553,43 @@ fn build_legacy_axis(
     let (dtype, endian, _) = parse_type_flags(spec.table_flags, spec.bits.max(8));
     let mut values = Vec::new();
     if !has_addr && has_labels {
-        let nums: Option<Vec<f64>> = parsed_labels
+        let non_empty: Vec<&str> = parsed_labels
             .iter()
+            .map(String::as_str)
             .filter(|s| !s.is_empty())
-            .map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite()))
             .collect();
-        if let Some(v) = nums {
-            values = v;
+        if !non_empty.is_empty() {
+            if let Some(nums) = non_empty
+                .iter()
+                .map(|s| s.parse::<f64>().ok().filter(|v| v.is_finite()))
+                .collect::<Option<Vec<f64>>>()
+            {
+                values = nums;
+            }
         }
     }
 
-    let source = if has_addr {
-        AxisSource::External
+    let (source, provenance, state_reason) = if has_addr {
+        (AxisSource::InternalPure, crate::model::AxisProvenance::RomBacked, None)
     } else if has_link {
-        AxisSource::LinkedTable
+        (AxisSource::LinkedTable, crate::model::AxisProvenance::RomBacked, None)
+    } else if has_labels {
+        let reason = if values.is_empty() {
+            Some("fixed non-numeric or partial legacy XDF axis labels".to_string())
+        } else {
+            None
+        };
+        (AxisSource::External, crate::model::AxisProvenance::Fixed, reason)
     } else {
-        AxisSource::InternalPure
+        (
+            AxisSource::External,
+            if spec.length > 1 {
+                crate::model::AxisProvenance::Virtual
+            } else {
+                crate::model::AxisProvenance::Missing
+            },
+            Some("legacy XDF axis has no ROM address or fixed labels".to_string()),
+        )
     };
 
     Some(AxisDef {
@@ -598,6 +619,8 @@ fn build_legacy_axis(
         output_type: spec.output_type,
         min_val: spec.min_val,
         max_val: spec.max_val,
+        provenance,
+        state_reason,
         ..Default::default()
     })
 }
@@ -984,7 +1007,8 @@ Line 2"
         assert_eq!(m.scaling.unit, "deg");
         assert!(m.x_axis.is_none());
         let y = m.y_axis.as_ref().expect("Y axis present");
-        assert_eq!(y.source, AxisSource::InternalPure);
+        assert_eq!(y.source, AxisSource::External);
+        assert_eq!(y.provenance, crate::model::AxisProvenance::Fixed);
         assert_eq!(y.values, vec![800.0, 1200.0, 1600.0]);
         assert_eq!(defs.constants.len(), 1);
         assert_eq!(defs.constants[0].address, 0x1200);

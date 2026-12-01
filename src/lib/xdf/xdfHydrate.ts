@@ -5,9 +5,14 @@ import type {
   SyncGroupDef,
   ValueLookupTableDef,
 } from '../../types/kivi.ts';
-import { tryEvalEquation } from '../equationEval.ts';
+import { evalEquation } from '../equationEval.ts';
 import { axisElementByteOffset, dtypeByteSize, readRawValue } from '../matrixRom.ts';
-import { MAX_AXIS_POINTS, MAX_LINK_DEPTH, normalizeUniqueId } from './xdfHelpers.ts';
+import {
+  effectiveAxisProvenance,
+  MAX_AXIS_POINTS,
+  MAX_LINK_DEPTH,
+  normalizeUniqueId,
+} from './xdfHelpers.ts';
 
 export function resolveLinkedAxes(defs: Definitions): void {
   const tableLookup = new Map<string, MapDef>();
@@ -16,7 +21,12 @@ export function resolveLinkedAxes(defs: Definitions): void {
   }
   const funcLookup = new Map<string, AxisDef>();
   for (const f of defs.functions ?? []) {
-    const chosen = f.y_axis.address > 0 || (f.y_axis.labels?.length ?? 0) > 0 ? f.y_axis : f.x_axis;
+    const chosen =
+      f.y_axis.address > 0 ||
+      (f.y_axis.labels?.length ?? 0) > 0 ||
+      (f.y_axis.values?.length ?? 0) > 0
+        ? f.y_axis
+        : f.x_axis;
     funcLookup.set(f.unique_id, chosen);
   }
 
@@ -33,6 +43,11 @@ export function resolveLinkedAxes(defs: Definitions): void {
           const target = axis.link_obj_id ? tableLookup.get(axis.link_obj_id) : undefined;
           if (!target) {
             axis.source = 'external';
+            axis.address = 0;
+            axis.provenance = 'missing';
+            axis.state_reason = axis.link_obj_id
+              ? `unresolved linked table '${axis.link_obj_id}'`
+              : 'linked axis missing linkobjid';
             continue;
           }
           const targetLen = Math.min(MAX_AXIS_POINTS, Math.max(target.rows, target.cols));
@@ -42,7 +57,21 @@ export function resolveLinkedAxes(defs: Definitions): void {
               : targetLen > 0
                 ? targetLen
                 : Math.min(MAX_AXIS_POINTS, Math.max(1, fallbackLen));
-          if (axis.address !== target.address || axis.length !== nextLen) changed = true;
+          const targetVals = target.x_axis?.values ?? [];
+          const targetLbls = target.x_axis?.labels ?? [];
+          const nextProv =
+            target.address > 0
+              ? 'rom_backed'
+              : targetVals.length > 0 || targetLbls.length > 0
+                ? 'fixed'
+                : 'virtual';
+          if (
+            axis.address !== target.address ||
+            axis.length !== nextLen ||
+            axis.provenance !== nextProv
+          ) {
+            changed = true;
+          }
           axis.address = target.address;
           axis.length = nextLen;
           axis.dtype = target.dtype;
@@ -50,17 +79,34 @@ export function resolveLinkedAxes(defs: Definitions): void {
           axis.major_stride_bits = target.major_stride_bits ?? 0;
           axis.minor_stride_bits = target.minor_stride_bits ?? 0;
           axis.scaling = { ...target.scaling };
+          axis.provenance = nextProv;
+          if (target.address > 0) {
+            axis.state_reason = null;
+          } else if (targetVals.length > 0 || targetLbls.length > 0) {
+            if (!axis.values || axis.values.length === 0) axis.values = [...targetVals];
+            if (!axis.labels || axis.labels.length === 0) axis.labels = [...targetLbls];
+            axis.state_reason = null;
+          } else {
+            axis.state_reason = `linked table '${axis.link_obj_id}' has no ROM address`;
+          }
         } else if (axis.source === 'linked_function') {
           const fAx = axis.link_obj_id ? funcLookup.get(axis.link_obj_id) : undefined;
           if (!fAx) {
             axis.source = 'external';
+            axis.address = 0;
+            axis.provenance = 'missing';
+            axis.state_reason = axis.link_obj_id
+              ? `unresolved linked function '${axis.link_obj_id}'`
+              : 'linked axis missing linkobjid';
             continue;
           }
+          const prevAddr = axis.address;
+          const prevLen = axis.length;
+          const prevProv = axis.provenance;
           const nextLen = Math.min(
             MAX_AXIS_POINTS,
             axis.length > 1 ? axis.length : Math.max(1, fAx.length, fallbackLen)
           );
-          if (axis.address !== fAx.address || axis.length !== nextLen) changed = true;
           axis.address = fAx.address;
           axis.length = nextLen;
           axis.dtype = fAx.dtype;
@@ -74,6 +120,17 @@ export function resolveLinkedAxes(defs: Definitions): void {
           if (fAx.values && fAx.values.length > 0 && (!axis.values || axis.values.length === 0)) {
             axis.values = [...fAx.values];
           }
+          const nextProv =
+            fAx.address > 0
+              ? 'rom_backed'
+              : (axis.labels?.length ?? 0) > 0 || (axis.values?.length ?? 0) > 0
+                ? 'fixed'
+                : effectiveAxisProvenance(fAx);
+          if (prevAddr !== fAx.address || prevLen !== nextLen || prevProv !== nextProv) {
+            changed = true;
+          }
+          axis.provenance = nextProv;
+          axis.state_reason = nextProv === 'rom_backed' ? null : (fAx.state_reason ?? null);
         }
       }
     }
@@ -81,53 +138,113 @@ export function resolveLinkedAxes(defs: Definitions): void {
   }
 }
 
+function formatAxisLabel(val: number, decimals: number): string {
+  const dec = Math.max(0, Math.min(6, decimals ?? 0));
+  const factor = Math.pow(10, dec);
+  const r = Math.round(val * factor) / factor;
+  return (Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
+}
+
 function hydrateSingleAxis(axis: AxisDef, rom: Uint8Array): void {
-  const romBacked =
-    axis.source === 'internal_pure' ||
-    axis.source === 'linked_function' ||
-    axis.source === 'linked_table' ||
-    (axis.source === 'external' && axis.address > 0);
-  if (!romBacked) {
+  const provenance = effectiveAxisProvenance(axis);
+  axis.provenance = provenance;
+
+  if (provenance !== 'rom_backed') {
+    if (
+      provenance === 'fixed' &&
+      (!axis.labels || axis.labels.length === 0) &&
+      axis.values &&
+      axis.values.length > 0
+    ) {
+      axis.labels = axis.values.map((v) => formatAxisLabel(v, axis.scaling.decimals));
+    }
     return;
   }
-  if (!axis.length || axis.length <= 0 || axis.length > MAX_AXIS_POINTS) return;
+
+  if (!axis.length || axis.length <= 0 || axis.length > MAX_AXIS_POINTS) {
+    axis.values = [];
+    axis.raw_values = [];
+    axis.conversion_error = null;
+    if (!axis.length || axis.length <= 0) {
+      axis.provenance = 'missing';
+      axis.state_reason = 'ROM-backed axis has length 0';
+    } else {
+      axis.provenance = 'unsupported';
+      axis.state_reason = `axis length ${axis.length} exceeds MAX_AXIS_POINTS (${MAX_AXIS_POINTS})`;
+    }
+    return;
+  }
+
   const elemBytes = dtypeByteSize(axis.dtype);
-  const scaledVals: number[] = [];
+  const rawVals: number[] = [];
 
   for (let i = 0; i < axis.length; i++) {
     const off = axisElementByteOffset(axis, i);
-    if (off < 0 || off + elemBytes > rom.length) return;
-    const raw = readRawValue(rom, off, axis.dtype, axis.endian);
-    const eq = axis.scaling.equation.trim();
-    const scaled = !eq || eq === 'X' || eq === 'x' ? raw : tryEvalEquation(eq, raw);
-    if (scaled === null || !Number.isFinite(scaled)) return;
-    scaledVals.push(scaled);
+    const raw =
+      off >= 0 && off + elemBytes <= rom.length
+        ? readRawValue(rom, off, axis.dtype, axis.endian)
+        : Number.NaN;
+    if (!Number.isFinite(raw)) {
+      axis.values = [];
+      axis.raw_values = [];
+      axis.conversion_error = null;
+      axis.state_reason = `axis breakpoint[${i}] at 0x${Math.max(0, off).toString(16).toUpperCase()} exceeds ROM bounds (${rom.length} B) or is non-finite`;
+      return;
+    }
+    rawVals.push(raw);
   }
 
-  const dec = Math.max(0, Math.min(6, axis.scaling.decimals ?? 0));
-  axis.labels = scaledVals.map((v) => {
-    const factor = Math.pow(10, dec);
-    const r = Math.round(v * factor) / factor;
-    return (Math.abs(r) < 1e-12 ? 0 : r).toFixed(dec);
-  });
+  // Preserve raw ROM breakpoints independently from scaling evaluation.
+  axis.raw_values = rawVals;
 
-  const strictlyInc =
-    scaledVals.length >= 2 && scaledVals.every((v, idx) => idx === 0 || v > scaledVals[idx - 1]);
-  const strictlyDec =
-    scaledVals.length >= 2 && scaledVals.every((v, idx) => idx === 0 || v < scaledVals[idx - 1]);
-  if (strictlyInc || strictlyDec) {
-    axis.values = scaledVals;
-  } else {
-    axis.values = [];
+  const eq = axis.scaling.equation.trim();
+  const scaledVals: number[] = [];
+  for (let i = 0; i < rawVals.length; i++) {
+    const raw = rawVals[i];
+    try {
+      const scaled = !eq || eq === 'X' || eq === 'x' ? raw : evalEquation(eq, raw);
+      if (!Number.isFinite(scaled)) {
+        const err = `scaling '${axis.scaling.equation}' produced non-finite value at index ${i} (raw=${raw})`;
+        axis.values = [];
+        axis.conversion_error = err;
+        axis.state_reason = err;
+        return;
+      }
+      scaledVals.push(scaled);
+    } catch (e) {
+      const detail = e instanceof Error ? e.message : String(e);
+      const err = `scaling '${axis.scaling.equation}' failed at index ${i}: ${detail}`;
+      axis.values = [];
+      axis.conversion_error = err;
+      axis.state_reason = err;
+      return;
+    }
   }
+
+  axis.conversion_error = null;
+  axis.state_reason = null;
+  axis.labels = scaledVals.map((v) => formatAxisLabel(v, axis.scaling.decimals));
+  // Preserve physical breakpoints unconditionally (1-point, constant, decreasing, repeated, or non-monotonic).
+  axis.values = scaledVals;
+}
+
+function cloneAxisForHydration(axis: AxisDef | null | undefined): AxisDef | null | undefined {
+  if (!axis) return axis;
+  return {
+    ...axis,
+    values: axis.values ? [...axis.values] : undefined,
+    raw_values: axis.raw_values ? [...axis.raw_values] : undefined,
+    labels: axis.labels ? [...axis.labels] : axis.labels,
+    scaling: { ...axis.scaling },
+  };
 }
 
 export function hydrateMapsAxesFromRom(maps: MapDef[], rom: Uint8Array): MapDef[] {
   return maps.map((m) => {
     const clone: MapDef = {
       ...m,
-      x_axis: m.x_axis ? { ...m.x_axis, scaling: { ...m.x_axis.scaling } } : m.x_axis,
-      y_axis: m.y_axis ? { ...m.y_axis, scaling: { ...m.y_axis.scaling } } : m.y_axis,
+      x_axis: cloneAxisForHydration(m.x_axis),
+      y_axis: cloneAxisForHydration(m.y_axis),
     };
     if (clone.x_axis) hydrateSingleAxis(clone.x_axis, rom);
     if (clone.y_axis) hydrateSingleAxis(clone.y_axis, rom);

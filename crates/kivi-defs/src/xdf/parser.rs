@@ -28,6 +28,42 @@ pub fn parse_xdf_full_bytes(bytes: &[u8]) -> Result<Definitions, XdfError> {
     parse_xdf_full_with_password(bytes, None)
 }
 
+/// Decodes XDF document bytes, respecting UTF BOMs, strict UTF-8, and Windows-1252 fallback.
+fn decode_cp1252_byte(b: u8) -> char {
+    const WIN1252_80_9F: [char; 32] = [
+        '\u{20AC}', '\u{0081}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{008D}',
+        '\u{017D}', '\u{008F}', '\u{0090}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}',
+        '\u{2022}', '\u{2013}', '\u{2014}', '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}',
+        '\u{0153}', '\u{009D}', '\u{017E}', '\u{0178}',
+    ];
+    if (0x80..=0x9F).contains(&b) {
+        WIN1252_80_9F[(b - 0x80) as usize]
+    } else {
+        b as char
+    }
+}
+
+pub(crate) fn decode_xdf_bytes(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        return decode_xdf_bytes(&bytes[3..]);
+    }
+    if bytes.len() >= 2 && matches!(&bytes[..2], [0xFF, 0xFE] | [0xFE, 0xFF]) {
+        let le = bytes[0] == 0xFF;
+        let units: Vec<u16> = bytes[2..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&pair| if le { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => bytes.iter().map(|&b| decode_cp1252_byte(b)).collect(),
+    }
+}
+
 /// Parses raw `.xdf` bytes, optionally decrypting a user-owned protected container via MD5+RC4.
 pub fn parse_xdf_full_with_password(
     bytes: &[u8],
@@ -48,7 +84,7 @@ pub fn parse_xdf_full_with_password(
         check_encrypted_header(bytes)?;
         bytes
     };
-    let text = String::from_utf8_lossy(effective_bytes);
+    let text = decode_xdf_bytes(effective_bytes);
     let stripped = text.trim_start_matches('\u{feff}');
     parse_xdf_full(stripped)
 }

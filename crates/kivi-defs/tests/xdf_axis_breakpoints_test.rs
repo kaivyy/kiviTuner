@@ -78,18 +78,17 @@ fn accepts_complete_strictly_increasing_labels() {
 }
 
 #[test]
-fn rejects_strictly_decreasing_labels() {
-    // `search_interval` assumes ascending breakpoints. The source engine has
-    // the same limitation (verified by direct probe), so accepting a
-    // descending axis would produce silently wrong interpolation.
+fn preserves_strictly_decreasing_labels_while_excluding_from_strict_interpolation() {
     let map = parse_axes(
         &axis_with(3, &labels(&["900", "500", "100"])),
         &no_labels_axis(2),
     );
     let x = map.x_axis.as_ref().expect("x axis");
+    assert_eq!(x.values, vec![900.0, 500.0, 100.0]);
+    assert_eq!(x.provenance, kivi_defs::AxisProvenance::Fixed);
     assert!(
-        x.values.is_empty(),
-        "descending axis must keep fallback (search_interval assumes ascending)"
+        x.strict_ascending_values().is_none(),
+        "descending axis must remain excluded from ascending binary-search interpolation"
     );
 }
 
@@ -167,34 +166,36 @@ fn rejects_index_gap() {
 }
 
 #[test]
-fn rejects_duplicate_values() {
+fn preserves_duplicate_values_while_excluding_from_strict_interpolation() {
     let map = parse_axes(
         &axis_with(3, &labels(&["10", "10", "30"])),
         &no_labels_axis(2),
     );
     let x = map.x_axis.as_ref().expect("x axis");
-    assert!(x.values.is_empty(), "duplicate values must keep fallback");
+    assert_eq!(x.values, vec![10.0, 10.0, 30.0]);
+    assert!(x.strict_ascending_values().is_none());
 }
 
 #[test]
-fn rejects_constant_values() {
-    // The dominant real-world placeholder pattern: all "0".
+fn preserves_constant_values_while_excluding_from_strict_interpolation() {
     let map = parse_axes(
         &axis_with(5, &labels(&["0", "0", "0", "0", "0"])),
         &no_labels_axis(2),
     );
     let x = map.x_axis.as_ref().expect("x axis");
-    assert!(x.values.is_empty(), "constant axis must keep fallback");
+    assert_eq!(x.values, vec![0.0, 0.0, 0.0, 0.0, 0.0]);
+    assert!(x.strict_ascending_values().is_none());
 }
 
 #[test]
-fn rejects_non_monotonic_values() {
+fn preserves_non_monotonic_values_while_excluding_from_strict_interpolation() {
     let map = parse_axes(
         &axis_with(4, &labels(&["0", "100", "50", "200"])),
         &no_labels_axis(2),
     );
     let x = map.x_axis.as_ref().expect("x axis");
-    assert!(x.values.is_empty(), "non-monotonic must keep fallback");
+    assert_eq!(x.values, vec![0.0, 100.0, 50.0, 200.0]);
+    assert!(x.strict_ascending_values().is_none());
 }
 
 #[test]
@@ -236,10 +237,11 @@ fn rejects_empty_string_labels() {
 }
 
 #[test]
-fn rejects_one_point_axis() {
+fn preserves_one_point_axis_while_excluding_from_strict_interpolation() {
     let map = parse_axes(&axis_with(1, &labels(&["5"])), &no_labels_axis(2));
     let x = map.x_axis.as_ref().expect("x axis");
-    assert!(x.values.is_empty(), "one-point axis must keep fallback");
+    assert_eq!(x.values, vec![5.0]);
+    assert!(x.strict_ascending_values().is_none());
 }
 
 #[test]

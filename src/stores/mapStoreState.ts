@@ -12,6 +12,7 @@ import type {
   XdfMergeDef,
 } from '../types/kivi.ts';
 import { isDesktopApp } from '../lib/tauriBridge.ts';
+import { effectiveAxisProvenance } from '../lib/xdf/xdfHelpers.ts';
 import {
   bridgeSyncWorkspaceMaps,
   emptyUndoStatus,
@@ -203,7 +204,14 @@ export const MAX_BROWSER_UNDO = 128;
 export const MAX_RECENT_ROMS = 10;
 export const MAX_MATRIX_CACHE = 16;
 
-export const matrixCache = new Map<string, { active: number[][]; base: number[][]; raw: number[][] }>();
+export interface CachedMatrixEntry {
+  active: number[][];
+  base: number[][];
+  raw: number[][];
+  conversionError: string | null;
+}
+
+export const matrixCache = new Map<string, CachedMatrixEntry>();
 
 export function buildMatrixCacheKey(docId: string | null, revision: number, mapDef: MapDef): string {
   return [
@@ -223,9 +231,7 @@ export function buildMatrixCacheKey(docId: string | null, revision: number, mapD
   ].join(':');
 }
 
-export function getCachedMatrix(
-  key: string
-): { active: number[][]; base: number[][]; raw: number[][] } | undefined {
+export function getCachedMatrix(key: string): CachedMatrixEntry | undefined {
   const hit = matrixCache.get(key);
   if (!hit) return undefined;
   matrixCache.delete(key);
@@ -237,7 +243,8 @@ export function putCachedMatrix(
   key: string,
   active: number[][],
   base: number[][],
-  raw: number[][]
+  raw: number[][],
+  conversionError: string | null = null
 ): void {
   if (matrixCache.has(key)) {
     matrixCache.delete(key);
@@ -245,7 +252,7 @@ export function putCachedMatrix(
     const oldest = matrixCache.keys().next().value;
     if (oldest !== undefined) matrixCache.delete(oldest);
   }
-  matrixCache.set(key, { active, base, raw });
+  matrixCache.set(key, { active, base, raw, conversionError });
 }
 
 export function clearMatrixCache(): void {
@@ -316,6 +323,7 @@ export const EMPTY_ROM_FIELDS = {
   activeMatrix: null as number[][] | null,
   baseMatrix: null as number[][] | null,
   rawMatrix: null as number[][] | null,
+  matrixConversionError: null as string | null,
   xdfPatches: [] as PatchDef[],
   xdfChecksums: [] as XdfChecksumDef[],
   xdfFunctions: [] as FunctionDef[],
@@ -431,10 +439,8 @@ export function syncBrowserSlotChecksumFields(
 export function mapsNeedAxisHydration(maps: MapDef[]): boolean {
   return maps.some(
     (m) =>
-      (m.x_axis?.source && m.x_axis.source !== 'external') ||
-      (m.x_axis && m.x_axis.address > 0) ||
-      (m.y_axis?.source && m.y_axis.source !== 'external') ||
-      (m.y_axis && m.y_axis.address > 0)
+      (m.x_axis != null && effectiveAxisProvenance(m.x_axis) === 'rom_backed') ||
+      (m.y_axis != null && effectiveAxisProvenance(m.y_axis) === 'rom_backed')
   );
 }
 
@@ -626,6 +632,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   activeMatrix: number[][] | null;
   baseMatrix: number[][] | null;
   rawMatrix: number[][] | null;
+  matrixConversionError: string | null;
   xdfPatches: PatchDef[];
   xdfChecksums: XdfChecksumDef[];
   xdfFunctions: FunctionDef[];

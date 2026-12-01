@@ -1,5 +1,6 @@
 import type {
   AxisDef,
+  AxisProvenance,
   DType,
   Endian,
   MapDef,
@@ -180,25 +181,42 @@ export function normalizeChecksumBits(raw: number): number {
   return 8;
 }
 
+export function effectiveAxisProvenance(axis: AxisDef | null | undefined): AxisProvenance {
+  if (!axis) return 'missing';
+  if (axis.provenance && axis.provenance !== 'missing') {
+    return axis.provenance;
+  }
+  if (axis.address > 0) return 'rom_backed';
+  if ((axis.labels && axis.labels.length > 0) || (axis.values && axis.values.length > 0)) {
+    return 'fixed';
+  }
+  if (
+    axis.source === 'internal_pure' ||
+    axis.source === 'linked_function' ||
+    axis.source === 'linked_table'
+  ) {
+    return 'rom_backed';
+  }
+  return 'missing';
+}
+
 export function extractAxisBreakpoints(
   labels: Array<{ idx: number; val: string }>,
   indexcount: number | null
 ): number[] {
-  if (indexcount === null || indexcount < 2 || indexcount > MAX_AXIS_POINTS) return [];
+  if (indexcount === null || indexcount < 1 || indexcount > MAX_AXIS_POINTS) return [];
   if (labels.length !== indexcount) return [];
   const ordered: Array<number | null> = new Array(indexcount).fill(null);
   for (const { idx, val } of labels) {
     if (idx < 0 || idx >= indexcount || ordered[idx] !== null) return [];
-    const parsed = Number(val.trim());
+    const trimmed = val.trim();
+    if (!trimmed) return [];
+    const parsed = Number(trimmed);
     if (!Number.isFinite(parsed)) return [];
     ordered[idx] = parsed;
   }
   if (ordered.some((v) => v === null)) return [];
-  const values = ordered as number[];
-  for (let i = 1; i < values.length; i++) {
-    if (values[i] <= values[i - 1]) return [];
-  }
-  return values;
+  return ordered as number[];
 }
 
 export function buildLiteralAxisLabels(
@@ -316,16 +334,62 @@ export function finalizeAxis(
           : Math.max(1, fallbackLen);
   const length = Math.min(MAX_AXIS_POINTS, rawLen);
 
-  let source: AxisDef['source'] = 'external';
-  if (axis.embedType === 1) source = 'internal_pure';
-  else if (axis.embedType === 2) source = 'linked_function';
-  else if (axis.embedType === 3) source = 'linked_table';
-  else if (axis.labels.length === 0 && axis.addressExplicit) source = 'internal_pure';
-
-  const address =
+  const shiftedAddress =
     axis.hasEmbeddedData && axis.addressExplicit
       ? applyBaseOffset(axis.address, baseOffset, baseSubtract)
       : axis.address;
+
+  const literalLabels = buildLiteralAxisLabels(axis.labels, length);
+  const values = extractAxisBreakpoints(axis.labels, axis.indexcount);
+  const hasLabels = literalLabels.length > 0 || values.length > 0;
+
+  const linkedFn = axis.embedType === 2 && Boolean(axis.linkObjId);
+  const linkedTbl = axis.embedType === 3 && Boolean(axis.linkObjId);
+  const romBackedDirect =
+    !linkedFn &&
+    !linkedTbl &&
+    ((axis.hasEmbeddedData && shiftedAddress > 0) ||
+      (axis.embedType === 1 && axis.addressExplicit && !hasLabels));
+
+  let source: AxisDef['source'] = 'external';
+  let provenance: AxisProvenance = 'missing';
+  let address = 0;
+  let stateReason: string | null = null;
+
+  if (linkedFn) {
+    source = 'linked_function';
+    provenance = 'rom_backed';
+    address = shiftedAddress;
+  } else if (linkedTbl) {
+    source = 'linked_table';
+    provenance = 'rom_backed';
+    address = shiftedAddress;
+  } else if (romBackedDirect) {
+    source = 'internal_pure';
+    provenance = 'rom_backed';
+    address = shiftedAddress;
+  } else if (hasLabels) {
+    source = 'external';
+    provenance = 'fixed';
+    if (values.length === 0 && literalLabels.length > 0) {
+      stateReason = 'fixed non-numeric or uncounted XDF axis labels';
+    }
+  } else if ((axis.embedType === 2 || axis.embedType === 3) && !axis.linkObjId) {
+    source = 'external';
+    provenance = 'missing';
+    stateReason = 'linked axis missing linkobjid';
+  } else if (length > 1 || axis.hasEmbeddedData) {
+    source = 'external';
+    provenance = length > 1 ? 'virtual' : 'missing';
+    stateReason =
+      length > 1
+        ? 'virtual index axis (no ROM breakpoint address)'
+        : 'axis has no ROM breakpoint address or fixed labels';
+  } else {
+    source = 'external';
+    provenance = 'missing';
+    stateReason = 'axis has no breakpoint definition';
+  }
 
   return {
     address,
@@ -337,12 +401,12 @@ export function finalizeAxis(
       unit: axis.unit,
       decimals: axis.decimals,
     },
-    values: extractAxisBreakpoints(axis.labels, axis.indexcount),
+    values,
     source,
     link_obj_id: axis.linkObjId || null,
     major_stride_bits: axis.majorStrideBits === axis.bits ? 0 : axis.majorStrideBits,
     minor_stride_bits: axis.minorStrideBits === axis.bits ? 0 : axis.minorStrideBits,
-    labels: buildLiteralAxisLabels(axis.labels, length),
+    labels: literalLabels,
     output_type: axis.outputType,
     min_val: axis.minVal,
     max_val: axis.maxVal,
@@ -357,6 +421,10 @@ export function finalizeAxis(
     data_type: axis.dataType,
     unit_type: axis.unitType,
     math_vars: axis.mathVars,
+    provenance,
+    raw_values: [],
+    state_reason: stateReason,
+    conversion_error: null,
   };
 }
 

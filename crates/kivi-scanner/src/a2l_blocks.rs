@@ -1,5 +1,17 @@
 use super::*;
 
+fn parse_f64_or_hex(tok: &str) -> Option<f64> {
+    if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+        return i64::from_str_radix(hex, 16).ok().map(|v| v as f64);
+    }
+    tok.parse::<f64>().ok().filter(|v| v.is_finite())
+}
+
+fn find_address_extension(tokens: &[String]) -> Option<u32> {
+    let pos = tokens.iter().position(|t| t == "ECU_ADDRESS_EXTENSION")?;
+    tokens.get(pos + 1).and_then(|t| parse_u32_any(t))
+}
+
 fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxisDescr> {
     let mut axes = Vec::new();
     let mut rest = body;
@@ -18,10 +30,8 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
                     if fix_axis_values.len() >= 4096 {
                         break;
                     }
-                    if let Ok(v) = tok.parse::<f64>() {
-                        if v.is_finite() {
-                            fix_axis_values.push(v);
-                        }
+                    if let Some(v) = parse_f64_or_hex(&tok) {
+                        fix_axis_values.push(v);
                     }
                 }
             }
@@ -29,8 +39,8 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
         let tokens = tokenize(&strip_subblocks(sub));
         if fix_axis_values.is_empty() {
             if let Some(i) = tokens.iter().position(|t| t == "FIX_AXIS_PAR") {
-                if let (Some(Ok(offset)), Some(Ok(shift)), Some(Ok(num))) = (
-                    tokens.get(i + 1).map(|s| s.parse::<f64>()),
+                if let (Some(offset), Some(Ok(shift)), Some(Ok(num))) = (
+                    tokens.get(i + 1).and_then(|s| parse_f64_or_hex(s)),
                     tokens.get(i + 2).map(|s| s.parse::<i32>()),
                     tokens.get(i + 3).map(|s| s.parse::<usize>()),
                 ) {
@@ -43,9 +53,9 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
                     }
                 }
             } else if let Some(i) = tokens.iter().position(|t| t == "FIX_AXIS_PAR_DIST") {
-                if let (Some(Ok(offset)), Some(Ok(dist)), Some(Ok(num))) = (
-                    tokens.get(i + 1).map(|s| s.parse::<f64>()),
-                    tokens.get(i + 2).map(|s| s.parse::<f64>()),
+                if let (Some(offset), Some(dist), Some(Ok(num))) = (
+                    tokens.get(i + 1).and_then(|s| parse_f64_or_hex(s)),
+                    tokens.get(i + 2).and_then(|s| parse_f64_or_hex(s)),
                     tokens.get(i + 3).map(|s| s.parse::<usize>()),
                 ) {
                     if offset.is_finite() && dist.is_finite() {
@@ -98,6 +108,7 @@ pub(super) fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
     let lower_limit = tokens[7].parse::<f64>().ok()?;
     let upper_limit = tokens[8].parse::<f64>().ok()?;
     let byte_order = find_byte_order(&tokens);
+    let address_extension = find_address_extension(&tokens);
     let number = tokens
         .iter()
         .position(|t| t == "NUMBER")
@@ -119,6 +130,7 @@ pub(super) fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
         description: tokens[1].clone(),
         kind: A2lCharacteristicType::from_token(&tokens[2]),
         address,
+        address_extension,
         record_layout: tokens[4].clone(),
         conversion: tokens[6].clone(),
         lower_limit,
@@ -143,10 +155,12 @@ pub(super) fn parse_axis_pts(body: &str) -> Option<A2lAxisPts> {
     let lower_limit = tokens[8].parse::<f64>().ok()?;
     let upper_limit = tokens[9].parse::<f64>().ok()?;
     let byte_order = find_byte_order(&tokens);
+    let address_extension = find_address_extension(&tokens);
     Some(A2lAxisPts {
         name: tokens[0].clone(),
         description: tokens[1].clone(),
         address,
+        address_extension,
         input_quantity: tokens[3].clone(),
         deposit: tokens[4].clone(),
         max_diff,
@@ -167,6 +181,13 @@ pub(super) fn parse_memory_segment(body: &str) -> Option<A2lMemorySegment> {
     }
     let address = parse_u32_any(&tokens[5])?;
     let size = parse_u32_any(&tokens[6])?;
+    let offsets = tokens
+        .iter()
+        .skip(7)
+        .take(5)
+        .filter_map(|t| t.parse::<i64>().ok())
+        .collect();
+    let address_extension = find_address_extension(&tokens);
     Some(A2lMemorySegment {
         name: tokens[0].clone(),
         description: tokens[1].clone(),
@@ -175,6 +196,8 @@ pub(super) fn parse_memory_segment(body: &str) -> Option<A2lMemorySegment> {
         attribute: tokens[4].clone(),
         address,
         size,
+        offsets,
+        address_extension,
     })
 }
 

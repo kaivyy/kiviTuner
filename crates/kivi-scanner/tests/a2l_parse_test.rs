@@ -242,7 +242,7 @@ fn axis_pts_memory_segment_record_layout_and_dimensions_parse_cleanly() {
     assert_eq!(doc.record_layouts.len(), 1);
     assert_eq!(doc.record_layouts[0].fnc_element_bytes(), Some(2));
     assert!(doc.record_layouts[0].is_column_dir());
-    assert_eq!(doc.characteristics[0].dimensions(), Some((16, 12)));
+    assert_eq!(doc.characteristics[0].dimensions(), Some((12, 16)));
     assert_eq!(
         doc.characteristics[0].axes[0].axis_pts_ref.as_deref(),
         Some("N_AXIS")

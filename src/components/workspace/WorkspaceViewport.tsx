@@ -57,6 +57,7 @@ interface WorkspaceViewportProps {
   yLabels: (string | number)[];
   xAxisName: string;
   yAxisName: string;
+  diagnosticNotice?: string | null;
   interpolationAxes: { x: number[] | null; y: number[] | null };
   tableSelection: SelectionRange | null;
   setTableSelection: (range: SelectionRange | null) => void;
@@ -123,6 +124,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   yLabels,
   xAxisName,
   yAxisName,
+  diagnosticNotice = null,
   interpolationAxes,
   tableSelection,
   setTableSelection,
@@ -518,6 +520,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   onChangeMatrix={onChangeMatrix}
                   onPatchCells={onPatchCells}
                   readOnly={Boolean(selectedMap.read_only)}
+                  diagnosticNotice={diagnosticNotice}
                   palette={palette}
                 />
               </div>
@@ -576,6 +579,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     xAxisDef={selectedMap.x_axis ?? null}
                     yAxisDef={selectedMap.y_axis ?? null}
                     onPatchAxis={onPatchAxis}
+                    diagnosticNotice={diagnosticNotice}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
                     actionRef={heatmapActionRef}
@@ -633,6 +637,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     onChangeMatrix={onChangeMatrix}
                     onPatchCells={onPatchCells}
                     readOnly={Boolean(selectedMap.read_only)}
+                    diagnosticNotice={diagnosticNotice}
                     palette={palette}
                   />
                 </div>
@@ -689,6 +694,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     xAxisDef={selectedMap.x_axis ?? null}
                     yAxisDef={selectedMap.y_axis ?? null}
                     onPatchAxis={onPatchAxis}
+                    diagnosticNotice={diagnosticNotice}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
                     actionRef={heatmapActionRef}
@@ -830,6 +836,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       xAxisDef={selectedMap.x_axis ?? null}
                       yAxisDef={selectedMap.y_axis ?? null}
                       onPatchAxis={onPatchAxis}
+                      diagnosticNotice={diagnosticNotice}
                       onCellDisplayModeChange={setDisplayMode}
                       onPaletteChange={setPalette}
                       actionRef={heatmapActionRef}

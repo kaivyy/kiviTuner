@@ -169,6 +169,10 @@ pub struct DamosEntrySummary {
     pub equation: String,
     #[serde(default)]
     pub unit: String,
+    #[serde(default)]
+    pub endian: String,
+    #[serde(default)]
+    pub column_major: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -191,6 +195,13 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
     let mut spz_2d_map_count = 0usize;
     let mut spz_1d_curve_count = 0usize;
     let mut entries = Vec::with_capacity(doc.spz_objects.len() + doc.maps.len());
+
+    let endian = match doc.byte_order {
+        Some(kivi_core::types::Endian::Big) => "big",
+        Some(kivi_core::types::Endian::Little) => "little",
+        None => "",
+    }
+    .to_string();
 
     for o in &doc.spz_objects {
         let is_2d = o.is_2d_map();
@@ -215,25 +226,32 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
             is_1d_curve: is_1d,
             equation: conv.map(|c| c.to_equation()).unwrap_or_else(|| "X".to_string()),
             unit: conv.map(|c| c.unit.clone()).unwrap_or_default(),
+            endian: endian.clone(),
+            column_major: is_2d,
         });
     }
     for m in &doc.maps {
-        let is_2d = m.rows > 1 && m.cols > 1;
-        let is_1d = m.cols >= 4 && m.rows <= 1;
+        let (rows, cols, is_2d, is_1d) = if m.is_scalar_dim {
+            (1, 1, false, false)
+        } else {
+            (m.rows, m.cols, m.rows > 1 && m.cols > 1, m.cols >= 4 && m.rows <= 1)
+        };
         let conv = doc.conversion_by_name(&m.conversion);
         entries.push(DamosEntrySummary {
             source: "UMP".to_string(),
             name: m.name.clone(),
             description: m.description.clone(),
             address: m.address,
-            rows: m.rows,
-            cols: m.cols,
-            elem_bytes: 1,
-            is_signed: false,
+            rows,
+            cols,
+            elem_bytes: m.elem_bytes,
+            is_signed: m.is_signed,
             is_2d_map: is_2d,
             is_1d_curve: is_1d,
             equation: conv.map(|c| c.to_equation()).unwrap_or_else(|| "X".to_string()),
             unit: conv.map(|c| c.unit.clone()).unwrap_or_default(),
+            endian: endian.clone(),
+            column_major: false,
         });
     }
 
@@ -252,7 +270,7 @@ pub fn parse_damos_content_inner(src: &str) -> Result<DamosImportSummary, String
 
 pub fn parse_damos_file_inner(path: &str) -> Result<DamosImportSummary, String> {
     let bytes = super::read_bounded_file_bytes(path, super::MAX_FILE_READ_BYTES)?;
-    let text = String::from_utf8_lossy(&bytes);
+    let text = super::smart_import::decode_utf8_or_latin1(&bytes);
     parse_damos_content_inner(&text)
 }
 

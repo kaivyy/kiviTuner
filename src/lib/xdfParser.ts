@@ -76,9 +76,26 @@ export {
   resolveWritableSyncPeers,
 };
 
+export function decodeXdfBytes(bytes: Uint8Array): string {
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    return decodeXdfBytes(bytes.subarray(3));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    return new TextDecoder('utf-16le', { fatal: false }).decode(bytes.subarray(2));
+  }
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    return new TextDecoder('utf-16be', { fatal: false }).decode(bytes.subarray(2));
+  }
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return new TextDecoder('windows-1252', { fatal: false }).decode(bytes);
+  }
+}
+
 export function parseXdfBytesFull(bytes: Uint8Array): Definitions {
   checkEncryptedXdfBytes(bytes);
-  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const text = decodeXdfBytes(bytes);
   return parseXdfFull(text);
 }
 
@@ -616,7 +633,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
           break;
         case 'EMBEDINFO':
           if (currentAxis) {
-            if (attrs.TYPE !== undefined) currentAxis.embedType = parseUsizeXdf(attrs.TYPE);
+            const rawType = attrs.TYPE ?? attrs._TYPE;
+            if (rawType !== undefined) currentAxis.embedType = parseUsizeXdf(rawType);
             if (attrs.LINKOBJID !== undefined) currentAxis.linkObjId = normalizeUniqueId(attrs.LINKOBJID);
           }
           break;

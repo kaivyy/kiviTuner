@@ -40,8 +40,8 @@ pub use interp::{
 };
 pub use kivi_json::{from_json_str, maps_from_json, maps_to_json, to_json_pretty, to_json_string};
 pub use model::{
-    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef, MapKind,
-    MathVarDef, Scaling, ScopedEquation,
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef,
+    MapKind, MathVarDef, Scaling, ScopedEquation,
 };
 pub use smoothing::{
     find_safest_row_to_remove, gaussian_smooth_3x3, laplacian_curvature_2d, spatial_smooth_2d,

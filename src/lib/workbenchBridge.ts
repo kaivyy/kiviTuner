@@ -130,6 +130,8 @@ export interface DamosEntrySummary {
   cols: number;
   elem_bytes: number;
   is_signed: boolean;
+  endian?: string;
+  column_major?: boolean;
   is_2d_map: boolean;
   is_1d_curve: boolean;
   equation?: string;

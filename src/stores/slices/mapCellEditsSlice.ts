@@ -2,6 +2,7 @@ import type { MapDef } from '../../types/kivi.ts';
 import {
   isDesktopApp,
   bridgeExtractMapMatrix,
+  bridgeExtractMapMatrixWithStatus,
   bridgeExtractOriginalMapMatrix,
   bridgeExtractMapRawMatrix,
 } from '../../lib/tauriBridge.ts';
@@ -108,12 +109,14 @@ export function createCellEditsSlice(
         state.selectedMapId !== mapDef.id ||
         state.activeMatrix !== cached.active ||
         state.baseMatrix !== cached.base ||
-        state.rawMatrix !== cached.raw
+        state.rawMatrix !== cached.raw ||
+        state.matrixConversionError !== cached.conversionError
       ) {
         set({
           activeMatrix: cached.active,
           baseMatrix: cached.base,
           rawMatrix: cached.raw,
+          matrixConversionError: cached.conversionError,
         });
       }
       return cached.active;
@@ -124,40 +127,47 @@ export function createCellEditsSlice(
     const desktop = isDesktopApp();
 
     if (desktop) {
-      const [matrix, stock, raw] = await Promise.all([
-        bridgeExtractMapMatrix(mapDef, null),
+      const [{ matrix, conversionError }, stock, raw] = await Promise.all([
+        bridgeExtractMapMatrixWithStatus(mapDef, null),
         bridgeExtractOriginalMapMatrix(mapDef, null),
         bridgeExtractMapRawMatrix(mapDef, null),
       ]);
+      const resolvedMatrix = matrix.length > 0 ? matrix : raw;
       if (seq !== rt.extractSeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId) {
-        return matrix;
+        return resolvedMatrix;
       }
-      const base = stock ?? matrix.map((row) => [...row]);
-      putCachedMatrix(cacheKey, matrix, base, raw);
+      const base = stock ?? resolvedMatrix.map((row) => [...row]);
+      putCachedMatrix(cacheKey, resolvedMatrix, base, raw, conversionError);
       set({
-        activeMatrix: matrix,
+        activeMatrix: resolvedMatrix,
         baseMatrix: base,
         rawMatrix: raw,
+        matrixConversionError: conversionError,
       });
-      return matrix;
+      return resolvedMatrix;
     }
 
-    const matrix = await bridgeExtractMapMatrix(mapDef, state.romData);
+    const { matrix, conversionError } = await bridgeExtractMapMatrixWithStatus(
+      mapDef,
+      state.romData
+    );
     const stock = state.originalRomData
       ? await bridgeExtractOriginalMapMatrix(mapDef, state.originalRomData)
       : null;
     const raw = await bridgeExtractMapRawMatrix(mapDef, state.romData);
+    const resolvedMatrix = matrix.length > 0 ? matrix : raw;
     if (seq !== rt.extractSeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId) {
-      return matrix;
+      return resolvedMatrix;
     }
-    const base = stock ?? matrix.map((row) => [...row]);
-    putCachedMatrix(cacheKey, matrix, base, raw);
+    const base = stock ?? resolvedMatrix.map((row) => [...row]);
+    putCachedMatrix(cacheKey, resolvedMatrix, base, raw, conversionError);
     set({
-      activeMatrix: matrix,
+      activeMatrix: resolvedMatrix,
       baseMatrix: base,
       rawMatrix: raw,
+      matrixConversionError: conversionError,
     });
-    return matrix;
+    return resolvedMatrix;
   },
 
   patchActiveMapCells: async (mapDef, edits, label) => {

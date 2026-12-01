@@ -135,7 +135,15 @@ fn is_part_number(text: &str) -> bool {
 
 fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option<Vec<u8>> {
     // Check Central Directory first so flags bit 3 (zeroed LFH sizes) works reliably.
+    // Rebase CD-relative LFH offsets against zip_base when an outer `.kp` header precedes the ZIP.
     if let Some(cd_pos) = data.windows(4).position(|w| w == b"PK\x01\x02") {
+        let zip_base = data
+            .windows(4)
+            .rposition(|w| w == b"PK\x05\x06")
+            .and_then(|e| data.get(e + 16..e + 20))
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
+            .filter(|&cd_off| cd_pos >= cd_off)
+            .map_or(0usize, |cd_off| cd_pos - cd_off);
         let mut off = cd_pos;
         while off + 46 <= data.len() && &data[off..off + 4] == b"PK\x01\x02" {
             let method = u16::from_le_bytes([data[off + 10], data[off + 11]]);
@@ -144,7 +152,11 @@ fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option
             let nlen = u16::from_le_bytes([data[off + 28], data[off + 29]]) as usize;
             let xlen = u16::from_le_bytes([data[off + 30], data[off + 31]]) as usize;
             let clen = u16::from_le_bytes([data[off + 32], data[off + 33]]) as usize;
-            let lfh = u32::from_le_bytes([data[off + 42], data[off + 43], data[off + 44], data[off + 45]]) as usize;
+            let lfh_rel = u32::from_le_bytes([data[off + 42], data[off + 43], data[off + 44], data[off + 45]]) as usize;
+            let lfh = zip_base
+                .checked_add(lfh_rel)
+                .filter(|&pos| data.get(pos..pos + 4) == Some(b"PK\x03\x04"))
+                .unwrap_or(lfh_rel);
             let name = String::from_utf8_lossy(data.get(off + 46..off + 46 + nlen)?);
             if expected_name.is_none_or(|exp| name == exp) && lfh + 30 <= data.len() && &data[lfh..lfh + 4] == b"PK\x03\x04" {
                 let ln = u16::from_le_bytes([data[lfh + 26], data[lfh + 27]]) as usize;
@@ -762,6 +774,19 @@ fn skip_alt_strs_v3(c: &mut KpCursor<'_>) -> Result<(), String> {
     Ok(())
 }
 
+fn normalize_v3_elem_type(raw_et: i32, width: i32) -> i32 {
+    if (1..=7).contains(&raw_et) {
+        raw_et
+    } else {
+        match width {
+            1 => 1,
+            2 => 3,
+            4 => 5,
+            _ => raw_et.clamp(1, 7),
+        }
+    }
+}
+
 fn read_axis_v3(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
     let sym = c.str_latin9_v3()?;
     skip_alt_strs_v3(c)?;
@@ -770,17 +795,22 @@ fn read_axis_v3(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
     let offset = c.f64()?;
     let data_source = c.i32()?;
     let addr = c.u32()?;
-    let elem_bytes = c.i32()?;
+    let raw_elem_type = c.i32()?;
     let width = c.i32()?;
     let _ = c.take(8 + 10)?;
-    let elem_type = match elem_bytes {
-        1 => 1,
-        2 => 3,
-        4 => 5,
-        other => other.clamp(1, 7),
-    };
+    let precision = c.i32()?;
+    let signed = c.bool_u8()?;
+    let val_bytes = c.count()?;
+    let values_raw = c.take(val_bytes)?.to_vec();
+    let _data_header = c.i32()?;
+    let _signature_byte = c.i32()?;
+    let elem_type = normalize_v3_elem_type(raw_elem_type, width);
     Ok(KpBinaryAxis {
-        defined: data_source != 0 || addr != 0 || !units.is_empty() || !sym.is_empty(),
+        defined: data_source != 0
+            || addr != 0
+            || !units.is_empty()
+            || !sym.is_empty()
+            || !values_raw.is_empty(),
         value: KpValueSpec {
             description: sym,
             units,
@@ -792,9 +822,9 @@ fn read_axis_v3(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
         elem_type,
         width,
         mirror: false,
-        precision: 0,
-        signed: false,
-        values_raw: Vec::new(),
+        precision,
+        signed,
+        values_raw,
     })
 }
 
@@ -807,8 +837,8 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
     skip_alt_strs_v3(c)?;
     let organization = c.i32()?;
     let _view_mode = c.i32()?;
-    let elem_bytes = c.i32()?;
-    let _elem_flags = c.i32()?;
+    let raw_elem_type = c.i32()?;
+    let width = c.i32()?;
     let _base = c.i32()?;
     let _prec_hdr = c.i32()?;
     let id = c.str_latin9_v3()?;
@@ -816,7 +846,8 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
     if comment.is_empty() {
         comment = alt_comment;
     }
-    let _ = c.take(113)?;
+    let m113 = c.take(113)?;
+    let signed = m113[110] != 0;
     let cols = c.i32()?;
     let rows = c.i32()?;
     let _z_et = c.i32()?;
@@ -830,11 +861,9 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
     let end = c.u32()?;
     let _ = c.take(16 + 16)?;
     let x = read_axis_v3(c)?;
-    let _ = c.take(17)?;
     let _y_hdr = c.str_latin9_v3()?;
     let _ = c.take(8)?;
     let y = read_axis_v3(c)?;
-    let _ = c.take(17)?;
     let _z_post = c.str_latin9_v3()?;
     let _ = c.take(85 + 71)?;
 
@@ -843,12 +872,7 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
     } else {
         raw_name
     };
-    let elem_type = match elem_bytes {
-        1 => 1,
-        2 => 3,
-        4 => 5,
-        other => other.clamp(1, 7),
-    };
+    let elem_type = normalize_v3_elem_type(raw_elem_type, width);
     Ok(KpBinaryMap {
         index,
         marked,
@@ -856,10 +880,10 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
         name,
         organization,
         elem_type,
-        width: elem_bytes,
+        width,
         folder_id,
         id,
-        signed: false,
+        signed,
         cols,
         rows,
         precision,

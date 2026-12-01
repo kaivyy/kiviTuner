@@ -7,7 +7,7 @@ import { useUpdateStore } from './stores/useUpdateStore';
 import { classifyMapSource, type HeatmapTableHandle } from './components/editor';
 import { KiviMenuBar } from './components/layout';
 import { openToolOrFloating, popOutWorkspaceTab } from './components/layout/toolWindowRegistry';
-import { resolveEffectiveMapAxes } from './lib/matrixRom';
+import { formatMapDiagnosticNotice, resolveEffectiveMapAxes } from './lib/matrixRom';
 import { useAppWorkspaceNavigation } from './hooks/useAppWorkspaceNavigation';
 import { useAppDocumentActionsBridge } from './hooks/useAppDocumentActionsBridge';
 import { useAppModalState } from './hooks/useAppModalState';
@@ -57,6 +57,7 @@ export const App: React.FC = () => {
     activeMatrix,
     baseMatrix,
     rawMatrix,
+    matrixConversionError,
     isDesktop,
     checksumStatus,
     checksumAlgorithmName,
@@ -372,15 +373,28 @@ export const App: React.FC = () => {
     handleOpenMemoryMapTab,
   } = nav;
 
-  const { xLabels, yLabels, xAxisName, yAxisName } = useMemo(
-    () => resolveEffectiveMapAxes(selectedMap),
-    [selectedMap]
-  );
+  const {
+    xLabels,
+    yLabels,
+    xAxisName,
+    yAxisName,
+    xAxisNotice,
+    yAxisNotice,
+    interpolationAxes: effectiveInterpAxes,
+  } = useMemo(() => resolveEffectiveMapAxes(selectedMap), [selectedMap]);
 
   const interpolationAxes = useMemo(() => {
     if (!selectedMap) return { x: null, y: null };
-    return { x: selectedMap.x_axis?.values ?? null, y: selectedMap.y_axis?.values ?? null };
-  }, [selectedMap]);
+    return {
+      x: selectedMap.x_axis ? effectiveInterpAxes.x : null,
+      y: selectedMap.y_axis ? effectiveInterpAxes.y : null,
+    };
+  }, [selectedMap, effectiveInterpAxes]);
+
+  const mapDiagnosticNotice = useMemo(
+    () => formatMapDiagnosticNotice(matrixConversionError, xAxisNotice, yAxisNotice),
+    [matrixConversionError, xAxisNotice, yAxisNotice]
+  );
 
   const mapStore = useMapStore.getState();
   const tabsStore = useWorkspaceTabsStore.getState();
@@ -711,6 +725,7 @@ export const App: React.FC = () => {
           yLabels={yLabels}
           xAxisName={xAxisName}
           yAxisName={yAxisName}
+          diagnosticNotice={mapDiagnosticNotice}
           interpolationAxes={interpolationAxes}
           tableSelection={tableSelection}
           setTableSelection={setTableSelection}

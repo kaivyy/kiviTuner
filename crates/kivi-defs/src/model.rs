@@ -49,6 +49,25 @@ pub enum AxisSource {
     LinkedTable,
 }
 
+/// Explicit provenance and availability classification of a calibration axis.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisProvenance {
+    /// Axis breakpoints are stored in ROM bytes at `address`.
+    RomBacked,
+    /// Axis breakpoints are fixed/embedded literal values defined in metadata.
+    Fixed,
+    /// Axis is virtual / synthetic (e.g., index-space or ECU-computed without ROM breakpoints).
+    Virtual,
+    /// Axis breakpoints were inferred heuristically from raw ROM scanning.
+    Inferred,
+    /// Axis has no breakpoint definition or ROM data available.
+    #[default]
+    Missing,
+    /// Axis definition or conversion formula could not be evaluated reliably.
+    Unsupported,
+}
+
 /// Semantic kind of a workspace map/parameter entry.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -233,6 +252,44 @@ pub struct AxisDef {
     pub unit_type: Option<u32>,
     #[serde(default)]
     pub math_vars: Vec<MathVarDef>,
+    #[serde(default)]
+    pub provenance: AxisProvenance,
+    #[serde(default)]
+    pub raw_values: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state_reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversion_error: Option<String>,
+}
+
+impl AxisDef {
+    /// Resolves effective axis provenance, deriving a conservative fallback for legacy
+    /// `AxisDef` values created via `..Default::default()` where `provenance` wasn't set.
+    pub fn effective_provenance(&self) -> AxisProvenance {
+        if self.provenance != AxisProvenance::Missing {
+            return self.provenance;
+        }
+        if self.address > 0 {
+            AxisProvenance::RomBacked
+        } else if !self.labels.is_empty() || !self.values.is_empty() {
+            AxisProvenance::Fixed
+        } else if matches!(
+            self.source,
+            AxisSource::InternalPure | AxisSource::LinkedFunction | AxisSource::LinkedTable
+        ) {
+            AxisProvenance::RomBacked
+        } else {
+            AxisProvenance::Missing
+        }
+    }
+
+    /// Returns finite strictly increasing breakpoints suitable for binary-search interpolation.
+    pub fn strict_ascending_values(&self) -> Option<&[f64]> {
+        let valid = self.values.len() >= 2
+            && self.values.iter().all(|v| v.is_finite())
+            && self.values.windows(2).all(|w| w[1] > w[0]);
+        valid.then_some(self.values.as_slice())
+    }
 }
 
 impl Default for AxisDef {
@@ -263,6 +320,10 @@ impl Default for AxisDef {
             data_type: None,
             unit_type: None,
             math_vars: Vec::new(),
+            provenance: AxisProvenance::Missing,
+            raw_values: Vec::new(),
+            state_reason: None,
+            conversion_error: None,
         }
     }
 }

@@ -288,7 +288,9 @@ export function createDefsAndRomSlice(
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
       workspaceRevision: s.workspaceRevision + 1,
-      ...(removingSelected ? { activeMatrix: null, baseMatrix: null, rawMatrix: null } : {}),
+      ...(removingSelected
+        ? { activeMatrix: null, baseMatrix: null, rawMatrix: null, matrixConversionError: null }
+        : {}),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -324,7 +326,9 @@ export function createDefsAndRomSlice(
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
       workspaceRevision: s.workspaceRevision + 1,
-      ...(removingSelected ? { activeMatrix: null, baseMatrix: null, rawMatrix: null } : {}),
+      ...(removingSelected
+        ? { activeMatrix: null, baseMatrix: null, rawMatrix: null, matrixConversionError: null }
+        : {}),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -346,12 +350,13 @@ export function createDefsAndRomSlice(
           activeMatrix: cached.active,
           baseMatrix: cached.base,
           rawMatrix: cached.raw,
+          matrixConversionError: cached.conversionError ?? null,
         });
         if (isDesktopApp()) saveDesktopDocMeta(get());
         return;
       }
     }
-    set({ selectedMapId: id });
+    set({ selectedMapId: id, matrixConversionError: null });
     if (isDesktopApp()) saveDesktopDocMeta(get());
   },
 
@@ -362,6 +367,7 @@ export function createDefsAndRomSlice(
       hashes,
       romData: data,
       originalRomData: data ? new Uint8Array(data) : null,
+      matrixConversionError: null,
       checksumStatus: null,
       checksumNotice: null,
     }),

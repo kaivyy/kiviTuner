@@ -1,6 +1,12 @@
-import type { AxisDef, MapDef, DType, Endian } from '../types/kivi.ts';
-import { invertEquation, tryEvalEquation, type EquationContext } from './equationEval.ts';
+import type { AxisDef, AxisProvenance, MapDef, DType, Endian } from '../types/kivi.ts';
+import {
+  evalEquation,
+  invertEquation,
+  tryEvalEquation,
+  type EquationContext,
+} from './equationEval.ts';
 import { resampleMatrixAlongAxis } from './interpolation.ts';
+import { effectiveAxisProvenance } from './xdf/xdfHelpers.ts';
 
 export function dtypeByteSize(dtype: DType): number {
   if (dtype === 'u16' || dtype === 'i16') return 2;
@@ -107,6 +113,30 @@ export function evaluateScaling(raw: number, equation?: string): number {
 }
 
 /**
+ * Evaluates a calibration equation strictly, returning either the finite
+ * engineering-unit result or an explicit conversion error description.
+ */
+export function evaluateScalingChecked(
+  raw: number,
+  equation?: string,
+  ctx?: EquationContext
+): { ok: true; value: number } | { ok: false; error: string } {
+  const eq = equation?.trim() ?? '';
+  if (!eq || eq === 'X' || eq === 'x' || eq === '[X]' || eq === '[x]') {
+    return Number.isFinite(raw) ? { ok: true, value: raw } : { ok: false, error: 'Non-finite raw value' };
+  }
+  try {
+    const val = evalEquation(eq, raw, ctx);
+    if (!Number.isFinite(val)) {
+      return { ok: false, error: `Non-finite result from "${eq}" (raw=${raw})` };
+    }
+    return { ok: true, value: val };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/**
  * Inverts engineering unit back into raw value for writing to ROM.
  */
 export function invertScaling(
@@ -124,14 +154,7 @@ export function invertScaling(
 
 export function isAxisRomEditable(axis: AxisDef | null | undefined): boolean {
   if (!axis || axis.length <= 0) return false;
-  if (
-    axis.source === 'internal_pure' ||
-    axis.source === 'linked_function' ||
-    axis.source === 'linked_table'
-  ) {
-    return true;
-  }
-  return axis.source === 'external' && axis.address > 0;
+  return effectiveAxisProvenance(axis) === 'rom_backed';
 }
 
 export function readAxisValuesFromRom(rom: Uint8Array, axis: AxisDef): number[] {
@@ -441,10 +464,17 @@ function buildCellEvalContextTs(
   };
 }
 
-/**
- * Extracts a 2D matrix of numbers from ROM data for a given MapDef.
- */
-export function extractMatrixFromRom(rom: Uint8Array, map: MapDef, allMaps?: MapDef[]): number[][] {
+export interface MatrixExtractionStatusResult {
+  matrix: number[][];
+  conversionError: string | null;
+}
+
+function extractMatrixInternal(
+  rom: Uint8Array,
+  map: MapDef,
+  allMaps: MapDef[] | undefined,
+  fallbackToRawOnError: boolean
+): MatrixExtractionStatusResult {
   const bytesPerElem = dtypeByteSize(map.dtype);
   const matrix: number[][] = [];
   const decimals = map.scaling.decimals ?? 1;
@@ -453,25 +483,56 @@ export function extractMatrixFromRom(rom: Uint8Array, map: MapDef, allMaps?: Map
     Boolean(map.cell_equations && map.cell_equations.length > 0) ||
     Boolean(map.math_vars && map.math_vars.length > 0) ||
     /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(map.scaling.equation);
+  let firstError: string | null = null;
 
   for (let r = 0; r < map.rows; r++) {
     const row: number[] = [];
     for (let c = 0; c < map.cols; c++) {
       const offset = cellByteOffset(map, r, c, bytesPerElem);
+      if (offset < 0 || offset + bytesPerElem > rom.length) {
+        firstError ??= `Cell (${r},${c}) offset 0x${Math.max(0, offset).toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${rom.length} B)`;
+        row.push(0);
+        continue;
+      }
       const raw = readRawValue(rom, offset, map.dtype, map.endian);
       const eq = resolveCellEquationTs(map, r, c);
-      let scaled: number | null;
-      if (hasScopedOrVars || /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(eq)) {
-        const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0);
-        scaled = tryEvalEquation(eq, raw, ctx);
+      const scaledRes =
+        hasScopedOrVars || /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(eq)
+          ? evaluateScalingChecked(
+              raw,
+              eq,
+              buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0)
+            )
+          : evaluateScalingChecked(raw, eq);
+      if (scaledRes.ok) {
+        row.push(Number(scaledRes.value.toFixed(decimals)));
       } else {
-        scaled = evaluateScaling(raw, eq);
+        firstError ??= `Cell (${r},${c}): ${scaledRes.error}`;
+        row.push(fallbackToRawOnError ? raw : 0);
       }
-      row.push(scaled !== null && Number.isFinite(scaled) ? Number(scaled.toFixed(decimals)) : 0);
     }
     matrix.push(row);
   }
-  return matrix;
+  return { matrix, conversionError: firstError };
+}
+
+/**
+ * Extracts a 2D matrix of numbers from ROM data for a given MapDef.
+ */
+export function extractMatrixFromRom(rom: Uint8Array, map: MapDef, allMaps?: MapDef[]): number[][] {
+  return extractMatrixInternal(rom, map, allMaps, false).matrix;
+}
+
+/**
+ * Extracts a 2D matrix from ROM data alongside any conversion/bounds error.
+ * Preserves raw cell values where scaling evaluation fails instead of silently zeroing.
+ */
+export function extractMatrixWithStatusFromRom(
+  rom: Uint8Array,
+  map: MapDef,
+  allMaps?: MapDef[]
+): MatrixExtractionStatusResult {
+  return extractMatrixInternal(rom, map, allMaps, true);
 }
 
 /**
@@ -631,8 +692,49 @@ function extractStrictNumericBreakpoints(
   return null;
 }
 
+function computeAxisNotice(
+  axis: AxisDef | null | undefined,
+  provenance: AxisProvenance,
+  count: number,
+  showingRawFallback: boolean
+): string | null {
+  if (!axis) return null;
+  if (axis.conversion_error) {
+    return showingRawFallback
+      ? `Scaling error (${axis.conversion_error}) — showing raw ROM breakpoints`
+      : `Scaling error: ${axis.conversion_error}`;
+  }
+  if (provenance === 'unsupported' || provenance === 'inferred') {
+    return (
+      axis.state_reason ??
+      (provenance === 'unsupported'
+        ? 'Axis representation is unsupported'
+        : 'Axis is inferred rather than definition-backed')
+    );
+  }
+  if (provenance === 'rom_backed') {
+    const hasResolved =
+      (axis.labels && axis.labels.length > 0) || (axis.values && axis.values.length > 0);
+    if (!hasResolved && axis.state_reason) {
+      return axis.state_reason;
+    }
+  }
+  if (
+    provenance === 'missing' &&
+    (axis.length > 1 || count > 1) &&
+    axis.state_reason &&
+    (axis.state_reason.includes('unresolved') ||
+      axis.state_reason.includes('missing linkobjid') ||
+      axis.state_reason.includes('length 0'))
+  ) {
+    return axis.state_reason;
+  }
+  return null;
+}
+
 /**
- * Resolves real axis display labels from `axis.labels` -> `axis.values` -> clean 0-based indices.
+ * Resolves real axis display labels from `axis.labels` -> `axis.values` -> clean 0-based indices,
+ * along with axis provenance and any diagnostic conversion/resolution notices.
  * Never fabricates synthetic 800..8000 RPM ranges.
  */
 export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
@@ -640,41 +742,100 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
   yLabels: (string | number)[];
   xAxisName: string;
   yAxisName: string;
+  xAxisProvenance: AxisProvenance;
+  yAxisProvenance: AxisProvenance;
+  xAxisNotice: string | null;
+  yAxisNotice: string | null;
 } {
   if (!map) {
-    return { xLabels: [], yLabels: [], xAxisName: 'X', yAxisName: 'Y' };
+    return {
+      xLabels: [],
+      yLabels: [],
+      xAxisName: 'X',
+      yAxisName: 'Y',
+      xAxisProvenance: 'missing',
+      yAxisProvenance: 'missing',
+      xAxisNotice: null,
+      yAxisNotice: null,
+    };
   }
 
-  const resolveSingle = (axis: AxisDef | null | undefined, count: number): string[] => {
+  const resolveSingle = (axis: AxisDef | null | undefined, count: number) => {
+    const provenance: AxisProvenance = axis ? effectiveAxisProvenance(axis) : 'missing';
     const target = Math.max(1, count);
+    if (axis?.conversion_error && axis.raw_values && axis.raw_values.length > 0) {
+      const formatted = formatAxisValuesList(axis.raw_values, 0);
+      return {
+        labels: Array.from({ length: target }, (_, i) => formatted[i] ?? String(i)),
+        provenance,
+        notice: computeAxisNotice(axis, provenance, count, true),
+        hasReal: true,
+        showingRaw: true,
+      };
+    }
     if (axis?.labels && axis.labels.length > 0) {
-      return Array.from({ length: target }, (_, i) => {
-        const raw = axis.labels?.[i];
-        return raw !== undefined && raw !== '' ? raw : String(i);
-      });
+      return {
+        labels: Array.from({ length: target }, (_, i) => {
+          const raw = axis.labels?.[i];
+          return raw !== undefined && raw !== '' ? raw : String(i);
+        }),
+        provenance,
+        notice: computeAxisNotice(axis, provenance, count, false),
+        hasReal: true,
+        showingRaw: false,
+      };
     }
     if (axis?.values && axis.values.length > 0) {
       const formatted = formatAxisValuesList(axis.values, axis.scaling?.decimals ?? 0);
-      return Array.from({ length: target }, (_, i) => formatted[i] ?? String(i));
+      return {
+        labels: Array.from({ length: target }, (_, i) => formatted[i] ?? String(i)),
+        provenance,
+        notice: computeAxisNotice(axis, provenance, count, false),
+        hasReal: true,
+        showingRaw: false,
+      };
     }
-    return Array.from({ length: target }, (_, i) => String(i));
+    return {
+      labels: Array.from({ length: target }, (_, i) => String(i)),
+      provenance,
+      notice: computeAxisNotice(axis, provenance, count, false),
+      hasReal: false,
+      showingRaw: false,
+    };
   };
 
-  const xLabels = resolveSingle(map.x_axis, map.cols);
-  const yLabels = resolveSingle(map.y_axis, map.rows);
+  const xRes = resolveSingle(map.x_axis, map.cols);
+  const yRes = resolveSingle(map.y_axis, map.rows);
   const xUnit = map.x_axis?.scaling?.unit?.trim();
   const yUnit = map.y_axis?.scaling?.unit?.trim();
-  const hasRealX = Boolean(
-    (map.x_axis?.labels && map.x_axis.labels.length > 0) ||
-      (map.x_axis?.values && map.x_axis.values.length > 0)
-  );
-  const hasRealY = Boolean(
-    (map.y_axis?.labels && map.y_axis.labels.length > 0) ||
-      (map.y_axis?.values && map.y_axis.values.length > 0)
-  );
-  const xAxisName = hasRealX ? (xUnit ? `X (${xUnit})` : 'X Axis') : xUnit ? `Col (${xUnit})` : 'Col';
-  const yAxisName = hasRealY ? (yUnit ? `Y (${yUnit})` : 'Y Axis') : yUnit ? `Row (${yUnit})` : 'Row';
-  return { xLabels, yLabels, xAxisName, yAxisName };
+  const xAxisName = xRes.showingRaw
+    ? 'X (raw)'
+    : xRes.hasReal
+      ? xUnit
+        ? `X (${xUnit})`
+        : 'X Axis'
+      : xUnit
+        ? `Col (${xUnit})`
+        : 'Col';
+  const yAxisName = yRes.showingRaw
+    ? 'Y (raw)'
+    : yRes.hasReal
+      ? yUnit
+        ? `Y (${yUnit})`
+        : 'Y Axis'
+      : yUnit
+        ? `Row (${yUnit})`
+        : 'Row';
+  return {
+    xLabels: xRes.labels,
+    yLabels: yRes.labels,
+    xAxisName,
+    yAxisName,
+    xAxisProvenance: xRes.provenance,
+    yAxisProvenance: yRes.provenance,
+    xAxisNotice: xRes.notice,
+    yAxisNotice: yRes.notice,
+  };
 }
 
 /**
@@ -731,7 +892,7 @@ export function generateAxisLabels(
 }
 
 /**
- * Resolves effective display axis labels & real numeric interpolation breakpoints.
+ * Resolves effective display axis labels, provenance, notices & real numeric interpolation breakpoints.
  * Falls back cleanly to 0-based indices (`null` breakpoints) instead of fabricating 800..8000 RPM ranges.
  */
 export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
@@ -739,6 +900,10 @@ export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
   yLabels: (string | number)[];
   xAxisName: string;
   yAxisName: string;
+  xAxisProvenance: AxisProvenance;
+  yAxisProvenance: AxisProvenance;
+  xAxisNotice: string | null;
+  yAxisNotice: string | null;
   interpolationAxes: { x: number[] | null; y: number[] | null };
 } {
   if (!mapDef) {
@@ -747,6 +912,10 @@ export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
       yLabels: [],
       xAxisName: 'Col',
       yAxisName: 'Row',
+      xAxisProvenance: 'missing',
+      yAxisProvenance: 'missing',
+      xAxisNotice: null,
+      yAxisNotice: null,
       interpolationAxes: { x: null, y: null },
     };
   }
@@ -756,9 +925,34 @@ export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
     yLabels: resolved.yLabels,
     xAxisName: resolved.xAxisName,
     yAxisName: resolved.yAxisName,
+    xAxisProvenance: resolved.xAxisProvenance,
+    yAxisProvenance: resolved.yAxisProvenance,
+    xAxisNotice: resolved.xAxisNotice,
+    yAxisNotice: resolved.yAxisNotice,
     interpolationAxes: {
       x: extractStrictNumericBreakpoints(mapDef.x_axis, mapDef.cols),
       y: extractStrictNumericBreakpoints(mapDef.y_axis, mapDef.rows),
     },
   };
+}
+
+/**
+ * Formats matrix conversion and axis diagnostic notices into a single concise warning string.
+ */
+export function formatMapDiagnosticNotice(
+  matrixConversionError?: string | null,
+  xAxisNotice?: string | null,
+  yAxisNotice?: string | null
+): string | null {
+  const parts: string[] = [];
+  if (matrixConversionError) {
+    parts.push(`Matrix scaling error (raw values preserved): ${matrixConversionError}`);
+  }
+  if (xAxisNotice) {
+    parts.push(`X axis: ${xAxisNotice}`);
+  }
+  if (yAxisNotice) {
+    parts.push(`Y axis: ${yAxisNotice}`);
+  }
+  return parts.length > 0 ? parts.join(' | ') : null;
 }

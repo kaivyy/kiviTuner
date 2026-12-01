@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MapDef } from '../types/kivi';
+import type { AxisProvenance, MapDef } from '../types/kivi';
 import { useMapStore } from '../stores/useMapStore';
 import {
-  bridgeExtractMapMatrix,
+  bridgeExtractMapMatrixWithStatus,
   bridgeExtractMapRawMatrix,
   bridgeExtractOriginalMapMatrix,
   isDesktopApp,
 } from '../lib/tauriBridge';
-import { resolveEffectiveMapAxes } from '../lib/matrixRom';
+import { formatMapDiagnosticNotice, resolveEffectiveMapAxes } from '../lib/matrixRom';
 import type { CellWriteInput } from '../lib/bridge/windowBridge';
 
 export interface UseMapMatrixResult {
@@ -18,6 +18,12 @@ export interface UseMapMatrixResult {
   yLabels: (string | number)[];
   xAxisName: string;
   yAxisName: string;
+  xAxisProvenance: AxisProvenance;
+  yAxisProvenance: AxisProvenance;
+  xAxisNotice: string | null;
+  yAxisNotice: string | null;
+  conversionError: string | null;
+  diagnosticNotice: string | null;
   interpolationAxes: { x: number[] | null; y: number[] | null };
   error: string | null;
   onChangeMatrix: (next: number[][]) => void;
@@ -41,6 +47,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
   const activeMatrix = useMapStore((s) => s.activeMatrix);
   const storeBaseMatrix = useMapStore((s) => s.baseMatrix);
   const storeRawMatrix = useMapStore((s) => s.rawMatrix);
+  const storeConversionError = useMapStore((s) => s.matrixConversionError);
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
   const romLoaded = useMapStore((s) => s.romLoaded);
@@ -55,7 +62,8 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     matrix: number[][] | null;
     baseMatrix: number[][] | null;
     rawMatrix: number[][] | null;
-  }>({ key: '', matrix: null, baseMatrix: null, rawMatrix: null });
+    conversionError: string | null;
+  }>({ key: '', matrix: null, baseMatrix: null, rawMatrix: null, conversionError: null });
 
   const [matrixError, setMatrixError] = useState<string | null>(null);
   const reqSeqRef = useRef(0);
@@ -82,7 +90,13 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     if (!mapDef || !hasRom || isPrimarySelected) {
       if (!mapDef || !hasRom) {
         reqSeqRef.current += 1;
-        setExtracted({ key: '', matrix: null, baseMatrix: null, rawMatrix: null });
+        setExtracted({
+          key: '',
+          matrix: null,
+          baseMatrix: null,
+          rawMatrix: null,
+          conversionError: null,
+        });
         setMatrixError(null);
       }
       return;
@@ -94,31 +108,35 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     const run = async () => {
       try {
         if (desktop) {
-          const [matrix, stock, raw] = await Promise.all([
-            bridgeExtractMapMatrix(mapDef, null),
+          const [{ matrix, conversionError }, stock, raw] = await Promise.all([
+            bridgeExtractMapMatrixWithStatus(mapDef, null),
             bridgeExtractOriginalMapMatrix(mapDef, null),
             bridgeExtractMapRawMatrix(mapDef, null),
           ]);
           if (cancelled || seq !== reqSeqRef.current) return;
+          const resolved = matrix.length > 0 ? matrix : raw;
           setExtracted({
             key: extractKey,
-            matrix,
-            baseMatrix: stock ?? matrix.map((r) => [...r]),
+            matrix: resolved,
+            baseMatrix: stock ?? resolved.map((r) => [...r]),
             rawMatrix: raw,
+            conversionError,
           });
           return;
         }
-        const matrix = await bridgeExtractMapMatrix(mapDef, romData);
+        const { matrix, conversionError } = await bridgeExtractMapMatrixWithStatus(mapDef, romData);
         const stock = originalRomData
           ? await bridgeExtractOriginalMapMatrix(mapDef, originalRomData)
           : null;
         const raw = await bridgeExtractMapRawMatrix(mapDef, romData);
         if (cancelled || seq !== reqSeqRef.current) return;
+        const resolved = matrix.length > 0 ? matrix : raw;
         setExtracted({
           key: extractKey,
-          matrix,
-          baseMatrix: stock ?? matrix.map((r) => [...r]),
+          matrix: resolved,
+          baseMatrix: stock ?? resolved.map((r) => [...r]),
           rawMatrix: raw,
+          conversionError,
         });
       } catch (err) {
         console.warn('useMapMatrix extract error:', err);
@@ -149,7 +167,18 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     return extracted.key === extractKey ? extracted.rawMatrix : null;
   }, [mapDef, hasRom, isPrimarySelected, storeRawMatrix, extracted, extractKey]);
 
+  const resolvedConversionError = useMemo(() => {
+    if (!mapDef || !hasRom) return null;
+    if (isPrimarySelected) return storeConversionError;
+    return extracted.key === extractKey ? extracted.conversionError : null;
+  }, [mapDef, hasRom, isPrimarySelected, storeConversionError, extracted, extractKey]);
+
   const axes = useMemo(() => resolveEffectiveMapAxes(mapDef), [mapDef]);
+
+  const diagnosticNotice = useMemo(
+    () => formatMapDiagnosticNotice(resolvedConversionError, axes.xAxisNotice, axes.yAxisNotice),
+    [resolvedConversionError, axes.xAxisNotice, axes.yAxisNotice]
+  );
 
   const onChangeMatrix = useCallback(
     (next: number[][]) => {
@@ -160,6 +189,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
             matrix: resolvedMatrix,
             baseMatrix: resolvedBaseMatrix,
             rawMatrix: resolvedRawMatrix,
+            conversionError: resolvedConversionError,
           }
         : null;
       if (!isPrimarySelected) {
@@ -168,6 +198,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           matrix: next,
           baseMatrix: resolvedBaseMatrix,
           rawMatrix: resolvedRawMatrix,
+          conversionError: resolvedConversionError,
         });
       }
       setMatrixError(null);
@@ -179,7 +210,15 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           if (prevSnap) setExtracted(prevSnap);
         });
     },
-    [mapDef, isPrimarySelected, extractKey, resolvedMatrix, resolvedBaseMatrix, resolvedRawMatrix]
+    [
+      mapDef,
+      isPrimarySelected,
+      extractKey,
+      resolvedMatrix,
+      resolvedBaseMatrix,
+      resolvedRawMatrix,
+      resolvedConversionError,
+    ]
   );
 
   const onPatchCells = useCallback(
@@ -192,6 +231,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
               matrix: resolvedMatrix,
               baseMatrix: resolvedBaseMatrix,
               rawMatrix: resolvedRawMatrix,
+              conversionError: resolvedConversionError,
             }
           : null;
       if (!isPrimarySelected && resolvedMatrix) {
@@ -211,6 +251,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           matrix: patched,
           baseMatrix: resolvedBaseMatrix,
           rawMatrix: resolvedRawMatrix,
+          conversionError: resolvedConversionError,
         });
       }
       setMatrixError(null);
@@ -222,7 +263,15 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           if (prevSnap) setExtracted(prevSnap);
         });
     },
-    [mapDef, isPrimarySelected, resolvedMatrix, extractKey, resolvedBaseMatrix, resolvedRawMatrix]
+    [
+      mapDef,
+      isPrimarySelected,
+      resolvedMatrix,
+      extractKey,
+      resolvedBaseMatrix,
+      resolvedRawMatrix,
+      resolvedConversionError,
+    ]
   );
 
   const onPatchRawCells = useCallback(
@@ -235,6 +284,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
               matrix: resolvedMatrix,
               baseMatrix: resolvedBaseMatrix,
               rawMatrix: resolvedRawMatrix,
+              conversionError: resolvedConversionError,
             }
           : null;
       if (!isPrimarySelected && resolvedRawMatrix) {
@@ -254,6 +304,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           matrix: resolvedMatrix,
           baseMatrix: resolvedBaseMatrix,
           rawMatrix: patchedRaw,
+          conversionError: resolvedConversionError,
         });
       }
       setMatrixError(null);
@@ -265,7 +316,15 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
           if (prevSnap) setExtracted(prevSnap);
         });
     },
-    [mapDef, isPrimarySelected, resolvedMatrix, resolvedBaseMatrix, resolvedRawMatrix, extractKey]
+    [
+      mapDef,
+      isPrimarySelected,
+      resolvedMatrix,
+      resolvedBaseMatrix,
+      resolvedRawMatrix,
+      extractKey,
+      resolvedConversionError,
+    ]
   );
 
   const onPatchAxis = useCallback(
@@ -298,6 +357,12 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
     yLabels: axes.yLabels,
     xAxisName: axes.xAxisName,
     yAxisName: axes.yAxisName,
+    xAxisProvenance: axes.xAxisProvenance,
+    yAxisProvenance: axes.yAxisProvenance,
+    xAxisNotice: axes.xAxisNotice,
+    yAxisNotice: axes.yAxisNotice,
+    conversionError: resolvedConversionError,
+    diagnosticNotice,
     interpolationAxes: axes.interpolationAxes,
     error: matrixError,
     onChangeMatrix,

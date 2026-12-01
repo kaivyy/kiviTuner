@@ -126,6 +126,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
     yLabels,
     xAxisName,
     yAxisName,
+    diagnosticNotice,
     interpolationAxes,
     onChangeMatrix,
     onPatchCells,
@@ -223,6 +224,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           onChangeMatrix={onChangeMatrix}
           onPatchCells={onPatchCells}
           readOnly={Boolean(mapDef.read_only)}
+          diagnosticNotice={diagnosticNotice}
           palette={effectivePalette}
         />
       </div>
@@ -274,6 +276,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             xAxisDef={mapDef.x_axis ?? null}
             yAxisDef={mapDef.y_axis ?? null}
             onPatchAxis={onPatchAxis}
+            diagnosticNotice={diagnosticNotice}
             onCellDisplayModeChange={handleDisplayModeChange}
             onPaletteChange={handlePaletteChange}
             onRevertToOriginal={
@@ -326,6 +329,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             onChangeMatrix={onChangeMatrix}
             onPatchCells={onPatchCells}
             readOnly={Boolean(mapDef.read_only)}
+            diagnosticNotice={diagnosticNotice}
             palette={effectivePalette}
           />
         </div>
@@ -399,6 +403,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         xAxisDef={mapDef.x_axis ?? null}
         yAxisDef={mapDef.y_axis ?? null}
         onPatchAxis={onPatchAxis}
+        diagnosticNotice={diagnosticNotice}
         onCellDisplayModeChange={handleDisplayModeChange}
         onPaletteChange={handlePaletteChange}
         onRevertToOriginal={

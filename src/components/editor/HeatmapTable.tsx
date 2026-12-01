@@ -111,6 +111,7 @@ export interface HeatmapTableProps {
   actionRef?: React.RefObject<HeatmapTableHandle | null>;
   onRevertToOriginal?: (selection?: SelectionRange | null) => void;
   onEditMapProperties?: () => void;
+  diagnosticNotice?: string | null;
   fillHeight?: boolean;
 }
 
@@ -152,6 +153,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   actionRef,
   onRevertToOriginal,
   onEditMapProperties,
+  diagnosticNotice = null,
   fillHeight = false,
 }) => {
   const numRows = matrix.length;
@@ -869,6 +871,16 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onChangeDisplayMode={setDisplayMode}
         onChangePalette={setPalette}
       />
+
+      {diagnosticNotice && (
+        <div
+          data-testid="heatmap-diagnostic-notice"
+          role="status"
+          className="mx-2 my-1 rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-200"
+        >
+          {diagnosticNotice}
+        </div>
+      )}
 
       <HeatmapTableBody
         title={title}

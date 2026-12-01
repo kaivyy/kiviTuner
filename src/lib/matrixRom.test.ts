@@ -6,11 +6,13 @@ import {
   evaluateScaling,
   invertScaling,
   extractMatrixFromRom,
+  extractMatrixWithStatusFromRom,
   extractRawMatrixFromRom,
   writeMatrixToRom,
   writeCellsToRom,
   writeRawCellsToRom,
   revertMapCellsBytes,
+  isAxisRomEditable,
   generateAxisLabels,
   resolveDisplayAxisLabels,
   resolveEffectiveMapAxes,
@@ -281,4 +283,107 @@ test('extractMatrixFromRom & writeMatrixToRom honor cell_equations, <VAR> addres
   // (42 - 2) / 5 = 8; 45 / 5 = 9
   assert.strictEqual(updatedRom[0x00], 8);
   assert.strictEqual(updatedRom[0x01], 9);
+});
+
+test('Phase 1B: extractMatrixWithStatusFromRom preserves raw cells on scaling error and reports status', () => {
+  const rom = new Uint8Array([10, 0, 25]);
+  const mapDef: MapDef = {
+    id: 'div_zero_test',
+    name: 'DivZeroMap',
+    category: 'Fuel',
+    address: 0,
+    rows: 1,
+    cols: 3,
+    dtype: 'u8',
+    endian: 'little',
+    scaling: { equation: '100 / X', unit: '%', decimals: 1 },
+  };
+
+  const res = extractMatrixWithStatusFromRom(rom, mapDef);
+  assert.ok(res.conversionError !== null && res.conversionError.length > 0);
+  // Healthy cells converted (100/10=10, 100/25=4); failed cell preserves raw=0 rather than bogus calculated value
+  assert.deepStrictEqual(res.matrix, [[10, 0, 4]]);
+});
+
+test('Phase 1B: resolveEffectiveMapAxes keeps physical non-ascending labels, guards interpolation, and surfaces raw fallback on error', () => {
+  const nonAscMap: MapDef = {
+    id: 'non_asc',
+    name: 'NonAsc',
+    category: 'Fuel',
+    address: 0x100,
+    rows: 1,
+    cols: 4,
+    dtype: 'u8',
+    endian: 'little',
+    scaling: { equation: 'X', unit: '', decimals: 1 },
+    x_axis: {
+      address: 0x20,
+      length: 4,
+      dtype: 'u8',
+      endian: 'little',
+      scaling: { equation: 'X', unit: 'TP', decimals: 1 },
+      values: [100, 80, 80, 40],
+      labels: ['100.0', '80.0', '80.0', '40.0'],
+      source: 'internal_pure',
+      provenance: 'rom_backed',
+    },
+    y_axis: {
+      address: 0,
+      length: 1,
+      dtype: 'u8',
+      endian: 'little',
+      scaling: { equation: 'X', unit: '', decimals: 0 },
+      values: [],
+      source: 'external',
+      provenance: 'virtual',
+    },
+  };
+
+  const effNonAsc = resolveEffectiveMapAxes(nonAscMap);
+  assert.deepStrictEqual(effNonAsc.xLabels, ['100.0', '80.0', '80.0', '40.0']);
+  assert.strictEqual(effNonAsc.interpolationAxes.x, null);
+  assert.strictEqual(effNonAsc.xAxisProvenance, 'rom_backed');
+  assert.strictEqual(effNonAsc.yAxisProvenance, 'virtual');
+  assert.strictEqual(effNonAsc.xAxisNotice, null);
+  assert.strictEqual(effNonAsc.yAxisNotice, null);
+
+  const errMap: MapDef = {
+    ...nonAscMap,
+    cols: 2,
+    x_axis: {
+      address: 0x40,
+      length: 2,
+      dtype: 'u8',
+      endian: 'little',
+      scaling: { equation: '100 / X', unit: '%', decimals: 1 },
+      values: [],
+      raw_values: [10, 0],
+      labels: [],
+      conversion_error: "scaling '100 / X' failed at index 1: Division by zero",
+      state_reason: "scaling '100 / X' failed at index 1: Division by zero",
+      source: 'internal_pure',
+      provenance: 'rom_backed',
+    },
+  };
+  const effErr = resolveEffectiveMapAxes(errMap);
+  assert.deepStrictEqual(effErr.xLabels, ['10', '0']);
+  assert.strictEqual(effErr.xAxisName, 'X (raw)');
+  assert.match(effErr.xAxisNotice ?? '', /showing raw ROM breakpoints/i);
+
+  assert.strictEqual(isAxisRomEditable(nonAscMap.x_axis), true);
+  assert.strictEqual(isAxisRomEditable(nonAscMap.y_axis), false);
+  assert.strictEqual(
+    isAxisRomEditable({
+      address: 0,
+      length: 4,
+      dtype: 'u8',
+      endian: 'little',
+      scaling: { equation: 'X', unit: '', decimals: 0 },
+      values: [10, 20, 30, 40],
+      source: 'external',
+      provenance: 'fixed',
+    }),
+    false
+  );
+  assert.strictEqual(isAxisRomEditable(null), false);
 });

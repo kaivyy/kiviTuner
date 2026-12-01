@@ -307,7 +307,8 @@ export function damosEntryToMapDef(entry: DamosEntrySummary, baseAddress = 0): M
     rows,
     cols,
     dtype: bitsSignedToDtype(bits, entry.is_signed),
-    endian: 'little',
+    endian: entry.endian === 'big' ? 'big' : 'little',
+    column_major: entry.column_major ?? false,
     scaling: {
       equation: entry.equation?.trim() || 'X',
       unit: entry.unit || '',

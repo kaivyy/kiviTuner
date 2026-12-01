@@ -12,6 +12,7 @@ const MODERN_FMT_MIN: u32 = 200;
 const SENTINEL_A: u32 = 0xFADE_CAFE;
 const SENTINEL_B: u32 = 0xCAFE_AFFE;
 const POSTZIP_HDR: u32 = 0x9863_8811;
+const LEGACY_DATA_MAGIC: u32 = 0x9872_8833;
 const M1: u32 = 0x4200_7899;
 
 const DESC_PRE_OFF: usize = 20;
@@ -391,32 +392,47 @@ fn find_segments(buf: &[u8]) -> Vec<OlsSegment> {
     segs
 }
 
-fn legacy_segments(buf: &[u8]) -> Vec<OlsSegment> {
+/// Parses the `M1` (`0x42007899`) legacy version table when present.
+///
+/// Returns `(segments, has_validated_magic_marker)`. Real WinOLS `.ols` files point `vstart`
+/// directly to `LEGACY_DATA_MAGIC` (`0x98728833`), with version images starting at `vstart + 4`
+/// (`flash_base = 0`), whereas synthetic fixtures without the marker store `vstart` relative to
+/// `m1 + 4`.
+fn legacy_segments(buf: &[u8]) -> (Vec<OlsSegment>, bool) {
     let Some(m1) = find_u32_le(buf, M1, 0) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     if m1 < 12 || m1 + 8 > buf.len() {
-        return Vec::new();
+        return (Vec::new(), false);
     }
     let hdr = m1 - 12;
     let nver = rd32(buf, hdr).saturating_add(1);
     let vstart = rd32(buf, hdr + 4) as usize;
     let vrec = rd32(buf, hdr + 8);
     if nver == 0 || nver > 64 || vrec == 0 || vrec > 64 * 1024 * 1024 {
-        return Vec::new();
+        return (Vec::new(), false);
     }
-    let data_start = m1 + 4 + vstart.min(buf.len() - (m1 + 4));
-    (0..nver as usize)
+    let total_rom_bytes = (nver as usize).saturating_mul(vrec as usize);
+    let has_magic_marker = vstart.saturating_add(4) <= buf.len()
+        && rd32(buf, vstart) == LEGACY_DATA_MAGIC
+        && vstart + 4 + total_rom_bytes <= buf.len();
+    let data_start = if has_magic_marker {
+        vstart + 4
+    } else {
+        m1 + 4 + vstart.min(buf.len() - (m1 + 4))
+    };
+    let segs = (0..nver as usize)
         .map(|i| OlsSegment {
             is_primary: i == 0,
-            flash_base: (data_start + i * vrec as usize) as u32,
+            flash_base: 0,
             flash_size: vrec,
             hash: 0,
             framing_bytes: 0,
             data_start: data_start + i * vrec as usize,
             proj_tag: String::new(),
         })
-        .collect()
+        .collect();
+    (segs, has_magic_marker)
 }
 
 fn assemble_rom(buf: &[u8], segs: &[OlsSegment]) -> (Vec<u8>, u32) {
@@ -544,36 +560,19 @@ fn read_axis(buf: &[u8], start: usize, schema: u32, expected_sz: usize) -> Optio
     Some((ax, c.off))
 }
 
-fn classify_dims(kt: u32, a276: u32, a280: u32, mut a396: u32, mut a400: u32) -> (usize, usize) {
-    let mut x276 = if a276 > DIM_A276_MAX { 0 } else { a276 };
-    if a396 > DIM_A396_MAX { a396 = 0; }
-    if a400 > DIM_A400_MAX { a400 = 0; }
+/// Resolves `(nx, ny)` = `(X/cols count, Y/rows count)` directly from `a276` and `a280`, ignoring
+/// schema>=200 `_z_et`/`_z_org` metadata stored in `a396`/`a400`.
+fn classify_dims(kt: u32, a276: u32, a280: u32, _a396: u32, _a400: u32) -> (usize, usize) {
+    let x276 = if a276 > DIM_A276_MAX { 0 } else { a276 };
+    let y280 = if a280 > DIM_A276_MAX { 0 } else { a280 };
     if kt == 1 || kt == 2 {
         return (1, 1);
     }
     if kt == 3 {
-        let x = if a396 > 0 {
-            a396
-        } else {
-            let m = x276.max(a280);
-            if m > 0 { m } else { 1 }
-        };
-        return (x as usize, 1);
+        let len = x276.max(y280).max(1);
+        return (len as usize, 1);
     }
-    if kt == 5 {
-        if a400 > 0 || a396 > 0 {
-            return (a400.max(1) as usize, a396.max(1) as usize);
-        }
-        return (a280.max(1) as usize, x276.max(1) as usize);
-    }
-    if a400 > 0 && a396 > 0 {
-        return (a400 as usize, a396 as usize);
-    }
-    if a280 > 0 || x276 > 0 {
-        x276 = x276.max(1);
-        return (a280.max(1) as usize, x276 as usize);
-    }
-    (1, 1)
+    (x276.max(1) as usize, y280.max(1) as usize)
 }
 
 fn is_envelope_string(s: &str) -> bool {
@@ -670,9 +669,9 @@ fn parse_map(buf: &[u8], off: usize, hard_limit: usize, schema: u32) -> Option<(
         c.off += 16;
     }
 
-    let (y_axis, next_y) = read_axis(buf, c.off, schema, y_sz)?;
-    let (x_axis, next_x) = read_axis(buf, next_y, schema, x_sz)?;
-    c.off = next_x;
+    let (x_axis, next_x) = read_axis(buf, c.off, schema, x_sz)?;
+    let (y_axis, next_y) = read_axis(buf, next_x, schema, y_sz)?;
+    c.off = next_y;
 
     let trailer_end = (c.off + 0x800).min(hard_limit).min(buf.len());
     let trailer = buf[c.off..trailer_end]
@@ -717,7 +716,7 @@ fn parse_map(buf: &[u8], off: usize, hard_limit: usize, schema: u32) -> Option<(
         data_signed: if cell_dt != 0 { cell_signed } else { (cb == 1 && cell_bits == 10) || offset < 0.0 },
         cell_big_endian: is_be_dtype(cell_dt),
         cell_data_type: cell_dt,
-        column_major: true,
+        column_major: false,
         has_scaling: (scale != 0.0 && scale != 1.0) || offset != 0.0,
         scale: if scale != 0.0 { scale } else { 1.0 },
         offset,
@@ -830,10 +829,15 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
     let meta_off = if schema >= MODERN_FMT_MIN { 0x18 } else { 0x14 };
     let metadata = parse_metadata(data, meta_off, schema, &mut warnings);
 
+    let (legacy_segs, has_valid_m1_magic) = legacy_segments(data);
     let is_modern = schema >= MODERN_FMT_MIN;
-    let found_modern = if is_modern { find_segments(data) } else { Vec::new() };
+    let found_modern = if has_valid_m1_magic || !is_modern {
+        Vec::new()
+    } else {
+        find_segments(data)
+    };
     let used_legacy = found_modern.is_empty();
-    let segs = if used_legacy { legacy_segments(data) } else { found_modern };
+    let segs = if used_legacy { legacy_segs } else { found_modern };
 
     let mut versions = Vec::new();
     if used_legacy {
@@ -935,11 +939,14 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
     let mut off = 0x180usize.min(rend);
     while off + 8 < rend {
         if let Some((mut m, next)) = parse_map(data, off, rend, schema) {
-            if let Some(v0) = versions.first() {
-                if m.address >= v0.base_address
-                    && (m.address - v0.base_address) as usize <= v0.rom_data.len()
-                {
-                    m.address -= v0.base_address;
+            if !used_legacy {
+                if let Some(v0) = versions.first() {
+                    if v0.base_address > 0
+                        && m.address >= v0.base_address
+                        && (m.address - v0.base_address) as usize <= v0.rom_data.len()
+                    {
+                        m.address -= v0.base_address;
+                    }
                 }
             }
             maps.push(m);

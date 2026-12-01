@@ -59,10 +59,11 @@ pub(super) fn normalize_unique_id(s: &str) -> String {
     trimmed.to_ascii_lowercase()
 }
 
-/// Extracts strictly increasing numeric axis breakpoints from XDF `<LABEL>` metadata.
+/// Extracts numeric axis breakpoints from XDF `<LABEL>` metadata while preserving 1-point,
+/// constant, decreasing, repeated-breakpoint, and valid non-monotonic lookup axes.
 pub(super) fn extract_axis_breakpoints(labels: &[(usize, String)], indexcount: Option<usize>) -> Vec<f64> {
     let count = match indexcount {
-        Some(n) if n >= 2 && n <= MAX_AXIS_POINTS => n,
+        Some(n) if n >= 1 && n <= MAX_AXIS_POINTS => n,
         _ => return Vec::new(),
     };
 
@@ -85,16 +86,7 @@ pub(super) fn extract_axis_breakpoints(labels: &[(usize, String)], indexcount: O
         ordered[*idx] = Some(parsed);
     }
 
-    let values: Vec<f64> = match ordered.into_iter().collect::<Option<Vec<f64>>>() {
-        Some(v) => v,
-        None => return Vec::new(),
-    };
-
-    if !values.windows(2).all(|w| w[1] > w[0]) {
-        return Vec::new();
-    }
-
-    values
+    ordered.into_iter().collect::<Option<Vec<f64>>>().unwrap_or_default()
 }
 
 /// Builds literal string axis labels (preserving descending, non-monotonic, text, or 16k+ values).

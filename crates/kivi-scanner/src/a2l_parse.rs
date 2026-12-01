@@ -88,6 +88,7 @@ pub struct A2lAxisPts {
     pub name: String,
     pub description: String,
     pub address: u32,
+    pub address_extension: Option<u32>,
     pub input_quantity: String,
     pub deposit: String,
     pub max_diff: f64,
@@ -108,6 +109,8 @@ pub struct A2lMemorySegment {
     pub attribute: String,
     pub address: u32,
     pub size: u32,
+    pub offsets: Vec<i64>,
+    pub address_extension: Option<u32>,
 }
 
 /// Top-level `/begin RECORD_LAYOUT ... /end RECORD_LAYOUT` block.
@@ -155,6 +158,8 @@ pub struct A2lCharacteristic {
     pub kind: A2lCharacteristicType,
     /// Absolute address in the ECU image.
     pub address: u32,
+    /// Optional ASAP2 `ECU_ADDRESS_EXTENSION` segment/page selector.
+    pub address_extension: Option<u32>,
     /// `RECORD_LAYOUT` identifier.
     pub record_layout: String,
     /// Name of the `COMPU_METHOD` that converts raw to physical.
@@ -169,10 +174,13 @@ pub struct A2lCharacteristic {
 
 impl A2lCharacteristic {
     /// Returns `(rows, cols)` for a `MAP`, `CURVE`, or `VAL_BLK`.
+    ///
+    /// Per ASAM MCD-2 MC (ASAP2), a `MAP`'s first `AXIS_DESCR` is the X axis (`cols`)
+    /// and its second `AXIS_DESCR` is the Y axis (`rows`).
     pub fn dimensions(&self) -> Option<(usize, usize)> {
         match self.kind {
             A2lCharacteristicType::Map if self.axes.len() >= 2 => {
-                Some((self.axes[0].max_axis_points, self.axes[1].max_axis_points))
+                Some((self.axes[1].max_axis_points, self.axes[0].max_axis_points))
             }
             A2lCharacteristicType::Curve if !self.axes.is_empty() => {
                 Some((1, self.axes[0].max_axis_points))
@@ -444,18 +452,34 @@ impl A2lDocument {
         if best_hits == 0 {
             return None;
         }
-        let end = (base as u64)
+        let mut segments = Vec::new();
+        let win_end = (base as u64)
             .saturating_add(rom_len_u64.saturating_sub(1))
             .min(u32::MAX as u64) as u32;
+        for seg in &flash_segs {
+            if matches!(seg.prg_type.as_str(), "RESERVED") {
+                continue;
+            }
+            let s_end = (seg.address as u64)
+                .saturating_add((seg.size as u64).saturating_sub(1))
+                .min(u32::MAX as u64) as u32;
+            if seg.address >= base && s_end <= win_end {
+                segments.push(MemorySegmentRule {
+                    name: format!("A2L {} ({}/{})", seg.name, seg.prg_type, seg.memory_type),
+                    cpu_start_address: seg.address,
+                    cpu_end_address: s_end,
+                    raw_file_offset: seg.address.saturating_sub(base),
+                });
+            }
+        }
+        segments.push(MemorySegmentRule {
+            name: format!("A2L MEMORY_SEGMENT image window @0x{base:08X}"),
+            cpu_start_address: base,
+            cpu_end_address: win_end,
+            raw_file_offset: 0,
+        });
 
-        Some(MemoryAddressTranslator {
-            segments: vec![MemorySegmentRule {
-                name: format!("A2L MEMORY_SEGMENT image window @0x{base:08X}"),
-                cpu_start_address: base,
-                cpu_end_address: end,
-                raw_file_offset: 0,
-            }],
-        })
+        Some(MemoryAddressTranslator { segments })
     }
 
     pub fn record_layout_for(&self, name: &str) -> Option<&A2lRecordLayout> {
@@ -501,12 +525,23 @@ impl A2lDocument {
             let eff = bo.or(self.default_byte_order).unwrap_or(A2lByteOrder::MsbLast);
             if eff.is_little_endian() { Endian::Little } else { Endian::Big }
         };
-        let to_file_off = |addr: u32| -> usize {
-            translator
-                .and_then(|t| kivi_core::address_translation::cpu_to_raw(t, addr).ok())
-                .filter(|tr| !tr.is_identity_fallback)
-                .map(|tr| tr.value)
-                .unwrap_or(addr) as usize
+        let to_file_off = |addr: u32, addr_ext: Option<u32>| -> usize {
+            let resolve = |cand: u32| {
+                translator
+                    .and_then(|t| kivi_core::address_translation::cpu_to_raw(t, cand).ok())
+                    .filter(|tr| !tr.is_identity_fallback)
+                    .map(|tr| tr.value)
+            };
+            if let Some(off) = resolve(addr) {
+                return off as usize;
+            }
+            if let Some(ext) = addr_ext.filter(|&e| e > 0) {
+                if addr <= 0xFFFF {
+                    let extended = (ext << 16) | addr;
+                    return resolve(extended).unwrap_or(extended) as usize;
+                }
+            }
+            addr as usize
         };
         let make_scaling = |conv_name: &str| -> Scaling {
             if let Some(cm) = self.conversion_for(conv_name) {
@@ -526,7 +561,7 @@ impl A2lDocument {
             let dtype = a2l_dtype(rl.and_then(|r| r.fnc_datatype.as_deref()));
             let endian = to_endian(ch.byte_order);
             let category = self.category_for_characteristic(&ch.name);
-            let mut z_address = to_file_off(ch.address);
+            let mut z_address = to_file_off(ch.address, ch.address_extension);
             let scaling = make_scaling(&ch.conversion);
 
             match ch.kind {
@@ -570,8 +605,8 @@ impl A2lDocument {
                                 .iter()
                                 .map(|v| format!("{:.*}", dec, v))
                                 .collect();
-                            let monotonic = scaled_vals.len() >= 2
-                                && scaled_vals.windows(2).all(|w| w[1] > w[0]);
+                            let fix_dt = infer_fix_axis_dtype(ax, rl, prefer_y, &a2l_dtype);
+                            let fix_end = to_endian(ax.byte_order.or(ch.byte_order));
                             return Some(AxisDef {
                                 address: 0,
                                 length: if scaled_vals.is_empty() {
@@ -579,10 +614,10 @@ impl A2lDocument {
                                 } else {
                                     scaled_vals.len()
                                 },
-                                dtype: DType::U16,
-                                endian,
+                                dtype: fix_dt,
+                                endian: fix_end,
                                 scaling: ax_scaling,
-                                values: if monotonic { scaled_vals } else { Vec::new() },
+                                values: scaled_vals,
                                 source: AxisSource::External,
                                 labels,
                                 ..Default::default()
@@ -601,16 +636,28 @@ impl A2lDocument {
                                 .or_else(|| rl.and_then(|r| r.axis_x_datatype.as_deref()))
                         };
                         let ax_dt = a2l_dtype(ax_dt_token);
-                        let ax_end = to_endian(ax.byte_order.or_else(|| ref_pts.and_then(|p| p.byte_order)));
-                        let mut ax_addr = ref_pts.map(|p| to_file_off(p.address)).unwrap_or(0);
+                        let ax_end = to_endian(if let Some(rp) = ref_pts {
+                            ax.byte_order.or(rp.byte_order)
+                        } else {
+                            ax.byte_order.or(ch.byte_order)
+                        });
+                        let mut ax_addr = ref_pts
+                            .map(|p| to_file_off(p.address, p.address_extension))
+                            .unwrap_or(0);
                         if let (Some(_), Some(ar)) = (ref_pts, ax_rl) {
-                            if let (Some(cnt_pos), Some(pts_pos)) = (ar.no_axis_pts_x_position, ar.axis_x_position) {
-                                if cnt_pos < pts_pos {
-                                    ax_addr = ax_addr.saturating_add(
-                                        A2lRecordLayout::element_bytes(ar.no_axis_pts_x_datatype.as_deref())
-                                            .unwrap_or(1),
-                                    );
+                            let header_bytes = match (ar.no_axis_pts_x_position, ar.axis_x_position) {
+                                (Some(cnt_pos), Some(pts_pos)) if cnt_pos < pts_pos => {
+                                    A2lRecordLayout::element_bytes(ar.no_axis_pts_x_datatype.as_deref())
                                 }
+                                _ => match (ar.no_axis_pts_y_position, ar.axis_y_position) {
+                                    (Some(cnt_pos), Some(pts_pos)) if cnt_pos < pts_pos => {
+                                        A2lRecordLayout::element_bytes(ar.no_axis_pts_y_datatype.as_deref())
+                                    }
+                                    _ => None,
+                                },
+                            };
+                            if let Some(hb) = header_bytes {
+                                ax_addr = ax_addr.saturating_add(hb);
                             }
                         }
                         let source = if ax_addr > 0 || ref_pts.is_some() || ax.attribute == "STD_AXIS" {
@@ -630,7 +677,7 @@ impl A2lDocument {
                         })
                     };
                     let (mut x_axis, mut y_axis) = if ch.axes.len() >= 2 {
-                        (make_axis(ch.axes.get(1), false), make_axis(ch.axes.first(), true))
+                        (make_axis(ch.axes.first(), false), make_axis(ch.axes.get(1), true))
                     } else {
                         (make_axis(ch.axes.first(), false), None)
                     };
@@ -713,6 +760,59 @@ impl A2lDocument {
             }
         }
         defs
+    }
+}
+
+fn infer_fix_axis_dtype(
+    ax: &A2lAxisDescr,
+    rl: Option<&A2lRecordLayout>,
+    prefer_y: bool,
+    a2l_dtype: &dyn Fn(Option<&str>) -> kivi_core::types::DType,
+) -> kivi_core::types::DType {
+    use kivi_core::types::DType;
+
+    let rl_dt = rl.and_then(|r| {
+        if prefer_y {
+            r.axis_y_datatype.as_deref()
+        } else {
+            r.axis_x_datatype.as_deref()
+        }
+    });
+    if rl_dt.is_some() {
+        return a2l_dtype(rl_dt);
+    }
+
+    if !ax.fix_axis_values.is_empty() {
+        let has_float = ax
+            .fix_axis_values
+            .iter()
+            .any(|v| (v - v.round()).abs() > 1e-6);
+        if has_float {
+            return DType::F32;
+        }
+        let lo = ax.fix_axis_values.iter().copied().fold(f64::INFINITY, f64::min);
+        let hi = ax.fix_axis_values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        return if lo < 0.0 {
+            if lo >= i8::MIN as f64 && hi <= i8::MAX as f64 {
+                DType::I8
+            } else if lo >= i16::MIN as f64 && hi <= i16::MAX as f64 {
+                DType::I16
+            } else {
+                DType::I32
+            }
+        } else if hi <= u8::MAX as f64 {
+            DType::U8
+        } else if hi <= u16::MAX as f64 {
+            DType::U16
+        } else {
+            DType::U32
+        };
+    }
+
+    if ax.lower_limit < 0.0 {
+        DType::I16
+    } else {
+        DType::U16
     }
 }
 

@@ -258,3 +258,114 @@ test('xdfParser extended parity: parses full header, constants 0x10/0x20, z visl
   assert.strictEqual(defs.maps[0].vis_level, 7);
   assert.strictEqual(defs.maps[0].inline_lookup?.id, 'inl_t');
 });
+
+test('xdfParser Phase 1B: CP1252 decode, _type="1", virtual axis isolation, non-monotonic preservation, broken scaling, unresolved links', () => {
+  const rom = new Uint8Array(0x100);
+  // Sentinel non-zero bytes at offset 0x00 to catch accidental 0x00 reads
+  rom[0x00] = 0x55;
+  rom[0x01] = 0x66;
+  rom[0x02] = 0x77;
+  rom[0x03] = 0x88;
+  // Decreasing/repeated u8 breakpoints at 0x20..0x24: [100, 80, 80, 40]
+  rom.set([100, 80, 80, 40], 0x20);
+  // Single-point u8 breakpoint at 0x30: [42]
+  rom[0x30] = 42;
+  // Broken scaling u8 breakpoints at 0x40..0x42: [10, 0]
+  rom.set([10, 0], 0x40);
+
+  const latin1XmlText = `<XDFFORMAT version="1.70">
+    <XDFHEADER>
+      <deftitle>Coolant Temp (\xB0C) Test</deftitle>
+    </XDFHEADER>
+    <XDFTABLE uniqueid="0x10">
+      <title>NonMonotonic _type1 (\xB0C)</title>
+      <XDFAXIS id="x">
+        <EMBEDDEDDATA mmedaddress="0x20" mmedelementsizebits="8" mmedcolcount="4" />
+        <indexcount>4</indexcount>
+        <embedinfo _type="1" />
+        <units>\xB0C</units>
+        <decimalpl>1</decimalpl>
+        <MATH equation="X * 0.5" />
+      </XDFAXIS>
+      <XDFAXIS id="y">
+        <EMBEDDEDDATA />
+        <indexcount>3</indexcount>
+        <MATH equation="X" />
+      </XDFAXIS>
+      <XDFAXIS id="z">
+        <EMBEDDEDDATA mmedaddress="0x50" mmedelementsizebits="8" mmedrowcount="3" mmedcolcount="4" />
+        <MATH equation="X" />
+      </XDFAXIS>
+    </XDFTABLE>
+    <XDFTABLE uniqueid="0x11">
+      <title>SinglePoint And BrokenAndUnresolved</title>
+      <XDFAXIS id="x">
+        <EMBEDDEDDATA mmedaddress="0x30" mmedelementsizebits="8" mmedcolcount="1" />
+        <indexcount>1</indexcount>
+        <embedinfo type="1" />
+        <MATH equation="X * 2" />
+      </XDFAXIS>
+      <XDFAXIS id="y">
+        <embedinfo type="3" linkobjid="0xDEAD" />
+        <indexcount>2</indexcount>
+        <MATH equation="X" />
+      </XDFAXIS>
+      <XDFAXIS id="z">
+        <EMBEDDEDDATA mmedaddress="0x70" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="1" />
+        <MATH equation="X" />
+      </XDFAXIS>
+    </XDFTABLE>
+    <XDFTABLE uniqueid="0x12">
+      <title>BrokenScalingAxis</title>
+      <XDFAXIS id="x">
+        <EMBEDDEDDATA mmedaddress="0x40" mmedelementsizebits="8" mmedcolcount="2" />
+        <indexcount>2</indexcount>
+        <embedinfo type="1" />
+        <MATH equation="100 / X" />
+      </XDFAXIS>
+      <XDFAXIS id="z">
+        <EMBEDDEDDATA mmedaddress="0x80" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="2" />
+        <MATH equation="X" />
+      </XDFAXIS>
+    </XDFTABLE>
+  </XDFFORMAT>`;
+
+  // Encode single-byte Windows-1252 bytes directly (0xB0 preserved as raw byte 0xB0)
+  const rawBytes = new Uint8Array(latin1XmlText.length);
+  for (let i = 0; i < latin1XmlText.length; i++) {
+    rawBytes[i] = latin1XmlText.charCodeAt(i) & 0xff;
+  }
+
+  const defs = parseXdfBytesFull(rawBytes);
+  assert.ok(defs.header?.title?.includes('\u00B0C'));
+  assert.strictEqual(defs.maps[0].x_axis?.scaling.unit, '\u00B0C');
+
+  const hydrated = hydrateMapsAxesFromRom(defs.maps, rom);
+
+  // Table 0x10: _type="1" + non-ascending/repeated axis preserves values & raw_values;
+  // virtual Y axis (<EMBEDDEDDATA /> without address) stays empty and unhydrated from 0x00!
+  const t0 = hydrated[0];
+  assert.strictEqual(t0.x_axis?.provenance, 'rom_backed');
+  assert.deepStrictEqual(t0.x_axis?.raw_values, [100, 80, 80, 40]);
+  assert.deepStrictEqual(t0.x_axis?.values, [50, 40, 40, 20]);
+  assert.deepStrictEqual(t0.x_axis?.labels, ['50.0', '40.0', '40.0', '20.0']);
+  assert.strictEqual(t0.y_axis?.provenance, 'virtual');
+  assert.strictEqual(t0.y_axis?.values?.length ?? 0, 0);
+  assert.strictEqual(t0.y_axis?.raw_values?.length ?? 0, 0);
+
+  // Table 0x11: 1-pt ROM axis preserves physical value; unresolved linkobjid -> missing (no 0x00 read)
+  const t1 = hydrated[1];
+  assert.strictEqual(t1.x_axis?.provenance, 'rom_backed');
+  assert.deepStrictEqual(t1.x_axis?.raw_values, [42]);
+  assert.deepStrictEqual(t1.x_axis?.values, [84]);
+  assert.strictEqual(t1.y_axis?.provenance, 'missing');
+  assert.match(t1.y_axis?.state_reason ?? '', /unresolved linked table/i);
+  assert.strictEqual(t1.y_axis?.values?.length ?? 0, 0);
+
+  // Table 0x12: broken scaling preserves raw_values, clears values, sets conversion_error
+  const t2 = hydrated[2];
+  assert.strictEqual(t2.x_axis?.provenance, 'rom_backed');
+  assert.deepStrictEqual(t2.x_axis?.raw_values, [10, 0]);
+  assert.strictEqual(t2.x_axis?.values?.length ?? 0, 0);
+  assert.ok((t2.x_axis?.conversion_error ?? '').length > 0);
+});

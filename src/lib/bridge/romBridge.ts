@@ -3,6 +3,7 @@ import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import { computeMd5Hex, computeSha1Hex, computeSha256Hex } from '../crypto/hashes.ts';
 import {
   extractMatrixFromRom,
+  extractMatrixWithStatusFromRom,
   extractRawMatrixFromRom,
   writeMatrixToRom,
 } from '../matrixRom.ts';
@@ -174,6 +175,36 @@ export async function bridgeExtractMapMatrix(
     }
   }
   return romData ? extractMatrixFromRom(romData, mapDef) : [];
+}
+
+export interface BridgeMatrixExtractionResult {
+  matrix: number[][];
+  conversionError: string | null;
+}
+
+/**
+ * Extracts 2D matrix plus conversion/bounds error status for a given map definition.
+ * Unlike {@link bridgeExtractMapMatrix}, propagates scaling/IPC failure reasons explicitly.
+ */
+export async function bridgeExtractMapMatrixWithStatus(
+  mapDef: MapDef,
+  romData: Uint8Array | null
+): Promise<BridgeMatrixExtractionResult> {
+  if (isDesktopApp()) {
+    try {
+      const matrix = await invoke<number[][]>('extract_map_matrix', { mapDef });
+      return { matrix, conversionError: null };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+      if (romData) {
+        return extractMatrixWithStatusFromRom(romData, mapDef);
+      }
+      return { matrix: [], conversionError: msg };
+    }
+  }
+  return romData
+    ? extractMatrixWithStatusFromRom(romData, mapDef)
+    : { matrix: [], conversionError: null };
 }
 
 /**
