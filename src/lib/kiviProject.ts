@@ -11,6 +11,10 @@ import type {
   XdfIncludeDef,
   XdfMergeDef,
 } from '../types/kivi.ts';
+import {
+  normalizeBlindReviewList,
+  type BlindCandidateReviewRecord,
+} from './blindReviewModel.ts';
 import type { CoupledLink } from './coupledMaps.ts';
 
 export const KIVIPROJ_FORMAT_VERSION = 1;
@@ -63,6 +67,7 @@ export interface KiviProjectBundle {
   maps: MapDef[];
   coupled_links: CoupledLinkRecord[];
   xdf_meta?: KiviProjectXdfMeta | null;
+  blind_reviews?: BlindCandidateReviewRecord[];
 }
 
 export interface ProjectSnapshotResult {
@@ -201,6 +206,7 @@ export function buildKiviProjectBundleJson(args: {
   maps: MapDef[];
   coupledLinks: CoupledLink[];
   xdfMeta?: KiviProjectXdfMeta | null;
+  blindReviews?: BlindCandidateReviewRecord[];
 }): string {
   const lastCommitted =
     args.commits.length > 0
@@ -230,6 +236,9 @@ export function buildKiviProjectBundleJson(args: {
     maps: args.maps,
     coupled_links: serializeCoupledLinks(args.coupledLinks),
     ...(args.xdfMeta ? { xdf_meta: args.xdfMeta } : {}),
+    ...(args.blindReviews && args.blindReviews.length > 0
+      ? { blind_reviews: args.blindReviews }
+      : {}),
   };
   return JSON.stringify(bundle, null, 2);
 }
@@ -243,6 +252,7 @@ export function parseKiviProjectBundleJson(jsonStr: string): {
   maps: MapDef[];
   coupledLinks: CoupledLink[];
   xdfMeta: KiviProjectXdfMeta | null;
+  blindReviews: BlindCandidateReviewRecord[];
 } {
   const parsed = JSON.parse(jsonStr) as Partial<KiviProjectBundle>;
   if (parsed.format_version !== KIVIPROJ_FORMAT_VERSION) {
@@ -274,6 +284,7 @@ export function parseKiviProjectBundleJson(jsonStr: string): {
     maps: Array.isArray(parsed.maps) ? parsed.maps : [],
     coupledLinks: deserializeCoupledLinks(parsed.coupled_links),
     xdfMeta: parsed.xdf_meta ?? null,
+    blindReviews: normalizeBlindReviewList(parsed.blind_reviews),
   };
 }
 

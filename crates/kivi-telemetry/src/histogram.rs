@@ -61,25 +61,24 @@ impl HistogramTracer {
     }
 
     fn find_axis_index(axis: &[f64], val: f64) -> usize {
-        if axis.is_empty() {
+        if axis.is_empty() || !val.is_finite() {
             return 0;
         }
-        if val <= axis[0] {
-            return 0;
-        }
-        let n = axis.len();
-        if val >= axis[n - 1] {
-            return n - 1;
-        }
-        for i in 0..n - 1 {
-            if val >= axis[i] && val < axis[i + 1] {
-                // Return closer breakpoint index
-                let dist_left = (val - axis[i]).abs();
-                let dist_right = (axis[i + 1] - val).abs();
-                return if dist_left <= dist_right { i } else { i + 1 };
+        let mut best_idx = 0;
+        let mut best_dist = f64::INFINITY;
+        for (i, &bp) in axis.iter().enumerate() {
+            if !bp.is_finite() {
+                continue;
+            }
+            let dist = (bp - val).abs();
+            // Strictly `<` guarantees the lower index wins on equidistant ties,
+            // matching TypeScript `findNearestAxisIndex` across ascending & descending axes.
+            if dist < best_dist {
+                best_dist = dist;
+                best_idx = i;
             }
         }
-        n - 1
+        best_idx
     }
 
     /// Ingest a live sensor sample and update the corresponding cell statistics.
@@ -135,5 +134,25 @@ impl HistogramTracer {
         }
         self.last_hit_row = None;
         self.last_hit_col = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_axis_index_handles_ascending_descending_and_ties() {
+        let mut asc = HistogramTracer::new(vec![1000.0, 2000.0, 3000.0], vec![20.0, 40.0]);
+        assert_eq!(asc.locate_cell(1500.0, 30.0), (0, 0));
+        assert_eq!(asc.locate_cell(2600.0, 35.0), (2, 1));
+
+        let desc = HistogramTracer::new(vec![3000.0, 2000.0, 1000.0], vec![80.0, 40.0]);
+        assert_eq!(desc.locate_cell(1200.0, 45.0), (2, 1));
+        assert_eq!(desc.locate_cell(2500.0, 60.0), (0, 0));
+
+        let (r, c) = asc.ingest_sample(1500.0, 30.0, 14.5);
+        assert_eq!((r, c), (0, 0));
+        assert_eq!(asc.cells[0][0].hit_count, 1);
     }
 }

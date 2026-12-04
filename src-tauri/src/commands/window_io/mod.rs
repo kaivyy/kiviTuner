@@ -1,7 +1,7 @@
 mod coupled_resample;
 mod patching;
 mod session;
-mod types;
+pub(crate) mod types;
 
 #[cfg(test)]
 mod tests;
@@ -23,8 +23,8 @@ pub use session::{
     get_rom_delta_ledger_inner, get_rom_session_summary_inner, get_undo_status_inner,
     get_workspace_maps_inner, open_rom_document_bytes_inner, read_original_rom_window_inner,
     read_rom_window_inner, redo_rom_edit_inner, rename_rom_document_inner, save_bin_file_inner,
-    search_rom_pattern_inner, switch_rom_document_inner, sync_workspace_maps_inner,
-    undo_rom_edit_inner,
+    search_rom_masked_pattern_inner, search_rom_pattern_inner, switch_rom_document_inner,
+    sync_workspace_maps_inner, undo_rom_edit_inner,
 };
 pub(crate) use types::now_epoch_ms;
 pub use types::{
@@ -231,6 +231,21 @@ pub fn search_rom_pattern(
     state: State<'_, AppState>,
 ) -> Result<RomSearchResult, String> {
     search_rom_pattern_inner(
+        &pattern,
+        start_offset.unwrap_or(0),
+        max_hits.unwrap_or(256),
+        &state,
+    )
+}
+
+#[tauri::command]
+pub fn search_rom_masked_pattern(
+    pattern: String,
+    start_offset: Option<usize>,
+    max_hits: Option<usize>,
+    state: State<'_, AppState>,
+) -> Result<RomSearchResult, String> {
+    search_rom_masked_pattern_inner(
         &pattern,
         start_offset.unwrap_or(0),
         max_hits.unwrap_or(256),

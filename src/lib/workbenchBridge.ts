@@ -5,7 +5,7 @@
  * keep-CRC), matrix selection edits, interpolation, and conversion solvers.
  */
 
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './tauriBridge.ts';
 import { isMissingTauriHandlerError } from './bridge/romBridge.ts';
 import {
@@ -14,7 +14,7 @@ import {
   type SpecificityTier,
   validateClassifierDbLocal,
 } from './ruleMatchingContract.ts';
-import type { ScanProgressEvent, UndoStatus } from './bridge/windowBridge.ts';
+import type { UndoStatus } from './bridge/windowBridge.ts';
 import type {
   ConstantDef,
   DType,
@@ -325,28 +325,6 @@ export async function bridgeBlindAutomapV2(
     include32bit,
     maxTables: maxTables ?? null,
     includeFlat: includeFlat ?? false,
-  });
-}
-
-export async function bridgeBlindAutomapV2Stream(
-  options: {
-    includeCurves: boolean;
-    include8bit: boolean;
-    include32bit: boolean;
-    maxTables?: number;
-    includeFlat?: boolean;
-  },
-  onProgress: (event: ScanProgressEvent) => void
-): Promise<BlindTable[] | null> {
-  if (!isDesktopApp()) return null;
-  const channel = new Channel<ScanProgressEvent>(onProgress);
-  return await invoke<BlindTable[]>('blind_automap_v2_stream', {
-    includeCurves: options.includeCurves,
-    include8bit: options.include8bit,
-    include32bit: options.include32bit,
-    maxTables: options.maxTables ?? null,
-    includeFlat: options.includeFlat ?? false,
-    onProgress: channel,
   });
 }
 

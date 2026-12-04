@@ -356,6 +356,70 @@ def run_audit(dist_dir: Path, screenshot_dir: Path | None) -> int:
         results["wave5_memmap_bar_hover_stable_all_viewports"] = membar_hover_ok
         page2.close()
 
+        # AUD-P3-01: 7-viewport responsive check with 128-char active map title & toolbar truncation
+        long_name = "Main_Injection_Fuel_Trim_Primary_Cylinder_Bank_Alpha_High_Load_Correction_Map_" + ("X" * 52)
+        long_xdf_path = os.path.join(tmpdir, "long_name.xdf")
+        long_xdf = f"""<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <deftitle>Long Title Def</deftitle>
+    <REGION type="0xFFFFFFFF" startaddress="0x0" size="0x1000" />
+  </XDFHEADER>
+  <XDFTABLE uniqueid="0x200" flags="0x0">
+    <title>{long_name}</title>
+    <XDFAXIS id="x"><indexcount>2</indexcount><units>RPM</units><LABEL index="0" value="1000" /><LABEL index="1" value="2000" /></XDFAXIS>
+    <XDFAXIS id="y"><indexcount>2</indexcount><units>kPa</units><LABEL index="0" value="50" /><LABEL index="1" value="100" /></XDFAXIS>
+    <XDFAXIS id="z"><EMBEDDEDDATA mmedtypeflags="0x0" mmedaddress="0x100" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="2" /><units>%</units><MATH equation="X"><VAR id="X" /></MATH></XDFAXIS>
+  </XDFTABLE>
+</XDFFORMAT>"""
+        with open(long_xdf_path, "w", encoding="utf-8") as f:
+            f.write(long_xdf)
+
+        page3 = browser.new_context(viewport={"width": 1920, "height": 1080}).new_page()
+        page3.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+        page3.on("pageerror", lambda err: page_errors.append(str(err)))
+        page3.goto(base_url, wait_until="networkidle")
+        page3.wait_for_selector("text=kiviTuner", timeout=10000)
+        f3 = page3.locator("input[type='file']")
+        in3 = f3.first
+        for i in range(f3.count()):
+            acc = f3.nth(i).get_attribute("accept") or ""
+            if ".kiviproj" in acc or ".a2l" in acc:
+                in3 = f3.nth(i)
+                break
+        in3.set_input_files([rom_path, long_xdf_path])
+        page3.wait_for_timeout(600)
+        long_title_ok = True
+        for vw, vh in [
+            (1920, 1080),
+            (1536, 864),
+            (1440, 900),
+            (1280, 720),
+            (1024, 768),
+            (900, 560),
+            (640, 480),
+        ]:
+            page3.set_viewport_size({"width": vw, "height": vh})
+            page3.wait_for_timeout(160)
+            no_ov = page3.evaluate("document.documentElement.scrollWidth <= window.innerWidth + 2")
+            toolkit_btn = page3.get_by_role("button", name="Open engineering toolkit")
+            tbox = toolkit_btn.bounding_box() if toolkit_btn.count() == 1 else None
+            if not no_ov or tbox is None or tbox["x"] + tbox["width"] > vw + 1:
+                long_title_ok = False
+            if vw >= 1536:
+                act = page3.get_by_test_id("workspace-active-map-indicator")
+                abox = act.bounding_box() if act.count() == 1 else None
+                atitle = act.get_attribute("title") if act.count() == 1 else None
+                if (
+                    abox is None
+                    or abox["width"] > 340
+                    or not atitle
+                    or long_name not in atitle
+                    or (tbox is not None and abox["x"] + abox["width"] > tbox["x"] + 1)
+                ):
+                    long_title_ok = False
+        results["aud_p3_01_long_name_7viewports_ok"] = long_title_ok
+        page3.close()
+
         page.set_viewport_size({"width": 640, "height": 480})
         page.wait_for_timeout(250)
         results["def03_640x480_no_horiz_overflow"] = page.evaluate(

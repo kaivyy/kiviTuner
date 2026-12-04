@@ -83,18 +83,6 @@ export async function bridgeVerifyBinEofCrc32(
   });
 }
 
-export async function bridgeAppendBinEofCrc32(
-  littleEndian = true,
-  data?: Uint8Array | null
-): Promise<Uint8Array | null> {
-  if (!isDesktopApp()) return null;
-  const out = await invoke<number[]>('append_bin_eof_crc32_cmd', {
-    littleEndian,
-    data: data ? Array.from(data) : null,
-  });
-  return new Uint8Array(out);
-}
-
 export interface BslLayout {
   name: string;
   block_size: number;

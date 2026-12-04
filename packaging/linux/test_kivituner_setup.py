@@ -234,9 +234,15 @@ class TestKiviTunerLinuxSetup(unittest.TestCase):
             self.assertTrue(r_ok_deb.valid, r_ok_deb.package_msg)
             self.assertEqual(r_ok_deb.resolved_target, pathlib.Path("/usr/bin/kivituner"))
 
-    def test_no_em_dash_and_self_check_cli(self) -> None:
+    def test_no_em_dash_version_sync_and_self_check_cli(self) -> None:
         raw = SETUP_PATH.read_text(encoding="utf-8")
         self.assertNotIn("\u2014", raw)
+        self.assertNotIn("0.1.4", raw)
+        mod = load_setup_module()
+        pkg_ver = (
+            pathlib.Path(__file__).resolve().parents[2] / "package.json"
+        ).read_text(encoding="utf-8")
+        self.assertIn(f'"version": "{mod.FALLBACK_VERSION}"', pkg_ver)
         proc = subprocess.run(
             [sys.executable, str(SETUP_PATH), "--self-check"],
             check=True,

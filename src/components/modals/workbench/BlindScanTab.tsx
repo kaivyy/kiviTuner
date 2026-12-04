@@ -1,8 +1,15 @@
 import React from 'react';
 import type { MapDef } from '../../../types/kivi';
+import {
+  applyBlindReviewToConfirmation,
+  countBlindReviews,
+  findMatchingBlindReview,
+  resolveStoreRomShaCandidates,
+} from '../../../lib/blindReviewModel';
 import { isAcceptedClassification } from '../../../lib/ruleMatchingContract';
 import { useMapStore } from '../../../stores/useMapStore';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../../common/EvidenceProvenanceDrawer';
+import { BlindReviewActionControls } from '../../workspace/BlindReviewActionControls';
 import { blindTableToMapDef, type ClassifiedBlindEntry } from '../calibrationWorkbenchController';
 
 export interface BlindScanTabProps {
@@ -45,6 +52,15 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
   const [visibleLimit, setVisibleLimit] = React.useState(150);
   const [expandedRowKey, setExpandedRowKey] = React.useState<string | null>(null);
   const executionMode = useMapStore((s) => s.executionMode);
+  const romData = useMapStore((s) => s.romData);
+  const originalRomData = useMapStore((s) => s.originalRomData);
+  const hashes = useMapStore((s) => s.hashes);
+  const blindReviews = useMapStore((s) => s.blindReviews);
+  const romShaCandidates = React.useMemo(
+    () => resolveStoreRomShaCandidates(originalRomData, romData, hashes?.sha256),
+    [originalRomData, romData, hashes?.sha256]
+  );
+  const reviewCounts = React.useMemo(() => countBlindReviews(blindReviews), [blindReviews]);
   const shownResults = blindResults.slice(0, visibleLimit);
 
   return (
@@ -128,6 +144,14 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
           Add All ({blindResults.length})
         </button>
       )}
+      {reviewCounts.total > 0 && (
+        <span
+          data-testid="workbench-blind-review-summary"
+          className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2 py-0.5 text-[10px] text-kiviInk tabular-nums"
+        >
+          Reviewed: {reviewCounts.confirmed} confirmed · {reviewCounts.rejected} rejected
+        </span>
+      )}
     </div>
 
     {blindResults.length === 0 ? (
@@ -150,6 +174,12 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
           <tbody className="text-kiviInk">
             {shownResults.map((entry, idx) => {
               const t = entry.table;
+              const manualReview = findMatchingBlindReview(blindReviews, t, romShaCandidates);
+              const effectiveConfirmation = applyBlindReviewToConfirmation(
+                t,
+                entry.confirmation,
+                manualReview
+              );
               const dtypeStr =
                 t.is_float && t.cell_bits === 32
                   ? 'f32'
@@ -226,46 +256,55 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                   ) : (
                     <span className="text-kiviMuted">{t.label}</span>
                   )}
-                  {entry.confirmation && (
+                  {effectiveConfirmation && (
                     <div className="mt-1">
-                      <MapConfirmationBadge outcome={entry.confirmation.outcome} compact />
+                      <MapConfirmationBadge outcome={effectiveConfirmation.outcome} compact />
                     </div>
                   )}
                 </td>
                 <td className="px-2 py-1.5">
-                  <div className="flex flex-wrap gap-1">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const m = blindTableToMapDef(entry, idx);
-                        onAddMaps([m], true);
-                        onSelectMap(m.id);
-                      }}
-                      className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
-                    >
-                      Open Map
-                    </button>
-                    {entry.confirmation && (
+                  <div className="flex flex-col gap-1">
+                    <div className="flex flex-wrap gap-1">
                       <button
                         type="button"
-                        data-testid={`btn-workbench-blind-provenance-${idx}`}
-                        aria-expanded={isProvOpen}
-                        onClick={() => setExpandedRowKey((prev) => (prev === rowKey ? null : rowKey))}
-                        className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 text-[10px] text-kiviSecondary hover:border-kiviAccent hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                        onClick={() => {
+                          const m = blindTableToMapDef(entry, idx);
+                          onAddMaps([m], true);
+                          onSelectMap(m.id);
+                        }}
+                        className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
                       >
-                        {isProvOpen ? 'Hide' : 'Provenance'}
+                        Open Map
                       </button>
-                    )}
+                      {effectiveConfirmation && (
+                        <button
+                          type="button"
+                          data-testid={`btn-workbench-blind-provenance-${idx}`}
+                          aria-expanded={isProvOpen}
+                          onClick={() => setExpandedRowKey((prev) => (prev === rowKey ? null : rowKey))}
+                          className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 text-[10px] text-kiviSecondary hover:border-kiviAccent hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                        >
+                          {isProvOpen ? 'Hide' : 'Provenance'}
+                        </button>
+                      )}
+                    </div>
+                    <BlindReviewActionControls
+                      index={idx}
+                      table={t}
+                      review={manualReview}
+                      compact
+                      onError={(msg) => onInfo(msg)}
+                    />
                   </div>
                 </td>
               </tr>
-              {entry.confirmation && isProvOpen && (
+              {effectiveConfirmation && isProvOpen && (
                 <tr className="border-t border-kiviBorder/60 bg-kiviBg">
                   <td colSpan={5} className="p-2">
                     <EvidenceProvenanceDrawer
-                      title={entry.confirmation.map_name || t.label}
+                      title={effectiveConfirmation.map_name || t.label}
                       subtitle={`0x${t.address.toString(16).toUpperCase()} (${t.rows}x${t.cols})`}
-                      mapReport={entry.confirmation}
+                      mapReport={effectiveConfirmation}
                       executionMode={executionMode}
                     />
                   </td>

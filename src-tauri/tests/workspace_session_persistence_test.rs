@@ -255,7 +255,7 @@ fn multi_rom_workspace_session_roundtrips_with_edits_xdf_savepoints_and_recent_r
         .expect("read blobs dir")
         .filter_map(|e| e.ok())
         .count();
-    assert!(live_blobs >= 2 && live_blobs <= 4);
+    assert!((2..=4).contains(&live_blobs));
 
     // Restoring when live docs already exist in AppState must NOT overwrite live state
     let before_summary = get_rom_session_summary_inner(&dst_state).expect("summary");
@@ -378,6 +378,160 @@ fn pre_hydration_shutdown_guard_and_restore_doc_and_savepoint_caps_hold() {
         .expect("Some restored");
     assert_eq!(restored.session.documents.len(), 32);
     assert_eq!(list_savepoints_inner(&dst_state).unwrap().len(), 64);
+
+    let _ = std::fs::remove_dir_all(&session_dir);
+}
+
+#[test]
+fn granular_undo_redo_and_blind_reviews_persist_across_restart_and_kiviproj_with_corrupt_fallback() {
+    use kivi_scanner::blind_v3::BlindCandidateReviewDecision;
+    use kivi_scanner::confidence_provenance::EvidenceOrigin;
+    use kivituner::commands::{
+        export_kiviproj_bundle_inner, get_blind_candidate_reviews_inner,
+        import_kiviproj_bundle_inner, patch_rom_bytes_inner, redo_rom_edit_inner,
+        set_blind_candidate_review_status_inner, undo_rom_edit_inner, ByteWriteInput,
+        SetBlindCandidateReviewInput,
+    };
+
+    let session_dir = temp_dir("undo_and_reviews");
+    let src_state = AppState::default();
+    let rom_stock = vec![0x10u8; 4096];
+    let rom_sum = open_rom_document_bytes_inner(None, Some("stage1.bin"), None, &rom_stock, &src_state)
+        .expect("open rom");
+    let baseline_sha = rom_sum.hashes.as_ref().unwrap().sha256.clone();
+
+    // Execute 3 distinct edits, then Undo 1 so both undo_stack (2) and redo_stack (1) are populated
+    patch_rom_bytes_inner(
+        &[ByteWriteInput { offset: 0x100, bytes: vec![0x21, 0x22] }],
+        Some("Step 1 Fuel"),
+        &src_state,
+    )
+    .expect("patch 1");
+    patch_rom_bytes_inner(
+        &[ByteWriteInput { offset: 0x200, bytes: vec![0x31, 0x32] }],
+        Some("Step 2 Spark"),
+        &src_state,
+    )
+    .expect("patch 2");
+    patch_rom_bytes_inner(
+        &[ByteWriteInput { offset: 0x300, bytes: vec![0x41] }],
+        Some("Step 3 Limit"),
+        &src_state,
+    )
+    .expect("patch 3");
+    let pre_save_undo = undo_rom_edit_inner(&src_state).expect("undo 3");
+    assert_eq!(pre_save_undo.undo.undo_count, 2);
+    assert_eq!(pre_save_undo.undo.redo_count, 1);
+
+    let sha_before_review = src_state.memory.lock().unwrap().as_ref().unwrap().hashes().sha256.clone();
+
+    // Persist two manual Blind V3 candidate reviews (must NOT mutate ROM bytes)
+    let after_confirm = set_blind_candidate_review_status_inner(
+        &SetBlindCandidateReviewInput {
+            address: 0x400,
+            rows: 8,
+            cols: 8,
+            cell_bits: 16,
+            little_endian: true,
+            is_signed: false,
+            is_float: false,
+            decision: Some(BlindCandidateReviewDecision::Confirmed),
+            note: Some("Confirmed main spark table".to_string()),
+            expected_rom_sha256: Some(baseline_sha.clone()),
+        },
+        &src_state,
+    )
+    .expect("confirm candidate");
+    assert_eq!(after_confirm.len(), 1);
+    assert_eq!(after_confirm[0].origin, EvidenceOrigin::ManualReviewed);
+    assert_eq!(
+        src_state.memory.lock().unwrap().as_ref().unwrap().hashes().sha256,
+        sha_before_review,
+        "confirming a candidate must never mutate ROM bytes"
+    );
+
+    set_blind_candidate_review_status_inner(
+        &SetBlindCandidateReviewInput {
+            address: 0x800,
+            rows: 4,
+            cols: 4,
+            cell_bits: 8,
+            little_endian: false,
+            is_signed: false,
+            is_float: false,
+            decision: Some(BlindCandidateReviewDecision::Rejected),
+            note: Some("Code constants false positive".to_string()),
+            expected_rom_sha256: None,
+        },
+        &src_state,
+    )
+    .expect("reject candidate");
+
+    save_workspace_session_in_dir(&src_state, None, &session_dir).expect("save session");
+
+    // 1. Restart restore preserves step-by-step Undo/Redo AND Blind V3 reviews
+    let dst_state = AppState::default();
+    let restored = restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore ok")
+        .expect("restored session");
+    assert_eq!(restored.session.undo.undo_count, 2);
+    assert_eq!(restored.session.undo.redo_count, 1);
+    assert_eq!(restored.blind_reviews.len(), 2);
+    assert_eq!(restored.blind_reviews[0].origin, EvidenceOrigin::ManualReviewed);
+
+    let r3 = redo_rom_edit_inner(&dst_state).expect("redo 3");
+    assert_eq!(r3.description.as_deref(), Some("Step 3 Limit"));
+    assert_eq!(dst_state.memory.lock().unwrap().as_ref().unwrap().as_slice()[0x300], 0x41);
+
+    let u3 = undo_rom_edit_inner(&dst_state).expect("undo 3");
+    assert_eq!(u3.description.as_deref(), Some("Step 3 Limit"));
+    let u2 = undo_rom_edit_inner(&dst_state).expect("undo 2");
+    assert_eq!(u2.description.as_deref(), Some("Step 2 Spark"));
+    let u1 = undo_rom_edit_inner(&dst_state).expect("undo 1");
+    assert_eq!(u1.description.as_deref(), Some("Step 1 Fuel"));
+    assert_eq!(dst_state.memory.lock().unwrap().as_ref().unwrap().hashes().sha256, baseline_sha);
+
+    // 2. .kiviproj export & import round-trip preserves ManualReviewed candidate states and step undo
+    let kiviproj_json = export_kiviproj_bundle_inner(Some("Stage1"), Vec::new(), &src_state)
+        .expect("export kiviproj");
+    let proj_state = AppState::default();
+    let imported = import_kiviproj_bundle_inner(&kiviproj_json, &proj_state).expect("import kiviproj");
+    assert_eq!(imported.blind_reviews.len(), 2);
+    assert_eq!(imported.session.undo.undo_count, 2);
+    assert_eq!(imported.session.undo.redo_count, 1);
+    assert_eq!(get_blind_candidate_reviews_inner(&proj_state).unwrap().len(), 2);
+
+    // 3. Corrupted undo_history & foreign review record in history.json degrade gracefully to baseline diff
+    let raw_hist = std::fs::read_to_string(session_dir.join("history.json")).expect("read history");
+    let mut parsed: serde_json::Value = serde_json::from_str(&raw_hist).expect("parse history");
+    parsed["documents"][0]["undo_history"]["undo_stack"][0]["patches"][0]["new_bytes"] =
+        serde_json::json!([0x99, 0x99]);
+    let mut foreign_rev = parsed["documents"][0]["blind_reviews"][0].clone();
+    foreign_rev["rom_sha256"] = serde_json::json!("f".repeat(64));
+    parsed["documents"][0]["blind_reviews"]
+        .as_array_mut()
+        .unwrap()
+        .push(foreign_rev);
+    std::fs::write(
+        session_dir.join("history.json"),
+        serde_json::to_string(&parsed).unwrap(),
+    )
+    .unwrap();
+
+    let corrupt_state = AppState::default();
+    let fallback_restored = restore_workspace_session_in_dir(&corrupt_state, &session_dir)
+        .expect("corrupt undo degrades safely")
+        .expect("session restored");
+    assert_eq!(fallback_restored.session.undo.undo_count, 1);
+    assert_eq!(
+        fallback_restored.session.undo.last_label.as_deref(),
+        Some("Restored session edits")
+    );
+    assert_eq!(
+        fallback_restored.blind_reviews.len(),
+        2,
+        "foreign baseline review must be filtered out"
+    );
 
     let _ = std::fs::remove_dir_all(&session_dir);
 }

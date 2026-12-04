@@ -363,6 +363,60 @@ export function parseHexSearchQuery(raw: string): Uint8Array | null {
   return bytes.length > 0 ? new Uint8Array(bytes) : null;
 }
 
+/** True when a hex query string contains wildcard tokens (`??` or `?`). */
+export function hasWildcardHexTokens(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (
+    !trimmed ||
+    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'")))
+  ) {
+    return false;
+  }
+  return trimmed
+    .split(/[\s,]+/)
+    .some((tok) => tok === '?' || tok === '??');
+}
+
+/**
+ * Parses a masked hex search query containing exact hex bytes and `??` / `?`
+ * wildcards (matching `kivi_scanner::pattern_search::MaskedSignatureScanner`).
+ * Returns `null` when invalid or when every byte is a wildcard.
+ */
+export function parseHexMaskedSearchQuery(raw: string): Array<number | null> | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 3) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 3)
+  ) {
+    return Array.from(new TextEncoder().encode(trimmed.slice(1, -1)));
+  }
+
+  const tokens = trimmed
+    .replace(/0x/gi, '')
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return null;
+
+  const out: Array<number | null> = [];
+  let concreteCount = 0;
+  for (const tok of tokens) {
+    if (tok === '??' || tok === '?') {
+      out.push(null);
+    } else if (/^[0-9a-f]{1,2}$/i.test(tok)) {
+      out.push(Number.parseInt(tok, 16));
+      concreteCount += 1;
+    } else {
+      return null;
+    }
+  }
+  if (out.length === 0 || out.length > 256 || concreteCount === 0) {
+    return null;
+  }
+  return out;
+}
+
 /**
  * Parse an address typed by the user.
  *

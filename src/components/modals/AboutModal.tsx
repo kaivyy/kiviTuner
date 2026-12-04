@@ -1,8 +1,14 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Cpu, Download, Layers, ShieldCheck } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import { APP_VERSION } from '../../lib/updaterBridge';
+import {
+  bridgeExportDiagnosticBundle,
+  bridgeGetCrashDiagnosticsSummary,
+  type CrashDiagnosticsSummary,
+} from '../../lib/bridge/crashDiagnosticsBridge';
+import { downloadTextFile } from '../../lib/exportHelpers';
 import { useUpdateStore } from '../../stores/useUpdateStore';
 
 interface AboutModalProps {
@@ -29,6 +35,68 @@ export const AboutModal: React.FC<AboutModalProps> = ({
   standalone = false,
 }) => {
   const spec = TOOL_WINDOW_SPECS.about;
+  const [diagSummary, setDiagSummary] = useState<CrashDiagnosticsSummary | null>(null);
+  const [diagStatus, setDiagStatus] = useState<string | null>(null);
+  const [exportingDiag, setExportingDiag] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen || !isDesktop) return;
+    let cancelled = false;
+    void bridgeGetCrashDiagnosticsSummary()
+      .then((res) => {
+        if (!cancelled) setDiagSummary(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setDiagStatus(err instanceof Error ? err.message : String(err));
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, isDesktop]);
+
+  const handleExportDiagnostics = async () => {
+    setExportingDiag(true);
+    setDiagStatus(null);
+    try {
+      const desktopBundle = await bridgeExportDiagnosticBundle();
+      const payload =
+        desktopBundle ??
+        JSON.stringify(
+          {
+            schema_version: 1,
+            exported_at_ms: Date.now(),
+            diagnostics: {
+              app_version: APP_VERSION,
+              os: 'web',
+              arch: 'browser',
+              report_count: 0,
+              max_retained_reports: 20,
+              recent_reports: [],
+            },
+            workspace: {
+              rom_loaded: romSize > 0,
+              rom_size: romSize,
+              map_count: mapsCount,
+              checksum_family: checksumAlgorithmName,
+            },
+          },
+          null,
+          2
+        );
+      downloadTextFile(
+        payload,
+        `kivituner-diagnostics-${Date.now()}.json`,
+        'application/json;charset=utf-8'
+      );
+      setDiagStatus('Exported PII-scrubbed diagnostic bundle.');
+    } catch (err) {
+      setDiagStatus(err instanceof Error ? err.message : String(err));
+    } finally {
+      setExportingDiag(false);
+    }
+  };
 
   return (
     <FloatingWindow
@@ -66,7 +134,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
         </div>
       }
     >
-      <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs text-kiviSecondary">
+      <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs text-kiviSecondary">
         <p className="text-[11px] text-kiviMuted">
           ECU Binary Calibration &amp; Reverse Engineering Workbench
         </p>
@@ -121,6 +189,37 @@ export const AboutModal: React.FC<AboutModalProps> = ({
             <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-kiviGreen" />
             <span>Affine &amp; Keihin / OEM Checksums</span>
           </div>
+        </div>
+
+        <div
+          data-testid="about-diagnostics-section"
+          className="space-y-2 rounded border border-kiviBorder bg-kiviSurface/60 p-2.5 text-[11px]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="font-semibold text-kiviInk">Diagnostics &amp; Crash Logs</div>
+              <div className="text-[10px] text-kiviMuted">
+                {isDesktop
+                  ? `Sanitized crash reports stored: ${diagSummary?.report_count ?? 0} / ${diagSummary?.max_retained_reports ?? 20}`
+                  : 'Browser mode: exports sanitized workspace metadata only (no native crash hooks).'}
+              </div>
+            </div>
+            <button
+              type="button"
+              data-testid="btn-export-diagnostic-bundle"
+              disabled={exportingDiag}
+              onClick={() => void handleExportDiagnostics()}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-[10.5px] font-medium text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
+            >
+              <Download className="h-3 w-3" aria-hidden="true" />
+              <span>{exportingDiag ? 'Exporting...' : 'Export Diagnostic Bundle'}</span>
+            </button>
+          </div>
+          {diagStatus && (
+            <div data-testid="about-diagnostics-status" className="text-[10px] text-kiviSecondary">
+              {diagStatus}
+            </div>
+          )}
         </div>
       </div>
     </FloatingWindow>

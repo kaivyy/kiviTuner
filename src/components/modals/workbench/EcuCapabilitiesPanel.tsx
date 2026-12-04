@@ -39,18 +39,37 @@ function stateLabel(state: CapabilityState): string {
 
 export const EcuCapabilitiesPanel: React.FC = () => {
   const [matrix, setMatrix] = useState<EcuCapabilityMatrix | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [expandedFamily, setExpandedFamily] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
-    void bridgeGetEcuCapabilityMatrix().then((res) => {
-      if (active) setMatrix(res);
-    });
+    setLoadError(null);
+    void bridgeGetEcuCapabilityMatrix()
+      .then((res) => {
+        if (active) setMatrix(res);
+      })
+      .catch((err) => {
+        if (active) {
+          setLoadError(err instanceof Error ? err.message : String(err));
+        }
+      });
     return () => {
       active = false;
     };
   }, []);
+
+  if (loadError) {
+    return (
+      <section
+        data-testid="ecu-capabilities-error"
+        className="rounded border border-kiviRed/40 bg-kiviRed/10 p-3 text-xs text-kiviRed"
+      >
+        Failed to load ECU capability matrix: {loadError}
+      </section>
+    );
+  }
 
   if (!matrix) return null;
 

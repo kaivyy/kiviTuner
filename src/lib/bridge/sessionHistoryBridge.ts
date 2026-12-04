@@ -3,6 +3,10 @@ import { isDesktopApp } from './romBridge.ts';
 import type { MapDef } from '../../types/kivi.ts';
 import type { XdfWorkspacePayload } from '../xdf/xdfHelpers.ts';
 import type { ProjectCommitSummary } from '../kiviProject.ts';
+import {
+  normalizeBlindReviewList,
+  type BlindCandidateReviewRecord,
+} from '../blindReviewModel.ts';
 import type { RomSessionSummary } from './windowBridge.ts';
 import {
   EMPTY_ROM_FIELDS,
@@ -53,6 +57,7 @@ export interface RustWorkspaceUiSessionSnapshot {
   recent_roms: RustRecentRomRecord[];
   tabs_by_doc_id: Record<string, RustPersistedDocumentTabsSnapshot>;
   doc_meta: Record<string, Record<string, unknown>>;
+  blind_reviews?: BlindCandidateReviewRecord[];
 }
 
 export interface RestoredSavepointMeta {
@@ -80,6 +85,7 @@ export interface RestoredWorkspaceSession {
   recent_roms: RustRecentRomRecord[];
   tabs_by_doc_id: Record<string, RustPersistedDocumentTabsSnapshot>;
   doc_meta: Record<string, Record<string, unknown>>;
+  blind_reviews?: BlindCandidateReviewRecord[];
 }
 
 export function normalizeRecentRomEntries(entries: RecentRomEntry[]): RecentRomEntry[] {
@@ -377,6 +383,11 @@ export function applyRestoredSessionToStores(
     compatibilityReport: savedActiveMeta?.compatibilityReport ?? null,
     mapConfirmations: savedActiveMeta?.mapConfirmations ?? null,
     memoryMap: savedActiveMeta?.memoryMap ?? null,
+    blindReviews: normalizeBlindReviewList(
+      restored.blind_reviews && restored.blind_reviews.length > 0
+        ? restored.blind_reviews
+        : savedActiveMeta?.blindReviews ?? []
+    ),
     recentRoms: mergedRecent,
     romRevision: Math.max(s.romRevision + 1, restored.session.rom_revision ?? 0),
   }));

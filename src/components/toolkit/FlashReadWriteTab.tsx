@@ -26,6 +26,7 @@ import {
   type FlashLogLevel,
 } from './flashPresets';
 import { FlashSafetyChecklist } from './FlashSafetyChecklist';
+import { DifferentialFlashPreview } from './DifferentialFlashPreview';
 
 const MOTO_PRESET_PREFIX = 'moto:';
 const CONFIRM_WORD = 'FLASH';
@@ -94,6 +95,7 @@ export interface FlashReadWriteTabProps {
   sessionStatus: string | null;
   handleConfigureSession: () => Promise<void>;
   isBusy: boolean;
+  isSimulatorBlocked?: boolean;
   activeOp: 'idle' | 'dump' | 'uds23' | 'flash' | 'diag';
   handleDump: () => Promise<void>;
   handleDumpUds23: () => Promise<void>;
@@ -141,6 +143,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
   sessionStatus,
   handleConfigureSession,
   isBusy,
+  isSimulatorBlocked = false,
   activeOp,
   handleDump,
   handleDumpUds23,
@@ -390,6 +393,17 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       </div>
     </section>
 
+    {/* Simulator isolation guard ----------------------------------- */}
+    {isSimulatorBlocked && (
+      <div
+        data-testid="flash-simulator-blocked-banner"
+        role="alert"
+        className="rounded border border-kiviWarn/50 bg-kiviWarn/10 px-3 py-2 text-[11px] text-kiviWarn"
+      >
+        Physical ECU Read &amp; Flash operations are blocked while the Virtual Bench Simulator stream is connected. Disconnect the simulator in Telemetry before hardware I/O.
+      </div>
+    )}
+
     {/* Dump --------------------------------------------------------- */}
     <section className="space-y-2">
       <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
@@ -397,7 +411,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       </h3>
       <button
         type="button"
-        disabled={isBusy || !rangeValid}
+        disabled={isBusy || isSimulatorBlocked || !rangeValid}
         onClick={() => void handleDump()}
         className="inline-flex items-center gap-2 rounded bg-kiviAccent/20 px-3 py-1.5 text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -421,7 +435,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       <div className="mt-2 border-t border-kiviBorder pt-2">
         <button
           type="button"
-          disabled={isBusy || !rangeValid}
+          disabled={isBusy || isSimulatorBlocked || !rangeValid}
           onClick={() => void handleDumpUds23()}
           className="inline-flex items-center gap-2 rounded bg-kiviGreen/15 px-3 py-1.5 text-[11px] text-kiviGreen hover:bg-kiviGreen/25 disabled:cursor-not-allowed disabled:opacity-50"
         >
@@ -499,7 +513,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       </label>
       <button
         type="button"
-        disabled={!canFlash}
+        disabled={!canFlash || isSimulatorBlocked}
         onClick={() => void handleFlash()}
         className={`inline-flex min-w-[164px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded px-3 py-1.5 text-[11px] ${
           canFlash
@@ -523,5 +537,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
         )}
       />
     </section>
+
+    <DifferentialFlashPreview />
   </>
 );

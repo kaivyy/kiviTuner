@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 APP_ID = "com.kivituner.app"
 APP_NAME = "kiviTuner"
-FALLBACK_VERSION = "0.1.7"
+FALLBACK_VERSION = "0.1.8"
 ICON_REL = pathlib.Path("src-tauri/icons/icon.png")
 DESKTOP_REL = pathlib.Path("packaging/linux/com.kivituner.app.desktop")
 MIME_REL = pathlib.Path("packaging/linux/kivituner-mime.xml")
@@ -2545,7 +2545,7 @@ def run_gtk_wizard(args: argparse.Namespace) -> int:
         pr_status_banner.set_banner("info", "Existing user calibration projects & Blind V3 rulepacks remain untouched.")
         log_buf.set_text("")
         for line in (
-            "[00.0s] Mode=appimage | Package=kiviTuner_0.1.4_amd64.AppImage (74.2 MB)",
+            f"[00.0s] Mode=appimage | Package=kiviTuner_{app_version}_amd64.AppImage (74.2 MB)",
             f"[00.1s] Preserved user data path: {existing.user_data_dir}",
             "[00.6s] SHA-256 verification passed cleanly.",
             f"[01.4s] Staging AppImage binary -> {prefix_default}/bin/.kivituner.AppImage.part",

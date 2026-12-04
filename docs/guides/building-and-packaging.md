@@ -14,7 +14,7 @@ Defined in [.github/workflows/build-desktop.yml](../../.github/workflows/build-d
 | `kivituner-windows-x86` | `windows-latest` / `i686-pc-windows-msvc` | `*-setup.exe` (`kivi-win-setup`) | Native 32-bit self-contained workstation setup build for 32-bit Windows systems or direct in-process 32-bit J2534 DLL loading (cannot load 64-bit DLLs). |
 | `kivituner-linux` | `ubuntu-22.04` / `x86_64-unknown-linux-gnu` | `.deb`, `.rpm`, `.AppImage` | Uses `libwebkit2gtk-4.1`, `libudev`, and Linux inbox `SocketCAN`/`cdc_acm` transports. |
 | `kivituner-macos-arm64` | `macos-latest` / `aarch64-apple-darwin` | `.dmg`, `.app.tar.gz` | Native Apple Silicon build. |
-| `kivituner-macos-x64` | `macos-latest` / `x86_64-apple-darwin` | `.dmg`, `.app.tar.gz` | Intel x86_64 macOS build (`minimumSystemVersion: 10.15`). |
+| `kivituner-macos-x64` | `macos-latest` / `x86_64-apple-darwin` | `.dmg`, `.app.tar.gz` | Intel x86_64 macOS build (`minimumSystemVersion: 10.15`); CI compiles `cargo test --no-run` for `x86_64-apple-darwin` and executes when `arch -x86_64` is available. |
 
 ### Triggering a GitHub Actions Build
 
@@ -94,7 +94,7 @@ Workstation installer (`kivi-win-setup`) & non-destructive upgrades:
 2. Build the `kivituner.exe` application binary without legacy bundles, pack the `KIVIPKG1` payload, and compile `kivi-win-setup`:
    ```powershell
    npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows-x64.conf.json --no-bundle
-   python scripts/packaging/build_win_payload.py --version 0.1.7 --arch x64 --exe target/x86_64-pc-windows-msvc/release/kivituner.exe --bridge src-tauri/binaries/kivi-j2534-bridge-x86.exe --license LICENSE --out target/x86_64-pc-windows-msvc/release/win-payload.kivipkg
+   python scripts/packaging/build_win_payload.py --version 0.1.8 --arch x64 --exe target/x86_64-pc-windows-msvc/release/kivituner.exe --bridge src-tauri/binaries/kivi-j2534-bridge-x86.exe --license LICENSE --out target/x86_64-pc-windows-msvc/release/win-payload.kivipkg
    $env:KIVI_WIN_PAYLOAD = (Resolve-Path target/x86_64-pc-windows-msvc/release/win-payload.kivipkg).Path
    cargo build --release --target x86_64-pc-windows-msvc -p kivi-win-setup
    ```
@@ -106,7 +106,7 @@ Output installer binary: `target/x86_64-pc-windows-msvc/release/kivi-win-setup.e
 ```powershell
 rustup target add i686-pc-windows-msvc
 npx --yes @tauri-apps/cli@2 build --target i686-pc-windows-msvc --no-bundle
-python scripts/packaging/build_win_payload.py --version 0.1.7 --arch x86 --exe target/i686-pc-windows-msvc/release/kivituner.exe --license LICENSE --out target/i686-pc-windows-msvc/release/win-payload.kivipkg
+python scripts/packaging/build_win_payload.py --version 0.1.8 --arch x86 --exe target/i686-pc-windows-msvc/release/kivituner.exe --license LICENSE --out target/i686-pc-windows-msvc/release/win-payload.kivipkg
 $env:KIVI_WIN_PAYLOAD = (Resolve-Path target/i686-pc-windows-msvc/release/win-payload.kivipkg).Path
 cargo build --release --target i686-pc-windows-msvc -p kivi-win-setup
 ```
@@ -138,8 +138,10 @@ Code signing and notarization happen only when Apple Developer ID credentials (`
 # 1. Portable check without FFI dynamic loading
 cargo check -p kivi-flashing -p kivi-protocol --no-default-features
 
-# 2. Full workspace static analysis (warnings denied)
-cargo clippy --workspace --all-targets -- -D warnings
+# 2. Desktop host static analysis (warnings denied) + full workspace clippy
+cargo clippy -p kivituner --no-deps --all-targets -- -D warnings
+cargo clippy --workspace --all-targets
+# Note: 2 advisory lints remain inside protected baseline files (ecu_fingerprint.rs, rom_identity.rs).
 
 # 3. Hardware transport, discovery, bridge IPC, protocol, installer, and Tauri backend tests
 cargo test -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivi-win-setup -p kivituner

@@ -3,6 +3,7 @@
 use crate::clock::{Clock, SystemMonotonicClock};
 use crate::driver::{DriverDescriptor, EcuDriver, TelemetrySource};
 use crate::errors::ProtocolError;
+#[cfg(any(test, feature = "test-doubles"))]
 use crate::faults::SimFault;
 use crate::model::{ConnectionState, EcuIdentity, TelemetryFrame, TelemetryStatusFlags};
 use crate::worker::create_telemetry_broadcast_channel;
@@ -60,9 +61,11 @@ pub enum SimMode {
 
 struct SimulatorState {
     mode: SimMode,
+    #[cfg(any(test, feature = "test-doubles"))]
     fault: SimFault,
     sequence: u64,
     rng: LcgRng,
+    #[cfg(any(test, feature = "test-doubles"))]
     last_frame: Option<TelemetryFrame>,
     connection_state: ConnectionState,
     auto_tick: bool,
@@ -118,9 +121,11 @@ impl VirtualEcuSimulator {
         let (tx, _) = create_telemetry_broadcast_channel();
         let state = SimulatorState {
             mode,
+            #[cfg(any(test, feature = "test-doubles"))]
             fault: SimFault::None,
             sequence: 0,
             rng: LcgRng::new(seed),
+            #[cfg(any(test, feature = "test-doubles"))]
             last_frame: None,
             connection_state: ConnectionState::Disconnected,
             auto_tick: true,
@@ -147,7 +152,8 @@ impl VirtualEcuSimulator {
         self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).mode
     }
 
-    /// Injects a fault condition into the simulator.
+    /// Injects a fault condition into the simulator (test builds only).
+    #[cfg(any(test, feature = "test-doubles"))]
     pub fn inject_fault(&self, fault: SimFault) {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
         match &fault {
@@ -168,7 +174,8 @@ impl VirtualEcuSimulator {
         state.fault = fault;
     }
 
-    /// Returns the currently active fault injection specification.
+    /// Returns the currently active fault injection specification (test builds only).
+    #[cfg(any(test, feature = "test-doubles"))]
     pub fn fault(&self) -> SimFault {
         self.inner.state.lock().unwrap_or_else(|e| e.into_inner()).fault.clone()
     }
@@ -198,6 +205,7 @@ impl VirtualEcuSimulator {
     pub async fn connect(&self) -> Result<EcuIdentity, ProtocolError> {
         let mut state = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
 
+        #[cfg(any(test, feature = "test-doubles"))]
         if let SimFault::Timeout = state.fault {
             let err = "ECU handshake timed out".to_string();
             state.connection_state = ConnectionState::Faulted { error: err };
@@ -281,37 +289,50 @@ impl SimulatorInner {
 
         let timestamp_ms = self.clock.now_ms();
 
-        // Check for stale samples fault
-        let is_stale = match &mut state.fault {
-            SimFault::StaleSamples(count) => {
-                if *count > 1 {
-                    *count -= 1;
-                    true
-                } else if *count == 1 {
-                    state.fault = SimFault::None;
-                    true
-                } else {
-                    state.fault = SimFault::None;
-                    false
+        #[cfg(any(test, feature = "test-doubles"))]
+        let mut frame = {
+            // Check for stale samples fault
+            let is_stale = match &mut state.fault {
+                SimFault::StaleSamples(count) => {
+                    if *count > 1 {
+                        *count -= 1;
+                        true
+                    } else if *count == 1 {
+                        state.fault = SimFault::None;
+                        true
+                    } else {
+                        state.fault = SimFault::None;
+                        false
+                    }
                 }
+                _ => false,
+            };
+
+            if let (true, Some(mut f)) = (is_stale, state.last_frame.clone()) {
+                f.timestamp_ms = timestamp_ms;
+                f.sequence = step;
+                f.status_flags.stale_sample = true;
+                f
+            } else {
+                let mode = state.mode;
+                let mut f = compute_physics(mode, step, &mut state.rng);
+                f.timestamp_ms = timestamp_ms;
+                f.sequence = step;
+                f.is_simulated = true;
+                if is_stale {
+                    f.status_flags.stale_sample = true;
+                }
+                f
             }
-            _ => false,
         };
 
-        let mut frame = if let (true, Some(mut f)) = (is_stale, state.last_frame.clone()) {
-            f.timestamp_ms = timestamp_ms;
-            f.sequence = step;
-            f.status_flags.stale_sample = true;
-            f
-        } else {
+        #[cfg(not(any(test, feature = "test-doubles")))]
+        let mut frame = {
             let mode = state.mode;
             let mut f = compute_physics(mode, step, &mut state.rng);
             f.timestamp_ms = timestamp_ms;
             f.sequence = step;
             f.is_simulated = true;
-            if is_stale {
-                f.status_flags.stale_sample = true;
-            }
             f
         };
 
@@ -323,6 +344,7 @@ impl SimulatorInner {
         }
 
         // Apply fault injection behaviors
+        #[cfg(any(test, feature = "test-doubles"))]
         match &state.fault {
             SimFault::Disconnect => {
                 state.connection_state = ConnectionState::Faulted {
@@ -348,7 +370,10 @@ impl SimulatorInner {
             _ => {}
         }
 
-        state.last_frame = Some(frame.clone());
+        #[cfg(any(test, feature = "test-doubles"))]
+        {
+            state.last_frame = Some(frame.clone());
+        }
 
         // Broadcast to any active subscribers
         let _ = self.tx.send(frame.clone());
@@ -357,6 +382,7 @@ impl SimulatorInner {
     }
 }
 
+#[cfg(any(test, feature = "test-doubles"))]
 fn apply_sensor_override(frame: &mut TelemetryFrame, sensor: &str, value: f32) {
     match sensor.to_ascii_lowercase().as_str() {
         "rpm" => frame.rpm = value,

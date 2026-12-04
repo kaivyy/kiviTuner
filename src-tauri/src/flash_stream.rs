@@ -5,7 +5,8 @@ use crate::commands::{
 };
 use crate::flash_commands::{
     dump_ecu_inner_with_progress, dump_ecu_uds23_inner_with_progress,
-    flash_ecu_prepared_inner_with_progress, FlashEngineState, FlashResultPayload,
+    flash_ecu_prepared_inner_with_progress, guard_physical_flash_against_simulator,
+    FlashEngineState, FlashResultPayload,
 };
 use kivi_core::bin_export::validate_dumped_bin_integrity;
 use kivi_core::hash::BinaryHashes;
@@ -149,6 +150,7 @@ pub async fn dump_ecu_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<DumpStreamPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
         return Err(format!(
             "invalid dump options: length must be 1..={} bytes and block size positive",
@@ -236,6 +238,7 @@ pub async fn dump_ecu_uds23_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<UdsDumpStreamPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
         return Err(format!(
             "invalid dump options: length must be 1..={} bytes and block size positive",
@@ -339,6 +342,7 @@ pub async fn flash_ecu_workspace_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<FlashResultPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     let (image, active_doc_id, pre_flash_sha256) = {
         let docs_guard = lock_or_err(&app_state.documents, "documents")?;
         let guard = lock_or_err(&app_state.memory, "memory")?;

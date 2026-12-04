@@ -170,9 +170,9 @@ pub fn extract_rom_ascii_index(rom: &[u8]) -> (Vec<RomAsciiToken>, Vec<RomPrinta
             (Some(s), false) => {
                 if idx - s >= 2 {
                     let raw = String::from_utf8_lossy(&rom[s..idx]).into_owned();
-                    let trimmed = raw.trim_matches(|c: char| matches!(c, '.' | '-'));
+                    let trimmed = raw.trim_matches(['.', '-']);
                     if trimmed.len() >= 2 {
-                        let lead = raw.len() - raw.trim_start_matches(|c: char| matches!(c, '.' | '-')).len();
+                        let lead = raw.len() - raw.trim_start_matches(['.', '-']).len();
                         let upper = trimmed.to_ascii_uppercase();
                         tokens.push(RomAsciiToken {
                             offset: s + lead,
@@ -211,9 +211,9 @@ pub fn extract_rom_ascii_index(rom: &[u8]) -> (Vec<RomAsciiToken>, Vec<RomPrinta
     if let Some(s) = tok_start {
         if rom.len() - s >= 2 {
             let raw = String::from_utf8_lossy(&rom[s..]).into_owned();
-            let trimmed = raw.trim_matches(|c: char| matches!(c, '.' | '-'));
+            let trimmed = raw.trim_matches(['.', '-']);
             if trimmed.len() >= 2 {
-                let lead = raw.len() - raw.trim_start_matches(|c: char| matches!(c, '.' | '-')).len();
+                let lead = raw.len() - raw.trim_start_matches(['.', '-']).len();
                 tokens.push(RomAsciiToken {
                     offset: s + lead,
                     raw: trimmed.to_string(),

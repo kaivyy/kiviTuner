@@ -5,6 +5,7 @@ use kivi_defs::model::MapDef;
 use kivi_defs::twin_maps::MapCouplingMode;
 use kivi_project::delta::Commit;
 use kivi_project::savepoints::SavepointManager;
+use kivi_scanner::blind_v3::BlindCandidateReviewRecord;
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn now_epoch_ms() -> u64 {
@@ -104,6 +105,18 @@ pub struct RomDocumentEntry {
     pub undo: UndoHistory,
     pub project_commits: Vec<Commit>,
     pub savepoints: SavepointManager,
+    pub blind_reviews: Vec<BlindCandidateReviewRecord>,
+}
+
+pub(crate) struct ActiveDocSlots<'a> {
+    pub memory: &'a mut Option<MemoryMap>,
+    pub original_memory: &'a mut Option<MemoryMap>,
+    pub maps: &'a mut Vec<MapDef>,
+    pub xdf_definitions: &'a mut Option<kivi_defs::model::Definitions>,
+    pub undo: &'a mut UndoHistory,
+    pub project_commits: &'a mut Vec<Commit>,
+    pub savepoints: &'a mut SavepointManager,
+    pub blind_reviews: &'a mut Vec<BlindCandidateReviewRecord>,
 }
 
 #[derive(Default)]
@@ -143,32 +156,51 @@ impl RomDocumentStore {
             undo: UndoHistory::default(),
             project_commits: Vec::new(),
             savepoints: SavepointManager::default(),
+            blind_reviews: Vec::new(),
         });
         self.active_id = Some(id.clone());
         id
     }
 
-    pub(crate) fn park_active_into_slot(
-        &mut self,
-        memory: &mut Option<MemoryMap>,
-        original_memory: &mut Option<MemoryMap>,
-        maps: &mut Vec<MapDef>,
-        xdf_definitions: &mut Option<kivi_defs::model::Definitions>,
-        undo: &mut UndoHistory,
-        project_commits: &mut Vec<Commit>,
-        savepoints: &mut SavepointManager,
-    ) {
+    pub(crate) fn park_active_into_slot(&mut self, active: ActiveDocSlots<'_>) {
         if let Some(active_id) = self.active_id.as_ref() {
             if let Some(entry) = self.docs.iter_mut().find(|d| &d.id == active_id) {
-                entry.memory = memory.take();
-                entry.original_memory = original_memory.take();
-                entry.maps = std::mem::take(maps);
-                entry.xdf_definitions = xdf_definitions.take();
-                entry.undo = std::mem::take(undo);
-                entry.project_commits = std::mem::take(project_commits);
-                entry.savepoints = std::mem::take(savepoints);
+                entry.memory = active.memory.take();
+                entry.original_memory = active.original_memory.take();
+                entry.maps = std::mem::take(active.maps);
+                entry.xdf_definitions = active.xdf_definitions.take();
+                entry.undo = std::mem::take(active.undo);
+                entry.project_commits = std::mem::take(active.project_commits);
+                entry.savepoints = std::mem::take(active.savepoints);
+                entry.blind_reviews = std::mem::take(active.blind_reviews);
             }
         }
+    }
+
+    pub(crate) fn activate_slot(&mut self, idx: usize, active: ActiveDocSlots<'_>) -> String {
+        let entry = &mut self.docs[idx];
+        let id = entry.id.clone();
+        *active.memory = entry.memory.take();
+        *active.original_memory = entry.original_memory.take();
+        *active.maps = std::mem::take(&mut entry.maps);
+        *active.xdf_definitions = entry.xdf_definitions.take();
+        *active.undo = std::mem::take(&mut entry.undo);
+        *active.project_commits = std::mem::take(&mut entry.project_commits);
+        *active.savepoints = std::mem::take(&mut entry.savepoints);
+        *active.blind_reviews = std::mem::take(&mut entry.blind_reviews);
+        self.active_id = Some(id.clone());
+        id
+    }
+
+    pub(crate) fn clear_active_slots(active: ActiveDocSlots<'_>) {
+        *active.memory = None;
+        *active.original_memory = None;
+        active.maps.clear();
+        *active.xdf_definitions = None;
+        active.undo.clear();
+        active.project_commits.clear();
+        active.savepoints.clear_all();
+        active.blind_reviews.clear();
     }
 }
 

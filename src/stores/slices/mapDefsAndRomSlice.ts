@@ -2,6 +2,7 @@ import { classifyMapSource } from '../../components/editor/mapTreeModel.ts';
 import { useWorkspaceTabsStore } from '../useWorkspaceTabsStore.ts';
 import {
   isDesktopApp,
+  isMissingTauriHandlerError,
   bridgeLoadBinData,
   bridgeLoadXdfWorkspace,
   bridgeUnloadWorkspaceDefinitions,
@@ -76,17 +77,95 @@ function commitChecksumOutcome(
   }
 }
 
-async function detectDesktopOemSummary(
+type DesktopOemDetectionResult =
+  | { kind: 'found'; summary: NonNullable<ReturnType<typeof summarizeOemReports>> }
+  | { kind: 'none' }
+  | { kind: 'missing_handler' }
+  | { kind: 'error'; message: string };
+
+const KEIHIN_ASCII_MARKERS = ['KEIHIN', '38770', 'KYZ', 'K03', 'K59', 'K64'] as const;
+
+function containsAsciiMarker(bytes: Uint8Array, markers: readonly string[]): boolean {
+  if (bytes.length === 0) return false;
+  const text = new TextDecoder('latin1').decode(bytes);
+  return markers.some((marker) => text.includes(marker));
+}
+
+function hasKeihinChecksumHeuristic(state: MapStoreState): boolean {
+  if (state.checksumAlgorithmId === 'keihin_8bit') return true;
+  const activeDoc = state.romDocuments.find((d) => d.id === state.activeDocId);
+  if (activeDoc && /\b(?:keihin|honda|38770)\b/i.test(activeDoc.label)) {
+    return true;
+  }
+  return state.romData ? containsAsciiMarker(state.romData, KEIHIN_ASCII_MARKERS) : false;
+}
+
+function buildUncheckedOemMeta(
+  algorithmId: string | null,
+  algorithmName: string | null,
+  notice: string
+): ChecksumMetaFields {
+  return {
+    checksumStatus: null,
+    checksumAlgorithmId: algorithmId,
+    checksumAlgorithmName: algorithmName,
+    checksumCoverage: 'unverified',
+    flasherMayBeRequired: false,
+    checksumNotice: notice,
+  };
+}
+
+function buildXdfCombinedOutcome(
+  xdfOkCount: number,
+  xdfTotalCount: number,
+  oemRes: DesktopOemDetectionResult,
+  fallbackNotice?: string
+): { meta: ChecksumMetaFields; ok: boolean } {
+  if (oemRes.kind === 'error') {
+    const verb = fallbackNotice ? 'repaired' : 'verified';
+    return {
+      meta: buildUncheckedOemMeta(
+        'xdf_checksum',
+        `XDF Checksum (${xdfTotalCount})`,
+        `XDF checksums ${verb} (${xdfOkCount}/${xdfTotalCount}), but OEM checksum detection failed: ${oemRes.message}`
+      ),
+      ok: false,
+    };
+  }
+  const oemSummary = oemRes.kind === 'found' ? oemRes.summary : null;
+  const combined = combineXdfWithOemRisk({ xdfOkCount, xdfTotalCount, oemSummary });
+  return {
+    meta: {
+      checksumStatus: combined.status,
+      checksumAlgorithmId: 'xdf_checksum',
+      checksumAlgorithmName: `XDF Checksum (${xdfTotalCount})`,
+      checksumCoverage: combined.coverage,
+      flasherMayBeRequired: combined.flasherMayBeRequired,
+      checksumNotice: oemSummary ? combined.notice : (fallbackNotice ?? combined.notice),
+    },
+    ok: combined.status === 'valid',
+  };
+}
+
+async function detectDesktopOemResult(
   romData: Uint8Array | null,
   preferredAlgorithmId?: string | null
-) {
-  if (!isDesktopApp()) return null;
+): Promise<DesktopOemDetectionResult> {
+  if (!isDesktopApp()) return { kind: 'missing_handler' };
   try {
     const oemReports = await bridgeAutoDetectOemChecksums(romData);
-    if (!oemReports || oemReports.length === 0) return null;
-    return summarizeOemReports(oemReports, preferredAlgorithmId);
-  } catch {
-    return null;
+    if (oemReports === null) return { kind: 'missing_handler' };
+    if (oemReports.length === 0) return { kind: 'none' };
+    const summary = summarizeOemReports(oemReports, preferredAlgorithmId);
+    return summary ? { kind: 'found', summary } : { kind: 'none' };
+  } catch (err) {
+    if (isMissingTauriHandlerError(err)) {
+      return { kind: 'missing_handler' };
+    }
+    return {
+      kind: 'error',
+      message: err instanceof Error ? err.message : String(err),
+    };
   }
 }
 
@@ -783,22 +862,11 @@ export function createDefsAndRomSlice(
         if (isStale()) return false;
         if (results && results.length > 0) {
           const okCount = results.filter((r) => r.ok).length;
-          const oemSummary = await detectDesktopOemSummary(state.romData, state.checksumAlgorithmId);
+          const oemRes = await detectDesktopOemResult(state.romData, state.checksumAlgorithmId);
           if (isStale()) return false;
-          const combined = combineXdfWithOemRisk({
-            xdfOkCount: okCount,
-            xdfTotalCount: results.length,
-            oemSummary,
-          });
-          commitChecksumOutcome(set, get, myDocId, {
-            checksumStatus: combined.status,
-            checksumAlgorithmId: 'xdf_checksum',
-            checksumAlgorithmName: `XDF Checksum (${results.length})`,
-            checksumCoverage: combined.coverage,
-            flasherMayBeRequired: combined.flasherMayBeRequired,
-            checksumNotice: combined.notice,
-          });
-          return combined.status === 'valid';
+          const outcome = buildXdfCombinedOutcome(okCount, results.length, oemRes);
+          commitChecksumOutcome(set, get, myDocId, outcome.meta);
+          return outcome.ok;
         }
       } catch (err) {
         if (isStale()) return false;
@@ -815,28 +883,48 @@ export function createDefsAndRomSlice(
     }
 
     if (isDesktopApp()) {
-      try {
-        const oemReports = await bridgeAutoDetectOemChecksums(state.romData);
-        if (isStale()) return false;
-        const summary = oemReports
-          ? summarizeOemReports(oemReports, state.checksumAlgorithmId)
-          : null;
-        if (summary) {
-          commitChecksumOutcome(set, get, myDocId, {
-            checksumStatus: summary.allOk ? 'valid' : 'invalid',
-            checksumAlgorithmId: summary.primary.algorithm_id,
-            checksumAlgorithmName:
-              summary.reports.length > 1
-                ? summary.reports.map((r) => r.algorithm_name).join(' + ')
-                : summary.primary.algorithm_name,
-            checksumCoverage: summary.coverage,
-            flasherMayBeRequired: summary.flasherMayBeRequired,
-            checksumNotice: summary.notice,
-          });
-          return summary.allOk;
-        }
-      } catch {
-        // Fall back cleanly to standard Keihin check below
+      const oemRes = await detectDesktopOemResult(state.romData, state.checksumAlgorithmId);
+      if (isStale()) return false;
+      if (oemRes.kind === 'found') {
+        const { summary } = oemRes;
+        commitChecksumOutcome(set, get, myDocId, {
+          checksumStatus: summary.allOk ? 'valid' : 'invalid',
+          checksumAlgorithmId: summary.primary.algorithm_id,
+          checksumAlgorithmName:
+            summary.reports.length > 1
+              ? summary.reports.map((r) => r.algorithm_name).join(' + ')
+              : summary.primary.algorithm_name,
+          checksumCoverage: summary.coverage,
+          flasherMayBeRequired: summary.flasherMayBeRequired,
+          checksumNotice: summary.notice,
+        });
+        return summary.allOk;
+      }
+      if (oemRes.kind === 'error') {
+        commitChecksumOutcome(
+          set,
+          get,
+          myDocId,
+          buildUncheckedOemMeta(
+            state.checksumAlgorithmId,
+            state.checksumAlgorithmName,
+            `OEM checksum detection failed: ${oemRes.message}`
+          )
+        );
+        return false;
+      }
+      if (oemRes.kind === 'none' && !hasKeihinChecksumHeuristic(state)) {
+        commitChecksumOutcome(
+          set,
+          get,
+          myDocId,
+          buildUncheckedOemMeta(
+            null,
+            null,
+            'No verified OEM checksum rule matched (open Checksums Workbench or load XDF checksum)'
+          )
+        );
+        return false;
       }
     }
 
@@ -910,7 +998,8 @@ export function createDefsAndRomSlice(
             if (applyWorkspace) {
               clearMatrixCache();
               rt.extractSeq += 1;
-              const oemSummary = await detectDesktopOemSummary(null, state.checksumAlgorithmId);
+              const oemRes = await detectDesktopOemResult(null, state.checksumAlgorithmId);
+              const oemSummary = oemRes.kind === 'found' ? oemRes.summary : null;
               const undoStatus = await bridgeGetUndoStatus();
               const summary = await bridgeGetRomSessionSummary();
               const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
@@ -918,23 +1007,17 @@ export function createDefsAndRomSlice(
                 ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
                 : undefined;
               if (isStaleChecksumOp()) return false;
-              const combined = combineXdfWithOemRisk({
-                xdfOkCount: okCount,
-                xdfTotalCount: xdfRes.results.length,
-                oemSummary,
-              });
+              const outcome = buildXdfCombinedOutcome(
+                okCount,
+                xdfRes.results.length,
+                oemRes,
+                xdfFallbackNotice
+              );
               commitChecksumOutcome(
                 set,
                 get,
                 targetDocId,
-                {
-                  checksumStatus: combined.status,
-                  checksumAlgorithmId: 'xdf_checksum',
-                  checksumAlgorithmName: `XDF Checksum (${xdfRes.results.length})`,
-                  checksumCoverage: combined.coverage,
-                  flasherMayBeRequired: combined.flasherMayBeRequired,
-                  checksumNotice: oemSummary ? combined.notice : xdfFallbackNotice,
-                },
+                outcome.meta,
                 (s) => ({
                   undoStatus,
                   hashes: summary?.hashes ?? s.hashes,
@@ -957,21 +1040,26 @@ export function createDefsAndRomSlice(
               );
               void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
               mutatedByXdfWorkspace = true;
+              if (oemRes.kind === 'error') {
+                return false;
+              }
               const hasRepairableOem = Boolean(
                 oemSummary && !oemSummary.allOk && oemSummary.reports.some((r) => !r.all_ok)
               );
               if (!hasRepairableOem || !allOk) {
-                return combined.status === 'valid';
+                return outcome.ok;
               }
             } else if (xdfRes.repaired_bytes) {
               const nextRom = new Uint8Array(xdfRes.repaired_bytes);
-              const oemSummary = await detectDesktopOemSummary(nextRom, state.checksumAlgorithmId);
+              const oemRes = await detectDesktopOemResult(nextRom, state.checksumAlgorithmId);
               if (isStaleChecksumOp()) return false;
-              const combined = combineXdfWithOemRisk({
-                xdfOkCount: okCount,
-                xdfTotalCount: xdfRes.results.length,
-                oemSummary,
-              });
+              const oemSummary = oemRes.kind === 'found' ? oemRes.summary : null;
+              const outcome = buildXdfCombinedOutcome(
+                okCount,
+                xdfRes.results.length,
+                oemRes,
+                xdfFallbackNotice
+              );
               const hashes = computeHashesLocal(nextRom);
               const slot = getActiveBrowserSlot(targetDocId);
               if (!isDesktopApp()) rt.browserRevision += 1;
@@ -991,14 +1079,7 @@ export function createDefsAndRomSlice(
                 set,
                 get,
                 targetDocId,
-                {
-                  checksumStatus: combined.status,
-                  checksumAlgorithmId: 'xdf_checksum',
-                  checksumAlgorithmName: `XDF Checksum (${xdfRes.results.length})`,
-                  checksumCoverage: combined.coverage,
-                  flasherMayBeRequired: combined.flasherMayBeRequired,
-                  checksumNotice: oemSummary ? combined.notice : xdfFallbackNotice,
-                },
+                outcome.meta,
                 (s) => ({
                   romData: nextRom,
                   hashes,
@@ -1019,6 +1100,9 @@ export function createDefsAndRomSlice(
               );
               void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
               workingBuffer = nextRom;
+              if (oemRes.kind === 'error') {
+                return false;
+              }
               const hasRepairableOem = Boolean(
                 isDesktopApp() &&
                   oemSummary &&
@@ -1026,7 +1110,7 @@ export function createDefsAndRomSlice(
                   oemSummary.reports.some((r) => !r.all_ok)
               );
               if (!hasRepairableOem || !allOk) {
-                return combined.status === 'valid';
+                return outcome.ok;
               }
             }
           }
@@ -1048,10 +1132,27 @@ export function createDefsAndRomSlice(
 
       if (isDesktopApp()) {
         const oemApplyWorkspace = !workingBuffer;
-        const detected = await detectDesktopOemSummary(workingBuffer, get().checksumAlgorithmId);
+        const detectedRes = await detectDesktopOemResult(
+          workingBuffer,
+          get().checksumAlgorithmId
+        );
         if (isStaleChecksumOp()) {
           return false;
         }
+        if (detectedRes.kind === 'error') {
+          commitChecksumOutcome(
+            set,
+            get,
+            targetDocId,
+            buildUncheckedOemMeta(
+              get().checksumAlgorithmId,
+              get().checksumAlgorithmName,
+              `OEM checksum detection failed: ${detectedRes.message}`
+            )
+          );
+          return false;
+        }
+        const detected = detectedRes.kind === 'found' ? detectedRes.summary : null;
 
         if (
           detected &&
@@ -1125,17 +1226,21 @@ export function createDefsAndRomSlice(
               }
             }
 
-            const postSummary = await detectDesktopOemSummary(
+            const postRes = await detectDesktopOemResult(
               oemApplyWorkspace ? null : workingRom,
               algId
             );
             if (isStaleChecksumOp()) {
               return false;
             }
+            const postSummary = postRes.kind === 'found' ? postRes.summary : null;
 
-            const finalAllOk = postSummary
-              ? postSummary.allOk
-              : Boolean(lastPayload && lastPayload.report.all_ok);
+            const finalAllOk =
+              postRes.kind === 'error'
+                ? false
+                : postSummary
+                  ? postSummary.allOk
+                  : Boolean(lastPayload && lastPayload.report.all_ok);
             const finalAlgId =
               postSummary?.primary.algorithm_id ?? lastPayload?.report.algorithm_id ?? algId;
             const finalAlgName = postSummary
@@ -1143,17 +1248,26 @@ export function createDefsAndRomSlice(
                 ? postSummary.reports.map((r) => r.algorithm_name).join(' + ')
                 : postSummary.primary.algorithm_name
               : lastPayload?.report.algorithm_name ?? algName;
-            const finalCov = postSummary?.coverage ?? lastPayload?.report.coverage ?? algCov;
+            const finalCov: ChecksumCoverage =
+              postRes.kind === 'error'
+                ? 'unverified'
+                : postSummary?.coverage ?? lastPayload?.report.coverage ?? algCov;
             const finalFlasher =
-              postSummary?.flasherMayBeRequired ??
-              Boolean(lastPayload?.report.flasher_may_be_required ?? algFlasher);
-            const finalNotice = postSummary
-              ? postSummary.notice
-              : finalAllOk
-                ? `${finalAlgName ?? finalAlgId} repaired`
-                : `${finalAlgName ?? finalAlgId} repair incomplete or unsupported without external flasher`;
+              postRes.kind === 'error'
+                ? false
+                : postSummary?.flasherMayBeRequired ??
+                  Boolean(lastPayload?.report.flasher_may_be_required ?? algFlasher);
+            const finalNotice =
+              postRes.kind === 'error'
+                ? `OEM repair executed, but post-repair verification failed: ${postRes.message}`
+                : postSummary
+                  ? postSummary.notice
+                  : finalAllOk
+                    ? `${finalAlgName ?? finalAlgId} repaired`
+                    : `${finalAlgName ?? finalAlgId} repair incomplete or unsupported without external flasher`;
             const meta: ChecksumMetaFields = {
-              checksumStatus: finalAllOk ? 'valid' : 'invalid',
+              checksumStatus:
+                postRes.kind === 'error' ? null : finalAllOk ? 'valid' : 'invalid',
               checksumAlgorithmId: finalAlgId,
               checksumAlgorithmName: finalAlgName,
               checksumCoverage: finalCov,

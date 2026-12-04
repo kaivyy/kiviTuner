@@ -3,8 +3,10 @@ use kivi_protocol::faults::SimFault;
 use kivi_protocol::model::ConnectionState;
 use kivi_protocol::simulator::{SimMode, VirtualEcuSimulator};
 use kivituner::commands::{
-    connect_ecu_inner, disconnect_ecu_inner, get_connection_status_inner, get_latest_telemetry_inner,
-    list_ecu_drivers_inner,
+    connect_ecu_inner, disconnect_ecu_inner, export_datalog_csv_inner, export_datalog_xdl_inner,
+    get_connection_status_inner, get_datalog_status_inner, get_latest_telemetry_inner,
+    import_datalog_csv_inner, list_ecu_drivers_inner, start_datalog_recording_inner,
+    stop_datalog_recording_inner,
 };
 use kivituner::{AppState, TelemetryManager};
 use std::sync::Arc;
@@ -33,10 +35,16 @@ where
 }
 
 #[test]
-fn test_list_ecu_drivers_has_no_virtual_simulators() {
+fn test_list_ecu_drivers_exposes_opt_in_virtual_simulator() {
     let state = AppState::default();
     let drivers = list_ecu_drivers_inner(&state).expect("Failed to list drivers");
-    assert!(drivers.iter().all(|d| d.id != "virtual_bench" && !d.is_simulator));
+    let sim = drivers.iter().find(|d| d.id == "virtual_simulator");
+    assert!(sim.is_some(), "Expected opt-in virtual_simulator driver");
+    assert!(sim.unwrap().is_simulator);
+    assert!(drivers
+        .iter()
+        .filter(|d| d.id != "virtual_simulator")
+        .all(|d| !d.is_simulator));
 }
 
 #[tokio::test]
@@ -125,7 +133,14 @@ async fn test_telemetry_streaming_modes_and_fault_injection() {
 #[tokio::test]
 async fn test_telemetry_manager_direct_lifecycle() {
     let manager = TelemetryManager::new();
-    assert!(manager.list_drivers().iter().all(|d| !d.is_simulator));
+    let drivers = manager.list_drivers();
+    assert!(drivers
+        .iter()
+        .any(|d| d.id == "virtual_simulator" && d.is_simulator));
+    assert!(drivers
+        .iter()
+        .filter(|d| d.id != "virtual_simulator")
+        .all(|d| !d.is_simulator));
     assert_eq!(manager.get_status().await, ConnectionState::Disconnected);
 
     let sim = Arc::new(VirtualEcuSimulator::new(SimMode::IdleWarmup));
@@ -145,4 +160,57 @@ async fn test_telemetry_manager_direct_lifecycle() {
     manager.disconnect(None).await.expect("Disconnect failed");
     assert_eq!(manager.get_status().await, ConnectionState::Disconnected);
     let _ = sim.descriptor();
+}
+
+#[tokio::test]
+async fn test_virtual_simulator_connect_blocks_flash_and_preserves_csv_xdl_provenance() {
+    let state = AppState::default();
+    let identity = connect_ecu_inner("virtual_simulator:dyno", None, &state)
+        .await
+        .expect("virtual_simulator connect failed");
+    assert!(identity.is_simulated);
+    assert_eq!(identity.ecu_id, "SIM-BENCH-01");
+    assert!(
+        kivituner::flash_commands::guard_physical_flash_against_simulator(&state).is_err(),
+        "physical flash operations must be blocked while virtual_simulator is active"
+    );
+
+    start_datalog_recording_inner(Some("Bench test".to_string()), None, &state)
+        .await
+        .expect("start recording");
+    let _first = poll_until_some(
+        Duration::from_secs(2),
+        Duration::from_millis(15),
+        "virtual simulator frame",
+        || async {
+            get_datalog_status_inner(&state)
+                .await
+                .ok()
+                .filter(|st| st.sample_count >= 2)
+        },
+    )
+    .await;
+    stop_datalog_recording_inner(None, &state)
+        .await
+        .expect("stop recording");
+
+    let csv = export_datalog_csv_inner(&state)
+        .await
+        .expect("export CSV");
+    assert!(csv.contains("# simulated: true\n"));
+    let xdl = export_datalog_xdl_inner(&state)
+        .await
+        .expect("export XDL");
+    assert!(xdl.contains("simulated=\"true\""));
+
+    let reimported = import_datalog_csv_inner(csv, None, &state)
+        .await
+        .expect("re-import CSV");
+    assert_eq!(reimported.ecu_identity.as_ref().map(|e| e.is_simulated), Some(true));
+
+    disconnect_ecu_inner(None, &state)
+        .await
+        .expect("disconnect");
+    kivituner::flash_commands::guard_physical_flash_against_simulator(&state)
+        .expect("flash block clears after disconnect");
 }

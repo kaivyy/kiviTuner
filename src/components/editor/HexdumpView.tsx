@@ -10,9 +10,11 @@ import {
   formatHexCellValue,
   formatOffset,
   hexWordByteSize,
+  hasWildcardHexTokens,
   isMarked,
   parseAddress,
   parseHexCellEdit,
+  parseHexMaskedSearchQuery,
   parseHexSearchQuery,
   printable,
   type HexNumberFormat,
@@ -24,6 +26,7 @@ import type { DType, Endian } from '../../types/kivi';
 import {
   bridgeReadOriginalRomWindow,
   bridgeReadRomWindow,
+  bridgeSearchRomMaskedPattern,
   bridgeSearchRomPattern,
 } from '../../lib/bridge/windowBridge';
 import { useMapStore } from '../../stores/useMapStore';
@@ -375,22 +378,43 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   };
 
   const handleSearch = async () => {
-    const pattern = parseHexSearchQuery(searchText);
-    if (!pattern) {
-      setSearchHits([]);
-      setSearchMessage('Enter hex bytes (e.g. DE AD) or "ASCII"');
-      return;
-    }
     const seq = ++searchSeqRef.current;
     let res;
-    try {
-      res = await bridgeSearchRomPattern(pattern, 0, 512, data);
-    } catch (err) {
-      if (seq === searchSeqRef.current) {
+    if (hasWildcardHexTokens(searchText)) {
+      const maskedTokens = parseHexMaskedSearchQuery(searchText);
+      if (!maskedTokens) {
         setSearchHits([]);
-        setSearchMessage(err instanceof Error ? err.message : String(err));
+        setSearchMessage('Enter hex bytes with ?? wildcards (at least 1 concrete byte, e.g. DE ?? 10)');
+        return;
       }
-      return;
+      const normalizedPattern = maskedTokens
+        .map((b) => (b === null ? '??' : b.toString(16).toUpperCase().padStart(2, '0')))
+        .join(' ');
+      try {
+        res = await bridgeSearchRomMaskedPattern(normalizedPattern, maskedTokens, 0, 512, data);
+      } catch (err) {
+        if (seq === searchSeqRef.current) {
+          setSearchHits([]);
+          setSearchMessage(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
+    } else {
+      const pattern = parseHexSearchQuery(searchText);
+      if (!pattern) {
+        setSearchHits([]);
+        setSearchMessage('Enter hex bytes (e.g. DE ?? 10) or "ASCII"');
+        return;
+      }
+      try {
+        res = await bridgeSearchRomPattern(pattern, 0, 512, data);
+      } catch (err) {
+        if (seq === searchSeqRef.current) {
+          setSearchHits([]);
+          setSearchMessage(err instanceof Error ? err.message : String(err));
+        }
+        return;
+      }
     }
     if (seq !== searchSeqRef.current) return;
     setSearchHits(res.offsets);

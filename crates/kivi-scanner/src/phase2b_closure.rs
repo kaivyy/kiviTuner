@@ -273,6 +273,7 @@ fn rule_owner_family(rule_id: &str, group_name: &str) -> Option<&'static str> {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_synthetic_case(
     db: &crate::map_classifier::MapClassifierDb,
     case_id: &str,

@@ -212,14 +212,13 @@ fn external_corpus_stage3_rom_parse_and_size_stress() {
     let mut seen_paths: BTreeSet<String> = BTreeSet::new();
 
     for e in &sample.items {
-        if e.asset_role == "ROM_BINARY"
+        if (e.asset_role == "ROM_BINARY"
             || e.detected_format == "TEXT_MISNAMED_AS_ROM"
             || e.detected_format == "ZIP_ARCHIVE"
-            || e.detected_format == "EMPTY_FILE"
+            || e.detected_format == "EMPTY_FILE")
+            && seen_paths.insert(e.relative_path.clone())
         {
-            if seen_paths.insert(e.relative_path.clone()) {
-                selected.push(e.clone());
-            }
+            selected.push(e.clone());
         }
     }
 

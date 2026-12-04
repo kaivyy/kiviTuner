@@ -119,6 +119,7 @@ cargo test -j 1 -p kivituner \
   --test wave1_safety_test \
   --test wave2_commands_test \
   --test wave3_commands_test \
+  --test wave3_gap_closure_test \
   --test wave4_commands_test \
   --test wave4_integration_test \
   --test workspace_session_persistence_test \

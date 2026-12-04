@@ -16,8 +16,11 @@ use kivi_formats::ols_export::export_ols_project;
 use kivi_formats::ols_project::{parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage};
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::blind_v3::{
-    discover_blind_v3, BlindAutoCoreReport, BlindV3ScanOptions,
+    blind_candidate_identity_key, discover_blind_v3, validate_blind_review_record,
+    BlindAutoCoreReport, BlindCandidateReviewDecision, BlindCandidateReviewRecord,
+    BlindV3ScanOptions,
 };
+use kivi_scanner::confidence_provenance::EvidenceOrigin;
 use kivi_scanner::damos_parse::parse_damos;
 use kivi_scanner::rule_distiller::{
     a2l_to_definitions, damos_to_definitions, distill_rules_from_definitions, kp_to_definitions,
@@ -778,6 +781,137 @@ pub fn clear_custom_blind_rules_cmd(app: AppHandle) -> Result<RulepackSummaryDto
         Err(e) => return Err(format!("Failed to remove custom rulepack: {e}")),
     }
     Ok(summarize_rulepack_at(Some(&path)))
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetBlindCandidateReviewInput {
+    pub address: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub cell_bits: u8,
+    pub little_endian: bool,
+    pub is_signed: bool,
+    pub is_float: bool,
+    pub decision: Option<BlindCandidateReviewDecision>,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub expected_rom_sha256: Option<String>,
+}
+
+/// Persists or clears a manual Blind V3 candidate confirmation/rejection against the active ROM baseline.
+///
+/// Never mutates active ROM bytes. Returns the full updated review list for the active document.
+pub fn set_blind_candidate_review_status_inner(
+    input: &SetBlindCandidateReviewInput,
+    state: &AppState,
+) -> Result<Vec<BlindCandidateReviewRecord>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let baseline_sha = orig_guard
+        .as_ref()
+        .unwrap_or(mem)
+        .hashes()
+        .sha256
+        .clone();
+    let current_sha = mem.hashes().sha256.clone();
+
+    if let Some(ref expected) = input.expected_rom_sha256 {
+        let norm = expected.trim().to_ascii_lowercase();
+        if !norm.is_empty() && norm != baseline_sha && norm != current_sha {
+            return Err(
+                "Active ROM changed since scan; re-run Blind V3 scan before recording review"
+                    .to_string(),
+            );
+        }
+    }
+
+    let key = blind_candidate_identity_key(
+        input.address,
+        input.rows,
+        input.cols,
+        input.cell_bits,
+        input.little_endian,
+        input.is_signed,
+        input.is_float,
+        &baseline_sha,
+    );
+
+    match input.decision {
+        Some(decision) => {
+            let trimmed_note = input
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(|s| s.chars().take(512).collect::<String>());
+            let rec = BlindCandidateReviewRecord {
+                key: key.clone(),
+                address: input.address,
+                rows: input.rows,
+                cols: input.cols,
+                cell_bits: input.cell_bits,
+                little_endian: input.little_endian,
+                is_signed: input.is_signed,
+                is_float: input.is_float,
+                rom_sha256: baseline_sha.clone(),
+                decision,
+                origin: EvidenceOrigin::ManualReviewed,
+                reviewed_at_ms: super::window_io::now_epoch_ms(),
+                note: trimmed_note,
+            };
+            validate_blind_review_record(&rec, mem.len(), Some(&baseline_sha))?;
+            if let Some(existing) = reviews_guard.iter_mut().find(|r| r.key == key) {
+                *existing = rec;
+            } else {
+                if reviews_guard.len() >= 4096 {
+                    reviews_guard.remove(0);
+                }
+                reviews_guard.push(rec);
+            }
+        }
+        None => {
+            reviews_guard.retain(|r| r.key != key);
+        }
+    }
+
+    state.bump_maps();
+    Ok(reviews_guard.clone())
+}
+
+pub fn get_blind_candidate_reviews_inner(
+    state: &AppState,
+) -> Result<Vec<BlindCandidateReviewRecord>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let Some(ref mem) = *mem_guard else {
+        return Ok(Vec::new());
+    };
+    let baseline_sha = orig_guard.as_ref().unwrap_or(mem).hashes().sha256.clone();
+    Ok(reviews_guard
+        .iter()
+        .filter(|r| validate_blind_review_record(r, mem.len(), Some(&baseline_sha)).is_ok())
+        .cloned()
+        .collect())
+}
+
+#[tauri::command]
+pub fn set_blind_candidate_review_status(
+    input: SetBlindCandidateReviewInput,
+    state: State<'_, AppState>,
+) -> Result<Vec<BlindCandidateReviewRecord>, String> {
+    set_blind_candidate_review_status_inner(&input, &state)
+}
+
+#[tauri::command]
+pub fn get_blind_candidate_reviews_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<BlindCandidateReviewRecord>, String> {
+    get_blind_candidate_reviews_inner(&state)
 }
 
 #[cfg(test)]

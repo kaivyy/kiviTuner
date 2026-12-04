@@ -39,6 +39,10 @@ export function serializeDatalogSessionToCsv(session: {
   metadata: SessionMetadata;
   frames: TelemetryFrame[];
 }): string {
+  const isSimulated = Boolean(
+    session.metadata.ecu_identity?.is_simulated ||
+      session.frames.some((frame) => frame.is_simulated)
+  );
   const lines: string[] = [
     '# kiviTuner Datalog Session v1.0',
     `# session_id: ${session.metadata.session_id}`,
@@ -46,6 +50,7 @@ export function serializeDatalogSessionToCsv(session: {
     `# ended_at: ${session.metadata.ended_at_iso ?? ''}`,
     `# ecu_id: ${session.metadata.ecu_identity?.ecu_id ?? ''}`,
     `# protocol: ${session.metadata.ecu_identity?.protocol_name ?? ''}`,
+    `# simulated: ${isSimulated ? 'true' : 'false'}`,
     `# sample_rate_hz: ${session.metadata.sample_rate_hz.toFixed(1)}`,
     `# total_samples: ${session.metadata.total_samples_recorded}`,
     `# dropped_samples: ${session.metadata.dropped_samples_count}`,
@@ -89,6 +94,7 @@ export function parseDatalogSessionFromCsv(csv: string): {
 
   let parsedEcuId: string | null = null;
   let parsedProtocol: string | null = null;
+  let parsedSimulated = false;
   let headerFound = false;
   const frames: TelemetryFrame[] = [];
 
@@ -119,6 +125,11 @@ export function parseDatalogSessionFromCsv(csv: string): {
             case 'protocol':
               if (val) parsedProtocol = val;
               break;
+            case 'simulated': {
+              const lower = val.toLowerCase();
+              parsedSimulated = lower === 'true' || lower === '1' || lower === 'yes';
+              break;
+            }
             case 'sample_rate_hz':
               metadata.sample_rate_hz = parseFloat(val) || 20.0;
               break;
@@ -212,7 +223,7 @@ export function parseDatalogSessionFromCsv(csv: string): {
     frames.push({
       timestamp_ms,
       sequence,
-      is_simulated: false,
+      is_simulated: parsedSimulated,
       rpm,
       tps,
       map_kpa,
@@ -228,14 +239,14 @@ export function parseDatalogSessionFromCsv(csv: string): {
     });
   }
 
-  if (parsedEcuId || parsedProtocol) {
+  if (parsedEcuId || parsedProtocol || parsedSimulated) {
     metadata.ecu_identity = {
       ecu_id: parsedEcuId ?? 'UNKNOWN',
       vin: null,
       software_version: '',
       hardware_version: '',
       protocol_name: parsedProtocol ?? 'Unknown',
-      is_simulated: false,
+      is_simulated: parsedSimulated,
     };
   }
 

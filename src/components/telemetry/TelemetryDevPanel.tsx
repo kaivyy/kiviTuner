@@ -20,6 +20,7 @@ import {
   getDatalogToolbarStates,
   getRecordingBadgeInfo,
   getSourceBadgeInfo,
+  getTelemetrySafetyBanner,
 } from './telemetryPanelModel.ts';
 
 import { FloatingWindow } from '../layout/FloatingWindow';
@@ -175,6 +176,24 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     return getSourceBadgeInfo(telemetrySource);
   }, [telemetrySource]);
 
+  const safetyBanner = useMemo(() => {
+    return getTelemetrySafetyBanner({
+      telemetrySource,
+      connectionState: connectionState.state,
+      selectedDriverId,
+      identity,
+      latestFrame,
+      playbackSession,
+    });
+  }, [
+    telemetrySource,
+    connectionState.state,
+    selectedDriverId,
+    identity,
+    latestFrame,
+    playbackSession,
+  ]);
+
   const currentTimeMs = playbackStatus?.current_time_ms ?? 0;
   const totalDurationMs = playbackStatus?.total_duration_ms ?? 0;
   const isPlaying = playbackStatus?.state === 'Playing';
@@ -218,11 +237,18 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
         </div>
       }
     >
-      {/* Inline Bench Simulation Banner */}
-      <div className="flex shrink-0 items-center gap-1.5 border-b border-kiviWarn/30 bg-kiviWarn/10 px-4 py-1 text-[10px] font-medium text-kiviWarn">
-        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-        <span className="truncate">SIMULATED BENCH DATA - NOT PHYSICAL ECU</span>
-      </div>
+      {/* Conditional Bench Simulation Banner (shown only for active simulator or simulated playback) */}
+      {safetyBanner.kind === 'simulated' && (
+        <div
+          data-testid="telemetry-simulated-banner"
+          role="status"
+          title={safetyBanner.detail}
+          className="flex shrink-0 items-center gap-1.5 border-b border-kiviWarn/30 bg-kiviWarn/10 px-4 py-1 text-[10px] font-medium text-kiviWarn"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate">{safetyBanner.title}</span>
+        </div>
+      )}
 
       {/* 1B. STATUS & SOURCE STRIP */}
       <div
@@ -596,6 +622,34 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
                 placeholder="obd2_wifi:192.168.0.10:35000#auto or obd2:/dev/rfcomm0@38400#kwp_fast_init"
                 className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[11px] text-kiviInk disabled:opacity-60"
               />
+            </div>
+          )}
+
+          {selectedDriverId.startsWith('virtual_simulator') && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="shrink-0 font-sans text-[10px] text-kiviMuted">Scenario:</span>
+              {(
+                [
+                  ['virtual_simulator', 'Idle'],
+                  ['virtual_simulator:dyno', 'Dyno'],
+                  ['virtual_simulator:street', 'Street'],
+                  ['virtual_simulator:low_battery', 'Low Battery'],
+                ] as const
+              ).map(([driverSpec, label]) => (
+                <button
+                  key={driverSpec}
+                  type="button"
+                  disabled={isConnected || isConnecting}
+                  onClick={() => selectDriver(driverSpec)}
+                  className={`cursor-pointer rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    selectedDriverId === driverSpec
+                      ? 'border-kiviWarn bg-kiviWarn/15 text-kiviWarn'
+                      : 'border-kiviBorder bg-kiviBg text-kiviSecondary hover:text-kiviInk'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
           )}
 

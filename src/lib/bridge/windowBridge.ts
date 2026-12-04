@@ -188,6 +188,40 @@ export function computeWaveformBucketsFromSlice(
   return { totalLen, startOffset: start, endOffset: end, buckets };
 }
 
+export function searchMaskedPatternInSlice(
+  rom: Uint8Array,
+  pattern: Array<number | null>,
+  startOffset = 0,
+  maxHits = 256
+): RomSearchResult {
+  if (pattern.length === 0 || pattern.length > 256 || rom.length < pattern.length) {
+    return { offsets: [], truncated: false, total_len: rom.length };
+  }
+  const capped = Math.max(1, Math.min(maxHits, 2000));
+  const offsets: number[] = [];
+  const limit = rom.length - pattern.length;
+  let truncated = false;
+
+  for (let i = Math.max(0, startOffset); i <= limit; i++) {
+    let matched = true;
+    for (let j = 0; j < pattern.length; j++) {
+      const expected = pattern[j];
+      if (expected !== null && rom[i + j] !== expected) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) {
+      if (offsets.length >= capped) {
+        truncated = true;
+        break;
+      }
+      offsets.push(i);
+    }
+  }
+  return { offsets, truncated, total_len: rom.length };
+}
+
 export function searchPatternInSlice(
   rom: Uint8Array,
   pattern: Uint8Array,
@@ -327,14 +361,6 @@ export async function bridgeSaveBinRaw(fallbackRom?: Uint8Array | null): Promise
     }
   }
   return fallbackRom ?? null;
-}
-
-export async function bridgeSaveBinFile(
-  path: string,
-  fixKeihin = false
-): Promise<BinaryHashes | null> {
-  if (!isDesktopApp()) return null;
-  return await invoke<BinaryHashes>('save_bin_file', { path, fixKeihin });
 }
 
 export async function bridgeReadRomWindow(
@@ -495,6 +521,35 @@ export async function bridgeSearchRomPattern(
   }
   if (!fallbackRom) return { offsets: [], truncated: false, total_len: 0 };
   return searchPatternInSlice(fallbackRom, pattern, startOffset, maxHits);
+}
+
+/** Masked (`??` / `?`) hex byte search across the active ROM or browser slice. */
+export async function bridgeSearchRomMaskedPattern(
+  patternStr: string,
+  parsedTokens: Array<number | null>,
+  startOffset = 0,
+  maxHits = 256,
+  fallbackRom?: Uint8Array | null
+): Promise<RomSearchResult> {
+  if (parsedTokens.length === 0 || !patternStr.trim()) {
+    return { offsets: [], truncated: false, total_len: fallbackRom?.length ?? 0 };
+  }
+  if (isDesktopApp()) {
+    try {
+      return await invoke<RomSearchResult>('search_rom_masked_pattern', {
+        pattern: patternStr,
+        startOffset,
+        maxHits,
+      });
+    } catch (err) {
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri search_rom_masked_pattern handler unavailable, falling back:', err);
+    }
+  }
+  if (!fallbackRom) return { offsets: [], truncated: false, total_len: 0 };
+  return searchMaskedPatternInSlice(fallbackRom, parsedTokens, startOffset, maxHits);
 }
 
 export interface CoupledSlaveInput {

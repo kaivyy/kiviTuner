@@ -307,8 +307,8 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
 
     <input
       type="text"
-      aria-label="Search hex or ASCII"
-      placeholder='Search DE AD or "ASC"'
+      aria-label="Search hex, wildcard ??, or ASCII"
+      placeholder='Search DE ?? 10 or "ASC"'
       value={searchText}
       onChange={(e) => setSearchText(e.target.value)}
       onKeyDown={(e) => {

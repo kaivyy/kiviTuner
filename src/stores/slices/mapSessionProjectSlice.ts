@@ -26,6 +26,15 @@ import {
   bridgeExportKiviProjectBundle,
   bridgeImportKiviProjectBundle,
 } from '../../lib/bridge/projectBridge.ts';
+import {
+  bridgeGetBlindCandidateReviews,
+  bridgeSetBlindCandidateReviewStatus,
+} from '../../lib/bridge/scannerV3Bridge.ts';
+import {
+  buildBlindReviewInput,
+  normalizeBlindReviewList,
+  upsertLocalBlindReview,
+} from '../../lib/blindReviewModel.ts';
 import { isEligibleCoupledSlave, type CoupledLink } from '../../lib/coupledMaps.ts';
 import {
   buildKiviProjectBundleJson,
@@ -97,6 +106,7 @@ function buildSavedDesktopMetaPatch(
     memoryMap: savedMeta?.memoryMap ?? null,
     coupledLinks: savedMeta?.coupledLinks ?? [],
     projectCommits: savedMeta?.projectCommits ?? [],
+    blindReviews: normalizeBlindReviewList(savedMeta?.blindReviews ?? []),
   };
 }
 
@@ -105,6 +115,26 @@ export function createSessionAndProjectSlice(
   get: StoreGet,
   hydrateAndSyncMaps: HydrateAndSyncFn
 ): Partial<MapStoreState> {
+  const syncDesktopBlindReviews = (
+    expectedDocId: string | null | undefined,
+    expectedDocSeq: number
+  ) => {
+    if (!expectedDocId || !isDesktopApp()) return;
+    void bridgeGetBlindCandidateReviews()
+      .then((reviews) => {
+        if (
+          !reviews ||
+          rt.docOpSeq !== expectedDocSeq ||
+          get().activeDocId !== expectedDocId
+        ) {
+          return;
+        }
+        set({ blindReviews: normalizeBlindReviewList(reviews) });
+        saveDesktopDocMeta(get());
+      })
+      .catch(() => {});
+  };
+
   const applyDesktopRestoredSnapshotState = async (
     hashes: BinaryHashes,
     undoStatus: UndoStatus,
@@ -236,6 +266,7 @@ export function createSessionAndProjectSlice(
       redoStack: [],
       coupledLinks: [],
       projectCommits: [],
+      blindReviews: [],
     };
     rt.browserDocs = [...rt.browserDocs.filter((d) => d.id !== id), slot];
     set((s) => ({
@@ -323,6 +354,7 @@ export function createSessionAndProjectSlice(
         void get().verifyChecksum();
       }
       void get().refreshSafetyOverview();
+      syncDesktopBlindReviews(summary.active_doc_id, myDocSeq);
       return;
     }
     const slot = rt.browserDocs.find((d) => d.id === docId);
@@ -354,6 +386,7 @@ export function createSessionAndProjectSlice(
       memoryMap: slot.memoryMap,
       coupledLinks: slot.coupledLinks,
       projectCommits: summarizeProjectCommits(slot.projectCommits),
+      blindReviews: slot.blindReviews ?? [],
       romBaseAddress: slot.baseAddress,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
@@ -431,6 +464,7 @@ export function createSessionAndProjectSlice(
       if (summary.loaded) {
         void get().refreshSafetyOverview();
       }
+      syncDesktopBlindReviews(summary.active_doc_id, myDocSeq);
       return;
     }
 
@@ -488,6 +522,7 @@ export function createSessionAndProjectSlice(
       memoryMap: next.memoryMap,
       coupledLinks: next.coupledLinks,
       projectCommits: summarizeProjectCommits(next.projectCommits),
+      blindReviews: next.blindReviews ?? [],
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(next, rt.browserRevision),
@@ -665,6 +700,7 @@ export function createSessionAndProjectSlice(
         void get().verifyChecksum();
         void get().refreshSafetyOverview();
       }
+      syncDesktopBlindReviews(summary.active_doc_id, myDocSeq);
     }
   },
 
@@ -842,6 +878,7 @@ export function createSessionAndProjectSlice(
       maps: state.maps,
       coupledLinks: state.coupledLinks,
       xdfMeta: buildKiviProjectXdfMeta(state),
+      blindReviews: state.blindReviews,
     });
   },
 
@@ -865,6 +902,7 @@ export function createSessionAndProjectSlice(
         ...xdfFields,
         coupledLinks: links,
         projectCommits: res.commits,
+        blindReviews: normalizeBlindReviewList(res.blind_reviews ?? []),
         romRevision: s.romRevision + 1,
       }));
       saveDesktopDocMeta(get());
@@ -910,6 +948,7 @@ export function createSessionAndProjectSlice(
       redoStack: [],
       coupledLinks: parsed.coupledLinks,
       projectCommits: parsed.commits,
+      blindReviews: parsed.blindReviews,
     };
     rt.browserDocs = [...rt.browserDocs, slot];
     set((s) => ({
@@ -928,6 +967,7 @@ export function createSessionAndProjectSlice(
       romBaseAddress: slot.baseAddress,
       coupledLinks: slot.coupledLinks,
       projectCommits: summarizeProjectCommits(slot.projectCommits),
+      blindReviews: slot.blindReviews,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
@@ -1355,6 +1395,52 @@ export function createSessionAndProjectSlice(
         : {}),
     }));
     if (isDesktopApp()) saveDesktopDocMeta(get());
+  },
+
+  setBlindCandidateReview: async (table, decision, note) => {
+    const targetDocId = get().activeDocId;
+    const targetDocSeq = rt.docOpSeq;
+
+    return await enqueueWrite(async () => {
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
+        return get().blindReviews;
+      }
+      const state = get();
+      if (!state.romLoaded && !state.romData) {
+        throw new Error('Load a ROM binary before recording a Blind V3 candidate review.');
+      }
+      if (isDesktopApp()) {
+        const expectedSha = state.hashes?.sha256 ?? null;
+        const desktopReviews = await bridgeSetBlindCandidateReviewStatus(
+          buildBlindReviewInput(table, decision, expectedSha, note)
+        );
+        if (desktopReviews !== null) {
+          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
+            return get().blindReviews;
+          }
+          const normalized = normalizeBlindReviewList(desktopReviews);
+          set({ blindReviews: normalized });
+          saveDesktopDocMeta(get());
+          return normalized;
+        }
+      }
+
+      const baselineBytes = state.originalRomData ?? state.romData;
+      const baselineSha = baselineBytes
+        ? computeHashesLocal(baselineBytes).sha256
+        : (state.hashes?.sha256 ?? '');
+      const updated = upsertLocalBlindReview(
+        state.blindReviews,
+        table,
+        baselineSha,
+        decision,
+        note
+      );
+      const slot = getActiveBrowserSlot(targetDocId);
+      if (slot) slot.blindReviews = updated;
+      set({ blindReviews: updated });
+      return updated;
+    });
   },
 
   };

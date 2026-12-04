@@ -247,7 +247,7 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
         }];
         let hex_out = export_intel_hex(&seg, None, 16);
         assert!(!hex_out.is_empty());
-        if bytes.len() >= 2 && bytes.len() % 2 == 0 {
+        if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
             let _ = swap_16bit_words(&bytes);
             let _ = split_odd_even_eprom(&bytes);
         }

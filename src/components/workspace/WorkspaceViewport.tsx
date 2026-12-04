@@ -376,8 +376,15 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
           </HorizontalScrollStrip>
 
           {selectedMap && (
-            <span className="ml-2 hidden shrink-0 whitespace-nowrap text-xs text-kiviMuted 2xl:inline">
-              Active: <span className="font-medium text-kiviInk">{selectedMap.name}</span>
+            <span
+              data-testid="workspace-active-map-indicator"
+              title={`Active: ${selectedMap.name}`}
+              className="ml-2 hidden min-w-0 max-w-[200px] items-center gap-1 text-xs text-kiviMuted xl:max-w-[260px] 2xl:inline-flex 2xl:max-w-[320px]"
+            >
+              <span className="shrink-0">Active:</span>
+              <span className="min-w-0 truncate font-medium text-kiviInk">
+                {selectedMap.name}
+              </span>
             </span>
           )}
         </div>

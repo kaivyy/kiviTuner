@@ -154,7 +154,14 @@ use kivituner::commands::*;
         let state = AppState::default();
 
         let drivers = list_ecu_drivers_inner(&state).expect("list drivers failed");
-        assert!(drivers.iter().all(|d| d.id != "virtual_bench" && !d.is_simulator));
+        assert!(drivers.iter().all(|d| d.id != "virtual_bench"));
+        assert!(drivers
+            .iter()
+            .any(|d| d.id == "virtual_simulator" && d.is_simulator));
+        assert!(drivers
+            .iter()
+            .filter(|d| d.id != "virtual_simulator")
+            .all(|d| !d.is_simulator));
 
         let status = get_connection_status_inner(&state).await.expect("status failed");
         assert_eq!(status, ConnectionState::Disconnected);

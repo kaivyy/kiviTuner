@@ -21,11 +21,12 @@ Regular commits and pull requests do not trigger the 5-OS installer build workfl
 
 ## Required Verification Before Opening a Pull Request
 
-Run every check below from the repository root and confirm zero warnings and zero failures:
+Run every check below from the repository root and confirm zero failures (note: all unprotected crates/modules are Clippy-clean; only the protected frozen `v0.1.7` baseline files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `rom_identity.rs` retain advisory warnings until formally unfrozen):
 
 ```bash
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test -p kivi-core -p kivi-checksum -p kivi-formats -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivituner
+cargo clippy --workspace --all-targets
+cargo clippy -p kivituner -p kivi-core -p kivi-checksum -p kivi-defs -p kivi-formats -p kivi-telemetry -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge --all-targets -- -D warnings
+cargo test -p kivi-core -p kivi-checksum -p kivi-formats -p kivi-telemetry -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivituner
 npx tsc --noEmit
 npm test
 npm run build

@@ -300,7 +300,7 @@ fn wave_s2_seed_key_vectors_and_unregistered_engine_checks() {
     let nh2 = NissanHitachiSeedKey::compute_key2([0x01, 0x02, 0x03, 0x05]);
     assert_ne!(nh1, nh2);
 
-    assert!(KawasakiKdsProtocol::KDS_KEY_IS_SIMULATED_PLACEHOLDER);
+    const { assert!(KawasakiKdsProtocol::KDS_KEY_IS_SIMULATED_PLACEHOLDER); }
     assert_eq!(
         KawasakiKdsProtocol::calculate_kds_key([0, 0, 0, 0]),
         [0x0D, 0x80, 0x6E, 0x6C]

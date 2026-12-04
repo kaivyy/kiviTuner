@@ -28,6 +28,7 @@ import {
   bridgeDiagReadFreezeFrame,
   bridgeDiagReadImReadiness,
   bridgeDiagReadLivePids,
+  bridgeDiagReadLivePidsBatched,
   bridgeDiagReadMode06Monitors,
   bridgeDiagScanEcuModules,
   bridgeDiagSendRawCommand,
@@ -566,9 +567,15 @@ export function runLookupDtc(
 export function runReadLivePids(
   txCanId?: number,
   pids?: number[],
-  fn: (tx?: number, p?: number[]) => Promise<ObdLiveSnapshot | null> = bridgeDiagReadLivePids
+  fn?: (tx?: number, p?: number[]) => Promise<ObdLiveSnapshot | null>
 ): Promise<FlashState<ObdLiveSnapshot>> {
-  return runDiagCall(() => fn(txCanId, pids));
+  if (fn) {
+    return runDiagCall(() => fn(txCanId, pids));
+  }
+  if (pids && pids.length > 1) {
+    return runDiagCall(() => bridgeDiagReadLivePidsBatched(pids, txCanId));
+  }
+  return runDiagCall(() => bridgeDiagReadLivePids(txCanId, pids));
 }
 
 export function runReadImReadiness(

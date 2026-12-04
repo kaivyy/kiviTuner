@@ -251,6 +251,7 @@ fn populate_p23_descriptors(rom: &[u8], kept: &mut [BlindV2Candidate]) {
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn eval_strided_u16_or_u8(
     rom: &[u8],
     addr: usize,
@@ -770,26 +771,27 @@ fn nms_2d_candidates(mut all_2d: Vec<BlindV2Candidate>, rom_len: usize) -> (Vec<
                                 ),
                             });
                     }
-                } else if close_score && (cand.rows, cand.cols) != (sup.rows, sup.cols) {
-                    if sup.diagnostics.layout_hypotheses.len() < 6 {
-                        sup.diagnostics.layout_ambiguous = true;
-                        sup.diagnostics.layout_hypotheses.push(
-                            crate::structural_diagnostics::LayoutHypothesis {
-                                rows: cand.rows,
-                                cols: cand.cols,
-                                is_column_major: cand.diagnostics.is_column_major,
-                                major_stride_bits: cand.diagnostics.major_stride_bits,
-                                minor_stride_bits: cand.diagnostics.minor_stride_bits,
-                                smoothness_mdsd: cand.smoothness,
-                                autocorrelation: 0.45,
-                                score: 0.45 - 0.65 * cand.smoothness,
-                                rationale: format!(
-                                    "suppressed {}x{} NMS competitor",
-                                    cand.rows, cand.cols
-                                ),
-                            },
-                        );
-                    }
+                } else if close_score
+                    && (cand.rows, cand.cols) != (sup.rows, sup.cols)
+                    && sup.diagnostics.layout_hypotheses.len() < 6
+                {
+                    sup.diagnostics.layout_ambiguous = true;
+                    sup.diagnostics.layout_hypotheses.push(
+                        crate::structural_diagnostics::LayoutHypothesis {
+                            rows: cand.rows,
+                            cols: cand.cols,
+                            is_column_major: cand.diagnostics.is_column_major,
+                            major_stride_bits: cand.diagnostics.major_stride_bits,
+                            minor_stride_bits: cand.diagnostics.minor_stride_bits,
+                            smoothness_mdsd: cand.smoothness,
+                            autocorrelation: 0.45,
+                            score: 0.45 - 0.65 * cand.smoothness,
+                            rationale: format!(
+                                "suppressed {}x{} NMS competitor",
+                                cand.rows, cand.cols
+                            ),
+                        },
+                    );
                 }
             }
             continue;

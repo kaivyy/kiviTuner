@@ -36,6 +36,7 @@ import {
   describeVerification,
   type RomVerificationState,
 } from './romVerification';
+import { DifferentialFlashPreview } from '../toolkit/DifferentialFlashPreview';
 
 export interface BinDiffModalProps {
   isOpen: boolean;
@@ -74,6 +75,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   // Read-only ROM verification against a user-supplied reference backup.
   const [referenceRom, setReferenceRom] = useState<Uint8Array | null>(null);
   const [referenceName, setReferenceName] = useState<string | null>(null);
+  const [comparedTargetRom, setComparedTargetRom] = useState<{ name: string; bytes: Uint8Array } | null>(null);
   const [verifyState, setVerifyState] = useState<RomVerificationState | null>(null);
   const [verifyPending, setVerifyPending] = useState<boolean>(false);
   const verifyRequestRef = useRef(0);
@@ -298,9 +300,11 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       if (targetBytes.length === 0) {
         setDiffs([]);
         onDiffsChange?.([]);
+        setComparedTargetRom(null);
         setStatusMessage(`${file.name}: file contains no firmware data`);
         return;
       }
+      setComparedTargetRom({ name: file.name, bytes: targetBytes });
 
       // Address gate: the workspace base comes from the user's stated address
       // (or stays null when unknown). A HEX/SREC target reports its lowest
@@ -895,6 +899,13 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
               </tbody>
             </table>
           )}
+        </div>
+        <div className="shrink-0 border-t border-kiviBorder bg-kiviSurface/40 px-4 py-2">
+          <DifferentialFlashPreview
+            baseRom={baseRom}
+            tunedRom={comparedTargetRom?.bytes ?? null}
+            tunedLabel={comparedTargetRom?.name ?? null}
+          />
         </div>
       </div>
     </FloatingWindow>

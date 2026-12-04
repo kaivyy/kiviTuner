@@ -58,7 +58,7 @@
 ![Tampilan Hexdump Pro dan Inspector Sidebar](assets/dock_inspector_1440x900_dark.png)
 
 - Atur lebar kata (`8b`, `16b`, `32b`, `F32`), format (`Hex`/`Dec`), signedness (`±`), Live Scale (`* Factor + Offset`), dan lebar kolom (`8B`..`32B` atau `W`/`M`).
-- **Edit & Pencarian:** Cari byte hex (`DE AD`) atau teks ASCII (`"BOSCH"`), aktifkan **`Diff`** untuk menyorot perubahan, atau klik-ganda sel mana pun untuk edit byte langsung (masuk ke `Change Ledger` & Undo).
+- **Edit & Pencarian:** Cari byte hex (`DE AD`), pola wildcard bertopeng (`DE ?? 10`), atau teks ASCII (`"BOSCH"`), aktifkan **`Diff`** untuk menyorot perubahan, atau klik-ganda sel mana pun untuk edit byte langsung (masuk ke `Change Ledger` & riwayat Undo persisten saat restart).
 - **Promosi Peta Manual (`Create Map` / `K`):** Sorot blok byte di grid hex lalu tekan `K` atau **`Create Map (K)`** untuk langsung menjadikannya definisi tabel tanpa XDF.
 - **Inspector Change Ledger, Savepoints & Map Annotations:** Di dock kanan `Inspector`:
   - Klik baris klaster byte di `Change Ledger` untuk langsung melompat ke alamatnya di Hex Viewer.
@@ -87,17 +87,17 @@
 
 ## 9. Discovery Scanner (`ScannerDrawer`) & Calibration Workbench (`Ctrl+Shift+W`)
 
-- **ROM Discovery Scanner (dock kanan):** Memuat 3 tab pemindaian: **Auto-Scan V3**, **Heuristics** (`Strict`/`Balanced`/`Aggressive`), dan **16-bit Win**. Di `Auto-Scan V3`, atur opsi 1D/8-bit/32-bit/`Include Flat` lalu impor kandidat tervalidasi atau ekspor definisi hasil temuan ke `.xdf`/`.kivi.json`/`.ini`/`.kp`.
+- **ROM Discovery Scanner (dock kanan):** Memuat 3 tab pemindaian: **Auto-Scan V3**, **Heuristics** (`Strict`/`Balanced`/`Aggressive`), dan **16-bit Win**. Di `Auto-Scan V3`, atur opsi 1D/8-bit/32-bit/`Include Flat`, beri status review **Confirm** / **Reject** (`ManualReviewed` — tersimpan otomatis di sesi workspace & `.kiviproj`), lalu impor kandidat tervalidasi atau ekspor definisi ke `.xdf`/`.kivi.json`/`.ini`/`.kp`/`.xml`.
 - **Calibration Workbench (6 Tab):**
 
 | Tab | Fungsi Utama |
 | --- | --- |
 | `Auto-Scan` | Blind Auto V3 uncapped (`max_tables=None`) untuk ECU modern besar (2–8 MiB) |
-| `A2L / DAMOS / XDF` | Import file A2L/DAMOS/XDF/OLS/XML/INI/KP, merge definisi, XDF Include/Merge, ekspor `.xdf`/`.ini`/`.kp`/`.ols` (`.ols` khusus desktop), cek referensi sirkular, Batch Tools |
+| `A2L / DAMOS / XDF` | Import file `.xdf`/`.a2l`/DAMOS/`.ols`/`.xml`/`.ini`/`.kp` (catatan: A2L & DAMOS berstatus baca-saja), merge definisi, XDF Include/Merge, ekspor `.xdf`/`.xml`/`.ini`/`.kp`/`.ols` (`.ols` khusus desktop), cek referensi sirkular, Batch Tools |
 | `Similar & Migration` | Mencari alamat peta yang berpindah (*migrated maps*) antar versi software ECU berbeda |
 | `Auto Checksums` | **`Auto-Detect Moto (10)`**, **`Auto-Detect All OEM (55)`**, **`Blind Checksum Sweep`**, **External Checksum Plugins (PE32 statis / CLI JSON)**, **Bosch EDC17 TriCore CRC-32C**, **XDF `<XDFCHECKSUM>`**, & **Custom JSON Plugin** |
 | `Edit & Scaling` | Operasi matriks dan pemecah faktor/offset persamaan kalibrasi |
-| `ECU Tools` | Fingerprint ROM & Decoder VIN, **OEM Seed/Key Calculator** *(12 algoritma — offline only; `0/12` teruji ECU fisik)*, **Motorcycle Write-Boundary Guard**, Ekspor & **Inspeksi Segmen Intel HEX / Motorola SREC (`Inspect .hex/.s19`)**, **Verify EOF CRC32**, **BSL Multi-BIN Stacker (`.bsl`)**, Stock Hash Registry Check, **Ostrich 2.0 EPROM Emulator**, dan **12-Domain Multi-ECU Capability Matrix** |
+| `ECU Tools` | Fingerprint ROM & Decoder VIN, **OEM Seed/Key Calculator** *(12 algoritma — offline only; `0/12` teruji ECU fisik)*, **Motorcycle Write-Boundary Guard**, Ekspor & **Inspeksi Segmen Intel HEX / Motorola SREC (`Inspect .hex/.s19`)**, **Verify EOF CRC32**, **BSL Multi-BIN Stacker (`.bsl`)**, **Partial-Read BIN Merger**, Stock Hash Registry Check, **Ostrich 2.0 EPROM Emulator**, dan **12-Domain Multi-ECU Capability Matrix** |
 
 ![Tab Auto Checksums (55 OEM Engines)](assets/modal_workbench_checksums_1440x900_dark.png)
 
@@ -130,7 +130,7 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 
 ![Binary ROM Difference Analyzer](assets/modal_bindiff_1440x900_dark.png)
 
-- **Binary Diff (`Ctrl+B`):** Muat file `.bin` pembanding (atau bongkar/kemas kontainer `.vbf`), atur filter boolean/prefix (`AND/OR/NOT`, `addr:`), lihat statistik delta byte, lompat ke Waveform, atau ekstrak blok delta menjadi definisi tabel.
+- **Binary Diff (`Ctrl+B`):** Muat file `.bin` pembanding (atau bongkar/kemas kontainer `.vbf` dialek sederhana), atur filter boolean/prefix (`AND/OR/NOT`, `addr:`), tinjau **Differential Sector & Flash Silicon Preview** (rencana sektor hapus/tulis JEDEC termasuk peringatan celah `Am29F400BT` tanpa menyentuh kabel fisik), lihat statistik delta byte, lompat ke Waveform, atau ekstrak blok delta menjadi definisi tabel.
 - **Multi-ROM Map Compare (`File -> Reference Slots -> Compare Open ROM Tabs...` atau `Inspector -> Compare Multi-ROM`):** Buka 2–4 file `.bin` lewat tab strip atas, pilih peta aktif + donor di dropdown, sorot sel berbeda (`Select Differences`), dan salin sel terpilih (`Copy Selected`) maupun seluruh tabel (`Copy Full Table`).
 
 ---
@@ -141,9 +141,9 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 
 ![AFR Auto-Tune Assistant dalam Mode Aman Terkunci](assets/modal_autotune_1440x900_dark.png)
 
-- **ECU Live Telemetry (`Acquisition & ECU -> Telemetry Dashboard (20Hz)`):** Pantau RPM (`ARC`/`TRACK` cluster), TPS, MAP, AFR, Ignition Adv, Injector PW, BATT, ECT, IAT, Peak RPM, status MIL/Limp/Fault, grafik tren 100 frame terakhir, rekaman datalog (`F9` saat ECU terhubung), ekspor `.csv`/`.xdl`, serta **Import CSV/XDL Playback** lengkap dengan tombol Play/Pause/Seek/Speed/Loop.
+- **ECU Live Telemetry (`Acquisition & ECU -> Telemetry Dashboard (20Hz)`):** Pantau RPM (`ARC`/`TRACK` cluster), TPS, MAP, AFR, Ignition Adv, Injector PW, BATT, ECT, IAT, Peak RPM, status MIL/Limp/Fault, grafik tren 100 frame terakhir, rekaman datalog (`F9` saat ECU terhubung, menyertakan metadata `# simulated: true|false` di CSV), **Z-Histogram** konsisten dari Rust (`compute_z_histogram`), ekspor `.csv`/`.xdl`, serta **Import CSV/XDL Playback** lengkap dengan tombol Play/Pause/Seek/Speed/Loop.
 - **Reference Super-Catalogue (`Connection & Session -> Reference Catalogue…`):** Katalog offline read-only dengan **15.752 entri** di 5 tab (`ECU Families`, `Vehicles`, `Memory Chips` + pencari kode Mfr/Dev JEDEC, `Flasher Capabilities`, `Reference Modules`; membutuhkan desktop app).
-- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.7** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
+- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.8** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
 
 ---
 
@@ -152,7 +152,7 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 ![Flash Panel Dibuka ke Tab Diagnostics](assets/modal_flash_from_read_ecu_id_1440x900_dark.png)
 
 1. **Bagian Koneksi & Safety Matrix (Bagian Atas):** Pilih **Auto-Detect & Connect Cable** atau buka pengaturan manual (**J2534**, **OpenPort 2.0**, **ELM327 USB/BT/Wi-Fi**, **Raw K-Line**, **SocketCAN**, **DoIP**). Panel **Hardware Safety Matrix & Bus Flight Recorder** menampilkan status kunci tulis (`Live Write Locked`) dan perekam frame bus.
-2. **Tab `Read & Flash ROM`:** Memilih preset ukuran ROM atau preset batas proteksi ECU motor, protokol sesi (`UDS Standard`, `Honda Keihin`, `Honda Shindengen`, `RAM Kernel`), membaca dump standar maupun **UDS `0x23`**, dan melakukan **Write Flash** (hanya aktif di build desktop setelah seluruh prasyarat checklist terpenuhi + mengetik konfirmasi **`FLASH`** + pembukaan pengunci hardware secara sadar).
+2. **Tab `Read & Flash ROM`:** Memilih preset ukuran ROM atau preset batas proteksi ECU motor, meninjau **Differential Sector & Flash Silicon Preview**, memilih protokol sesi (`UDS Standard`, `Honda Keihin`, `Honda Shindengen`, `RAM Kernel`), membaca dump standar maupun **UDS `0x23`**, dan melakukan **Write Flash** (hanya aktif di build desktop dengan adapter hardware non-simulator setelah seluruh prasyarat checklist terpenuhi + konfirmasi **`FLASH`**).
 3. **Tab `Diagnostics (ELM327 / OBD)` (Langsung Terbuka via Menu `Read ECU ID`):** Terdiri dari 5 sub-tab:
    - **`Overview & DTCs`:** Scan modul `0x7E0..0x7E7` + CAN 29-bit, baca VIN/baterai, baca/hapus DTC, Readiness, Freeze Frame, dan Reset ECU (`0x11`).
    - **`Live OBD PIDs`:** Memindai PID sensor Mode `01` dan tes monitor Mode `06`.
@@ -167,11 +167,11 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 - **`How to Use`:** Panduan interaktif 8 bab berbahasa Indonesia dengan ilustrasi potongan antarmuka & pencarian kata kunci.
 - **`Keyboard Shortcuts...` (`F1`):** Daftar pencarian 58 pintasan dalam 6 kategori.
 - **Check for Updates...:** Memeriksa tag rilis GitHub terbaru, menampilkan Release Notes terformat, dan memfasilitasi unduhan installer bertanda tangan pada aplikasi desktop.
-- **`About kiviTuner`:** Menampilkan versi aktif, mode runtime, ringkasan ROM aktif, SHA-256, dan tombol pengecekan pembaruan.
+- **`About kiviTuner`:** Menampilkan versi aktif, mode runtime, ringkasan ROM aktif, SHA-256, tombol pengecekan pembaruan, serta **`Crash Diagnostics -> Export Diagnostic Bundle`** (log panic bebas-PII dalam `app_data_dir/crashes/`, maksimum 20 berkas).
 
 ---
 
-## 15. Fitur Simulator Virtual vs Fitur Direncanakan (*Planned / Backend-Only*)
+## 15. Profil Opt-In Virtual Simulator vs Fitur Direncanakan (*Backend-Only*)
 
-- **Virtual ECU Simulator (`VirtualEcuSimulator`):** Di dalam kode backend (`kivi-protocol::simulator`), kiviTuner memiliki simulator ECU bangku (*20 Hz*) khusus untuk **pengujian integrasi internal & regression suite** (`tests/telemetry_commands_test.rs`). Simulator ini **sengaja tidak ditampilkan** pada dropdown driver aplikasi produksi agar pengguna tidak keliru mengira data simulasi sebagai bacaan ECU kendaraan nyata. Untuk menguji alur telemetry & histogram tanpa kendaraan, gunakan fitur **`Import CSV/XDL`** pada `Telemetry Dashboard`.
-- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.7**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear), parser trace `XCP` / `Live Emulator` / `Onboard Flash Log`, serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.
+- **Virtual ECU Simulator (`virtual_simulator` Opt-In Terisolasi):** Di `Telemetry Dashboard` / `Driver Profile`, pengguna desktop dapat memilih profil *opt-in* eksplisit **`virtual_simulator`** (`virtual_simulator`, `:dyno`, `:street`, `:low_battery`) untuk menguji gauge 20Hz dan histogram tanpa ECU fisik. Setiap frame simulasi ditandai `is_simulated: true` (header `# simulated: true` pada CSV), menampilkan banner peringatan kuning **`SIMULATED BENCH DATA — NO PHYSICAL ECU`**, serta **memblokir Read Flash / UDS `0x23` / Write Flash secara paksa** di Rust (`guard_physical_flash_against_simulator`) maupun React (`FlashPanel.tsx`).
+- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.8**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear) serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.

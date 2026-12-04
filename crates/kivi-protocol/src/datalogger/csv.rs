@@ -105,6 +105,13 @@ pub fn serialize_session_to_writer<W: Write>(
             .map_err(|e| ProtocolError::InvalidFormat(e.to_string()))?;
     }
 
+    let is_simulated = session
+        .metadata
+        .ecu_identity
+        .as_ref()
+        .is_some_and(|e| e.is_simulated)
+        || session.frames.iter().any(|f| f.is_simulated);
+
     if let Some(ref ecu) = session.metadata.ecu_identity {
         writeln!(writer, "# ecu_id: {}", sanitize(&ecu.ecu_id))
             .map_err(|e| ProtocolError::InvalidFormat(e.to_string()))?;
@@ -116,6 +123,8 @@ pub fn serialize_session_to_writer<W: Write>(
         writeln!(writer, "# protocol:")
             .map_err(|e| ProtocolError::InvalidFormat(e.to_string()))?;
     }
+    writeln!(writer, "# simulated: {is_simulated}")
+        .map_err(|e| ProtocolError::InvalidFormat(e.to_string()))?;
 
     writeln!(
         writer,
@@ -192,6 +201,7 @@ pub fn parse_session_from_reader<R: BufRead>(reader: R) -> Result<DatalogSession
     let mut metadata = SessionMetadata::default();
     let mut parsed_ecu_id: Option<String> = None;
     let mut parsed_protocol: Option<String> = None;
+    let mut parsed_is_simulated = false;
     let mut header_found = false;
     let mut frames = Vec::new();
     let mut prev_timestamp: Option<u64> = None;
@@ -261,6 +271,9 @@ pub fn parse_session_from_reader<R: BufRead>(reader: R) -> Result<DatalogSession
                             if !v.is_empty() {
                                 parsed_protocol = Some(v.to_string());
                             }
+                        }
+                        "simulated" => {
+                            parsed_is_simulated = v.eq_ignore_ascii_case("true");
                         }
                         "sample_rate_hz" => {
                             metadata.sample_rate_hz = v.parse::<f32>().map_err(|e| {
@@ -438,7 +451,7 @@ pub fn parse_session_from_reader<R: BufRead>(reader: R) -> Result<DatalogSession
         let frame = TelemetryFrame {
             timestamp_ms,
             sequence,
-            is_simulated: false,
+            is_simulated: parsed_is_simulated,
             rpm,
             tps,
             map_kpa,
@@ -478,14 +491,20 @@ pub fn parse_session_from_reader<R: BufRead>(reader: R) -> Result<DatalogSession
         ));
     }
 
-    if parsed_ecu_id.is_some() || parsed_protocol.is_some() {
+    if parsed_ecu_id.is_some() || parsed_protocol.is_some() || parsed_is_simulated {
         metadata.ecu_identity = Some(EcuIdentity {
-            ecu_id: parsed_ecu_id.unwrap_or_default(),
+            ecu_id: parsed_ecu_id.unwrap_or_else(|| {
+                if parsed_is_simulated {
+                    "SIMULATED".to_string()
+                } else {
+                    String::new()
+                }
+            }),
             vin: None,
             software_version: String::new(),
             hardware_version: String::new(),
             protocol_name: parsed_protocol.unwrap_or_default(),
-            is_simulated: false,
+            is_simulated: parsed_is_simulated,
         });
     }
 

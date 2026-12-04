@@ -686,7 +686,7 @@ mod tests {
     #[tokio::test]
     async fn ostrich_rejects_unsupported_targets_and_invalid_bounds_without_writing() {
         // Elm327 / generic serial banner must fail probe & prevent any bank select / page write
-        for bad_reply in [[b'E', b'L', b'M'], [0u8, 0u8, 0u8], [99u8, 4u8, b'O'], [20u8, 0u8, b'O'], [20u8, 4u8, b'X']] {
+        for bad_reply in [*b"ELM", [0u8, 0u8, 0u8], [99u8, 4u8, b'O'], [20u8, 0u8, b'O'], [20u8, 4u8, b'X']] {
             let mut client = OstrichClient::new(RecordingWrongTargetTransport::new(bad_reply));
             let err = client.write_range(0, 0x0000, &[0xAA, 0xBB]).await.expect_err("must reject wrong target");
             assert!(matches!(err, OstrichError::UnsupportedTarget { .. }));

@@ -2,7 +2,21 @@
 
 All notable changes to kiviTuner are documented in this file.
 
-## [Unreleased]
+## [0.1.8] - 2026-12-05
+
+Closed Waves 1–5 product gaps on top of `v0.1.7`: fail-closed OEM checksum error handling, persistent step-by-step Undo/Redo and Blind V3 `ManualReviewed` Confirm/Reject lifecycles across desktop restarts and `.kiviproj`, opt-in `virtual_simulator` isolation with hardware Read/Flash blocking, Rust-unified `compute_z_histogram`, pruned IPC surface (`290` registered handlers with AST allowlist CI enforcement), read-only `DifferentialFlashPreview` sector/silicon previews, PII-scrubbed panic crash diagnostics under `crashes/`, responsive long-name truncation across `7` viewports, `macos-x64` CI test compilation parity, and aligned bilingual documentation ([v0.1.8 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.8)).
+
+### Security & Safety
+- **Fail-Closed Desktop OEM Checksum Handling:** Eliminated silent catch-block fallback from desktop OEM checksum detection into 8-bit Keihin sum (`src/stores/slices/mapDefsAndRomSlice.ts`) and non-missing-handler fallback in `ecuCapabilitiesBridge.ts`; real OEM backend failures now reset `checksumStatus` to `null` (`unchecked`) and `checksumCoverage` to `'unverified'`, blocking silent unverified exports.
+- **Simulated Telemetry Isolation:** Added opt-in `virtual_simulator` (`virtual_simulator`, `:dyno`, `:street`, `:low_battery`) with `# simulated: true|false` CSV metadata round-tripping, conditional `SIMULATED BENCH DATA — NO PHYSICAL ECU` banner (displayed only for active simulator/playback sessions), and hard Read / UDS `0x23` / Flash blocking in both Rust (`guard_physical_flash_against_simulator`) and React (`FlashPanel.tsx`).
+- **Bounded PII-Free Panic Crash Diagnostics:** Installed a deadlock-safe `std::panic::set_hook` writer (`src-tauri/src/crash_diagnostics.rs`) with non-blocking `try_lock` session preservation, home/username path redaction, 20-report retention capping under `app_data_dir/crashes/`, and read-only **Export Diagnostic Bundle** in `AboutModal.tsx`.
+- **IPC & Bridge Surface Audit:** Pruned 22 superseded/unmounted Tauri IPC commands from `generate_handler![]` and 7 unused bridge exports, while adding `src/__tests__/lib/ipcAllowlist.test.ts` as an automated CI gate keeping `ostrich_write_range_cmd` as the sole intentionally isolated command.
+
+### Added & Changed
+- **Step-by-Step Undo/Redo & Manual Blind V3 Persistence:** Added bounded step-by-step Undo/Redo history snapshots (`export_bounded_snapshot` / `restore_validated`) across desktop restarts (`history.json`), plus persisted **Confirm / Reject / Clear** Blind V3 manual reviews (`EvidenceOrigin::ManualReviewed`) across `ScannerDrawer`, `BlindScanTab`, desktop sessions, multi-ROM tab switching, and `.kiviproj` bundles with zero ROM byte mutation.
+- **Unified Z-Histogram & Calibration Utilities:** Consolidated Z-histogram evaluation onto Rust `compute_z_histogram` (upgrading `HistogramTracer::find_axis_index` for ascending/descending axes & equidistant tie-breaking parity), exposed masked `??`/`?` wildcard hex search (`search_rom_masked_pattern` via `MaskedSignatureScanner`), added `merge_partial_read_cmd` (`merge_partial_read_into_full_bin`) and escaped `export_ecu_xml_cmd` UI workflows, and routed multi-PID diagnostic polling through `diag_read_live_pids_batched`.
+- **Read-Only Differential Sector & Silicon Preview:** Exposed `DifferentialFlashPreview` in `FlashPanel` and `BinDiffModal` surfacing JEDEC silicon layouts, Boot protection badges, `AMD Am29F400BT` `0x40000..0x70000` partition-gap disclosures, and modified sector plans without hardware writes.
+- **CI, Installer & Responsive UI Hygiene:** Fixed `WorkspaceViewport` `Active:` long-name truncation verified across 7 viewports (`1920x1080`..`640x480`), synchronized `packaging/linux/kivituner-setup` preview version formatting, resolved all non-protected Rust Clippy warnings, and enabled `macos-x64` test compilation/execution parity in `.github/workflows/build-desktop.yml`.
 
 ## [0.1.7] - 2026-12-04
 

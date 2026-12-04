@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isDesktopApp } from './romBridge.ts';
+import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
 export type CapabilityState =
   | 'offline_ready'
@@ -314,8 +314,11 @@ export async function bridgeGetEcuCapabilityMatrix(): Promise<EcuCapabilityMatri
   if (isDesktopApp()) {
     try {
       return await invoke<EcuCapabilityMatrix>('get_ecu_capability_matrix_cmd');
-    } catch {
-      return buildFallbackEcuCapabilityMatrix();
+    } catch (err) {
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri get_ecu_capability_matrix_cmd handler unavailable, falling back:', err);
     }
   }
   return buildFallbackEcuCapabilityMatrix();

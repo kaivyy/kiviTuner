@@ -827,8 +827,8 @@ test('Phase 1C Closure: desktop bridges propagate real IPC errors and fall back 
       useMapStore.setState({ romLoaded: true, activeDocId: 'chk-err', romData: sampleRom });
       const ok = await useMapStore.getState().verifyChecksum();
       assert.equal(ok, false);
-      assert.equal(useMapStore.getState().checksumStatus, 'invalid');
-      assert.match(useMapStore.getState().checksumNotice ?? '', /Desktop IPC failed: verify_checksum_keihin/);
+      assert.equal(useMapStore.getState().checksumStatus, null);
+      assert.match(useMapStore.getState().checksumNotice ?? '', /Desktop IPC failed: auto_detect_oem_checksums_cmd/);
     }
   );
 

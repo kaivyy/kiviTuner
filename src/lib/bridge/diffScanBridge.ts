@@ -19,25 +19,6 @@ function buildCompareHeaders(
   return headers;
 }
 
-export async function bridgeCompareLoadedRomRaw(
-  baseAddr: number | null,
-  targetData: Uint8Array,
-  targetAddr: number | null,
-  maxGap: number = 4
-): Promise<GatedDiffOutcome> {
-  if (!isDesktopApp()) {
-    return { ok: null, error: 'Requires the kiviTuner desktop application.' };
-  }
-  try {
-    const report = await invoke<GatedDiffReport>('compare_loaded_rom_raw', targetData, {
-      headers: buildCompareHeaders(baseAddr, targetAddr, maxGap),
-    });
-    return { ok: report, error: null };
-  } catch (err) {
-    return { ok: null, error: String(err) };
-  }
-}
-
 export interface GatedDiffOutcome {
   ok: GatedDiffReport | null;
   error: string | null;

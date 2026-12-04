@@ -718,17 +718,6 @@ export async function bridgeExportSrec(
   });
 }
 
-export async function bridgeUnpackFrfOdx(
-  frfBytes: Uint8Array,
-  keyHex: string
-): Promise<FrfUnpackPayload | null> {
-  if (!isDesktopApp()) return null;
-  return await invoke<FrfUnpackPayload>('unpack_frf_odx_cmd', {
-    frfBytes: Array.from(frfBytes),
-    keyHex,
-  });
-}
-
 export interface OwnedTriCoreCrcBlockSpec {
   label: string;
   start: number;
@@ -804,6 +793,70 @@ export async function bridgeExportKpAr(
     ecuId: ecuId ?? null,
     maps: maps ?? null,
   });
+}
+
+export async function bridgeExportEcuXml(
+  romId?: string,
+  maps?: MapDef[] | null
+): Promise<string | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<string>('export_ecu_xml_cmd', {
+    romId: romId ?? null,
+    maps: maps ?? null,
+  });
+}
+
+export interface PartialReadMergeRequest {
+  useActiveRomAsBase: boolean;
+  baseRom?: Uint8Array | null;
+  targetRomSize: number;
+  physicalBaseAddress: number;
+  partialReadAddress: number;
+  partialData: Uint8Array;
+}
+
+/** Merges a partial ECU calibration read at its physical offset into a full-size BIN buffer. */
+export async function bridgeMergePartialRead(
+  req: PartialReadMergeRequest
+): Promise<Uint8Array> {
+  if (isDesktopApp()) {
+    const out = await invoke<number[]>('merge_partial_read_cmd', {
+      useActiveRomAsBase: req.useActiveRomAsBase,
+      targetRomSize: req.targetRomSize,
+      physicalBaseAddress: req.physicalBaseAddress,
+      partialReadAddress: req.partialReadAddress,
+      partialData: Array.from(req.partialData),
+    });
+    return new Uint8Array(out);
+  }
+
+  if (!Number.isInteger(req.targetRomSize) || req.targetRomSize <= 0) {
+    throw new Error('Target ROM size must be greater than zero');
+  }
+  const full = new Uint8Array(req.targetRomSize);
+  if (req.useActiveRomAsBase) {
+    if (!req.baseRom) {
+      throw new Error('No active binary loaded to use as base ROM');
+    }
+    if (req.baseRom.length !== req.targetRomSize) {
+      throw new Error(
+        `Base ROM size (${req.baseRom.length}) does not match target size (${req.targetRomSize})`
+      );
+    }
+    full.set(req.baseRom);
+  } else {
+    full.fill(0xff);
+  }
+
+  const offset = req.partialReadAddress - req.physicalBaseAddress;
+  if (!Number.isInteger(offset) || offset < 0) {
+    throw new Error('Partial read address cannot be below physical base address');
+  }
+  if (offset + req.partialData.length > req.targetRomSize) {
+    throw new Error('Partial read exceeds target ROM size');
+  }
+  full.set(req.partialData, offset);
+  return full;
 }
 
 export interface CustomChecksumBlockResult {

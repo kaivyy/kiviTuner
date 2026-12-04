@@ -447,10 +447,20 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                   <span className="font-semibold text-kiviInk">
                     {formatDimensionLabel(rec.dimension)} / {rec.producer_id}
                   </span>
-                  <span className="text-kiviMuted">
-                    {formatSourceTierLabel(rec.source_tier)} / {rec.verification_status}
-                    {rec.derived_only ? ' / derived_only' : ''}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {rec.origin === 'manual_reviewed' && (
+                      <span
+                        data-testid="evidence-origin-manual-reviewed"
+                        className="rounded border border-kiviGreen/50 bg-kiviGreen/15 px-1.5 py-0.5 text-[9px] font-semibold text-kiviGreen"
+                      >
+                        ManualReviewed
+                      </span>
+                    )}
+                    <span className="text-kiviMuted">
+                      {formatSourceTierLabel(rec.source_tier)} / {rec.verification_status}
+                      {rec.derived_only ? ' / derived_only' : ''}
+                    </span>
+                  </div>
                 </div>
                 <div className="mt-0.5 text-kiviSecondary">{rec.summary}</div>
                 <div className="mt-0.5 text-[9.5px] text-kiviMuted">

@@ -560,3 +560,24 @@ fn test_csv_rejects_infinite_afr_and_nan_in_other_fields() {
         assert!(msg.contains("RPM"), "Expected RPM error, got: {}", msg);
     }
 }
+
+#[test]
+fn test_csv_preserves_simulated_provenance_roundtrip() {
+    let mut sim_session = make_valid_session();
+    if let Some(ref mut id) = sim_session.metadata.ecu_identity {
+        id.is_simulated = true;
+    }
+    for f in &mut sim_session.frames {
+        f.is_simulated = true;
+    }
+
+    let csv_out = serialize_session_to_string(&sim_session).expect("serialize simulated csv");
+    assert!(csv_out.contains("# simulated: true\n"));
+
+    let parsed = parse_session_from_str(&csv_out).expect("parse simulated csv");
+    assert_eq!(
+        parsed.metadata.ecu_identity.as_ref().map(|e| e.is_simulated),
+        Some(true)
+    );
+    assert!(parsed.frames.iter().all(|f| f.is_simulated));
+}

@@ -9,6 +9,7 @@ import type {
   XdfFullDefinitions,
 } from '../../../lib/workbenchBridge';
 import {
+  bridgeExportEcuXml,
   bridgeExportKpAr,
   bridgeExportEcuIni,
   bridgeExportXdfXml,
@@ -296,16 +297,19 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-3 py-2 text-[11px]">
         <span className="text-kiviSecondary">Export Active Definitions ({storeMaps.length} maps)</span>
         <div className="flex flex-wrap items-center gap-1.5">
-          {(['xdf', 'ini', 'kp'] as const).map((fmt) => (
+          {(['xdf', 'xml', 'ini', 'kp'] as const).map((fmt) => (
             <button
               key={fmt}
               type="button"
+              data-testid={`btn-export-def-${fmt}`}
               disabled={extraBusy || storeMaps.length === 0}
               onClick={() =>
                 void (async () => {
                   let text =
                     fmt === 'xdf'
                       ? await bridgeExportXdfXml('kiviTuner Calibration Export', storeMaps)
+                      : fmt === 'xml'
+                      ? await bridgeExportEcuXml('KIVITUNER_ROM', storeMaps)
                       : fmt === 'ini'
                       ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
                       : await bridgeExportKpAr('kiviTuner', storeMaps);
@@ -329,13 +333,20 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                         : undefined
                     ).content;
                   }
-                  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+                  const blob = new Blob([text], {
+                    type:
+                      fmt === 'xdf' || fmt === 'xml'
+                        ? 'application/xml;charset=utf-8'
+                        : 'text/plain;charset=utf-8',
+                  });
                   const url = URL.createObjectURL(blob);
                   const a = document.createElement('a');
                   a.href = url;
                   a.download =
                     fmt === 'xdf'
                       ? 'kivituner_export.xdf'
+                      : fmt === 'xml'
+                      ? 'kivituner_ecu.xml'
                       : fmt === 'ini'
                       ? 'kivituner_export.ini'
                       : 'kivituner_export.kp.txt';

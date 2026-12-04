@@ -18,6 +18,8 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
+import { isVirtualSimulatorStreamActive } from '../telemetry/telemetryPanelModel';
+import { useTelemetryStore } from '../../stores/useTelemetryStore';
 import {
   HardDriveDownload,
   Plug,
@@ -388,6 +390,19 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   }, [protocolKind, klineFastBaud, activeRomBytes, pushLog]);
 
   const handleDump = useCallback(async () => {
+    const tState = useTelemetryStore.getState();
+    if (
+      isVirtualSimulatorStreamActive({
+        telemetrySource: tState.telemetrySource,
+        connectionState: tState.connectionState.state,
+        selectedDriverId: tState.selectedDriverId,
+        identity: tState.identity,
+        latestFrame: tState.latestFrame,
+      })
+    ) {
+      pushLog('error', 'Blocked: disconnect Virtual Bench Simulator before physical ECU read.');
+      return;
+    }
     if (busyRef.current) return;
     busyRef.current = true;
     setActiveOp('dump');
@@ -468,6 +483,19 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   }, [startAddr, readLen, blockSize, onDumped, refreshRomSession, pushLog, recordStreamProgress]);
 
   const handleDumpUds23 = useCallback(async () => {
+    const tState = useTelemetryStore.getState();
+    if (
+      isVirtualSimulatorStreamActive({
+        telemetrySource: tState.telemetrySource,
+        connectionState: tState.connectionState.state,
+        selectedDriverId: tState.selectedDriverId,
+        identity: tState.identity,
+        latestFrame: tState.latestFrame,
+      })
+    ) {
+      pushLog('error', 'Blocked: disconnect Virtual Bench Simulator before UDS 0x23 read.');
+      return;
+    }
     if (busyRef.current) return;
     busyRef.current = true;
     setActiveOp('uds23');
@@ -575,6 +603,19 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   );
 
   const handleFlash = useCallback(async () => {
+    const tState = useTelemetryStore.getState();
+    if (
+      isVirtualSimulatorStreamActive({
+        telemetrySource: tState.telemetrySource,
+        connectionState: tState.connectionState.state,
+        selectedDriverId: tState.selectedDriverId,
+        identity: tState.identity,
+        latestFrame: tState.latestFrame,
+      })
+    ) {
+      pushLog('error', 'Blocked: disconnect Virtual Bench Simulator before physical ECU flash.');
+      return;
+    }
     if (!hasRom || busyRef.current || writeBoundaryError || !safetyKnownEcu || !safetyStockBackup) {
       return;
     }
@@ -675,6 +716,18 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
 
   const isBusy = activeOp !== 'idle';
   const activeDevice = devices && devices.length > 0 ? devices[0] : null;
+  const telemetryConnectionState = useTelemetryStore((s) => s.connectionState);
+  const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
+  const telemetryIdentity = useTelemetryStore((s) => s.identity);
+  const telemetryFrame = useTelemetryStore((s) => s.latestFrame);
+  const telemetryDriverId = useTelemetryStore((s) => s.selectedDriverId);
+  const isSimulatorBlocked = isVirtualSimulatorStreamActive({
+    telemetrySource,
+    connectionState: telemetryConnectionState.state,
+    selectedDriverId: telemetryDriverId,
+    identity: telemetryIdentity,
+    latestFrame: telemetryFrame,
+  });
   const computedEnd =
     Number.isInteger(parsedStart) && Number.isInteger(parsedLen) && parsedLen > 0
       ? parsedStart + parsedLen - 1
@@ -682,6 +735,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
 
   const canFlash =
     !isBusy &&
+    !isSimulatorBlocked &&
     transportCanFlash(transport) &&
     activeDevice !== null &&
     hasRom &&
@@ -827,6 +881,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
               sessionStatus={sessionStatus}
               handleConfigureSession={handleConfigureSession}
               isBusy={isBusy}
+              isSimulatorBlocked={isSimulatorBlocked}
               activeOp={activeOp}
               handleDump={handleDump}
               handleDumpUds23={handleDumpUds23}

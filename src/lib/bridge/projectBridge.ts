@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './romBridge.ts';
+import type { BlindCandidateReviewRecord } from '../blindReviewModel.ts';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import type { XdfWorkspacePayload } from '../xdf/xdfHelpers.ts';
 import type {
@@ -23,6 +24,7 @@ export interface ImportedKiviProjectResult {
   maps: MapDef[];
   coupled_links: CoupledLinkRecord[];
   xdf_details?: XdfWorkspacePayload | null;
+  blind_reviews?: BlindCandidateReviewRecord[];
 }
 
 export async function bridgeProjectCommitSnapshot(
@@ -30,11 +32,6 @@ export async function bridgeProjectCommitSnapshot(
 ): Promise<ProjectSnapshotResult | null> {
   if (!isDesktopApp()) return null;
   return await invoke<ProjectSnapshotResult>('project_commit_snapshot', { message });
-}
-
-export async function bridgeProjectListSnapshots(): Promise<ProjectCommitSummary[] | null> {
-  if (!isDesktopApp()) return null;
-  return await invoke<ProjectCommitSummary[]>('project_list_snapshots');
 }
 
 export async function bridgeProjectCheckoutSnapshot(

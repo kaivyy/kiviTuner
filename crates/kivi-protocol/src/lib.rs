@@ -12,7 +12,6 @@ pub mod ostrich;
 pub mod kw1281;
 pub mod slcan;
 pub mod session;
-#[cfg(any(test, feature = "test-doubles"))]
 pub mod simulator;
 pub mod ini_serial;
 pub mod validation;
@@ -52,7 +51,6 @@ pub use obd::{
 #[cfg(any(test, feature = "test-doubles"))]
 pub use obd::MockObdTransport;
 pub use session::ProtocolSessionManager;
-#[cfg(any(test, feature = "test-doubles"))]
 pub use simulator::{LcgRng, SimMode, VirtualEcuSimulator};
 pub use ini_serial::IniSerialDriver;
 pub use validation::{validate_telemetry_frame, SensorRangeError, ValidationReport};

@@ -122,7 +122,7 @@ export const TOOL_WINDOW_SPECS: Record<ToolWindowId, ToolWindowPreset> = {
     toolId: 'about',
     title: 'About kiviTuner',
     width: 480,
-    height: 510,
+    height: 585,
     minWidth: 360,
     minHeight: 400,
     dock: 'center',

@@ -13,6 +13,7 @@ use kivi_protocol::obd::driver::{Obd2Driver, Obd2DriverConfig};
 use kivi_protocol::obd::framing::{ProtocolSelection, SerialBaudRate};
 use kivi_protocol::obd::serial::SerialObdTransport;
 use kivi_protocol::obd::wifi::{WifiObdTransport, DEFAULT_WIFI_OBD_ENDPOINT};
+use kivi_protocol::simulator::{SimMode, VirtualEcuSimulator};
 use kivi_protocol::IniSerialDriver;
 use kivi_telemetry::adx::AdxDocument;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -123,7 +124,20 @@ impl TelemetryManager {
         g.active_adx.clone()
     }
 
-    /// Enumerates real hardware serial ports, Wi-Fi ELM327 targets, and active ADX ports.
+    /// Returns `true` when telemetry is connected (or connecting) to an explicitly simulated source.
+    pub fn is_simulated_active(&self) -> bool {
+        let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        g.active_driver.as_ref().is_some_and(|driver| {
+            driver.descriptor().is_simulator
+                || matches!(
+                    driver.connection_state(),
+                    ConnectionState::Connected { ref identity } if identity.is_simulated
+                )
+        })
+    }
+
+    /// Enumerates real hardware serial ports, Wi-Fi ELM327 targets, active ADX ports,
+    /// and the opt-in virtual ECU bench simulator (`virtual_simulator`).
     pub fn list_drivers(&self) -> Vec<DriverDescriptor> {
         let adx_title = {
             let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,6 +172,11 @@ impl TelemetryManager {
             id: format!("obd2_wifi:{DEFAULT_WIFI_OBD_ENDPOINT}"),
             name: format!("OBD-II ELM327 Wi-Fi ({DEFAULT_WIFI_OBD_ENDPOINT})"),
             is_simulator: false,
+        });
+        drivers.push(DriverDescriptor {
+            id: "virtual_simulator".to_string(),
+            name: "Virtual ECU Bench Simulator [SIMULATED — 20Hz]".to_string(),
+            is_simulator: true,
         });
         drivers
     }
@@ -263,6 +282,22 @@ impl TelemetryManager {
                 "INI / Speeduino stream",
             )?;
             let driver = Arc::new(IniSerialDriver::new(&port, 115_200));
+            return self.connect_driver(driver, app_handle).await;
+        }
+        if driver_id == "virtual_simulator" || driver_id.starts_with("virtual_simulator:") {
+            let mode = match driver_id
+                .strip_prefix("virtual_simulator:")
+                .unwrap_or("street")
+                .trim()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "idle" | "idle_warmup" => SimMode::IdleWarmup,
+                "dyno" | "dyno_pull" => SimMode::DynoPull,
+                "low_battery" | "fault" => SimMode::LowBatteryFault,
+                _ => SimMode::StreetTrack,
+            };
+            let driver = Arc::new(VirtualEcuSimulator::new(mode));
             return self.connect_driver(driver, app_handle).await;
         }
         if driver_id == "adx_serial" || driver_id.starts_with("adx_serial:") {

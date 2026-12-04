@@ -201,6 +201,127 @@ impl UndoHistory {
     }
 }
 
+impl UndoHistory {
+    pub const DEFAULT_PERSISTED_MAX_STEPS: usize = 100;
+    pub const DEFAULT_PERSISTED_MAX_BYTES: usize = 4 * 1024 * 1024;
+
+    /// Exports a bounded copy of undo/redo stacks (newest transactions first within byte/step caps).
+    pub fn export_bounded_snapshot(&self, max_steps: usize, max_total_bytes: usize) -> Self {
+        let step_cap = max_steps.max(1);
+        let mut remaining_bytes = max_total_bytes;
+
+        let mut kept_undo_rev = Vec::new();
+        for tx in self.undo_stack.iter().rev().take(step_cap) {
+            let tx_bytes: usize = tx
+                .patches
+                .iter()
+                .map(|p| p.old_bytes.len().saturating_add(p.new_bytes.len()))
+                .sum();
+            if !kept_undo_rev.is_empty() && tx_bytes > remaining_bytes {
+                break;
+            }
+            if tx_bytes <= remaining_bytes {
+                remaining_bytes -= tx_bytes;
+                kept_undo_rev.push(tx.clone());
+            } else {
+                break;
+            }
+        }
+        kept_undo_rev.reverse();
+
+        let mut kept_redo_rev = Vec::new();
+        for tx in self.redo_stack.iter().rev().take(step_cap) {
+            let tx_bytes: usize = tx
+                .patches
+                .iter()
+                .map(|p| p.old_bytes.len().saturating_add(p.new_bytes.len()))
+                .sum();
+            if tx_bytes > remaining_bytes {
+                break;
+            }
+            remaining_bytes -= tx_bytes;
+            kept_redo_rev.push(tx.clone());
+        }
+        kept_redo_rev.reverse();
+
+        Self {
+            undo_stack: kept_undo_rev.into_iter().collect(),
+            redo_stack: kept_redo_rev,
+            next_id: self.next_id,
+            revision: self.revision,
+            max_depth: self.max_depth.max(1),
+        }
+    }
+
+    /// Validates a deserialized undo/redo snapshot against `current_rom` byte contents and bounds.
+    pub fn restore_validated(mut snapshot: Self, current_rom: &[u8]) -> Result<Self, &'static str> {
+        if snapshot.max_depth == 0 {
+            snapshot.max_depth = 128;
+        }
+        if snapshot.undo_stack.len() > Self::DEFAULT_PERSISTED_MAX_STEPS * 4
+            || snapshot.redo_stack.len() > Self::DEFAULT_PERSISTED_MAX_STEPS * 4
+        {
+            return Err("Persisted undo/redo stack exceeds maximum supported length");
+        }
+
+        let mut sim_undo = current_rom.to_vec();
+        for tx in snapshot.undo_stack.iter().rev() {
+            if tx.patches.is_empty() {
+                return Err("Persisted undo transaction contains zero patches");
+            }
+            for patch in tx.patches.iter().rev() {
+                if patch.old_bytes.len() != patch.new_bytes.len() {
+                    return Err("Persisted undo patch byte lengths mismatch");
+                }
+                let Some(end) = patch.offset.checked_add(patch.new_bytes.len()) else {
+                    return Err("Persisted undo patch offset overflow");
+                };
+                if end > sim_undo.len() {
+                    return Err("Persisted undo patch exceeds loaded ROM bounds");
+                }
+                if sim_undo[patch.offset..end] != patch.new_bytes[..] {
+                    return Err("Persisted undo history does not match restored ROM bytes");
+                }
+                sim_undo[patch.offset..end].copy_from_slice(&patch.old_bytes);
+            }
+        }
+
+        let mut sim_redo = current_rom.to_vec();
+        for tx in snapshot.redo_stack.iter().rev() {
+            if tx.patches.is_empty() {
+                return Err("Persisted redo transaction contains zero patches");
+            }
+            for patch in &tx.patches {
+                if patch.old_bytes.len() != patch.new_bytes.len() {
+                    return Err("Persisted redo patch byte lengths mismatch");
+                }
+                let Some(end) = patch.offset.checked_add(patch.old_bytes.len()) else {
+                    return Err("Persisted redo patch offset overflow");
+                };
+                if end > sim_redo.len() {
+                    return Err("Persisted redo patch exceeds loaded ROM bounds");
+                }
+                if sim_redo[patch.offset..end] != patch.old_bytes[..] {
+                    return Err("Persisted redo history does not match restored ROM bytes");
+                }
+                sim_redo[patch.offset..end].copy_from_slice(&patch.new_bytes);
+            }
+        }
+
+        let max_id = snapshot
+            .undo_stack
+            .iter()
+            .chain(snapshot.redo_stack.iter())
+            .map(|tx| tx.id)
+            .max()
+            .unwrap_or(0);
+        if snapshot.next_id <= max_id {
+            snapshot.next_id = max_id.saturating_add(1);
+        }
+        Ok(snapshot)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +424,57 @@ mod tests {
         }
         assert_eq!(hist.status().undo_count, 2);
         assert_eq!(hist.status().last_label.as_deref(), Some("step 4"));
+    }
+
+    #[test]
+    fn bounded_snapshot_and_validated_restore_preserve_undo_and_redo_steps() {
+        let initial = vec![0x00u8; 32];
+        let mut mem = MemoryMap::new(initial);
+        let mut hist = UndoHistory::with_capacity(16);
+
+        for i in 1u8..=4 {
+            let off = (i as usize) * 2;
+            let (old_bytes, new_bytes) = mem.write_slice_deferred_hash(off, &[i, i + 10]).unwrap();
+            mem.recompute_hashes();
+            hist.push(
+                format!("Step {i}"),
+                u64::from(i) * 100,
+                vec![BytePatch {
+                    offset: off,
+                    old_bytes,
+                    new_bytes,
+                }],
+            );
+        }
+
+        // Undo step 4 so redo_stack also holds Step 4
+        hist.undo(&mut mem).unwrap();
+        let snap = hist.export_bounded_snapshot(2, 1024);
+        assert_eq!(snap.status().undo_count, 2);
+        assert_eq!(snap.status().redo_count, 1);
+
+        let mut restored =
+            UndoHistory::restore_validated(snap, mem.as_slice()).expect("validate");
+
+        assert_eq!(restored.status().undo_count, 2);
+        assert_eq!(restored.status().redo_count, 1);
+
+        // Redo Step 4, then Undo Step 4 and Step 3 sequentially
+        let r = restored.redo(&mut mem).unwrap();
+        assert_eq!(r.applied_label, "Step 4");
+        assert_eq!(mem.as_slice()[8], 4);
+
+        let u4 = restored.undo(&mut mem).unwrap();
+        assert_eq!(u4.applied_label, "Step 4");
+        assert_eq!(mem.as_slice()[8], 0);
+
+        let u3 = restored.undo(&mut mem).unwrap();
+        assert_eq!(u3.applied_label, "Step 3");
+        assert_eq!(mem.as_slice()[6], 0);
+
+        // Corrupt current byte mismatch fails restore_validated cleanly
+        let mut tampered_rom = mem.as_slice().to_vec();
+        tampered_rom[4] = 0xFE;
+        assert!(UndoHistory::restore_validated(restored, &tampered_rom).is_err());
     }
 }

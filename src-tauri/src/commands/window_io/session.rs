@@ -11,6 +11,7 @@ use kivi_core::ingest::ingest_binary;
 use kivi_core::memory_map::MemoryMap;
 use kivi_core::undo_history::{BytePatch, UndoHistory, UndoStatus};
 use kivi_defs::model::MapDef;
+use kivi_scanner::pattern_search::MaskedSignatureScanner;
 
 /// Coalesces contiguous differing regions between two equal-length buffers.
 pub(crate) fn compute_diff_patches(before: &[u8], after: &[u8]) -> Vec<BytePatch> {
@@ -282,6 +283,63 @@ pub fn search_rom_pattern_inner(
     })
 }
 
+/// Bounded masked wildcard (`??` / `?`) hex byte search across the active ROM.
+///
+/// Scans in fixed chunks so even multi-megabyte ROMs stay bounded up to `max_hits`.
+pub fn search_rom_masked_pattern_inner(
+    pattern_str: &str,
+    start_offset: usize,
+    max_hits: usize,
+    state: &AppState,
+) -> Result<RomSearchResult, String> {
+    let parsed = MaskedSignatureScanner::parse_pattern(pattern_str).map_err(str::to_string)?;
+    if parsed.len() > 256 {
+        return Err("Search pattern is limited to 256 bytes".to_string());
+    }
+    let guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let slice = mem.as_slice();
+    let total_len = slice.len();
+    let capped = max_hits.clamp(1, 2000);
+    if start_offset >= total_len || slice.len().saturating_sub(start_offset) < parsed.len() {
+        return Ok(RomSearchResult {
+            offsets: Vec::new(),
+            truncated: false,
+            total_len,
+        });
+    }
+
+    const CHUNK_BYTES: usize = 65_536;
+    let pat_len = parsed.len();
+    let mut offsets: Vec<usize> = Vec::new();
+    let mut pos = start_offset;
+    let mut truncated = false;
+
+    while pos + pat_len <= total_len {
+        let win_end = (pos + CHUNK_BYTES).min(total_len);
+        let hits = MaskedSignatureScanner::find_all(&slice[pos..win_end], &parsed);
+        for rel in hits {
+            let abs = pos + rel;
+            if offsets.last().copied() != Some(abs) {
+                if offsets.len() >= capped {
+                    truncated = true;
+                    break;
+                }
+                offsets.push(abs);
+            }
+        }
+        if truncated || win_end == total_len {
+            break;
+        }
+        pos = win_end - (pat_len - 1);
+    }
+
+    Ok(RomSearchResult {
+        offsets,
+        truncated,
+        total_len,
+    })
+}
 
 pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
@@ -542,16 +600,18 @@ pub fn open_rom_document_bytes_inner(
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
 
-    docs_guard.park_active_into_slot(
-        &mut mem_guard,
-        &mut orig_guard,
-        &mut maps_guard,
-        &mut xdf_defs_guard,
-        &mut undo_guard,
-        &mut commits_guard,
-        &mut savepoints_guard,
-    );
+    docs_guard.park_active_into_slot(super::types::ActiveDocSlots {
+        memory: &mut mem_guard,
+        original_memory: &mut orig_guard,
+        maps: &mut maps_guard,
+        xdf_definitions: &mut xdf_defs_guard,
+        undo: &mut undo_guard,
+        project_commits: &mut commits_guard,
+        savepoints: &mut savepoints_guard,
+        blind_reviews: &mut reviews_guard,
+    });
 
     let target_id = doc_id
         .filter(|s| !s.trim().is_empty())
@@ -573,6 +633,7 @@ pub fn open_rom_document_bytes_inner(
         entry.undo.clear();
         entry.project_commits.clear();
         entry.savepoints.clear_all();
+        entry.blind_reviews.clear();
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
         maps_guard.clear();
@@ -580,6 +641,7 @@ pub fn open_rom_document_bytes_inner(
         undo_guard.clear();
         commits_guard.clear();
         savepoints_guard.clear_all();
+        reviews_guard.clear();
     } else {
         docs_guard.docs.push(RomDocumentEntry {
             id: target_id.clone(),
@@ -592,6 +654,7 @@ pub fn open_rom_document_bytes_inner(
             undo: UndoHistory::default(),
             project_commits: Vec::new(),
             savepoints: Default::default(),
+            blind_reviews: Vec::new(),
         });
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
@@ -600,6 +663,7 @@ pub fn open_rom_document_bytes_inner(
         undo_guard.clear();
         commits_guard.clear();
         savepoints_guard.clear_all();
+        reviews_guard.clear();
     }
     docs_guard.active_id = Some(target_id);
     let rev = state.bump_both();
@@ -621,6 +685,7 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
 
     let switched = docs_guard.active_id.as_deref() != Some(doc_id);
     if switched {
@@ -629,24 +694,29 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
             .iter()
             .position(|d| d.id == doc_id)
             .ok_or_else(|| format!("ROM document not found: {doc_id}"))?;
-        docs_guard.park_active_into_slot(
-            &mut mem_guard,
-            &mut orig_guard,
-            &mut maps_guard,
-            &mut xdf_defs_guard,
-            &mut undo_guard,
-            &mut commits_guard,
-            &mut savepoints_guard,
+        docs_guard.park_active_into_slot(super::types::ActiveDocSlots {
+            memory: &mut mem_guard,
+            original_memory: &mut orig_guard,
+            maps: &mut maps_guard,
+            xdf_definitions: &mut xdf_defs_guard,
+            undo: &mut undo_guard,
+            project_commits: &mut commits_guard,
+            savepoints: &mut savepoints_guard,
+            blind_reviews: &mut reviews_guard,
+        });
+        docs_guard.activate_slot(
+            target_idx,
+            super::types::ActiveDocSlots {
+                memory: &mut mem_guard,
+                original_memory: &mut orig_guard,
+                maps: &mut maps_guard,
+                xdf_definitions: &mut xdf_defs_guard,
+                undo: &mut undo_guard,
+                project_commits: &mut commits_guard,
+                savepoints: &mut savepoints_guard,
+                blind_reviews: &mut reviews_guard,
+            },
         );
-        let target = &mut docs_guard.docs[target_idx];
-        *mem_guard = target.memory.take();
-        *orig_guard = target.original_memory.take();
-        *maps_guard = std::mem::take(&mut target.maps);
-        *xdf_defs_guard = target.xdf_definitions.take();
-        *undo_guard = std::mem::take(&mut target.undo);
-        *commits_guard = std::mem::take(&mut target.project_commits);
-        *savepoints_guard = std::mem::take(&mut target.savepoints);
-        docs_guard.active_id = Some(doc_id.to_string());
     }
     let rev = if switched {
         state.bump_both()
@@ -671,6 +741,7 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
 
     let pos = docs_guard
         .docs
@@ -686,24 +757,30 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
         } else {
             Some(pos.min(docs_guard.docs.len() - 1))
         } {
-            let next_doc = &mut docs_guard.docs[next_idx];
-            let next_id = next_doc.id.clone();
-            *mem_guard = next_doc.memory.take();
-            *orig_guard = next_doc.original_memory.take();
-            *maps_guard = std::mem::take(&mut next_doc.maps);
-            *xdf_defs_guard = next_doc.xdf_definitions.take();
-            *undo_guard = std::mem::take(&mut next_doc.undo);
-            *commits_guard = std::mem::take(&mut next_doc.project_commits);
-            *savepoints_guard = std::mem::take(&mut next_doc.savepoints);
-            docs_guard.active_id = Some(next_id);
+            docs_guard.activate_slot(
+                next_idx,
+                super::types::ActiveDocSlots {
+                    memory: &mut mem_guard,
+                    original_memory: &mut orig_guard,
+                    maps: &mut maps_guard,
+                    xdf_definitions: &mut xdf_defs_guard,
+                    undo: &mut undo_guard,
+                    project_commits: &mut commits_guard,
+                    savepoints: &mut savepoints_guard,
+                    blind_reviews: &mut reviews_guard,
+                },
+            );
         } else {
-            *mem_guard = None;
-            *orig_guard = None;
-            maps_guard.clear();
-            *xdf_defs_guard = None;
-            undo_guard.clear();
-            commits_guard.clear();
-            savepoints_guard.clear_all();
+            RomDocumentStore::clear_active_slots(super::types::ActiveDocSlots {
+                memory: &mut mem_guard,
+                original_memory: &mut orig_guard,
+                maps: &mut maps_guard,
+                xdf_definitions: &mut xdf_defs_guard,
+                undo: &mut undo_guard,
+                project_commits: &mut commits_guard,
+                savepoints: &mut savepoints_guard,
+                blind_reviews: &mut reviews_guard,
+            });
             docs_guard.active_id = None;
         }
     }

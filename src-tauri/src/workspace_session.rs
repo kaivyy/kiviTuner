@@ -16,6 +16,7 @@ use kivi_defs::model::{Definitions, MapDef};
 use kivi_defs::patch::match_default_def_signatures;
 use kivi_project::delta::Commit;
 use kivi_project::savepoints::{MapAnnotation, SavepointManager, SavepointMeta, SavepointRecord};
+use kivi_scanner::blind_v3::{validate_blind_review_record, BlindCandidateReviewRecord};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -109,6 +110,10 @@ struct PersistedRomDocument {
     savepoints: Vec<SavepointRecord>,
     #[serde(default)]
     annotations: BTreeMap<String, MapAnnotation>,
+    #[serde(default)]
+    undo_history: Option<UndoHistory>,
+    #[serde(default)]
+    blind_reviews: Vec<BlindCandidateReviewRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -141,6 +146,8 @@ pub struct RestoredWorkspaceSession {
     pub savepoints: Vec<SavepointMeta>,
     #[serde(default)]
     pub annotations: Vec<MapAnnotation>,
+    #[serde(default)]
+    pub blind_reviews: Vec<BlindCandidateReviewRecord>,
     #[serde(default)]
     pub recent_roms: Vec<RecentRomRecord>,
     #[serde(default)]
@@ -344,23 +351,54 @@ pub fn save_workspace_session_in_dir(
     ui_override: Option<WorkspaceUiSessionSnapshot>,
     dir: &Path,
 ) -> Result<(), String> {
-    let _disk_guard = state
-        .session_disk_lock
-        .lock()
-        .map_err(|_| "Workspace session disk lock poisoned".to_string())?;
+    let _ = save_workspace_session_impl(state, ui_override, dir, false)?;
+    Ok(())
+}
+
+fn save_workspace_session_impl(
+    state: &AppState,
+    ui_override: Option<WorkspaceUiSessionSnapshot>,
+    dir: &Path,
+    non_blocking: bool,
+) -> Result<bool, String> {
+    let _disk_guard = if non_blocking {
+        match state.session_disk_lock.try_lock() {
+            Ok(g) => g,
+            Err(_) => return Ok(false),
+        }
+    } else {
+        state
+            .session_disk_lock
+            .lock()
+            .map_err(|_| "Workspace session disk lock poisoned".to_string())?
+    };
     let blobs_dir = dir.join(BLOBS_DIR_NAME);
     let mut pending_blobs: Vec<PendingBlobWrite> = Vec::new();
     let mut referenced_hashes: HashSet<String> = HashSet::new();
 
     let (history, seq) = {
-        let docs_guard = lock_or_err(&state.documents, "documents")?;
-        let mem_guard = lock_or_err(&state.memory, "memory")?;
-        let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
-        let maps_guard = lock_or_err(&state.maps, "maps")?;
-        let xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-        let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
-        let savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
-        let mut ui_guard = lock_or_err(&state.ui_session_cache, "ui_session_cache")?;
+        macro_rules! acq {
+            ($m:expr, $name:expr) => {
+                if non_blocking {
+                    match $m.try_lock() {
+                        Ok(g) => g,
+                        Err(_) => return Ok(false),
+                    }
+                } else {
+                    lock_or_err(&$m, $name)?
+                }
+            };
+        }
+        let docs_guard = acq!(state.documents, "documents");
+        let mem_guard = acq!(state.memory, "memory");
+        let orig_guard = acq!(state.original_memory, "original_memory");
+        let maps_guard = acq!(state.maps, "maps");
+        let xdf_defs_guard = acq!(state.xdf_definitions, "xdf_definitions");
+        let undo_guard = acq!(state.undo, "undo");
+        let commits_guard = acq!(state.project_commits, "project_commits");
+        let savepoints_guard = acq!(state.savepoints, "savepoints");
+        let reviews_guard = acq!(state.blind_reviews, "blind_reviews");
+        let mut ui_guard = acq!(state.ui_session_cache, "ui_session_cache");
 
         let has_override = ui_override.is_some();
         if let Some(mut next_ui) = ui_override {
@@ -409,6 +447,11 @@ pub fn save_workspace_session_in_dir(
                     project_commits: commits_guard.clone(),
                     savepoints,
                     annotations,
+                    undo_history: Some(undo_guard.export_bounded_snapshot(
+                        UndoHistory::DEFAULT_PERSISTED_MAX_STEPS,
+                        UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
+                    )),
+                    blind_reviews: reviews_guard.clone(),
                 });
             } else {
                 let (current_sha256, current_size, base_cur) = queue_memory_blob(
@@ -443,6 +486,11 @@ pub fn save_workspace_session_in_dir(
                     project_commits: entry.project_commits.clone(),
                     savepoints,
                     annotations,
+                    undo_history: Some(entry.undo.export_bounded_snapshot(
+                        UndoHistory::DEFAULT_PERSISTED_MAX_STEPS,
+                        UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
+                    )),
+                    blind_reviews: entry.blind_reviews.clone(),
                 });
             }
         }
@@ -480,6 +528,11 @@ pub fn save_workspace_session_in_dir(
                 project_commits: commits_guard.clone(),
                 savepoints,
                 annotations,
+                undo_history: Some(undo_guard.export_bounded_snapshot(
+                    UndoHistory::DEFAULT_PERSISTED_MAX_STEPS,
+                    UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
+                )),
+                blind_reviews: reviews_guard.clone(),
             });
         }
 
@@ -512,7 +565,7 @@ pub fn save_workspace_session_in_dir(
     };
 
     if seq < state.session_written_seq.load(Ordering::SeqCst) {
-        return Ok(());
+        return Ok(false);
     }
 
     std::fs::create_dir_all(&blobs_dir)
@@ -546,7 +599,7 @@ pub fn save_workspace_session_in_dir(
         }
     }
 
-    Ok(())
+    Ok(true)
 }
 
 struct RestoredPayloadRefs<'a> {
@@ -557,6 +610,7 @@ struct RestoredPayloadRefs<'a> {
     undo_guard: &'a UndoHistory,
     commits_guard: &'a [Commit],
     savepoints_guard: &'a SavepointManager,
+    reviews_guard: &'a [BlindCandidateReviewRecord],
     ui_guard: &'a WorkspaceUiSessionSnapshot,
     revisions: crate::commands::WorkspaceRevisions,
 }
@@ -586,6 +640,7 @@ fn build_restored_payload_locked(refs: RestoredPayloadRefs<'_>) -> RestoredWorks
         commits: commits_to_summaries(refs.commits_guard),
         savepoints: refs.savepoints_guard.list_savepoints(),
         annotations: refs.savepoints_guard.list_annotations(),
+        blind_reviews: refs.reviews_guard.to_vec(),
         recent_roms: refs.ui_guard.recent_roms.clone(),
         tabs_by_doc_id: refs.ui_guard.tabs_by_doc_id.clone(),
         doc_meta: refs.ui_guard.doc_meta.clone(),
@@ -611,6 +666,7 @@ pub fn restore_workspace_session_in_dir(
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
     let mut ui_guard = lock_or_err(&state.ui_session_cache, "ui_session_cache")?;
 
     let mut history_clean_or_absent = true;
@@ -654,6 +710,7 @@ pub fn restore_workspace_session_in_dir(
             undo_guard: &undo_guard,
             commits_guard: &commits_guard,
             savepoints_guard: &savepoints_guard,
+            reviews_guard: &reviews_guard,
             ui_guard: &ui_guard,
             revisions: state.revisions(),
         })));
@@ -731,11 +788,45 @@ pub fn restore_workspace_session_in_dir(
         };
 
         let cur_mem = cur_loaded.map(|(_, mem)| mem);
+        let baseline_sha = orig_mem
+            .as_ref()
+            .map(|m| m.hashes().sha256.clone())
+            .or_else(|| cur_mem.as_ref().map(|m| m.hashes().sha256.clone()));
+        let valid_reviews: Vec<BlindCandidateReviewRecord> = if let Some(ref cur) = cur_mem {
+            doc.blind_reviews
+                .into_iter()
+                .filter(|rec| {
+                    validate_blind_review_record(rec, cur.len(), baseline_sha.as_deref()).is_ok()
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let mut undo = UndoHistory::default();
-        if let (Some(ref cur), Some(ref orig)) = (&cur_mem, &orig_mem) {
-            let patches = compute_diff_patches(orig.as_slice(), cur.as_slice());
-            if !patches.is_empty() {
-                undo.push("Restored session edits".to_string(), history.saved_at_ms, patches);
+        if let Some(ref cur) = cur_mem {
+            let mut restored_step_history = false;
+            if let Some(hist_snap) = doc.undo_history {
+                match UndoHistory::restore_validated(hist_snap, cur.as_slice()) {
+                    Ok(valid_hist) => {
+                        undo = valid_hist;
+                        restored_step_history = true;
+                    }
+                    Err(reason) => {
+                        eprintln!(
+                            "[workspace_session] Persisted undo history invalid for '{}': {reason}; reconstructing baseline diff",
+                            doc.label
+                        );
+                    }
+                }
+            }
+            if !restored_step_history {
+                if let Some(ref orig) = orig_mem {
+                    let patches = compute_diff_patches(orig.as_slice(), cur.as_slice());
+                    if !patches.is_empty() {
+                        undo.push("Restored session edits".to_string(), history.saved_at_ms, patches);
+                    }
+                }
             }
         }
 
@@ -759,6 +850,7 @@ pub fn restore_workspace_session_in_dir(
             undo,
             project_commits: doc.project_commits,
             savepoints: sp_mgr,
+            blind_reviews: valid_reviews,
         });
     }
 
@@ -773,23 +865,34 @@ pub fn restore_workspace_session_in_dir(
     docs_guard.next_seq = max_parsed_seq.max(docs_guard.docs.len());
 
     if let Some(ref target_id) = active_id {
-        if let Some(entry) = docs_guard.docs.iter_mut().find(|d| &d.id == target_id) {
-            *mem_guard = entry.memory.take();
-            *orig_guard = entry.original_memory.take();
-            *maps_guard = std::mem::take(&mut entry.maps);
-            *xdf_defs_guard = entry.xdf_definitions.take();
-            *undo_guard = std::mem::take(&mut entry.undo);
-            *commits_guard = std::mem::take(&mut entry.project_commits);
-            *savepoints_guard = std::mem::take(&mut entry.savepoints);
+        if let Some(idx) = docs_guard.docs.iter().position(|d| &d.id == target_id) {
+            docs_guard.activate_slot(
+                idx,
+                crate::commands::window_io::types::ActiveDocSlots {
+                    memory: &mut mem_guard,
+                    original_memory: &mut orig_guard,
+                    maps: &mut maps_guard,
+                    xdf_definitions: &mut xdf_defs_guard,
+                    undo: &mut undo_guard,
+                    project_commits: &mut commits_guard,
+                    savepoints: &mut savepoints_guard,
+                    blind_reviews: &mut reviews_guard,
+                },
+            );
         }
     } else {
-        *mem_guard = None;
-        *orig_guard = None;
-        maps_guard.clear();
-        *xdf_defs_guard = None;
-        undo_guard.clear();
-        commits_guard.clear();
-        savepoints_guard.clear_all();
+        crate::commands::window_io::RomDocumentStore::clear_active_slots(
+            crate::commands::window_io::types::ActiveDocSlots {
+                memory: &mut mem_guard,
+                original_memory: &mut orig_guard,
+                maps: &mut maps_guard,
+                xdf_definitions: &mut xdf_defs_guard,
+                undo: &mut undo_guard,
+                project_commits: &mut commits_guard,
+                savepoints: &mut savepoints_guard,
+                blind_reviews: &mut reviews_guard,
+            },
+        );
     }
 
     ui_guard.recent_roms = normalize_recent_roms(history.recent_roms);
@@ -822,6 +925,7 @@ pub fn restore_workspace_session_in_dir(
         undo_guard: &undo_guard,
         commits_guard: &commits_guard,
         savepoints_guard: &savepoints_guard,
+        reviews_guard: &reviews_guard,
         ui_guard: &ui_guard,
         revisions,
     })))
@@ -865,6 +969,21 @@ pub(crate) fn save_workspace_session_best_effort(app: &tauri::AppHandle) {
     if let Err(err) = save_workspace_session_if_hydrated_in_dir(&state, &dir) {
         eprintln!("[workspace_session] Failed to flush session on shutdown: {err}");
     }
+}
+
+/// Non-blocking session save intended for panic hooks: skips cleanly without
+/// deadlocking if any `AppState` mutex is currently held or poisoned.
+pub(crate) fn try_save_workspace_session_non_blocking(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    if !state.session_hydrated.load(Ordering::SeqCst) {
+        return;
+    }
+    let Ok(dir) = resolve_session_dir(app) else {
+        return;
+    };
+    let _ = save_workspace_session_impl(&state, None, &dir, true);
 }
 
 #[tauri::command]

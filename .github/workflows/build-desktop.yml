@@ -173,11 +173,30 @@ jobs:
       - name: Verify core, flashing, parser fidelity & differential gates on target
         if: matrix.platform == 'windows-latest' || matrix.platform == 'ubuntu-22.04' || matrix.os_name == 'macos-arm64'
         run: |
-          cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
+          cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-telemetry -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
           cargo test --target ${{ matrix.target }} -p kivi-defs --lib
           cargo test --target ${{ matrix.target }} -p kivi-formats --test ols_wave2_test --test ols_export_roundtrip_test --test phase3_formats_test
           cargo test --target ${{ matrix.target }} -p kivi-scanner --lib --test kp_parse_test --test differential_regression_gate_test --test a2l_kp_fidelity_test --test damos_ols_fidelity_test
           cargo test --target ${{ matrix.target }} -p kivi-scanner --test damos_parse_test --test damos_wave2_parity_test --test pair_verify_detailed_test -- --skip parses_real_audi_s4_ --skip real_audi_s4_ --skip real_factory_pairs_
+          if [ "${{ matrix.os_name }}" = "linux" ] || [ "${{ matrix.os_name }}" = "macos-arm64" ]; then
+            cargo test --target ${{ matrix.target }} -p kivituner --lib --test wave3_gap_closure_test --test flash_planning_test --test workspace_session_persistence_test --test telemetry_commands_test -- --test-threads=1
+          fi
+
+      - name: Compile and run compatible test targets on macos-x64
+        if: matrix.os_name == 'macos-x64'
+        shell: bash
+        run: |
+          cargo test --no-run --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-telemetry -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
+          cargo test --no-run --target ${{ matrix.target }} -p kivi-defs --lib
+          cargo test --no-run --target ${{ matrix.target }} -p kivi-formats --test ols_wave2_test --test ols_export_roundtrip_test --test phase3_formats_test
+          cargo test --no-run --target ${{ matrix.target }} -p kivi-scanner --lib --test kp_parse_test --test differential_regression_gate_test --test a2l_kp_fidelity_test --test damos_ols_fidelity_test
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            cargo test --target ${{ matrix.target }} -p kivi-core -p kivi-checksum -p kivi-telemetry -p kivi-flashing -p kivi-j2534-bridge -p kivi-win-setup
+            cargo test --target ${{ matrix.target }} -p kivi-defs --lib
+            cargo test --target ${{ matrix.target }} -p kivi-formats --test ols_wave2_test --test ols_export_roundtrip_test --test phase3_formats_test
+          else
+            echo "::notice::x86_64 Rosetta runtime unavailable on this macos-latest ARM64 runner; test binaries compiled cleanly (--no-run) and full test execution is verified on macos-arm64, ubuntu-22.04, and windows-latest."
+          fi
 
       - name: Verify installer assets, packager scripts & Linux setup wizard
         shell: bash

@@ -288,7 +288,8 @@ fn external_corpus_stage5_blind_v3_evaluation() {
         }
 
         // Compare blind findings against paired scorable unencrypted XDFs (if any)
-        let mut best_compat_gt: Option<(Vec<(usize, usize, String)>, String)> = None;
+        type CompatGroundTruth = (Vec<(usize, usize, String)>, String);
+        let mut best_compat_gt: Option<CompatGroundTruth> = None;
         let mut had_any_xdf = false;
         for def_id in &entry.paired_definition_ids {
             let Some(def_e) = by_id.get(def_id) else {

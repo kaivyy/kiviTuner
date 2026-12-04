@@ -189,13 +189,27 @@ pub fn parse_ecu_xml_cmd(
     parse_ecu_xml_inner(&xml, load_into_workspace.unwrap_or(false), &state)
 }
 
+pub fn export_ecu_xml_inner(
+    rom_id: &str,
+    maps: Option<Vec<MapDef>>,
+    state: &AppState,
+) -> Result<String, String> {
+    let defs = resolve_export_definitions(maps, state)?;
+    let normalized_id = if rom_id.trim().is_empty() {
+        "KIVITUNER_ROM"
+    } else {
+        rom_id.trim()
+    };
+    Ok(export_ecu_xml(&defs, normalized_id))
+}
+
 #[tauri::command]
 pub fn export_ecu_xml_cmd(
-    rom_id: String,
+    rom_id: Option<String>,
+    maps: Option<Vec<MapDef>>,
     state: State<'_, AppState>,
 ) -> Result<String, String> {
-    let defs = resolve_export_definitions(None, &state)?;
-    Ok(export_ecu_xml(&defs, &rom_id))
+    export_ecu_xml_inner(rom_id.as_deref().unwrap_or("KIVITUNER_ROM"), maps, &state)
 }
 
 pub fn parse_ecu_ini_inner(
@@ -967,4 +981,60 @@ pub fn merge_odd_even_eprom_inner(even_lo: &[u8], odd_hi: &[u8]) -> Result<Vec<u
 #[tauri::command]
 pub fn merge_odd_even_eprom_cmd(even_lo: Vec<u8>, odd_hi: Vec<u8>) -> Result<Vec<u8>, String> {
     merge_odd_even_eprom_inner(&even_lo, &odd_hi)
+}
+
+/// Offline partial calibration read merger (`merge_partial_read_into_full_bin`).
+///
+/// Read-only relative to the active workspace ROM; returns a newly synthesized
+/// full-size buffer or an explicit alignment/bounds error without mutating active bytes.
+pub fn merge_partial_read_inner(
+    use_active_rom_as_base: bool,
+    target_rom_size: usize,
+    physical_base_address: u32,
+    partial_read_address: u32,
+    partial_data: &[u8],
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    if use_active_rom_as_base {
+        let guard = super::lock_or_err(&state.memory, "memory")?;
+        let mem = guard
+            .as_ref()
+            .ok_or_else(|| "No active binary loaded to use as base ROM".to_string())?;
+        kivi_core::bin_export::merge_partial_read_into_full_bin(
+            Some(mem.as_slice()),
+            target_rom_size,
+            physical_base_address,
+            partial_read_address,
+            partial_data,
+        )
+        .map_err(|e| e.to_string())
+    } else {
+        kivi_core::bin_export::merge_partial_read_into_full_bin(
+            None,
+            target_rom_size,
+            physical_base_address,
+            partial_read_address,
+            partial_data,
+        )
+        .map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+pub fn merge_partial_read_cmd(
+    use_active_rom_as_base: bool,
+    target_rom_size: usize,
+    physical_base_address: u32,
+    partial_read_address: u32,
+    partial_data: Vec<u8>,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    merge_partial_read_inner(
+        use_active_rom_as_base,
+        target_rom_size,
+        physical_base_address,
+        partial_read_address,
+        &partial_data,
+        &state,
+    )
 }

@@ -25,11 +25,11 @@ All firmware ingestion and static analysis paths in kiviTuner operate **strictly
 
 | Input Format | Parser / Extractor Module | What It Extracts |
 |---|---|---|
-| Raw binary dumps (`.bin`, `.rom`, `.ori`, `.mpc`, `.e2p`) | `crates/kivi-core/src/` & `src-tauri/src/commands/window_io/` | Loads flat flash images with configurable virtual flash base offset (`set_rom_base_address`) and immutable `original_memory` stock baseline. |
+| Raw binary dumps (`.bin`, `.rom`, `.ori`, `.mpc`, `.e2p`) | `crates/kivi-core/src/` & `src-tauri/src/commands/window_io/` | Loads flat flash images with configurable virtual flash base offset (`set_rom_base_address`), immutable `original_memory` stock baseline, bounded partial-read BIN merging (`merge_partial_read_cmd`), and masked wildcard pattern search (`search_rom_masked_pattern`). |
 | Intel HEX (`.hex`) & Motorola S-Record (`.s19`, `.srec`, `.mot`) | `crates/kivi-formats/src/` & `src-tauri/src/commands/formats.rs` | Parses non-contiguous address records, reconstructs sparse flash layout & base address, and supports lossless export (`export_intel_hex_cmd`, `export_srec_cmd`). |
-| Ford / Mazda / Volvo / JLR `.vbf` & `.phf` | `crates/kivi-formats/src/{vbf.rs,phf.rs}` | Extracts multi-block payloads, start addresses, CRC16/CCITT headers, and re-packs edited binaries back into `.vbf`. |
-| VAG `.sgo`, `.frf`, `.odx` | `crates/kivi-formats/src/{sgo_frf_pack.rs,odx_flash.rs}` | Unpacks container flash blocks (including rolling-XOR / compressed payloads) and re-packs updated calibration blocks cleanly. |
-| GM E92 RLE & BMW SP-Daten / `.bcb` | `crates/kivi-formats/src/{gm_e92_rle.rs,bmw_spdaten.rs,bcb.rs}` | Compresses/decompresses GM RLE segments and parses BMW SP-Daten (`0pa`/`0da`) & `.bcb` firmware containers. |
+| Ford / Mazda / Volvo / JLR `.vbf` & `.phf` | `crates/kivi-formats/src/{vbf.rs,phf.rs}` | Extracts VBF payloads/headers and re-packs kiviTuner's simplified ASCII-header + CRC16-CCITT `.vbf` dialect (`AUD-INFO-03`: OEM extended key descriptors are outside this subset). `.phf` is **import/convert-only** (`convert_phf_to_bin`; no `.phf` export). |
+| VAG `.sgo`, `.frf`, `.odx` | `crates/kivi-formats/src/{sgo_frf_pack.rs,odx_flash.rs}` | Unpacks container flash blocks (including rolling-XOR / VW-LZSS / ZIP DEFLATE payloads) and re-packs updated calibration blocks cleanly. |
+| GM E92 RLE & BMW SP-Daten / `.bcb` | `crates/kivi-formats/src/{gm_e92_rle.rs,bmw_spdaten.rs,bcb.rs}` | Inspects/decompresses GM RLE segments and parses BMW SP-Daten (`0pa`/`0da`) & `.bcb` firmware containers (**import/inspection only**). |
 | `.ols` Project Containers | `crates/kivi-formats/src/{ols_project.rs,ols_export.rs}` | Extracts embedded stock/modified ROM version images, segments, base addresses, and defined maps cleanly, or exports Blind V3 results into open `.ols` projects. |
 
 ### 2.2 Static "Mini-Ghidra" Container & Cross-Reference Extraction (`code_xref.rs` & `firmware_containers.rs`)
@@ -59,10 +59,10 @@ When inspecting an undocumented binary (`ECU -> Open ROM`, **ROM Memory Map**, o
 | Definition Format | Parser / Exporter Path | Key Capabilities |
 |---|---|---|
 | Extended TunerPro `.xdf` / `.csv` / `.tsv` | `crates/kivi-defs/src/xdf/` | `<XDFTABLE>`, `<XDFAXIS>` breakpoints, `<XDFLOOKUPTABLE>`, `VALUELOOKUPREF` (`0x04` lookup-only), `<XDFPATCH>`, `<SYNCGROUP>`, `<INCLUDE>`/`<MERGE>`, circular reference checks, bitwise `!|`/`!&`, and `<XDFCHECKSUM>`. |
-| ASAM MCD-2 MC `.a2l` & Bosch/ETAS DAMOS | `crates/kivi-scanner/src/{a2l_parse.rs,a2l_blocks.rs,damos_parse.rs}` | Extracts `CHARACTERISTIC` (MAP/CURVE/VALUE), `AXIS_PTS`, `COMPU_METHOD` conversion formulas, and `RECORD_LAYOUT` sizes/endianness (`SPZ`/`UMP`/text DAMOS). |
+| ASAM MCD-2 MC `.a2l` & Bosch/ETAS DAMOS | `crates/kivi-scanner/src/{a2l_parse.rs,a2l_blocks.rs,damos_parse.rs}` | **Import/read-only:** extracts `CHARACTERISTIC` (MAP/CURVE/VALUE), `AXIS_PTS`, `COMPU_METHOD` conversion formulas, and `RECORD_LAYOUT` sizes/endianness (`SPZ`/`UMP`/text DAMOS). |
 | `.kp` Map Packs | `crates/kivi-scanner/src/kp_parse.rs` | Reads open plaintext/binary map pack definitions (`parse_kp_any`) and round-trips exported tables (`export_kp_ar_text`). |
-| Speeduino / MegaSquirt `.ini` & `.adx` | `crates/kivi-defs/src/` & `crates/kivi-telemetry/src/adx/` | Calibration pages, runtime telemetry channels, bitmasks, lookup tables, framing, and acquisition scripts. |
-| Blind V3 Export (`.xdf` / `.ols`) | `crates/kivi-scanner/src/xdf_export.rs`, `crates/kivi-formats/src/ols_export.rs` | Exports discovered 2D maps, limiters, DTC tables, and advisory checksum stubs directly to valid TunerPro XML (`export_blind_v3_xdf_xml`) or `.ols` (`export_ols_project`). |
+| Speeduino / MegaSquirt `.ini` & `.adx` | `crates/kivi-defs/src/` & `crates/kivi-telemetry/src/adx/` | Calibration `.ini` pages (read/export) and `.adx` telemetry definitions (**import/read-only**): runtime telemetry channels, bitmasks, lookup tables, framing, and acquisition scripts. |
+| Blind V3 Export (`.xdf` / `.xml` / `.ols`) | `crates/kivi-scanner/src/xdf_export.rs`, `crates/kivi-defs/src/ecu_xml.rs`, `crates/kivi-formats/src/ols_export.rs` | Exports discovered 2D maps, limiters, DTC tables, and advisory checksum stubs to TunerPro XML (`export_blind_v3_xdf_xml`), entity-escaped ECU XML (`export_ecu_xml_cmd`), or open `.ols` (`export_ols_project`). |
 
 > **Security & Licensing Boundary:** Never add binary extraction or DRM/dongle bypass code for encrypted/proprietary tuning tools (UPX-packed or Host-Auth vendor plugins are explicitly flagged as `HostAuthRequired`/`PackedUpx` in `crates/kivi-checksum/src/external_dll.rs` and never bypassed).
 
@@ -160,7 +160,7 @@ Before tagging or releasing changes:
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --workspace --lib
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test -p kivituner
    ```
-   *(Note: if running `cargo clippy --workspace --all-targets -- -D warnings`, resolve any remaining pre-existing lints in `crates/kivi-scanner/src/` before enabling workspace-wide strict lint in CI.)*
+   *(Note: all non-protected workspace crates and targets pass `cargo clippy --workspace --all-targets` with zero warnings; only 2 advisory baseline lints remain inside the protected files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `crates/kivi-scanner/src/rom_identity.rs`.)*
 2. **Frontend TypeScript, Tests, Bundle & Packaging Checks:**
    ```bash
    npx tsc --noEmit

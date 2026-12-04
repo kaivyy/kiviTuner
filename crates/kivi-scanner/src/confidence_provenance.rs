@@ -47,6 +47,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn mk_record(
         id: &str,
         producer: &str,

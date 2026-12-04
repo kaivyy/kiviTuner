@@ -627,17 +627,19 @@ pub fn distill_rules_from_definitions(
     )
 }
 
+type DistillSourceEntry<'a> = (&'a Definitions, Option<&'a [u8]>, Option<&'a str>);
+
 /// Distills clean-room statistical rules using an explicit verified ECU family label
 /// per source when a partial or stock binary omits literal ASCII markers.
 pub fn distill_rules_with_explicit_families(
-    sources: &[(&Definitions, Option<&[u8]>, Option<&str>)],
+    sources: &[DistillSourceEntry<'_>],
     opts: &DistillOptions,
 ) -> (MapClassifierDb, DistillReport) {
     distill_rules_from_sources(sources, opts)
 }
 
 fn distill_rules_from_sources(
-    sources: &[(&Definitions, Option<&[u8]>, Option<&str>)],
+    sources: &[DistillSourceEntry<'_>],
     opts: &DistillOptions,
 ) -> (MapClassifierDb, DistillReport) {
     let mut obs = Vec::new();
@@ -1437,7 +1439,7 @@ mod tests {
             eprintln!("LOADED {fam}: tables={} rom_bytes={}", defs.maps.len(), rom.len());
             loaded.push((defs, rom, fam));
         }
-        let src_refs: Vec<(&Definitions, Option<&[u8]>, Option<&str>)> = loaded
+        let src_refs: Vec<DistillSourceEntry<'_>> = loaded
             .iter()
             .map(|(d, r, f)| (d, Some(r.as_slice()), Some(*f)))
             .collect();

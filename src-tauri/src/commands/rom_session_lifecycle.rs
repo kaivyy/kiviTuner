@@ -23,6 +23,7 @@ pub(crate) fn load_bin_data_with_meta(
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
     docs_guard.ensure_active_metadata(label, file_path);
     if let Some(ref mut defs) = *xdf_defs_guard {
         hydrate_definitions_axes_from_rom(defs, mem.as_slice());
@@ -38,6 +39,7 @@ pub(crate) fn load_bin_data_with_meta(
     undo_guard.clear();
     commits_guard.clear();
     savepoints_guard.clear_savepoints();
+    reviews_guard.clear();
     Ok(hashes)
 }
 

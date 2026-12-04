@@ -33,6 +33,13 @@ import {
 import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
+import {
+  applyBlindReviewToConfirmation,
+  countBlindReviews,
+  findMatchingBlindReview,
+  resolveStoreRomShaCandidates,
+} from '../../lib/blindReviewModel';
+import { BlindReviewActionControls } from './BlindReviewActionControls';
 import { BlindV3SummaryBar } from './BlindV3SummaryBar';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../common/EvidenceProvenanceDrawer';
 import { filterBlindScanResults } from './scannerBlindFilter.ts';
@@ -103,6 +110,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const romSize = useMapStore((s) => s.romSize);
   const romRevision = useMapStore((s) => s.romRevision);
   const executionMode = useMapStore((s) => s.executionMode);
+  const hashes = useMapStore((s) => s.hashes);
+  const originalRomData = useMapStore((s) => s.originalRomData);
+  const blindReviews = useMapStore((s) => s.blindReviews);
   const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
   const [isBlindRunning, setIsBlindRunning] = useState(false);
   const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
@@ -123,6 +133,12 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const blindSeqRef = useRef(0);
   const blindRomRef = useRef({ activeDocId, romSize, romRevision });
   blindRomRef.current = { activeDocId, romSize, romRevision };
+
+  const romShaCandidates = useMemo(
+    () => resolveStoreRomShaCandidates(originalRomData, romData, hashes?.sha256),
+    [originalRomData, romData, hashes?.sha256]
+  );
+  const reviewCounts = useMemo(() => countBlindReviews(blindReviews), [blindReviews]);
 
   useEffect(() => {
     blindSeqRef.current += 1;
@@ -514,6 +530,17 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 onTrainFiles={(files) => void handleTrainRules(files)}
                 onClearCustomRules={() => void handleClearCustomRules()}
               />
+              {reviewCounts.total > 0 && (
+                <div
+                  data-testid="blind-review-summary-pill"
+                  className="flex items-center justify-between rounded border border-kiviGreen/40 bg-kiviGreen/10 px-2 py-1 text-[10px] text-kiviInk"
+                >
+                  <span className="font-medium">Manual Blind Reviews (persisted)</span>
+                  <span className="tabular-nums text-kiviSecondary">
+                    {reviewCounts.confirmed} confirmed · {reviewCounts.rejected} rejected
+                  </span>
+                </div>
+              )}
               {blindNotice && <p className="text-[10px] text-kiviGreen">{blindNotice}</p>}
               {blindProgress && (
                 <div className="space-y-1 text-[10px]">
@@ -650,6 +677,12 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <>
                 {displayed.map((entry, idx) => {
               const t = entry.table;
+              const manualReview = findMatchingBlindReview(blindReviews, t, romShaCandidates);
+              const effectiveConfirmation = applyBlindReviewToConfirmation(
+                t,
+                entry.confirmation,
+                manualReview
+              );
               const dtypeBadge = t.is_float
                 ? 'f32'
                 : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
@@ -710,8 +743,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                           {conflictStatus === 'conflict' ? 'Conflict' : 'Ambiguous'}
                         </span>
                       )}
-                      {entry.confirmation && (
-                        <MapConfirmationBadge outcome={entry.confirmation.outcome} compact />
+                      {effectiveConfirmation && (
+                        <MapConfirmationBadge outcome={effectiveConfirmation.outcome} compact />
                       )}
                       {acceptedCls?.unit && (
                         <span
@@ -768,7 +801,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                     >
                       Waveform
                     </button>
-                    {entry.confirmation && (
+                    {effectiveConfirmation && (
                       <button
                         type="button"
                         data-testid={`btn-blind-provenance-${idx}`}
@@ -784,12 +817,22 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                       </button>
                     )}
                   </div>
-                  {entry.confirmation && expandedBlindKey === `blind-${t.address}-${idx}` && (
+                  <div className="mt-1.5">
+                    <BlindReviewActionControls
+                      index={idx}
+                      table={t}
+                      review={manualReview}
+                      disabled={isReportRevisionStale}
+                      compact
+                      onError={(msg) => setBlindError(msg)}
+                    />
+                  </div>
+                  {effectiveConfirmation && expandedBlindKey === `blind-${t.address}-${idx}` && (
                     <div className="mt-2">
                       <EvidenceProvenanceDrawer
                         title={label}
                         subtitle={`0x${addrHex} (${t.rows}x${t.cols})`}
-                        mapReport={entry.confirmation}
+                        mapReport={effectiveConfirmation}
                         executionMode={executionMode}
                       />
                     </div>

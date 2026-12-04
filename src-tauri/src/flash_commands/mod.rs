@@ -164,13 +164,25 @@ pub fn auto_connect_flash_transport(
     Ok(auto_connect_flash_transport_inner(&state))
 }
 
+pub fn guard_physical_flash_against_simulator(app_state: &AppState) -> Result<(), String> {
+    if app_state.telemetry.is_simulated_active() {
+        return Err(
+            "Virtual ECU Bench Simulator is active; disconnect virtual_simulator before physical ECU read/flash operations"
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub fn dump_ecu_uds23(
     address: u32,
     length: usize,
     block_size: usize,
     state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
 ) -> Result<UdsDumpPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     dump_ecu_uds23_inner(address, length, block_size, &state)
 }
 
@@ -180,7 +192,9 @@ pub fn dump_ecu(
     length: usize,
     block_size: usize,
     state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
 ) -> Result<DumpResultPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     dump_ecu_inner(address, length, block_size, &state)
 }
 
@@ -190,7 +204,9 @@ pub fn flash_ecu(
     image: Vec<u8>,
     block_size: usize,
     state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
 ) -> Result<FlashResultPayload, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     flash_ecu_inner(address, &image, block_size, &state)
 }
 

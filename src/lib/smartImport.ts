@@ -561,11 +561,6 @@ export function sniffFileKindLocal(
   }
 }
 
-export async function bridgeGetWorkspaceRevisions(): Promise<WorkspaceRevisions | null> {
-  if (!isDesktopApp()) return null;
-  return await invoke<WorkspaceRevisions>('get_workspace_revisions_cmd');
-}
-
 export function evaluateDefinitionSafetyGateLocal(
   rom: Uint8Array,
   parsedMaps: MapDef[],

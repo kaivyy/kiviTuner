@@ -30,7 +30,99 @@ use crate::rom_memory_map::{analyze_code_xrefs_for_rom, analyze_rom_memory_map_f
 use crate::rule_distiller::{
     load_merged_v3_db_with_diagnostics, summarize_classifier_db, RulepackSummary,
 };
+use crate::confidence_provenance::EvidenceOrigin;
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlindCandidateReviewDecision {
+    Confirmed,
+    Rejected,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlindCandidateReviewRecord {
+    pub key: String,
+    pub address: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub cell_bits: u8,
+    pub little_endian: bool,
+    pub is_signed: bool,
+    pub is_float: bool,
+    pub rom_sha256: String,
+    pub decision: BlindCandidateReviewDecision,
+    pub origin: EvidenceOrigin,
+    pub reviewed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Builds a canonical identity key for a Blind V3 candidate tied to its immutable baseline SHA-256.
+#[allow(clippy::too_many_arguments)]
+pub fn blind_candidate_identity_key(
+    address: usize,
+    rows: usize,
+    cols: usize,
+    cell_bits: u8,
+    little_endian: bool,
+    is_signed: bool,
+    is_float: bool,
+    rom_sha256: &str,
+) -> String {
+    let sign_tag = if is_float {
+        "f"
+    } else if is_signed {
+        "i"
+    } else {
+        "u"
+    };
+    let endian_tag = if little_endian { "le" } else { "be" };
+    format!(
+        "0x{address:X}:{rows}x{cols}:{sign_tag}{cell_bits}:{endian_tag}:{}",
+        rom_sha256.trim().to_ascii_lowercase()
+    )
+}
+
+/// Validates a human candidate review record against ROM geometry and immutable baseline SHA-256.
+pub fn validate_blind_review_record(
+    rec: &BlindCandidateReviewRecord,
+    rom_len: usize,
+    expected_baseline_sha256: Option<&str>,
+) -> Result<(), String> {
+    if rec.rows == 0 || rec.cols == 0 {
+        return Err("Review candidate dimensions must be positive".to_string());
+    }
+    if !matches!(rec.cell_bits, 8 | 16 | 32) {
+        return Err(format!("Unsupported review candidate cell bit width: {}", rec.cell_bits));
+    }
+    let elem_bytes = usize::from(rec.cell_bits / 8);
+    let span = rec
+        .rows
+        .checked_mul(rec.cols)
+        .and_then(|cells| cells.checked_mul(elem_bytes))
+        .ok_or_else(|| "Review candidate geometry byte span overflow".to_string())?;
+    let end = rec
+        .address
+        .checked_add(span)
+        .ok_or_else(|| "Review candidate address overflow".to_string())?;
+    if rom_len > 0 && end > rom_len {
+        return Err(format!(
+            "Review candidate @ 0x{:X}..0x{:X} exceeds ROM size ({rom_len} bytes)",
+            rec.address, end
+        ));
+    }
+    let sha = rec.rom_sha256.trim().to_ascii_lowercase();
+    if sha.len() != 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Review candidate requires valid 64-char baseline ROM SHA-256".to_string());
+    }
+    if let Some(expected) = expected_baseline_sha256 {
+        if sha != expected.trim().to_ascii_lowercase() {
+            return Err("Review candidate baseline SHA-256 does not match active ROM baseline".to_string());
+        }
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BlindV3Priors {
@@ -505,5 +597,33 @@ mod tests {
                 "ROM size {sz} must default to uncapped dynamic discovery"
             );
         }
+    }
+
+    #[test]
+    fn blind_review_identity_key_and_validation_enforce_bounds_and_baseline_hash() {
+        let sha = "a".repeat(64);
+        let key = blind_candidate_identity_key(0x1000, 12, 12, 16, true, false, false, &sha);
+        assert_eq!(key, format!("0x1000:12x12:u16:le:{sha}"));
+
+        let valid = BlindCandidateReviewRecord {
+            key,
+            address: 0x1000,
+            rows: 12,
+            cols: 12,
+            cell_bits: 16,
+            little_endian: true,
+            is_signed: false,
+            is_float: false,
+            rom_sha256: sha.clone(),
+            decision: BlindCandidateReviewDecision::Confirmed,
+            origin: EvidenceOrigin::ManualReviewed,
+            reviewed_at_ms: 12345,
+            note: Some("Verified fueling map".to_string()),
+        };
+        assert!(validate_blind_review_record(&valid, 0x8000, Some(&sha)).is_ok());
+
+        let foreign_sha = "b".repeat(64);
+        assert!(validate_blind_review_record(&valid, 0x8000, Some(&foreign_sha)).is_err());
+        assert!(validate_blind_review_record(&valid, 0x1000, Some(&sha)).is_err());
     }
 }

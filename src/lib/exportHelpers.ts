@@ -169,7 +169,7 @@ function escapeXml(value: string): string {
 
 export function exportDefinitions(
   maps: MapDef[],
-  format: 'xdf' | 'json' | 'ini' | 'kp',
+  format: 'xdf' | 'json' | 'ini' | 'kp' | 'xml',
   romSize = 0,
   xdfMeta?: {
     header?: XdfHeaderMeta;
@@ -182,6 +182,37 @@ export function exportDefinitions(
       content: JSON.stringify({ version: 1, maps }, null, 2),
       filename: 'definitions.kivi.json',
       mime: 'application/json',
+    };
+  }
+
+  if (format === 'xml') {
+    const lines = [
+      '<roms>',
+      '  <rom>',
+      '    <romid>',
+      '      <xmlid>KIVITUNER_ROM</xmlid>',
+      '    </romid>',
+    ];
+    for (const m of maps) {
+      const kind = m.rows > 1 && m.cols > 1 ? '3D' : m.rows <= 1 && m.cols <= 1 ? '1D' : '2D';
+      const end = m.endian === 'little' ? 'little' : 'big';
+      const storage =
+        m.dtype === 'f32'
+          ? 'float'
+          : `${m.dtype.startsWith('i') ? '' : 'u'}int${m.dtype.slice(1)}`;
+      lines.push(
+        `    <table name="${escapeXml(m.name)}" category="${escapeXml(m.category)}" type="${kind}" storageaddress="0x${m.address.toString(16).toUpperCase()}" storagetype="${storage}" endian="${end}" sizex="${m.cols}" sizey="${m.rows}">`
+      );
+      lines.push(
+        `      <scaling units="${escapeXml(m.scaling.unit || '')}" expression="${escapeXml(m.scaling.equation || 'X')}" format="%.${m.scaling.decimals ?? 2}f" />`
+      );
+      lines.push('    </table>');
+    }
+    lines.push('  </rom>', '</roms>');
+    return {
+      content: lines.join('\n'),
+      filename: 'kivituner_ecu.xml',
+      mime: 'application/xml;charset=utf-8',
     };
   }
 

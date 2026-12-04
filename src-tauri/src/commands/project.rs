@@ -13,6 +13,7 @@ use kivi_defs::model::{Definitions, MapDef};
 use kivi_defs::patch::match_default_def_signatures;
 use kivi_defs::xdf::hydrate_definitions_axes_from_rom;
 use kivi_project::delta::{Commit, ProjectSession};
+use kivi_scanner::blind_v3::{validate_blind_review_record, BlindCandidateReviewRecord};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -62,6 +63,10 @@ pub struct KiviProjectManifest {
     pub coupled_links: Vec<CoupledLinkRecord>,
     #[serde(default)]
     pub xdf_definitions: Option<Definitions>,
+    #[serde(default)]
+    pub undo_history: Option<UndoHistory>,
+    #[serde(default)]
+    pub blind_reviews: Vec<BlindCandidateReviewRecord>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +77,8 @@ pub struct ImportedKiviProjectOutcome {
     pub coupled_links: Vec<CoupledLinkRecord>,
     #[serde(default)]
     pub xdf_details: Option<XdfWorkspacePayload>,
+    #[serde(default)]
+    pub blind_reviews: Vec<BlindCandidateReviewRecord>,
 }
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -285,7 +292,9 @@ pub fn export_kiviproj_bundle_inner(
     let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
     let maps_guard = lock_or_err(&state.maps, "maps")?;
     let xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let undo_guard = lock_or_err(&state.undo, "undo")?;
     let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+    let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
 
     let mem = mem_guard
         .as_ref()
@@ -331,6 +340,11 @@ pub fn export_kiviproj_bundle_inner(
         maps: maps_guard.clone(),
         coupled_links,
         xdf_definitions,
+        undo_history: Some(undo_guard.export_bounded_snapshot(
+            UndoHistory::DEFAULT_PERSISTED_MAX_STEPS,
+            UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
+        )),
+        blind_reviews: reviews_guard.clone(),
     };
     serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("Failed to serialize .kiviproj bundle: {e}"))
@@ -396,6 +410,17 @@ pub fn import_kiviproj_bundle_inner(
         build_xdf_workspace_payload(defs, maps.clone(), Some(sig))
     });
 
+    let baseline_sha = orig_mem.hashes().sha256.clone();
+    let valid_reviews: Vec<BlindCandidateReviewRecord> = manifest
+        .blind_reviews
+        .into_iter()
+        .filter(|rec| validate_blind_review_record(rec, cur_mem.len(), Some(&baseline_sha)).is_ok())
+        .collect();
+    let restored_undo = manifest
+        .undo_history
+        .and_then(|snap| UndoHistory::restore_validated(snap, cur_mem.as_slice()).ok())
+        .unwrap_or_default();
+
     let mut docs_guard = lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = lock_or_err(&state.memory, "memory")?;
     let mut orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
@@ -404,16 +429,18 @@ pub fn import_kiviproj_bundle_inner(
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
+    let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
 
-    docs_guard.park_active_into_slot(
-        &mut mem_guard,
-        &mut orig_guard,
-        &mut maps_guard,
-        &mut xdf_defs_guard,
-        &mut undo_guard,
-        &mut commits_guard,
-        &mut savepoints_guard,
-    );
+    docs_guard.park_active_into_slot(super::window_io::types::ActiveDocSlots {
+        memory: &mut mem_guard,
+        original_memory: &mut orig_guard,
+        maps: &mut maps_guard,
+        xdf_definitions: &mut xdf_defs_guard,
+        undo: &mut undo_guard,
+        project_commits: &mut commits_guard,
+        savepoints: &mut savepoints_guard,
+        blind_reviews: &mut reviews_guard,
+    });
 
     let new_id = docs_guard.alloc_doc_id();
     let resolved_label = if manifest.rom_label.trim().is_empty() {
@@ -433,14 +460,16 @@ pub fn import_kiviproj_bundle_inner(
         undo: UndoHistory::default(),
         project_commits: Vec::new(),
         savepoints: Default::default(),
+        blind_reviews: Vec::new(),
     });
     *orig_guard = Some(orig_mem);
     *mem_guard = Some(cur_mem);
     *maps_guard = maps.clone();
     *xdf_defs_guard = restored_xdf;
-    undo_guard.clear();
+    *undo_guard = restored_undo;
     *commits_guard = manifest.commits;
     savepoints_guard.clear_all();
+    *reviews_guard = valid_reviews.clone();
     docs_guard.active_id = Some(new_id);
     let rev = state.bump_both();
 
@@ -459,6 +488,7 @@ pub fn import_kiviproj_bundle_inner(
         maps,
         coupled_links: manifest.coupled_links,
         xdf_details,
+        blind_reviews: valid_reviews,
     })
 }
 

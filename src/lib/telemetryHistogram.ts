@@ -1,4 +1,8 @@
 import type { TelemetryFrame } from '../types/telemetry.ts';
+import {
+  bridgeComputeZHistogram,
+  type ZHistogramResult,
+} from './bridge/toolkitBridge.ts';
 
 export type HistogramOverlayMode = 'off' | 'mean' | 'min' | 'max' | 'delta' | 'count';
 
@@ -179,4 +183,81 @@ export function formatHistogramOverlayValue(
     return `${delta >= 0 ? '+' : ''}${delta.toFixed(dec)}`;
   }
   return null;
+}
+
+/** Converts a Rust `compute_z_histogram` IPC response into a `ZHistogramState`. */
+export function zHistogramResultToState(
+  res: ZHistogramResult,
+  rows: number,
+  cols: number
+): ZHistogramState {
+  const safeRows = Math.max(0, rows);
+  const safeCols = Math.max(0, cols);
+  const grid = Array.from({ length: safeRows }, () =>
+    Array.from({ length: safeCols }, () => null as ZHistogramCellStats | null)
+  );
+  let maxHits = 0;
+  for (const cell of res.cells) {
+    if (cell.row < 0 || cell.row >= safeRows || cell.col < 0 || cell.col >= safeCols) {
+      continue;
+    }
+    grid[cell.row][cell.col] = {
+      hits: cell.hits,
+      min: cell.min,
+      max: cell.max,
+      sum: cell.mean * cell.hits,
+      mean: cell.mean,
+    };
+    if (cell.hits > maxHits) {
+      maxHits = cell.hits;
+    }
+  }
+  return {
+    grid,
+    totalSamples: res.total_samples,
+    maxHits,
+  };
+}
+
+/**
+ * Single-authority Z-histogram evaluator: uses Rust `compute_z_histogram` on desktop
+ * and falls back to browser JS only when the desktop IPC handler is unavailable.
+ */
+export async function computeZHistogramUnified(params: {
+  rowAxis: number[];
+  colAxis: number[];
+  frames: TelemetryFrame[];
+  rowSelector: (f: TelemetryFrame) => number;
+  colSelector: (f: TelemetryFrame) => number;
+  channel: TelemetryZChannel;
+  targetTable?: number[][] | null;
+}): Promise<ZHistogramState> {
+  const { rowAxis, colAxis, frames, rowSelector, colSelector, channel, targetTable } = params;
+  if (rowAxis.length === 0 || colAxis.length === 0 || frames.length === 0) {
+    return createZHistogramState(rowAxis.length, colAxis.length);
+  }
+  const samples: Array<[number, number, number]> = [];
+  for (const f of frames) {
+    const rVal = rowSelector(f);
+    const cVal = colSelector(f);
+    const zVal = extractTelemetryZValue(f, channel);
+    if (
+      zVal !== null &&
+      typeof rVal === 'number' &&
+      Number.isFinite(rVal) &&
+      typeof cVal === 'number' &&
+      Number.isFinite(cVal)
+    ) {
+      samples.push([rVal, cVal, zVal]);
+    }
+  }
+  if (samples.length === 0) {
+    return createZHistogramState(rowAxis.length, colAxis.length);
+  }
+
+  const desktopRes = await bridgeComputeZHistogram(rowAxis, colAxis, samples, targetTable ?? null);
+  if (desktopRes !== null) {
+    return zHistogramResultToState(desktopRes, rowAxis.length, colAxis.length);
+  }
+  return batchBuildZHistogram(rowAxis, colAxis, frames, rowSelector, colSelector, channel);
 }

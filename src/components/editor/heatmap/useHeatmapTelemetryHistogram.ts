@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { recordCellHit, createHitTracerState, type HitTracerState } from '../../../lib/hitTracerModel';
 import type { CellCoordinate } from '../../../lib/crosshairModel';
 import {
-  batchBuildZHistogram,
+  computeZHistogramUnified,
   createZHistogramState,
   extractTelemetryZValue,
   findNearestAxisIndex,
@@ -46,8 +46,10 @@ export function useHeatmapTelemetryHistogram({
   );
   const lastHistFrameRef = useRef<TelemetryFrameItem | null>(null);
   const lastHistHistoryRef = useRef<number>(0);
+  const histSeqRef = useRef<number>(0);
 
   useEffect(() => {
+    histSeqRef.current += 1;
     setHitTracer(createHitTracerState());
     setHistogramState(createZHistogramState(numRows, numCols));
     lastHistFrameRef.current = null;
@@ -62,20 +64,31 @@ export function useHeatmapTelemetryHistogram({
   }, [activeCorrelatedCell, hitTraceEnabled]);
 
   useEffect(() => {
-    if (histogramMode === 'off') return;
+    if (histogramMode === 'off') {
+      histSeqRef.current += 1;
+      return;
+    }
     if (telemetryHistory.length === 0) return;
     if (lastHistHistoryRef.current === telemetryHistory.length) return;
-    lastHistHistoryRef.current = telemetryHistory.length;
-    setHistogramState(
-      batchBuildZHistogram(
-        interpYValues,
-        interpXValues,
-        telemetryHistory,
-        (f) => f.rpm,
-        (f) => f.map_kpa,
-        histogramChannel
-      )
-    );
+    const mySeq = ++histSeqRef.current;
+    const expectedLen = telemetryHistory.length;
+    void computeZHistogramUnified({
+      rowAxis: interpYValues,
+      colAxis: interpXValues,
+      frames: telemetryHistory,
+      rowSelector: (f) => f.rpm,
+      colSelector: (f) => f.map_kpa,
+      channel: histogramChannel,
+    })
+      .then((nextState) => {
+        if (mySeq !== histSeqRef.current) return;
+        lastHistHistoryRef.current = expectedLen;
+        setHistogramState(nextState);
+      })
+      .catch((err) => {
+        if (mySeq !== histSeqRef.current) return;
+        console.warn('Z-histogram compute failed:', err);
+      });
   }, [histogramMode, telemetryHistory, interpYValues, interpXValues, histogramChannel]);
 
   useEffect(() => {

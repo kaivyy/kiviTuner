@@ -1,4 +1,11 @@
-import type { RecordingState, TelemetrySourceType } from '../../types/telemetry.ts';
+import type {
+  ConnectionState,
+  EcuIdentity,
+  RecordingState,
+  SessionMetadata,
+  TelemetryFrame,
+  TelemetrySourceType,
+} from '../../types/telemetry.ts';
 
 /**
  * Formats a duration or timestamp in milliseconds to mm:ss.t (minutes, seconds, tenths of a second).
@@ -160,4 +167,77 @@ export function getRecordingBadgeInfo(params: RecordingBadgeParams): RecordingBa
     badge: 'none',
     label: '',
   };
+}
+
+export interface TelemetrySafetyBanner {
+  kind: 'simulated' | 'physical' | 'none';
+  title: string;
+  detail: string;
+}
+
+export function isVirtualSimulatorStreamActive(params: {
+  telemetrySource: TelemetrySourceType;
+  connectionState: ConnectionState['state'];
+  selectedDriverId: string;
+  identity: Pick<EcuIdentity, 'is_simulated'> | null;
+  latestFrame: Pick<TelemetryFrame, 'is_simulated'> | null;
+}): boolean {
+  if (params.telemetrySource !== 'live' || params.connectionState === 'Disconnected') {
+    return false;
+  }
+  return Boolean(
+    params.identity?.is_simulated ||
+      params.latestFrame?.is_simulated ||
+      params.selectedDriverId.startsWith('virtual_simulator')
+  );
+}
+
+/**
+ * Determines whether the telemetry panel must show a `[SIMULATED]` safety banner.
+ * Only returns `kind: 'simulated'` when active live telemetry or loaded playback
+ * comes from the opt-in virtual simulator, never on real hardware adapters.
+ */
+export function getTelemetrySafetyBanner(params: {
+  telemetrySource: TelemetrySourceType;
+  connectionState: ConnectionState['state'];
+  selectedDriverId: string;
+  identity: Pick<EcuIdentity, 'is_simulated'> | null;
+  latestFrame: Pick<TelemetryFrame, 'is_simulated'> | null;
+  playbackSession: Pick<SessionMetadata, 'ecu_identity'> | null;
+}): TelemetrySafetyBanner {
+  if (params.telemetrySource === 'playback') {
+    const playbackSim = Boolean(
+      params.playbackSession?.ecu_identity?.is_simulated || params.latestFrame?.is_simulated
+    );
+    if (playbackSim) {
+      return {
+        kind: 'simulated',
+        title: 'SIMULATED BENCH DATA — NO PHYSICAL ECU',
+        detail:
+          'Active playback session was recorded from the virtual simulator. Physical flashing remains blocked while simulator mode is connected.',
+      };
+    }
+    return { kind: 'none', title: '', detail: '' };
+  }
+
+  const liveActive =
+    params.telemetrySource === 'live' || params.connectionState === 'Connected';
+  if (!liveActive) {
+    return { kind: 'none', title: '', detail: '' };
+  }
+
+  if (
+    params.identity?.is_simulated ||
+    params.latestFrame?.is_simulated ||
+    params.selectedDriverId.startsWith('virtual_simulator')
+  ) {
+    return {
+      kind: 'simulated',
+      title: 'SIMULATED BENCH DATA — NO PHYSICAL ECU',
+      detail:
+        'Opt-in Virtual Bench Simulator is streaming synthetic ECU telemetry. Physical read/flash operations are blocked until disconnected.',
+    };
+  }
+
+  return { kind: 'physical', title: '', detail: '' };
 }

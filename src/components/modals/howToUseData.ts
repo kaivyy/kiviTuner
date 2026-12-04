@@ -62,7 +62,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       {
         pin: 1,
         label: 'Menu Bar, Checksum & Update Pill',
-        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.7.',
+        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.8.',
       },
       {
         pin: 2,
@@ -229,8 +229,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     callouts: [
       {
         pin: 1,
-        label: 'Kontrol 8b/16b/32b/F32, Diff & Scale',
-        detail: 'Atur lebar kata, format Hex/Dec, faktor/offset tampilan langsung, jumlah kolom 8B..32B, pencarian byte/ASCII, serta sorot Diff terhadap baseline.',
+        label: 'Kontrol 8b/16b/32b/F32, Diff & Wildcard',
+        detail: 'Atur lebar kata, format Hex/Dec, faktor/offset tampilan langsung, jumlah kolom 8B..32B, pencarian byte (termasuk wildcard DE ?? 10) maupun ASCII, serta sorot Diff terhadap baseline.',
       },
       {
         pin: 2,
@@ -250,7 +250,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       'Di ROM Memory Map, saring Structural Segments (All / Calibration / Code / Boot / High Entropy / Blank), muat ulang Code XREF Explorer, dan gunakan Inspector -> Change Ledger untuk memeriksa setiap klaster byte yang berubah.',
     ],
     tip: 'Data Inspector di bagian bawah Hex viewer otomatis membaca nilai BE/LE u8, i8, u16, i16, u32, i32, hingga f32 pada kursor aktif.',
-    keywords: ['hex', 'hexdump', 'hex editor', '8b', '16b', 'diff', 'create map', 'promote map', 'change ledger', 'inspector', 'waveform', 'memory map', 'xref', 'rsa', 'pitch'],
+    keywords: ['hex', 'hexdump', 'hex editor', '8b', '16b', 'diff', 'wildcard', 'masked search', 'create map', 'promote map', 'change ledger', 'inspector', 'waveform', 'memory map', 'xref', 'rsa', 'pitch'],
   },
   {
     id: 'diff-checksum',
@@ -272,8 +272,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     callouts: [
       {
         pin: 1,
-        label: 'Binary Diff Engine & Multi-ROM Compare',
-        detail: 'Bandingkan ROM aktif dengan file pembanding (Compare Against ROM File / Ctrl+B beserta VBF), atau bandingkan hingga 4 tab ROM terbuka lewat Compare Open ROM Tabs (Multi-ROM Compare).',
+        label: 'Binary Diff, Sector Silicon Preview & Multi-ROM',
+        detail: 'Bandingkan ROM aktif dengan file pembanding (Ctrl+B beserta VBF) lengkap dengan pratinjau blok sektor JEDEC & peringatan celah (mis. Am29F400BT), atau bandingkan hingga 4 tab ROM terbuka lewat Compare Open ROM Tabs.',
       },
       {
         pin: 2,
@@ -289,7 +289,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     steps: [
       'Buka Reverse Engineer -> Binary Diff Engine -> Open Diff Modal / Compare Against Reference ROM (Ctrl+B) untuk memilih file pembanding, atau pilih Compare Open ROM Tabs (Multi-ROM) bila 2-4 dokumen ROM terbuka.',
       'Buka Calibration Workbench -> Auto Checksums, jalankan Auto-Detect All OEM (55) atau Auto-Detect Moto, periksa tier coverage (Full / Partial / Experimental) dan catatan RSA/TPROT.',
-      'Untuk ROM khusus, gunakan panel External Checksum Plugins (scan statis PE32 + CLI JSON), Custom JSON Checksum Plugin, Blind Checksum Sweep, atau XDF <XDFCHECKSUM>.',
+      'Untuk ROM khusus, gunakan panel External Checksum Plugins (scan statis PE32 + CLI JSON), Custom JSON Checksum Plugin, Blind Checksum Sweep, XDF <XDFCHECKSUM>, Merger BIN parsial, maupun ekspor ECU XML yang aman karakter.',
       'Saat memilih File -> Save As... (Ctrl+Shift+S), Export Checksum Modal memverifikasi integritas ROM terlebih dahulu dengan opsi Verify Checksum, Fix Checksum & Export, atau Export Tanpa Perbaiki.',
     ],
     tip: 'Plugin DLL terkompresi UPX atau yang mengunci otentikasi host tidak pernah di-bypass; selalu utamakan engine native kiviTuner atau CLI JSON lintas-OS agar aman saat menyimpan dan flashing.',
@@ -328,12 +328,12 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     ],
     steps: [
       'Pilih profil di Acquisition & ECU -> Driver Profile (obd2:auto, ini_serial, obd2_wifi, adx_serial, atau j2534), lalu buka Connection & Session -> Connect atau Telemetry Dashboard (20Hz). Pada Web Preview tanpa desktop app, koneksi perangkat keras dinonaktifkan secara aman.',
-      'Gunakan Import CSV/XDL di Telemetry Dashboard untuk memutar ulang log tanpa unit hardware (simulator internal VirtualBench khusus pengujian terisolasi dari daftar driver produksi), atau buka Connection & Session -> Reference Catalogue (khusus desktop app).',
+      'Gunakan Import CSV/XDL di Telemetry Dashboard untuk replay log, atau pilih profil opt-in virtual_simulator (:dyno, :street, :low_battery) dengan banner SIMULATED BENCH DATA - NO PHYSICAL ECU yang mengunci Read/Flash fisik secara otomatis. Buka Connection & Session -> Reference Catalogue pada desktop app untuk referensi katalog.',
       'Buka Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant untuk meninjau rekomendasi sel secara read-only; tombol Review & Apply tetap diblokir oleh kebijakan keamanan Phase 1D.3 di semua grade kompatibilitas.',
-      'Untuk flashing pada build desktop, buka Hardware Flash / Dump -> Read Flash atau Write Flash, pasang adapter (ELM327 hanya untuk baca/diagnostik), selesaikan seluruh cek prasyarat Hardware Safety Matrix, ketik kata konfirmasi FLASH, dan verifikasi hasilnya sebelum mematikan kunci kontak.',
+      'Untuk flashing pada build desktop, buka Hardware Flash / Dump -> Read Flash atau Write Flash, pasang adapter fisik (ELM327 hanya untuk baca/diagnostik), tinjau Differential Sector & Silicon Preview, selesaikan cek prasyarat Hardware Safety Matrix, ketik konfirmasi FLASH, dan verifikasi hasilnya sebelum mematikan kunci kontak.',
     ],
     tip: 'Pintasan F9 hanya dapat memulai rekaman datalog setelah status ECU di Status Bar berubah menjadi Connected. Pada browser preview, fitur hardware & Seed-Key fisik tidak tersedia.',
-    keywords: ['telemetry', 'rpm', 'arc', 'track', 'adx', 'capability', 'matrix', 'multi-ecu', 'elm327', 'bluetooth', 'wifi', 'auto-baud', 'probe', 'flash', 'openport', 'j2534', 'socketcan', 'k-line', 'window', 'catalogue', 'katalog', 'jedec', 'autotune', 'seed-key'],
+    keywords: ['telemetry', 'rpm', 'arc', 'track', 'adx', 'capability', 'matrix', 'multi-ecu', 'elm327', 'bluetooth', 'wifi', 'auto-baud', 'probe', 'flash', 'differential sector', 'virtual_simulator', 'openport', 'j2534', 'socketcan', 'k-line', 'window', 'catalogue', 'katalog', 'jedec', 'autotune', 'seed-key'],
   },
   {
     id: 'diag-moto-uds',

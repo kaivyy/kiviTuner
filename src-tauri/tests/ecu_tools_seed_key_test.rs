@@ -312,7 +312,7 @@ fn ipc_validation_rejects_truncations_unknown_opcodes_and_invalid_params() {
         );
     }
     assert!(Trionic8SecurityAccess::try_calculate_access_key([0x56, 0x78], 0x02).is_err());
-    assert!(KawasakiKdsProtocol::KDS_KEY_IS_SIMULATED_PLACEHOLDER);
+    const { assert!(KawasakiKdsProtocol::KDS_KEY_IS_SIMULATED_PLACEHOLDER); }
 }
 
 #[test]

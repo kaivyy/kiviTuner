@@ -8,6 +8,7 @@ import {
   bridgeExportIntelHex,
   bridgeExportSrec,
   bridgeMergeOddEvenEprom,
+  bridgeMergePartialRead,
   bridgeParseBslLayout,
   bridgeParseHexOrSrec,
   bridgeSplitOddEvenEprom,
@@ -60,6 +61,12 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
   const [translateDir, setTranslateDir] = useState<'cpu_to_raw' | 'raw_to_cpu'>('cpu_to_raw');
   const [translateAddrHex, setTranslateAddrHex] = useState('0x80020000');
   const [translateResult, setTranslateResult] = useState<AddressTranslationReport | null>(null);
+
+  const [partialBaseMode, setPartialBaseMode] = useState<'blank_ff' | 'active_rom'>('blank_ff');
+  const [partialTargetSizeHex, setPartialTargetSizeHex] = useState('0x80000');
+  const [partialPhysicalBaseHex, setPartialPhysicalBaseHex] = useState('0x80000000');
+  const [partialReadAddrHex, setPartialReadAddrHex] = useState('0x80040000');
+  const [partialFile, setPartialFile] = useState<{ name: string; bytes: Uint8Array } | null>(null);
 
   const handleSwapWords = () =>
     onRunAction(async () => {
@@ -137,6 +144,47 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
       setTranslateResult(rep);
       onInfo(
         `Translated 0x${addr.toString(16).toUpperCase()} (${translateDir}) -> 0x${rep.value.toString(16).toUpperCase()}`
+      );
+    });
+
+  const parseFlexUint = (raw: string): number | null => {
+    const clean = raw.trim();
+    if (/^0x[0-9a-f]+$/i.test(clean)) return Number.parseInt(clean.slice(2), 16) >>> 0;
+    if (/^[0-9]+$/.test(clean)) return Number.parseInt(clean, 10) >>> 0;
+    return null;
+  };
+
+  const handleMergePartialRead = () =>
+    onRunAction(async () => {
+      if (!partialFile) {
+        onError('Select a partial calibration read (.bin) file first.');
+        return;
+      }
+      const targetSize = parseFlexUint(partialTargetSizeHex);
+      const physBase = parseFlexUint(partialPhysicalBaseHex);
+      const readAddr = parseFlexUint(partialReadAddrHex);
+      if (targetSize === null || physBase === null || readAddr === null) {
+        onError('Enter valid hex/decimal Target Size, Physical Base, and Partial Read Address values.');
+        return;
+      }
+      if (partialBaseMode === 'active_rom' && !hasRom) {
+        onError('Load an active ROM first or switch Base Fill to 0xFF Blank.');
+        return;
+      }
+      const merged = await bridgeMergePartialRead({
+        useActiveRomAsBase: partialBaseMode === 'active_rom',
+        baseRom: rom,
+        targetRomSize: targetSize,
+        physicalBaseAddress: physBase,
+        partialReadAddress: readAddr,
+        partialData: partialFile.bytes,
+      });
+      downloadBlob(
+        new Blob([merged.slice()], { type: 'application/octet-stream' }),
+        'merged_partial_full.bin'
+      );
+      onInfo(
+        `Merged ${partialFile.name} (${partialFile.bytes.length.toLocaleString()} B @ 0x${readAddr.toString(16).toUpperCase()}) into ${merged.length.toLocaleString()} B full image.`
       );
     });
 
@@ -522,6 +570,93 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
             {translateResult.is_identity_fallback ? ' · identity fallback' : ''}
           </div>
         )}
+      </section>
+
+      <section
+        data-testid="partial-read-merger-section"
+        className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 font-semibold text-kiviInk">
+            <Layers className="h-3.5 w-3.5 text-kiviAccent" />
+            <span>Partial Read Merger (Calibration → Full BIN)</span>
+          </div>
+          <label className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[10px] text-kiviInk hover:border-kiviAccent">
+            <span>{partialFile ? `Partial: ${partialFile.name}` : 'Load Partial Read (.bin)'}</span>
+            <input
+              type="file"
+              data-testid="input-partial-read-bin"
+              accept=".bin,.rom,.cal"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                e.target.value = '';
+                if (f) {
+                  void f.arrayBuffer().then((ab) => setPartialFile({ name: f.name, bytes: new Uint8Array(ab) }));
+                }
+              }}
+            />
+          </label>
+        </div>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+          <label className="space-y-0.5 text-[10px] text-kiviMuted">
+            <span className="block">Base Source</span>
+            <select
+              aria-label="Partial merge base source"
+              data-testid="select-partial-base-mode"
+              value={partialBaseMode}
+              onChange={(e) => setPartialBaseMode(e.target.value as 'blank_ff' | 'active_rom')}
+              className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[10px] text-kiviInk"
+            >
+              <option value="blank_ff">Blank (0xFF Fill)</option>
+              <option value="active_rom">Active Workspace ROM</option>
+            </select>
+          </label>
+          <label className="space-y-0.5 text-[10px] text-kiviMuted">
+            <span className="block">Target Full Size</span>
+            <input
+              type="text"
+              aria-label="Partial merge target full size"
+              data-testid="input-partial-target-size"
+              value={partialTargetSizeHex}
+              onChange={(e) => setPartialTargetSizeHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[10px] text-kiviInk"
+            />
+          </label>
+          <label className="space-y-0.5 text-[10px] text-kiviMuted">
+            <span className="block">Physical Base Addr</span>
+            <input
+              type="text"
+              aria-label="Partial merge physical base address"
+              data-testid="input-partial-physical-base"
+              value={partialPhysicalBaseHex}
+              onChange={(e) => setPartialPhysicalBaseHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[10px] text-kiviInk"
+            />
+          </label>
+          <label className="space-y-0.5 text-[10px] text-kiviMuted">
+            <span className="block">Partial Read Addr</span>
+            <input
+              type="text"
+              aria-label="Partial merge read start address"
+              data-testid="input-partial-read-addr"
+              value={partialReadAddrHex}
+              onChange={(e) => setPartialReadAddrHex(e.target.value)}
+              className="w-full rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-mono text-[10px] text-kiviInk"
+            />
+          </label>
+        </div>
+        <div className="flex justify-end">
+          <button
+            type="button"
+            data-testid="btn-merge-partial-read"
+            disabled={busy || !partialFile}
+            onClick={() => void handleMergePartialRead()}
+            className="cursor-pointer rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-[10px] font-medium text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Merge Partial into Full BIN
+          </button>
+        </div>
       </section>
     </>
   );

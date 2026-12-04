@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isDesktopApp } from './romBridge.ts';
+import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
 // ---------------------------------------------------------------------------
 // Wave 8: engineering toolkit
@@ -462,17 +462,18 @@ export async function bridgeComputeZHistogram(
   samples: Array<[number, number, number]>,
   targetTable?: number[][] | null
 ): Promise<ZHistogramResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<ZHistogramResult>('compute_z_histogram', {
-        rowAxis,
-        colAxis,
-        samples,
-        targetTable: targetTable ?? null,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_z_histogram IPC error:', err);
+  if (!isDesktopApp()) return null;
+  try {
+    return await invoke<ZHistogramResult>('compute_z_histogram', {
+      rowAxis,
+      colAxis,
+      samples,
+      targetTable: targetTable ?? null,
+    });
+  } catch (err) {
+    if (isMissingTauriHandlerError(err)) {
+      return null;
     }
+    throw err instanceof Error ? err : new Error(String(err));
   }
-  return null;
 }

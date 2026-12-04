@@ -34,6 +34,11 @@ import {
   type ProjectCommitRecord,
   type ProjectCommitSummary,
 } from '../lib/kiviProject.ts';
+import type {
+  BlindCandidateReviewDecision,
+  BlindCandidateReviewRecord,
+  BlindTableGeometry,
+} from '../lib/blindReviewModel.ts';
 import {
   findSyncGroupPeersTs,
   type PatchDef,
@@ -189,6 +194,7 @@ export interface BrowserDocSlot extends XdfExtendedDocMeta {
   redoStack: BrowserUndoEntry[];
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitRecord[];
+  blindReviews: BlindCandidateReviewRecord[];
 }
 
 export interface DesktopDocMeta extends XdfExtendedDocMeta {
@@ -209,6 +215,7 @@ export interface DesktopDocMeta extends XdfExtendedDocMeta {
   memoryMap: RomMemoryMap | null;
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitSummary[];
+  blindReviews?: BlindCandidateReviewRecord[];
 }
 
 export const MAX_BROWSER_UNDO = 128;
@@ -433,6 +440,7 @@ export const EMPTY_ROM_FIELDS = {
   activeDocId: null as string | null,
   coupledLinks: [] as CoupledLink[],
   projectCommits: [] as ProjectCommitSummary[],
+  blindReviews: [] as BlindCandidateReviewRecord[],
 };
 
 export const desktopDocMeta = new Map<string, DesktopDocMeta>();
@@ -520,6 +528,7 @@ export function saveDesktopDocMeta(state: MapStoreState): void {
     memoryMap: state.memoryMap,
     coupledLinks: state.coupledLinks,
     projectCommits: state.projectCommits,
+    blindReviews: state.blindReviews,
   });
 }
 
@@ -663,6 +672,7 @@ export function syncBrowserDocSlot(
         redoStack: [],
         coupledLinks: [],
         projectCommits: [],
+        blindReviews: [],
       };
       rt.browserDocs.push(slot);
     } else {
@@ -800,6 +810,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   activeDocId: string | null;
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitSummary[];
+  blindReviews: BlindCandidateReviewRecord[];
   recentRoms: RecentRomEntry[];
   visFilterMode: VisFilterMode;
   visLevelFilter: number;
@@ -895,6 +906,11 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   restoreSavepoint: (savepointId: string) => Promise<boolean>;
   exportKiviProject: () => Promise<string | null>;
   importKiviProject: (jsonStr: string) => Promise<boolean>;
+  setBlindCandidateReview: (
+    table: BlindTableGeometry,
+    decision: BlindCandidateReviewDecision | null,
+    note?: string | null
+  ) => Promise<BlindCandidateReviewRecord[]>;
   extractMapFromDocument: (docId: string, mapDef: MapDef) => Promise<number[][]>;
   copyMapCellsFromDocument: (
     sourceDocId: string,

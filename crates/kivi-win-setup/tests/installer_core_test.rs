@@ -190,7 +190,7 @@ fn resolve_initial_install_target_preserves_existing_custom_and_system_dirs() {
         temp.join("Roaming/com.kivituner.app"),
         temp.join("Local/com.kivituner.app"),
         true,
-        "0.1.7",
+        "0.1.8",
         "x64",
         true,
         10_000_000,
@@ -210,7 +210,7 @@ fn resolve_initial_install_target_preserves_existing_custom_and_system_dirs() {
         temp.join("Roaming/com.kivituner.app"),
         temp.join("Local/com.kivituner.app"),
         false,
-        "0.1.7",
+        "0.1.8",
         "x64",
         true,
         10_000_000,
@@ -225,7 +225,7 @@ fn resolve_initial_install_target_preserves_existing_custom_and_system_dirs() {
 
 #[test]
 fn rendered_installer_html_styles_dark_scrollbars_and_supports_update_mode() {
-    let html = render_installer_html(r#"{"update_mode":true,"env":{"payload_version":"0.1.7"}}"#);
+    let html = render_installer_html(r#"{"update_mode":true,"env":{"payload_version":"0.1.8"}}"#);
     assert!(html.contains("color-scheme: dark;"));
     assert!(html.contains("--scroll-track: #080F1A;"));
     assert!(html.contains("@supports not selector(::-webkit-scrollbar)"));

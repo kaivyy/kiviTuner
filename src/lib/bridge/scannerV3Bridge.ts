@@ -6,6 +6,11 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type {
+  BlindCandidateReviewDecision,
+  BlindCandidateReviewRecord,
+  SetBlindCandidateReviewInput,
+} from '../blindReviewModel.ts';
+import type {
   MapConfirmationCounts,
   MapConfirmationReport,
   McuArchitectureAssessment,
@@ -294,4 +299,24 @@ export async function bridgeCancelBlindV3Scan(): Promise<number | null> {
 export async function bridgeClearCustomBlindRules(): Promise<RulepackSummaryDto | null> {
   if (!isDesktopApp()) return null;
   return await invoke<RulepackSummaryDto>('clear_custom_blind_rules_cmd');
+}
+
+export type {
+  BlindCandidateReviewDecision,
+  BlindCandidateReviewRecord,
+  SetBlindCandidateReviewInput,
+};
+
+export async function bridgeSetBlindCandidateReviewStatus(
+  input: SetBlindCandidateReviewInput
+): Promise<BlindCandidateReviewRecord[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<BlindCandidateReviewRecord[]>('set_blind_candidate_review_status', { input });
+}
+
+export async function bridgeGetBlindCandidateReviews(): Promise<
+  BlindCandidateReviewRecord[] | null
+> {
+  if (!isDesktopApp()) return null;
+  return await invoke<BlindCandidateReviewRecord[]>('get_blind_candidate_reviews_cmd');
 }

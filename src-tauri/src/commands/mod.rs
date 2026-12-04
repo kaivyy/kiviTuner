@@ -3,6 +3,7 @@ use crate::telemetry_manager::TelemetryManager;
 use kivi_core::memory_map::MemoryMap;
 use kivi_core::undo_history::UndoHistory;
 use kivi_defs::model::MapDef;
+use kivi_scanner::blind_v3::BlindCandidateReviewRecord;
 use std::sync::{Mutex, MutexGuard};
 
 pub const MAX_FILE_READ_BYTES: u64 = kivi_core::ingest::MAX_BINARY_SIZE as u64;
@@ -128,6 +129,7 @@ pub struct AppState {
     pub undo: Mutex<UndoHistory>,
     pub project_commits: Mutex<Vec<kivi_project::delta::Commit>>,
     pub savepoints: Mutex<kivi_project::savepoints::SavepointManager>,
+    pub blind_reviews: Mutex<Vec<BlindCandidateReviewRecord>>,
     pub documents: Mutex<window_io::RomDocumentStore>,
     pub ui_session_cache: Mutex<crate::workspace_session::WorkspaceUiSessionSnapshot>,
     pub session_disk_lock: Mutex<()>,
@@ -219,6 +221,7 @@ impl Default for AppState {
             undo: Mutex::new(UndoHistory::default()),
             project_commits: Mutex::new(Vec::new()),
             savepoints: Mutex::new(kivi_project::savepoints::SavepointManager::default()),
+            blind_reviews: Mutex::new(Vec::new()),
             documents: Mutex::new(window_io::RomDocumentStore::default()),
             ui_session_cache: Mutex::new(crate::workspace_session::WorkspaceUiSessionSnapshot::default()),
             session_disk_lock: Mutex::new(()),

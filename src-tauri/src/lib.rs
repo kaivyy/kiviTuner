@@ -1,6 +1,7 @@
 pub mod adx_driver;
 pub mod catalogue_commands;
 pub mod commands;
+pub mod crash_diagnostics;
 pub mod datalog_manager;
 pub mod flash_commands;
 pub mod flash_diag;
@@ -41,6 +42,7 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            crash_diagnostics::install_panic_hook(app.handle().clone());
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 window_manager::apply_native_window_chrome(&main_win);
@@ -83,7 +85,6 @@ pub fn run() {
             commands::get_rom_base_address,
             commands::set_rom_base_address,
             commands::verify_rom_against_reference,
-            commands::plan_differential_flash,
             commands::describe_flash_target,
             commands::compute_checksum,
             commands::interpolate_map_at,
@@ -189,16 +190,13 @@ pub fn run() {
             catalogue_commands::super_catalogue_stats,
             catalogue_commands::list_ecu_families,
             catalogue_commands::list_vehicle_models,
-            catalogue_commands::chip_catalogue_count,
             catalogue_commands::list_chip_catalogue,
             catalogue_commands::lookup_chip_by_jedec,
             catalogue_commands::list_flasher_capabilities,
             catalogue_commands::list_reference_modules,
             commands::parse_a2l_content,
-            commands::parse_a2l_file,
             commands::import_a2l_definitions_cmd,
             commands::parse_damos_content,
-            commands::parse_damos_file,
             commands::import_damos_definitions_cmd,
             commands::apply_map_selection_edit,
             commands::interpolate_map_region,
@@ -219,15 +217,9 @@ pub fn run() {
             commands::resolve_xdf_includes_cmd,
             commands::preview_xdf_merge_cmd,
             commands::apply_xdf_merge_cmd,
-            commands::match_xdf_signatures_cmd,
             commands::fingerprint_ecu_rom,
             commands::check_ecu_coherence_cmd,
             commands::verify_bin_eof_crc32_cmd,
-            commands::append_bin_eof_crc32_cmd,
-            commands::parse_onboard_flash_log_cmd,
-            commands::build_xcp_session_frames_cmd,
-            commands::inspect_live_emulator_trace_cmd,
-            commands::list_flash_modules_catalog_cmd,
             commands::decode_vin_cmd,
             commands::scan_denso_sh_descriptors,
             commands::scan_dtc_tables_cmd,
@@ -236,7 +228,6 @@ pub fn run() {
             commands::verify_oem_checksum_cmd,
             commands::repair_oem_checksum_cmd,
             commands::sweep_blind_checksums_cmd,
-            commands::parse_xdf_checksums_cmd,
             commands::verify_xdf_checksums_cmd,
             commands::repair_xdf_checksums_cmd,
             commands::verify_xdf_checksum_specs_cmd,
@@ -270,11 +261,6 @@ pub fn run() {
             commands::parse_hex_or_srec_cmd,
             commands::export_intel_hex_cmd,
             commands::export_srec_cmd,
-            commands::gm_e92_rle_compress,
-            commands::gm_e92_rle_decompress,
-            commands::pack_sgo_container_cmd,
-            commands::unpack_frf_odx_cmd,
-            commands::pack_frf_odx_cmd,
             flash_commands::dump_ecu,
             flash_commands::dump_ecu_uds23,
             flash_commands::flash_ecu,
@@ -293,12 +279,12 @@ pub fn run() {
             commands::sync_workspace_maps,
             commands::get_workspace_maps,
             commands::save_bin_raw,
-            commands::save_bin_file,
             commands::read_rom_window,
             commands::read_original_rom_window,
             commands::get_rom_delta_ledger,
             commands::get_waveform_buckets,
             commands::search_rom_pattern,
+            commands::search_rom_masked_pattern,
             commands::load_xdf_workspace,
             commands::unload_workspace_definitions,
             commands::hydrate_workspace_axes,
@@ -310,7 +296,6 @@ pub fn run() {
             commands::extract_map_from_document,
             commands::copy_map_cells_from_document,
             commands::project_commit_snapshot,
-            commands::project_list_snapshots,
             commands::project_checkout_snapshot,
             commands::export_kiviproj_bundle,
             commands::import_kiviproj_bundle,
@@ -335,7 +320,6 @@ pub fn run() {
             commands::scan_rom_curves_workspace,
             commands::blind_automap_workspace,
             commands::blind_automap_v2_workspace,
-            commands::blind_automap_v2_stream,
             commands::blind_v3_scan_workspace_stream,
             commands::cancel_blind_v3_scan_cmd,
             commands::export_blind_v3_definition_cmd,
@@ -343,6 +327,8 @@ pub fn run() {
             commands::train_blind_rules_from_defs_cmd,
             commands::get_blind_rulepack_summary_cmd,
             commands::clear_custom_blind_rules_cmd,
+            commands::set_blind_candidate_review_status,
+            commands::get_blind_candidate_reviews_cmd,
             commands::scan_rom_denso_interleaved_workspace,
             commands::classify_blind_tables_workspace,
             commands::find_migrated_maps_workspace_raw,
@@ -359,9 +345,8 @@ pub fn run() {
             commands::swap_16bit_words_cmd,
             commands::split_odd_even_eprom_cmd,
             commands::merge_odd_even_eprom_cmd,
-            commands::get_workspace_revisions_cmd,
+            commands::merge_partial_read_cmd,
             commands::inspect_file_smart_cmd,
-            commands::import_file_smart_cmd,
             commands::import_files_batch_smart_cmd,
             commands::verify_workspace_definitions_cmd,
             commands::analyze_workspace_memory_map_cmd,
@@ -369,7 +354,6 @@ pub fn run() {
             commands::get_workspace_safety_overview_cmd,
             window_manager::open_tool_window,
             window_manager::open_workspace_tab_window,
-            window_manager::close_tool_window,
             window_manager::set_current_window_always_on_top,
             window_manager::broadcast_workspace_event,
             updater::check_app_update,
@@ -379,6 +363,8 @@ pub fn run() {
             workspace_session::save_workspace_session_cmd,
             workspace_session::restore_workspace_session_cmd,
             workspace_session::clear_workspace_recent_roms_cmd,
+            crash_diagnostics::get_crash_diagnostics_summary_cmd,
+            crash_diagnostics::export_diagnostic_bundle_cmd,
         ])
         .run(context)
         .expect("error while running tauri application");

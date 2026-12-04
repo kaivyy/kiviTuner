@@ -128,18 +128,6 @@ pub fn describe_flash_target_inner(chip_id: u32) -> Result<FlashTargetReport, St
     })
 }
 
-/// Plans which sectors differ between the active ROM and `tuned_data`.
-///
-/// Read-only analysis; produces no erase or write command.
-#[tauri::command]
-pub fn plan_differential_flash(
-    tuned_data: Vec<u8>,
-    sector_sizes: Vec<usize>,
-    state: State<'_, AppState>,
-) -> Result<DifferentialPlanReport, String> {
-    plan_differential_flash_inner(&tuned_data, &sector_sizes, &state)
-}
-
 /// Describes a NOR flash target from its JEDEC id.
 #[tauri::command]
 pub fn describe_flash_target(

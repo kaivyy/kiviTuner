@@ -732,9 +732,10 @@ pub fn verify_tables_detailed(rom: &[u8], specs: &[VerifyTableSpec]) -> Detailed
         MatchLevel::Mismatch
     } else if !conclusive {
         MatchLevel::Inconclusive
-    } else if in_rom_fraction < 0.35 || tables_smooth == 0 {
-        MatchLevel::Mismatch
-    } else if total_axes_checked > 0 && axis_valid_fraction < 0.45 {
+    } else if in_rom_fraction < 0.35
+        || tables_smooth == 0
+        || (total_axes_checked > 0 && axis_valid_fraction < 0.45)
+    {
         MatchLevel::Mismatch
     } else if smooth_fraction >= 0.65
         && (total_axes_checked == 0 || axis_valid_fraction >= 0.70)
