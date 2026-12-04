@@ -31,7 +31,7 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
     setDryRun(null);
     setBusy(false);
     setError(null);
-  }, [activeDocId, romRevision]);
+  }, [activeDocId]);
 
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
 
@@ -95,24 +95,21 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
     }
     const seq = ++opSeqRef.current;
     const expectedDoc = activeDocId;
-    const expectedRev = romRevision;
     setBusy(true);
     setError(null);
     try {
       const res = await bridgeApplyCalibrationScriptWorkspace(scriptJson);
-      if (
-        seq !== opSeqRef.current ||
-        epochRef.current.activeDocId !== expectedDoc ||
-        epochRef.current.romRevision !== expectedRev
-      ) {
+      if (!res) {
+        if (seq === opSeqRef.current) {
+          setError('Requires the kiviTuner desktop application.');
+        }
         return;
       }
-      if (!res) {
-        setError('Requires the kiviTuner desktop application.');
+      await refreshRomSession();
+      if (seq !== opSeqRef.current || epochRef.current.activeDocId !== expectedDoc) {
         return;
       }
       setDryRun(res.dry_run);
-      await refreshRomSession();
       onInfo?.(
         `Applied script '${res.dry_run.script_name}' atomically (${res.dry_run.total_bytes_changed} bytes changed, Undo ready).`
       );

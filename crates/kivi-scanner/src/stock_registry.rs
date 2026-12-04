@@ -32,6 +32,8 @@ pub struct StockRomEntry {
     pub sw_version: String,
     pub size_bytes: usize,
     #[serde(default)]
+    pub alt_size_bytes: Vec<usize>,
+    #[serde(default)]
     pub sha256: Option<String>,
     #[serde(default)]
     pub identity_tokens: Vec<String>,
@@ -86,13 +88,20 @@ pub fn builtin_open_stock_registry() -> StockRomRegistryPack {
         entries: vec![
             StockRomEntry {
                 id: "honda_keihin_k64_cbr250rr".into(),
-                label: "Honda CBR250RR Keihin SH7058".into(),
+                label: "Honda CBR250RR Keihin SH7058 (1 MiB dump / 512 KiB active)".into(),
                 manufacturer: "Honda".into(),
-                ecu_family: "Keihin Moto SH7058".into(),
+                ecu_family: "Honda PGM-FI / Keihin SH7058".into(),
                 sw_version: "38770-K64".into(),
-                size_bytes: 262_144,
+                size_bytes: 1_048_576,
+                alt_size_bytes: vec![524_288],
                 sha256: None,
-                identity_tokens: vec!["K64J108".into(), "38770K64".into()],
+                identity_tokens: vec![
+                    "K64J108".into(),
+                    "K64A208".into(),
+                    "K64A209".into(),
+                    "K64FR04".into(),
+                    "38770K64".into(),
+                ],
                 map_signatures: vec![],
             },
             StockRomEntry {
@@ -102,6 +111,7 @@ pub fn builtin_open_stock_registry() -> StockRomRegistryPack {
                 ecu_family: "Siemens MS43".into(),
                 sw_version: "430069".into(),
                 size_bytes: 524_288,
+                alt_size_bytes: Vec::new(),
                 sha256: None,
                 identity_tokens: vec!["430069".into(), "MS430069".into()],
                 map_signatures: vec![],
@@ -113,6 +123,7 @@ pub fn builtin_open_stock_registry() -> StockRomRegistryPack {
                 ecu_family: "Denso SuperH SH7058".into(),
                 sw_version: "A2WC522N".into(),
                 size_bytes: 1_048_576,
+                alt_size_bytes: Vec::new(),
                 sha256: None,
                 identity_tokens: vec!["A2WC522N".into()],
                 map_signatures: vec![],
@@ -124,6 +135,7 @@ pub fn builtin_open_stock_registry() -> StockRomRegistryPack {
                 ecu_family: "Delco P01 512KB".into(),
                 sw_version: "12212156".into(),
                 size_bytes: 524_288,
+                alt_size_bytes: Vec::new(),
                 sha256: None,
                 identity_tokens: vec!["12212156".into()],
                 map_signatures: vec![],
@@ -233,9 +245,14 @@ pub fn match_stock_rom_registry(
         .map(|s| normalise(s))
         .collect();
 
+    let size_matches = |entry: &StockRomEntry| {
+        entry.size_bytes == 0
+            || entry.size_bytes == rom.len()
+            || entry.alt_size_bytes.contains(&rom.len())
+    };
+
     let token_match = pack.entries.iter().find(|entry| {
-        let size_ok = entry.size_bytes == 0 || entry.size_bytes == rom.len();
-        if !size_ok {
+        if !size_matches(entry) {
             return false;
         }
         entry.identity_tokens.iter().any(|needle| {
@@ -260,16 +277,31 @@ pub fn match_stock_rom_registry(
         });
     }
 
-    // 3. Even if no catalog entry matched, run map anchors from size-compatible pack entries
+    let fp_known = fingerprint.confidence >= 0.5
+        && !fingerprint.manufacturer.eq_ignore_ascii_case("Unknown");
+
+    // 3. Only run fallback map anchors when BOTH size and detected manufacturer/family agree
+    // (never run foreign-OEM signatures purely by byte length).
     let mut anchored_maps = Vec::new();
-    for entry in &pack.entries {
-        if entry.size_bytes == 0 || entry.size_bytes == rom.len() {
-            anchored_maps.extend(discover_anchored_maps(rom, &entry.map_signatures));
+    if fp_known {
+        let fp_mfr = fingerprint.manufacturer.to_ascii_lowercase();
+        let fp_fam = fingerprint.family.to_ascii_lowercase();
+        for entry in &pack.entries {
+            if size_matches(entry) {
+                let em = entry.manufacturer.to_ascii_lowercase();
+                let ef = entry.ecu_family.to_ascii_lowercase();
+                let same_family = em == fp_mfr
+                    || fp_fam.contains(&em)
+                    || ef.contains(&fp_mfr)
+                    || (fp_mfr == "keihin" && em == "honda" && ef.contains("keihin"));
+                if same_family {
+                    anchored_maps.extend(discover_anchored_maps(rom, &entry.map_signatures));
+                }
+            }
         }
     }
 
-    let status = if fingerprint.confidence >= 0.5 && !fingerprint.manufacturer.eq_ignore_ascii_case("Unknown")
-    {
+    let status = if fp_known {
         IntegrityStatus::FamilyMatchModifiedOrUnknown
     } else {
         IntegrityStatus::Unrecognized
@@ -308,6 +340,7 @@ mod tests {
                 ecu_family: "Keihin".into(),
                 sw_version: "K64J108".into(),
                 size_bytes: 512,
+                alt_size_bytes: Vec::new(),
                 sha256: Some(stock_sha.clone()),
                 identity_tokens: vec!["K64J108".into()],
                 map_signatures: vec![MapSignatureAnchor {
@@ -340,5 +373,57 @@ mod tests {
         );
         assert_ne!(mod_report.sha256, stock_sha);
         assert_eq!(mod_report.anchored_maps.len(), 1);
+    }
+
+    #[test]
+    fn matches_honda_k64_1mib_and_512kib_and_blocks_cross_oem_signature_bleed() {
+        for size in [1_048_576usize, 524_288usize] {
+            let mut k64 = vec![0xFFu8; size];
+            k64[0x100..0x108].copy_from_slice(b"K64A208\0");
+            let report = match_stock_rom_registry(&k64, None).unwrap();
+            assert_eq!(
+                report.integrity_status,
+                IntegrityStatus::FamilyMatchModifiedOrUnknown,
+                "size={size}: {report:?}"
+            );
+            assert_eq!(
+                report.matched_entry.as_ref().map(|e| e.id.as_str()),
+                Some("honda_keihin_k64_cbr250rr")
+            );
+        }
+
+        // Foreign 1 MiB unknown ROM sharing random pattern must NEVER execute Honda map_signatures.
+        let mut foreign = vec![0xFFu8; 1_048_576];
+        foreign[128..134].copy_from_slice(&[0x11, 0x22, 0x99, 0x44, 0x55, 0x66]);
+        let custom_pack = serde_json::to_string(&StockRomRegistryPack {
+            schema_version: 1,
+            pack_name: "Cross-OEM Isolation Test".into(),
+            entries: vec![StockRomEntry {
+                id: "honda_anchor".into(),
+                label: "Honda Test".into(),
+                manufacturer: "Honda".into(),
+                ecu_family: "Keihin".into(),
+                sw_version: "K64".into(),
+                size_bytes: 1_048_576,
+                alt_size_bytes: vec![],
+                sha256: None,
+                identity_tokens: vec!["K64Z999".into()],
+                map_signatures: vec![MapSignatureAnchor {
+                    name: "Should Not Bleed".into(),
+                    category: "Fuel".into(),
+                    signature: "11 22 ?? 44".into(),
+                    relative_offset: 4,
+                    rows: 1,
+                    cols: 2,
+                    cell_bits: 8,
+                    little_endian: false,
+                    unit: "mg".into(),
+                }],
+            }],
+        })
+        .unwrap();
+        let rep = match_stock_rom_registry(&foreign, Some(&custom_pack)).unwrap();
+        assert_eq!(rep.integrity_status, IntegrityStatus::Unrecognized);
+        assert!(rep.anchored_maps.is_empty(), "foreign anchors ran: {:?}", rep.anchored_maps);
     }
 }

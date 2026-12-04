@@ -4,7 +4,7 @@ pub struct SimosChecksumAndCrypto;
 impl SimosChecksumAndCrypto {
     /// Non-reflected `CRC32` (`poly = 0x04C11DB7`, `init = 0x0`, `xor_out = 0x0`) used by Simos 18.
     pub fn crc32_vw_mpeg2(data: &[u8], init_crc: u32) -> u32 {
-        kivi_checksum::primitives::crc32_unreflected(data, 0x04C1_1DB7, init_crc, 0)
+        kivi_checksum::primitives::crc32_mpeg2(data, init_crc)
     }
 
     /// Simos Counter-XOR stream transformation (`simos_xor.py`): `out[i] = data[i] ^ (i as u8)`.

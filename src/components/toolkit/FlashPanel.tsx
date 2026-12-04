@@ -92,6 +92,7 @@ export interface FlashPanelProps {
   rom: Uint8Array | null;
   onDumped: (bytes: Uint8Array, baseAddress: number) => void;
   standalone?: boolean;
+  initialTab?: FlashPanelTab;
 }
 
 const CONFIRM_WORD = 'FLASH';
@@ -110,6 +111,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   rom,
   onDumped,
   standalone = false,
+  initialTab,
 }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
   const romSize = useMapStore((s) => s.romSize);
@@ -195,7 +197,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       runListJ2534Drivers(),
       runListSerialPorts(),
       runSelectedTransport(),
-      bridgeListMotoEcuProfiles().catch(() => null),
+      bridgeListMotoEcuProfiles().catch((err) => {
+        console.warn('Moto ECU profiles unavailable:', err);
+        return null;
+      }),
     ]);
     setDeviceState(state);
     setDevices(state.kind === 'ok' ? state.data : null);
@@ -213,8 +218,11 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   }, []);
 
   useEffect(() => {
-    if (isOpen) void refreshDevices();
-  }, [isOpen, refreshDevices]);
+    if (isOpen) {
+      if (initialTab) setPanelTab(initialTab);
+      void refreshDevices();
+    }
+  }, [isOpen, initialTab, refreshDevices]);
 
   const parsedStart = useMemo(() => parseHexOrDec(startAddr), [startAddr]);
   const parsedLen = useMemo(() => parseHexOrDec(readLen), [readLen]);
@@ -409,8 +417,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       if (streamed) {
         if (streamed.loaded_into_workspace) {
           await refreshRomSession();
+          void useMapStore.getState().verifyChecksum();
+          void useMapStore.getState().refreshSafetyOverview();
         } else if (streamed.bytes) {
-          onDumped(new Uint8Array(streamed.bytes), streamed.base_address);
+          await onDumped(new Uint8Array(streamed.bytes), streamed.base_address);
         }
         setDumpState({
           kind: 'ok',
@@ -487,8 +497,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       if (streamed) {
         if (streamed.loaded_into_workspace) {
           await refreshRomSession();
+          void useMapStore.getState().verifyChecksum();
+          void useMapStore.getState().refreshSafetyOverview();
         } else if (streamed.bytes) {
-          onDumped(new Uint8Array(streamed.bytes), streamed.base_address);
+          await onDumped(new Uint8Array(streamed.bytes), streamed.base_address);
         }
         setUdsDumpState({
           kind: 'ok',

@@ -30,7 +30,6 @@
 //! silently rebased.
 
 use crate::ingest::MAX_BINARY_SIZE;
-use std::collections::BTreeMap;
 use thiserror::Error;
 
 /// Upper bound on the reconstructed contiguous span.
@@ -202,20 +201,82 @@ pub fn detect_format(data: &[u8]) -> FirmwareFormat {
 // Shared helpers
 // ---------------------------------------------------------------------------
 
-/// Converts a sparse map into a contiguous vector, enforcing the span limit.
+/// Decodes a whitespace-tolerant hex string (even number of nibbles) into bytes.
+pub fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
+    let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
+    if !clean.len().is_multiple_of(2) {
+        return Err("Hex string must contain an even number of nibbles".to_string());
+    }
+    let mut out = Vec::with_capacity(clean.len() / 2);
+    for pair in clean.as_bytes().as_chunks::<2>().0 {
+        let s = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
+        let b = u8::from_str_radix(s, 16).map_err(|e| format!("Invalid hex byte '{s}': {e}"))?;
+        out.push(b);
+    }
+    Ok(out)
+}
+
+fn decode_ascii_hex_pairs_into(hex_str: &str, out: &mut Vec<u8>) -> Result<(), String> {
+    out.clear();
+    let bytes = hex_str.as_bytes();
+    for i in (0..bytes.len()).step_by(2) {
+        let s = std::str::from_utf8(&bytes[i..i + 2]).map_err(|e| e.to_string())?;
+        let b = u8::from_str_radix(s, 16).map_err(|e| e.to_string())?;
+        out.push(b);
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct SparseMemoryBuffer {
+    segments: Vec<(u32, Vec<u8>)>,
+    min_addr: u32,
+    max_addr: u32,
+    has_data: bool,
+}
+
+impl SparseMemoryBuffer {
+    fn write_slice(&mut self, addr: u32, data: &[u8]) {
+        if data.is_empty() {
+            return;
+        }
+        let Some(last_off) = addr.checked_add((data.len() - 1) as u32) else {
+            let head_len = (u32::MAX - addr) as usize + 1;
+            self.write_slice(addr, &data[..head_len]);
+            self.write_slice(0, &data[head_len..]);
+            return;
+        };
+        if !self.has_data {
+            self.min_addr = addr;
+            self.max_addr = last_off;
+            self.has_data = true;
+        } else {
+            self.min_addr = self.min_addr.min(addr);
+            self.max_addr = self.max_addr.max(last_off);
+        }
+        if let Some((seg_start, seg_buf)) = self.segments.last_mut() {
+            if seg_start.checked_add(seg_buf.len() as u32) == Some(addr) {
+                seg_buf.extend_from_slice(data);
+                return;
+            }
+        }
+        self.segments.push((addr, data.to_vec()));
+    }
+}
+
+/// Converts sparse segments into a contiguous vector, enforcing the span limit.
 ///
-/// Returns `None` for the base address when the map is empty: there were no
-/// data records, so no address is known.
+/// Returns `None` for the base address when no data records were seen.
 fn flatten(
-    memory: &BTreeMap<u32, u8>,
+    memory: SparseMemoryBuffer,
     pad_byte: u8,
 ) -> Result<(Option<u32>, Vec<u8>), HexIngestError> {
-    if memory.is_empty() {
+    if !memory.has_data {
         return Ok((None, Vec::new()));
     }
 
-    let (&min_addr, _) = memory.iter().next().expect("non-empty");
-    let (&max_addr, _) = memory.iter().next_back().expect("non-empty");
+    let min_addr = memory.min_addr;
+    let max_addr = memory.max_addr;
 
     let span = (max_addr as u64)
         .checked_sub(min_addr as u64)
@@ -234,8 +295,9 @@ fn flatten(
 
     let total = span as usize;
     let mut flat = vec![pad_byte; total];
-    for (&addr, &b) in memory {
-        flat[(addr - min_addr) as usize] = b;
+    for (start, data) in memory.segments {
+        let off = (start - min_addr) as usize;
+        flat[off..off + data.len()].copy_from_slice(&data);
     }
     Ok((Some(min_addr), flat))
 }
@@ -254,7 +316,8 @@ fn flatten(
 /// Unlike the source, a record whose declared byte count exceeds the available
 /// payload returns [`HexIngestError::RecordTooShort`] instead of panicking.
 pub fn ingest_hex_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexIngestError> {
-    let mut memory: BTreeMap<u32, u8> = BTreeMap::new();
+    let mut memory = SparseMemoryBuffer::default();
+    let mut bytes = Vec::with_capacity(260);
     let mut base_upper_address: u32 = 0;
     let mut entry_point: Option<u32> = None;
     let mut record_count = 0usize;
@@ -286,11 +349,7 @@ pub fn ingest_hex_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexI
             )));
         }
 
-        let raw_bytes: Result<Vec<u8>, _> = (0..hex_str.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex_str[i..i + 2], 16))
-            .collect();
-        let bytes = raw_bytes.map_err(|e| {
+        decode_ascii_hex_pairs_into(hex_str, &mut bytes).map_err(|e| {
             HexIngestError::Hex(format!("Line {}: invalid hex digit: {}", line_num, e))
         })?;
 
@@ -329,10 +388,7 @@ pub fn ingest_hex_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexI
         match record_type {
             0x00 => {
                 let full_addr = base_upper_address.wrapping_add(offset_addr);
-                for (i, &b) in data.iter().enumerate() {
-                    let addr = full_addr.wrapping_add(i as u32);
-                    memory.insert(addr, b);
-                }
+                memory.write_slice(full_addr, data);
                 record_count += 1;
             }
             0x01 => break,
@@ -357,7 +413,7 @@ pub fn ingest_hex_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexI
         }
     }
 
-    let (base_address, bytes) = flatten(&memory, pad_byte)?;
+    let (base_address, bytes) = flatten(memory, pad_byte)?;
     Ok(HexIngestResult {
         format: FirmwareFormat::IntelHex,
         base_address,
@@ -380,7 +436,8 @@ pub fn ingest_hex_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexI
 /// Unlike the source, a line too short to carry a record type returns
 /// [`HexIngestError::MalformedLine`] instead of panicking.
 pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, HexIngestError> {
-    let mut memory: BTreeMap<u32, u8> = BTreeMap::new();
+    let mut memory = SparseMemoryBuffer::default();
+    let mut bytes = Vec::with_capacity(260);
     let mut record_count = 0usize;
 
     for (idx, raw_line) in text.lines().enumerate() {
@@ -411,11 +468,7 @@ pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, Hex
             )));
         }
 
-        let raw_bytes: Result<Vec<u8>, _> = (0..hex_payload.len())
-            .step_by(2)
-            .map(|i| u8::from_str_radix(&hex_payload[i..i + 2], 16))
-            .collect();
-        let bytes = raw_bytes
+        decode_ascii_hex_pairs_into(hex_payload, &mut bytes)
             .map_err(|e| HexIngestError::Srec(format!("Line {}: invalid hex: {}", line_num, e)))?;
 
         // One's complement checksum: sum of all bytes == 0xFF.
@@ -449,9 +502,7 @@ pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, Hex
                 }
                 let addr = u16::from_be_bytes([bytes[1], bytes[2]]) as u32;
                 let data = &bytes[3..bytes.len() - 1];
-                for (i, &b) in data.iter().enumerate() {
-                    memory.insert(addr.wrapping_add(i as u32), b);
-                }
+                memory.write_slice(addr, data);
                 record_count += 1;
             }
             '2' => {
@@ -464,9 +515,7 @@ pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, Hex
                 }
                 let addr = ((bytes[1] as u32) << 16) | ((bytes[2] as u32) << 8) | (bytes[3] as u32);
                 let data = &bytes[4..bytes.len() - 1];
-                for (i, &b) in data.iter().enumerate() {
-                    memory.insert(addr.wrapping_add(i as u32), b);
-                }
+                memory.write_slice(addr, data);
                 record_count += 1;
             }
             '3' => {
@@ -479,9 +528,7 @@ pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, Hex
                 }
                 let addr = u32::from_be_bytes([bytes[1], bytes[2], bytes[3], bytes[4]]);
                 let data = &bytes[5..bytes.len() - 1];
-                for (i, &b) in data.iter().enumerate() {
-                    memory.insert(addr.wrapping_add(i as u32), b);
-                }
+                memory.write_slice(addr, data);
                 record_count += 1;
             }
             '7' | '8' | '9' => break,
@@ -489,7 +536,7 @@ pub fn ingest_srec_text(text: &str, pad_byte: u8) -> Result<HexIngestResult, Hex
         }
     }
 
-    let (base_address, bytes) = flatten(&memory, pad_byte)?;
+    let (base_address, bytes) = flatten(memory, pad_byte)?;
     Ok(HexIngestResult {
         format: FirmwareFormat::SRecord,
         base_address,

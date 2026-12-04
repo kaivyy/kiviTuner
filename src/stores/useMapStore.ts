@@ -2,7 +2,6 @@ import { create } from 'zustand';
 import type { MapDef } from '../types/kivi.ts';
 import {
   isDesktopApp,
-  bridgeExtractMapMatrix,
   bridgeHydrateWorkspaceAxes,
   bridgeSetRomBaseAddress,
   bridgeUpdateMapMatrix,
@@ -14,7 +13,9 @@ import {
   type CoupledSlaveInput,
 } from '../lib/bridge/windowBridge.ts';
 import { applyCoupledWritesToRom } from '../lib/coupledMaps.ts';
-import { extractMatrixFromRom } from '../lib/matrixRom.ts';
+import {
+  extractMatrixWithStatusFromRom,
+} from '../lib/matrixRom.ts';
 import {
   EMPTY_ROM_FIELDS,
   assertWritableMap,
@@ -27,17 +28,24 @@ import {
   enqueueWrite,
   getActiveBrowserSlot,
   mapsNeedAxisHydration,
+  nextMonotonicWorkspaceRevision,
   pushBrowserUndo,
   rt,
   saveDesktopDocMeta,
+  syncActiveRomDocumentSummary,
   toBrowserSummaries,
   toBrowserUndoStatus,
   type MapStoreState,
   type RecentRomEntry,
 } from './mapStoreState.ts';
 import { createDefsAndRomSlice } from './slices/mapDefsAndRomSlice.ts';
-import { createCellEditsSlice } from './slices/mapCellEditsSlice.ts';
+import {
+  createCellEditsSlice,
+  extractStatusAndRawForMap,
+} from './slices/mapCellEditsSlice.ts';
 import { createSessionAndProjectSlice } from './slices/mapSessionProjectSlice.ts';
+import { useWorkspaceTabsStore } from './useWorkspaceTabsStore.ts';
+import { bridgeClearWorkspaceRecentRoms } from '../lib/bridge/sessionHistoryBridge.ts';
 
 export type { MapStoreState, RecentRomEntry };
 
@@ -49,13 +57,26 @@ async function hydrateAndSyncMaps(
   targetDefSeq: number = rt.defOpSeq
 ): Promise<MapDef[]> {
   if (maps.length === 0 || !mapsNeedAxisHydration(maps)) return maps;
-  const hydrated = await bridgeHydrateWorkspaceAxes(maps, romData);
+  const myHydrateSeq = ++rt.hydrateSeq;
+  const capturedRomRev = useMapStore.getState().romRevision;
+  const capturedMapsRev = useMapStore.getState().mapsRevision;
+  let hydrated: MapDef[];
+  try {
+    hydrated = await bridgeHydrateWorkspaceAxes(maps, romData);
+  } catch (err) {
+    console.warn('hydrateAndSyncMaps failed:', err);
+    return useMapStore.getState().maps;
+  }
+  const cur = useMapStore.getState();
   if (
+    myHydrateSeq !== rt.hydrateSeq ||
     targetDocSeq !== rt.docOpSeq ||
     targetDefSeq !== rt.defOpSeq ||
-    useMapStore.getState().activeDocId !== targetDocId
+    cur.activeDocId !== targetDocId ||
+    cur.romRevision !== capturedRomRev ||
+    cur.mapsRevision !== capturedMapsRev
   ) {
-    return maps;
+    return cur.maps;
   }
   const slot = getActiveBrowserSlot(targetDocId);
   if (slot) slot.maps = hydrated;
@@ -84,7 +105,7 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
   ...(createCellEditsSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
   ...(createSessionAndProjectSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
 
-  setRomBaseAddress: (address) => {
+  setRomBaseAddress: async (address) => {
     let accepted = false;
     set((state) => {
       // An address describes a specific ROM. Without one there is nothing to
@@ -96,7 +117,11 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
       return { romBaseAddress: address };
     });
     if (accepted && isDesktopApp()) {
-      void bridgeSetRomBaseAddress(address);
+      try {
+        await bridgeSetRomBaseAddress(address);
+      } catch (err) {
+        console.warn('Failed to persist desktop ROM base address:', err);
+      }
     }
   },
 
@@ -106,15 +131,15 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
     clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
-    const prevActive = get().selectedMapId === mapDef.id ? get().activeMatrix : undefined;
-    if (get().selectedMapId === mapDef.id) {
-      set({ activeMatrix: matrix });
-    }
 
     await enqueueWrite(async () => {
       assertWritableMap(mapDef);
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
       const state = get();
+      const prevActive = state.selectedMapId === mapDef.id ? state.activeMatrix : undefined;
+      if (state.selectedMapId === mapDef.id) {
+        set({ activeMatrix: matrix });
+      }
       try {
         const coupledTargets = collectSyncTargets(
           state.coupledLinks,
@@ -128,9 +153,9 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
           coupledTargets.length > 0
             ? (prevActive ??
               (desktop
-                ? await bridgeExtractMapMatrix(mapDef, null)
+                ? (await extractStatusAndRawForMap(mapDef, null, state.maps, true)).activeMatrix
                 : prevRom
-                  ? extractMatrixFromRom(prevRom, mapDef, state.maps)
+                  ? extractMatrixWithStatusFromRom(prevRom, mapDef, state.maps).matrix
                   : null))
             : null;
         const diffEdits = beforeMatrix ? computeMatrixCellDiffs(beforeMatrix, matrix) : [];
@@ -153,13 +178,30 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
           }
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           const undoStatus = await bridgeGetUndoStatus();
+          const refreshedSnap =
+            get().selectedMapId === mapDef.id
+              ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
+              : undefined;
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+          rt.extractSeq += 1;
+          clearMatrixCache();
           set((s) => ({
             checksumStatus: null,
             undoStatus,
+            romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, undefined, undoStatus),
             romRevision: s.romRevision + 1,
-            workspaceRevision: s.workspaceRevision + 1,
+            workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+            ...(refreshedSnap && s.selectedMapId === mapDef.id
+              ? {
+                  activeMatrix: refreshedSnap.activeMatrix,
+                  engineeringMatrix: refreshedSnap.engineeringMatrix,
+                  rawMatrix: refreshedSnap.rawMatrix,
+                  matrixFailedCells: refreshedSnap.matrixFailedCells,
+                  matrixConversionError: refreshedSnap.matrixConversionError,
+                }
+              : {}),
           }));
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
           return;
         }
 
@@ -172,29 +214,46 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
                 coupledTargets.map(({ link, target }) => ({
                   mapDef: target,
                   mode: link.mode,
-                }))
+                })),
+                state.maps
               )
             : await bridgeUpdateMapMatrix(mapDef, matrix, prevRom);
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
 
         if (nextRom) {
           rt.browserRevision += 1;
+          rt.extractSeq += 1;
+          clearMatrixCache();
           const hashes = computeHashesLocal(nextRom);
+          const refreshedSnap =
+            get().selectedMapId === mapDef.id
+              ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
+              : undefined;
           const slot = getActiveBrowserSlot(targetDocId);
           if (slot && prevRom) {
             pushBrowserUndo(slot, `Edit ${mapDef.name}`, diffByteSlices(prevRom, nextRom));
             slot.romData = nextRom;
             slot.hashes = hashes;
           }
-          set({
+          set((s) => ({
             romData: nextRom,
             hashes,
             checksumStatus: null,
             romRevision: rt.browserRevision,
-            workspaceRevision: rt.browserRevision,
+            workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
             undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
             romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-          });
+            ...(refreshedSnap && s.selectedMapId === mapDef.id
+              ? {
+                  activeMatrix: refreshedSnap.activeMatrix,
+                  engineeringMatrix: refreshedSnap.engineeringMatrix,
+                  rawMatrix: refreshedSnap.rawMatrix,
+                  matrixFailedCells: refreshedSnap.matrixFailedCells,
+                  matrixConversionError: refreshedSnap.matrixConversionError,
+                }
+              : {}),
+          }));
+          void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
         }
       } catch (err) {
         if (
@@ -211,18 +270,25 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
   },
 
 
-  clearRecentRoms: () => set({ recentRoms: [] }),
+  clearRecentRoms: () => {
+    set({ recentRoms: [] });
+    void bridgeClearWorkspaceRecentRoms().catch((err) => {
+      console.warn('Failed to clear persisted recent ROMs:', err);
+    });
+  },
 
   reset: () => {
     clearMatrixCache();
     rt.docOpSeq += 1;
     rt.defOpSeq += 1;
     rt.extractSeq += 1;
+    rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
     rt.verifySeq += 1;
     rt.browserDocs = [];
     rt.browserRevision = 0;
     desktopDocMeta.clear();
+    useWorkspaceTabsStore.getState().reset();
     set({
       ...EMPTY_ROM_FIELDS,
       recentRoms: [],

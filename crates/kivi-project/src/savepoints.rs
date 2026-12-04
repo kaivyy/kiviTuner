@@ -74,7 +74,7 @@ impl SavepointManager {
             rom_bytes: rom.to_vec(),
         };
         let meta = record.meta();
-        if self.savepoints.len() >= MAX_SAVEPOINTS {
+        while self.savepoints.len() >= MAX_SAVEPOINTS {
             self.savepoints.remove(0);
         }
         self.savepoints.push(record);
@@ -105,6 +105,16 @@ impl SavepointManager {
         let before = self.savepoints.len();
         self.savepoints.retain(|s| s.id != id);
         self.savepoints.len() != before
+    }
+
+    pub fn clear_savepoints(&mut self) {
+        self.savepoints.clear();
+    }
+
+    pub fn clear_all(&mut self) {
+        self.next_seq = 0;
+        self.savepoints.clear();
+        self.annotations.clear();
     }
 
     pub fn set_annotation(
@@ -145,13 +155,40 @@ impl SavepointManager {
         self.annotations.values().cloned().collect()
     }
 
+    pub fn raw_savepoints(&self) -> &[SavepointRecord] {
+        &self.savepoints
+    }
+
+    pub fn restore_raw(
+        &mut self,
+        mut savepoints: Vec<SavepointRecord>,
+        annotations: BTreeMap<String, MapAnnotation>,
+    ) {
+        if savepoints.len() > MAX_SAVEPOINTS {
+            let drain_count = savepoints.len() - MAX_SAVEPOINTS;
+            savepoints.drain(..drain_count);
+        }
+        let max_seq = savepoints
+            .iter()
+            .filter_map(|sp| sp.id.rsplit('-').next()?.parse::<u64>().ok())
+            .max()
+            .unwrap_or(0);
+        self.next_seq = max_seq.max(savepoints.len() as u64);
+        self.savepoints = savepoints;
+        self.annotations = annotations;
+    }
+
     pub fn export_json(&self) -> Result<String, String> {
         serde_json::to_string_pretty(self).map_err(|e| format!("Failed to serialize savepoints: {e}"))
     }
 
     pub fn import_json(raw: &str) -> Result<Self, String> {
-        let mgr: Self = serde_json::from_str(raw)
+        let mut mgr: Self = serde_json::from_str(raw)
             .map_err(|e| format!("Invalid savepoint bundle JSON: {e}"))?;
+        if mgr.savepoints.len() > MAX_SAVEPOINTS {
+            let drain_count = mgr.savepoints.len() - MAX_SAVEPOINTS;
+            mgr.savepoints.drain(..drain_count);
+        }
         for rec in &mgr.savepoints {
             let actual = compute_hashes(&rec.rom_bytes).sha256;
             if actual != rec.rom_sha256 {

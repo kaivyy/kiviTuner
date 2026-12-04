@@ -2,9 +2,10 @@ import React, { useCallback } from 'react';
 import { isAxisRomEditable } from '../../../lib/matrixRom';
 import type { AxisDef, DType, ValueLookupTableDef } from '../../../types/kivi';
 import type { CellDisplayMode } from '../HeatmapTable';
-import { parseFlexibleNumericInput } from '../scalarFlagModel';
+import { formatWriteErrorMessage, parseFlexibleNumericInput } from '../scalarFlagModel';
 import { formatHeatmapCellValue } from './heatmapClipboard';
 import { validateCellCommitValue } from './heatmapEditorModel';
+import { observeWriteOutcome } from './useHeatmapActions';
 
 export interface ActiveMapRangeMeta {
   min_val?: number | null;
@@ -22,6 +23,8 @@ export interface UseHeatmapCellEditParams {
   displayMode: CellDisplayMode;
   decimals: number;
   readOnly: boolean;
+  romSize?: number;
+  conversionError?: string | null;
   viewTransposed: boolean;
   activeMapMeta: ActiveMapRangeMeta | null;
   disableArbitraryInput: boolean;
@@ -39,9 +42,15 @@ export interface UseHeatmapCellEditParams {
   headerCommittedRef: React.MutableRefObject<boolean>;
   showToast: (msg: string) => void;
   runWithSyncConfirmation: (fn: () => void) => void;
-  onChangeMatrix: (newMatrix: number[][]) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onPatchRawCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onChangeMatrix: (newMatrix: number[][]) => Promise<boolean | void> | boolean | void;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
+  onPatchRawCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
   onPatchAxis?: (
     axisKind: 'x' | 'y',
     newBreakpoints: number[],
@@ -58,14 +67,16 @@ export function useHeatmapCellEdit({
   displayMode,
   decimals,
   readOnly,
+  romSize,
+  conversionError = null,
   viewTransposed,
   activeMapMeta,
   disableArbitraryInput,
   lookupTable,
   xAxisDef,
   yAxisDef,
-  xLabels,
-  yLabels,
+  xLabels: _xLabels,
+  yLabels: _yLabels,
   editingCell,
   setEditingCell,
   editingHeader,
@@ -130,10 +141,26 @@ export function useHeatmapCellEdit({
         rawVal = Number.parseFloat(trimmed);
       }
       if (Number.isFinite(rawVal)) {
-        runWithSyncConfirmation(() =>
-          onPatchRawCells([{ row: r, col: c, value: rawVal }], `Raw edit ${title} [${r},${c}]`)
-        );
+        runWithSyncConfirmation(() => {
+          try {
+            observeWriteOutcome(
+              onPatchRawCells([{ row: r, col: c, value: rawVal }], `Raw edit ${title} [${r},${c}]`),
+              () => {},
+              (errMsg) => showToast(errMsg)
+            );
+          } catch (err) {
+            showToast(formatWriteErrorMessage(err, 'Cell edit failed. ROM was not modified.'));
+          }
+        });
       }
+      setEditingCell(null);
+      return;
+    }
+
+    if (conversionError) {
+      showToast(
+        'Engineering editing is disabled while scaling conversion fails; switch to Raw Dec/Hex to edit bytes'
+      );
       setEditingCell(null);
       return;
     }
@@ -156,12 +183,24 @@ export function useHeatmapCellEdit({
       }
       const nextValue = Number(validated.value.toFixed(decimals));
       runWithSyncConfirmation(() => {
-        if (onPatchCells) {
-          onPatchCells([{ row: r, col: c, value: nextValue }], `Edit ${title} [${r},${c}]`);
-        } else {
-          const next = matrix.map((row) => [...row]);
-          next[r][c] = nextValue;
-          onChangeMatrix(next);
+        try {
+          if (onPatchCells) {
+            observeWriteOutcome(
+              onPatchCells([{ row: r, col: c, value: nextValue }], `Edit ${title} [${r},${c}]`),
+              () => {},
+              (errMsg) => showToast(errMsg)
+            );
+          } else {
+            const next = matrix.map((row) => [...row]);
+            next[r][c] = nextValue;
+            observeWriteOutcome(
+              onChangeMatrix(next),
+              () => {},
+              (errMsg) => showToast(errMsg)
+            );
+          }
+        } catch (err) {
+          showToast(formatWriteErrorMessage(err, 'Cell edit failed. ROM was not modified.'));
         }
       });
     }
@@ -169,6 +208,7 @@ export function useHeatmapCellEdit({
   }, [
     editingCell,
     readOnly,
+    conversionError,
     displayMode,
     dtype,
     onPatchRawCells,
@@ -185,6 +225,12 @@ export function useHeatmapCellEdit({
     title,
   ]);
 
+  const canEditAxisDef = useCallback(
+    (def: AxisDef | null | undefined) =>
+      Boolean(!readOnly && onPatchAxis && isAxisRomEditable(def ?? null, romSize)),
+    [readOnly, onPatchAxis, romSize]
+  );
+
   const commitAxisHeaderEdit = useCallback(async () => {
     if (!editingHeader || headerCommittedRef.current || !onPatchAxis) return;
     headerCommittedRef.current = true;
@@ -198,16 +244,19 @@ export function useHeatmapCellEdit({
         : 'x'
       : dispAxis;
     const axisDef = canonAxis === 'x' ? xAxisDef : yAxisDef;
-    const srcLabels = canonAxis === 'x' ? xLabels : yLabels;
-    if (!axisDef || axisDef.length <= 0 || index < 0 || index >= axisDef.length) return;
-    const nextBreakpoints = Array.from({ length: axisDef.length }, (_, i) => {
-      if (i === index) return parsed;
-      if (axisDef.values && axisDef.values[i] !== undefined && Number.isFinite(axisDef.values[i])) {
-        return axisDef.values[i];
-      }
-      const parsedLbl = Number(String(srcLabels?.[i] ?? '').trim());
-      return Number.isFinite(parsedLbl) ? parsedLbl : i;
-    });
+    if (!axisDef || !canEditAxisDef(axisDef) || axisDef.length <= 0 || index < 0 || index >= axisDef.length) {
+      showToast(`ROM axis editing is disabled for ${canonAxis.toUpperCase()} axis`);
+      return;
+    }
+    if (
+      !axisDef.values ||
+      axisDef.values.length !== axisDef.length ||
+      !axisDef.values.every((v) => Number.isFinite(v))
+    ) {
+      showToast('ROM axis breakpoints are unavailable or conversion failed; cannot edit axis header');
+      return;
+    }
+    const nextBreakpoints = axisDef.values.map((v, i) => (i === index ? parsed : v));
     try {
       const ok = await onPatchAxis(
         canonAxis,
@@ -215,11 +264,18 @@ export function useHeatmapCellEdit({
         false,
         `Edit ${title} ${canonAxis.toUpperCase()}[${index}]`
       );
-      if (ok !== false) {
+      if (ok === false) {
+        showToast(`Axis update rejected for ${canonAxis.toUpperCase()} axis[${index}]`);
+      } else {
         showToast(`Updated ${canonAxis.toUpperCase()} axis[${index}] = ${parsed}`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
+      showToast(
+        formatWriteErrorMessage(
+          err,
+          `Axis update failed for ${canonAxis.toUpperCase()} axis[${index}]. ROM was not modified.`
+        )
+      );
     }
   }, [
     editingHeader,
@@ -229,16 +285,10 @@ export function useHeatmapCellEdit({
     viewTransposed,
     xAxisDef,
     yAxisDef,
-    xLabels,
-    yLabels,
+    canEditAxisDef,
     title,
     showToast,
   ]);
-
-  const canEditAxisDef = useCallback(
-    (def: AxisDef | null | undefined) => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(def ?? null)),
-    [readOnly, onPatchAxis]
-  );
 
   return {
     formatInitialEditValue,

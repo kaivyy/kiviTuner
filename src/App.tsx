@@ -4,7 +4,11 @@ import { useTelemetryStore } from './stores/useTelemetryStore';
 import { useThemeStore, applyThemeToDocument } from './stores/useThemeStore';
 import { useWorkspaceTabsStore } from './stores/useWorkspaceTabsStore';
 import { useUpdateStore } from './stores/useUpdateStore';
-import { classifyMapSource, type HeatmapTableHandle } from './components/editor';
+import {
+  classifyMapSource,
+  formatScalarWriteErrorMessage,
+  type HeatmapTableHandle,
+} from './components/editor';
 import { KiviMenuBar } from './components/layout';
 import { openToolOrFloating, popOutWorkspaceTab } from './components/layout/toolWindowRegistry';
 import { formatMapDiagnosticNotice, resolveEffectiveMapAxes } from './lib/matrixRom';
@@ -14,6 +18,7 @@ import { useAppModalState } from './hooks/useAppModalState';
 import { useAppDockLayout } from './hooks/useAppDockLayout';
 import { useAppRomSyncEffects } from './hooks/useAppRomSyncEffects';
 import { useAppCommandAndMenu } from './hooks/useAppCommandAndMenu';
+import { useWorkspacePersistence } from './hooks/useWorkspacePersistence';
 import { getDesktopWindowCornerClass, useDesktopWindowFrame } from './hooks/useDesktopWindowFrame';
 import { WorkspaceViewport } from './components/workspace/WorkspaceViewport';
 import { StatusBar } from './components/workspace/StatusBar';
@@ -51,10 +56,12 @@ export const App: React.FC = () => {
     hashes,
     romData,
     romRevision,
+    mapsRevision,
     undoStatus,
     romDocuments,
     activeDocId,
     activeMatrix,
+    engineeringMatrix,
     baseMatrix,
     rawMatrix,
     matrixConversionError,
@@ -97,6 +104,7 @@ export const App: React.FC = () => {
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const isDesktopRounded = useDesktopWindowFrame(isDesktop);
+  useWorkspacePersistence();
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -181,6 +189,7 @@ export const App: React.FC = () => {
     setIsToolkitOpen,
     isFlashPanelOpen,
     setIsFlashPanelOpen,
+    flashPanelTab,
     isCatalogueOpen,
     setIsCatalogueOpen,
     isWorkbenchOpen,
@@ -256,7 +265,7 @@ export const App: React.FC = () => {
   // Opening or selecting a map table exits full-screen Memory Map / Waveform modes
   // immediately so the user lands directly on the 2D table without clicking the tab pill twice.
   const syncMapTab = useCallback<typeof rawSyncMapTab>(
-    (mapDef, kind = 'map-table', forceActivate = true) => {
+    (mapDef, kind = 'map-table', forceActivate = false) => {
       const tabId = rawSyncMapTab(mapDef, kind, forceActivate);
       if (kind === 'map-table') {
         setLayoutPreset((prev) =>
@@ -276,6 +285,7 @@ export const App: React.FC = () => {
     isDesktop,
     hasRom,
     romRevision,
+    mapsRevision,
     activeDocId,
     romDocuments,
     selectedMap,
@@ -381,7 +391,10 @@ export const App: React.FC = () => {
     xAxisNotice,
     yAxisNotice,
     interpolationAxes: effectiveInterpAxes,
-  } = useMemo(() => resolveEffectiveMapAxes(selectedMap), [selectedMap]);
+  } = useMemo(
+    () => resolveEffectiveMapAxes(selectedMap, romSize > 0 ? romSize : undefined),
+    [selectedMap, romSize]
+  );
 
   const interpolationAxes = useMemo(() => {
     if (!selectedMap) return { x: null, y: null };
@@ -404,6 +417,7 @@ export const App: React.FC = () => {
     activeTab,
     mapStore,
     tabsStore,
+    syncMapTab,
     exportDatalogCsv,
     smartImportSeqRef,
     scannerOpSeqRef,
@@ -494,7 +508,7 @@ export const App: React.FC = () => {
 
   return (
     <div
-      className={`relative flex h-screen w-screen flex-col overflow-hidden bg-kiviBg text-kiviInk select-none ${getDesktopWindowCornerClass(
+      className={`relative flex h-dvh w-screen flex-col overflow-hidden bg-kiviBg text-kiviInk select-none ${getDesktopWindowCornerClass(
         isDesktopRounded
       )}`}
       onDragEnter={(e) => {
@@ -715,6 +729,7 @@ export const App: React.FC = () => {
           maps={maps}
           selectedMap={selectedMap}
           activeMatrix={activeMatrix}
+          engineeringMatrix={engineeringMatrix}
           baseMatrix={baseMatrix}
           rawMatrix={rawMatrix}
           displayMode={displayMode}
@@ -725,6 +740,7 @@ export const App: React.FC = () => {
           yLabels={yLabels}
           xAxisName={xAxisName}
           yAxisName={yAxisName}
+          matrixConversionError={matrixConversionError}
           diagnosticNotice={mapDiagnosticNotice}
           interpolationAxes={interpolationAxes}
           tableSelection={tableSelection}
@@ -745,8 +761,10 @@ export const App: React.FC = () => {
           hexJumpAddress={hexJumpAddress}
           onCreateMapFromHex={handleCreateMapFromHex}
           heatmapActionRef={heatmapActionRef}
-          onRevertToOriginal={(sel) => void handleRevertToOriginal(sel)}
-          onRevertMapToOriginal={(targetMap, sel) => void revertMapToOriginal(targetMap, sel ?? null)}
+          onRevertToOriginal={(sel) => handleRevertToOriginal(sel)}
+          onRevertMapToOriginal={async (targetMap, sel) => {
+            await revertMapToOriginal(targetMap, sel ?? null);
+          }}
           onEditMapProperties={
             selectedMap
               ? () => setMapPropsModal({ open: true, mode: 'edit', map: selectedMap })
@@ -839,7 +857,14 @@ export const App: React.FC = () => {
           fixChecksum={fixChecksum}
           setMapPropsModal={setMapPropsModal}
           handleJumpToHex={handleJumpToHex}
-          handleRevertToOriginal={handleRevertToOriginal}
+          handleRevertToOriginal={async (sel) => {
+            try {
+              await handleRevertToOriginal(sel);
+            } catch (err) {
+              console.error('Revert failed:', err);
+              notify(formatScalarWriteErrorMessage(err), 'warning');
+            }
+          }}
           setIsMultiRomCompareOpen={setIsMultiRomCompareOpen}
           handleExportKiviProject={handleExportKiviProject}
         />
@@ -919,6 +944,7 @@ export const App: React.FC = () => {
           setIsCatalogueOpen={setIsCatalogueOpen}
           isFlashPanelOpen={isFlashPanelOpen}
           setIsFlashPanelOpen={setIsFlashPanelOpen}
+          flashPanelTab={flashPanelTab}
           romData={romData}
           loadRomBuffer={loadRomBuffer}
           isDiffModalOpen={isDiffModalOpen}

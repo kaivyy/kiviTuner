@@ -20,6 +20,7 @@ import type {
   SelectionRange,
   TablePalette,
 } from '../editor';
+import type { HeatmapWriteOutcome } from '../editor/heatmap/useHeatmapActions';
 import { WorkspaceTabContent } from './WorkspaceTabContent';
 
 export interface DetachedWorkspaceWindowProps {
@@ -42,7 +43,7 @@ export interface DetachedWorkspaceWindowProps {
   detectedCandidates: DetectedMapCandidate[];
   onSelectWaveformRange: (start: number, end: number) => void;
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
-  onRevertToOriginal: (mapDef: MapDef, selection?: SelectionRange | null) => void;
+  onRevertToOriginal: (mapDef: MapDef, selection?: SelectionRange | null) => HeatmapWriteOutcome;
   onEditMapProperties: (mapDef: MapDef) => void;
   onSetKind: (id: string, kind: WorkspaceTabKind) => void;
   onDock: (id: string) => void;

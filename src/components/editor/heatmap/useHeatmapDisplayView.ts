@@ -19,8 +19,10 @@ export interface UseHeatmapDisplayViewParams {
   numCols: number;
   viewTransposed: boolean;
   matrix: number[][];
+  engineeringMatrix?: Array<Array<number | null>> | null;
   baseMatrix?: number[][];
   rawMatrix?: number[][];
+  romSize?: number;
   previewMatrix: number[][] | null;
   histogramGrid: ZHistogramState['grid'];
   xLabels?: (string | number)[];
@@ -47,8 +49,10 @@ export function useHeatmapDisplayView({
   numCols,
   viewTransposed,
   matrix,
+  engineeringMatrix,
   baseMatrix,
   rawMatrix,
+  romSize,
   previewMatrix,
   histogramGrid,
   xLabels,
@@ -75,6 +79,11 @@ export function useHeatmapDisplayView({
   const dispMatrix = useMemo(
     () => (viewTransposed ? transposeGrid(matrix) : matrix),
     [matrix, viewTransposed]
+  );
+  const dispEngineeringMatrix = useMemo(
+    () =>
+      engineeringMatrix && viewTransposed ? transposeGrid(engineeringMatrix) : engineeringMatrix,
+    [engineeringMatrix, viewTransposed]
   );
   const dispBaseMatrix = useMemo(
     () => (baseMatrix && viewTransposed ? transposeGrid(baseMatrix) : baseMatrix),
@@ -129,12 +138,12 @@ export function useHeatmapDisplayView({
   }, [editingCell, viewTransposed]);
 
   const xAxisEditable = useMemo(
-    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(xAxisDef)),
-    [readOnly, onPatchAxis, xAxisDef]
+    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(xAxisDef, romSize)),
+    [readOnly, onPatchAxis, xAxisDef, romSize]
   );
   const yAxisEditable = useMemo(
-    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(yAxisDef)),
-    [readOnly, onPatchAxis, yAxisDef]
+    () => Boolean(!readOnly && onPatchAxis && isAxisRomEditable(yAxisDef, romSize)),
+    [readOnly, onPatchAxis, yAxisDef, romSize]
   );
   const canEditDispX = viewTransposed ? yAxisEditable : xAxisEditable;
   const canEditDispY = viewTransposed ? xAxisEditable : yAxisEditable;
@@ -144,6 +153,7 @@ export function useHeatmapDisplayView({
     dispRows,
     dispCols,
     dispMatrix,
+    dispEngineeringMatrix,
     dispBaseMatrix,
     dispRawMatrix,
     dispPreviewMatrix,

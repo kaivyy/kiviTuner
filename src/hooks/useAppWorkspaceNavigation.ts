@@ -1,10 +1,14 @@
-import React, { useCallback, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 import { focusFloatingWindow } from '../components/layout/floatingWindowModel';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import { toggleRightDockPanel, type RightDockPanel } from '../components/workspace/rightDockModel';
 import { isDesktopApp, type DiffRegion } from '../lib/tauriBridge';
-import { emitWorkspaceSyncEvent, subscribeWorkspaceSyncEvents } from '../lib/workspaceSyncBridge';
+import {
+  WORKSPACE_SYNC_SENDER_ID,
+  emitWorkspaceSyncEvent,
+  subscribeWorkspaceSyncEvents,
+} from '../lib/workspaceSyncBridge';
 import { useMapStore, type MapStoreState } from '../stores/useMapStore';
 import {
   useWorkspaceTabsStore,
@@ -200,7 +204,7 @@ export function useAppWorkspaceNavigation({
       } else if (tab.kind === 'hex') {
         setFocusedRailItem('hex');
       }
-      if (tab.mapId && tab.mapId !== selectedMapId) {
+      if (tab.mapId && tab.mapId !== selectedMapId && useMapStore.getState().maps.some((m) => m.id === tab.mapId)) {
         selectMap(tab.mapId);
       }
     },
@@ -314,16 +318,43 @@ export function useAppWorkspaceNavigation({
     xdfFunctions,
   ]);
 
+  const isRefreshingRemoteRomRef = useRef(false);
+  const prevNavActiveDocRef = useRef<string | null>(activeDocId);
+
+  useEffect(() => {
+    if (prevNavActiveDocRef.current === activeDocId) return;
+    prevNavActiveDocRef.current = activeDocId;
+    const { tabs: docTabs, activeTabId: docActiveTabId } = useWorkspaceTabsStore.getState();
+    const targetTab = docTabs.find((t) => t.id === docActiveTabId) ?? docTabs[0];
+    if (targetTab) {
+      syncStudioToTab(targetTab);
+    } else {
+      setFocusedRailItem((cur) =>
+        cur === 'hex' || cur === 'waveform' || cur === 'memory-map' ? null : cur
+      );
+      setLayoutPreset((prev) =>
+        prev === 'full_waveform' || prev === 'memory_map' || prev === 'full_3d' || prev === 'split_3d'
+          ? 'standard'
+          : prev
+      );
+    }
+  }, [activeDocId, syncStudioToTab, setFocusedRailItem, setLayoutPreset]);
+
   useEffect(() => {
     if (!isDesktop || romRevision === 0) return;
+    if (isRefreshingRemoteRomRef.current) return;
     if (remoteRomSyncRef.current !== null && romRevision <= remoteRomSyncRef.current) {
       return;
     }
+    remoteRomSyncRef.current = romRevision;
     void emitWorkspaceSyncEvent({ type: 'rom-updated', activeDocId, revision: romRevision });
   }, [isDesktop, romRevision, activeDocId]);
 
   useEffect(() => {
     const unsub = subscribeWorkspaceSyncEvents((ev) => {
+      if (ev.sourceWindowId && ev.sourceWindowId === WORKSPACE_SYNC_SENDER_ID) {
+        return;
+      }
       if (ev.type === 'request-snapshot') {
         const st = useMapStore.getState();
         void emitWorkspaceSyncEvent({
@@ -364,9 +395,20 @@ export function useAppWorkspaceNavigation({
         setDiffRegions(ev.diffs);
       } else if (ev.type === 'rom-updated') {
         if (isDesktopApp()) {
-          void refreshRomSession().finally(() => {
-            remoteRomSyncRef.current = useMapStore.getState().romRevision;
-          });
+          isRefreshingRemoteRomRef.current = true;
+          void refreshRomSession()
+            .then(() => {
+              remoteRomSyncRef.current = Math.max(
+                remoteRomSyncRef.current ?? 0,
+                useMapStore.getState().romRevision
+              );
+            })
+            .catch((err) => {
+              console.warn('Failed to refresh ROM session from workspace sync:', err);
+            })
+            .finally(() => {
+              isRefreshingRemoteRomRef.current = false;
+            });
         }
         if (ev.checksumOk !== undefined) {
           useMapStore.getState().setChecksumStatus(ev.checksumOk ? 'valid' : 'invalid');

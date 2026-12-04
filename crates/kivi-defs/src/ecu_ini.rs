@@ -4,7 +4,9 @@
 //! and projects multi-page ECU constants, curves, and 2D tables onto a flat binary
 //! page-offset image (`pageSize` cumulative layout) as [`Definitions`].
 
-use crate::model::{AxisDef, ConstantDef, Definitions, FlagDef, MapDef, Scaling};
+use crate::model::{
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, Scaling,
+};
 use kivi_core::types::{DType, Endian};
 use std::collections::{BTreeMap, HashMap};
 
@@ -83,13 +85,24 @@ impl EcuIni {
             used_in_tables.insert(z.name.clone(), ());
             let x_axis = by_name.get(tbl.x_bins.as_str()).map(|x| {
                 used_in_tables.insert(x.name.clone(), ());
+                let addr = self.flat_offset(x.page, x.offset);
                 AxisDef {
-                    address: self.flat_offset(x.page, x.offset),
+                    address: addr,
                     length: x.shape.0.max(x.shape.1),
                     dtype: x.dtype,
                     endian,
                     scaling: scaling_from(x.scale, x.translate, &x.unit),
                     values: Vec::new(),
+                    source: if addr > 0 {
+                        AxisSource::InternalPure
+                    } else {
+                        AxisSource::External
+                    },
+                    provenance: if addr > 0 {
+                        AxisProvenance::RomBacked
+                    } else {
+                        AxisProvenance::Missing
+                    },
                     ..Default::default()
                 }
             });
@@ -98,13 +111,24 @@ impl EcuIni {
             } else {
                 by_name.get(tbl.y_bins.as_str()).map(|y| {
                     used_in_tables.insert(y.name.clone(), ());
+                    let addr = self.flat_offset(y.page, y.offset);
                     AxisDef {
-                        address: self.flat_offset(y.page, y.offset),
+                        address: addr,
                         length: y.shape.0.max(y.shape.1),
                         dtype: y.dtype,
                         endian,
                         scaling: scaling_from(y.scale, y.translate, &y.unit),
                         values: Vec::new(),
+                        source: if addr > 0 {
+                            AxisSource::InternalPure
+                        } else {
+                            AxisSource::External
+                        },
+                        provenance: if addr > 0 {
+                            AxisProvenance::RomBacked
+                        } else {
+                            AxisProvenance::Missing
+                        },
                         ..Default::default()
                     }
                 })
@@ -771,6 +795,8 @@ mod ini_export_tests {
                         decimals: 0,
                     },
                     values: vec![],
+                    source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -784,6 +810,8 @@ mod ini_export_tests {
                         decimals: 0,
                     },
                     values: vec![],
+                    source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()

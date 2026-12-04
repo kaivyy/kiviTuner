@@ -21,8 +21,8 @@ use kivi_scanner::blind_v3::{
 use kivi_scanner::damos_parse::parse_damos;
 use kivi_scanner::rule_distiller::{
     a2l_to_definitions, damos_to_definitions, distill_rules_from_definitions, kp_to_definitions,
-    load_merged_v3_db, merge_classifier_dbs, summarize_classifier_db, DistillOptions, DistillReport,
-    RulepackSummary,
+    load_merged_v3_db_with_diagnostics, merge_classifier_dbs, summarize_classifier_db,
+    DistillOptions, DistillReport, RulepackSummary,
 };
 use kivi_scanner::xdf_export::{
     blind_v3_to_definitions, export_blind_v3_xdf_xml, BlindXdfExportChecksum,
@@ -499,10 +499,36 @@ fn parse_training_pair(
 }
 
 pub fn summarize_rulepack_at(custom_path: Option<&Path>) -> RulepackSummaryDto {
-    let custom_json = custom_path.and_then(load_custom_rules_json_at);
-    let db = load_merged_v3_db(custom_json.as_deref());
+    let (db, custom_err) = match custom_path.filter(|p| p.is_file()) {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(raw) if raw.trim().is_empty() => {
+                let db = load_merged_v3_db_with_diagnostics(None).0;
+                (
+                    db,
+                    Some(format!(
+                        "Ignored empty custom rulepack file '{}'",
+                        path.display()
+                    )),
+                )
+            }
+            Ok(raw) => load_merged_v3_db_with_diagnostics(Some(&raw)),
+            Err(e) => {
+                let db = load_merged_v3_db_with_diagnostics(None).0;
+                (
+                    db,
+                    Some(format!(
+                        "Failed to read custom rulepack file '{}': {e}",
+                        path.display()
+                    )),
+                )
+            }
+        },
+        None => load_merged_v3_db_with_diagnostics(None),
+    };
+    let mut summary = summarize_classifier_db(&db);
+    summary.custom_rules_error = custom_err;
     RulepackSummaryDto {
-        summary: summarize_classifier_db(&db),
+        summary,
         custom_rules_path: custom_path.map(|p| p.to_string_lossy().into_owned()),
         custom_file_exists: custom_path.is_some_and(|p| p.is_file()),
     }
@@ -532,7 +558,7 @@ pub fn train_blind_rules_from_defs_inner(
         min_support: 1,
         base_priority: 230,
         include_curves: true,
-        include_generic_cross_family: true,
+        include_generic_cross_family: false,
         max_rules_per_group: Some(64),
     };
     let (new_db, distill_report) = distill_rules_from_definitions(&borrowed, &opts);
@@ -542,6 +568,13 @@ pub fn train_blind_rules_from_defs_inner(
         if let Some(prev_json) = load_custom_rules_json_at(custom_path) {
             let prev_db = kivi_scanner::map_classifier::MapClassifierDb::from_json_str(&prev_json)
                 .map_err(|e| format!("Existing custom rulepack is corrupted; clear or fix before merging: {e}"))?;
+            let prev_val = kivi_scanner::map_classifier::validate_classifier_db(&prev_db);
+            if !prev_val.is_valid {
+                return Err(format!(
+                    "Existing custom rulepack is invalid (duplicates: {:?}); clear or fix before merging",
+                    prev_val.duplicate_rule_ids
+                ));
+            }
             merge_classifier_dbs(&prev_db, None, Some(&new_db))
         } else {
             new_db
@@ -549,6 +582,27 @@ pub fn train_blind_rules_from_defs_inner(
     } else {
         new_db
     };
+
+    let validation = kivi_scanner::map_classifier::validate_classifier_db(&combined_custom);
+    if !validation.is_valid {
+        let details: Vec<String> = validation
+            .issues
+            .iter()
+            .take(5)
+            .map(|issue| {
+                let scope = match issue.rule_id.as_deref() {
+                    Some(id) => format!("{}/{}", issue.group_name, id),
+                    None => issue.group_name.clone(),
+                };
+                format!("{scope}: {}", issue.message)
+            })
+            .collect();
+        return Err(format!(
+            "Custom distilled rulepack failed validation (duplicates: {:?}): {}",
+            validation.duplicate_rule_ids,
+            details.join("; ")
+        ));
+    }
 
     let json = serde_json::to_string_pretty(&combined_custom)
         .map_err(|e| format!("Failed to serialize custom rules: {e}"))?;

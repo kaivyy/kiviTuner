@@ -5,7 +5,7 @@ use kivi_protocol::obd::pid::DecodedMode01Value;
 use kivi_protocol::obd::session::{ObdSession, ObdSessionConfig, ObdSessionState};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Barrier;
+use tokio::sync::Notify;
 
 
 // ===========================================================================
@@ -593,26 +593,25 @@ async fn test_session_exclusive_ownership_rejects_concurrent_transactions() {
     session.open().await.unwrap();
     session.initialize().await.unwrap();
 
-    // Wrap session in Arc<tokio::sync::Mutex> to test concurrent callers
+    // Wrap session in Arc<tokio::sync::Mutex> to test concurrent callers deterministically
     let session_arc = Arc::new(tokio::sync::Mutex::new(session));
-    let barrier = Arc::new(Barrier::new(2));
+    let h1_locked = Arc::new(Notify::new());
 
     let s1 = session_arc.clone();
-    let b1 = barrier.clone();
+    let h1_sig = h1_locked.clone();
     let h1 = tokio::spawn(async move {
-        b1.wait().await;
         let mut guard = s1.lock().await;
+        h1_sig.notify_one();
         guard.query_pid(Mode01Pid::EngineRpm).await
     });
 
     let s2 = session_arc.clone();
-    let b2 = barrier.clone();
+    let h2_wait = h1_locked.clone();
     let h2 = tokio::spawn(async move {
-        b2.wait().await;
-        // Wait 20ms to ensure task 1 acquired the session lock and initiated the transaction
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Deterministically wait until task 1 holds the session mutex before attempting task 2
+        h2_wait.notified().await;
         let mut guard = s2.lock().await;
-        // Task 1 should hold the transaction or have finished
+        // Task 1 holds or just completed the transaction cleanly
         guard.query_pid(Mode01Pid::ThrottlePosition).await
     });
 

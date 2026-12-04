@@ -8,7 +8,7 @@
 use crate::device::{Device, DeviceError, DeviceInfo};
 use crate::j2534_types::{tx_flags, PassThruMsg, ProtocolId};
 use crate::kernel_session::{KernelError, KernelOperation, KernelSession, SessionPhase};
-use crate::seed_key_registry::compute_oem_seed_key;
+use crate::seed_key_registry::{compute_oem_seed_key, is_seed_key_verified_for_live};
 use crate::uds::uds_sid;
 use std::sync::{Arc, Mutex};
 
@@ -235,6 +235,17 @@ impl KernelSession for UdsHardwareKernelSession {
     }
 
     fn start(&mut self, operation: KernelOperation) -> Result<(), KernelError> {
+        if matches!(operation, KernelOperation::Write | KernelOperation::ReadModifyWrite) {
+            let is_mock = self
+                .device
+                .0
+                .lock()
+                .map_err(|_| KernelError::UploadRejected)?
+                .is_mock();
+            if !is_mock && !is_seed_key_verified_for_live(&self.seed_key_algo_id) {
+                return Err(KernelError::UploadRejected);
+            }
+        }
         let session_sub = match operation {
             KernelOperation::Read => 0x03, // Extended diagnostic session for UDS 0x23 reads
             KernelOperation::Write | KernelOperation::ReadModifyWrite => 0x02, // Programming session
@@ -274,12 +285,19 @@ impl KernelSession for UdsHardwareKernelSession {
         if length == 0 {
             return Ok(Vec::new());
         }
+        if length > kivi_core::ingest::MAX_BINARY_SIZE {
+            return Err(KernelError::Protocol(format!(
+                "read length {length} exceeds maximum binary bound"
+            )));
+        }
         let mut out = Vec::with_capacity(length);
         let mut offset = 0usize;
         while offset < length {
             let take = (length - offset).min(MAX_UDS_READ_CHUNK);
+            let off_u32 = u32::try_from(offset)
+                .map_err(|_| KernelError::Protocol("read offset overflows u32".to_string()))?;
             let cur_addr = address
-                .checked_add(offset as u32)
+                .checked_add(off_u32)
                 .ok_or(KernelError::NegativeResponse(0x31))?;
             let mut pdu = Vec::with_capacity(8);
             pdu.push(0x23);
@@ -310,9 +328,19 @@ impl KernelSession for UdsHardwareKernelSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        let len_u32 = u32::try_from(length).map_err(|_| KernelError::Protocol(format!(
+            "erase length {length} overflows 32-bit wire encoding"
+        )))?;
+        if let Some(last) = len_u32.checked_sub(1) {
+            if address.checked_add(last).is_none() {
+                return Err(KernelError::Protocol(format!(
+                    "erase range 0x{address:08X}+{len_u32} overflows 32-bit address space"
+                )));
+            }
+        }
         let mut pdu = vec![uds_sid::ROUTINE_CONTROL, 0x01, 0xFF, 0x00, 0x44];
         pdu.extend_from_slice(&address.to_be_bytes());
-        pdu.extend_from_slice(&(length as u32).to_be_bytes());
+        pdu.extend_from_slice(&len_u32.to_be_bytes());
         let _ = self.uds_exchange_expect(&pdu)?;
         Ok(())
     }
@@ -321,9 +349,20 @@ impl KernelSession for UdsHardwareKernelSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        let len_u32 = u32::try_from(data.len()).map_err(|_| KernelError::Protocol(format!(
+            "write length {} overflows 32-bit wire encoding",
+            data.len()
+        )))?;
+        if let Some(last) = len_u32.checked_sub(1) {
+            if address.checked_add(last).is_none() {
+                return Err(KernelError::Protocol(format!(
+                    "write range 0x{address:08X}+{len_u32} overflows 32-bit address space"
+                )));
+            }
+        }
         let mut dl = vec![uds_sid::REQUEST_DOWNLOAD, 0x00, 0x44];
         dl.extend_from_slice(&address.to_be_bytes());
-        dl.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        dl.extend_from_slice(&len_u32.to_be_bytes());
         let rep = self.uds_exchange_expect(&dl)?;
         if rep.len() >= 3 {
             let len_bytes = ((rep[1] >> 4) & 0x0F) as usize;

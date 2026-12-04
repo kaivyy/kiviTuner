@@ -48,6 +48,10 @@ pub struct XdfChecksumResult {
     pub stored_u64: u64,
     #[serde(default)]
     pub computed_u64: u64,
+    #[serde(default)]
+    pub stored_u64_hex: String,
+    #[serde(default)]
+    pub computed_u64_hex: String,
     pub width_bits: u8,
     pub ok: bool,
 }
@@ -173,46 +177,38 @@ fn apply_region_attrs(e: &quick_xml::events::BytesStart<'_>, reg: &mut RegionDra
             }
             b"DATASIZEBITS" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
-                    Some(bits) => {
-                        reg.data_bits = bits;
-                        reg.invalid_width = None;
-                    }
-                    None => {
+                    Some(bits) => reg.data_bits = bits,
+                    None if reg.invalid_width.is_none() => {
                         reg.invalid_width = Some(format!("unsupported datasizebits '{v}'"));
                     }
+                    None => {}
                 }
             }
             b"STORESIZEBITS" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_exact_bits) {
-                    Some(bits) => {
-                        reg.sum_bits = bits;
-                        reg.invalid_width = None;
-                    }
-                    None => {
+                    Some(bits) => reg.sum_bits = bits,
+                    None if reg.invalid_width.is_none() => {
                         reg.invalid_width = Some(format!("unsupported storesizebits '{v}'"));
                     }
+                    None => {}
                 }
             }
             b"DATASIZE" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
-                    Some(bits) => {
-                        reg.data_bits = bits;
-                        reg.invalid_width = None;
-                    }
-                    None => {
+                    Some(bits) => reg.data_bits = bits,
+                    None if reg.invalid_width.is_none() => {
                         reg.invalid_width = Some(format!("unsupported datasize '{v}'"));
                     }
+                    None => {}
                 }
             }
             b"SUMSIZE" => {
                 match parse_xdf_usize(&v).and_then(normalize_checksum_byte_or_bit_size) {
-                    Some(bits) => {
-                        reg.sum_bits = bits;
-                        reg.invalid_width = None;
-                    }
-                    None => {
+                    Some(bits) => reg.sum_bits = bits,
+                    None if reg.invalid_width.is_none() => {
                         reg.invalid_width = Some(format!("unsupported sumsize '{v}'"));
                     }
+                    None => {}
                 }
             }
             b"CALCULATIONMETHOD" => {
@@ -449,48 +445,44 @@ pub fn parse_xdf_checksums(xml: &str) -> Result<Vec<XdfChecksumSpec>, String> {
                                 TextField::DataSize => {
                                     if let Some(ref mut reg) = cs.active_region {
                                         match parse_xdf_usize(txt).and_then(normalize_checksum_byte_or_bit_size) {
-                                            Some(bits) => {
-                                                reg.data_bits = bits;
-                                                reg.invalid_width = None;
+                                            Some(bits) => reg.data_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!("unsupported datasize '{txt}'"));
                                             }
-                                            None => reg.invalid_width = Some(format!("unsupported datasize '{txt}'")),
+                                            None => {}
                                         }
                                     }
                                 }
                                 TextField::DataSizeBits => {
                                     if let Some(ref mut reg) = cs.active_region {
                                         match parse_xdf_usize(txt).and_then(normalize_checksum_exact_bits) {
-                                            Some(bits) => {
-                                                reg.data_bits = bits;
-                                                reg.invalid_width = None;
+                                            Some(bits) => reg.data_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!("unsupported datasizebits '{txt}'"));
                                             }
-                                            None => {
-                                                reg.invalid_width = Some(format!("unsupported datasizebits '{txt}'"))
-                                            }
+                                            None => {}
                                         }
                                     }
                                 }
                                 TextField::SumSize => {
                                     if let Some(ref mut reg) = cs.active_region {
                                         match parse_xdf_usize(txt).and_then(normalize_checksum_byte_or_bit_size) {
-                                            Some(bits) => {
-                                                reg.sum_bits = bits;
-                                                reg.invalid_width = None;
+                                            Some(bits) => reg.sum_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!("unsupported sumsize '{txt}'"));
                                             }
-                                            None => reg.invalid_width = Some(format!("unsupported sumsize '{txt}'")),
+                                            None => {}
                                         }
                                     }
                                 }
                                 TextField::StoreSizeBits => {
                                     if let Some(ref mut reg) = cs.active_region {
                                         match parse_xdf_usize(txt).and_then(normalize_checksum_exact_bits) {
-                                            Some(bits) => {
-                                                reg.sum_bits = bits;
-                                                reg.invalid_width = None;
+                                            Some(bits) => reg.sum_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!("unsupported storesizebits '{txt}'"));
                                             }
-                                            None => {
-                                                reg.invalid_width = Some(format!("unsupported storesizebits '{txt}'"))
-                                            }
+                                            None => {}
                                         }
                                     }
                                 }
@@ -807,6 +799,8 @@ pub fn verify_xdf_checksum(rom: &[u8], spec: &XdfChecksumSpec) -> Result<XdfChec
         computed: computed_u64 as u32,
         stored_u64,
         computed_u64,
+        stored_u64_hex: format!("{stored_u64:X}"),
+        computed_u64_hex: format!("{computed_u64:X}"),
         width_bits: spec.sum_bits,
         ok: stored_u64 == computed_u64,
     })

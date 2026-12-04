@@ -1,5 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
+import type { McuArchitectureAssessment } from '../confidenceProvenanceContract.ts';
 import type { CpuArch } from '../memoryMapLocal.ts';
+import type { McuArchVerificationState } from '../ruleMatchingContract.ts';
 import { isDesktopApp } from './romBridge.ts';
 
 export interface VinDecodeInfo {
@@ -49,6 +51,8 @@ export interface CoherenceReport {
   expected_arch: string | null;
   detected_arch: string;
   checks: CoherenceCheckItem[];
+  verification_state?: McuArchVerificationState | null;
+  mcu_assessment?: McuArchitectureAssessment | null;
 }
 
 export async function bridgeCheckEcuCoherence(
@@ -171,4 +175,42 @@ export interface CodeXrefReport {
 export async function bridgeInspectCodeXref(docId?: string | null): Promise<CodeXrefReport | null> {
   if (!isDesktopApp()) return null;
   return await invoke<CodeXrefReport>('inspect_code_xref_cmd', { docId: docId ?? null });
+}
+
+export interface EpromBankSplitPayload {
+  even_lo: number[];
+  odd_hi: number[];
+}
+
+export async function bridgeSwap16BitWords(data?: Uint8Array | null): Promise<Uint8Array | null> {
+  if (!isDesktopApp()) return null;
+  const out = await invoke<number[]>('swap_16bit_words_cmd', {
+    data: data ? Array.from(data) : null,
+  });
+  return new Uint8Array(out);
+}
+
+export async function bridgeSplitOddEvenEprom(
+  data?: Uint8Array | null
+): Promise<{ evenLo: Uint8Array; oddHi: Uint8Array } | null> {
+  if (!isDesktopApp()) return null;
+  const res = await invoke<EpromBankSplitPayload>('split_odd_even_eprom_cmd', {
+    data: data ? Array.from(data) : null,
+  });
+  return {
+    evenLo: new Uint8Array(res.even_lo),
+    oddHi: new Uint8Array(res.odd_hi),
+  };
+}
+
+export async function bridgeMergeOddEvenEprom(
+  evenLo: Uint8Array,
+  oddHi: Uint8Array
+): Promise<Uint8Array | null> {
+  if (!isDesktopApp()) return null;
+  const out = await invoke<number[]>('merge_odd_even_eprom_cmd', {
+    evenLo: Array.from(evenLo),
+    oddHi: Array.from(oddHi),
+  });
+  return new Uint8Array(out);
 }

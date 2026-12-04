@@ -84,6 +84,9 @@ fn validate_u32_range(start: u32, length: usize) -> Result<(), FlashError> {
     if length == 0 {
         return Ok(());
     }
+    if length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(FlashError::AddressOverflow);
+    }
     let last = u32::try_from(length - 1).map_err(|_| FlashError::AddressOverflow)?;
     start.checked_add(last).ok_or(FlashError::AddressOverflow)?;
     Ok(())
@@ -232,6 +235,9 @@ where
 {
     if block_size == 0 {
         return Err(FlashError::EmptyPlan);
+    }
+    if length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(FlashError::AddressOverflow);
     }
     validate_u32_range(address, length)?;
 

@@ -84,11 +84,13 @@ impl St10BslAndCanBcmEngine {
 pub struct SaabTrionicSecurityAndChecksum;
 
 impl SaabTrionicSecurityAndChecksum {
-    /// Calculates the Saab Trionic 8 (`T8`) 16-bit SecurityAccess key for levels `0x01`, `0xFB`, or `0xFD`.
-    pub fn calculate_trionic8_access_key(seed: [u8; 2], level: u8) -> [u8; 2] {
+    /// Strictly calculates the Saab Trionic 8 (`T8`) 16-bit SecurityAccess key for levels `0x01`, `0xFB`, or `0xFD`,
+    /// rejecting all unsupported levels instead of falling back silently.
+    pub fn try_calculate_trionic8_access_key(seed: [u8; 2], level: u8) -> Result<[u8; 2], String> {
         let val = ((seed[0] as u32) << 8) | (seed[1] as u32);
         let mut key = (((val >> 5) | (val << 11)).wrapping_add(0xB988)) & 0xFFFF;
         match level {
+            0x01 => {}
             0xFB => {
                 key ^= 0x8749;
                 key = key.wrapping_add(0x06D3) & 0xFFFF;
@@ -100,13 +102,24 @@ impl SaabTrionicSecurityAndChecksum {
                 key = key.wrapping_add(0x0ACF) & 0xFFFF;
                 key ^= 0x81BF;
             }
-            _ => {}
+            other => {
+                return Err(format!(
+                    "Unsupported Saab Trionic 8 security level 0x{other:02X} (supported levels: 0x01, 0xFB, 0xFD)"
+                ));
+            }
         }
-        [((key >> 8) & 0xFF) as u8, (key & 0xFF) as u8]
+        Ok([((key >> 8) & 0xFF) as u8, (key & 0xFF) as u8])
     }
 
-    /// Calculates the Saab Trionic 7 (`T7`) 16-bit SecurityAccess key across `KnockKnock` methods `0..=4`.
-    pub fn calculate_trionic7_access_key(seed: u16, method: u8) -> u16 {
+    /// Calculates the Saab Trionic 8 (`T8`) 16-bit SecurityAccess key for levels `0x01`, `0xFB`, or `0xFD`.
+    /// Compatibility wrapper over [`Self::try_calculate_trionic8_access_key`]; returns `[0, 0]` on unsupported levels.
+    pub fn calculate_trionic8_access_key(seed: [u8; 2], level: u8) -> [u8; 2] {
+        Self::try_calculate_trionic8_access_key(seed, level).unwrap_or([0, 0])
+    }
+
+    /// Strictly calculates the Saab Trionic 7 (`T7`) 16-bit SecurityAccess key across `KnockKnock` methods `0..=4`,
+    /// rejecting unsupported methods instead of skipping the method-specific step.
+    pub fn try_calculate_trionic7_access_key(seed: u16, method: u8) -> Result<u16, String> {
         let mut key = (seed as u32) << 2;
         key &= 0xFFFF;
         match method {
@@ -130,9 +143,19 @@ impl SaabTrionicSecurityAndChecksum {
                 key ^= 0x0409;
                 key = key.wrapping_sub(0x2356);
             }
-            _ => {}
+            other => {
+                return Err(format!(
+                    "Unsupported Saab Trionic 7 KnockKnock method {other} (supported methods: 0..=4)"
+                ));
+            }
         }
-        (key & 0xFFFF) as u16
+        Ok((key & 0xFFFF) as u16)
+    }
+
+    /// Calculates the Saab Trionic 7 (`T7`) 16-bit SecurityAccess key across `KnockKnock` methods `0..=4`.
+    /// Compatibility wrapper over [`Self::try_calculate_trionic7_access_key`]; returns `0` on unsupported methods.
+    pub fn calculate_trionic7_access_key(seed: u16, method: u8) -> u16 {
+        Self::try_calculate_trionic7_access_key(seed, method).unwrap_or(0)
     }
 
     /// Locates the Trionic 5 (`T5`) end marker `[0x4E, 0xFA, 0xFB, 0xCC]` and computes the 32-bit Big-Endian additive checksum.

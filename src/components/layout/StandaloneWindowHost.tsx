@@ -120,7 +120,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
   const checksumAlgorithmName = useMapStore((s) => s.checksumAlgorithmName);
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
 
-  const activeDocSummary = romDocuments.find((d) => d.id === activeDocId || d.is_active);
+  const activeDocSummary = romDocuments.find((d) => (activeDocId ? d.id === activeDocId : d.is_active));
   const romLabel = activeDocSummary?.label ?? (romSize > 0 ? 'loaded.bin' : null);
   const selectedMap = useMemo(
     () => maps.find((m) => m.id === selectedMapId) ?? null,
@@ -171,7 +171,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             await useMapStore.getState().loadRomBuffer(bytes, undefined, {
               label: `ECU Dump @ 0x${baseAddress.toString(16).toUpperCase()}`,
             });
-            useMapStore.getState().setRomBaseAddress(baseAddress);
+            await useMapStore.getState().setRomBaseAddress(baseAddress);
             emitSyncFromWindow({
               type: 'rom-updated',
               activeDocId: useMapStore.getState().activeDocId,
@@ -218,7 +218,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           }}
           onVbfLoadRom={async (bytes, baseAddress) => {
             await useMapStore.getState().loadRomBuffer(bytes, undefined, { label: 'VBF Segment' });
-            useMapStore.getState().setRomBaseAddress(baseAddress);
+            await useMapStore.getState().setRomBaseAddress(baseAddress);
             emitSyncFromWindow({
               type: 'rom-updated',
               activeDocId: useMapStore.getState().activeDocId,
@@ -314,10 +314,23 @@ const StandaloneWorkspaceTabHost: React.FC<{
   );
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
   const remoteRomRevRef = useRef<number>(romRevision);
+  const isRefreshingRemoteRef = useRef(false);
 
   useEffect(() => {
     if (isDesktopApp()) {
-      void useMapStore.getState().refreshRomSession();
+      isRefreshingRemoteRef.current = true;
+      void useMapStore
+        .getState()
+        .refreshRomSession()
+        .then(() => {
+          remoteRomRevRef.current = Math.max(
+            remoteRomRevRef.current,
+            useMapStore.getState().romRevision
+          );
+        })
+        .finally(() => {
+          isRefreshingRemoteRef.current = false;
+        });
     }
     const unsub = subscribeWorkspaceSyncEvents((ev) => {
       if (ev.type === 'workspace-snapshot') {
@@ -331,17 +344,19 @@ const StandaloneWorkspaceTabHost: React.FC<{
         ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
         isDesktopApp()
       ) {
-        const revBefore = useMapStore.getState().romRevision;
-        const hashBefore = useMapStore.getState().hashes?.sha256;
+        isRefreshingRemoteRef.current = true;
         void useMapStore
           .getState()
           .refreshRomSession()
-          .finally(() => {
+          .then(() => {
             const stAfter = useMapStore.getState();
-            const hashChanged = Boolean(stAfter.hashes?.sha256 && stAfter.hashes.sha256 !== hashBefore);
-            if (hashChanged && stAfter.romRevision > revBefore) {
-              remoteRomRevRef.current = Math.max(remoteRomRevRef.current, revBefore + 1);
-            }
+            remoteRomRevRef.current = Math.max(remoteRomRevRef.current, stAfter.romRevision);
+          })
+          .catch((err) => {
+            console.warn('StandaloneWindowHost remote refresh failed:', err);
+          })
+          .finally(() => {
+            isRefreshingRemoteRef.current = false;
           });
       }
     });
@@ -351,6 +366,7 @@ const StandaloneWorkspaceTabHost: React.FC<{
 
   useEffect(() => {
     if (!isDesktopApp()) return;
+    if (isRefreshingRemoteRef.current) return;
     if (romRevision === 0 || romRevision <= remoteRomRevRef.current) return;
     remoteRomRevRef.current = romRevision;
     emitSyncFromWindow({
@@ -438,8 +454,8 @@ const StandaloneWorkspaceTabHost: React.FC<{
               .getState()
               .patchRomBytes([{ offset, bytes: [value] }], `Hex edit 0x${offset.toString(16).toUpperCase()}`)
           }
-          onRevertToOriginal={(targetMap, sel) => {
-            void useMapStore.getState().revertMapToOriginal(targetMap, sel);
+          onRevertToOriginal={async (targetMap, sel) => {
+            await useMapStore.getState().revertMapToOriginal(targetMap, sel ?? null);
           }}
         />
       </div>

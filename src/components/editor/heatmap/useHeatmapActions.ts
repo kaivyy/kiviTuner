@@ -14,6 +14,7 @@ import {
 import { bridgeInterpolateMapRegion } from '../../../lib/workbenchBridge';
 import type { DType } from '../../../types/kivi';
 import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
+import { formatWriteErrorMessage } from '../scalarFlagModel';
 import { applyPasteSpecial, applyTsvPaste, serializeSelectionToTsv } from './heatmapClipboard';
 import type { HeatmapTableHandle } from './heatmapCommands';
 
@@ -24,6 +25,43 @@ function transposeGrid<T>(grid: T[][]): T[][] {
   return Array.from({ length: cols }, (_, c) =>
     Array.from({ length: rows }, (_, r) => grid[r][c])
   );
+}
+
+const DEFAULT_HEATMAP_WRITE_ERROR = 'Operation was rejected and did not modify the ROM';
+
+export type HeatmapWriteOutcome = Promise<boolean | void> | boolean | void;
+
+export function observeWriteOutcome(
+  result: HeatmapWriteOutcome,
+  onSuccess: () => void,
+  onFailure: (message: string, rawError?: unknown) => void
+): void {
+  if (
+    result !== null &&
+    result !== undefined &&
+    typeof result === 'object' &&
+    'then' in result &&
+    typeof result.then === 'function'
+  ) {
+    void result.then(
+      (resolved) => {
+        if (resolved === false) {
+          onFailure(DEFAULT_HEATMAP_WRITE_ERROR);
+        } else {
+          onSuccess();
+        }
+      },
+      (err: unknown) => {
+        onFailure(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR), err);
+      }
+    );
+    return;
+  }
+  if (result === false) {
+    onFailure(DEFAULT_HEATMAP_WRITE_ERROR);
+    return;
+  }
+  onSuccess();
 }
 
 export interface UseHeatmapActionsParams {
@@ -41,6 +79,7 @@ export interface UseHeatmapActionsParams {
   dispSelection: SelectionRange | null;
   viewTransposed: boolean;
   readOnly: boolean;
+  conversionError?: string | null;
   decimals: number;
   selection: SelectionRange | null;
   activeSelection: SelectionRange;
@@ -64,10 +103,16 @@ export interface UseHeatmapActionsParams {
   handleSelectAll: () => void;
   showToast: (msg: string) => void;
   runWithSyncConfirmation: (fn: () => void) => void;
-  onChangeMatrix: (newMatrix: number[][]) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onPatchRawCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onRevertToOriginal?: (selection?: SelectionRange | null) => void;
+  onChangeMatrix: (newMatrix: number[][]) => HeatmapWriteOutcome;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => HeatmapWriteOutcome;
+  onPatchRawCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => HeatmapWriteOutcome;
+  onRevertToOriginal?: (selection?: SelectionRange | null) => HeatmapWriteOutcome;
 }
 
 export function useHeatmapActions({
@@ -85,6 +130,7 @@ export function useHeatmapActions({
   dispSelection,
   viewTransposed,
   readOnly,
+  conversionError = null,
   decimals,
   selection,
   activeSelection,
@@ -113,8 +159,22 @@ export function useHeatmapActions({
   onPatchRawCells,
   onRevertToOriginal,
 }: UseHeatmapActionsParams) {
+  const guardEngineeringWrite = useCallback((): boolean => {
+    if (!conversionError) return false;
+    showToast(
+      'Engineering editing is disabled while scaling conversion fails; switch to Raw Dec/Hex or LSB step mode'
+    );
+    return true;
+  }, [conversionError, showToast]);
+
   const emitMatrixDiff = useCallback(
-    (next: number[][], label: string) => {
+    (
+      next: number[][],
+      label: string,
+      successMessage?: string,
+      onApplied?: () => void
+    ): boolean => {
+      if (readOnly || guardEngineeringWrite()) return false;
       if (onPatchCells) {
         const edits: Array<{ row: number; col: number; value: number }> = [];
         for (let r = 0; r < numRows; r++) {
@@ -125,14 +185,50 @@ export function useHeatmapActions({
             }
           }
         }
-        if (edits.length > 0) {
-          runWithSyncConfirmation(() => onPatchCells(edits, label));
-        }
-        return;
+        if (edits.length === 0) return false;
+        runWithSyncConfirmation(() => {
+          try {
+            observeWriteOutcome(
+              onPatchCells(edits, label),
+              () => {
+                onApplied?.();
+                if (successMessage) showToast(successMessage);
+              },
+              (errMsg) => showToast(errMsg)
+            );
+          } catch (err) {
+            showToast(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR));
+          }
+        });
+        return true;
       }
-      runWithSyncConfirmation(() => onChangeMatrix(next));
+      runWithSyncConfirmation(() => {
+        try {
+          observeWriteOutcome(
+            onChangeMatrix(next),
+            () => {
+              onApplied?.();
+              if (successMessage) showToast(successMessage);
+            },
+            (errMsg) => showToast(errMsg)
+          );
+        } catch (err) {
+          showToast(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR));
+        }
+      });
+      return true;
     },
-    [onPatchCells, onChangeMatrix, runWithSyncConfirmation, numRows, numCols, matrix]
+    [
+      readOnly,
+      guardEngineeringWrite,
+      onPatchCells,
+      onChangeMatrix,
+      runWithSyncConfirmation,
+      numRows,
+      numCols,
+      matrix,
+      showToast,
+    ]
   );
 
   const canUseLsbStep = Boolean(onPatchRawCells && rawMatrix && dtype !== 'f32');
@@ -153,12 +249,21 @@ export function useHeatmapActions({
           }
         }
         if (edits.length > 0) {
-          runWithSyncConfirmation(() =>
-            onPatchRawCells(edits, `LSB Step ${title} (${rawDelta >= 0 ? '+' : ''}${rawDelta})`)
-          );
+          runWithSyncConfirmation(() => {
+            try {
+              observeWriteOutcome(
+                onPatchRawCells(edits, `LSB Step ${title} (${rawDelta >= 0 ? '+' : ''}${rawDelta})`),
+                () => {},
+                (errMsg) => showToast(errMsg)
+              );
+            } catch (err) {
+              showToast(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR));
+            }
+          });
         }
         return;
       }
+      if (guardEngineeringWrite()) return;
       const delta = direction * engStep * multiplier;
       const next = adjustSelection(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, delta, decimals);
       emitMatrixDiff(next, `Step ${title} (${delta >= 0 ? '+' : ''}${delta})`);
@@ -172,6 +277,7 @@ export function useHeatmapActions({
       canUseLsbStep,
       onPatchRawCells,
       runWithSyncConfirmation,
+      guardEngineeringWrite,
       rawMatrix,
       lsbStep,
       engStep,
@@ -179,12 +285,13 @@ export function useHeatmapActions({
       decimals,
       emitMatrixDiff,
       title,
+      showToast,
     ]
   );
 
   const handleOuterInterpolate = useCallback(
     async (mode: 'Linear' | 'CubicCatmullRom') => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
+      if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
       const seq = ++regionOpSeqRef.current;
       const targetTable = tableId;
       const sel = activeSelection;
@@ -215,27 +322,30 @@ export function useHeatmapActions({
           )
         );
         const modeLabel = res.applied_mode === 'CubicCatmullRom' ? 'Cubic' : 'Outer Linear';
-        emitMatrixDiff(rounded, `${modeLabel} Interp ${title}`);
-        showToast(`${modeLabel} interpolated (${res.applied_axes})`);
+        emitMatrixDiff(
+          rounded,
+          `${modeLabel} Interp ${title}`,
+          `${modeLabel} interpolated (${res.applied_axes})`
+        );
       } catch {
         if (seq !== regionOpSeqRef.current) return;
         showToast('Select interior cells or leave >= 2 border cells for outer interpolation');
       }
     },
-    [readOnly, numRows, numCols, tableId, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
+    [readOnly, numRows, numCols, guardEngineeringWrite, regionOpSeqRef, tableId, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
   );
 
   const emitTransformedDispMatrix = useCallback(
     (transformedDisp: number[][], opLabel: string) => {
+      if (readOnly || guardEngineeringWrite()) return;
       const canonNext = viewTransposed ? transposeGrid(transformedDisp) : transformedDisp;
-      emitMatrixDiff(canonNext, `${opLabel} ${title}`);
-      showToast(`${opLabel} applied`);
+      emitMatrixDiff(canonNext, `${opLabel} ${title}`, `${opLabel} applied`);
     },
-    [viewTransposed, emitMatrixDiff, title, showToast]
+    [readOnly, guardEngineeringWrite, viewTransposed, emitMatrixDiff, title]
   );
 
   const handleFlipH = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
+    if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
     const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
     const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
     const nextDisp = flipSelectionHorizontal(
@@ -246,10 +356,10 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Flip Horizontal');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
 
   const handleFlipV = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
+    if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
     const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
     const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
     const nextDisp = flipSelectionVertical(
@@ -260,10 +370,10 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Flip Vertical');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
 
   const handleMirrorLR = useCallback(() => {
-    if (readOnly || dispRows === 0 || dispCols === 0) return;
+    if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
     const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
     const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
     const nextDisp = mirrorSelectionLeftToRight(
@@ -274,7 +384,7 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Mirror L->R');
-  }, [readOnly, dispRows, dispCols, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
 
   const canTransposeSelection = useMemo(() => {
     const sel = activeSelection;
@@ -284,69 +394,70 @@ export function useHeatmapActions({
   }, [activeSelection]);
 
   const handleTransposeSelection = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
+    if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
     const res = transposeSelectionSquare(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC);
     if (!res.transposed) {
       showToast('Select a square multi-cell region to transpose');
       return;
     }
-    emitMatrixDiff(res.matrix, `Transpose Selection ${title}`);
-    showToast('Transposed square selection');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
+    emitMatrixDiff(res.matrix, `Transpose Selection ${title}`, 'Transposed square selection');
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title, showToast]);
 
   const handleInterpolate2D = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
+    if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
     emitMatrixDiff(
       interpolate2D(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate 2D ${title}`
+      `Interpolate 2D ${title}`,
+      `Bilinear interpolated ${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells`
     );
-    showToast(`Bilinear interpolated ${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells`);
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title]);
 
   const handleInterpolateHorizontal = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
+    if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
     emitMatrixDiff(
       interpolateHorizontal(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate Horizontal ${title}`
+      `Interpolate Horizontal ${title}`,
+      'Horizontal interpolated rows'
     );
-    showToast('Horizontal interpolated rows');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title]);
 
   const handleInterpolateVertical = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
+    if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
     emitMatrixDiff(
       interpolateVertical(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
-      `Interpolate Vertical ${title}`
+      `Interpolate Vertical ${title}`,
+      'Vertical interpolated columns'
     );
-    showToast('Vertical interpolated columns');
-  }, [readOnly, numRows, numCols, activeSelection, matrix, emitMatrixDiff, title, showToast]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title]);
 
   const handleSmooth3x3 = useCallback(() => {
-    if (readOnly || numRows === 0 || numCols === 0) return;
+    if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
     emitMatrixDiff(
       smooth3x3(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, decimals),
-      `Smooth 3x3 ${title}`
+      `Smooth 3x3 ${title}`,
+      `Smoothed 3x3 on selection (${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells)`
     );
-    showToast(`Smoothed 3x3 on selection (${sel.maxR - sel.minR + 1}x${sel.maxC - sel.minC + 1} cells)`);
-  }, [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, decimals, emitMatrixDiff, title]);
 
   const handleApplyPercentage = useCallback(
     (pct: number) => {
-      if (readOnly || numRows === 0 || numCols === 0 || isNaN(pct)) return;
+      if (readOnly || numRows === 0 || numCols === 0 || isNaN(pct) || guardEngineeringWrite()) {
+        return;
+      }
       const sel = activeSelection;
       emitMatrixDiff(
         scaleSelection(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC, pct, decimals),
-        `Scale ${title} (${pct > 0 ? '+' : ''}${pct}%)`
+        `Scale ${title} (${pct > 0 ? '+' : ''}${pct}%)`,
+        `Adjusted selection by ${pct > 0 ? '+' : ''}${pct}%`,
+        () => setIsPercentModalOpen(false)
       );
-      setIsPercentModalOpen(false);
-      showToast(`Adjusted selection by ${pct > 0 ? '+' : ''}${pct}%`);
     },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
+    [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, decimals, emitMatrixDiff, title, setIsPercentModalOpen]
   );
 
   const handleCopyTSV = useCallback(async () => {
@@ -364,7 +475,7 @@ export function useHeatmapActions({
 
   const handlePasteTSV = useCallback(
     async (clipboardText?: string) => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
+      if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
       let text = clipboardText;
       if (!text) {
         try {
@@ -376,16 +487,19 @@ export function useHeatmapActions({
       }
       const res = applyTsvPaste(matrix, activeSelection, decimals, text);
       if (!res) return;
-      emitMatrixDiff(res.next, `Paste ${res.pastedCount} cell(s) to ${title}`);
-      setSelection(res.range);
-      showToast(`Pasted ${res.pastedCount} cells from clipboard`);
+      emitMatrixDiff(
+        res.next,
+        `Paste ${res.pastedCount} cell(s) to ${title}`,
+        `Pasted ${res.pastedCount} cells from clipboard`,
+        () => setSelection(res.range)
+      );
     },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, setSelection, showToast]
+    [readOnly, numRows, numCols, guardEngineeringWrite, matrix, activeSelection, decimals, emitMatrixDiff, title, setSelection, showToast]
   );
 
   const handlePasteSpecial = useCallback(
     async (mode: 'add' | 'multiply', explicitText?: string) => {
-      if (readOnly || numRows === 0 || numCols === 0) return;
+      if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
       let text = explicitText;
       if (!text) {
         try {
@@ -401,18 +515,27 @@ export function useHeatmapActions({
       }
       const res = applyPasteSpecial(matrix, activeSelection, decimals, mode, text);
       if (!res) return;
-      emitMatrixDiff(res.next, `Paste Special (${mode}) ${title}`);
-      setIsPasteSpecialOpen(false);
-      showToast(
-        `Paste Special (${mode === 'add' ? 'Added' : 'Multiplied'}) ${res.modifiedCount} cells`
+      emitMatrixDiff(
+        res.next,
+        `Paste Special (${mode}) ${title}`,
+        `Paste Special (${mode === 'add' ? 'Added' : 'Multiplied'}) ${res.modifiedCount} cells`,
+        () => setIsPasteSpecialOpen(false)
       );
     },
-    [readOnly, numRows, numCols, activeSelection, matrix, decimals, emitMatrixDiff, title, showToast]
+    [readOnly, numRows, numCols, guardEngineeringWrite, matrix, activeSelection, decimals, emitMatrixDiff, title, setIsPasteSpecialOpen, showToast]
   );
 
   const handleApplySetConstant = useCallback(
     (constantVal: number) => {
-      if (readOnly || numRows === 0 || numCols === 0 || !Number.isFinite(constantVal)) return;
+      if (
+        readOnly ||
+        numRows === 0 ||
+        numCols === 0 ||
+        !Number.isFinite(constantVal) ||
+        guardEngineeringWrite()
+      ) {
+        return;
+      }
       const rounded = Number(constantVal.toFixed(decimals));
       const sel = activeSelection;
       const next = matrix.map((row, r) =>
@@ -421,19 +544,33 @@ export function useHeatmapActions({
         )
       );
       const count = (sel.maxR - sel.minR + 1) * (sel.maxC - sel.minC + 1);
-      emitMatrixDiff(next, `Set Constant (${rounded}) on ${title}`);
-      setIsSetConstantOpen(false);
-      showToast(`Assigned ${rounded} to ${count} cells`);
+      emitMatrixDiff(
+        next,
+        `Set Constant (${rounded}) on ${title}`,
+        `Assigned ${rounded} to ${count} cells`,
+        () => setIsSetConstantOpen(false)
+      );
     },
-    [readOnly, numRows, numCols, decimals, activeSelection, matrix, emitMatrixDiff, title, showToast]
+    [readOnly, numRows, numCols, guardEngineeringWrite, decimals, activeSelection, matrix, emitMatrixDiff, title, setIsSetConstantOpen]
   );
 
   const handleRevertSelection = useCallback(() => {
     if (readOnly || numRows === 0 || numCols === 0) return;
     if (onRevertToOriginal) {
-      runWithSyncConfirmation(() => onRevertToOriginal(selection ?? activeSelection));
+      runWithSyncConfirmation(() => {
+        try {
+          observeWriteOutcome(
+            onRevertToOriginal(selection ?? activeSelection),
+            () => {},
+            (errMsg) => showToast(errMsg)
+          );
+        } catch (err) {
+          showToast(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR));
+        }
+      });
       return;
     }
+    if (guardEngineeringWrite()) return;
     if (!baseMatrix) {
       showToast('No stock baseline loaded for revert');
       return;
@@ -457,14 +594,20 @@ export function useHeatmapActions({
       return;
     }
     runWithSyncConfirmation(() => {
-      if (onPatchCells) {
-        onPatchCells(edits, `Revert ${edits.length} cell(s) on ${title}`);
-      } else {
-        onChangeMatrix(next);
+      try {
+        const res = onPatchCells
+          ? onPatchCells(edits, `Revert ${edits.length} cell(s) on ${title}`)
+          : onChangeMatrix(next);
+        observeWriteOutcome(
+          res,
+          () => showToast(`Reverted ${edits.length} cell(s) to stock`),
+          (errMsg) => showToast(errMsg)
+        );
+      } catch (err) {
+        showToast(formatWriteErrorMessage(err, DEFAULT_HEATMAP_WRITE_ERROR));
       }
-      showToast(`Reverted ${edits.length} cell(s) to stock`);
     });
-  }, [readOnly, numRows, numCols, onRevertToOriginal, runWithSyncConfirmation, selection, activeSelection, baseMatrix, matrix, onPatchCells, onChangeMatrix, title, showToast]);
+  }, [readOnly, numRows, numCols, onRevertToOriginal, guardEngineeringWrite, runWithSyncConfirmation, selection, activeSelection, baseMatrix, matrix, onPatchCells, onChangeMatrix, title, showToast]);
 
   const handleInvertSelection = useCallback(() => {
     if (numRows === 0 || numCols === 0) return;
@@ -493,6 +636,7 @@ export function useHeatmapActions({
       copySelection: () => void handleCopyTSV(),
       pasteSelection: () => void handlePasteTSV(),
       pasteSpecial: (mode) => {
+        if (readOnly || guardEngineeringWrite()) return;
         if (mode === 'multiply' || mode === 'add') {
           setPasteSpecialMode(mode);
           setIsPasteSpecialOpen(true);
@@ -508,6 +652,7 @@ export function useHeatmapActions({
         setSelection(null);
       },
       openMathDialog: (op) => {
+        if (readOnly || guardEngineeringWrite()) return;
         if (op === 'set') {
           setIsSetConstantOpen(true);
         } else if (op === 'add') {
@@ -547,6 +692,7 @@ export function useHeatmapActions({
   return {
     canUseLsbStep,
     activeStepSize,
+    guardEngineeringWrite,
     handleStepAdjust,
     handleOuterInterpolate,
     handleFlipH,

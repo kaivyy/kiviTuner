@@ -605,12 +605,35 @@ pub fn classify_blind_tables_inner(
     rom: Option<&[u8]>,
     rules_json: Option<&str>,
 ) -> Result<Vec<Option<kivi_scanner::map_classifier::MapClassification>>, String> {
-    use kivi_scanner::map_classifier::MapClassifierDb;
+    use kivi_scanner::map_classifier::{validate_classifier_db, MapClassifierDb};
     use kivi_scanner::rule_distiller::load_merged_v3_db;
 
     let db = match rules_json {
-        Some(raw) => MapClassifierDb::from_json_str(raw)
-            .map_err(|e| format!("Invalid map classifier rules JSON: {e}"))?,
+        Some(raw) => {
+            let parsed = MapClassifierDb::from_json_str(raw)
+                .map_err(|e| format!("Invalid map classifier rules JSON: {e}"))?;
+            let validation = validate_classifier_db(&parsed);
+            if !validation.is_valid {
+                let details: Vec<String> = validation
+                    .issues
+                    .iter()
+                    .take(5)
+                    .map(|issue| {
+                        let scope = match issue.rule_id.as_deref() {
+                            Some(id) => format!("{}/{}", issue.group_name, id),
+                            None => issue.group_name.clone(),
+                        };
+                        format!("{scope}: {}", issue.message)
+                    })
+                    .collect();
+                return Err(format!(
+                    "Invalid map classifier rulepack (duplicates: {:?}): {}",
+                    validation.duplicate_rule_ids,
+                    details.join("; ")
+                ));
+            }
+            parsed
+        }
         None => load_merged_v3_db(None),
     };
     Ok(classify_blind_tables_with_db(tables, rom, &db))

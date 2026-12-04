@@ -1,0 +1,568 @@
+{
+  "contract_version": 1,
+  "dimension_confidence_states": [
+    "unknown",
+    "unverified",
+    "weak_evidence",
+    "probable",
+    "verified",
+    "contradicted"
+  ],
+  "confidence_dimensions": [
+    "ecu_identity",
+    "ecu_variant",
+    "mcu_architecture",
+    "definition_compatibility",
+    "rom_address",
+    "data_dimensions",
+    "data_layout",
+    "axis_identification",
+    "data_type",
+    "signedness_endianness",
+    "conversion_scaling",
+    "semantic_classification"
+  ],
+  "compatibility_grades": [
+    "exact_verified_match",
+    "strong_probable_match",
+    "partial_compatibility",
+    "ambiguous_compatibility",
+    "incompatible_definition",
+    "insufficient_evidence"
+  ],
+  "axis_evaluation_states": [
+    "not_required",
+    "not_present",
+    "present_not_checked",
+    "checked_all_valid",
+    "checked_partially_valid",
+    "checked_invalid"
+  ],
+  "map_confirmation_outcomes": [
+    "confirmed_match",
+    "probable",
+    "ambiguous",
+    "unknown",
+    "contradicted"
+  ],
+  "rom_xref_classes": [
+    "raw_pointer_hit",
+    "validated_structural_xref",
+    "multi_ref_dataflow_xref",
+    "derived_from_definition_address",
+    "derived_from_prior_inference"
+  ],
+  "safety_matrix_vectors": [
+    {
+      "grade": "exact_verified_match",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "exact_verified_match",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": true,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "allowed_valid_calibration",
+        "confirm_map_allowed": true,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": true,
+        "hardware_flash_policy": "gated_by_oem_checksum_and_diff"
+      }
+    },
+    {
+      "grade": "exact_verified_match",
+      "force_apply": true,
+      "is_community_xdf": true,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "exact_verified_match",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": true,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "allowed_valid_calibration",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": true,
+        "hardware_flash_policy": "gated_by_oem_checksum_and_diff"
+      }
+    },
+    {
+      "grade": "strong_probable_match",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "strong_probable_match",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": true,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "allowed_with_identity_caution",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": true,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    },
+    {
+      "grade": "strong_probable_match",
+      "force_apply": true,
+      "is_community_xdf": true,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "strong_probable_match",
+        "force_apply_diagnostic_only": true,
+        "smart_import_auto_apply": true,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "allowed_with_identity_caution",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": true,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    },
+    {
+      "grade": "partial_compatibility",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "partial_compatibility",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": false,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "guarded_non_defective_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    },
+    {
+      "grade": "partial_compatibility",
+      "force_apply": true,
+      "is_community_xdf": true,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "partial_compatibility",
+        "force_apply_diagnostic_only": true,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "guarded_non_defective_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": true,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    },
+    {
+      "grade": "ambiguous_compatibility",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "ambiguous_compatibility",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": false,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "blocked_by_default",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "blocked_while_ambiguous"
+      }
+    },
+    {
+      "grade": "ambiguous_compatibility",
+      "force_apply": true,
+      "is_community_xdf": true,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "ambiguous_compatibility",
+        "force_apply_diagnostic_only": true,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "blocked_by_default",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "blocked_while_ambiguous"
+      }
+    },
+    {
+      "grade": "incompatible_definition",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "incompatible_definition",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": false,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "read_only_diagnostic_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "permanently_hard_blocked"
+      }
+    },
+    {
+      "grade": "incompatible_definition",
+      "force_apply": true,
+      "is_community_xdf": true,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "incompatible_definition",
+        "force_apply_diagnostic_only": true,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "read_only_diagnostic_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "permanently_hard_blocked"
+      }
+    },
+    {
+      "grade": "insufficient_evidence",
+      "force_apply": false,
+      "is_community_xdf": false,
+      "has_sufficient_tables": false,
+      "expected": {
+        "grade": "insufficient_evidence",
+        "force_apply_diagnostic_only": false,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": false,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "read_only_diagnostic_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    },
+    {
+      "grade": "insufficient_evidence",
+      "force_apply": true,
+      "is_community_xdf": false,
+      "has_sufficient_tables": true,
+      "expected": {
+        "grade": "insufficient_evidence",
+        "force_apply_diagnostic_only": true,
+        "smart_import_auto_apply": false,
+        "direct_xdf_load_allowed": true,
+        "inspect_maps_allowed": true,
+        "edit_map_values_policy": "guarded_non_defective_only",
+        "confirm_map_allowed": false,
+        "auto_tune_apply_allowed": false,
+        "checksum_verify_allowed": true,
+        "checksum_repair_allowed": false,
+        "hardware_flash_policy": "blocked_without_oem_confirm"
+      }
+    }
+  ],
+  "profile_all_states": {
+    "contract_version": 1,
+    "target_key": "map:parity_all_states",
+    "dimensions": {
+      "ecu_identity": {
+        "confidence": "verified",
+        "supporting_evidence_ids": ["ev_id_1", "ev_id_2"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 2,
+        "corroborating_disjoint_priors": 0,
+        "notes": ["Confirmed OEM PN + external signature"]
+      },
+      "ecu_variant": {
+        "confidence": "probable",
+        "supporting_evidence_ids": ["ev_var_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "mcu_architecture": {
+        "confidence": "contradicted",
+        "supporting_evidence_ids": [],
+        "contradicting_evidence_ids": ["ev_mcu_tc_conflict"],
+        "direct_independent_source_count": 0,
+        "corroborating_disjoint_priors": 0,
+        "notes": ["Raw TriCore contradicted against Honda Keihin identity"]
+      },
+      "definition_compatibility": {
+        "confidence": "verified",
+        "supporting_evidence_ids": ["ev_compat_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "rom_address": {
+        "confidence": "weak_evidence",
+        "supporting_evidence_ids": ["ev_raw_ptr"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 0,
+        "corroborating_disjoint_priors": 1,
+        "notes": ["Class 1 raw pointer hit capped at WeakEvidence"]
+      },
+      "data_dimensions": {
+        "confidence": "probable",
+        "supporting_evidence_ids": ["ev_dim_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "data_layout": {
+        "confidence": "verified",
+        "supporting_evidence_ids": ["ev_lay_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "axis_identification": {
+        "confidence": "unverified",
+        "supporting_evidence_ids": ["ev_ax_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 0,
+        "corroborating_disjoint_priors": 0,
+        "notes": ["Virtual fixed literal axis uninspected in ROM"]
+      },
+      "data_type": {
+        "confidence": "probable",
+        "supporting_evidence_ids": ["ev_dt_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "signedness_endianness": {
+        "confidence": "probable",
+        "supporting_evidence_ids": ["ev_en_1"],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 1,
+        "corroborating_disjoint_priors": 0,
+        "notes": []
+      },
+      "conversion_scaling": {
+        "confidence": "unknown",
+        "supporting_evidence_ids": [],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 0,
+        "corroborating_disjoint_priors": 0,
+        "notes": ["No scaling supplied"]
+      },
+      "semantic_classification": {
+        "confidence": "unknown",
+        "supporting_evidence_ids": [],
+        "contradicting_evidence_ids": [],
+        "direct_independent_source_count": 0,
+        "corroborating_disjoint_priors": 0,
+        "notes": ["No matched semantic rule"]
+      }
+    }
+  },
+  "k61_601_mcu_assessment": {
+    "verification_state": "contradicts_family",
+    "expected_family_arches": [],
+    "hypotheses": [
+      {
+        "hypothesis_arch": "TriCore",
+        "producer_id": "mcu_arch::detect_mcu_arch",
+        "raw_detector_confidence": 0.91,
+        "status": "contradicted",
+        "supporting_evidence_ids": [],
+        "contradicting_evidence_ids": ["mcu_contradict_k61"],
+        "rationale": "Raw opcode heuristic TriCore(0.91) rejected against confirmed Honda Keihin identity"
+      }
+    ],
+    "actual_architecture": {
+      "inferred_arch": null,
+      "state": "unknown",
+      "direct_isa_source_count": 0,
+      "derived_only": false,
+      "has_contradicted_hypothesis": true,
+      "contradicted_arches": ["TriCore"]
+    },
+    "external_supporting_refs": ["Honda Keihin SH/M32R external docs"],
+    "physical_silicon": {
+      "inspected": false,
+      "chip_marking": null,
+      "state": "unknown",
+      "note": "Not Inspected — no physical PCB or chip die marking record available"
+    },
+    "confidence_profile": {
+      "contract_version": 1,
+      "target_key": "rom:k61_601_parity",
+      "dimensions": {
+        "ecu_identity": {
+          "confidence": "probable",
+          "supporting_evidence_ids": ["fp_k61"],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 1,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "ecu_variant": {
+          "confidence": "probable",
+          "supporting_evidence_ids": ["var_k61"],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 1,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "mcu_architecture": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": ["Raw TriCore hypothesis preserved as Contradicted in hypotheses[]"]
+        },
+        "definition_compatibility": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "rom_address": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "data_dimensions": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "data_layout": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "axis_identification": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "data_type": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "signedness_endianness": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "conversion_scaling": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        },
+        "semantic_classification": {
+          "confidence": "unknown",
+          "supporting_evidence_ids": [],
+          "contradicting_evidence_ids": [],
+          "direct_independent_source_count": 0,
+          "corroborating_disjoint_priors": 0,
+          "notes": []
+        }
+      }
+    },
+    "evidence_records": []
+  },
+  "map_confirmation_vectors": [
+    {
+      "map_id": "audi_kfzw",
+      "map_name": "KFZW Ignition",
+      "canonical_map_key": "map:audi_kfzw_canon",
+      "address": 73728,
+      "rows": 12,
+      "cols": 16,
+      "outcome": "probable",
+      "decision_rule_id": "M4_TIER_C_HARD_CAP_PROBABLE",
+      "rationale": "Community XDF (Tier C) hard-capped at Probable; DAMOS peer shares potential_shared_upstream (1 independent source cluster)",
+      "source_tier": "tier_c",
+      "layer1_workspace_gate_ok": true,
+      "layer2_structural_gate_ok": true,
+      "layer3_semantic_gate_ok": true,
+      "direct_rom_address_sources": 1,
+      "conflicting_dimensions": [],
+      "xref_evidence": {
+        "xref_class": "raw_pointer_hit",
+        "gates_passed": [false, true, true, true, true, true],
+        "matched_target_offset": 73728,
+        "matched_pointer_stride": null,
+        "aligned": true,
+        "overlaps_protected_region": false,
+        "shared_upstream_assumption": null,
+        "rationale": "Class 1 RawPointerHit (+0 independent sources)"
+      },
+      "confidence_profile": {
+        "contract_version": 1,
+        "target_key": "map:audi_kfzw_canon",
+        "dimensions": {
+          "ecu_identity": { "confidence": "probable", "supporting_evidence_ids": ["e1"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "ecu_variant": { "confidence": "probable", "supporting_evidence_ids": ["e2"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "mcu_architecture": { "confidence": "verified", "supporting_evidence_ids": ["e3"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "definition_compatibility": { "confidence": "verified", "supporting_evidence_ids": ["e4"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "rom_address": { "confidence": "probable", "supporting_evidence_ids": ["e5", "e5_damos_shared"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": ["PotentialSharedUpstream keeps count = 1"] },
+          "data_dimensions": { "confidence": "probable", "supporting_evidence_ids": ["e6"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "data_layout": { "confidence": "verified", "supporting_evidence_ids": ["e7"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "axis_identification": { "confidence": "verified", "supporting_evidence_ids": ["e8"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "data_type": { "confidence": "probable", "supporting_evidence_ids": ["e9"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "signedness_endianness": { "confidence": "probable", "supporting_evidence_ids": ["e10"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "conversion_scaling": { "confidence": "probable", "supporting_evidence_ids": ["e11"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] },
+          "semantic_classification": { "confidence": "probable", "supporting_evidence_ids": ["e12"], "contradicting_evidence_ids": [], "direct_independent_source_count": 1, "corroborating_disjoint_priors": 0, "notes": [] }
+        }
+      },
+      "evidence_records": []
+    }
+  ]
+}

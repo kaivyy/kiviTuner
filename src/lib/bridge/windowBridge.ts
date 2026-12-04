@@ -5,7 +5,7 @@ import {
 } from '../../components/workspace/deltaLedgerModel.ts';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import { computeMd5Hex, computeSha1Hex, computeSha256Hex } from '../crypto/hashes.ts';
-import { isDesktopApp } from './romBridge.ts';
+import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
 export interface CellWriteInput {
   row: number;
@@ -234,7 +234,10 @@ export async function bridgeLoadBinRaw(
         headers: buildDocHeaders({ label, path }),
       });
     } catch (err) {
-      console.warn('Tauri load_bin_raw IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri load_bin_raw handler unavailable, falling back:', err);
     }
   }
   return computeHashesLocal(data);
@@ -290,7 +293,10 @@ export async function bridgeSyncWorkspaceMaps(maps: MapDef[]): Promise<number | 
   try {
     return await invoke<number>('sync_workspace_maps', { maps });
   } catch (err) {
-    console.warn('Tauri sync_workspace_maps IPC error:', err);
+    if (!isMissingTauriHandlerError(err)) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    console.warn('Tauri sync_workspace_maps handler unavailable:', err);
     return null;
   }
 }
@@ -300,7 +306,10 @@ export async function bridgeGetWorkspaceMaps(): Promise<MapDef[] | null> {
   try {
     return await invoke<MapDef[]>('get_workspace_maps');
   } catch (err) {
-    console.warn('Tauri get_workspace_maps IPC error:', err);
+    if (!isMissingTauriHandlerError(err)) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    console.warn('Tauri get_workspace_maps handler unavailable:', err);
     return null;
   }
 }
@@ -311,7 +320,10 @@ export async function bridgeSaveBinRaw(fallbackRom?: Uint8Array | null): Promise
       const buf = await invoke<ArrayBuffer>('save_bin_raw');
       return new Uint8Array(buf);
     } catch (err) {
-      console.warn('Tauri save_bin_raw IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri save_bin_raw handler unavailable, falling back:', err);
     }
   }
   return fallbackRom ?? null;
@@ -342,7 +354,10 @@ export async function bridgeReadRomWindow(
       });
       return new Uint8Array(buf);
     } catch (err) {
-      console.warn('Tauri read_rom_window IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri read_rom_window handler unavailable, falling back:', err);
     }
   }
 
@@ -370,7 +385,10 @@ export async function bridgeReadOriginalRomWindow(
       });
       return new Uint8Array(buf);
     } catch (err) {
-      console.warn('Tauri read_original_rom_window IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri read_original_rom_window handler unavailable, falling back:', err);
     }
   }
 
@@ -399,7 +417,7 @@ export async function bridgeGetRomDeltaLedger(
   fallbackCurrent?: Uint8Array | null,
   fallbackOriginal?: Uint8Array | null
 ): Promise<RomDeltaLedger> {
-  if (isDesktopApp() && (!fallbackCurrent || !fallbackOriginal)) {
+  if (isDesktopApp()) {
     try {
       const raw = await invoke<RawRomDeltaLedgerSummary>('get_rom_delta_ledger', {
         maxClusters,
@@ -417,7 +435,10 @@ export async function bridgeGetRomDeltaLedger(
         truncated: raw.truncated,
       };
     } catch (err) {
-      console.warn('Tauri get_rom_delta_ledger IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri get_rom_delta_ledger handler unavailable, falling back:', err);
     }
   }
   return computeRomDeltaLedger(fallbackCurrent ?? null, fallbackOriginal ?? null, maxClusters);
@@ -438,7 +459,10 @@ export async function bridgeGetWaveformBuckets(
       });
       return parseWaveformBucketsBinary(buf);
     } catch (err) {
-      console.warn('Tauri get_waveform_buckets IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri get_waveform_buckets handler unavailable, falling back:', err);
     }
   }
 
@@ -463,7 +487,10 @@ export async function bridgeSearchRomPattern(
         maxHits,
       });
     } catch (err) {
-      console.warn('Tauri search_rom_pattern IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri search_rom_pattern handler unavailable, falling back:', err);
     }
   }
   if (!fallbackRom) return { offsets: [], truncated: false, total_len: 0 };

@@ -7,7 +7,8 @@ use super::formats::{
 };
 use super::project::import_kiviproj_bundle_inner;
 use super::rom::{
-    build_xdf_workspace_payload, load_bin_data_with_meta, set_rom_base_address_inner,
+    build_xdf_workspace_payload_with_safety, evaluate_definitions_safety_gate,
+    evaluate_safety_gate_with_compat, load_bin_data_with_meta, set_rom_base_address_inner,
     XdfWorkspacePayload,
 };
 use super::smart_import_xdf::inspect_bytes_against_optional_rom;
@@ -15,7 +16,7 @@ use super::telemetry::import_datalog_csv_inner;
 use super::window_io::{get_rom_session_summary_inner, open_rom_document_bytes_inner, RomSessionSummary};
 use super::{lock_or_err, read_bounded_file_bytes, AppState, MAX_FILE_READ_BYTES};
 use kivi_core::hash::BinaryHashes;
-use kivi_core::hex_ingest::ingest_firmware;
+use kivi_core::hex_ingest::{decode_hex_bytes, ingest_firmware};
 use kivi_core::ingest::ingest_binary;
 use kivi_defs::model::MapDef;
 use kivi_defs::xdf::{
@@ -31,6 +32,7 @@ use kivi_scanner::auto_port::{auto_port_definitions, AutoPortOptions, AutoPortRe
 use kivi_scanner::pair_verify::{
     specs_from_map_defs, verify_tables_detailed, DetailedContentVerdict, MatchLevel,
 };
+use kivi_scanner::rom_identity::{IdentityStatus, IdentityVerification};
 use kivi_scanner::rom_memory_map::{analyze_rom_memory_map, RomMemoryMap};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
@@ -84,6 +86,11 @@ pub struct SmartFileInspection {
     pub detected_tables: usize,
     pub summary_label: Option<String>,
     pub needs_base_address: bool,
+    #[serde(default)]
+    pub identity_verification: Option<IdentityVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility_report:
+        Option<kivi_scanner::definition_compatibility::DefinitionCompatibilityReport>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -127,6 +134,11 @@ pub struct SmartBatchImportOutcome {
     pub xdf_details: Option<XdfWorkspacePayload>,
     #[serde(default)]
     pub password_required_file_name: Option<String>,
+    #[serde(default)]
+    pub identity_verification: Option<IdentityVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility_report:
+        Option<kivi_scanner::definition_compatibility::DefinitionCompatibilityReport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -195,21 +207,6 @@ fn assemble_sparse_segments(
     }
 }
 
-fn decode_hex_material(hex: &str) -> Result<Vec<u8>, String> {
-    let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
-    if !clean.len().is_multiple_of(2) {
-        return Err("Decryption key hex must have an even number of nibbles".to_string());
-    }
-    let mut out = Vec::with_capacity(clean.len() / 2);
-    for pair in clean.as_bytes().as_chunks::<2>().0 {
-        let s = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
-        let b = u8::from_str_radix(s, 16)
-            .map_err(|e| format!("Invalid hex key byte '{s}': {e}"))?;
-        out.push(b);
-    }
-    Ok(out)
-}
-
 fn resolve_input_bytes(file: &SmartImportFileInput) -> Result<Vec<u8>, String> {
     if let Some(ref raw) = file.bytes {
         return Ok(raw.clone());
@@ -268,7 +265,7 @@ fn load_rom_container_into_workspace(
                 let key_hex = file.decryption_key_hex.as_deref().ok_or_else(|| {
                     "FRF archive requires a decryption key to extract ODX payload".to_string()
                 })?;
-                let key = decode_hex_material(key_hex)?;
+                let key = decode_hex_bytes(key_hex)?;
                 let (_entry_name, plain) = frf_unpack_odx(bytes, &key)?;
                 plain
             } else {
@@ -372,6 +369,10 @@ pub async fn import_files_batch_smart_inner(
     let mut mismatch_file_name: Option<String> = None;
     let mut password_required_file_name: Option<String> = None;
     let mut final_verification: Option<DetailedContentVerdict> = None;
+    let mut final_identity: Option<IdentityVerification> = None;
+    let mut final_compatibility: Option<
+        kivi_scanner::definition_compatibility::DefinitionCompatibilityReport,
+    > = None;
     let mut warnings: Vec<String> = Vec::new();
     let mut errors: Vec<String> = Vec::new();
     let mut adx_document: Option<kivi_telemetry::adx::AdxDocument> = None;
@@ -478,10 +479,11 @@ pub async fn import_files_batch_smart_inner(
                 ));
             }
             SmartFileCategory::Definition => {
-                let (rom_snap, base_opt) = {
+                let (rom_snap, rom_sha_snap, base_opt) = {
                     let g = lock_or_err(&state.memory, "memory")?;
                     (
                         g.as_ref().map(|m| m.as_slice().to_vec()),
+                        g.as_ref().map(|m| m.hashes().sha256.clone()),
                         item.input
                             .base_address
                             .or_else(|| g.as_ref().and_then(|m| m.base_address())),
@@ -493,26 +495,16 @@ pub async fn import_files_batch_smart_inner(
                     rom_snap.as_deref(),
                     base_opt,
                 );
-                let is_mismatch = inspection
-                    .verification
-                    .as_ref()
-                    .is_some_and(|v| v.match_level == MatchLevel::Mismatch);
                 if inspection.verification.is_some() {
                     final_verification = inspection.verification.clone();
                 }
-
-                if is_mismatch && !item.input.force_apply {
-                    awaiting_confirmation = true;
-                    mismatch_file_name = Some(item.input.file_name.clone());
-                    warnings.push(format!(
-                        "Definition '{}' appears mismatched with the active ROM; awaiting confirmation before loading",
-                        item.input.file_name
-                    ));
-                    inspections.push(inspection);
-                    continue;
+                if inspection.identity_verification.is_some() {
+                    final_identity = inspection.identity_verification.clone();
+                }
+                if inspection.compatibility_report.is_some() {
+                    final_compatibility = inspection.compatibility_report.clone();
                 }
 
-                let text = decode_utf8_or_latin1(&item.bytes);
                 let res: Result<(), String> = match item.kind {
                     SmartFileKind::Xdf => {
                         let pw_opt = item
@@ -538,83 +530,242 @@ pub async fn import_files_batch_smart_inner(
                                 continue;
                             }
                         };
-                        let mem_guard = lock_or_err(&state.memory, "memory")?;
-                        let mut maps_guard = lock_or_err(&state.maps, "maps")?;
-                        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-                        let sig_opt = mem_guard.as_ref().map(|mem| {
-                            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
-                            kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
+
+                        // Evaluate compatibility, hydration, signatures, and confirmations OUTSIDE AppState locks
+                        let mut gated_eval = None;
+                        if let Some(ref rom_bytes) = rom_snap {
+                            let reused_compat = if pw_opt.is_none() {
+                                inspection.compatibility_report.clone()
+                            } else {
+                                None
+                            };
+                            let eval = if let Some(compat) = reused_compat {
+                                let signature =
+                                    kivi_defs::patch::match_default_def_signatures(rom_bytes, &defs);
+                                let verification = inspection.verification.clone().unwrap_or_else(|| {
+                                    let unhydrated = definitions_to_workspace_maps(&defs);
+                                    let specs = specs_from_map_defs(&unhydrated);
+                                    verify_tables_detailed(rom_bytes, &specs)
+                                });
+                                let identity = compat.identity.clone();
+                                evaluate_safety_gate_with_compat(
+                                    verification,
+                                    identity,
+                                    signature,
+                                    Some(compat),
+                                )
+                            } else {
+                                evaluate_definitions_safety_gate(
+                                    rom_bytes,
+                                    &defs,
+                                    Some(&item.input.file_name),
+                                    inspection.verification.clone(),
+                                )
+                            };
+                            if eval.signature.has_signatures {
+                                signature_match = Some(eval.signature.clone());
+                            }
+                            final_verification = Some(eval.verification.clone());
+                            final_identity = Some(eval.identity.clone());
+                            if let Some(mut compat) = eval.compatibility_report.clone() {
+                                if item.input.force_apply {
+                                    compat.action_matrix.force_apply_diagnostic_only = true;
+                                }
+                                final_compatibility = Some(compat);
+                            }
+                            if eval.gate_reason.is_some() && !item.input.force_apply {
+                                awaiting_confirmation = true;
+                                mismatch_file_name = Some(item.input.file_name.clone());
+                                warnings.push(format!(
+                                    "Definition '{}' requires confirmation before loading: {}",
+                                    item.input.file_name,
+                                    eval.gate_reason.as_deref().unwrap_or("safety check failed")
+                                ));
+                                gated_eval = Some(eval);
+                            } else {
+                                gated_eval = Some(eval);
+                            }
+                        }
+
+                        if awaiting_confirmation && mismatch_file_name.as_deref() == Some(item.input.file_name.as_str()) {
+                            inspections.push(inspection);
+                            continue;
+                        }
+
+                        let sig_opt = rom_snap.as_ref().map(|rom_bytes| {
+                            hydrate_definitions_axes_from_rom(&mut defs, rom_bytes);
+                            kivi_defs::patch::match_default_def_signatures(rom_bytes, &defs)
                         });
                         if let Some(ref sig) = sig_opt {
                             if sig.has_signatures {
                                 signature_match = Some(sig.clone());
                             }
                         }
+                        if let Some(ref eval) = gated_eval {
+                            if eval.verification.match_level == MatchLevel::Inconclusive {
+                                warnings.push(format!(
+                                    "Definition '{}' loaded with Inconclusive verification ({})",
+                                    item.input.file_name, eval.identity.reason
+                                ));
+                            } else if eval.identity.status == IdentityStatus::Unknown {
+                                warnings.push(format!(
+                                    "ECU identity for '{}' could not be confirmed from ROM strings (unknown, not a confirmed conflict)",
+                                    item.input.file_name
+                                ));
+                            }
+                        }
                         let new_def_maps = definitions_to_workspace_maps(&defs);
-                        let merged_maps = super::rom::merge_preserving_non_definition_maps(
-                            new_def_maps,
-                            &maps_guard,
+                        let compat_opt = gated_eval
+                            .as_ref()
+                            .and_then(|e| e.compatibility_report.clone());
+                        let confirmations_opt = rom_snap.as_ref().zip(compat_opt.as_ref()).map(
+                            |(rom_bytes, compat)| {
+                                super::rom::compute_workspace_map_confirmations(
+                                    rom_bytes,
+                                    &defs,
+                                    &item.input.file_name,
+                                    &item.bytes,
+                                    compat,
+                                    kivi_scanner::confidence_provenance::SourceAuthorityTier::TierC,
+                                )
+                            },
                         );
-                        *maps_guard = merged_maps.clone();
-                        xdf_details = Some(build_xdf_workspace_payload(
-                            &defs,
-                            merged_maps,
-                            sig_opt,
-                        ));
-                        *xdf_defs_guard = Some(defs);
-                        state.bump_maps();
-                        Ok(())
-                    }
-                    SmartFileKind::CsvXdf => {
-                        let mut defs = kivi_defs::csv_import::parse_delimited_xdf(&text, None)?;
+
                         let mem_guard = lock_or_err(&state.memory, "memory")?;
+                        if mem_guard.as_ref().map(|m| m.hashes().sha256.as_str()) != rom_sha_snap.as_deref() {
+                            return Err("Active ROM changed while evaluating XDF safety gate".to_string());
+                        }
                         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
                         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-                        let sig_opt = mem_guard.as_ref().map(|mem| {
-                            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
-                            kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
-                        });
-                        let new_def_maps = definitions_to_workspace_maps(&defs);
                         let merged_maps = super::rom::merge_preserving_non_definition_maps(
                             new_def_maps,
                             &maps_guard,
                         );
                         *maps_guard = merged_maps.clone();
-                        xdf_details = Some(build_xdf_workspace_payload(
+                        xdf_details = Some(build_xdf_workspace_payload_with_safety(
                             &defs,
                             merged_maps,
                             sig_opt,
+                            gated_eval.as_ref().map(|e| e.verification.clone()),
+                            gated_eval.as_ref().map(|e| e.identity.clone()),
+                            compat_opt,
+                            confirmations_opt,
                         ));
                         *xdf_defs_guard = Some(defs);
                         state.bump_maps();
                         Ok(())
                     }
-                    SmartFileKind::A2l => {
-                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                        xdf_details = None;
-                        import_a2l_definitions_inner(&text, base_opt, true, state).map(|_| ())
+                    other_kind => {
+                        if let (Some(verdict), Some(ident)) = (
+                            inspection.verification.as_ref(),
+                            inspection.identity_verification.as_ref(),
+                        ) {
+                            let eval = evaluate_safety_gate_with_compat(
+                                verdict.clone(),
+                                ident.clone(),
+                                kivi_defs::patch::SignatureMatchResult::default(),
+                                inspection.compatibility_report.clone(),
+                            );
+                            if let Some(ref reason) = eval.gate_reason {
+                                if !item.input.force_apply {
+                                    awaiting_confirmation = true;
+                                    mismatch_file_name = Some(item.input.file_name.clone());
+                                    warnings.push(format!(
+                                        "Definition '{}' requires confirmation before loading: {}",
+                                        item.input.file_name, reason
+                                    ));
+                                    inspections.push(inspection);
+                                    continue;
+                                }
+                            }
+                        } else if let Some(ref ident) = inspection.identity_verification {
+                            if ident.status == IdentityStatus::Conflict && !item.input.force_apply {
+                                awaiting_confirmation = true;
+                                mismatch_file_name = Some(item.input.file_name.clone());
+                                warnings.push(format!(
+                                    "Definition '{}' conflicts with loaded ROM identity: {}",
+                                    item.input.file_name, ident.reason
+                                ));
+                                inspections.push(inspection);
+                                continue;
+                            }
+                        }
+
+                        match other_kind {
+                            SmartFileKind::CsvXdf => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                let mut defs = kivi_defs::csv_import::parse_delimited_xdf(&text, None)?;
+                                let mem_guard = lock_or_err(&state.memory, "memory")?;
+                                let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+                                let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+                                let sig_opt = mem_guard.as_ref().map(|mem| {
+                                    hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+                                    kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
+                                });
+                                let new_def_maps = definitions_to_workspace_maps(&defs);
+                                let merged_maps = super::rom::merge_preserving_non_definition_maps(
+                                    new_def_maps,
+                                    &maps_guard,
+                                );
+                                *maps_guard = merged_maps.clone();
+                                let confirmations_opt = mem_guard
+                                    .as_ref()
+                                    .zip(inspection.compatibility_report.as_ref())
+                                    .map(|(mem, compat)| {
+                                        super::rom::compute_workspace_map_confirmations(
+                                            mem.as_slice(),
+                                            &defs,
+                                            &item.input.file_name,
+                                            item.input.bytes.as_deref().unwrap_or(&[]),
+                                            compat,
+                                            kivi_scanner::confidence_provenance::SourceAuthorityTier::TierC,
+                                        )
+                                    });
+                                xdf_details = Some(build_xdf_workspace_payload_with_safety(
+                                    &defs,
+                                    merged_maps,
+                                    sig_opt,
+                                    inspection.verification.clone(),
+                                    inspection.identity_verification.clone(),
+                                    inspection.compatibility_report.clone(),
+                                    confirmations_opt,
+                                ));
+                                *xdf_defs_guard = Some(defs);
+                                state.bump_maps();
+                                Ok(())
+                            }
+                            SmartFileKind::A2l => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
+                                import_a2l_definitions_inner(&text, base_opt, true, state).map(|_| ())
+                            }
+                            SmartFileKind::Damos => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
+                                import_damos_definitions_inner(&text, base_opt, true, state).map(|_| ())
+                            }
+                            SmartFileKind::KpPack => {
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
+                                parse_kp_file_inner(&item.bytes, true, state).map(|_| ())
+                            }
+                            SmartFileKind::EcuXml => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
+                                parse_ecu_xml_inner(&text, true, state).map(|_| ())
+                            }
+                            SmartFileKind::EcuIni => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
+                                xdf_details = None;
+                                parse_ecu_ini_inner(&text, &[], true, state).map(|_| ())
+                            }
+                            _ => Err(format!("Unsupported definition format for '{}'", item.input.file_name)),
+                        }
                     }
-                    SmartFileKind::Damos => {
-                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                        xdf_details = None;
-                        import_damos_definitions_inner(&text, base_opt, true, state).map(|_| ())
-                    }
-                    SmartFileKind::KpPack => {
-                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                        xdf_details = None;
-                        parse_kp_file_inner(&item.bytes, true, state).map(|_| ())
-                    }
-                    SmartFileKind::EcuXml => {
-                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                        xdf_details = None;
-                        parse_ecu_xml_inner(&text, true, state).map(|_| ())
-                    }
-                    SmartFileKind::EcuIni => {
-                        *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                        xdf_details = None;
-                        parse_ecu_ini_inner(&text, &[], true, state).map(|_| ())
-                    }
-                    _ => Err(format!("Unsupported definition format for '{}'", item.input.file_name)),
                 };
                 match res {
                     Ok(()) => {
@@ -705,6 +856,8 @@ pub async fn import_files_batch_smart_inner(
         signature_match,
         xdf_details,
         password_required_file_name,
+        identity_verification: final_identity,
+        compatibility_report: final_compatibility,
     })
 }
 

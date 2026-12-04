@@ -5,6 +5,7 @@ pub(super) fn scan_bosch_siemens_1d_structs(
     rom: &[u8],
     kept_ranges: &[(usize, usize)],
     include_8bit: bool,
+    axis_pool: &[BlindV2Axis],
     occupied: &mut [bool],
 ) -> Vec<BlindV2Candidate> {
     const TILE_BYTES: usize = 64 * 1024;
@@ -43,6 +44,33 @@ pub(super) fn scan_bosch_siemens_1d_structs(
         cand: BlindV2Candidate,
     }
 
+    // Spatial page index over `axis_pool` so Pattern B avoids an O(rom.len() * axis_pool.len()) scan on 4-8 MiB ROMs.
+    const BUCKET_SHIFT: usize = 12;
+    let num_buckets = rom.len().div_ceil(1 << BUCKET_SHIFT);
+    let mut axis_buckets: Vec<Vec<usize>> = vec![Vec::new(); num_buckets];
+    for (idx, ax) in axis_pool.iter().enumerate() {
+        if ax.length <= 6 {
+            continue;
+        }
+        let ax_end = ax
+            .offset
+            .saturating_add(ax.length.saturating_mul(ax.elem_bytes));
+        let pair_end = if ax.length >= 24 {
+            ax_end.saturating_add(ax.length.saturating_mul(ax.elem_bytes))
+        } else {
+            ax_end
+        };
+        let cov_start = ax.offset.saturating_add(1);
+        let cov_end = pair_end.min(rom.len());
+        if cov_start < cov_end {
+            let b_first = cov_start >> BUCKET_SHIFT;
+            let b_last = (cov_end - 1) >> BUCKET_SHIFT;
+            for bucket in &mut axis_buckets[b_first..=b_last] {
+                bucket.push(idx);
+            }
+        }
+    }
+
     let mut raw_hits: Vec<Struct1dHit> = tiles
         .par_iter()
         .flat_map_iter(|&(t_start, main_end, dec_end)| {
@@ -55,7 +83,7 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                     let Some(pts) = read_u16(rom, off, le).map(|v| v as usize) else {
                         break;
                     };
-                    if !(4..=48).contains(&pts) {
+                    if !(4..=64).contains(&pts) {
                         continue;
                     }
                     let ax_off = off + 2;
@@ -71,7 +99,12 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                     else {
                         continue;
                     };
-                    if axis_linearity(&ax.values).0 < 0.40 {
+                    let ax_sp = crate::structural_diagnostics::analyze_axis_spacing(&ax.values, 2, false);
+                    if ax_sp.is_coincidental_counter
+                        || (ax_sp.linearity < 0.40
+                            && ax_sp.spacing_kind
+                                != crate::structural_diagnostics::AxisSpacingKind::ProgressiveNonUniform)
+                    {
                         continue;
                     }
                     for &(eb, is_signed) in z_tries_16 {
@@ -108,6 +141,7 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                                 quality_score: (pts as f64).sqrt() / (smooth + 0.05) + 12.0,
                                 status: DiscoveryStatus::StructurallySupported,
                                 detection_source: format!("bosch_siemens_1d_struct({label})"),
+                                diagnostics: Default::default(),
                             },
                         });
                         matched = true;
@@ -130,7 +164,20 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                 }
                 let pts = rom[off8] as usize;
                 let mut matched = false;
-                if (6..=48).contains(&pts) {
+                let inside_longer_axis = (6..=64).contains(&pts)
+                    && axis_buckets.get(off8 >> BUCKET_SHIFT).is_some_and(|bucket| {
+                        bucket.iter().any(|&ax_idx| {
+                            let ax = &axis_pool[ax_idx];
+                            let ax_end = ax.offset + ax.length * ax.elem_bytes;
+                            let pair_end = ax_end + ax.length * ax.elem_bytes;
+                            (ax.length > pts && ax.offset < off8 && ax_end > off8)
+                                || (ax.length >= 24
+                                    && ax.length > pts * 3
+                                    && off8 >= ax_end
+                                    && off8 < pair_end)
+                        })
+                    });
+                if (6..=64).contains(&pts) && !inside_longer_axis {
                     let ax_off = off8 + 1;
                     // B2: 16-bit axis
                     let z16_off = ax_off + pts * 2;
@@ -186,6 +233,7 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                                             detection_source: format!(
                                                 "bosch_siemens_1d_struct(u8hdr_{label})"
                                             ),
+                                            diagnostics: Default::default(),
                                         },
                                     });
                                     matched = true;
@@ -252,6 +300,7 @@ pub(super) fn scan_bosch_siemens_1d_structs(
                                             detection_source: format!(
                                                 "bosch_siemens_1d_struct(u8hdr_{label})"
                                             ),
+                                            diagnostics: Default::default(),
                                         },
                                     });
                                     matched = true;

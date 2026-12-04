@@ -18,6 +18,7 @@ pub struct CliArgs {
     pub worker_plan: Option<PathBuf>,
     pub progress_file: Option<PathBuf>,
     pub preview_html: Option<PathBuf>,
+    pub wait_pid: Option<u32>,
 }
 
 impl CliArgs {
@@ -46,6 +47,11 @@ impl CliArgs {
             }
             if let Some(mode_val) = arg.strip_prefix("--mode=") {
                 out.mode = Some(parse_mode(mode_val)?);
+                idx += 1;
+                continue;
+            }
+            if let Some(pid_val) = arg.strip_prefix("--wait-pid=") {
+                out.wait_pid = Some(parse_wait_pid(pid_val)?);
                 idx += 1;
                 continue;
             }
@@ -92,6 +98,11 @@ impl CliArgs {
                     let v = argv.get(idx).ok_or("--preview-html requires an output HTML path")?;
                     out.preview_html = Some(PathBuf::from(v));
                 }
+                "--wait-pid" => {
+                    idx += 1;
+                    let v = argv.get(idx).ok_or("--wait-pid requires a numeric process ID")?;
+                    out.wait_pid = Some(parse_wait_pid(v)?);
+                }
                 other => return Err(format!("Unknown installer argument: {other}")),
             }
             idx += 1;
@@ -110,9 +121,21 @@ impl CliArgs {
            --no-mime               Skip .kiviproj/.xdf/.ols/.a2l associations\n  \
            --skip-sha256           Skip embedded payload SHA-256 verification\n  \
            --update                Upgrade preserving shortcuts/preferences\n  \
+           --wait-pid <pid>        Wait for running kiviTuner PID to exit before install\n  \
            --uninstall             Uninstall kiviTuner while keeping user AppData\n  \
            --preview-html <file>   Render setup UI HTML snapshot and exit"
     }
+}
+
+fn parse_wait_pid(value: &str) -> Result<u32, String> {
+    let trimmed = value.trim();
+    let pid = trimmed
+        .parse::<u32>()
+        .map_err(|_| format!("Invalid --wait-pid '{trimmed}' (expected positive integer)"))?;
+    if pid == 0 {
+        return Err("Invalid --wait-pid '0' (expected positive integer)".to_string());
+    }
+    Ok(pid)
 }
 
 fn parse_mode(value: &str) -> Result<InstallMode, String> {

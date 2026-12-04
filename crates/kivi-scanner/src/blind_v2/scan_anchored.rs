@@ -359,6 +359,14 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                 if stripe_penalty_u64(raw_bits, cols) < 0.5 {
                                     continue;
                                 }
+                                if cell_bytes == 1
+                                    && data_start.saturating_add(rows * cols) <= rom.len()
+                                    && crate::structural_diagnostics::is_ascii_banner_bytes(
+                                        &rom[data_start..data_start + rows * cols],
+                                    )
+                                {
+                                    continue;
+                                }
 
                                 let score = composite_quality_score(&ScoreInputs {
                                     rows,
@@ -398,6 +406,7 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                                     quality_score: score,
                                     status: DiscoveryStatus::StructurallySupported,
                                     detection_source: source_tag.clone(),
+                                    diagnostics: Default::default(),
                                 };
                                 let replace = match &best {
                                     None => true,

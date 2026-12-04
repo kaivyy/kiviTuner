@@ -507,7 +507,9 @@ impl A2lDocument {
     /// `COMPU_METHOD`s into unified `kivi_defs::model::Definitions`.
     pub fn to_definitions(&self, translator: Option<&MemoryAddressTranslator>) -> kivi_defs::model::Definitions {
         use kivi_core::types::{DType, Endian};
-        use kivi_defs::model::{AxisDef, AxisSource, ConstantDef, Definitions, MapDef, Scaling};
+        use kivi_defs::model::{
+            AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, MapDef, Scaling,
+        };
 
         let a2l_dtype = |dt: Option<&str>| -> DType {
             match dt {
@@ -607,6 +609,11 @@ impl A2lDocument {
                                 .collect();
                             let fix_dt = infer_fix_axis_dtype(ax, rl, prefer_y, &a2l_dtype);
                             let fix_end = to_endian(ax.byte_order.or(ch.byte_order));
+                            let fix_prov = if scaled_vals.is_empty() {
+                                AxisProvenance::Missing
+                            } else {
+                                AxisProvenance::Fixed
+                            };
                             return Some(AxisDef {
                                 address: 0,
                                 length: if scaled_vals.is_empty() {
@@ -619,6 +626,7 @@ impl A2lDocument {
                                 scaling: ax_scaling,
                                 values: scaled_vals,
                                 source: AxisSource::External,
+                                provenance: fix_prov,
                                 labels,
                                 ..Default::default()
                             });
@@ -673,6 +681,11 @@ impl A2lDocument {
                             scaling: ax_scaling,
                             values: Vec::new(),
                             source,
+                            provenance: if ax_addr > 0 {
+                                AxisProvenance::RomBacked
+                            } else {
+                                AxisProvenance::Missing
+                            },
                             ..Default::default()
                         })
                     };
@@ -713,6 +726,9 @@ impl A2lDocument {
                                         if let Some(ref mut xa) = x_axis {
                                             if xa.address == 0 && xa.source == AxisSource::InternalPure {
                                                 xa.address = cursor;
+                                                if cursor > 0 {
+                                                    xa.provenance = AxisProvenance::RomBacked;
+                                                }
                                             }
                                             cursor = cursor.saturating_add(xa.length.saturating_mul(xa.dtype.byte_size()));
                                         }
@@ -721,6 +737,9 @@ impl A2lDocument {
                                         if let Some(ref mut ya) = y_axis {
                                             if ya.address == 0 && ya.source == AxisSource::InternalPure {
                                                 ya.address = cursor;
+                                                if cursor > 0 {
+                                                    ya.provenance = AxisProvenance::RomBacked;
+                                                }
                                             }
                                             cursor = cursor.saturating_add(ya.length.saturating_mul(ya.dtype.byte_size()));
                                         }

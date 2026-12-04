@@ -197,6 +197,11 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
             }
             setCacheVersion((v) => v + 1);
           })
+          .catch((err) => {
+            if (gen === pageGenRef.current) {
+              console.warn('Hex window read failed:', err);
+            }
+          })
           .finally(() => {
             if (inflightRef.current.get(pageIdx) === gen) {
               inflightRef.current.delete(pageIdx);
@@ -226,6 +231,11 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
               map.delete(oldestKey);
             }
             setCacheVersion((v) => v + 1);
+          })
+          .catch((err) => {
+            if (gen === pageGenRef.current) {
+              console.warn('Hex window read failed:', err);
+            }
           })
           .finally(() => {
             if (origInflightRef.current.get(pageIdx) === gen) {
@@ -372,7 +382,16 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
       return;
     }
     const seq = ++searchSeqRef.current;
-    const res = await bridgeSearchRomPattern(pattern, 0, 512, data);
+    let res;
+    try {
+      res = await bridgeSearchRomPattern(pattern, 0, 512, data);
+    } catch (err) {
+      if (seq === searchSeqRef.current) {
+        setSearchHits([]);
+        setSearchMessage(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
     if (seq !== searchSeqRef.current) return;
     setSearchHits(res.offsets);
     setSearchHitIdx(0);
@@ -650,7 +669,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                               setEditingCell(null);
                             }
                           }}
-                          className={`${cellWidthClass} min-w-0 shrink-0 rounded border border-kiviAccent bg-kiviBg text-center text-[11px] font-bold text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent`}
+                          className={`${cellWidthClass} min-w-[4.5rem] w-auto px-1 shrink-0 rounded border border-kiviAccent bg-kiviBg text-center text-[11px] font-bold text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent`}
                         />
                       );
                     }

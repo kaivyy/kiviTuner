@@ -155,6 +155,64 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                                 table.axes.insert(axis.id.clone(), axis);
                             } else if let Some(ref mut func) = current_function {
                                 func.axes.insert(axis.id.clone(), axis);
+                            } else if let Some(ref mut constant) = current_constant {
+                                if axis.id.is_empty() || axis.id == "z" {
+                                    if axis.has_embedded_data {
+                                        if axis.address_explicit || constant.address == 0 {
+                                            constant.address = axis.address;
+                                        }
+                                        constant.bits = axis.bits;
+                                        constant.flags = axis.flags;
+                                    } else if constant.bits == 8 && axis.bits != 8 {
+                                        constant.bits = axis.bits;
+                                    }
+                                    if !axis.equation.is_empty()
+                                        && (axis.equation != "X" || constant.equation == "X")
+                                    {
+                                        constant.equation = axis.equation;
+                                    }
+                                    if !axis.unit.is_empty() && constant.unit.is_empty() {
+                                        constant.unit = axis.unit;
+                                    }
+                                    if axis.decimals != 2 && constant.decimals == 2 {
+                                        constant.decimals = axis.decimals;
+                                    }
+                                    if axis.output_type != 1 && constant.output_type == 1 {
+                                        constant.output_type = axis.output_type;
+                                    }
+                                    if axis.min_val.is_some() && constant.min_val.is_none() {
+                                        constant.min_val = axis.min_val;
+                                    }
+                                    if axis.max_val.is_some() && constant.max_val.is_none() {
+                                        constant.max_val = axis.max_val;
+                                    }
+                                    if axis.fine_step.is_some() && constant.fine_step.is_none() {
+                                        constant.fine_step = axis.fine_step;
+                                    }
+                                    if axis.coarse_step.is_some() && constant.coarse_step.is_none() {
+                                        constant.coarse_step = axis.coarse_step;
+                                    }
+                                    if axis.data_type.is_some() && constant.data_type.is_none() {
+                                        constant.data_type = axis.data_type;
+                                    }
+                                    if axis.unit_type.is_some() && constant.unit_type.is_none() {
+                                        constant.unit_type = axis.unit_type;
+                                    }
+                                    for mv in axis.math_vars {
+                                        if !constant.math_vars.iter().any(|existing| existing.id == mv.id) {
+                                            constant.math_vars.push(mv);
+                                        }
+                                    }
+                                    if !axis.da_link_id.is_empty() && constant.da_link_id.is_empty() {
+                                        constant.da_link_id = axis.da_link_id;
+                                    }
+                                    if axis.base_flags != 0 {
+                                        constant.base_flags |= axis.base_flags;
+                                    }
+                                    if axis.vis_level != 0 && constant.vis_level == 0 {
+                                        constant.vis_level = axis.vis_level;
+                                    }
+                                }
                             }
                         }
                     }
@@ -214,6 +272,11 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                         }
                     }
                     b"XDFCONSTANT" => {
+                        if current_axis.is_some() {
+                            return Err(XdfError::Validation(
+                                "unclosed <XDFAXIS> element before </XDFCONSTANT>".to_string(),
+                            ));
+                        }
                         if let Some(constant) = current_constant.take() {
                             let (dtype, endian, _) =
                                 parse_type_flags(constant.flags, constant.bits);

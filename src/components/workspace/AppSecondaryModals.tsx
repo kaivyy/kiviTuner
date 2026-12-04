@@ -1,7 +1,12 @@
 import React, { lazy } from 'react';
 import type { SelectionRange } from '../editor';
+import type {
+  AnalysisExecutionMode,
+  DefinitionCompatibilityReport,
+} from '../../lib/confidenceProvenanceContract';
 import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
 import type { DetailedContentVerdict } from '../../lib/pairVerifyLocal';
+import type { IdentityVerification } from '../../lib/romIdentityLocal';
 import type { SmartBatchImportOutcome, SmartImportFileInput } from '../../lib/smartImport';
 import { isDesktopApp, type DiffRegion } from '../../lib/tauriBridge';
 import { useMapStore, type MapStoreState } from '../../stores/useMapStore';
@@ -70,6 +75,7 @@ export interface AppSecondaryModalsProps {
   setIsCatalogueOpen: React.Dispatch<React.SetStateAction<boolean>>;
   isFlashPanelOpen: boolean;
   setIsFlashPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  flashPanelTab?: 'flash' | 'diagnostics';
   romData: Uint8Array | null;
   loadRomBuffer: MapStoreState['loadRomBuffer'];
   isDiffModalOpen: boolean;
@@ -148,6 +154,9 @@ export interface AppSecondaryModalsProps {
     verdict: DetailedContentVerdict | null;
     signatureMatch?: SignatureMatchResult | null;
     passwordRequiredFileName?: string | null;
+    identityVerification?: IdentityVerification | null;
+    compatibilityReport?: DefinitionCompatibilityReport | null;
+    analysisMode?: AnalysisExecutionMode;
   } | null;
   setPendingSmartConfirm: React.Dispatch<
     React.SetStateAction<{
@@ -156,6 +165,9 @@ export interface AppSecondaryModalsProps {
       verdict: DetailedContentVerdict | null;
       signatureMatch?: SignatureMatchResult | null;
       passwordRequiredFileName?: string | null;
+      identityVerification?: IdentityVerification | null;
+      compatibilityReport?: DefinitionCompatibilityReport | null;
+      analysisMode?: AnalysisExecutionMode;
     } | null>
   >;
   smartConfirmBusy: boolean;
@@ -172,6 +184,7 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
   setIsCatalogueOpen,
   isFlashPanelOpen,
   setIsFlashPanelOpen,
+  flashPanelTab = 'flash',
   romData,
   loadRomBuffer,
   isDiffModalOpen,
@@ -251,6 +264,7 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
             isOpen={isFlashPanelOpen}
             onClose={() => setIsFlashPanelOpen(false)}
             rom={romData}
+            initialTab={flashPanelTab}
             onDumped={async (bytes, baseAddress) => {
               await loadRomBuffer(bytes, undefined, {
                 label: `ECU Dump @ 0x${baseAddress.toString(16).toUpperCase()}`,
@@ -446,6 +460,9 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
             verdict={pendingSmartConfirm.verdict}
             signatureMatch={pendingSmartConfirm.signatureMatch ?? null}
             passwordRequiredFileName={pendingSmartConfirm.passwordRequiredFileName ?? null}
+            identityVerification={pendingSmartConfirm.identityVerification ?? null}
+            compatibilityReport={pendingSmartConfirm.compatibilityReport ?? null}
+            analysisMode={pendingSmartConfirm.analysisMode ?? 'desktop_ipc'}
             busy={smartConfirmBusy}
             onCancel={() => {
               setPendingSmartConfirm(null);

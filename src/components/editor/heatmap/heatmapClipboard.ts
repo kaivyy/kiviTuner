@@ -129,11 +129,13 @@ export function formatHeatmapCellValue(
   decimals: number,
   baseMatrix?: number[][],
   rawVal?: number,
-  dtype?: DType
+  dtype?: DType,
+  engVal?: number | null
 ): string {
   switch (displayMode) {
     case 'raw_hex': {
       const src = rawVal !== undefined && Number.isFinite(rawVal) ? rawVal : val;
+      if (!Number.isFinite(src)) return '--';
       if (dtype === 'f32') {
         const buf = new ArrayBuffer(4);
         const dv = new DataView(buf);
@@ -161,23 +163,29 @@ export function formatHeatmapCellValue(
     }
     case 'raw_dec': {
       const src = rawVal !== undefined && Number.isFinite(rawVal) ? rawVal : val;
+      if (!Number.isFinite(src)) return '--';
       return dtype === 'f32' ? String(src) : `${Math.round(src)}`;
     }
     case 'delta': {
-      const baseVal = baseMatrix?.[r]?.[c] ?? val;
-      const delta = val - baseVal;
+      if (engVal === null || !Number.isFinite(val)) return '--';
+      const baseVal = baseMatrix?.[r]?.[c];
+      const base = baseVal !== undefined && Number.isFinite(baseVal) ? baseVal : val;
+      const delta = val - base;
       const sign = delta > 0 ? '+' : '';
       return `${sign}${delta.toFixed(decimals)}`;
     }
     case 'percent_delta': {
-      const baseVal = baseMatrix?.[r]?.[c] ?? val;
-      const delta = val - baseVal;
-      const pct = baseVal !== 0 ? (delta / Math.abs(baseVal)) * 100 : delta !== 0 ? 100 : 0;
+      if (engVal === null || !Number.isFinite(val)) return '--';
+      const baseVal = baseMatrix?.[r]?.[c];
+      const base = baseVal !== undefined && Number.isFinite(baseVal) ? baseVal : val;
+      const delta = val - base;
+      const pct = base !== 0 ? (delta / Math.abs(base)) * 100 : delta !== 0 ? 100 : 0;
       const sign = pct > 0 ? '+' : '';
       return `${sign}${pct.toFixed(1)}%`;
     }
     case 'engineering':
     default:
+      if (engVal === null || !Number.isFinite(val)) return '--';
       return val.toFixed(decimals);
   }
 }

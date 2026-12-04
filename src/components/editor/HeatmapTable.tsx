@@ -21,10 +21,13 @@ import {
 } from './smoothingPreview';
 import {
   computeMapInterpolation,
+  evaluateMapInterpolationSupport,
   resolveAxisBreakpoints,
   type InterpolatableMap,
   type MapInterpolationState,
 } from './mapInterpolation';
+import { effectiveAxisProvenance } from '../../lib/xdf/xdfHelpers';
+import { isAxisRomWithinBounds } from '../../lib/matrixRom';
 import { getLinkedSlavesForMaster } from '../../lib/coupledMaps';
 import { createZHistogramState } from '../../lib/telemetryHistogram';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
@@ -43,7 +46,7 @@ import { useHeatmapStatsAndToast } from './heatmap/useHeatmapStatsAndToast';
 import { useHeatmapTelemetryHistogram } from './heatmap/useHeatmapTelemetryHistogram';
 import { useHeatmapDisplayView } from './heatmap/useHeatmapDisplayView';
 import { useHeatmapCellEdit } from './heatmap/useHeatmapCellEdit';
-import { useHeatmapActions } from './heatmap/useHeatmapActions';
+import { useHeatmapActions, type HeatmapWriteOutcome } from './heatmap/useHeatmapActions';
 import { useHeatmapKeyboard } from './heatmap/useHeatmapKeyboard';
 import { createHitTracerState } from '../../lib/hitTracerModel';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
@@ -63,9 +66,11 @@ export interface HeatmapTableProps {
   tableId?: string;
   correlatedCell?: CellCoordinate | null;
   matrix: number[][];
+  engineeringMatrix?: Array<Array<number | null>> | null;
   baseMatrix?: number[][];
   rawMatrix?: number[][];
   dtype?: DType;
+  romSize?: number;
   cellDisplayMode?: CellDisplayMode;
   palette?: TablePalette;
   xLabels?: (string | number)[];
@@ -82,9 +87,15 @@ export interface HeatmapTableProps {
   disableArbitraryInput?: boolean;
   selectedRange?: SelectionRange | null;
   onSelectRange?: (range: SelectionRange | null) => void;
-  onChangeMatrix: (newMatrix: number[][]) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onPatchRawCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onChangeMatrix: (newMatrix: number[][]) => Promise<boolean | void> | boolean | void;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
+  onPatchRawCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
   onCellDisplayModeChange?: (mode: CellDisplayMode) => void;
   onPaletteChange?: (palette: TablePalette) => void;
   /** Active ROM bytes for the checksum panel. `null` disables the panel. */
@@ -93,8 +104,8 @@ export interface HeatmapTableProps {
   enableSmoothingPreview?: boolean;
   /**
    * Engineering axis breakpoints from the map definition, used for the
-   * read-only interpolation query. When an axis is `null` the backend falls
-   * back to cell indices, and the panel labels its inputs accordingly.
+   * read-only physical interpolation query. Missing or invalid axes disable
+   * physical interpolation rather than silently falling back to cell indices.
    */
   interpolationAxes?: {
     x: number[] | null;
@@ -109,8 +120,9 @@ export interface HeatmapTableProps {
     label?: string
   ) => Promise<boolean> | void;
   actionRef?: React.RefObject<HeatmapTableHandle | null>;
-  onRevertToOriginal?: (selection?: SelectionRange | null) => void;
+  onRevertToOriginal?: (selection?: SelectionRange | null) => HeatmapWriteOutcome;
   onEditMapProperties?: () => void;
+  conversionError?: string | null;
   diagnosticNotice?: string | null;
   fillHeight?: boolean;
 }
@@ -120,15 +132,17 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   tableId,
   correlatedCell: propCorrelatedCell,
   matrix,
+  engineeringMatrix = null,
   baseMatrix,
   rawMatrix,
   dtype,
+  romSize,
   cellDisplayMode: propCellDisplayMode,
   palette: propPalette,
   xLabels,
   yLabels,
-  xAxisName = 'TPS / Load',
-  yAxisName = 'RPM',
+  xAxisName = 'X',
+  yAxisName = 'Y',
   unit = 'Raw',
   decimals = 1,
   readOnly = false,
@@ -153,11 +167,13 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   actionRef,
   onRevertToOriginal,
   onEditMapProperties,
+  conversionError = null,
   diagnosticNotice = null,
   fillHeight = false,
 }) => {
   const numRows = matrix.length;
   const numCols = matrix[0]?.length ?? 0;
+  const effectiveRomSize = romSize ?? checksumRom?.length;
 
   const activeCorrelation = useCorrelationStore((s) => s.activeCorrelation);
   const targetTableId = useCorrelationStore((s) => s.targetTableId);
@@ -295,10 +311,16 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
 
   useEffect(() => {
     setInterpState(null);
+    setInterpPending(false);
     setInterpX('');
     setInterpY('');
     interpRequestRef.current += 1;
-  }, [tableId]);
+    setEditingCell(null);
+    setEditingHeader(null);
+    setAnchorCell(null);
+    setCursorCell(null);
+    setSelection(null);
+  }, [tableId, setSelection]);
 
   const [editingCell, setEditingCell] = useState<{ r: number; c: number; value: string } | null>(null);
   const [isPercentModalOpen, setIsPercentModalOpen] = useState<boolean>(false);
@@ -375,8 +397,51 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
       cols: numCols,
       xAxisValues: interpolationAxes?.x ?? null,
       yAxisValues: interpolationAxes?.y ?? null,
+      xAxisRawSequence: xAxisDef?.values ?? null,
+      yAxisRawSequence: yAxisDef?.values ?? null,
+      xAxisConversionError: xAxisDef?.conversion_error ?? null,
+      yAxisConversionError: yAxisDef?.conversion_error ?? null,
+      xAxisProvenance: xAxisDef
+        ? effectiveAxisProvenance(xAxisDef)
+        : interpolationAxes?.x
+          ? 'fixed'
+          : 'missing',
+      yAxisProvenance: yAxisDef
+        ? effectiveAxisProvenance(yAxisDef)
+        : interpolationAxes?.y
+          ? 'fixed'
+          : 'missing',
+      xAxisStateReason: xAxisDef?.state_reason ?? null,
+      yAxisStateReason: yAxisDef?.state_reason ?? null,
+      xAxisLabelsFromRom: xAxisDef?.labels_from_rom ?? null,
+      yAxisLabelsFromRom: yAxisDef?.labels_from_rom ?? null,
+      xAxisAddress: xAxisDef?.address ?? null,
+      yAxisAddress: yAxisDef?.address ?? null,
+      xAxisInBounds:
+        xAxisDef && effectiveRomSize !== undefined && effectiveRomSize > 0
+          ? isAxisRomWithinBounds(xAxisDef, effectiveRomSize)
+          : null,
+      yAxisInBounds:
+        yAxisDef && effectiveRomSize !== undefined && effectiveRomSize > 0
+          ? isAxisRomWithinBounds(yAxisDef, effectiveRomSize)
+          : null,
+      matrixConversionError: conversionError ?? null,
     }),
-    [numRows, numCols, interpolationAxes?.x, interpolationAxes?.y]
+    [
+      numRows,
+      numCols,
+      interpolationAxes?.x,
+      interpolationAxes?.y,
+      xAxisDef,
+      yAxisDef,
+      effectiveRomSize,
+      conversionError,
+    ]
+  );
+
+  const interpDisabledReason = useMemo(
+    () => evaluateMapInterpolationSupport(interpMapShape),
+    [interpMapShape]
   );
 
   const {
@@ -417,6 +482,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     dispRows,
     dispCols,
     dispMatrix,
+    dispEngineeringMatrix,
     dispBaseMatrix,
     dispRawMatrix,
     dispPreviewMatrix,
@@ -438,8 +504,10 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     numCols,
     viewTransposed,
     matrix,
+    engineeringMatrix,
     baseMatrix,
     rawMatrix,
+    romSize: effectiveRomSize,
     previewMatrix,
     histogramGrid: histogramState.grid,
     xLabels,
@@ -464,6 +532,8 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     displayMode,
     decimals,
     readOnly,
+    romSize: effectiveRomSize,
+    conversionError,
     viewTransposed,
     activeMapMeta,
     disableArbitraryInput,
@@ -556,6 +626,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   const {
     canUseLsbStep,
     activeStepSize,
+    guardEngineeringWrite,
     handleStepAdjust,
     handleOuterInterpolate,
     handleFlipH,
@@ -588,6 +659,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     dispSelection,
     viewTransposed,
     readOnly,
+    conversionError,
     decimals,
     selection,
     activeSelection,
@@ -624,6 +696,9 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     isSetConstantOpen,
     editingCell,
     readOnly,
+    conversionError,
+    displayMode,
+    onGuardEngineeringAction: guardEngineeringWrite,
     numRows,
     dispRows,
     dispCols,
@@ -704,6 +779,10 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   );
 
   const handleRunInterpolation = useCallback(async () => {
+    if (interpDisabledReason) {
+      setInterpState({ kind: 'unsupported-axis', message: interpDisabledReason });
+      return;
+    }
     const x = Number(interpX);
     const y = Number(interpY);
     const requestId = ++interpRequestRef.current;
@@ -712,7 +791,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     if (requestId !== interpRequestRef.current) return;
     setInterpState(result);
     setInterpPending(false);
-  }, [interpX, interpY, interpMapShape, matrix, tableId]);
+  }, [interpDisabledReason, interpX, interpY, interpMapShape, matrix, tableId]);
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [tableScrollTop, setTableScrollTop] = useState(0);
@@ -798,15 +877,18 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onChangeInterpY={setInterpY}
         interpPending={interpPending}
         interpState={interpState}
+        interpDisabledReason={interpDisabledReason}
         onRunInterpolation={() => void handleRunInterpolation()}
       />
 
       <HeatmapToolbar
         title={title}
+        tableId={tableId}
         unit={unit}
         numRows={dispRows}
         numCols={dispCols}
         readOnly={readOnly}
+        conversionError={conversionError}
         coupledCount={coupledCount}
         syncPeerCount={syncPeerInfo.count}
         lookupTitle={lookupTable?.title || lookupTable?.id || null}
@@ -859,14 +941,14 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         onMirrorLR={handleMirrorLR}
         onTransposeSelection={handleTransposeSelection}
         onOpenPercentModal={() => {
-          if (!readOnly) setIsPercentModalOpen(true);
+          if (!readOnly && !guardEngineeringWrite()) setIsPercentModalOpen(true);
         }}
         onRevertToOriginal={handleRevertSelection}
         onEditMapProperties={onEditMapProperties}
         onCopyTSV={handleCopyTSV}
         onPasteTSV={() => handlePasteTSV()}
         onOpenPasteSpecial={() => {
-          if (!readOnly) setIsPasteSpecialOpen(true);
+          if (!readOnly && !guardEngineeringWrite()) setIsPasteSpecialOpen(true);
         }}
         onChangeDisplayMode={setDisplayMode}
         onChangePalette={setPalette}
@@ -900,6 +982,9 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         unit={unit}
         decimals={decimals}
         readOnly={readOnly}
+        conversionError={conversionError}
+        onGuardEngineeringAction={guardEngineeringWrite}
+        showToast={showToast}
         lookupTable={lookupTable}
         disableLookupArbitrary={Boolean(disableArbitraryInput || activeMapMeta?.disable_arbitrary_input)}
         activeSelection={activeSelection}
@@ -928,6 +1013,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         virtualStartRow={virtualStartRow}
         virtualEndRow={virtualEndRow}
         dispMatrix={dispMatrix}
+        dispEngineeringMatrix={dispEngineeringMatrix}
         dispBaseMatrix={dispBaseMatrix}
         dispRawMatrix={dispRawMatrix}
         dispPreviewMatrix={dispPreviewMatrix}
@@ -975,6 +1061,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         handlePasteSpecial={handlePasteSpecial}
         setIsPasteSpecialOpen={setIsPasteSpecialOpen}
         isAxisRescaleOpen={isAxisRescaleOpen}
+        romSize={effectiveRomSize}
         xAxisDef={xAxisDef}
         yAxisDef={yAxisDef}
         xLabels={xLabels}

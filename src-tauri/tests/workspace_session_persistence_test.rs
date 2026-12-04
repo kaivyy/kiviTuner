@@ -1,0 +1,383 @@
+use kivituner::commands::{
+    close_rom_document_inner, create_savepoint_inner, get_rom_session_summary_inner,
+    list_map_annotations_inner, list_savepoints_inner, open_rom_document_bytes_inner,
+    parse_xdf_content_inner, patch_rom_bytes_inner, project_commit_snapshot_inner,
+    project_list_snapshots_inner, restore_savepoint_inner, set_map_annotation_inner,
+    set_rom_base_address_inner, switch_rom_document_inner, ByteWriteInput,
+};
+use kivituner::workspace_session::{
+    clear_workspace_recent_roms_in_dir, restore_workspace_session_in_dir,
+    save_workspace_session_if_hydrated_in_dir, save_workspace_session_in_dir,
+    PersistedDocumentTabsSnapshot, PersistedWorkspaceTab, RecentRomRecord,
+    WorkspaceUiSessionSnapshot,
+};
+use kivituner::AppState;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+const MINIMAL_XDF: &str = r#"<?xml version="1.0" encoding="utf-8"?>
+<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <deftitle>Test Persistence XDF</deftitle>
+  </XDFHEADER>
+  <XDFTABLE uniqueid="0x101">
+    <title>Fuel Main</title>
+    <XDFAXIS id="x">
+      <EMBEDDEDDATA mmedelementsizebits="8" mmedmajorstridebits="0" />
+      <indexcount>4</indexcount>
+      <units>RPM</units>
+      <LABEL index="0" value="1000" />
+      <LABEL index="1" value="2000" />
+      <LABEL index="2" value="3000" />
+      <LABEL index="3" value="4000" />
+      <MATH equation="X"><VAR id="X"/></MATH>
+    </XDFAXIS>
+    <XDFAXIS id="y">
+      <EMBEDDEDDATA mmedelementsizebits="8" mmedmajorstridebits="0" />
+      <indexcount>2</indexcount>
+      <units>Load</units>
+      <LABEL index="0" value="20" />
+      <LABEL index="1" value="80" />
+      <MATH equation="X"><VAR id="X"/></MATH>
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="8" mmedrowcount="2" mmedcolcount="4" />
+      <indexcount>2</indexcount>
+      <MATH equation="X"><VAR id="X"/></MATH>
+    </XDFAXIS>
+  </XDFTABLE>
+</XDFFORMAT>"#;
+
+fn temp_dir(prefix: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "kivi_ws_session_{prefix}_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn multi_rom_workspace_session_roundtrips_with_edits_xdf_savepoints_and_recent_roms() {
+    let session_dir = temp_dir("roundtrip");
+    let src_state = AppState::default();
+
+    let mut rom_a_stock = vec![0xAAu8; 4096];
+    for i in 0..8 {
+        rom_a_stock[0x100 + i] = (i as u8) + 10;
+    }
+    let sum_a = open_rom_document_bytes_inner(
+        None,
+        Some("civic_stage1.bin"),
+        Some(r"C:\Tunes\civic_stage1.bin"),
+        &rom_a_stock,
+        &src_state,
+    )
+    .expect("open rom A");
+    let doc_a = sum_a.active_doc_id.expect("doc A id");
+
+    set_rom_base_address_inner(Some(0x80000), &src_state).expect("set base A");
+    let maps_a = parse_xdf_content_inner(MINIMAL_XDF, &src_state).expect("parse XDF");
+    assert_eq!(maps_a.len(), 1);
+    let sp_a = create_savepoint_inner(Some("Before WOT fuel trim"), &src_state)
+        .expect("create savepoint");
+    patch_rom_bytes_inner(
+        &[ByteWriteInput {
+            offset: 0x100,
+            bytes: vec![0xFE, 0xFD],
+        }],
+        Some("Trim idle cells"),
+        &src_state,
+    )
+    .expect("patch rom A");
+    let commit_a = project_commit_snapshot_inner("Stage 1 trim", &src_state).expect("commit A");
+    set_map_annotation_inner(&maps_a[0].id, Some("Tuner"), "Richer idle", &src_state)
+        .expect("annotate A");
+
+    let rom_b_stock = vec![0x55u8; 4096];
+    let sum_b = open_rom_document_bytes_inner(
+        None,
+        Some("integra_backup.bin"),
+        Some(r"C:\Tunes\integra_backup.bin"),
+        &rom_b_stock,
+        &src_state,
+    )
+    .expect("open rom B");
+    let doc_b = sum_b.active_doc_id.expect("doc B id");
+    set_rom_base_address_inner(Some(0x10000), &src_state).expect("set base B");
+    patch_rom_bytes_inner(
+        &[ByteWriteInput {
+            offset: 0x40,
+            bytes: vec![0x99],
+        }],
+        Some("Fan threshold bump"),
+        &src_state,
+    )
+    .expect("patch rom B");
+    set_map_annotation_inner("fan_ctrl", Some("Tuner"), "Lower fan on", &src_state)
+        .expect("annotate B");
+
+    let mut tabs_by_doc_id = BTreeMap::new();
+    tabs_by_doc_id.insert(
+        doc_a.clone(),
+        PersistedDocumentTabsSnapshot {
+            tabs: vec![PersistedWorkspaceTab {
+                id: format!("map:{}", maps_a[0].id),
+                kind: "map-table".to_string(),
+                title: "Fuel Main".to_string(),
+                doc_id: Some(doc_a.clone()),
+                map_id: Some(maps_a[0].id.clone()),
+                pinned: Some(false),
+                closable: Some(true),
+            }],
+            active_tab_id: Some(format!("map:{}", maps_a[0].id)),
+            split_tab_id: None,
+            split_ratio: 0.55,
+        },
+    );
+    tabs_by_doc_id.insert(
+        doc_b.clone(),
+        PersistedDocumentTabsSnapshot {
+            tabs: vec![PersistedWorkspaceTab {
+                id: "tool:waveform".to_string(),
+                kind: "waveform".to_string(),
+                title: "2D Waveform".to_string(),
+                doc_id: Some(doc_b.clone()),
+                map_id: None,
+                pinned: Some(false),
+                closable: Some(true),
+            }],
+            active_tab_id: Some("tool:waveform".to_string()),
+            split_tab_id: None,
+            split_ratio: 0.52,
+        },
+    );
+
+    let mut doc_meta = BTreeMap::new();
+    doc_meta.insert(
+        doc_a.clone(),
+        serde_json::json!({ "selectedMapId": maps_a[0].id, "checksumStatus": "valid" }),
+    );
+    doc_meta.insert(
+        doc_b.clone(),
+        serde_json::json!({ "selectedMapId": null, "checksumStatus": null }),
+    );
+
+    let ui_snapshot = WorkspaceUiSessionSnapshot {
+        recent_roms: vec![
+            RecentRomRecord {
+                id: "path:C:\\Tunes\\integra_backup.bin".to_string(),
+                label: "integra_backup.bin".to_string(),
+                file_path: Some(r"C:\Tunes\integra_backup.bin".to_string()),
+                size: rom_b_stock.len(),
+                sha256: "b".repeat(64),
+                loaded_at: 200,
+            },
+            RecentRomRecord {
+                id: "path:C:\\Tunes\\civic_stage1.bin".to_string(),
+                label: "civic_stage1.bin".to_string(),
+                file_path: Some(r"C:\Tunes\civic_stage1.bin".to_string()),
+                size: rom_a_stock.len(),
+                sha256: "a".repeat(64),
+                loaded_at: 100,
+            },
+        ],
+        tabs_by_doc_id,
+        doc_meta,
+    };
+
+    save_workspace_session_in_dir(&src_state, Some(ui_snapshot.clone()), &session_dir)
+        .expect("save session");
+
+    let history_raw =
+        std::fs::read_to_string(session_dir.join("history.json")).expect("read history.json");
+    assert!(!history_raw.is_empty());
+
+    // Restore into a fresh backend AppState (simulating app restart / relaunch after update)
+    let dst_state = AppState::default();
+    let restored = restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore ok")
+        .expect("restored Some");
+
+    assert_eq!(restored.session.active_doc_id.as_deref(), Some(doc_b.as_str()));
+    assert_eq!(restored.session.documents.len(), 2);
+    assert_eq!(restored.session.base_address, Some(0x10000));
+    assert!(restored.session.undo.can_undo);
+    assert_eq!(restored.recent_roms.len(), 2);
+    assert_eq!(restored.tabs_by_doc_id[&doc_a].split_ratio, 0.55);
+    assert_eq!(restored.tabs_by_doc_id[&doc_b].tabs[0].id, "tool:waveform");
+    assert_eq!(
+        restored.doc_meta[&doc_a]["checksumStatus"],
+        serde_json::json!("valid")
+    );
+    assert_eq!(restored.annotations.len(), 1);
+
+    // Switching back to parked doc A must recover its ROM bytes, original stock, base addr, XDF defs, commits, savepoint, and annotations
+    let switched_a = switch_rom_document_inner(&doc_a, &dst_state).expect("switch to doc A");
+    assert_eq!(switched_a.active_doc_id.as_deref(), Some(doc_a.as_str()));
+    assert_eq!(switched_a.base_address, Some(0x80000));
+    assert_eq!(switched_a.map_count, 1);
+    assert!(switched_a.undo.can_undo);
+    let commits = project_list_snapshots_inner(&dst_state).expect("list commits");
+    assert_eq!(commits.len(), 1);
+    assert_eq!(commits[0].id, commit_a.commit.id);
+    let savepoints = list_savepoints_inner(&dst_state).expect("list savepoints");
+    assert_eq!(savepoints.len(), 1);
+    assert_eq!(savepoints[0].id, sp_a.id);
+    let anns = list_map_annotations_inner(&dst_state).expect("list annotations");
+    assert_eq!(anns.len(), 1);
+    assert_eq!(anns[0].note, "Richer idle");
+
+    // Restoring savepoint on restored doc A succeeds and restores exact pre-patch stock bytes
+    let sp_outcome = restore_savepoint_inner(&sp_a.id, &dst_state).expect("restore savepoint");
+    assert_eq!(sp_outcome.byte_len, rom_a_stock.len());
+
+    // Opening another document allocates rom-3 cleanly (never collides with restored rom-1 / rom-2)
+    let sum_c = open_rom_document_bytes_inner(
+        None,
+        Some("new_doc.bin"),
+        None,
+        &vec![0x77u8; 2048],
+        &dst_state,
+    )
+    .expect("open third doc");
+    assert_eq!(sum_c.active_doc_id.as_deref(), Some("rom-3"));
+
+    // Closing doc A and saving removes orphaned doc A blobs from blobs/
+    close_rom_document_inner(&doc_a, &dst_state).expect("close doc A");
+    save_workspace_session_in_dir(&dst_state, None, &session_dir).expect("re-save session");
+    let live_blobs: usize = std::fs::read_dir(session_dir.join("blobs"))
+        .expect("read blobs dir")
+        .filter_map(|e| e.ok())
+        .count();
+    assert!(live_blobs >= 2 && live_blobs <= 4);
+
+    // Restoring when live docs already exist in AppState must NOT overwrite live state
+    let before_summary = get_rom_session_summary_inner(&dst_state).expect("summary");
+    let no_overwrite = restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore when live ok")
+        .expect("returns live summary");
+    assert_eq!(no_overwrite.session.active_doc_id, before_summary.active_doc_id);
+    assert_eq!(no_overwrite.session.documents.len(), before_summary.documents.len());
+
+    // Clear recent ROMs persists empty recent_roms across subsequent restore
+    clear_workspace_recent_roms_in_dir(&dst_state, &session_dir).expect("clear recent");
+    let fresh_after_clear = AppState::default();
+    let after_clear = restore_workspace_session_in_dir(&fresh_after_clear, &session_dir)
+        .expect("restore after clear")
+        .expect("docs still present");
+    assert!(after_clear.recent_roms.is_empty());
+
+    let _ = std::fs::remove_dir_all(&session_dir);
+}
+
+#[test]
+fn corrupt_blob_skips_broken_document_without_losing_healthy_history() {
+    let session_dir = temp_dir("corrupt_blob");
+    let src_state = AppState::default();
+
+    open_rom_document_bytes_inner(None, Some("healthy.bin"), None, &vec![0x11u8; 1024], &src_state)
+        .expect("open healthy");
+    open_rom_document_bytes_inner(None, Some("broken.bin"), None, &vec![0x22u8; 1024], &src_state)
+        .expect("open broken");
+
+    let ui = WorkspaceUiSessionSnapshot {
+        recent_roms: vec![RecentRomRecord {
+            id: "sha:test".to_string(),
+            label: "healthy.bin".to_string(),
+            file_path: None,
+            size: 1024,
+            sha256: "c".repeat(64),
+            loaded_at: 10,
+        }],
+        ..Default::default()
+    };
+    save_workspace_session_in_dir(&src_state, Some(ui), &session_dir).expect("save session");
+
+    // Corrupt every blob belonging to broken.bin (bytes 0x22)
+    for entry in std::fs::read_dir(session_dir.join("blobs")).unwrap().flatten() {
+        let data = std::fs::read(entry.path()).unwrap();
+        if data.first() == Some(&0x22u8) {
+            std::fs::write(entry.path(), vec![0x99u8; 1024]).unwrap();
+        }
+    }
+
+    let dst_state = AppState::default();
+    let restored = restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore tolerates corrupt doc blob")
+        .expect("healthy doc + recent_roms remain");
+
+    assert_eq!(restored.session.documents.len(), 1);
+    assert_eq!(restored.session.documents[0].label, "healthy.bin");
+    assert_eq!(restored.recent_roms.len(), 1);
+
+    let _ = std::fs::remove_dir_all(&session_dir);
+}
+
+#[test]
+fn pre_hydration_shutdown_guard_and_restore_doc_and_savepoint_caps_hold() {
+    let session_dir = temp_dir("caps_and_guard");
+    let src_state = AppState::default();
+    let rom = vec![0x33u8; 2048];
+    open_rom_document_bytes_inner(None, Some("cap_test.bin"), None, &rom, &src_state)
+        .expect("open cap_test");
+    for i in 0..65 {
+        create_savepoint_inner(Some(&format!("SP {i}")), &src_state).expect("create savepoint");
+    }
+    assert_eq!(list_savepoints_inner(&src_state).unwrap().len(), 64);
+
+    save_workspace_session_in_dir(&src_state, None, &session_dir).expect("save baseline");
+
+    // Empty pre-hydrated AppState must NOT overwrite existing history.json on early close
+    let unhydrated = AppState::default();
+    let saved = save_workspace_session_if_hydrated_in_dir(&unhydrated, &session_dir)
+        .expect("guard returns Ok(false)");
+    assert!(!saved, "unhydrated AppState must skip shutdown overwrite");
+
+    // Inject >MAX_PERSISTED_DOCS (35) and >MAX_SAVEPOINTS_PER_DOC (66) into history.json
+    let raw_json = std::fs::read_to_string(session_dir.join("history.json")).expect("read json");
+    let mut parsed: serde_json::Value = serde_json::from_str(&raw_json).expect("parse history");
+    let docs_arr = parsed["documents"].as_array().expect("documents array").clone();
+    let base_doc = docs_arr[0].clone();
+    let sp_arr = base_doc["savepoints"].as_array().expect("savepoints array").clone();
+    assert_eq!(sp_arr.len(), 64);
+    let mut inflated_sps = sp_arr.clone();
+    for extra in 64..66 {
+        let mut s = sp_arr[0].clone();
+        s["id"] = serde_json::Value::String(format!("sp-extra-{extra}"));
+        inflated_sps.push(s);
+    }
+    let mut inflated_docs = Vec::new();
+    for i in 1..=35 {
+        let mut d = base_doc.clone();
+        d["id"] = serde_json::Value::String(format!("rom-{i}"));
+        d["label"] = serde_json::Value::String(format!("cap_{i}.bin"));
+        if i == 1 {
+            d["savepoints"] = serde_json::Value::Array(inflated_sps.clone());
+        } else {
+            d["savepoints"] = serde_json::Value::Array(Vec::new());
+        }
+        inflated_docs.push(d);
+    }
+    parsed["documents"] = serde_json::Value::Array(inflated_docs);
+    parsed["active_doc_id"] = serde_json::Value::String("rom-1".to_string());
+    std::fs::write(
+        session_dir.join("history.json"),
+        serde_json::to_string(&parsed).expect("serialize inflated"),
+    )
+    .expect("write inflated");
+
+    let dst_state = AppState::default();
+    let restored = restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore capped")
+        .expect("Some restored");
+    assert_eq!(restored.session.documents.len(), 32);
+    assert_eq!(list_savepoints_inner(&dst_state).unwrap().len(), 64);
+
+    let _ = std::fs::remove_dir_all(&session_dir);
+}

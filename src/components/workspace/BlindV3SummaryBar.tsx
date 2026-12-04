@@ -1,14 +1,27 @@
-import React, { useRef } from 'react';
-import { AlertTriangle, BookOpen, Download, FolderPlus, ShieldCheck, Trash2 } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookOpen,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  FolderPlus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import type { AnalysisExecutionMode } from '../../lib/confidenceProvenanceContract.ts';
 import type {
   BlindAutoWorkspaceReport,
   BlindExportFormat,
   RulepackSummaryDto,
 } from '../../lib/bridge/scannerV3Bridge';
+import { useMapStore } from '../../stores/useMapStore';
+import { EvidenceProvenanceDrawer } from '../common/EvidenceProvenanceDrawer';
 
 interface BlindV3SummaryBarProps {
   report: BlindAutoWorkspaceReport | null;
   rulepackSummary: RulepackSummaryDto | null;
+  executionMode?: AnalysisExecutionMode;
   isBusy: boolean;
   onLoadFullProject: () => void;
   onExport: (format: BlindExportFormat) => void;
@@ -19,6 +32,7 @@ interface BlindV3SummaryBarProps {
 export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
   report,
   rulepackSummary,
+  executionMode,
   isBusy,
   onLoadFullProject,
   onExport,
@@ -26,6 +40,11 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
   onClearCustomRules,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [showProvenance, setShowProvenance] = useState(false);
+  const storeExecutionMode = useMapStore((s) => s.executionMode);
+  const effectiveExecutionMode = executionMode ?? storeExecutionMode;
+  const confSummary = report?.core.confirmation_summary ?? null;
+  const mcuAssessment = report?.core.mcu_assessment ?? null;
   const summary = report?.core.rulepack ?? rulepackSummary?.summary ?? null;
   const customCount = summary?.custom_rules ?? 0;
   const bundledCount = summary?.bundled_v3_rules ?? 0;
@@ -46,6 +65,16 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
             V3:{bundledCount}
             {customCount > 0 ? ` + Custom:${customCount}` : ''}
           </span>
+        </div>
+      )}
+
+      {summary?.custom_rules_error && (
+        <div
+          data-testid="blind-v3-custom-rules-error"
+          className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-1.5 py-1 text-[9px] text-kiviWarn"
+          title={summary.custom_rules_error}
+        >
+          Custom rulepack ignored: {summary.custom_rules_error}
         </div>
       )}
 
@@ -72,6 +101,48 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
               {report.checksum_summary.status_label}
             </span>
           </div>
+
+          {(confSummary || mcuAssessment) && (
+            <div className="space-y-1.5 rounded border border-kiviBorder/70 bg-kiviSurface p-1.5 text-[9.5px]">
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                {confSummary ? (
+                  <span data-testid="blind-v3-confirmation-summary" className="text-kiviSecondary tabular-nums">
+                    Conf {confSummary.confirmed_count} | Prob {confSummary.probable_count} | Amb{' '}
+                    {confSummary.ambiguous_count} | Unk {confSummary.unknown_count}
+                    {confSummary.contradicted_count > 0
+                      ? ` | Contr ${confSummary.contradicted_count}`
+                      : ''}
+                  </span>
+                ) : (
+                  <span className="text-kiviSecondary">MCU Provenance Available</span>
+                )}
+                {mcuAssessment && (
+                  <button
+                    type="button"
+                    data-testid="btn-toggle-blindv3-provenance"
+                    aria-expanded={showProvenance}
+                    onClick={() => setShowProvenance((prev) => !prev)}
+                    className="inline-flex cursor-pointer items-center gap-0.5 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 text-[9px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    <span>{showProvenance ? 'Hide MCU' : 'MCU Provenance'}</span>
+                    {showProvenance ? (
+                      <ChevronUp className="h-2.5 w-2.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-2.5 w-2.5" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
+              </div>
+              {showProvenance && mcuAssessment && (
+                <EvidenceProvenanceDrawer
+                  title="Blind Auto V3 MCU Provenance"
+                  subtitle={`${report.core.priors.fingerprint.family} (${report.core.priors.arch})`}
+                  mcuAssessment={mcuAssessment}
+                  executionMode={effectiveExecutionMode}
+                />
+              )}
+            </div>
+          )}
 
           {report.checksum_summary.rsa_tprot_warning && (
             <div

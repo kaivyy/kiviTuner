@@ -6,10 +6,32 @@ use kivi_protocol::autotune::{
 use kivi_protocol::correlation::CorrelationStatus;
 use kivi_protocol::model::{TelemetryFrame, TelemetryStatusFlags};
 use kivituner::commands::{
-    compute_autotune_recommendations_inner, correlate_telemetry_inner, load_bin_data_inner,
-    AutoTuneCommandError, AutoTuneRequest, CorrelateTelemetryRequest, CorrelationCommandError,
+    compute_autotune_recommendations_inner, correlate_telemetry_inner, get_datalog_status_inner,
+    get_latest_telemetry_inner, load_bin_data_inner, AutoTuneCommandError, AutoTuneRequest,
+    CorrelateTelemetryRequest, CorrelationCommandError,
 };
 use kivituner::AppState;
+
+async fn poll_until<F, Fut>(
+    timeout: std::time::Duration,
+    step: std::time::Duration,
+    desc: &str,
+    mut cond: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if cond().await {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("Timed out after {timeout:?} waiting for {desc}");
+        }
+        tokio::time::sleep(step).await;
+    }
+}
 
 /// Helper to create a standard 2x2 VE fuel map.
 fn create_test_map(id: &str) -> MapDef {
@@ -155,8 +177,18 @@ async fn test_correlate_telemetry_fallback_to_live_telemetry() {
         .await
         .expect("bench connect failed");
 
-    // Wait for at least one frame from virtual bench
-    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    // Poll boundedly until at least one live frame is cached in TelemetryManager
+    poll_until(
+        std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(10),
+        "live virtual bench telemetry frame",
+        || async {
+            get_latest_telemetry_inner(&state)
+                .await
+                .is_ok_and(|f| f.is_some())
+        },
+    )
+    .await;
 
     let req = CorrelateTelemetryRequest {
         table_id: None,
@@ -379,8 +411,18 @@ async fn test_compute_autotune_recommendations_from_datalog_snapshot() {
         .await
         .unwrap();
 
-    // Collect frames for 250ms
-    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    // Collect frames until datalog buffer captures at least 2 samples
+    poll_until(
+        std::time::Duration::from_secs(2),
+        std::time::Duration::from_millis(10),
+        "datalog recording samples (>= 2)",
+        || async {
+            get_datalog_status_inner(&state)
+                .await
+                .is_ok_and(|s| s.sample_count >= 2)
+        },
+    )
+    .await;
     state.datalog.stop_recording(None).await.unwrap();
 
     let req = AutoTuneRequest {

@@ -128,23 +128,34 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
   setAppNotice,
 }) => {
   const updateProgress = useUpdateStore((s) => s.progress);
+  const installOutcome = useUpdateStore((s) => s.installOutcome);
+  const updateError = useUpdateStore((s) => s.error);
   return (
   <>
       {((updateStatus === 'available' && !updateBannerDismissed) ||
         updateStatus === 'downloading' ||
-        updateStatus === 'ready-to-restart') &&
-        updateInfo && (
+        updateStatus === 'ready-to-restart' ||
+        (updateStatus === 'error' && Boolean(updateError))) &&
+        (updateInfo || updateStatus === 'error') && (
           <div
             role="status"
             aria-live="polite"
-            className="kivi-anim-reveal flex flex-wrap items-center justify-between gap-2 border-b border-kiviAccent/30 bg-kiviAccent/10 px-4 py-1 text-xs text-kiviInk"
+            className={`kivi-anim-reveal flex flex-wrap items-center justify-between gap-2 border-b px-4 py-1 text-xs text-kiviInk ${
+              updateStatus === 'error'
+                ? 'border-kiviRed/40 bg-kiviRed/10'
+                : 'border-kiviAccent/30 bg-kiviAccent/10'
+            }`}
           >
             <span>
-              {updateStatus === 'ready-to-restart'
-                ? `kiviTuner v${updateInfo.latestVersion} is ready. Restart to finish updating.`
-                : updateStatus === 'downloading'
-                  ? `Downloading kiviTuner v${updateInfo.latestVersion} (${updateProgress?.percent ?? 0}%)...`
-                  : `New kiviTuner release available: v${updateInfo.latestVersion} (installed v${updateInfo.currentVersion}).`}
+              {updateStatus === 'error'
+                ? `Update failed: ${updateError}`
+                : updateStatus === 'ready-to-restart'
+                  ? installOutcome?.shouldExit
+                    ? `kiviTuner v${updateInfo?.latestVersion ?? ''} installer launched. Closing to apply update...`
+                    : `kiviTuner v${updateInfo?.latestVersion ?? ''} is ready. Restart to finish updating.`
+                  : updateStatus === 'downloading'
+                    ? `Downloading kiviTuner v${updateInfo?.latestVersion ?? ''} (${updateProgress?.percent ?? 0}%)...`
+                    : `New kiviTuner release available: v${updateInfo?.latestVersion ?? ''} (installed v${updateInfo?.currentVersion ?? ''}).`}
             </span>
             <div className="flex items-center gap-2">
               {updateStatus === 'available' && (
@@ -153,6 +164,7 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
                   onClick={() => {
                     if (!isDesktopApp()) {
                       openUpdateModal();
+                      return;
                     }
                     void downloadAndInstallUpdate();
                   }}
@@ -161,13 +173,28 @@ export const AppStatusBanners: React.FC<AppStatusBannersProps> = ({
                   Update &amp; Download
                 </button>
               )}
+              {updateStatus === 'error' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!isDesktopApp()) {
+                      openUpdateModal();
+                      return;
+                    }
+                    void downloadAndInstallUpdate();
+                  }}
+                  className="rounded border border-kiviRed/50 bg-kiviRed/20 px-2.5 py-0.5 text-[11px] font-semibold text-kiviInk hover:opacity-90"
+                >
+                  Retry
+                </button>
+              )}
               {updateStatus === 'ready-to-restart' && (
                 <button
                   type="button"
                   onClick={() => void restartToApplyUpdate()}
                   className="rounded bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white hover:opacity-90"
                 >
-                  Restart Now
+                  {installOutcome?.shouldExit ? 'Exit to Finish Update' : 'Restart Now'}
                 </button>
               )}
               {updateStatus !== 'downloading' && (
@@ -307,9 +334,9 @@ export const AppDetachedWindows: React.FC<AppDetachedWindowsProps> = ({
           detectedCandidates={detectedCandidates}
           onSelectWaveformRange={handleSelectRange}
           onJumpToWaveform={handleJumpToWaveform}
-          onRevertToOriginal={(targetMap, sel) =>
-            void revertMapToOriginal(targetMap, sel ?? null)
-          }
+          onRevertToOriginal={async (targetMap, sel) => {
+            await revertMapToOriginal(targetMap, sel ?? null);
+          }}
           onEditMapProperties={(targetMap) =>
             setMapPropsModal({ open: true, mode: 'edit', map: targetMap })
           }

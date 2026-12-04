@@ -250,8 +250,50 @@ fn suggest_scaling(raw_min: f64, raw_max: f64, rows: usize, cols: usize) -> Sugg
     }
 }
 
+/// Decodes true raw breakpoint values from ROM for an `AxisCandidate`, falling
+/// back to linear interpolation only when out of bounds.
+fn decode_axis_values_from_rom(rom: &[u8], a: &AxisCandidate) -> Vec<f64> {
+    let eb = a.dtype.byte_size();
+    let needed = a.length.saturating_mul(eb);
+    if eb > 0 && a.length > 0 && a.start_addr.saturating_add(needed) <= rom.len() {
+        let le = matches!(a.endian, kivi_core::types::Endian::Little);
+        let mut out = Vec::with_capacity(a.length);
+        for i in 0..a.length {
+            let off = a.start_addr + i * eb;
+            let val = match (a.dtype, le) {
+                (kivi_core::types::DType::U8, _) => rom[off] as f64,
+                (kivi_core::types::DType::I8, _) => (rom[off] as i8) as f64,
+                (kivi_core::types::DType::U16, true) => {
+                    u16::from_le_bytes([rom[off], rom[off + 1]]) as f64
+                }
+                (kivi_core::types::DType::U16, false) => {
+                    u16::from_be_bytes([rom[off], rom[off + 1]]) as f64
+                }
+                (kivi_core::types::DType::I16, true) => {
+                    i16::from_le_bytes([rom[off], rom[off + 1]]) as f64
+                }
+                (kivi_core::types::DType::I16, false) => {
+                    i16::from_be_bytes([rom[off], rom[off + 1]]) as f64
+                }
+                (kivi_core::types::DType::F32, true) => {
+                    f32::from_le_bytes([rom[off], rom[off + 1], rom[off + 2], rom[off + 3]]) as f64
+                }
+                (kivi_core::types::DType::F32, false) => {
+                    f32::from_be_bytes([rom[off], rom[off + 1], rom[off + 2], rom[off + 3]]) as f64
+                }
+                _ => a.min_val + (a.max_val - a.min_val) * i as f64 / (a.length.max(2) - 1) as f64,
+            };
+            out.push(val);
+        }
+        return out;
+    }
+    (0..a.length)
+        .map(|i| a.min_val + (a.max_val - a.min_val) * i as f64 / (a.length.max(2) - 1) as f64)
+        .collect()
+}
+
 /// Converts a discovered 2-D table into a blind table with axes attached.
-fn from_full_table(t: &DiscoveredFullTable, axes: &[AxisCandidate]) -> BlindTable {
+fn from_full_table(rom: &[u8], t: &DiscoveredFullTable, axes: &[AxisCandidate]) -> BlindTable {
     let (cell_bits, little_endian) = match t.data_format {
         MapDataBits::Bits8 => (8u16, false),
         MapDataBits::Bits16(Endianness::LittleEndian) => (16, true),
@@ -293,9 +335,7 @@ fn from_full_table(t: &DiscoveredFullTable, axes: &[AxisCandidate]) -> BlindTabl
                 points: a.length,
                 is_16bit: a.dtype.byte_size() == 2,
                 little_endian: matches!(a.endian, kivi_core::types::Endian::Little),
-                values: (0..a.length)
-                    .map(|i| a.min_val + (a.max_val - a.min_val) * i as f64 / (a.length.max(2) - 1) as f64)
-                    .collect(),
+                values: decode_axis_values_from_rom(rom, a),
                 suggested_name: String::new(),
                 suggested_unit: String::new(),
                 suggested_equation: String::new(),
@@ -383,7 +423,7 @@ pub fn blind_automap(rom: &[u8], opts: &BlindOptions) -> Vec<BlindTable> {
         return Vec::new();
     }
 
-    let axes = detect_axes_with_options(rom, 4, 48, 4.0);
+    let axes = detect_axes_with_options(rom, 4, 64, 4.0);
     let mut tables: Vec<BlindTable> = Vec::new();
 
     let mut found = scan_16bit_tables_auto_endian(rom, &opts.shapes, 0, rom.len());
@@ -395,7 +435,7 @@ pub fn blind_automap(rom: &[u8], opts: &BlindOptions) -> Vec<BlindTable> {
     // step whose absence produced 10 563 candidates for a 1 MiB ROM.
     let kept = apply_memory_interval_nms(found, opts.overlap_threshold);
     for t in &kept {
-        tables.push(from_full_table(t, &axes));
+        tables.push(from_full_table(rom, t, &axes));
     }
 
     if opts.include_curves {
@@ -403,7 +443,7 @@ pub fn blind_automap(rom: &[u8], opts: &BlindOptions) -> Vec<BlindTable> {
             rom,
             &CurveScanOptions {
                 min_points: 4,
-                max_points: 40,
+                max_points: 64,
                 endian: Endian::Big,
                 include_8bit: opts.include_8bit,
                 // Blind auto-mapping is about table recall, and axes are
@@ -419,7 +459,7 @@ pub fn blind_automap(rom: &[u8], opts: &BlindOptions) -> Vec<BlindTable> {
             rom,
             &CurveScanOptions {
                 min_points: 4,
-                max_points: 40,
+                max_points: 64,
                 endian: Endian::Little,
                 include_8bit: false,
                 allow_monotonic: true,
@@ -677,31 +717,38 @@ fn map_v2_axis(ax: &crate::blind_v2::BlindV2Axis, is_suzuki_rh850: bool) -> Blin
 
 /// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads
 /// paired with their semantic [`MapClassification`] using a single prepared ROM classifier cache.
-pub fn blind_v2_candidates_to_tables_classified(
+/// Converts discovered candidates into enriched [`BlindTable`] payloads paired with
+/// their semantic classification and P2-01..P2-03 structural diagnostics.
+pub fn blind_v2_candidates_to_enriched_tables_with_context(
     rom: &[u8],
     candidates: &[crate::blind_v2::BlindV2Candidate],
     db: Option<&crate::map_classifier::MapClassifierDb>,
-) -> Vec<(BlindTable, Option<crate::map_classifier::MapClassification>)> {
+    identity_context: Option<crate::map_classifier::ClassifierIdentityContext>,
+) -> Vec<(
+    BlindTable,
+    Option<crate::map_classifier::MapClassification>,
+    crate::structural_diagnostics::BlindStructureDiagnostics,
+)> {
+    use crate::structural_diagnostics::{cell_byte_offset, AxisUnitProvenance};
+
     let is_suzuki_rh850 = rom.windows(6).any(|w| w == b"32990-")
         || rom.windows(9).any(|w| w == b"ECM-010L0")
         || candidates
             .iter()
             .any(|c| c.detection_source.starts_with("denso_rh850"));
-    let prepared = db.map(|d| crate::map_classifier::prepare_classifier(Some(rom), d));
+    let prepared = db.map(|d| match identity_context {
+        Some(ctx) => crate::map_classifier::prepare_classifier_with_context(Some(rom), d, ctx),
+        None => crate::map_classifier::prepare_classifier(Some(rom), d),
+    });
     let mut out = Vec::with_capacity(candidates.len());
     for cand in candidates {
-        if cand.rows == 0 || cand.cols == 0 {
-            continue;
-        }
-        let span = cand
-            .rows
-            .saturating_mul(cand.cols)
-            .saturating_mul(cand.elem_bytes);
-        if span == 0 || cand.address.saturating_add(span) > rom.len() {
+        if cand.rows == 0 || cand.cols == 0 || cand.elem_bytes == 0 {
             continue;
         }
         let is_float = cand.dtype_label.starts_with("f32");
-        let is_signed = cand.dtype_label.starts_with("i16") || cand.dtype_label == "i8";
+        let is_signed = cand.dtype_label.starts_with("i16")
+            || cand.dtype_label == "i8"
+            || cand.dtype_label.starts_with("i32");
         let mut matrix = Vec::with_capacity(cand.rows);
         let mut raw_min = f64::INFINITY;
         let mut raw_max = f64::NEG_INFINITY;
@@ -710,7 +757,20 @@ pub fn blind_v2_candidates_to_tables_classified(
         for r in 0..cand.rows {
             let mut row_vals = Vec::with_capacity(cand.cols);
             for c in 0..cand.cols {
-                let off = cand.address + (r * cand.cols + c) * cand.elem_bytes;
+                let Some(off) = cell_byte_offset(
+                    cand.address,
+                    cand.rows,
+                    cand.cols,
+                    r,
+                    c,
+                    cand.elem_bytes,
+                    cand.diagnostics.is_column_major,
+                    cand.diagnostics.major_stride_bits,
+                    cand.diagnostics.minor_stride_bits,
+                ) else {
+                    valid = false;
+                    break;
+                };
                 let Some(v) = decode_v2_cell(rom, off, cand.elem_bytes, cand.little_endian, is_float, is_signed)
                 else {
                     valid = false;
@@ -754,8 +814,8 @@ pub fn blind_v2_candidates_to_tables_classified(
             cols: cand.cols,
             cell_bits: (cand.elem_bytes * 8) as u16,
             little_endian: cand.little_endian,
-            major_stride_bits: 0,
-            minor_stride_bits: 0,
+            major_stride_bits: cand.diagnostics.major_stride_bits,
+            minor_stride_bits: cand.diagnostics.minor_stride_bits,
             raw_min,
             raw_max,
             matrix,
@@ -771,8 +831,24 @@ pub fn blind_v2_candidates_to_tables_classified(
             quality_score: cand.quality_score,
         };
 
+        let mut diag = cand.diagnostics.clone();
+        if let (Some(ref mut xd), Some(ref xa)) = (&mut diag.x_axis_diag, &table.x_axis) {
+            if !xa.suggested_unit.is_empty() {
+                xd.unit_provenance = AxisUnitProvenance::HeuristicRangeEstimate;
+            }
+        }
+        if let (Some(ref mut yd), Some(ref ya)) = (&mut diag.y_axis_diag, &table.y_axis) {
+            if !ya.suggested_unit.is_empty() {
+                yd.unit_provenance = AxisUnitProvenance::HeuristicRangeEstimate;
+            }
+        }
+        diag.scaling_is_heuristic = true;
+
         let classification = prepared.as_ref().and_then(|prep| prep.classify(&table));
-        if let Some(cls) = &classification {
+        if let Some(cls) = classification
+            .as_ref()
+            .filter(|c| crate::map_classifier::is_accepted_classification(c))
+        {
             table.label = format!("{} @0x{:06X} ({}x{})", cls.role_name, table.address, table.rows, table.cols);
             if !cls.unit.is_empty()
                 || (cls.factor - 1.0).abs() > 1e-12
@@ -784,13 +860,38 @@ pub fn blind_v2_candidates_to_tables_classified(
                     decimals: cls.decimals,
                     rationale: cls.rationale.clone(),
                 };
+                diag.scaling_is_heuristic = false;
             }
         }
 
-        out.push((table, classification));
+        out.push((table, classification, diag));
     }
-    out.sort_by_key(|(t, _)| t.address);
+    out.sort_by_key(|(t, _, _)| t.address);
     out
+}
+
+/// Converts discovered candidates into enriched [`BlindTable`] payloads paired with
+/// their semantic classification using a caller-supplied [`ClassifierIdentityContext`].
+pub fn blind_v2_candidates_to_tables_classified_with_context(
+    rom: &[u8],
+    candidates: &[crate::blind_v2::BlindV2Candidate],
+    db: Option<&crate::map_classifier::MapClassifierDb>,
+    identity_context: Option<crate::map_classifier::ClassifierIdentityContext>,
+) -> Vec<(BlindTable, Option<crate::map_classifier::MapClassification>)> {
+    blind_v2_candidates_to_enriched_tables_with_context(rom, candidates, db, identity_context)
+        .into_iter()
+        .map(|(t, c, _)| (t, c))
+        .collect()
+}
+
+/// Converts discovered [`BlindV2Candidate`] entries into rich [`BlindTable`] structs
+/// paired with their semantic [`MapClassification`] using a single prepared ROM classifier cache.
+pub fn blind_v2_candidates_to_tables_classified(
+    rom: &[u8],
+    candidates: &[crate::blind_v2::BlindV2Candidate],
+    db: Option<&crate::map_classifier::MapClassifierDb>,
+) -> Vec<(BlindTable, Option<crate::map_classifier::MapClassification>)> {
+    blind_v2_candidates_to_tables_classified_with_context(rom, candidates, db, None)
 }
 
 /// Converts [`BlindV2Candidate`] detections back into browsable [`BlindTable`] payloads,

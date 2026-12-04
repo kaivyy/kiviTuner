@@ -43,7 +43,10 @@ fn var_dtype_and_endian(size_bits: u8, flags: u32) -> (DType, Endian) {
 
 fn normalize_uid_match_key(raw: &str) -> String {
     let trimmed = raw.trim();
-    if let Some(hex) = trimmed.strip_prefix("0x").or_else(|| trimmed.strip_prefix("0X")) {
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
         if let Ok(v) = u64::from_str_radix(hex, 16) {
             return format!("num:{v}");
         }
@@ -79,10 +82,6 @@ pub(super) fn rom_reader_callback(
     let flags = u32::from(signed) | (u32::from(lsb_first) << 1);
     let (dt, end) = var_dtype_and_endian(bits, flags);
     mem.read_value(addr, dt, end).map_err(|e| e.to_string())
-}
-
-pub(crate) fn resolve_math_vars(map_def: &MapDef, mem: &MemoryMap) -> HashMap<String, f64> {
-    resolve_math_vars_for_cell(map_def, mem, &[], 0, 0, 0, 0)
 }
 
 pub(super) fn resolve_math_vars_for_cell(
@@ -156,7 +155,9 @@ pub(super) fn eval_linked_map_cell(
     let elem_bytes = target.dtype.byte_size();
     let offset = cell_offset(target, rr, cc, elem_bytes);
     if offset < 0 {
-        return Err(format!("Linked cell ({rr},{cc}) resolves to negative offset"));
+        return Err(format!(
+            "Linked cell ({rr},{cc}) resolves to negative offset"
+        ));
     }
     let off = offset as usize;
     let raw = mem
@@ -174,7 +175,16 @@ pub(super) fn eval_linked_map_cell(
         rom_reader_callback(mem, addr, bits, lsb, signed)
     };
     let that_reader = |sub_uid: &str, tr: usize, tc: usize, sub_pre: bool, next_depth: usize| {
-        eval_linked_map_cell(all_maps, mem, sub_uid, tr, tc, sub_pre, base_offset, next_depth)
+        eval_linked_map_cell(
+            all_maps,
+            mem,
+            sub_uid,
+            tr,
+            tc,
+            sub_pre,
+            base_offset,
+            next_depth,
+        )
     };
     let ctx = EvalContext {
         row: rr,
@@ -231,4 +241,3 @@ pub(crate) fn resolve_cell_ref(
     };
     evaluate_scaling_with_context(eq, raw, &ctx).map_err(|e| e.to_string())
 }
-

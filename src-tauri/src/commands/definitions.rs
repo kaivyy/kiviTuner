@@ -490,6 +490,29 @@ pub fn repair_checksum_workspace(
     })
 }
 
+fn gate_workbench_definitions_if_needed(
+    rom: &[u8],
+    defs: &kivi_defs::model::Definitions,
+    file_name: Option<&str>,
+    force_apply: bool,
+) -> Result<(), String> {
+    if force_apply {
+        return Ok(());
+    }
+    let has_table_or_sig = !defs.maps.is_empty()
+        || !defs.constants.is_empty()
+        || !defs.flags.is_empty()
+        || defs.patches.iter().any(|p| p.is_default_signature);
+    if !has_table_or_sig {
+        return Ok(());
+    }
+    let eval = super::rom::evaluate_definitions_safety_gate(rom, defs, file_name, None);
+    if let Some(reason) = eval.gate_reason {
+        return Err(format!("Blocked unsafe XDF load: {reason}"));
+    }
+    Ok(())
+}
+
 pub fn parse_xdf_full_details_inner(
     xml: &str,
     state: &AppState,
@@ -499,9 +522,14 @@ pub fn parse_xdf_full_details_inner(
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     if let Some(ref mem) = *mem_guard {
+        gate_workbench_definitions_if_needed(mem.as_slice(), &defs, None, false)?;
         kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    *maps_guard = kivi_defs::xdf::definitions_to_workspace_maps(&defs);
+    let workspace_maps = super::rom::merge_preserving_non_definition_maps(
+        kivi_defs::xdf::definitions_to_workspace_maps(&defs),
+        &maps_guard,
+    );
+    *maps_guard = workspace_maps;
     *xdf_defs_guard = Some(defs.clone());
     state.bump_maps();
     Ok(defs)
@@ -601,6 +629,7 @@ pub fn parse_delimited_xdf_cmd(
     content: String,
     delimiter: Option<String>,
     apply_to_workspace: bool,
+    force_apply: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<super::rom::XdfWorkspacePayload, String> {
     let delim_char = delimiter.as_deref().and_then(|s| s.chars().next());
@@ -608,10 +637,27 @@ pub fn parse_delimited_xdf_cmd(
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    if apply_to_workspace {
+        if let Some(ref mem) = *mem_guard {
+            gate_workbench_definitions_if_needed(
+                mem.as_slice(),
+                &defs,
+                None,
+                force_apply.unwrap_or(false),
+            )?;
+        }
+    }
     if let Some(ref mem) = *mem_guard {
         kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    let workspace_maps = kivi_defs::xdf::definitions_to_workspace_maps(&defs);
+    let workspace_maps = if apply_to_workspace {
+        super::rom::merge_preserving_non_definition_maps(
+            kivi_defs::xdf::definitions_to_workspace_maps(&defs),
+            &maps_guard,
+        )
+    } else {
+        kivi_defs::xdf::definitions_to_workspace_maps(&defs)
+    };
     if apply_to_workspace {
         *maps_guard = workspace_maps.clone();
         *xdf_defs_guard = Some(defs.clone());
@@ -629,6 +675,10 @@ pub fn parse_delimited_xdf_cmd(
         include_overrides: defs.include_overrides,
         merges: defs.merges,
         signature_match: None,
+        verification: None,
+        identity_verification: None,
+        compatibility_report: None,
+        map_confirmations: None,
     })
 }
 
@@ -719,6 +769,10 @@ fn payload_from_definitions(
         include_overrides: defs.include_overrides.clone(),
         merges: defs.merges.clone(),
         signature_match,
+        verification: None,
+        identity_verification: None,
+        compatibility_report: None,
+        map_confirmations: None,
     }
 }
 
@@ -743,6 +797,7 @@ pub fn resolve_xdf_includes_cmd(
     base_dir: Option<String>,
     include_files: Option<std::collections::HashMap<String, String>>,
     apply_to_workspace: bool,
+    force_apply: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<XdfResolveIncludesOutcome, String> {
     let canonical_base = base_dir
@@ -777,8 +832,19 @@ pub fn resolve_xdf_includes_cmd(
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-    let payload = payload_from_definitions(&mut defs, mem_guard.as_ref());
     if apply_to_workspace {
+        if let Some(ref mem) = *mem_guard {
+            gate_workbench_definitions_if_needed(
+                mem.as_slice(),
+                &defs,
+                None,
+                force_apply.unwrap_or(false),
+            )?;
+        }
+    }
+    let mut payload = payload_from_definitions(&mut defs, mem_guard.as_ref());
+    if apply_to_workspace {
+        payload.maps = super::rom::merge_preserving_non_definition_maps(payload.maps, &maps_guard);
         *maps_guard = payload.maps.clone();
         *xdf_defs_guard = Some(defs);
         state.bump_maps();
@@ -796,18 +862,27 @@ pub fn preview_xdf_merge_cmd(
     Ok(kivi_defs::xdf::preview_xdf_merge(&target, &incoming))
 }
 
-#[tauri::command]
-pub fn apply_xdf_merge_cmd(
-    incoming_xml: String,
-    source_file: String,
-    selected_ids: Option<Vec<String>>,
+pub fn apply_xdf_merge_inner(
+    incoming_xml: &str,
+    source_file: &str,
+    selected_ids: Option<&[String]>,
     overwrite_existing: bool,
-    state: State<'_, AppState>,
+    force_apply: bool,
+    state: &AppState,
 ) -> Result<XdfApplyMergeOutcome, String> {
-    let incoming = kivi_defs::xdf::parse_xdf_full(&incoming_xml).map_err(|e| e.to_string())?;
+    let incoming = kivi_defs::xdf::parse_xdf_full(incoming_xml).map_err(|e| e.to_string())?;
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+
+    if let Some(ref mem) = *mem_guard {
+        gate_workbench_definitions_if_needed(
+            mem.as_slice(),
+            &incoming,
+            Some(source_file),
+            force_apply,
+        )?;
+    }
 
     let mut target = if let Some(ref stored) = *xdf_defs_guard {
         let mut combined = stored.clone();
@@ -823,11 +898,12 @@ pub fn apply_xdf_merge_cmd(
     let merged_count = kivi_defs::xdf::apply_xdf_merge(
         &mut target,
         &incoming,
-        &source_file,
-        selected_ids.as_deref(),
+        source_file,
+        selected_ids,
         overwrite_existing,
     );
-    let payload = payload_from_definitions(&mut target, mem_guard.as_ref());
+    let mut payload = payload_from_definitions(&mut target, mem_guard.as_ref());
+    payload.maps = super::rom::merge_preserving_non_definition_maps(payload.maps, &maps_guard);
     *maps_guard = payload.maps.clone();
     *xdf_defs_guard = Some(target);
     let rev = state.bump_maps().maps_revision;
@@ -836,4 +912,23 @@ pub fn apply_xdf_merge_cmd(
         payload,
         maps_revision: rev,
     })
+}
+
+#[tauri::command]
+pub fn apply_xdf_merge_cmd(
+    incoming_xml: String,
+    source_file: String,
+    selected_ids: Option<Vec<String>>,
+    overwrite_existing: bool,
+    force_apply: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<XdfApplyMergeOutcome, String> {
+    apply_xdf_merge_inner(
+        &incoming_xml,
+        &source_file,
+        selected_ids.as_deref(),
+        overwrite_existing,
+        force_apply.unwrap_or(false),
+        &state,
+    )
 }

@@ -20,6 +20,7 @@ import {
   checkReportFreshness,
   isTransactionalApplicationSupported,
 } from '../../lib/autotuneEligibility.ts';
+import { evaluateAutoTuneSafetyPolicy } from '../../lib/confidenceProvenanceContract.ts';
 import {
   formatCellRecommendationRow,
   getReviewSummaryStats,
@@ -54,6 +55,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
   const selectedMapId = useMapStore((s) => s.selectedMapId);
   const maps = useMapStore((s) => s.maps);
   const patchActiveMapCells = useMapStore((s) => s.patchActiveMapCells);
+  const compatibilityReport = useMapStore((s) => s.compatibilityReport);
 
   const activeMapDef = useMemo(() => {
     return targetMapDef ?? maps.find((m) => m.id === selectedMapId) ?? null;
@@ -86,6 +88,14 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
   const mutationSupport = useMemo(() => {
     return isTransactionalApplicationSupported();
   }, []);
+
+  // Phase 1D.3 conservative Auto-Tune apply block across all compatibility grades
+  const autoTunePolicy = useMemo(() => {
+    return evaluateAutoTuneSafetyPolicy(
+      compatibilityReport?.grade,
+      compatibilityReport?.action_matrix.force_apply_diagnostic_only
+    );
+  }, [compatibilityReport]);
 
   // Summary metrics
   const stats = useMemo(() => {
@@ -196,7 +206,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
   }, [activeReport, activeMapDef, selectedCoords]);
 
   const handleConfirmCommit = useCallback(async () => {
-    if (!activeMapDef || !commitBatchPreview.ok || isCommitting) return;
+    if (!autoTunePolicy.auto_tune_apply_allowed || !activeMapDef || !commitBatchPreview.ok || isCommitting) return;
     setIsCommitting(true);
     setCommitFeedback(null);
     try {
@@ -316,8 +326,8 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
                   type="button"
                   data-testid="autotune-confirm-commit-btn"
                   onClick={() => void handleConfirmCommit()}
-                  disabled={isCommitting}
-                  className="px-3 py-1.5 rounded-lg bg-kiviGreen/20 hover:bg-kiviGreen/30 text-kiviGreen border border-kiviGreen/50 font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-50"
+                  disabled={!autoTunePolicy.auto_tune_apply_allowed || isCommitting}
+                  className="px-3 py-1.5 rounded-lg bg-kiviGreen/20 hover:bg-kiviGreen/30 text-kiviGreen border border-kiviGreen/50 font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   <Check className="h-3.5 w-3.5" />
                   <span>{isCommitting ? 'Committing…' : 'Confirm & Commit'}</span>
@@ -327,9 +337,9 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
               <button
                 type="button"
                 data-testid="autotune-review-apply-btn"
-                disabled={!mutationSupport.supported || !commitBatchPreview.ok || isCommitting}
+                disabled={!autoTunePolicy.auto_tune_apply_allowed || !mutationSupport.supported || !commitBatchPreview.ok || isCommitting}
                 onClick={() => setConfirmOpen(true)}
-                title={commitBatchPreview.error ?? mutationSupport.blockerReason}
+                title={autoTunePolicy.blocked ? autoTunePolicy.reason : (commitBatchPreview.error ?? mutationSupport.blockerReason)}
                 className="px-3 py-1.5 rounded-lg bg-kiviWarn/15 hover:bg-kiviWarn/25 text-kiviWarn border border-kiviWarn/40 font-semibold cursor-pointer flex items-center gap-1.5 disabled:opacity-45 disabled:cursor-not-allowed"
               >
                 <Check className="h-3.5 w-3.5" />
@@ -357,6 +367,27 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
 
         {/* Alerts & Rejections Banner */}
         <div className="p-4 space-y-3 bg-kiviBg border-b border-kiviBorder">
+          {autoTunePolicy.blocked && (
+            <div
+              data-testid="autotune-phase1d3-policy-banner"
+              role="status"
+              className="p-3 rounded-lg bg-kiviWarn/10 border border-kiviWarn/40 text-kiviWarn text-xs flex items-start gap-2.5"
+            >
+              <ShieldAlert className="h-4 w-4 text-kiviWarn flex-shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <div className="font-semibold">
+                  Auto-Tune Apply Hard-Blocked (Phase 1D.3 Safety Policy)
+                </div>
+                <div className="text-kiviInk">
+                  Grade: <strong>{autoTunePolicy.grade}</strong> | Edit:{' '}
+                  <span>{autoTunePolicy.edit_policy}</span> | Flash:{' '}
+                  <span>{autoTunePolicy.hardware_flash_policy}</span>
+                </div>
+                <div className="text-kiviSecondary">{autoTunePolicy.reason}</div>
+              </div>
+            </div>
+          )}
+
           {!mapEligibility.isEligible && (
             <div className="p-3 rounded-lg bg-kiviRed/10 border border-kiviRed/40 text-kiviRed text-xs flex items-center gap-2.5">
               <ShieldAlert className="h-4 w-4 text-kiviRed flex-shrink-0" />

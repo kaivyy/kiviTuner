@@ -17,6 +17,7 @@ import {
   type SelectionRange,
   type TablePalette,
 } from '../editor';
+import type { HeatmapWriteOutcome } from '../editor/heatmap/useHeatmapActions';
 import { KiviWaveform } from '../waveform';
 import { SplitResizeHandle } from '../layout/SplitResizeHandle';
 import { computeSplitRatio } from '../layout/resizeModel';
@@ -41,7 +42,7 @@ export interface WorkspaceTabContentProps {
   detectedCandidates?: DetectedMapCandidate[];
   onSelectWaveformRange?: (start: number, end: number) => void;
   onJumpToWaveform?: (startAddr: number, endAddr: number) => void;
-  onRevertToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => void;
+  onRevertToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => HeatmapWriteOutcome;
   onEditMapProperties?: (mapDef: MapDef) => void;
   onJumpToHex?: (address: number) => void;
   onRunScanner?: () => void;
@@ -120,14 +121,17 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
 
   const {
     matrix,
+    engineeringMatrix,
     baseMatrix,
     rawMatrix,
     xLabels,
     yLabels,
     xAxisName,
     yAxisName,
+    conversionError,
     diagnosticNotice,
     interpolationAxes,
+    pendingValueSync,
     onChangeMatrix,
     onPatchCells,
     onPatchRawCells,
@@ -135,6 +139,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
   } = useMapMatrix(mapDef);
 
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
+  const effectiveRomSize = romData?.length ?? (romSize > 0 ? romSize : undefined);
 
   if (tab.kind === 'hex') {
     return (
@@ -156,7 +161,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
 
   if (tab.kind === 'waveform') {
     return (
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-2">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-2">
         <KiviWaveform
           data={romData}
           romSize={romSize}
@@ -171,6 +176,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           detectedCandidates={detectedCandidates}
           onSelectRegion={onJumpToWaveform}
           height={360}
+          fillHeight
         />
       </div>
     );
@@ -212,7 +218,9 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           tableId={mapDef.id}
           tableUniqueId={mapDef.unique_id ?? null}
           matrix={matrix}
+          engineeringMatrix={engineeringMatrix}
           baseMatrix={baseMatrix || undefined}
+          rawMatrix={rawMatrix || undefined}
           xLabels={xLabels}
           yLabels={yLabels}
           xAxisName={xAxisName}
@@ -224,6 +232,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
           onChangeMatrix={onChangeMatrix}
           onPatchCells={onPatchCells}
           readOnly={Boolean(mapDef.read_only)}
+          conversionError={conversionError}
           diagnosticNotice={diagnosticNotice}
           palette={effectivePalette}
         />
@@ -248,9 +257,11 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             title={`${mapDef.name} (2D)`}
             tableId={mapDef.id}
             matrix={matrix}
+            engineeringMatrix={engineeringMatrix}
             baseMatrix={baseMatrix || undefined}
             rawMatrix={rawMatrix || undefined}
             dtype={mapDef.dtype}
+            romSize={effectiveRomSize}
             readOnly={Boolean(mapDef.read_only)}
             fineStep={mapDef.fine_step ?? null}
             coarseStep={mapDef.coarse_step ?? null}
@@ -276,6 +287,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             xAxisDef={mapDef.x_axis ?? null}
             yAxisDef={mapDef.y_axis ?? null}
             onPatchAxis={onPatchAxis}
+            conversionError={conversionError}
             diagnosticNotice={diagnosticNotice}
             onCellDisplayModeChange={handleDisplayModeChange}
             onPaletteChange={handlePaletteChange}
@@ -317,7 +329,9 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             tableId={mapDef.id}
             tableUniqueId={mapDef.unique_id ?? null}
             matrix={matrix}
+            engineeringMatrix={engineeringMatrix}
             baseMatrix={baseMatrix || undefined}
+            rawMatrix={rawMatrix || undefined}
             xLabels={xLabels}
             yLabels={yLabels}
             xAxisName={xAxisName}
@@ -329,6 +343,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
             onChangeMatrix={onChangeMatrix}
             onPatchCells={onPatchCells}
             readOnly={Boolean(mapDef.read_only)}
+            conversionError={conversionError}
             diagnosticNotice={diagnosticNotice}
             palette={effectivePalette}
           />
@@ -342,10 +357,13 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto p-3">
         <ScalarFlagEditor
           mapDef={mapDef}
-          value={matrix[0]?.[0] ?? 0}
+          value={engineeringMatrix?.[0]?.[0] ?? (conversionError ? Number.NaN : matrix[0]?.[0] ?? 0)}
           baseValue={baseMatrix?.[0]?.[0] ?? null}
           rawValue={rawMatrix?.[0]?.[0] ?? null}
           readOnly={Boolean(mapDef.read_only)}
+          conversionError={conversionError}
+          diagnosticNotice={diagnosticNotice}
+          pendingValueSync={pendingValueSync}
           fineStep={mapDef.fine_step ?? null}
           coarseStep={mapDef.coarse_step ?? null}
           lookupTable={resolveLookupTableForMap(mapDef, xdfLookupTables)}
@@ -375,9 +393,11 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         title={mapDef.name}
         tableId={mapDef.id}
         matrix={matrix}
+        engineeringMatrix={engineeringMatrix}
         baseMatrix={baseMatrix || undefined}
         rawMatrix={rawMatrix || undefined}
         dtype={mapDef.dtype}
+        romSize={effectiveRomSize}
         readOnly={Boolean(mapDef.read_only)}
         fineStep={mapDef.fine_step ?? null}
         coarseStep={mapDef.coarse_step ?? null}
@@ -403,6 +423,7 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
         xAxisDef={mapDef.x_axis ?? null}
         yAxisDef={mapDef.y_axis ?? null}
         onPatchAxis={onPatchAxis}
+        conversionError={conversionError}
         diagnosticNotice={diagnosticNotice}
         onCellDisplayModeChange={handleDisplayModeChange}
         onPaletteChange={handlePaletteChange}

@@ -131,13 +131,52 @@ fn write_math_tag(
     let _ = writeln!(out, "{indent}</MATH>");
 }
 
+fn provenance_xml_token(prov: crate::model::AxisProvenance) -> &'static str {
+    match prov {
+        crate::model::AxisProvenance::RomBacked => "rom_backed",
+        crate::model::AxisProvenance::Fixed => "fixed",
+        crate::model::AxisProvenance::Virtual => "virtual",
+        crate::model::AxisProvenance::Inferred => "inferred",
+        crate::model::AxisProvenance::Missing => "missing",
+        crate::model::AxisProvenance::Unsupported => "unsupported",
+    }
+}
+
+fn axis_has_exportable_rom_address(ax: &crate::model::AxisDef) -> bool {
+    ax.length > 0
+        && ax.address > 0
+        && matches!(
+            ax.effective_provenance(),
+            crate::model::AxisProvenance::RomBacked | crate::model::AxisProvenance::Inferred
+        )
+}
+
 fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
     let (bits, flags) = dtype_to_flags(spec.dtype, spec.endian, spec.col_major);
     let _ = writeln!(out, "    <XDFAXIS id=\"{}\">", spec.axis_id);
     if let Some(ax) = spec.axis {
+        if spec.axis_id != "z" {
+            let eff_prov = ax.effective_provenance();
+            if eff_prov == crate::model::AxisProvenance::RomBacked && ax.provenance_unverified {
+                let _ = writeln!(
+                    out,
+                    "      <KIVIMETA provenance=\"{}\" verified=\"false\" />",
+                    provenance_xml_token(eff_prov)
+                );
+            } else {
+                let _ = writeln!(
+                    out,
+                    "      <KIVIMETA provenance=\"{}\" />",
+                    provenance_xml_token(eff_prov)
+                );
+            }
+        }
+        let is_rom_backed = axis_has_exportable_rom_address(ax);
         match ax.source {
             crate::model::AxisSource::InternalPure => {
-                let _ = writeln!(out, "      <embedinfo type=\"1\" />");
+                if is_rom_backed {
+                    let _ = writeln!(out, "      <embedinfo type=\"1\" />");
+                }
             }
             crate::model::AxisSource::LinkedFunction => {
                 if let Some(ref lid) = ax.link_obj_id {
@@ -158,7 +197,7 @@ fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
                 }
             }
             crate::model::AxisSource::External => {
-                if spec.axis_id != "z" && ax.address > 0 {
+                if spec.axis_id != "z" && is_rom_backed {
                     let _ = writeln!(out, "      <embedinfo type=\"1\" />");
                 }
             }
@@ -212,13 +251,20 @@ fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
     }
     let _ = writeln!(out, "      <units>{}</units>", xml_escape(&spec.scaling.unit));
     if let Some(ax) = spec.axis {
-        if !ax.labels.is_empty() {
-            for (idx, lbl) in ax.labels.iter().enumerate() {
-                let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{}\" />", xml_escape(lbl));
-            }
-        } else {
-            for (idx, val) in ax.values.iter().enumerate() {
-                let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{val}\" />");
+        let eff_prov = ax.effective_provenance();
+        let suppress_stale_labels = (eff_prov == crate::model::AxisProvenance::RomBacked
+            && (ax.conversion_error.is_some()
+                || ax.state_reason.as_ref().is_some_and(|r| !r.trim().is_empty())))
+            || (ax.labels_from_rom && eff_prov != crate::model::AxisProvenance::RomBacked);
+        if !suppress_stale_labels {
+            if !ax.labels.is_empty() {
+                for (idx, lbl) in ax.labels.iter().enumerate() {
+                    let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{}\" />", xml_escape(lbl));
+                }
+            } else {
+                for (idx, val) in ax.values.iter().enumerate() {
+                    let _ = writeln!(out, "      <LABEL index=\"{idx}\" value=\"{val}\" />");
+                }
             }
         }
     }
@@ -551,7 +597,7 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 dims: None,
                 dtype: fn_def.x_axis.dtype,
                 endian: fn_def.x_axis.endian,
-                address: (fn_def.x_axis.address > 0).then_some(fn_def.x_axis.address),
+                address: axis_has_exportable_rom_address(&fn_def.x_axis).then_some(fn_def.x_axis.address),
                 major_stride_bits: fn_def.x_axis.major_stride_bits,
                 minor_stride_bits: fn_def.x_axis.minor_stride_bits,
                 col_major: false,
@@ -575,7 +621,7 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
                 dims: None,
                 dtype: fn_def.y_axis.dtype,
                 endian: fn_def.y_axis.endian,
-                address: (fn_def.y_axis.address > 0).then_some(fn_def.y_axis.address),
+                address: axis_has_exportable_rom_address(&fn_def.y_axis).then_some(fn_def.y_axis.address),
                 major_stride_bits: fn_def.y_axis.major_stride_bits,
                 minor_stride_bits: fn_def.y_axis.minor_stride_bits,
                 col_major: false,
@@ -634,14 +680,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         }
 
         if let Some(ref x) = m.x_axis {
-            let x_addr = if x.source == crate::model::AxisSource::InternalPure
-                || (x.source == crate::model::AxisSource::External && x.values.is_empty() && x.address > 0)
-                || (x.source != crate::model::AxisSource::LinkedTable && x.source != crate::model::AxisSource::LinkedFunction && x.address > 0)
-            {
-                Some(x.address)
-            } else {
-                None
-            };
+            let x_addr = (!matches!(
+                x.source,
+                crate::model::AxisSource::LinkedTable | crate::model::AxisSource::LinkedFunction
+            ) && axis_has_exportable_rom_address(x))
+            .then_some(x.address);
             write_axis_tag(
                 &mut out,
                 AxisXmlSpec {
@@ -695,14 +738,11 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         }
 
         if let Some(ref y) = m.y_axis {
-            let y_addr = if y.source == crate::model::AxisSource::InternalPure
-                || (y.source == crate::model::AxisSource::External && y.values.is_empty() && y.address > 0)
-                || (y.source != crate::model::AxisSource::LinkedTable && y.source != crate::model::AxisSource::LinkedFunction && y.address > 0)
-            {
-                Some(y.address)
-            } else {
-                None
-            };
+            let y_addr = (!matches!(
+                y.source,
+                crate::model::AxisSource::LinkedTable | crate::model::AxisSource::LinkedFunction
+            ) && axis_has_exportable_rom_address(y))
+            .then_some(y.address);
             write_axis_tag(
                 &mut out,
                 AxisXmlSpec {
@@ -823,6 +863,8 @@ mod tests {
                         decimals: 0,
                     },
                     values: vec![1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0],
+                    source: crate::model::AxisSource::InternalPure,
+                    provenance: crate::model::AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: None,

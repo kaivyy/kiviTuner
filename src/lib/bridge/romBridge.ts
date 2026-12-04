@@ -13,6 +13,9 @@ import {
   parseXdfFull,
   type XdfWorkspacePayload,
 } from '../xdfParser.ts';
+import { verifyTablesDetailedLocal } from '../pairVerifyLocal.ts';
+import { compareIdentityDetailedLocal } from '../romIdentityLocal.ts';
+import { matchDefaultDefSignaturesTs } from '../xdfChecksumPatch.ts';
 
 /**
  * Checks whether the application is running inside a Tauri desktop container.
@@ -23,6 +26,11 @@ export function isDesktopApp(): boolean {
   } catch {
     return false;
   }
+}
+
+export function isMissingTauriHandlerError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
+  return /\b(?:Command\s+\S+\s+not found|unknown command|unhandled(?:\s+command)?)\b/i.test(msg);
 }
 
 /**
@@ -36,7 +44,8 @@ export async function bridgeLoadBinData(
     try {
       return await invoke<BinaryHashes>('load_bin_raw', data);
     } catch (err) {
-      console.warn('Tauri load_bin_raw IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) throw err;
+      console.warn('Tauri load_bin_raw handler unavailable, falling back:', err);
     }
   }
 
@@ -55,25 +64,50 @@ export async function bridgeLoadBinData(
 export async function bridgeParseXdf(
   xml: string,
   fallbackDefs: MapDef[] = [],
-  romData: Uint8Array | null = null
+  romData: Uint8Array | null = null,
+  options?: { fileName?: string; forceApply?: boolean }
 ): Promise<MapDef[]> {
   if (isDesktopApp()) {
     try {
       return await invoke<MapDef[]>('parse_xdf_content', { xml });
     } catch (err) {
-      if (err instanceof Error && /encrypted/i.test(err.message)) {
-        throw err;
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
       }
-      if (typeof err === 'string' && /encrypted/i.test(err)) {
-        throw new Error(err);
-      }
-      console.warn('Tauri parse_xdf_content IPC error, falling back:', err);
+      console.warn('Tauri parse_xdf_content handler unavailable, falling back:', err);
     }
   }
   const defs = parseXdfFull(xml);
   const parsedMaps = definitionsToWorkspaceMaps(defs);
   if (parsedMaps.length === 0 && fallbackDefs.length > 0) {
     return fallbackDefs;
+  }
+  if (romData && romData.length > 0 && !options?.forceApply) {
+    const verification = verifyTablesDetailedLocal(romData, parsedMaps);
+    const identity = compareIdentityDetailedLocal(
+      romData,
+      options?.fileName ?? '',
+      defs.header?.title ?? ''
+    );
+    const sig = defs.patches?.length
+      ? matchDefaultDefSignaturesTs(romData, defs.patches)
+      : null;
+    const unconfirmedWarn =
+      verification.match_level === 'warning' &&
+      identity.status !== 'confirmed' &&
+      !sig?.matched;
+    if (
+      (sig?.has_signatures && !sig.matched) ||
+      identity.status === 'conflict' ||
+      verification.match_level === 'mismatch' ||
+      unconfirmedWarn
+    ) {
+      const reasons: string[] = [];
+      if (sig?.has_signatures && !sig.matched) reasons.push('Default Def Signature mismatch');
+      if (identity.status === 'conflict') reasons.push(identity.conflict_detail ?? 'ECU identity conflict');
+      if (verification.match_level === 'mismatch' || unconfirmedWarn) reasons.push(verification.summary);
+      throw new Error(`Blocked unsafe XDF load: ${reasons.join('; ')}`);
+    }
   }
   return romData ? hydrateMapsAxesFromRom(parsedMaps, romData) : parsedMaps;
 }
@@ -83,21 +117,62 @@ export async function bridgeParseXdf(
  */
 export async function bridgeLoadXdfWorkspace(
   xml: string,
-  romData: Uint8Array | null = null
+  romData: Uint8Array | null = null,
+  options?: { fileName?: string; forceApply?: boolean }
 ): Promise<XdfWorkspacePayload> {
   if (isDesktopApp()) {
     try {
-      return await invoke<XdfWorkspacePayload>('load_xdf_workspace', { xmlContent: xml });
+      return await invoke<XdfWorkspacePayload>('load_xdf_workspace', {
+        xmlContent: xml,
+        fileName: options?.fileName ?? null,
+        forceApply: options?.forceApply ?? false,
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (/encrypted|xml/i.test(msg)) {
-        throw new Error(msg);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
       }
-      console.warn('Tauri load_xdf_workspace IPC error, falling back:', err);
+      console.warn('Tauri load_xdf_workspace handler unavailable, falling back:', err);
     }
   }
   const defs = parseXdfFull(xml);
   const rawMaps = definitionsToWorkspaceMaps(defs);
+  let sig: import('../../types/kivi.ts').SignatureMatchResult | null = null;
+  let verification: import('../pairVerifyLocal.ts').DetailedContentVerdict | null = null;
+  let identity: import('../romIdentityLocal.ts').IdentityVerification | null = null;
+  if (romData && romData.length > 0) {
+    verification = verifyTablesDetailedLocal(romData, rawMaps);
+    identity = compareIdentityDetailedLocal(
+      romData,
+      options?.fileName ?? '',
+      defs.header?.title ?? ''
+    );
+    sig = defs.patches?.length ? matchDefaultDefSignaturesTs(romData, defs.patches) : null;
+    if (!options?.forceApply) {
+      const unconfirmedWarn =
+        verification.match_level === 'warning' &&
+        identity.status !== 'confirmed' &&
+        !sig?.matched;
+      const reasons: string[] = [];
+      if (sig?.has_signatures && !sig.matched) {
+        reasons.push('Default Def Signature check failed against loaded ROM bytes');
+      }
+      if (identity.status === 'conflict') {
+        reasons.push(
+          identity.conflict_detail ?? 'ECU/variant identity conflict between ROM and definition'
+        );
+      }
+      if (verification.match_level === 'mismatch') {
+        reasons.push(`Content verification mismatch (${verification.summary})`);
+      } else if (unconfirmedWarn) {
+        reasons.push(
+          `Content verification warning without confirmed identity/signature (${verification.summary})`
+        );
+      }
+      if (reasons.length > 0) {
+        throw new Error(`Blocked unsafe XDF load: ${reasons.join('; ')}`);
+      }
+    }
+  }
   return {
     maps: romData ? hydrateMapsAxesFromRom(rawMaps, romData) : rawMaps,
     patches: defs.patches ?? [],
@@ -109,7 +184,9 @@ export async function bridgeLoadXdfWorkspace(
     includes: defs.includes,
     include_overrides: defs.include_overrides,
     merges: defs.merges,
-    signature_match: null,
+    signature_match: sig,
+    verification,
+    identity_verification: identity,
   };
 }
 
@@ -121,7 +198,10 @@ export async function bridgeUnloadWorkspaceDefinitions(): Promise<MapDef[] | nul
   try {
     return await invoke<MapDef[]>('unload_workspace_definitions');
   } catch (err) {
-    console.warn('Tauri unload_workspace_definitions IPC error, falling back:', err);
+    if (!isMissingTauriHandlerError(err)) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    console.warn('Tauri unload_workspace_definitions handler unavailable, falling back:', err);
     return null;
   }
 }
@@ -137,7 +217,10 @@ export async function bridgeHydrateWorkspaceAxes(
     try {
       return await invoke<MapDef[]>('hydrate_workspace_axes', { maps });
     } catch (err) {
-      console.warn('Tauri hydrate_workspace_axes IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri hydrate_workspace_axes handler unavailable, falling back:', err);
     }
   }
   return romData ? hydrateMapsAxesFromRom(maps, romData) : maps;
@@ -154,7 +237,10 @@ export async function bridgeExtractMapRawMatrix(
     try {
       return await invoke<number[][]>('extract_map_raw_matrix', { mapDef });
     } catch (err) {
-      console.warn('Tauri extract_map_raw_matrix IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri extract_map_raw_matrix handler unavailable, falling back:', err);
     }
   }
   return romData ? extractRawMatrixFromRom(romData, mapDef) : [];
@@ -171,7 +257,10 @@ export async function bridgeExtractMapMatrix(
     try {
       return await invoke<number[][]>('extract_map_matrix', { mapDef });
     } catch (err) {
-      console.warn('Tauri extract_map_matrix IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri extract_map_matrix handler unavailable, falling back:', err);
     }
   }
   return romData ? extractMatrixFromRom(romData, mapDef) : [];
@@ -179,32 +268,94 @@ export async function bridgeExtractMapMatrix(
 
 export interface BridgeMatrixExtractionResult {
   matrix: number[][];
+  engineeringMatrix: Array<Array<number | null>>;
+  rawMatrix: number[][] | null;
+  failedCells: Array<[number, number]>;
   conversionError: string | null;
 }
 
+interface TauriMatrixExtractionStatusPayload {
+  matrix: number[][];
+  engineering_matrix: Array<Array<number | null>>;
+  raw_matrix: number[][];
+  failed_cells: Array<[number, number]>;
+  conversion_error: string | null;
+}
+
 /**
- * Extracts 2D matrix plus conversion/bounds error status for a given map definition.
- * Unlike {@link bridgeExtractMapMatrix}, propagates scaling/IPC failure reasons explicitly.
+ * Extracts 2D engineering/raw matrices plus explicit conversion/bounds status.
+ * Never places raw ROM values into the engineering matrix when scaling fails.
  */
 export async function bridgeExtractMapMatrixWithStatus(
   mapDef: MapDef,
-  romData: Uint8Array | null
+  romData: Uint8Array | null,
+  allMaps?: MapDef[]
 ): Promise<BridgeMatrixExtractionResult> {
   if (isDesktopApp()) {
     try {
+      const payload = await invoke<TauriMatrixExtractionStatusPayload>(
+        'extract_map_matrix_with_status',
+        { mapDef }
+      );
+      if (payload && Array.isArray(payload.engineering_matrix)) {
+        return {
+          matrix: payload.matrix,
+          engineeringMatrix: payload.engineering_matrix,
+          rawMatrix: payload.raw_matrix,
+          failedCells: payload.failed_cells ?? [],
+          conversionError: payload.conversion_error ?? null,
+        };
+      }
+    } catch (statusErr) {
+      const statusMsg =
+        statusErr instanceof Error
+          ? statusErr.message
+          : typeof statusErr === 'string'
+            ? statusErr
+            : String(statusErr);
+      if (!isMissingTauriHandlerError(statusErr)) {
+        return {
+          matrix: [],
+          engineeringMatrix: [],
+          rawMatrix: null,
+          failedCells: [],
+          conversionError: statusMsg,
+        };
+      }
+    }
+
+    try {
       const matrix = await invoke<number[][]>('extract_map_matrix', { mapDef });
-      return { matrix, conversionError: null };
+      return {
+        matrix,
+        engineeringMatrix: matrix.map((row) => row.map((v) => (Number.isFinite(v) ? v : null))),
+        rawMatrix: null,
+        failedCells: [],
+        conversionError: null,
+      };
     } catch (err) {
       const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
-      if (romData) {
-        return extractMatrixWithStatusFromRom(romData, mapDef);
+      if (romData && isMissingTauriHandlerError(err)) {
+        return extractMatrixWithStatusFromRom(romData, mapDef, allMaps);
       }
-      return { matrix: [], conversionError: msg };
+      return {
+        matrix: [],
+        engineeringMatrix: [],
+        rawMatrix: null,
+        failedCells: [],
+        conversionError: msg,
+      };
     }
   }
   return romData
-    ? extractMatrixWithStatusFromRom(romData, mapDef)
-    : { matrix: [], conversionError: null };
+    ? extractMatrixWithStatusFromRom(romData, mapDef, allMaps)
+    : {
+        matrix: [],
+        engineeringMatrix: [],
+        rawMatrix: null,
+        failedCells: [],
+        conversionError: null,
+      };
 }
 
 /**
@@ -218,7 +369,10 @@ export async function bridgeExtractOriginalMapMatrix(
     try {
       return await invoke<number[][]>('extract_original_map_matrix', { mapDef });
     } catch (err) {
-      console.warn('Tauri extract_original_map_matrix IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri extract_original_map_matrix handler unavailable, falling back:', err);
     }
   }
   return originalRomData ? extractMatrixFromRom(originalRomData, mapDef) : [];
@@ -233,12 +387,8 @@ export async function bridgeUpdateMapMatrix(
   romData: Uint8Array | null
 ): Promise<Uint8Array | null> {
   if (isDesktopApp()) {
-    try {
-      await invoke('update_map_matrix', { mapDef, matrix });
-      return null;
-    } catch (err) {
-      console.warn('Tauri update_map_matrix IPC error, falling back:', err);
-    }
+    await invoke('update_map_matrix', { mapDef, matrix });
+    return null;
   }
   return romData ? writeMatrixToRom(romData, mapDef, matrix) : null;
 }
@@ -251,7 +401,10 @@ export async function bridgeVerifyChecksum(romData: Uint8Array | null): Promise<
     try {
       return await invoke<boolean>('verify_checksum_keihin');
     } catch (err) {
-      console.warn('Tauri verify_checksum_keihin IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri verify_checksum_keihin handler unavailable, falling back:', err);
     }
   }
 
@@ -274,7 +427,10 @@ export async function bridgeFixChecksum(
       const ok = await invoke<boolean>('fix_checksum_keihin');
       return { ok };
     } catch (err) {
-      console.warn('Tauri fix_checksum_keihin IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri fix_checksum_keihin handler unavailable, falling back:', err);
     }
   }
 
@@ -330,7 +486,10 @@ export async function bridgeVerifyRomAgainstReference(
         maxDifferences,
       });
     } catch (err) {
-      console.warn('Tauri verify_rom_against_reference IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri verify_rom_against_reference handler unavailable, falling back:', err);
     }
   }
 
@@ -409,7 +568,10 @@ export async function bridgePlanDifferentialFlash(
         },
       });
     } catch (err) {
-      console.warn('Tauri plan_differential_flash_raw IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri plan_differential_flash_raw handler unavailable, falling back:', err);
     }
   }
 
@@ -549,7 +711,10 @@ export async function bridgeDescribeFlashTarget(
     try {
       return await invoke<FlashTargetReport>('describe_flash_target', { chipId });
     } catch (err) {
-      console.warn('Tauri describe_flash_target IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri describe_flash_target handler unavailable, falling back:', err);
     }
   }
 
@@ -601,7 +766,10 @@ export async function bridgeGetRomBaseAddress(): Promise<number | null> {
     try {
       return await invoke<number | null>('get_rom_base_address');
     } catch (err) {
-      console.warn('Tauri get_rom_base_address IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri get_rom_base_address handler unavailable, falling back:', err);
     }
   }
   return null;
@@ -619,7 +787,10 @@ export async function bridgeSetRomBaseAddress(base: number | null): Promise<bool
       await invoke('set_rom_base_address', { base });
       return true;
     } catch (err) {
-      console.warn('Tauri set_rom_base_address IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri set_rom_base_address handler unavailable, falling back:', err);
     }
   }
   return false;

@@ -285,6 +285,7 @@ pub fn search_rom_pattern_inner(
 
 pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -301,6 +302,7 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
     }
 
     let outcome = undo_guard.undo(mem).map_err(|e| e.to_string())?;
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
     state.bump_rom();
     Ok(UndoRedoOutcome {
         applied: true,
@@ -313,6 +315,7 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
 
 pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -329,6 +332,7 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
     }
 
     let outcome = undo_guard.redo(mem).map_err(|e| e.to_string())?;
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
     state.bump_rom();
     Ok(UndoRedoOutcome {
         applied: true,
@@ -537,6 +541,7 @@ pub fn open_rom_document_bytes_inner(
     let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+    let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
 
     docs_guard.park_active_into_slot(
         &mut mem_guard,
@@ -545,6 +550,7 @@ pub fn open_rom_document_bytes_inner(
         &mut xdf_defs_guard,
         &mut undo_guard,
         &mut commits_guard,
+        &mut savepoints_guard,
     );
 
     let target_id = doc_id
@@ -566,12 +572,14 @@ pub fn open_rom_document_bytes_inner(
         entry.xdf_definitions = None;
         entry.undo.clear();
         entry.project_commits.clear();
+        entry.savepoints.clear_all();
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
         maps_guard.clear();
         *xdf_defs_guard = None;
         undo_guard.clear();
         commits_guard.clear();
+        savepoints_guard.clear_all();
     } else {
         docs_guard.docs.push(RomDocumentEntry {
             id: target_id.clone(),
@@ -583,6 +591,7 @@ pub fn open_rom_document_bytes_inner(
             xdf_definitions: None,
             undo: UndoHistory::default(),
             project_commits: Vec::new(),
+            savepoints: Default::default(),
         });
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
@@ -590,6 +599,7 @@ pub fn open_rom_document_bytes_inner(
         *xdf_defs_guard = None;
         undo_guard.clear();
         commits_guard.clear();
+        savepoints_guard.clear_all();
     }
     docs_guard.active_id = Some(target_id);
     let rev = state.bump_both();
@@ -610,6 +620,7 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
     let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+    let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
 
     let switched = docs_guard.active_id.as_deref() != Some(doc_id);
     if switched {
@@ -625,6 +636,7 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
             &mut xdf_defs_guard,
             &mut undo_guard,
             &mut commits_guard,
+            &mut savepoints_guard,
         );
         let target = &mut docs_guard.docs[target_idx];
         *mem_guard = target.memory.take();
@@ -633,6 +645,7 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
         *xdf_defs_guard = target.xdf_definitions.take();
         *undo_guard = std::mem::take(&mut target.undo);
         *commits_guard = std::mem::take(&mut target.project_commits);
+        *savepoints_guard = std::mem::take(&mut target.savepoints);
         docs_guard.active_id = Some(doc_id.to_string());
     }
     let rev = if switched {
@@ -657,6 +670,7 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
     let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
+    let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
 
     let pos = docs_guard
         .docs
@@ -680,6 +694,7 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
             *xdf_defs_guard = next_doc.xdf_definitions.take();
             *undo_guard = std::mem::take(&mut next_doc.undo);
             *commits_guard = std::mem::take(&mut next_doc.project_commits);
+            *savepoints_guard = std::mem::take(&mut next_doc.savepoints);
             docs_guard.active_id = Some(next_id);
         } else {
             *mem_guard = None;
@@ -688,6 +703,7 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
             *xdf_defs_guard = None;
             undo_guard.clear();
             commits_guard.clear();
+            savepoints_guard.clear_all();
             docs_guard.active_id = None;
         }
     }

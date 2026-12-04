@@ -115,14 +115,20 @@ pub(crate) fn classify_map_semantic(map: &MapDef) -> Option<RoleSpec> {
     if contains_any(&hay, &["fan ", "ect", "coolant", "iat", "thermostat"]) {
         return spec_by_key("temp_comp");
     }
-    if contains_any(&hay, &["exv", "exhaust valve", "set valve", "egr", "pair", "o2 heater"]) {
+    if contains_any(&hay, &["checksum", "vin", "serial", "dtc", "fault code", "diagnostic", "diag_"]) {
+        return None;
+    }
+    if contains_any(&hay, &["exv", "exhaust valve", "set valve", "egr", "pair", "o2 heater", "wgdc", "wastegate"]) {
         return spec_by_key("exhaust_valve");
     }
-    if contains_any(&hay, &["ve ", "volumetric", "airflow", "air mass", "filling"]) {
+    if contains_any(&hay, &["ve ", "main ve", "b0101", "b0102", "volumetric", "airflow", "air mass", "filling", "alpha-n", "smoke limiter"]) {
         return spec_by_key("ve_airflow");
     }
-    if contains_any(&hay, &["fuel", "inj", "pw ", "pulsewidth"]) {
+    if contains_any(&hay, &["fuel", "inj", "pw ", "pulsewidth", "ti_", "cranking", "prime", "driver wish", "fahrerwunsch"]) {
         return spec_by_key("fuel_main");
+    }
+    if contains_any(&hay, &["iga_", "kfzw", "spark", "ign ", "ignition", "advance", "timing", "dwell"]) {
+        return spec_by_key("spark_main");
     }
     None
 }

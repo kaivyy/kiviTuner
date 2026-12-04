@@ -2,31 +2,34 @@ import React, { useEffect, useMemo, useState } from 'react';
 import type { AxisDef } from '../../../types/kivi';
 import { isAxisRomEditable } from '../../../lib/matrixRom';
 import { useAnimatedPresence } from '../../../hooks/useAnimatedPresence';
+import { formatWriteErrorMessage } from '../scalarFlagModel';
 
 interface AxisRescaleDialogProps {
   open: boolean;
   mapTitle: string;
+  romSize?: number;
   xAxisDef?: AxisDef | null;
   yAxisDef?: AxisDef | null;
   xLabels?: (string | number)[];
   yLabels?: (string | number)[];
-  onApply: (axisKind: 'x' | 'y', newBreakpoints: number[], resampleZ: boolean) => Promise<void> | void;
+  onApply: (
+    axisKind: 'x' | 'y',
+    newBreakpoints: number[],
+    resampleZ: boolean
+  ) => Promise<boolean | void> | boolean | void;
   onClose: () => void;
 }
 
-function resolveAxisDraft(axis: AxisDef | null | undefined, labels?: (string | number)[]): number[] {
-  if (!axis || axis.length <= 0) return [];
-  if (axis.values && axis.values.length === axis.length) {
+function resolveAxisDraft(axis: AxisDef | null | undefined): number[] | null {
+  if (!axis || axis.length <= 0) return null;
+  if (
+    axis.values &&
+    axis.values.length === axis.length &&
+    axis.values.every((v) => Number.isFinite(v))
+  ) {
     return [...axis.values];
   }
-  const srcLabels = axis.labels && axis.labels.length === axis.length ? axis.labels : labels;
-  if (srcLabels && srcLabels.length >= axis.length) {
-    return Array.from({ length: axis.length }, (_, i) => {
-      const n = Number(String(srcLabels[i]).trim());
-      return Number.isFinite(n) ? n : i;
-    });
-  }
-  return Array.from({ length: axis.length }, (_, i) => i);
+  return null;
 }
 
 function isStrictlyMonotonic(vals: number[]): boolean {
@@ -43,16 +46,17 @@ function isStrictlyMonotonic(vals: number[]): boolean {
 export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
   open,
   mapTitle,
+  romSize,
   xAxisDef,
   yAxisDef,
-  xLabels,
-  yLabels,
+  xLabels: _xLabels,
+  yLabels: _yLabels,
   onApply,
   onClose,
 }) => {
   const presence = useAnimatedPresence(open, 110);
-  const xEditable = useMemo(() => isAxisRomEditable(xAxisDef), [xAxisDef]);
-  const yEditable = useMemo(() => isAxisRomEditable(yAxisDef), [yAxisDef]);
+  const xEditable = useMemo(() => isAxisRomEditable(xAxisDef, romSize), [xAxisDef, romSize]);
+  const yEditable = useMemo(() => isAxisRomEditable(yAxisDef, romSize), [yAxisDef, romSize]);
 
   const [axisKind, setAxisKind] = useState<'x' | 'y'>('y');
   const [draftValues, setDraftValues] = useState<string[]>([]);
@@ -70,18 +74,29 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
   }, [open, xEditable, yEditable]);
 
   const activeAxis = axisKind === 'x' ? xAxisDef : yAxisDef;
-  const activeLabels = axisKind === 'x' ? xLabels : yLabels;
 
   useEffect(() => {
     if (!open) return;
-    const vals = resolveAxisDraft(activeAxis, activeLabels);
+    const vals = resolveAxisDraft(activeAxis);
+    if (!vals) {
+      setDraftValues([]);
+      setLinearStart('');
+      setLinearEnd('');
+      setResampleZ(false);
+      setErrorMsg(
+        activeAxis?.conversion_error
+          ? `Axis scaling conversion failed (${activeAxis.conversion_error}); axis rescaling is disabled.`
+          : 'ROM axis breakpoints are not hydrated; axis rescaling is disabled.'
+      );
+      return;
+    }
     const dec = Math.max(0, Math.min(4, activeAxis?.scaling?.decimals ?? 0));
     setDraftValues(vals.map((v) => v.toFixed(dec)));
     setLinearStart(vals.length > 0 ? vals[0].toFixed(dec) : '');
     setLinearEnd(vals.length > 1 ? vals[vals.length - 1].toFixed(dec) : '');
     setResampleZ(vals.length > 1 && isStrictlyMonotonic(vals));
     setErrorMsg(null);
-  }, [open, axisKind, activeAxis, activeLabels]);
+  }, [open, axisKind, activeAxis]);
 
   if (!presence.mounted || (!xEditable && !yEditable)) {
     return null;
@@ -116,10 +131,19 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
     setBusy(true);
     setErrorMsg(null);
     try {
-      await onApply(axisKind, nums, resampleZ);
+      const ok = await onApply(axisKind, nums, resampleZ);
+      if (ok === false) {
+        setErrorMsg('Axis update was rejected by validation or ROM bounds check.');
+        return;
+      }
       onClose();
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setErrorMsg(
+        formatWriteErrorMessage(
+          err,
+          'Axis update was rejected by validation or ROM bounds check.'
+        )
+      );
     } finally {
       setBusy(false);
     }
@@ -220,8 +244,9 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
           <button
             type="button"
             data-testid="axis-fill-linear-btn"
+            disabled={busy || draftValues.length === 0}
             onClick={handleFillLinear}
-            className="rounded border border-kiviBorder bg-kiviElevated px-2.5 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviAccent"
+            className="rounded border border-kiviBorder bg-kiviElevated px-2.5 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviAccent disabled:opacity-40"
           >
             Fill Linear
           </button>
@@ -260,7 +285,11 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
         </label>
 
         {errorMsg && (
-          <p className="rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-1.5 text-[11px] text-kiviRed">
+          <p
+            data-testid="axis-rescale-error"
+            role="alert"
+            className="rounded border border-kiviRed/40 bg-kiviRed/10 px-2.5 py-1.5 text-[11px] text-kiviRed"
+          >
             {errorMsg}
           </p>
         )}
@@ -276,7 +305,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
           </button>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || draftValues.length === 0}
             data-testid="axis-rescale-apply"
             className="rounded bg-kiviAccent px-3 py-1 font-semibold text-kiviAccentFg disabled:opacity-50"
           >

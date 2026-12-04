@@ -7,11 +7,13 @@ use super::AppState;
 use kivi_core::hash::BinaryHashes;
 use kivi_core::types::{DType, Endian};
 use kivi_defs::ecu_ini::{export_ecu_ini, parse_ecu_ini};
-use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml};
+use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml_for_rom};
 use kivi_defs::model::{
-    AxisDef, AxisSource, Definitions, MapDef, MapKind, Scaling,
+    AxisDef, AxisProvenance, AxisSource, Definitions, MapDef, MapKind, Scaling,
 };
-use kivi_defs::xdf::{hydrate_maps_axes_from_rom, maps_to_definitions};
+use kivi_defs::xdf::{
+    hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom, maps_to_definitions,
+};
 use kivi_defs::xdf_export::export_xdf_definitions;
 use kivi_formats::bmw_spdaten::{
     export_intel_hex, export_motorola_s3, parse_hex_or_srec, HexSegment,
@@ -31,19 +33,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tauri::State;
 
-fn decode_hex_bytes(hex: &str) -> Result<Vec<u8>, String> {
-    let clean: String = hex.chars().filter(|c| !c.is_whitespace()).collect();
-    if !clean.len().is_multiple_of(2) {
-        return Err("Hex string must contain an even number of nibbles".to_string());
-    }
-    let mut out = Vec::with_capacity(clean.len() / 2);
-    for pair in clean.as_bytes().as_chunks::<2>().0 {
-        let s = std::str::from_utf8(pair).map_err(|e| e.to_string())?;
-        let b = u8::from_str_radix(s, 16).map_err(|e| format!("Invalid hex byte '{s}': {e}"))?;
-        out.push(b);
-    }
-    Ok(out)
-}
+use kivi_core::hex_ingest::decode_hex_bytes;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DefinitionImportSummary {
@@ -173,7 +163,11 @@ pub fn parse_ecu_xml_inner(
     load_into_workspace: bool,
     state: &AppState,
 ) -> Result<DefinitionImportSummary, String> {
-    let mut res = parse_ecu_xml(xml)?;
+    let rom_opt = {
+        let g = super::lock_or_err(&state.memory, "memory")?;
+        g.as_ref().map(|m| m.as_slice().to_vec())
+    };
+    let mut res = parse_ecu_xml_for_rom(xml, rom_opt.as_deref())?;
     commit_maps_if_requested(&mut res.definitions.maps, load_into_workspace, state)?;
     Ok(DefinitionImportSummary {
         format: "ecu_xml".to_string(),
@@ -373,10 +367,15 @@ pub fn ols_project_to_definitions(proj: &OlsProject) -> Definitions {
                 decimals: 2,
             },
             values: Vec::new(),
-            source: if ax.has_pts_address {
+            source: if ax.has_pts_address && ax_addr > 0 {
                 AxisSource::InternalPure
             } else {
                 AxisSource::External
+            },
+            provenance: if ax.has_pts_address && ax_addr > 0 {
+                AxisProvenance::RomBacked
+            } else {
+                AxisProvenance::Missing
             },
             ..Default::default()
         })
@@ -699,7 +698,13 @@ pub fn export_xdf_xml_inner(
     maps: Option<Vec<MapDef>>,
     state: &AppState,
 ) -> Result<String, String> {
-    let defs = resolve_export_definitions(maps, state)?;
+    let mut defs = resolve_export_definitions(maps, state)?;
+    {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        if let Some(ref mem) = *mem_guard {
+            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+        }
+    }
     Ok(export_xdf_definitions(
         &defs,
         title.unwrap_or("kiviTuner Calibration Export"),
@@ -829,8 +834,8 @@ pub fn export_tuning_report_cmd(
     state: State<'_, AppState>,
 ) -> Result<String, String> {
     let (orig_mem, cur_mem, maps) = {
-        let orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
         let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        let orig_guard = super::lock_or_err(&state.original_memory, "original_memory")?;
         let maps_guard = super::lock_or_err(&state.maps, "maps")?;
         let cur = mem_guard
             .as_ref()
@@ -899,4 +904,67 @@ pub fn export_tuning_report_cmd(
     } else {
         Ok(kivi_diff::report::generate_tuning_compare_html(&report_input))
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct EpromBankSplitPayload {
+    pub even_lo: Vec<u8>,
+    pub odd_hi: Vec<u8>,
+}
+
+fn resolve_bin_transform_bytes(
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    match data {
+        Some(b) if b.is_empty() => Err("ROM buffer cannot be empty".to_string()),
+        Some(b) => Ok(b),
+        None => save_bin_data_inner(state),
+    }
+}
+
+/// Offline 16-bit byte/word-order swap (`swap_16bit_words`). No hardware access.
+pub fn swap_16bit_words_inner(
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let bytes = resolve_bin_transform_bytes(data, state)?;
+    kivi_core::bin_export::swap_16bit_words(&bytes).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn swap_16bit_words_cmd(
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    swap_16bit_words_inner(data, &state)
+}
+
+/// Offline Odd/Even (`.HI`/`.LO`) EPROM bank split. No hardware access.
+pub fn split_odd_even_eprom_inner(
+    data: Option<Vec<u8>>,
+    state: &AppState,
+) -> Result<EpromBankSplitPayload, String> {
+    let bytes = resolve_bin_transform_bytes(data, state)?;
+    let (even_lo, odd_hi) =
+        kivi_core::bin_export::split_odd_even_eprom(&bytes).map_err(|e| e.to_string())?;
+    Ok(EpromBankSplitPayload { even_lo, odd_hi })
+}
+
+#[tauri::command]
+pub fn split_odd_even_eprom_cmd(
+    data: Option<Vec<u8>>,
+    state: State<'_, AppState>,
+) -> Result<EpromBankSplitPayload, String> {
+    split_odd_even_eprom_inner(data, &state)
+}
+
+/// Offline Odd/Even (`.HI`/`.LO`) EPROM bank interleave merge. No hardware access.
+pub fn merge_odd_even_eprom_inner(even_lo: &[u8], odd_hi: &[u8]) -> Result<Vec<u8>, String> {
+    kivi_core::bin_export::merge_odd_even_eprom(even_lo, odd_hi).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn merge_odd_even_eprom_cmd(even_lo: Vec<u8>, odd_hi: Vec<u8>) -> Result<Vec<u8>, String> {
+    merge_odd_even_eprom_inner(&even_lo, &odd_hi)
 }

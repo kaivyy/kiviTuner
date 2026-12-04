@@ -4,6 +4,37 @@ use kivi_protocol::datalogger::{PlaybackState, RecordingState};
 use std::sync::Arc;
 use std::time::Duration;
 
+async fn poll_until<F, Fut>(timeout: Duration, step: Duration, desc: &str, mut cond: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if cond().await {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("Timed out after {timeout:?} waiting for {desc}");
+        }
+        tokio::time::sleep(step).await;
+    }
+}
+
+async fn wait_for_recorded_samples(
+    state: &AppState,
+    min_samples: usize,
+    min_elapsed_ms: u64,
+    desc: &str,
+) {
+    poll_until(Duration::from_secs(3), Duration::from_millis(10), desc, || async {
+        get_datalog_status_inner(state)
+            .await
+            .is_ok_and(|s| s.sample_count >= min_samples && s.elapsed_ms >= min_elapsed_ms)
+    })
+    .await;
+}
+
 async fn connect_test_stream(state: &AppState) -> kivi_protocol::model::EcuIdentity {
     let sim = Arc::new(kivi_protocol::simulator::VirtualEcuSimulator::new(
         kivi_protocol::simulator::SimMode::IdleWarmup,
@@ -37,8 +68,8 @@ async fn test_full_recording_lifecycle_from_live_stream() {
         .expect("get status failed");
     assert_eq!(status_rec.state, RecordingState::Recording);
 
-    // 3. Wait for frames to accumulate from live virtual bench
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    // 3. Wait deterministically for frames with positive span from live virtual bench
+    wait_for_recorded_samples(&state, 2, 1, "datalog recording lifecycle frames").await;
 
     let status_mid = get_datalog_status_inner(&state)
         .await
@@ -82,7 +113,7 @@ async fn test_export_csv_and_reimport_into_playback() {
     start_datalog_recording_inner(Some("Export test".to_string()), None, &state)
         .await
         .expect("start recording failed");
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    wait_for_recorded_samples(&state, 2, 1, "datalog export frames").await;
     let stop_meta = stop_datalog_recording_inner(None, &state)
         .await
         .expect("stop recording failed");
@@ -135,7 +166,7 @@ async fn test_playback_transport_commands_lifecycle() {
     start_datalog_recording_inner(None, None, &state)
         .await
         .expect("start recording failed");
-    tokio::time::sleep(Duration::from_millis(200)).await;
+    wait_for_recorded_samples(&state, 4, 100, "datalog playback source frames").await;
     let _meta = stop_datalog_recording_inner(None, &state)
         .await
         .expect("stop recording failed");
@@ -152,6 +183,11 @@ async fn test_playback_transport_commands_lifecycle() {
         .await
         .expect("load playback failed");
 
+    // Slow speed so pause remains reachable even under severe scheduler stalls, then observe playback tick
+    set_playback_speed_inner(0.2, &state)
+        .await
+        .expect("set slow playback speed failed");
+
     // 1. Play
     start_datalog_playback_inner(None, &state)
         .await
@@ -159,8 +195,17 @@ async fn test_playback_transport_commands_lifecycle() {
     let st1 = get_playback_status_inner(&state).await.expect("status failed");
     assert_eq!(st1.state, PlaybackState::Playing);
 
-    // Let it play briefly
-    tokio::time::sleep(Duration::from_millis(60)).await;
+    poll_until(
+        Duration::from_secs(2),
+        Duration::from_millis(5),
+        "playback cursor advancement",
+        || async {
+            get_playback_status_inner(&state)
+                .await
+                .is_ok_and(|s| s.current_time_ms > st1.current_time_ms && s.state == PlaybackState::Playing)
+        },
+    )
+    .await;
 
     // 2. Pause
     pause_datalog_playback_inner(&state)
@@ -216,7 +261,7 @@ async fn test_concurrency_and_cancellation_safety() {
     start_datalog_recording_inner(None, None, &state)
         .await
         .expect("start recording failed");
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    wait_for_recorded_samples(&state, 2, 1, "datalog concurrency playback frames").await;
     stop_datalog_recording_inner(None, &state)
         .await
         .expect("stop recording failed");
@@ -268,8 +313,8 @@ async fn test_ecu_disconnect_interrupts_recording_and_preserves_buffer() {
         .await
         .expect("start recording failed");
 
-    // Wait for frames
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Wait deterministically for at least 2 recorded frames
+    wait_for_recorded_samples(&state, 2, 0, "pre-disconnect datalog frames").await;
 
     let pre_disconnect_status = get_datalog_status_inner(&state)
         .await
@@ -321,7 +366,7 @@ async fn test_state_memory_rom_is_100_percent_untouched() {
     start_datalog_recording_inner(Some("ROM isolation check".to_string()), None, &state)
         .await
         .expect("start failed");
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    wait_for_recorded_samples(&state, 2, 50, "ROM isolation datalog frames").await;
     stop_datalog_recording_inner(None, &state).await.expect("stop failed");
     disconnect_ecu_inner(None, &state).await.expect("disconnect failed");
 

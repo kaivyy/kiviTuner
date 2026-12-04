@@ -12,7 +12,7 @@ pub use coupled_resample::{
 };
 pub use patching::{
     patch_map_cells_inner, patch_map_raw_cells_inner, patch_rom_bytes_inner,
-    revert_map_cells_to_original_inner,
+    revert_map_cells_to_original_inner, MAX_REVERT_CELLS,
 };
 pub(crate) use session::{
     apply_repaired_slice_if_unchanged, build_session_summary_locked, compute_diff_patches,

@@ -5,7 +5,7 @@ use common::diff_bench::{
     RegressionThresholds,
 };
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{AxisDef, AxisSource, Definitions, MapDef, Scaling};
+use kivi_defs::model::{AxisDef, AxisProvenance, AxisSource, Definitions, MapDef, Scaling};
 use kivi_defs::xdf::parse_xdf_full_bytes;
 use kivi_formats::ols_project::{parse_ols, OlsAxis, OlsProject};
 use kivi_scanner::a2l_parse::parse_a2l;
@@ -83,8 +83,9 @@ fn ols_to_defs_like_app(proj: &OlsProject, rom_len: Option<usize>) -> Definition
         if len == 0 || !ax.has_pts_address || ax.pts_address == 0 {
             return None;
         }
+        let addr = to_off(ax.pts_address);
         Some(AxisDef {
-            address: to_off(ax.pts_address),
+            address: addr,
             length: len.max(1),
             dtype: ols_dtype_like_app(ax.pts_data_size, ax.pts_signed, ax.pts_data_type),
             endian: if ax.pts_big_endian {
@@ -103,6 +104,11 @@ fn ols_to_defs_like_app(proj: &OlsProject, rom_len: Option<usize>) -> Definition
             },
             values: Vec::new(),
             source: AxisSource::InternalPure,
+            provenance: if addr > 0 {
+                AxisProvenance::RomBacked
+            } else {
+                AxisProvenance::Missing
+            },
             ..Default::default()
         })
     };
@@ -432,6 +438,7 @@ $0100, $0200
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 0 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -453,6 +460,7 @@ $0100, $0200
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 0 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -462,6 +470,7 @@ $0100, $0200
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X * 0.5".into(), unit: "%".into(), decimals: 1 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -483,6 +492,7 @@ $0100, $0200
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 0 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -492,6 +502,7 @@ $0100, $0200
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 0 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -588,6 +599,7 @@ $0100, $0200
                     endian: Endian::Big,
                     scaling: Scaling { equation: "X".into(), unit: "Nm".into(), decimals: 1 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -609,6 +621,7 @@ $0100, $0200
                     endian: Endian::Big,
                     scaling: Scaling { equation: "X".into(), unit: "Nm".into(), decimals: 1 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -618,6 +631,7 @@ $0100, $0200
                     endian: Endian::Big,
                     scaling: Scaling { equation: "X".into(), unit: "Nm".into(), decimals: 1 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -751,6 +765,7 @@ fn ci_ols_15dim_differential_gate() {
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 2 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -760,6 +775,7 @@ fn ci_ols_15dim_differential_gate() {
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "C".into(), decimals: 2 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -781,6 +797,7 @@ fn ci_ols_15dim_differential_gate() {
                     endian: Endian::Big,
                     scaling: Scaling { equation: "X".into(), unit: "%".into(), decimals: 2 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -790,6 +807,7 @@ fn ci_ols_15dim_differential_gate() {
                     endian: Endian::Little,
                     scaling: Scaling { equation: "X".into(), unit: "C".into(), decimals: 2 },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -886,6 +904,7 @@ fn ci_ols_15dim_differential_gate() {
                 endian: Endian::Little,
                 scaling: Scaling { equation: "X".into(), unit: "%".into(), decimals: 2 },
                 source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
                 ..Default::default()
             }),
             y_axis: Some(AxisDef {
@@ -895,6 +914,7 @@ fn ci_ols_15dim_differential_gate() {
                 endian: Endian::Little,
                 scaling: Scaling { equation: "X".into(), unit: "rpm".into(), decimals: 2 },
                 source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
                 ..Default::default()
             }),
             ..Default::default()
@@ -964,7 +984,13 @@ fn ci_damos_ols_provenance_separation_and_documented_boundaries() {
 #[test]
 #[ignore = "local proprietary DAMOS & OLS differential benchmark (run with --include-ignored)"]
 fn local_corpus_damos_and_ols_differential_gates() {
-    let db = "/root/ecu_master_database";
+    let Ok(db) = std::env::var("ECU_MASTER_DB") else {
+        eprintln!("SKIP: ECU_MASTER_DB not set");
+        return;
+    };
+    if db.trim().is_empty() || !Path::new(&db).exists() {
+        return;
+    }
 
     // 1. Audi S4 ME7.1: 8D0907551M XDF (gt) vs DAMOS (cand) against real BIN
     let s4_bin_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin");

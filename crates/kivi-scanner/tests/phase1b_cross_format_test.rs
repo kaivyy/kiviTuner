@@ -44,8 +44,9 @@ fn ols_to_defs(proj: &OlsProject, rom_len: Option<usize>) -> Definitions {
             (4, false, _) => DType::U32,
             _ => DType::U8,
         };
+        let addr = to_off(ax.pts_address);
         Some(AxisDef {
-            address: to_off(ax.pts_address),
+            address: addr,
             length: len.max(1),
             dtype: dt,
             endian: if ax.pts_big_endian {
@@ -63,6 +64,11 @@ fn ols_to_defs(proj: &OlsProject, rom_len: Option<usize>) -> Definitions {
                 decimals: 2,
             },
             source: AxisSource::InternalPure,
+            provenance: if addr > 0 {
+                AxisProvenance::RomBacked
+            } else {
+                AxisProvenance::Missing
+            },
             ..Default::default()
         })
     };
@@ -445,6 +451,7 @@ fn ci_phase1b_logical_vs_storage_orientation_reporting() {
             decimals: 0,
         },
         source: AxisSource::InternalPure,
+        provenance: AxisProvenance::RomBacked,
         ..Default::default()
     };
     let ax_y = AxisDef {
@@ -458,6 +465,7 @@ fn ci_phase1b_logical_vs_storage_orientation_reporting() {
             decimals: 0,
         },
         source: AxisSource::InternalPure,
+        provenance: AxisProvenance::RomBacked,
         ..Default::default()
     };
 
@@ -532,12 +540,13 @@ fn ci_phase1b_logical_vs_storage_orientation_reporting() {
 }
 
 #[test]
-#[ignore = "requires local /root/ecu_master_database corpus"]
+#[ignore = "requires local ECU_MASTER_DB corpus"]
 fn local_corpus_phase1b_cases_a_through_g() {
-    let db = "/root/ecu_master_database";
+    let db = std::env::var("ECU_MASTER_DB").unwrap_or_default();
+    let db = db.trim().to_string();
     assert!(
-        std::path::Path::new(db).exists(),
-        "local ECU corpus not found at {db}"
+        !db.is_empty() && std::path::Path::new(&db).exists(),
+        "local ECU corpus not found (set ECU_MASTER_DB)"
     );
 
     // --- CASE A: X5 ME7.2 DAMOS vs OLS logical orientation vs storage order ---
@@ -772,4 +781,49 @@ fn local_corpus_phase1b_cases_a_through_g() {
         assert_eq!(rom_backed_empty_x, 0);
         assert_eq!(rom_backed_empty_y, 0);
     }
+}
+
+#[test]
+fn ci_diff_bench_never_reads_offset_zero_for_zero_address_axes() {
+    use common::diff_bench::{decode_axis_eng_values, decode_axis_raw_values};
+
+    let mut rom = vec![0x55u8; 256];
+    rom[0x00..0x08].copy_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04]);
+    rom[0x40..0x44].copy_from_slice(&[10, 20, 30, 40]);
+
+    for (source, provenance) in [
+        (AxisSource::InternalPure, AxisProvenance::RomBacked),
+        (AxisSource::External, AxisProvenance::Inferred),
+        (AxisSource::External, AxisProvenance::Virtual),
+        (AxisSource::External, AxisProvenance::Fixed),
+        (AxisSource::External, AxisProvenance::Missing),
+    ] {
+        let ax = AxisDef {
+            address: 0,
+            length: 4,
+            dtype: DType::U8,
+            endian: Endian::Little,
+            source,
+            provenance,
+            scaling: Scaling::raw(DType::U8),
+            ..Default::default()
+        };
+        assert!(decode_axis_raw_values(&rom, &ax).is_empty());
+        assert!(decode_axis_eng_values(&rom, &ax).is_empty());
+    }
+
+    let valid_inferred = AxisDef {
+        address: 0x40,
+        length: 4,
+        dtype: DType::U8,
+        endian: Endian::Little,
+        source: AxisSource::External,
+        provenance: AxisProvenance::Inferred,
+        scaling: Scaling::raw(DType::U8),
+        ..Default::default()
+    };
+    assert_eq!(
+        decode_axis_raw_values(&rom, &valid_inferred),
+        vec![10.0, 20.0, 30.0, 40.0]
+    );
 }

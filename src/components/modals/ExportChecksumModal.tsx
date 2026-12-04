@@ -138,7 +138,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
                 onClick={onOpenChecksumsWorkbench}
                 className="mt-2 font-semibold text-kiviAccent underline hover:text-kiviInk disabled:opacity-40"
               >
-                Buka Checksums Workbench (51 OEM Engines / Plugins)
+                Buka Checksums Workbench (55 OEM Engines / Plugins)
               </button>
             )}
           </div>

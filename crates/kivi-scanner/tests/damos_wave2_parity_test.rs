@@ -68,8 +68,17 @@ fn damos_reg_rep_and_type6_sst_axes_hydrate_16000_rpm() {
 
 #[test]
 fn real_audi_s4_damos_conversions_and_kfzw_hydrate_cleanly() {
-    let path = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam";
-    let bytes = std::fs::read(path).expect(path);
+    let Ok(root) = std::env::var("ECU_MASTER_DB") else {
+        eprintln!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB unset");
+        return;
+    };
+    let path = std::path::PathBuf::from(root)
+        .join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
+    if !path.is_file() {
+        eprintln!("NOT_RUN_EXTERNAL_CORPUS: DAMOS fixture unavailable");
+        return;
+    }
+    let bytes = std::fs::read(&path).expect("read external DAMOS fixture");
     let doc = parse_damos(&String::from_utf8_lossy(&bytes)).expect("parse real S4 damos");
     assert!(doc.conversions.len() >= 100);
     let defs = doc.to_definitions(None);

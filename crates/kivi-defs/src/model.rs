@@ -202,6 +202,12 @@ pub struct XdfHeaderMeta {
     pub has_open_password: bool,
     #[serde(default)]
     pub has_modify_password: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_size_raw: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region_start_address: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -254,41 +260,140 @@ pub struct AxisDef {
     pub math_vars: Vec<MathVarDef>,
     #[serde(default)]
     pub provenance: AxisProvenance,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub provenance_unverified: bool,
     #[serde(default)]
     pub raw_values: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversion_error: Option<String>,
+    /// True only when `labels`/`values` were populated by hydrating ROM bytes from `address > 0`
+    /// (as opposed to static `<LABEL>` / user-defined fixed breakpoints).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub labels_from_rom: bool,
+}
+
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+
+/// Classification of a breakpoint vector's validity for binary-search interpolation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AxisSequenceIssue {
+    Empty,
+    SinglePoint,
+    NonFinite,
+    Constant,
+    Decreasing,
+    Repeated,
+    NonMonotonic,
+}
+
+impl std::fmt::Display for AxisSequenceIssue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let msg = match self {
+            Self::Empty => "axis has no breakpoints",
+            Self::SinglePoint => "axis has only a single breakpoint",
+            Self::NonFinite => "axis contains non-finite breakpoints",
+            Self::Constant => "axis breakpoints are constant (zero span)",
+            Self::Decreasing => "axis breakpoints are decreasing instead of strictly ascending",
+            Self::Repeated => "axis breakpoints contain repeated adjacent values",
+            Self::NonMonotonic => "axis breakpoints are non-monotonic",
+        };
+        f.write_str(msg)
+    }
+}
+
+/// Validates that `values` has at least two finite, strictly ascending breakpoints.
+pub fn validate_strict_ascending_slice(values: &[f64]) -> Result<(), AxisSequenceIssue> {
+    if values.is_empty() {
+        return Err(AxisSequenceIssue::Empty);
+    }
+    if values.len() == 1 {
+        return Err(AxisSequenceIssue::SinglePoint);
+    }
+    if values.iter().any(|v| !v.is_finite()) {
+        return Err(AxisSequenceIssue::NonFinite);
+    }
+    if values.windows(2).all(|w| w[1] > w[0]) {
+        return Ok(());
+    }
+    if values.windows(2).all(|w| w[1] == w[0]) {
+        return Err(AxisSequenceIssue::Constant);
+    }
+    if values.windows(2).all(|w| w[1] <= w[0]) {
+        return Err(AxisSequenceIssue::Decreasing);
+    }
+    if values.windows(2).all(|w| w[1] >= w[0]) {
+        return Err(AxisSequenceIssue::Repeated);
+    }
+    Err(AxisSequenceIssue::NonMonotonic)
 }
 
 impl AxisDef {
-    /// Resolves effective axis provenance, deriving a conservative fallback for legacy
-    /// `AxisDef` values created via `..Default::default()` where `provenance` wasn't set.
+    /// Resolves effective axis provenance without silently promoting `Missing`
+    /// axes from nonzero addresses or ROM-derived labels.
+    ///
+    /// Offset `0` is never treated as a valid ROM-backed axis location, regardless of
+    /// `source` or explicit `provenance = RomBacked`. Static `Fixed` labels survive
+    /// only when `!labels_from_rom`.
     pub fn effective_provenance(&self) -> AxisProvenance {
-        if self.provenance != AxisProvenance::Missing {
-            return self.provenance;
+        if self.provenance == AxisProvenance::RomBacked && self.address == 0 {
+            return if !self.labels_from_rom
+                && (!self.labels.is_empty() || !self.values.is_empty())
+            {
+                AxisProvenance::Fixed
+            } else {
+                AxisProvenance::Missing
+            };
         }
-        if self.address > 0 {
-            AxisProvenance::RomBacked
-        } else if !self.labels.is_empty() || !self.values.is_empty() {
-            AxisProvenance::Fixed
-        } else if matches!(
-            self.source,
-            AxisSource::InternalPure | AxisSource::LinkedFunction | AxisSource::LinkedTable
-        ) {
-            AxisProvenance::RomBacked
-        } else {
-            AxisProvenance::Missing
+        if self.provenance == AxisProvenance::Fixed && self.labels_from_rom {
+            return AxisProvenance::Missing;
         }
+        self.provenance
+    }
+
+    /// Returns true only when this axis points to a non-zero ROM address and is ROM-backed.
+    pub fn is_rom_readable(&self) -> bool {
+        self.length > 0
+            && self.address > 0
+            && self.effective_provenance() == AxisProvenance::RomBacked
+    }
+
+    /// Returns true only when this axis is verified ROM-backed at a non-zero address,
+    /// writable, and free of hydration bounds/conversion errors.
+    pub fn is_rom_editable(&self) -> bool {
+        if self.length == 0
+            || self.address == 0
+            || self.read_only
+            || self.provenance_unverified
+            || self.conversion_error.is_some()
+            || self.state_reason.as_ref().is_some_and(|r| !r.trim().is_empty())
+        {
+            return false;
+        }
+        self.effective_provenance() == AxisProvenance::RomBacked
+    }
+
+    /// Returns true only when `is_rom_editable()` holds and every breakpoint fits within `rom_len`.
+    pub fn is_rom_editable_for_len(&self, rom_len: usize) -> bool {
+        if !self.is_rom_editable() {
+            return false;
+        }
+        (0..self.length).all(|idx| checked_axis_element_byte_offset(self, idx, rom_len).is_ok())
+    }
+
+    /// Validates whether `values` forms a finite, strictly increasing sequence for interpolation.
+    pub fn validate_interpolation_values(&self) -> Result<&[f64], AxisSequenceIssue> {
+        validate_strict_ascending_slice(&self.values)?;
+        Ok(self.values.as_slice())
     }
 
     /// Returns finite strictly increasing breakpoints suitable for binary-search interpolation.
     pub fn strict_ascending_values(&self) -> Option<&[f64]> {
-        let valid = self.values.len() >= 2
-            && self.values.iter().all(|v| v.is_finite())
-            && self.values.windows(2).all(|w| w[1] > w[0]);
-        valid.then_some(self.values.as_slice())
+        self.validate_interpolation_values().ok()
     }
 }
 
@@ -321,9 +426,11 @@ impl Default for AxisDef {
             unit_type: None,
             math_vars: Vec::new(),
             provenance: AxisProvenance::Missing,
+            provenance_unverified: false,
             raw_values: Vec::new(),
             state_reason: None,
             conversion_error: None,
+            labels_from_rom: false,
         }
     }
 }
@@ -730,21 +837,20 @@ pub struct Definitions {
     pub categories: Vec<(usize, String)>,
 }
 
-/// Single-source-of-truth byte offset of cell `(row, col)` inside `map_def`.
-/// Handles packed tables, XDF major/minor strides, negative 1D strides, and column-major layout.
-pub fn cell_byte_offset(
+fn compute_cell_bit_offset_i128(
     map_def: &MapDef,
     row: usize,
     col: usize,
     bytes_per_elem: usize,
-) -> i64 {
-    let elem = (bytes_per_elem.max(1) as i64).saturating_mul(8);
-    let maj = map_def.major_stride_bits as i64;
-    let min = map_def.minor_stride_bits as i64;
+) -> Option<i128> {
+    let elem = (bytes_per_elem.max(1) as i128).checked_mul(8)?;
+    let maj = map_def.major_stride_bits as i128;
+    let min = map_def.minor_stride_bits as i128;
+    let base_bits = (map_def.address as i128).checked_mul(8)?;
 
     if map_def.rows <= 1 || map_def.cols <= 1 {
-        let len = map_def.rows.max(map_def.cols).max(1) as i64;
-        let idx = if map_def.rows <= 1 { col } else { row } as i64;
+        let len = map_def.rows.max(map_def.cols).max(1) as i128;
+        let idx = if map_def.rows <= 1 { col } else { row } as i128;
         let step = if maj != 0 {
             maj
         } else if min != 0 {
@@ -754,71 +860,116 @@ pub fn cell_byte_offset(
         };
         let bit_off = if step < 0 {
             let eff_idx = (len - 1 - idx).max(0);
-            eff_idx.saturating_mul(step.abs())
+            eff_idx.checked_mul(step.abs())?
         } else {
-            idx.saturating_mul(step)
+            idx.checked_mul(step)?
         };
-        return (map_def.address as i64)
-            .saturating_mul(8)
-            .saturating_add(bit_off)
-            .div_euclid(8);
+        return base_bits.checked_add(bit_off);
     }
 
     let col_major = map_def.column_major;
-    let major_len = (if col_major { map_def.rows } else { map_def.cols }) as i64;
-    let major_idx = (if col_major { row } else { col }) as i64;
-    let minor_idx = (if col_major { col } else { row }) as i64;
+    let major_len = (if col_major { map_def.rows } else { map_def.cols }) as i128;
+    let major_idx = (if col_major { row } else { col }) as i128;
+    let minor_idx = (if col_major { col } else { row }) as i128;
 
     let (cell_step, line_pitch) = if (maj == 0 && min == 0) || (maj == elem && min == 0) {
-        (elem, major_len.saturating_mul(elem))
+        (elem, major_len.checked_mul(elem)?)
     } else if maj == 0 && min > 0 {
         if min == elem {
-            (elem, major_len.saturating_mul(elem))
+            (elem, major_len.checked_mul(elem)?)
         } else {
-            (elem, (major_len - 1).saturating_mul(elem).saturating_add(min))
+            (
+                elem,
+                (major_len - 1).checked_mul(elem)?.checked_add(min)?,
+            )
         }
     } else if maj > 0 && min == 0 {
-        if maj >= major_len.saturating_mul(elem) {
+        if maj >= major_len.checked_mul(elem)? {
             (elem, maj)
         } else {
-            (maj, major_len.saturating_mul(maj))
+            (maj, major_len.checked_mul(maj)?)
         }
     } else if maj > 0 && min > 0 {
-        if maj >= major_len.saturating_mul(min) {
+        if maj >= major_len.checked_mul(min)? {
             (min, maj)
         } else {
             let gap = if min > elem { min - elem } else { 0 };
             (
                 maj,
                 (major_len - 1)
-                    .saturating_mul(maj)
-                    .saturating_add(elem)
-                    .saturating_add(gap),
+                    .checked_mul(maj)?
+                    .checked_add(elem)?
+                    .checked_add(gap)?,
             )
         }
     } else {
         (
             if min == 0 { elem } else { min },
             if maj == 0 {
-                major_len.saturating_mul(elem)
+                major_len.checked_mul(elem)?
             } else {
                 maj
             },
         )
     };
 
-    (map_def.address as i64)
-        .saturating_mul(8)
-        .saturating_add(minor_idx.saturating_mul(line_pitch))
-        .saturating_add(major_idx.saturating_mul(cell_step))
-        .div_euclid(8)
+    base_bits
+        .checked_add(minor_idx.checked_mul(line_pitch)?)?
+        .checked_add(major_idx.checked_mul(cell_step)?)
 }
 
-/// Byte offset of element `idx` inside a 1D ROM-embedded `AxisDef` (supports negative strides).
-pub fn axis_element_byte_offset(axis: &AxisDef, idx: usize) -> usize {
-    let elem = (axis.dtype.byte_size().max(1) as i64).saturating_mul(8);
-    let maj = axis.major_stride_bits as i64;
-    let min = axis.minor_stride_bits as i64;
+/// Single-source-of-truth byte offset of cell `(row, col)` inside `map_def`.
+/// Handles packed tables, XDF major/minor strides, negative 1D strides, and column-major layout.
+pub fn cell_byte_offset(
+    map_def: &MapDef,
+    row: usize,
+    col: usize,
+    bytes_per_elem: usize,
+) -> i64 {
+    compute_cell_bit_offset_i128(map_def, row, col, bytes_per_elem)
+        .map(|bits| bits.div_euclid(8).clamp(i64::MIN as i128, i64::MAX as i128) as i64)
+        .unwrap_or(-1)
+}
+
+/// Checked cell byte offset within `0..rom_len`, rejecting out-of-bounds indices, negative
+/// bit offsets, overflow, or truncated trailing bytes instead of clamping to `0`.
+pub fn checked_cell_byte_offset(
+    map_def: &MapDef,
+    row: usize,
+    col: usize,
+    rom_len: usize,
+) -> Result<usize, String> {
+    if row >= map_def.rows || col >= map_def.cols {
+        return Err(format!(
+            "Cell ({row},{col}) is outside map bounds ({}x{})",
+            map_def.rows, map_def.cols
+        ));
+    }
+    let elem_bytes = map_def.dtype.byte_size().max(1);
+    let bit_off = compute_cell_bit_offset_i128(map_def, row, col, elem_bytes)
+        .ok_or_else(|| format!("Map cell ({row},{col}) overflows offset arithmetic"))?;
+    if bit_off < 0 {
+        return Err(format!(
+            "Map cell ({row},{col}) resolves to negative offset; check the declared stride"
+        ));
+    }
+    let byte_off = usize::try_from(bit_off.div_euclid(8))
+        .map_err(|_| format!("Map cell ({row},{col}) offset exceeds usize range"))?;
+    let end = byte_off
+        .checked_add(elem_bytes)
+        .ok_or_else(|| format!("Map cell ({row},{col}) offset overflows ROM bounds"))?;
+    if end > rom_len {
+        return Err(format!(
+            "Cell ({row},{col}) at 0x{byte_off:X} exceeds ROM length 0x{rom_len:X}"
+        ));
+    }
+    Ok(byte_off)
+}
+
+fn compute_axis_bit_offset_i128(axis: &AxisDef, idx: usize) -> Option<i128> {
+    let elem = (axis.dtype.byte_size().max(1) as i128).checked_mul(8)?;
+    let maj = axis.major_stride_bits as i128;
+    let min = axis.minor_stride_bits as i128;
     let step = if maj != 0 {
         maj
     } else if min != 0 {
@@ -827,14 +978,53 @@ pub fn axis_element_byte_offset(axis: &AxisDef, idx: usize) -> usize {
         elem
     };
     let bit_off = if step < 0 {
-        let eff_idx = axis.length.saturating_sub(1).saturating_sub(idx) as i64;
-        eff_idx.saturating_mul(step.abs())
+        let len = i128::try_from(axis.length).ok()?;
+        let eff_idx = len.checked_sub(1)?.checked_sub(i128::try_from(idx).ok()?)?;
+        eff_idx.checked_mul(step.abs())?
     } else {
-        (idx as i64).saturating_mul(step)
+        i128::try_from(idx).ok()?.checked_mul(step)?
     };
-    (axis.address as i64)
-        .saturating_mul(8)
-        .saturating_add(bit_off)
-        .div_euclid(8)
-        .max(0) as usize
+    let base_bits = (axis.address as i128).checked_mul(8)?;
+    base_bits.checked_add(bit_off)
+}
+
+/// Byte offset of element `idx` inside a 1D ROM-embedded `AxisDef` (supports negative strides).
+pub fn axis_element_byte_offset(axis: &AxisDef, idx: usize) -> usize {
+    compute_axis_bit_offset_i128(axis, idx)
+        .map(|bits| bits.div_euclid(8).max(0).min(usize::MAX as i128) as usize)
+        .unwrap_or(usize::MAX)
+}
+
+/// Checked byte offset of axis breakpoint `idx` within `0..rom_len`, rejecting invalid indices,
+/// negative bit offsets, overflow, or truncated elements rather than clamping to `0`.
+pub fn checked_axis_element_byte_offset(
+    axis: &AxisDef,
+    idx: usize,
+    rom_len: usize,
+) -> Result<usize, String> {
+    if axis.length == 0 || idx >= axis.length {
+        return Err(format!(
+            "axis breakpoint[{idx}] is outside axis length {}",
+            axis.length
+        ));
+    }
+    let elem_bytes = axis.dtype.byte_size().max(1);
+    let bit_off = compute_axis_bit_offset_i128(axis, idx)
+        .ok_or_else(|| format!("axis breakpoint[{idx}] overflows offset arithmetic"))?;
+    if bit_off < 0 {
+        return Err(format!(
+            "axis breakpoint[{idx}] resolves to negative byte offset; check axis stride"
+        ));
+    }
+    let byte_off = usize::try_from(bit_off.div_euclid(8))
+        .map_err(|_| format!("axis breakpoint[{idx}] exceeds usize range"))?;
+    let end = byte_off
+        .checked_add(elem_bytes)
+        .ok_or_else(|| format!("axis breakpoint[{idx}] exceeds ROM bounds ({rom_len} B)"))?;
+    if end > rom_len {
+        return Err(format!(
+            "axis breakpoint[{idx}] at 0x{byte_off:X} exceeds ROM bounds ({rom_len} B)"
+        ));
+    }
+    Ok(byte_off)
 }

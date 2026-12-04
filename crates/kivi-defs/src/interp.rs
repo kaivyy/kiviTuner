@@ -263,7 +263,7 @@ pub fn lookup_2d_map(
     if map.len() != y_axis.len() {
         return Err(InterpError::MapRowsMismatch);
     }
-    if map.is_empty() || map[0].len() != x_axis.len() {
+    if map.is_empty() || map.iter().any(|row| row.len() != x_axis.len()) {
         return Err(InterpError::MapColsMismatch);
     }
 
@@ -279,6 +279,28 @@ pub fn lookup_2d_map(
         + xi.t * (1.0 - yi.t) * q10
         + (1.0 - xi.t) * yi.t * q01
         + xi.t * yi.t * q11)
+}
+
+/// Strict 2D map lookup that rejects empty, single-point, constant, decreasing,
+/// repeated, non-monotonic, ragged, or non-finite axis/matrix data without sorting or normalizing.
+pub fn lookup_2d_map_validated(
+    x_axis: &[f64],
+    y_axis: &[f64],
+    map: &[Vec<f64>],
+    x: f64,
+    y: f64,
+) -> Result<f64, String> {
+    crate::model::validate_strict_ascending_slice(x_axis)
+        .map_err(|issue| format!("X axis invalid for interpolation: {issue}"))?;
+    crate::model::validate_strict_ascending_slice(y_axis)
+        .map_err(|issue| format!("Y axis invalid for interpolation: {issue}"))?;
+    if map.iter().any(|row| row.iter().any(|v| !v.is_finite())) {
+        return Err("Map matrix contains non-finite values".to_string());
+    }
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Interpolation coordinates must be finite".to_string());
+    }
+    lookup_2d_map(x_axis, y_axis, map, x, y).map_err(|e| e.to_string())
 }
 
 // ---------------------------------------------------------------------------

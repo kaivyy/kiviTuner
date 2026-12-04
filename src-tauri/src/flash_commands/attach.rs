@@ -197,6 +197,9 @@ pub fn configure_flash_session_inner(
             .with_fast_baud(fast_baud.unwrap_or(true));
             if let Some(rom) = shindengen_rom {
                 s = s.with_shindengen_key_rom(rom);
+                // Track the ROM-derived Seed-Key algo for explicit live-write preflight attribution
+                // while keeping read-only diagnostics available without rejecting session attach.
+                selected_seed_key_algo = Some("honda_shindengen_rom".to_string());
             }
             Box::new(s)
         }

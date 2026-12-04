@@ -54,7 +54,7 @@ const HowToUseBody: React.FC<{
         type="text"
         value={searchQuery}
         onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="Cari topik (51 OEM, Plugin, Split 3D, ELM327, 1x1)..."
+        placeholder="Cari topik (55 OEM, Toolkit, Katalog, Waveform, ELM327, 1x1)..."
         className="w-full rounded-md border border-kiviBorder/70 bg-kiviBg py-1.5 pl-8 pr-7 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent"
       />
       {searchQuery && (

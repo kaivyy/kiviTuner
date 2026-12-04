@@ -189,9 +189,11 @@ export interface AxisDef {
   unit_type?: number | null;
   math_vars?: MathVarDef[];
   provenance?: AxisProvenance;
+  provenance_unverified?: boolean;
   raw_values?: number[];
   state_reason?: string | null;
   conversion_error?: string | null;
+  labels_from_rom?: boolean;
 }
 
 export interface MapDef {

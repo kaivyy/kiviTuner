@@ -136,7 +136,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
             className="kivi-tab-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
           >
             {romDocuments.map((doc) => {
-              const isActive = doc.id === activeDocId || doc.is_active;
+              const isActive = activeDocId ? doc.id === activeDocId : doc.is_active;
               return (
                 <div
                   key={doc.id}

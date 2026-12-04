@@ -20,6 +20,7 @@ interface GlobalShortcutsOptions {
   onRollbackProject?: () => void;
   onCloseActiveTab?: () => void;
   onSmartImport?: () => void;
+  onToggleDatalog?: () => void;
 }
 
 export function useGlobalShortcuts({
@@ -40,6 +41,7 @@ export function useGlobalShortcuts({
   onRollbackProject,
   onCloseActiveTab,
   onSmartImport,
+  onToggleDatalog,
 }: GlobalShortcutsOptions): void {
   useEffect(() => {
     const handleKeyNav = (e: KeyboardEvent) => {
@@ -126,11 +128,19 @@ export function useGlobalShortcuts({
 
       if (e.key === 'F9') {
         e.preventDefault();
+        if (onToggleDatalog) {
+          onToggleDatalog();
+          return;
+        }
         const telemetry = useTelemetryStore.getState();
         if (telemetry.isRecording) {
-          telemetry.stopRecording();
-        } else {
-          telemetry.startRecording();
+          void telemetry.stopRecording().catch((err: unknown) => {
+            console.warn('Stop datalog failed:', err);
+          });
+        } else if (telemetry.connectionState.state === 'Connected') {
+          void telemetry.startRecording().catch((err: unknown) => {
+            console.warn('Start datalog failed:', err);
+          });
         }
         return;
       }

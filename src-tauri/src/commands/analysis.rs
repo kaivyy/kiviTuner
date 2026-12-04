@@ -3,6 +3,9 @@ use kivi_checksum::primitives::{compute_crc32, crc16_ccitt, crc32_castagnoli, cr
 use kivi_core::flash_target::{describe_flash_target as core_describe_flash_target, is_block_write_safe, FlashBlockType};
 use kivi_core::sector::{plan_differential_flash as core_plan_differential_flash, total_bytes_to_flash};
 use kivi_defs::interp::{lookup_2d_map, search_interval};
+use kivi_defs::model::{
+    checked_axis_element_byte_offset, validate_strict_ascending_slice, AxisDef, AxisProvenance,
+};
 use kivi_defs::smoothing::{laplacian_curvature_2d, spatial_smooth_2d};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -242,53 +245,165 @@ pub struct MapInterpolationResult {
     pub y_clamped: bool,
 }
 
-/// Interpolates a loaded 2D map at `(x, y)`.
-///
-/// Axis breakpoints come from the map's `x_axis`/`y_axis` label values. When an
-/// axis is missing, cell indices are used as coordinates.
-///
-/// **Read-only analysis.** The ROM buffer and map definitions are not modified;
-/// no interpolation result is written back to any table.
-pub fn interpolate_map_at_inner(
-    map_id: &str,
-    x: f64,
-    y: f64,
-    state: &AppState,
-) -> Result<MapInterpolationResult, String> {
-    let (map_def, matrix) = {
-        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
-        let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        let maps = super::lock_or_err(&state.maps, "maps")?;
-        let mut map_def = maps
-            .iter()
-            .find(|m| m.id == map_id)
-            .cloned()
-            .ok_or_else(|| format!("Map not found: {}", map_id))?;
-        let mut hydrated_pair = [map_def];
-        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut hydrated_pair, mem.as_slice());
-        let Some(hydrated) = hydrated_pair.into_iter().next() else {
-            return Err("Map axis hydration produced no result".to_string());
-        };
-        map_def = hydrated;
-        let matrix = super::rom::extract_matrix_from_mem(&map_def, mem)?;
-        (map_def, matrix)
-    };
-
-    if map_def.rows < 2 || map_def.cols < 2 {
+/// Validates that a physical axis carries finite, strictly ascending engineering
+/// breakpoints of `expected_len` (>= 2) with no missing/virtual/conversion/bounds issues.
+/// Never sorts breakpoints and never falls back to index coordinates `0..len`.
+pub fn validate_physical_interpolation_axis(
+    axis: Option<&AxisDef>,
+    expected_len: usize,
+    label: &str,
+) -> Result<Vec<f64>, String> {
+    if expected_len < 2 {
         return Err(format!(
-            "Map {} must be at least 2x2 to interpolate (got {}x{})",
-            map_id, map_def.rows, map_def.cols
+            "Interpolation disabled: {label} axis length {expected_len} has fewer than 2 points; strictly ascending breakpoints are required."
         ));
     }
+    let Some(ax) = axis else {
+        return Err(format!(
+            "Interpolation disabled: {label} axis is missing (no physical breakpoints)."
+        ));
+    };
+    if let Some(ref err) = ax.conversion_error {
+        return Err(format!(
+            "Interpolation disabled: {label} axis scaling conversion failed ({err})."
+        ));
+    }
+    if let Some(ref reason) = ax.state_reason {
+        if !reason.trim().is_empty() {
+            return Err(format!(
+                "Interpolation disabled: {label} axis is unavailable ({reason})."
+            ));
+        }
+    }
+    match ax.effective_provenance() {
+        AxisProvenance::Virtual => {
+            return Err(format!(
+                "Interpolation disabled: {label} axis is virtual and has no physical breakpoints."
+            ));
+        }
+        AxisProvenance::Missing => {
+            return Err(format!(
+                "Interpolation disabled: {label} axis is missing (no physical breakpoints)."
+            ));
+        }
+        AxisProvenance::Unsupported => {
+            return Err(format!(
+                "Interpolation disabled: {label} axis definition is unsupported for physical interpolation."
+            ));
+        }
+        AxisProvenance::RomBacked => {
+            if ax.address == 0 {
+                return Err(format!(
+                    "Interpolation disabled: {label} axis references offset 0x00 (no valid ROM address)."
+                ));
+            }
+        }
+        AxisProvenance::Fixed | AxisProvenance::Inferred => {
+            if ax.labels_from_rom {
+                return Err(format!(
+                    "Interpolation disabled: {label} axis carries stale ROM-derived labels without ROM backing."
+                ));
+            }
+        }
+    }
 
-    let x_axis = axis_breakpoints(&map_def.x_axis, map_def.cols);
-    let y_axis = axis_breakpoints(&map_def.y_axis, map_def.rows);
+    if ax.values.is_empty() {
+        return Err(format!(
+            "Interpolation disabled: {label} axis has no breakpoints (empty)."
+        ));
+    }
+    if ax.values.len() == 1 {
+        return Err(format!(
+            "Interpolation disabled: {label} axis has only a single breakpoint (strictly ascending breakpoints of length >= 2 required)."
+        ));
+    }
+    if ax.values.len() != expected_len {
+        return Err(format!(
+            "Interpolation disabled: {label} axis breakpoint count ({}) does not match map dimension ({expected_len}).",
+            ax.values.len()
+        ));
+    }
+    validate_strict_ascending_slice(&ax.values).map_err(|issue| {
+        format!(
+            "Interpolation disabled: {label} {issue}; strictly ascending breakpoints are required."
+        )
+    })?;
+    Ok(ax.values.clone())
+}
 
-    let xi = search_interval(&x_axis, x).map_err(|e| e.to_string())?;
-    let yi = search_interval(&y_axis, y).map_err(|e| e.to_string())?;
+fn validate_physical_interpolation_axis_for_rom(
+    axis: Option<&AxisDef>,
+    expected_len: usize,
+    label: &str,
+    rom_len: usize,
+) -> Result<Vec<f64>, String> {
+    let vals = validate_physical_interpolation_axis(axis, expected_len, label)?;
+    if let Some(ax) = axis {
+        if ax.effective_provenance() == AxisProvenance::RomBacked {
+            if ax.length != expected_len {
+                return Err(format!(
+                    "Interpolation disabled: {label} axis length ({}) does not match map dimension ({expected_len}).",
+                    ax.length
+                ));
+            }
+            for idx in 0..ax.length {
+                if let Err(err) = checked_axis_element_byte_offset(ax, idx, rom_len) {
+                    return Err(format!("Interpolation disabled: {label} axis {err}."));
+                }
+            }
+        }
+    }
+    Ok(vals)
+}
 
-    let value = lookup_2d_map(&x_axis, &y_axis, &matrix, x, y).map_err(|e| e.to_string())?;
+fn hydrate_and_extract_for_interp(
+    map_id: &str,
+    state: &AppState,
+) -> Result<(kivi_defs::model::MapDef, super::rom::MatrixExtractionStatus, usize), String> {
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let maps = super::lock_or_err(&state.maps, "maps")?;
+    let xdf_defs = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let raw_map = maps
+        .iter()
+        .find(|m| m.id == map_id)
+        .cloned()
+        .ok_or_else(|| format!("Map not found: {}", map_id))?;
+    let mut hydrated_pair = [raw_map];
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut hydrated_pair, mem.as_slice());
+    let hydrated_map = hydrated_pair
+        .into_iter()
+        .next()
+        .ok_or_else(|| "Map axis hydration produced no result".to_string())?;
+    let base_offset = xdf_defs
+        .as_ref()
+        .map(|d| {
+            if d.header.base_subtract {
+                -d.header.base_offset
+            } else {
+                d.header.base_offset
+            }
+        })
+        .unwrap_or(0);
+    let status = super::rom::extract_matrix_with_status_from_mem_with_context(
+        &hydrated_map,
+        mem,
+        &maps,
+        base_offset,
+    )?;
+    Ok((hydrated_map, status, mem.len()))
+}
 
+fn interpolate_with_axes(
+    matrix: &[Vec<f64>],
+    x_axis: &[f64],
+    y_axis: &[f64],
+    x: f64,
+    y: f64,
+) -> Result<MapInterpolationResult, String> {
+    let xi = search_interval(x_axis, x).map_err(|e| e.to_string())?;
+    let yi = search_interval(y_axis, y).map_err(|e| e.to_string())?;
+    let value = lookup_2d_map(x_axis, y_axis, matrix, x, y).map_err(|e| e.to_string())?;
     Ok(MapInterpolationResult {
         value,
         x_low: xi.low,
@@ -302,18 +417,89 @@ pub fn interpolate_map_at_inner(
     })
 }
 
-/// Builds strictly ascending numeric breakpoints for interpolation, falling back
-/// to cell indices when the axis carries no strictly ascending coordinate vector.
-fn axis_breakpoints(axis: &Option<kivi_defs::model::AxisDef>, len: usize) -> Vec<f64> {
-    match axis {
-        Some(a) if a.values.len() == len && a.strict_ascending_values().is_some() => {
-            a.values.clone()
-        }
-        _ => (0..len).map(|i| i as f64).collect(),
+/// Interpolates a loaded 2D map at physical operating point `(x, y)`.
+///
+/// Requires finite, valid engineering Z values and finite, strictly ascending
+/// physical breakpoints matching both map dimensions. Never sorts invalid axes
+/// and never silently falls back to index coordinates `0..len`.
+///
+/// **Read-only analysis.** The ROM buffer and map definitions are not modified;
+/// no interpolation result is written back to any table.
+pub fn interpolate_map_at_inner(
+    map_id: &str,
+    x: f64,
+    y: f64,
+    state: &AppState,
+) -> Result<MapInterpolationResult, String> {
+    if !x.is_finite() || !y.is_finite() {
+        return Err("Interpolation coordinates (x, y) must be finite numbers".to_string());
     }
+    let (map_def, status, rom_len) = hydrate_and_extract_for_interp(map_id, state)?;
+
+    if map_def.rows < 2 || map_def.cols < 2 {
+        return Err(format!(
+            "Map {} must be at least 2x2 to interpolate (got {}x{})",
+            map_id, map_def.rows, map_def.cols
+        ));
+    }
+
+    if let Some(ref err) = status.conversion_error {
+        return Err(format!(
+            "Interpolation disabled: map engineering conversion failed ({err})"
+        ));
+    }
+    if !status.failed_cells.is_empty() {
+        return Err(
+            "Interpolation disabled: map engineering conversion failed for one or more cells"
+                .to_string(),
+        );
+    }
+
+    let x_axis =
+        validate_physical_interpolation_axis_for_rom(map_def.x_axis.as_ref(), map_def.cols, "X", rom_len)?;
+    let y_axis =
+        validate_physical_interpolation_axis_for_rom(map_def.y_axis.as_ref(), map_def.rows, "Y", rom_len)?;
+
+    interpolate_with_axes(&status.matrix, &x_axis, &y_axis, x, y)
 }
 
-/// Interpolates a loaded 2D map at an arbitrary operating point.
+/// Explicitly interpolates a loaded 2D map in integer cell index space `(0..cols, 0..rows)`.
+///
+/// Separated intentionally from `interpolate_map_at_inner` so physical coordinate
+/// queries never masquerade as index-space queries or silently fall back to indices.
+pub fn interpolate_map_at_index_inner(
+    map_id: &str,
+    col_index: f64,
+    row_index: f64,
+    state: &AppState,
+) -> Result<MapInterpolationResult, String> {
+    if !col_index.is_finite() || !row_index.is_finite() {
+        return Err("Index coordinates (col_index, row_index) must be finite numbers".to_string());
+    }
+    let (map_def, status, _) = hydrate_and_extract_for_interp(map_id, state)?;
+    if map_def.rows < 2 || map_def.cols < 2 {
+        return Err(format!(
+            "Map {} must be at least 2x2 to interpolate (got {}x{})",
+            map_id, map_def.rows, map_def.cols
+        ));
+    }
+    if let Some(ref err) = status.conversion_error {
+        return Err(format!(
+            "Interpolation disabled: map engineering conversion failed ({err})"
+        ));
+    }
+    if !status.failed_cells.is_empty() {
+        return Err(
+            "Interpolation disabled: map engineering conversion failed for one or more cells"
+                .to_string(),
+        );
+    }
+    let x_axis: Vec<f64> = (0..map_def.cols).map(|i| i as f64).collect();
+    let y_axis: Vec<f64> = (0..map_def.rows).map(|i| i as f64).collect();
+    interpolate_with_axes(&status.matrix, &x_axis, &y_axis, col_index, row_index)
+}
+
+/// Interpolates a loaded 2D map at an arbitrary physical operating point.
 ///
 /// Read-only analysis; never writes the result back to any table.
 #[tauri::command]
@@ -324,6 +510,19 @@ pub fn interpolate_map_at(
     state: State<'_, AppState>,
 ) -> Result<MapInterpolationResult, String> {
     interpolate_map_at_inner(&map_id, x, y, &state)
+}
+
+/// Explicitly interpolates a loaded 2D map using 0-based matrix cell indices.
+///
+/// Read-only analysis; never writes the result back to any table.
+#[tauri::command]
+pub fn interpolate_map_at_index(
+    map_id: String,
+    col_index: f64,
+    row_index: f64,
+    state: State<'_, AppState>,
+) -> Result<MapInterpolationResult, String> {
+    interpolate_map_at_index_inner(&map_id, col_index, row_index, &state)
 }
 
 /// Read-only smoothing analysis result for a 2D map.

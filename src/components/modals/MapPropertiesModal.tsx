@@ -1,9 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { Sliders } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Sliders } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import { useMapStore } from '../../stores/useMapStore';
 import type { AxisDef, DType, Endian, MapDef } from '../../types/kivi';
+import {
+  CompatibilityGradeBadge,
+  EvidenceProvenanceDrawer,
+  MapConfirmationBadge,
+} from '../common/EvidenceProvenanceDrawer';
+import { lookupMapConfirmation } from '../common/provenanceDisplayModel';
 
 export interface MapPropertiesModalProps {
   isOpen: boolean;
@@ -49,6 +55,15 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   onSaveMap,
 }) => {
   const xdfLookupTables = useMapStore((s) => s.xdfLookupTables);
+  const compatibilityReport = useMapStore((s) => s.compatibilityReport);
+  const mapConfirmations = useMapStore((s) => s.mapConfirmations);
+  const executionMode = useMapStore((s) => s.executionMode);
+  const [showMapProvenance, setShowMapProvenance] = useState(false);
+
+  const selectedMapConfirmation = useMemo(
+    () => (mode === 'edit' ? lookupMapConfirmation(mapConfirmations?.reports, initialMap?.id) : null),
+    [mode, mapConfirmations, initialMap?.id]
+  );
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Custom Tables');
   const [uniqueId, setUniqueId] = useState('');
@@ -72,12 +87,15 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   const [disableArbitraryInput, setDisableArbitraryInput] = useState(false);
   const [xValuesCsv, setXValuesCsv] = useState('');
   const [yValuesCsv, setYValuesCsv] = useState('');
+  const [initialXValuesCsv, setInitialXValuesCsv] = useState('');
+  const [initialYValuesCsv, setInitialYValuesCsv] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
     setError(null);
+    setShowMapProvenance(false);
     if (mode === 'edit' && initialMap) {
       setName(initialMap.name);
       setCategory(initialMap.category || 'Custom Tables');
@@ -100,8 +118,12 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setCoarseStep(initialMap.coarse_step != null ? String(initialMap.coarse_step) : '');
       setLookupRefId(initialMap.lookup_ref_id ?? '');
       setDisableArbitraryInput(Boolean(initialMap.disable_arbitrary_input));
-      setXValuesCsv(initialMap.x_axis?.values ? initialMap.x_axis.values.join(', ') : '');
-      setYValuesCsv(initialMap.y_axis?.values ? initialMap.y_axis.values.join(', ') : '');
+      const initX = initialMap.x_axis?.values ? initialMap.x_axis.values.join(', ') : '';
+      const initY = initialMap.y_axis?.values ? initialMap.y_axis.values.join(', ') : '';
+      setXValuesCsv(initX);
+      setYValuesCsv(initY);
+      setInitialXValuesCsv(initX);
+      setInitialYValuesCsv(initY);
     } else {
       const preset = buildDefaultPresetDims(createPresetType);
       setName(initialMap?.name || preset.name);
@@ -135,6 +157,8 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
       setDisableArbitraryInput(Boolean(initialMap?.disable_arbitrary_input));
       setXValuesCsv('');
       setYValuesCsv('');
+      setInitialXValuesCsv('');
+      setInitialYValuesCsv('');
     }
   }, [isOpen, mode, initialMap, createPresetType]);
 
@@ -148,22 +172,39 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
   const byteSize = dtypeBytes(dtype);
   const endOffset = parsedAddr >= 0 ? parsedAddr + parsedRows * parsedCols * byteSize : 0;
 
-  const parseAxis = (csv: string, expectedLen: number, prevAxis?: AxisDef | null): AxisDef | null => {
+  const resolveAxisForSave = (
+    csv: string,
+    initialCsv: string,
+    expectedLen: number,
+    prevAxis?: AxisDef | null
+  ): AxisDef | null => {
     const trimmed = csv.trim();
-    if (!trimmed) return null;
+    if (mode === 'edit' && prevAxis && trimmed === initialCsv.trim()) {
+      return prevAxis;
+    }
+    if (!trimmed) {
+      return mode === 'edit' ? (prevAxis ?? null) : null;
+    }
     const nums = trimmed
       .split(/[\s,;]+/)
       .map((s) => Number.parseFloat(s))
       .filter((n) => Number.isFinite(n));
-    if (nums.length === 0) return null;
+    if (nums.length === 0) {
+      return mode === 'edit' ? (prevAxis ?? null) : null;
+    }
     return {
-      address: prevAxis?.address ?? parsedAddr,
+      address: 0,
       length: nums.length || expectedLen,
       dtype: prevAxis?.dtype ?? dtype,
       endian: prevAxis?.endian ?? endian,
       scaling: prevAxis?.scaling ?? { equation: 'X', unit: '', decimals: 1 },
+      source: 'external',
+      provenance: 'fixed',
       values: nums,
+      raw_values: [],
       labels: nums.map(String),
+      state_reason: null,
+      conversion_error: null,
     };
   };
 
@@ -226,8 +267,8 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
           unit: unit.trim() || 'raw',
           decimals: Math.min(6, Math.max(0, Number.parseInt(decimals, 10) || 0)),
         },
-        x_axis: parseAxis(xValuesCsv, parsedCols, initialMap?.x_axis) ?? (xValuesCsv.trim() ? null : initialMap?.x_axis ?? null),
-        y_axis: parseAxis(yValuesCsv, parsedRows, initialMap?.y_axis) ?? (yValuesCsv.trim() ? null : initialMap?.y_axis ?? null),
+        x_axis: resolveAxisForSave(xValuesCsv, initialXValuesCsv, parsedCols, initialMap?.x_axis),
+        y_axis: resolveAxisForSave(yValuesCsv, initialYValuesCsv, parsedRows, initialMap?.y_axis),
       };
       await onSaveMap(nextMap);
       onClose();
@@ -586,6 +627,50 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
             Footprint: {parsedRows}x{parsedCols} ({parsedRows * parsedCols} cells, {byteSize * parsedRows * parsedCols} bytes)
             {parsedAddr >= 0 && ` | 0x${parsedAddr.toString(16).toUpperCase()}..0x${endOffset.toString(16).toUpperCase()}`}
           </div>
+
+          {(selectedMapConfirmation || compatibilityReport) && (
+            <div className="sm:col-span-2 space-y-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-semibold text-kiviSecondary">Provenance &amp; Safety:</span>
+                  {selectedMapConfirmation && (
+                    <MapConfirmationBadge outcome={selectedMapConfirmation.outcome} compact />
+                  )}
+                  {compatibilityReport && (
+                    <CompatibilityGradeBadge grade={compatibilityReport.grade} />
+                  )}
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-map-props-provenance"
+                  aria-expanded={showMapProvenance}
+                  onClick={() => setShowMapProvenance((prev) => !prev)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                >
+                  <span>{showMapProvenance ? 'Hide Details' : 'Provenance Details'}</span>
+                  {showMapProvenance ? (
+                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              {compatibilityReport?.action_matrix.edit_map_values_policy ===
+                'read_only_diagnostic_only' && (
+                <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 text-[10.5px] text-kiviWarn">
+                  Diagnostic inspection mode active: edit policy is read_only_diagnostic_only.
+                </div>
+              )}
+              {showMapProvenance && (
+                <EvidenceProvenanceDrawer
+                  title={initialMap?.name ?? 'Map Provenance'}
+                  compatibilityReport={compatibilityReport}
+                  mapReport={selectedMapConfirmation}
+                  executionMode={executionMode}
+                />
+              )}
+            </div>
+          )}
 
           {error && (
             <div className="sm:col-span-2 rounded border border-kiviRed/40 bg-kiviRed/10 px-3 py-2 text-xs text-kiviRed">

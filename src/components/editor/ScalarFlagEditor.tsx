@@ -1,19 +1,39 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Binary, Check, Grid, Lock, Minus, Plus, RotateCcw, Settings2, Sliders, ToggleLeft } from 'lucide-react';
 import type { MapDef, ValueLookupTableDef } from '../../types/kivi';
 import { resolveWritableSyncPeers } from '../../lib/xdfParser';
 import { useMapStore } from '../../stores/useMapStore';
 import { validateCellCommitValue } from './heatmap/heatmapEditorModel';
+import type { MapMatrixPendingSync } from '../../hooks/useMapMatrix';
+import { observeWriteOutcome, type HeatmapWriteOutcome } from './heatmap/useHeatmapActions';
 import {
   canMutateScalarOrFlagBits,
   decodeBitmask,
   dtypeBitWidth,
   formatRawRepresentations,
+  formatScalarWriteErrorMessage,
   isBitmaskFlagMap,
   parseFlexibleNumericInput,
   toggleBitValue,
   toggleMaskBits,
 } from './scalarFlagModel';
+
+function encodeKeyStr(value: string | null | undefined): string {
+  if (value === undefined) return 'u';
+  if (value === null) return 'n';
+  return `s:${value.length}:${value}`;
+}
+
+function encodeKeyNullableNum(value: number | null | undefined): string {
+  if (value === null || value === undefined) return 'n';
+  if (!Number.isFinite(value)) return `x:${String(value)}`;
+  return `f:${Object.is(value, -0) ? 0 : value}`;
+}
+
+function encodeKeyOptBool(value: boolean | undefined): string {
+  if (value === undefined) return 'u';
+  return value ? '1' : '0';
+}
 
 export interface ScalarFlagEditorProps {
   mapDef: MapDef;
@@ -21,13 +41,16 @@ export interface ScalarFlagEditorProps {
   baseValue?: number | null;
   rawValue?: number | null;
   readOnly?: boolean;
+  conversionError?: string | null;
+  diagnosticNotice?: string | null;
+  pendingValueSync?: MapMatrixPendingSync;
   fineStep?: number | null;
   coarseStep?: number | null;
   lookupTable?: ValueLookupTableDef | null;
   disableArbitraryInput?: boolean;
-  onCommitValue: (nextValue: number) => void;
-  onCommitRawValue?: (nextRaw: number) => void;
-  onRevert?: () => void;
+  onCommitValue: (nextValue: number) => HeatmapWriteOutcome;
+  onCommitRawValue?: (nextRaw: number) => HeatmapWriteOutcome;
+  onRevert?: () => HeatmapWriteOutcome;
   onEditProperties?: () => void;
   onSwitchToGrid: () => void;
 }
@@ -42,6 +65,9 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   baseValue = null,
   rawValue = null,
   readOnly = false,
+  conversionError = null,
+  diagnosticNotice = null,
+  pendingValueSync = 'none',
   fineStep = null,
   coarseStep = null,
   lookupTable = null,
@@ -57,22 +83,35 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   const flagWidth = dtypeBitWidth(mapDef.dtype);
   const preferFlags = isBitmaskFlagMap(mapDef);
   const effectiveReadOnly = Boolean(readOnly || mapDef.read_only);
+  const hasConversionError = Boolean(conversionError);
+  const hasValidEng = Number.isFinite(value) && !hasConversionError;
   const hasLookup = Boolean(lookupTable && lookupTable.entries.length > 0);
+  const effectiveDisableArbitraryInput = Boolean(
+    disableArbitraryInput || mapDef.disable_arbitrary_input
+  );
+  const normalizedLookupRefId = mapDef.lookup_ref_id?.trim() ? mapDef.lookup_ref_id.trim() : null;
   const canFlipBits = canMutateScalarOrFlagBits({
     readOnly: effectiveReadOnly,
-    disableArbitraryInput: Boolean(disableArbitraryInput || mapDef.disable_arbitrary_input),
+    disableArbitraryInput: effectiveDisableArbitraryInput,
     hasLookup,
   });
   const lookupOnlyLocked = !canFlipBits;
+  const engineeringLocked = lookupOnlyLocked || hasConversionError;
   const hasExplicitMask =
     mapDef.bit_mask !== null && mapDef.bit_mask !== undefined && mapDef.bit_mask !== 0;
-  const effectiveRaw =
-    rawValue !== null && rawValue !== undefined && Number.isFinite(rawValue) ? rawValue : value;
-  const rawFormats = formatRawRepresentations(effectiveRaw, mapDef.dtype);
+  const hasFiniteRaw = rawValue !== null && rawValue !== undefined && Number.isFinite(rawValue);
+  const effectiveRaw = hasFiniteRaw ? rawValue : hasConversionError ? Number.NaN : value;
+  const hasRawBytes = Number.isFinite(effectiveRaw);
+  const rawFormats = hasRawBytes
+    ? formatRawRepresentations(effectiveRaw, mapDef.dtype)
+    : { hex: '--', dec: '--', bin: '--' };
   const defaultFine = decimals > 0 ? Number((1 / Math.pow(10, Math.min(2, decimals))).toFixed(2)) : 1;
   const stepSize = fineStep && fineStep > 0 ? fineStep : mapDef.fine_step && mapDef.fine_step > 0 ? mapDef.fine_step : defaultFine;
   const coarseDelta = coarseStep && coarseStep > 0 ? coarseStep : mapDef.coarse_step && mapDef.coarse_step > 0 ? mapDef.coarse_step : stepSize * 10;
 
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
+  const mapsRevision = useMapStore((s) => s.mapsRevision);
   const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
   const workspaceMaps = useMapStore((s) => s.maps);
   const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
@@ -91,24 +130,162 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
     [xdfSyncGroups, workspaceMaps, mapDef.id, mapDef.unique_id, mapDef.rows, mapDef.cols]
   );
 
+  const authoritativeDraft = hasValidEng ? value.toFixed(decimals) : '';
+  const authoritativeRawHex = hasRawBytes ? rawFormats.hex : '';
+  const authoritativeValueKey = `${authoritativeDraft}|${authoritativeRawHex}`;
+  const mapDefinitionIdentity = [
+    encodeKeyNullableNum(mapDef.address),
+    encodeKeyStr(mapDef.dtype),
+    encodeKeyStr(mapDef.endian),
+    encodeKeyNullableNum(mapDef.bit_mask),
+    effectiveReadOnly ? '1' : '0',
+    effectiveDisableArbitraryInput ? '1' : '0',
+    encodeKeyStr(normalizedLookupRefId),
+    encodeKeyStr(lookupTable?.id ?? null),
+    encodeKeyNullableNum(mapDef.min_val),
+    encodeKeyNullableNum(mapDef.max_val),
+    encodeKeyOptBool(mapDef.use_low_range),
+    encodeKeyOptBool(mapDef.use_high_range),
+    encodeKeyStr(mapDef.scaling.equation),
+    encodeKeyNullableNum(decimals),
+    encodeKeyStr(unit),
+  ].join('|');
+  const definitionKey = `${mapDefinitionIdentity}|${encodeKeyStr(
+    hasConversionError ? (conversionError ?? 'err') : null
+  )}`;
+
+  const isMountedRef = useRef(true);
+  const writeOpSeqRef = useRef(0);
+  const latestAuthDraftRef = useRef(authoritativeDraft);
+  const latestAuthRawHexRef = useRef(authoritativeRawHex);
+  const latestRomRevisionRef = useRef(romRevision);
+  const latestMapsRevisionRef = useRef(mapsRevision);
+  const latestDefIdentityRef = useRef(mapDefinitionIdentity);
+  const prevDefIdentityRef = useRef(mapDefinitionIdentity);
+  const latestDefinitionKeyRef = useRef(definitionKey);
+  const latestPendingSyncRef = useRef(pendingValueSync);
+  const errorContextRef = useRef<{
+    romRevision: number;
+    mapsRevision: number;
+    draft: string | null;
+    rawHex: string | null;
+    definitionKey: string;
+    pendingSync: MapMatrixPendingSync;
+  } | null>(null);
+  latestAuthDraftRef.current = authoritativeDraft;
+  latestAuthRawHexRef.current = authoritativeRawHex;
+  latestRomRevisionRef.current = romRevision;
+  latestMapsRevisionRef.current = mapsRevision;
+  latestDefIdentityRef.current = mapDefinitionIdentity;
+  latestDefinitionKeyRef.current = definitionKey;
+  latestPendingSyncRef.current = pendingValueSync;
+
   const [syncConfirmed, setSyncConfirmed] = useState(false);
   const [pendingAction, setPendingAction] = useState<(() => void) | null>(null);
-  const [draft, setDraft] = useState(() => value.toFixed(decimals));
-  const [rawHexDraft, setRawHexDraft] = useState(() => rawFormats.hex);
+  const [writeErrorState, setWriteErrorState] = useState<{ seq: number; message: string } | null>(null);
+  const writeError = writeErrorState?.message ?? null;
+  const [draft, setDraft] = useState(() => authoritativeDraft);
+  const [rawHexDraft, setRawHexDraft] = useState(() => authoritativeRawHex);
   const [showBitmaskPanel, setShowBitmaskPanel] = useState<boolean>(preferFlags || flagWidth <= 16);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      writeOpSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    writeOpSeqRef.current += 1;
+    prevDefIdentityRef.current = mapDefinitionIdentity;
+    errorContextRef.current = null;
     setSyncConfirmed(false);
     setPendingAction(null);
-  }, [mapDef.id]);
+    setWriteErrorState(null);
+  }, [mapDef.id, activeDocId]);
 
   useEffect(() => {
-    setDraft(Number.isFinite(value) ? value.toFixed(decimals) : '0');
-  }, [value, decimals, mapDef.id]);
+    if (prevDefIdentityRef.current === mapDefinitionIdentity) return;
+    prevDefIdentityRef.current = mapDefinitionIdentity;
+    writeOpSeqRef.current += 1;
+    errorContextRef.current = null;
+    setPendingAction(null);
+    setWriteErrorState(null);
+  }, [mapDefinitionIdentity]);
 
   useEffect(() => {
-    setRawHexDraft(rawFormats.hex);
-  }, [rawFormats.hex, mapDef.id]);
+    const errCtx = errorContextRef.current;
+    if (!errCtx || !writeErrorState) return;
+    // Anchor on the first committed post-failure render so any synchronous rollback
+    // from useMapStore / useMapMatrix has already restored authoritative props.
+    if (errCtx.draft === null) {
+      errCtx.romRevision = Math.max(errCtx.romRevision, romRevision);
+      errCtx.mapsRevision = Math.max(errCtx.mapsRevision, mapsRevision);
+      errCtx.draft = authoritativeDraft;
+      errCtx.rawHex = authoritativeRawHex;
+      errCtx.definitionKey = definitionKey;
+      errCtx.pendingSync = pendingValueSync;
+      setDraft(authoritativeDraft);
+      setRawHexDraft(authoritativeRawHex);
+      return;
+    }
+    // Same ROM & map-definition revision (e.g. delayed secondary async re-extraction settling
+    // rawMatrix after an overlapping Write A success + Write B failure): keep anchor current.
+    if (romRevision === errCtx.romRevision && mapsRevision === errCtx.mapsRevision) {
+      errCtx.draft = authoritativeDraft;
+      errCtx.rawHex = authoritativeRawHex;
+      errCtx.definitionKey = definitionKey;
+      errCtx.pendingSync = pendingValueSync;
+      return;
+    }
+    // If an overlapping sibling or non-material edit superseded and cancelled the prior extract(N),
+    // extract(N+1) brings the deferred half of this scalar's state current without changing the
+    // confirmed representation; refresh the anchor instead of clearing an active Write B error.
+    if (definitionKey === errCtx.definitionKey) {
+      if (errCtx.pendingSync === 'raw' && authoritativeDraft === errCtx.draft) {
+        errCtx.romRevision = romRevision;
+        errCtx.mapsRevision = mapsRevision;
+        errCtx.rawHex = authoritativeRawHex;
+        errCtx.pendingSync = pendingValueSync;
+        return;
+      }
+      if (errCtx.pendingSync === 'engineering' && authoritativeRawHex === errCtx.rawHex) {
+        errCtx.romRevision = romRevision;
+        errCtx.mapsRevision = mapsRevision;
+        errCtx.draft = authoritativeDraft;
+        errCtx.pendingSync = pendingValueSync;
+        return;
+      }
+    }
+    const valueChanged = authoritativeDraft !== errCtx.draft || authoritativeRawHex !== errCtx.rawHex;
+    const romChangedThisScalar = romRevision > errCtx.romRevision && valueChanged;
+    const defChangedThisScalar =
+      mapsRevision > errCtx.mapsRevision && (definitionKey !== errCtx.definitionKey || valueChanged);
+    if (romChangedThisScalar || defChangedThisScalar) {
+      errorContextRef.current = null;
+      setWriteErrorState(null);
+    }
+  }, [
+    writeErrorState,
+    romRevision,
+    mapsRevision,
+    authoritativeValueKey,
+    definitionKey,
+    pendingValueSync,
+    authoritativeDraft,
+    authoritativeRawHex,
+    mapDef.id,
+    activeDocId,
+  ]);
+
+  useEffect(() => {
+    setDraft(hasValidEng ? value.toFixed(decimals) : '');
+  }, [value, decimals, mapDef.id, activeDocId, hasValidEng]);
+
+  useEffect(() => {
+    setRawHexDraft(hasRawBytes ? rawFormats.hex : '');
+  }, [rawFormats.hex, mapDef.id, activeDocId, hasRawBytes]);
 
   useEffect(() => {
     setShowBitmaskPanel(isBitmaskFlagMap(mapDef) || dtypeBitWidth(mapDef.dtype) <= 16);
@@ -117,12 +294,15 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
   const bitItems = decodeBitmask(effectiveRaw, flagWidth);
   const activeBitsCount = bitItems.filter((b) => b.enabled).length;
 
-  const maskFlagActive = hasExplicitMask
+  const maskFlagActive = hasExplicitMask && hasRawBytes
     ? (BigInt.asUintN(flagWidth, BigInt(Math.trunc(effectiveRaw))) &
         BigInt.asUintN(flagWidth, BigInt(mapDef.bit_mask! >>> 0))) !== 0n
     : false;
 
-  const delta = baseValue !== null && baseValue !== undefined ? value - baseValue : null;
+  const delta =
+    hasValidEng && baseValue !== null && baseValue !== undefined && Number.isFinite(baseValue)
+      ? value - baseValue
+      : null;
   const pctDelta =
     delta !== null && baseValue !== null && baseValue !== undefined && Math.abs(baseValue) > 1e-9
       ? (delta / Math.abs(baseValue)) * 100
@@ -137,32 +317,77 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
     fn();
   };
 
+  const runObservedWrite = (fn: () => HeatmapWriteOutcome) => {
+    const seq = ++writeOpSeqRef.current;
+    const startedDefIdentity = latestDefIdentityRef.current;
+    const handleFailure = (err: unknown) => {
+      if (
+        !isMountedRef.current ||
+        seq !== writeOpSeqRef.current ||
+        latestDefIdentityRef.current !== startedDefIdentity
+      ) {
+        return;
+      }
+      console.error('Scalar operation failed:', err);
+      const storeState = useMapStore.getState();
+      errorContextRef.current = {
+        romRevision: Math.max(latestRomRevisionRef.current, storeState.romRevision),
+        mapsRevision: Math.max(latestMapsRevisionRef.current, storeState.mapsRevision),
+        draft: null,
+        rawHex: null,
+        definitionKey: latestDefinitionKeyRef.current,
+        pendingSync: latestPendingSyncRef.current,
+      };
+      setWriteErrorState({ seq, message: formatScalarWriteErrorMessage(err) });
+      setDraft(latestAuthDraftRef.current);
+      setRawHexDraft(latestAuthRawHexRef.current);
+    };
+    let outcome: HeatmapWriteOutcome;
+    try {
+      outcome = fn();
+    } catch (err) {
+      handleFailure(err);
+      return;
+    }
+    observeWriteOutcome(
+      outcome,
+      () => {
+        if (
+          !isMountedRef.current ||
+          seq !== writeOpSeqRef.current ||
+          latestDefIdentityRef.current !== startedDefIdentity
+        ) {
+          return;
+        }
+        errorContextRef.current = null;
+        setWriteErrorState(null);
+      },
+      (msg, rawErr) => handleFailure(rawErr ?? msg)
+    );
+  };
+
   const commitScaledGuarded = (nextValue: number) => {
     const validated = validateCellCommitValue(nextValue, {
       minVal: mapDef.min_val,
       maxVal: mapDef.max_val,
       useLowRange: mapDef.use_low_range,
       useHighRange: mapDef.use_high_range,
-      disableArbitraryInput: Boolean(disableArbitraryInput || mapDef.disable_arbitrary_input),
+      disableArbitraryInput: effectiveDisableArbitraryInput,
       lookupEntries: lookupTable?.entries,
     });
     if (!validated.accepted) return;
-    runWithSyncConfirm(() => onCommitValue(Number(validated.value.toFixed(decimals))));
+    runWithSyncConfirm(() => runObservedWrite(() => onCommitValue(Number(validated.value.toFixed(decimals)))));
   };
 
   const commitRawOrScaled = (nextRaw: number) => {
-    runWithSyncConfirm(() => {
-      if (onCommitRawValue) {
-        onCommitRawValue(nextRaw);
-      } else {
-        onCommitValue(nextRaw);
-      }
-    });
+    runWithSyncConfirm(() =>
+      runObservedWrite(() => (onCommitRawValue ? onCommitRawValue(nextRaw) : onCommitValue(nextRaw)))
+    );
   };
 
   const handleApplyInput = (e: React.FormEvent) => {
     e.preventDefault();
-    if (lookupOnlyLocked) return;
+    if (engineeringLocked) return;
     const parsed = parseFlexibleNumericInput(draft);
     if (parsed === null) return;
     commitScaledGuarded(Number(parsed.toFixed(decimals)));
@@ -230,6 +455,14 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                   <span>Read-Only</span>
                 </span>
               )}
+              {hasConversionError && (
+                <span
+                  data-testid="scalar-conversion-error-badge"
+                  className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-semibold text-amber-600 dark:text-amber-200"
+                >
+                  Engineering unavailable
+                </span>
+              )}
               {syncPeerInfo.count > 0 && (
                 <span
                   title={`Sync groups: ${syncPeerInfo.names.join(', ')}`}
@@ -253,7 +486,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             <button
               type="button"
               disabled={effectiveReadOnly || baseValue === null}
-              onClick={() => runWithSyncConfirm(onRevert)}
+              onClick={() => runWithSyncConfirm(() => runObservedWrite(() => onRevert()))}
               className="inline-flex items-center gap-1 rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1 text-[11px] font-medium text-kiviWarn transition-colors hover:bg-kiviWarn/20 disabled:opacity-40"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" />
@@ -280,6 +513,26 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           </button>
         </div>
       </div>
+
+      {diagnosticNotice && (
+        <div
+          data-testid="scalar-diagnostic-notice"
+          role="status"
+          className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-200"
+        >
+          {diagnosticNotice}
+        </div>
+      )}
+
+      {writeError && (
+        <div
+          data-testid="scalar-write-error"
+          role="alert"
+          className="rounded border border-red-500/50 bg-red-500/10 px-2.5 py-1.5 text-[11px] font-medium text-red-600 dark:text-red-300"
+        >
+          {writeError}
+        </div>
+      )}
 
       {pendingAction && (
         <div
@@ -342,7 +595,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           </div>
           <button
             type="button"
-            disabled={lookupOnlyLocked}
+            disabled={lookupOnlyLocked || !hasRawBytes}
             aria-pressed={maskFlagActive}
             data-testid="flag-mask-toggle"
             onClick={() => {
@@ -386,8 +639,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <select
                 aria-label="Lookup value option"
                 data-testid="scalar-lookup-select"
-                disabled={effectiveReadOnly}
-                value={matchedLookupEntry ? matchedLookupEntry.input : ''}
+                disabled={engineeringLocked}
+                value={matchedLookupEntry && hasValidEng ? matchedLookupEntry.input : ''}
                 onChange={(e) => {
                   const num = parseFlexibleNumericInput(e.target.value);
                   if (num !== null) {
@@ -396,8 +649,10 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                 }}
                 className="h-9 w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 font-sans text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
               >
-                {!matchedLookupEntry && (
-                  <option value="">-- Custom value ({value.toFixed(decimals)}) --</option>
+                {(!matchedLookupEntry || !hasValidEng) && (
+                  <option value="">
+                    {hasValidEng ? `-- Custom value (${value.toFixed(decimals)}) --` : '-- Engineering unavailable --'}
+                  </option>
                 )}
                 {lookupTable.entries.map((entry, idx) => (
                   <option key={`${entry.input}-${idx}`} value={entry.input}>
@@ -411,7 +666,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
           <form onSubmit={handleApplyInput} className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={lookupOnlyLocked}
+              disabled={engineeringLocked || !hasValidEng}
               aria-label="Decrement scalar value"
               title={`Decrement (-${stepSize}, Shift for -${coarseDelta})`}
               onClick={(e) =>
@@ -427,7 +682,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             <input
               type="number"
               step="any"
-              disabled={lookupOnlyLocked}
+              disabled={engineeringLocked}
+              placeholder={hasConversionError ? 'Unavailable' : undefined}
               aria-label="Scalar parameter value"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
@@ -436,7 +692,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
 
             <button
               type="button"
-              disabled={lookupOnlyLocked}
+              disabled={engineeringLocked || !hasValidEng}
               aria-label="Increment scalar value"
               title={`Increment (+${stepSize}, Shift for +${coarseDelta})`}
               onClick={(e) =>
@@ -451,7 +707,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
 
             <button
               type="submit"
-              disabled={lookupOnlyLocked}
+              disabled={engineeringLocked}
               className="inline-flex h-9 items-center gap-1.5 rounded bg-kiviAccent px-3 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               <Check className="h-3.5 w-3.5 shrink-0" />
@@ -466,7 +722,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <div className="mt-0.5 flex items-center gap-1">
                 <input
                   type="text"
-                  disabled={lookupOnlyLocked}
+                  disabled={lookupOnlyLocked || !hasRawBytes}
                   aria-label="Raw hex byte value"
                   value={rawHexDraft}
                   onChange={(e) => setRawHexDraft(e.target.value)}
@@ -475,7 +731,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                 {onCommitRawValue && (
                   <button
                     type="submit"
-                    disabled={lookupOnlyLocked}
+                    disabled={lookupOnlyLocked || !hasRawBytes}
                     className="shrink-0 rounded bg-kiviAccent/15 px-1 py-0.5 text-[9px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-40"
                   >
                     Set
@@ -499,7 +755,9 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             <span className="text-kiviMuted">
               Stock Baseline:{' '}
               <strong className="text-kiviSecondary">
-                {baseValue !== null && baseValue !== undefined ? `${baseValue.toFixed(decimals)} ${unit}` : 'Unavailable'}
+                {!hasConversionError && baseValue !== null && baseValue !== undefined && Number.isFinite(baseValue)
+                  ? `${baseValue.toFixed(decimals)} ${unit}`
+                  : 'Unavailable'}
               </strong>
             </span>
             <span
@@ -550,7 +808,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                 <button
                   key={item.bit}
                   type="button"
-                  disabled={lookupOnlyLocked}
+                  disabled={lookupOnlyLocked || !hasRawBytes}
                   aria-pressed={item.enabled}
                   aria-label={`Bit ${item.bit} (${item.maskHex})`}
                   onClick={() => {

@@ -4,6 +4,7 @@ use kivi_core::undo_history::{UndoHistory, UndoStatus};
 use kivi_defs::model::MapDef;
 use kivi_defs::twin_maps::MapCouplingMode;
 use kivi_project::delta::Commit;
+use kivi_project::savepoints::SavepointManager;
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn now_epoch_ms() -> u64 {
@@ -102,6 +103,7 @@ pub struct RomDocumentEntry {
     pub xdf_definitions: Option<kivi_defs::model::Definitions>,
     pub undo: UndoHistory,
     pub project_commits: Vec<Commit>,
+    pub savepoints: SavepointManager,
 }
 
 #[derive(Default)]
@@ -140,6 +142,7 @@ impl RomDocumentStore {
             xdf_definitions: None,
             undo: UndoHistory::default(),
             project_commits: Vec::new(),
+            savepoints: SavepointManager::default(),
         });
         self.active_id = Some(id.clone());
         id
@@ -153,6 +156,7 @@ impl RomDocumentStore {
         xdf_definitions: &mut Option<kivi_defs::model::Definitions>,
         undo: &mut UndoHistory,
         project_commits: &mut Vec<Commit>,
+        savepoints: &mut SavepointManager,
     ) {
         if let Some(active_id) = self.active_id.as_ref() {
             if let Some(entry) = self.docs.iter_mut().find(|d| &d.id == active_id) {
@@ -162,6 +166,7 @@ impl RomDocumentStore {
                 entry.xdf_definitions = xdf_definitions.take();
                 entry.undo = std::mem::take(undo);
                 entry.project_commits = std::mem::take(project_commits);
+                entry.savepoints = std::mem::take(savepoints);
             }
         }
     }

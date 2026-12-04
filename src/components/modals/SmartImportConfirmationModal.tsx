@@ -1,10 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, KeyRound, Layers, ShieldAlert, X } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronUp, Info, KeyRound, Layers, ShieldAlert, X } from 'lucide-react';
+import {
+  BROWSER_LOCAL_FALLBACK_NOTICE,
+  type AnalysisExecutionMode,
+  type DefinitionCompatibilityReport,
+} from '../../lib/confidenceProvenanceContract.ts';
 import type {
   DetailedContentVerdict,
   TableVerifyStatus,
 } from '../../lib/pairVerifyLocal';
+import type { IdentityVerification } from '../../lib/romIdentityLocal';
 import type { SignatureMatchResult } from '../../types/kivi';
+import {
+  CompatibilityGradeBadge,
+  EvidenceProvenanceDrawer,
+} from '../common/EvidenceProvenanceDrawer';
+import { formatAxisSummaryDisclosure } from '../common/provenanceDisplayModel.ts';
 
 export interface SmartImportConfirmationModalProps {
   isOpen: boolean;
@@ -12,6 +23,9 @@ export interface SmartImportConfirmationModalProps {
   verdict: DetailedContentVerdict | null;
   signatureMatch?: SignatureMatchResult | null;
   passwordRequiredFileName?: string | null;
+  identityVerification?: IdentityVerification | null;
+  compatibilityReport?: DefinitionCompatibilityReport | null;
+  analysisMode?: AnalysisExecutionMode;
   busy?: boolean;
   onCancel: () => void;
   onOpenScanner: () => void;
@@ -65,6 +79,9 @@ export const SmartImportConfirmationModal: React.FC<
   verdict,
   signatureMatch = null,
   passwordRequiredFileName = null,
+  identityVerification = null,
+  compatibilityReport = null,
+  analysisMode = 'desktop_ipc',
   busy = false,
   onCancel,
   onOpenScanner,
@@ -72,10 +89,12 @@ export const SmartImportConfirmationModal: React.FC<
   onSubmitPassword,
 }) => {
   const [xdfPassword, setXdfPassword] = useState('');
+  const [showProvenance, setShowProvenance] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
       setXdfPassword('');
+      setShowProvenance(false);
       return;
     }
     const onKeyDown = (e: KeyboardEvent) => {
@@ -88,9 +107,19 @@ export const SmartImportConfirmationModal: React.FC<
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, busy, onCancel]);
 
-  if (!isOpen || (!verdict && !passwordRequiredFileName)) return null;
+  const hasSafetyBlock =
+    Boolean(verdict) ||
+    identityVerification?.status === 'conflict' ||
+    Boolean(signatureMatch?.has_signatures && !signatureMatch.matched) ||
+    (Boolean(compatibilityReport) && compatibilityReport?.grade !== 'exact_verified_match');
+  if (!isOpen || (!hasSafetyBlock && !passwordRequiredFileName)) return null;
+
+  const isDiagnosticForceOnly =
+    Boolean(compatibilityReport?.action_matrix.force_apply_diagnostic_only) ||
+    compatibilityReport?.grade === 'incompatible_definition';
 
   const isPasswordPrompt = Boolean(passwordRequiredFileName);
+  const isIdentityConflict = identityVerification?.status === 'conflict';
   const flatCount = verdict ? verdict.tables_flat_constant + verdict.tables_flat_erasure : 0;
   const issueRows = verdict
     ? [...verdict.per_table]
@@ -121,14 +150,16 @@ export const SmartImportConfirmationModal: React.FC<
               >
                 {isPasswordPrompt
                   ? 'Password-Protected XDF Definition'
-                  : 'Definition Does Not Match Loaded ROM'}
+                  : isIdentityConflict
+                    ? 'ECU / Variant Identity Conflict Detected'
+                    : 'Definition Safety Check Requires Confirmation'}
               </h2>
               <p className="mt-0.5 text-xs text-kiviSecondary">
                 {isPasswordPrompt
                   ? `${passwordRequiredFileName ?? fileName ?? 'XDF file'} uses MD5+RC4 protection. Enter the owner password to decrypt and import it.`
                   : fileName
-                    ? `${fileName} failed content verification against the active ROM bytes.`
-                    : 'Imported definitions failed content verification against the active ROM bytes.'}
+                    ? `${fileName} did not pass ROM verification, identity, or signature checks.`
+                    : 'Imported definitions did not pass ROM verification, identity, or signature checks.'}
               </p>
             </div>
           </div>
@@ -182,14 +213,133 @@ export const SmartImportConfirmationModal: React.FC<
             </form>
           )}
 
+          {analysisMode === 'browser_local_fallback' && (
+            <div
+              data-testid="smart-confirm-browser-fallback-banner"
+              className="flex items-start gap-2 rounded-lg border border-kiviWarn/40 bg-kiviWarn/10 p-2.5 text-[11px] text-kiviWarn"
+            >
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{BROWSER_LOCAL_FALLBACK_NOTICE}</span>
+            </div>
+          )}
+
+          {compatibilityReport && (
+            <div
+              data-testid="smart-confirm-compatibility-panel"
+              className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg p-3 text-[11px]"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <CompatibilityGradeBadge grade={compatibilityReport.grade} />
+                  <span className="text-[10.5px] font-medium text-kiviSecondary">
+                    Rule {compatibilityReport.winning_rule_id}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  data-testid="btn-toggle-import-provenance"
+                  aria-expanded={showProvenance}
+                  onClick={() => setShowProvenance((prev) => !prev)}
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10.5px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                >
+                  <span>{showProvenance ? 'Hide Provenance' : 'Inspect Provenance'}</span>
+                  {showProvenance ? (
+                    <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+              <p className="text-kiviSecondary">{compatibilityReport.winning_reason}</p>
+              <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-3">
+                <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1">
+                  <div className="text-[9.5px] uppercase text-kiviMuted">Axis Inspection</div>
+                  <div className="mt-0.5 font-medium text-kiviInk">
+                    {formatAxisSummaryDisclosure(compatibilityReport.axis_summary)}
+                  </div>
+                </div>
+                <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1">
+                  <div className="text-[9.5px] uppercase text-kiviMuted">XDF Signature Gate</div>
+                  <div className="mt-0.5 font-medium text-kiviInk">
+                    {compatibilityReport.signature.requirement ?? 'absent'} /{' '}
+                    {compatibilityReport.signature.evaluation ?? 'not_applicable'}
+                  </div>
+                </div>
+                <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1">
+                  <div className="text-[9.5px] uppercase text-kiviMuted">Safety Action Policy</div>
+                  <div className="mt-0.5 font-medium text-kiviInk">
+                    Edit: {compatibilityReport.action_matrix.edit_map_values_policy} | Flash:{' '}
+                    {compatibilityReport.action_matrix.hardware_flash_policy} | Auto-Tune: Blocked
+                  </div>
+                </div>
+              </div>
+              {compatibilityReport.action_matrix.caution_banner && (
+                <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1.5 text-[10.5px] text-kiviWarn">
+                  {compatibilityReport.action_matrix.caution_banner}
+                </div>
+              )}
+              {showProvenance && (
+                <EvidenceProvenanceDrawer
+                  title="Definition Compatibility Provenance"
+                  subtitle={fileName}
+                  compatibilityReport={compatibilityReport}
+                  executionMode={analysisMode}
+                />
+              )}
+            </div>
+          )}
+
+          {identityVerification?.status === 'conflict' && (
+            <div
+              data-testid="smart-confirm-identity-conflict-banner"
+              className="rounded-lg border border-kiviRed/40 bg-kiviRed/10 p-3 text-xs text-kiviInk"
+            >
+              <div className="flex items-center gap-1.5 font-semibold text-kiviRed">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <span>ECU Identity Conflict (Distinct from Unknown Identity)</span>
+              </div>
+              <p className="mt-1 leading-relaxed text-kiviSecondary">
+                {identityVerification.conflict_detail ?? identityVerification.reason}
+              </p>
+            </div>
+          )}
+
+          {identityVerification?.status === 'unknown' && (
+            <div
+              data-testid="smart-confirm-identity-unknown-banner"
+              className="rounded-lg border border-kiviBorder bg-kiviBg p-2.5 text-[11px] text-kiviSecondary"
+            >
+              ECU Identity Status: <strong>Unknown</strong> ({identityVerification.reason})
+            </div>
+          )}
+
+          {signatureMatch?.has_signatures && (
+            <div
+              data-testid="smart-confirm-signature-banner"
+              className={`rounded-lg border px-3 py-2 font-sans text-[11px] ${
+                signatureMatch.matched
+                  ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
+                  : 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed'
+              }`}
+            >
+              Default Def Signature Check:{' '}
+              <strong>
+                {signatureMatch.matched
+                  ? `Matched (${signatureMatch.matched_patch_names.join(', ')})`
+                  : 'Failed against loaded ROM signature bytes'}
+              </strong>
+            </div>
+          )}
+
           {verdict && (
             <>
               <div className="rounded-lg border border-kiviRed/40 bg-kiviRed/10 p-3 text-kiviInk">
                 <div className="flex items-center gap-1.5 font-semibold text-kiviRed">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   <span>
-                    Mismatch Detected (Confidence{' '}
-                    {Math.round(verdict.confidence_score * 100)}%)
+                    {verdict.match_level === 'warning'
+                      ? `Partial / Warning Verdict (${Math.round(verdict.confidence_score * 100)}%)`
+                      : `Mismatch Detected (Confidence ${Math.round(verdict.confidence_score * 100)}%)`}
                   </span>
                 </div>
                 <p className="mt-1 text-xs leading-relaxed text-kiviSecondary">
@@ -200,24 +350,6 @@ export const SmartImportConfirmationModal: React.FC<
                   tables instead of the intended calibration maps.
                 </p>
               </div>
-
-          {signatureMatch?.has_signatures && (
-            <div
-              data-testid="smart-confirm-signature-banner"
-              className={`rounded-lg border px-3 py-2 font-sans text-[11px] ${
-                signatureMatch.matched
-                  ? 'border-kiviGreen/40 bg-kiviGreen/10 text-kiviGreen'
-                  : 'border-kiviWarn/40 bg-kiviWarn/10 text-kiviWarn'
-              }`}
-            >
-              Default Def Signature Check:{' '}
-              <strong>
-                {signatureMatch.matched
-                  ? `Matched (${signatureMatch.matched_patch_names.join(', ')})`
-                  : 'Mismatch against loaded ROM signature bytes'}
-              </strong>
-            </div>
-          )}
 
           <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
             <div className="rounded-md border border-kiviBorder bg-kiviBg p-2.5">
@@ -320,7 +452,7 @@ export const SmartImportConfirmationModal: React.FC<
           >
             Cancel
           </button>
-          {verdict && (
+          {!isPasswordPrompt && hasSafetyBlock && (
             <>
               <button
                 type="button"
@@ -339,7 +471,13 @@ export const SmartImportConfirmationModal: React.FC<
                 data-testid="btn-mismatch-force"
                 className="cursor-pointer rounded-md border border-kiviRed/50 bg-kiviRed/15 px-3 py-1.5 text-xs font-semibold text-kiviRed hover:bg-kiviRed/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
               >
-                {busy ? 'Applying...' : 'Load Anyway (Force Apply)'}
+                {isDiagnosticForceOnly
+                  ? busy
+                    ? 'Opening Diagnostic View...'
+                    : 'Inspect Anyway (Diagnostic Inspection Mode Only)'
+                  : busy
+                    ? 'Applying...'
+                    : 'Load Anyway (Force Apply)'}
               </button>
             </>
           )}

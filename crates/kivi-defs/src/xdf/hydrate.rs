@@ -1,7 +1,7 @@
 use super::types::MAX_AXIS_POINTS;
 use crate::expr::evaluate_scaling;
 use crate::model::{
-    axis_element_byte_offset, AxisDef, AxisProvenance, Definitions, MapDef,
+    checked_axis_element_byte_offset, AxisDef, AxisProvenance, Definitions, MapDef,
 };
 use kivi_core::types::{DType, Endian};
 
@@ -49,10 +49,68 @@ pub(super) fn format_axis_label(val: f64, decimals: u8) -> String {
 }
 
 pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
+    let raw_provenance = axis.provenance;
     let provenance = axis.effective_provenance();
     axis.provenance = provenance;
 
+    let clear_stale_rom_labels = |ax: &mut AxisDef| {
+        if ax.labels_from_rom {
+            ax.labels.clear();
+            ax.labels_from_rom = false;
+        } else if ax.provenance == AxisProvenance::RomBacked
+            || matches!(
+                ax.provenance,
+                AxisProvenance::Missing | AxisProvenance::Unsupported
+            )
+        {
+            // Also clear derived/legacy labels when a ROM-backed or unresolved axis fails hydration.
+            ax.labels.clear();
+        }
+    };
+
+    if axis.address == 0 && raw_provenance == AxisProvenance::RomBacked {
+        axis.raw_values.clear();
+        axis.conversion_error = None;
+        axis.provenance_unverified = false;
+        if provenance == AxisProvenance::Fixed && !axis.labels_from_rom {
+            axis.state_reason = Some(
+                "ROM-backed axis at offset 0x00 is blocked; preserving definition values (ROM byte 0x00 access disabled)"
+                    .to_string(),
+            );
+            if axis.labels.is_empty() && !axis.values.is_empty() {
+                axis.labels = axis
+                    .values
+                    .iter()
+                    .map(|v| format_axis_label(*v, axis.scaling.decimals))
+                    .collect();
+            }
+        } else {
+            axis.values.clear();
+            axis.provenance = AxisProvenance::Missing;
+            clear_stale_rom_labels(axis);
+            axis.state_reason = Some(
+                "unresolved ROM-backed axis at offset 0x00 (ROM byte 0x00 access blocked)"
+                    .to_string(),
+            );
+        }
+        return;
+    }
+
     if provenance != AxisProvenance::RomBacked {
+        axis.provenance_unverified = false;
+        if axis.labels_from_rom {
+            axis.values.clear();
+            axis.raw_values.clear();
+            axis.labels.clear();
+            axis.labels_from_rom = false;
+            axis.conversion_error = None;
+            if provenance == AxisProvenance::Missing
+                && axis.state_reason.as_ref().is_none_or(|r| r.trim().is_empty())
+            {
+                axis.state_reason =
+                    Some("axis has missing provenance (stale ROM labels cleared)".to_string());
+            }
+        }
         if provenance == AxisProvenance::Fixed && axis.labels.is_empty() && !axis.values.is_empty() {
             axis.labels = axis
                 .values
@@ -62,15 +120,29 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
         }
         return;
     }
+    if axis.address == 0 {
+        axis.values.clear();
+        axis.raw_values.clear();
+        axis.conversion_error = None;
+        axis.provenance = AxisProvenance::Missing;
+        axis.provenance_unverified = false;
+        clear_stale_rom_labels(axis);
+        axis.state_reason = Some(
+            "unresolved ROM-backed axis at offset 0x00 (ROM byte 0x00 access blocked)".to_string(),
+        );
+        return;
+    }
     if axis.length == 0 || axis.length > MAX_AXIS_POINTS {
         axis.values.clear();
         axis.raw_values.clear();
         axis.conversion_error = None;
         if axis.length == 0 {
             axis.provenance = AxisProvenance::Missing;
+            clear_stale_rom_labels(axis);
             axis.state_reason = Some("ROM-backed axis has length 0".to_string());
         } else {
             axis.provenance = AxisProvenance::Unsupported;
+            clear_stale_rom_labels(axis);
             axis.state_reason = Some(format!(
                 "axis length {} exceeds MAX_AXIS_POINTS ({MAX_AXIS_POINTS})",
                 axis.length
@@ -81,11 +153,22 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
 
     let mut raw_vals = Vec::with_capacity(axis.length);
     for idx in 0..axis.length {
-        let off = axis_element_byte_offset(axis, idx);
+        let off = match checked_axis_element_byte_offset(axis, idx, rom.len()) {
+            Ok(off) => off,
+            Err(reason) => {
+                axis.values.clear();
+                axis.raw_values.clear();
+                axis.conversion_error = None;
+                clear_stale_rom_labels(axis);
+                axis.state_reason = Some(reason);
+                return;
+            }
+        };
         let Some(raw) = read_rom_axis_value(rom, off, axis.dtype, axis.endian) else {
             axis.values.clear();
             axis.raw_values.clear();
             axis.conversion_error = None;
+            clear_stale_rom_labels(axis);
             axis.state_reason = Some(format!(
                 "axis breakpoint[{idx}] at 0x{off:X} exceeds ROM bounds ({} B) or is non-finite",
                 rom.len()
@@ -108,6 +191,7 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
                     axis.scaling.equation
                 );
                 axis.values.clear();
+                clear_stale_rom_labels(axis);
                 axis.conversion_error = Some(err.clone());
                 axis.state_reason = Some(err);
                 return;
@@ -115,6 +199,7 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
             Err(e) => {
                 let err = format!("scaling '{}' failed at index {idx}: {e}", axis.scaling.equation);
                 axis.values.clear();
+                clear_stale_rom_labels(axis);
                 axis.conversion_error = Some(err.clone());
                 axis.state_reason = Some(err);
                 return;
@@ -128,6 +213,7 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
         .iter()
         .map(|v| format_axis_label(*v, axis.scaling.decimals))
         .collect();
+    axis.labels_from_rom = true;
     // Preserve physical breakpoints unconditionally (1-point, constant, decreasing, repeated, or non-monotonic).
     axis.values = scaled_vals;
 }

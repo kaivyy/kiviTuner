@@ -1,6 +1,6 @@
 use kivi_core::types::{DType, Endian};
 use kivi_defs::map_ops::{CellSelection, RegionInterpAxes, RegionInterpMode, RegionInterpOptions};
-use kivi_defs::model::{AxisDef, AxisSource, MapDef, MapKind, Scaling};
+use kivi_defs::model::{AxisDef, AxisProvenance, AxisSource, MapDef, MapKind, Scaling};
 use kivituner::commands::{
     interpolate_map_region_inner, load_bin_data_inner, patch_map_axis_and_resample_inner,
     read_rom_window_inner, redo_rom_edit_inner, undo_rom_edit_inner, AppState,
@@ -33,6 +33,7 @@ fn build_wave3_test_map() -> MapDef {
                 decimals: 0,
             },
             source: AxisSource::InternalPure,
+            provenance: AxisProvenance::RomBacked,
             ..Default::default()
         }),
         y_axis: Some(AxisDef {
@@ -46,6 +47,7 @@ fn build_wave3_test_map() -> MapDef {
                 decimals: 0,
             },
             source: AxisSource::InternalPure,
+            provenance: AxisProvenance::RomBacked,
             ..Default::default()
         }),
         ..Default::default()
@@ -145,6 +147,7 @@ fn wave3_patch_map_axis_rejects_label_axis_and_out_of_bounds() {
 
     let mut label_map = build_wave3_test_map();
     label_map.x_axis.as_mut().unwrap().source = AxisSource::External;
+    label_map.x_axis.as_mut().unwrap().provenance = AxisProvenance::Fixed;
     label_map.x_axis.as_mut().unwrap().address = 0;
 
     let err_label = patch_map_axis_and_resample_inner(

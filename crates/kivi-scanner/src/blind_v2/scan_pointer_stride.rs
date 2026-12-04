@@ -83,16 +83,23 @@ pub(super) fn scan_pointer_stride_tables_with_virtual(
         .collect();
 
     let eval_target = |&(addr, stride, le): &(usize, usize, bool)| -> Option<BlindV2Candidate> {
-        let mut cfgs: Vec<(usize, bool, bool, bool)> = vec![(2, le, false, false), (2, le, true, false)];
+        let mut cfgs: Vec<(usize, bool, bool, bool)> = vec![
+            (2, le, false, false),
+            (2, le, true, false),
+            (2, !le, false, false),
+            (2, !le, true, false),
+        ];
         if opts.include_8bit {
             cfgs.push((1, false, false, false));
             cfgs.push((1, false, true, false));
         }
         if opts.include_32bit && stride.is_multiple_of(4) && addr.is_multiple_of(4) {
             cfgs.push((4, le, false, true));
+            cfgs.push((4, !le, false, true));
+            cfgs.push((4, le, false, false));
         }
 
-        let mut best: Option<(f64, BlindV2Candidate)> = None;
+        let mut all_hits: Vec<(f64, BlindV2Candidate)> = Vec::new();
         for (eb, cfg_le, is_signed, is_float) in cfgs {
             if !stride.is_multiple_of(eb) {
                 continue;
@@ -128,47 +135,66 @@ pub(super) fn scan_pointer_stride_tables_with_virtual(
                 if decoded.ac < 0.45 || decoded.mdsd >= 0.42 {
                     continue;
                 }
-                let obj = decoded.ac - 0.6 * decoded.mdsd;
-                let replace = match &best {
-                    None => true,
-                    Some((prev_obj, _)) => obj > *prev_obj,
+                // Penalize cross-endian hypotheses whose non-zero LSBs are identically 0 (byte-shifted BE).
+                let lsb_shift_pen = if eb >= 2 && !is_float && cfg_le != le {
+                    0.05
+                } else {
+                    0.0
                 };
-                if replace {
-                    let score = composite_quality_score(&ScoreInputs {
+                let obj = decoded.ac - 0.6 * decoded.mdsd - lsb_shift_pen;
+                let score = composite_quality_score(&ScoreInputs {
+                    rows,
+                    cols,
+                    z_address: addr,
+                    smoothness: decoded.mdsd,
+                    confidence_score: 0.96,
+                    has_x_axis: false,
+                    has_y_axis: false,
+                    axes_contiguous: false,
+                    first_row_is_flat: false,
+                });
+                all_hits.push((
+                    obj,
+                    BlindV2Candidate {
+                        address: addr,
                         rows,
                         cols,
-                        z_address: addr,
+                        elem_bytes: eb,
+                        little_endian: cfg_le,
+                        dtype_label: decoded.label.to_string(),
+                        is_curve: false,
+                        is_flat: false,
+                        x_axis: None,
+                        y_axis: None,
                         smoothness: decoded.mdsd,
-                        confidence_score: 0.96,
-                        has_x_axis: false,
-                        has_y_axis: false,
-                        axes_contiguous: false,
-                        first_row_is_flat: false,
-                    });
-                    best = Some((
-                        obj,
-                        BlindV2Candidate {
-                            address: addr,
-                            rows,
-                            cols,
-                            elem_bytes: eb,
-                            little_endian: cfg_le,
-                            dtype_label: decoded.label.to_string(),
-                            is_curve: false,
-                            is_flat: false,
-                            x_axis: None,
-                            y_axis: None,
-                            smoothness: decoded.mdsd,
-                            p23: None,
-                            quality_score: score,
-                            status: DiscoveryStatus::StructurallySupported,
-                            detection_source: format!("pointer_stride_2d({})", decoded.label),
-                        },
-                    ));
-                }
+                        p23: None,
+                        quality_score: score,
+                        status: DiscoveryStatus::StructurallySupported,
+                        detection_source: format!("pointer_stride_2d({})", decoded.label),
+                        diagnostics: Default::default(),
+                    },
+                ));
             }
         }
-        best.map(|(_, c)| c)
+        all_hits.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (best_obj, mut best_cand) = all_hits.into_iter().next()?;
+        let _ = best_obj;
+        best_cand.diagnostics = crate::structural_diagnostics::evaluate_surface_diagnostics(
+            rom,
+            best_cand.address,
+            best_cand.rows,
+            best_cand.cols,
+            best_cand.elem_bytes,
+            best_cand.little_endian,
+            best_cand.dtype_label.starts_with("i"),
+            best_cand.dtype_label.starts_with("f32"),
+            false,
+            false,
+            false,
+            0,
+            0,
+        );
+        Some(best_cand)
     };
 
     if jobs.len() > 64 {

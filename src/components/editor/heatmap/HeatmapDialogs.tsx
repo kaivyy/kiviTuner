@@ -35,22 +35,42 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
 }) => {
   const percentPresence = useAnimatedPresence(isPercentModalOpen, 110);
   const pastePresence = useAnimatedPresence(isPasteSpecialOpen, 110);
+  const parsedPercent = Number.parseFloat(percentInput);
+  const isPercentValid = Number.isFinite(parsedPercent);
+  const trimmedPaste = pasteSpecialValue.trim();
+  const parsedPasteVal = Number.parseFloat(trimmedPaste);
+  const isPasteInputValid = trimmedPaste === '' || Number.isFinite(parsedPasteVal);
+
+  const submitPercent = () => {
+    if (!isPercentValid) return;
+    onApplyPercentage(parsedPercent);
+  };
 
   return (
     <>
       {percentPresence.mounted && (
         <div
-          className={`absolute inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClosePercentModal();
+          }}
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${
             percentPresence.state === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
           }`}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="heatmap-percent-dialog-title"
             className={`w-full max-w-xs rounded-2xl kivi-floating-window bg-kiviSurface p-4 ${
               percentPresence.state === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
             }`}
           >
             <div className="flex items-center justify-between pb-2 mb-3">
-            <h4 className="text-sm font-semibold text-kiviInk flex items-center gap-1.5">
+            <h4
+              id="heatmap-percent-dialog-title"
+              className="text-sm font-semibold text-kiviInk flex items-center gap-1.5"
+            >
               <Percent className="h-4 w-4 text-kiviWarn" />
               <span>Adjust by Percentage</span>
             </h4>
@@ -83,7 +103,7 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 mb-4">
+          <div className="flex items-center gap-2 mb-2">
             <span className="text-xs text-kiviMuted font-medium">Percent:</span>
             <div className="relative flex-1">
               <input
@@ -95,7 +115,7 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') {
                     e.preventDefault();
-                    onApplyPercentage(parseFloat(percentInput));
+                    submitPercent();
                   } else if (e.key === 'Escape') {
                     e.preventDefault();
                     onClosePercentModal();
@@ -108,7 +128,13 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
             </div>
           </div>
 
-          <div className="flex justify-end gap-2">
+          {!isPercentValid && percentInput.trim() !== '' && (
+            <p className="mb-3 text-[11px] text-kiviRed" role="alert">
+              Enter a finite numeric percentage.
+            </p>
+          )}
+
+          <div className="mt-2 flex justify-end gap-2">
             <button
               type="button"
               onClick={onClosePercentModal}
@@ -118,8 +144,9 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => onApplyPercentage(parseFloat(percentInput))}
-              className="flex items-center gap-1 rounded bg-kiviAccent px-3 py-1.5 text-xs font-semibold text-kiviAccentFg hover:opacity-90 transition-colors"
+              disabled={!isPercentValid}
+              onClick={submitPercent}
+              className="flex items-center gap-1 rounded bg-kiviAccent px-3 py-1.5 text-xs font-semibold text-kiviAccentFg hover:opacity-90 disabled:opacity-45 transition-colors"
             >
               <Check className="h-3.5 w-3.5" />
               <span>Apply</span>
@@ -131,17 +158,27 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
 
       {pastePresence.mounted && (
         <div
-          className={`absolute inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${
+          role="presentation"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) onClosePasteSpecial();
+          }}
+          className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4 ${
             pastePresence.state === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
           }`}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="heatmap-paste-special-dialog-title"
             className={`w-full max-w-sm rounded-2xl kivi-floating-window bg-kiviSurface p-4 ${
               pastePresence.state === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
             }`}
           >
             <div className="flex items-center justify-between pb-2 mb-3">
-            <h4 className="text-sm font-semibold text-kiviInk flex items-center gap-1.5">
+            <h4
+              id="heatmap-paste-special-dialog-title"
+              className="text-sm font-semibold text-kiviInk flex items-center gap-1.5"
+            >
               <ClipboardList className="h-4 w-4 text-kiviAccent" />
               <span>Paste Special</span>
             </h4>
@@ -186,7 +223,7 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
               : 'Multiplies selected cells by clipboard scale factors (or specified multiplier).'}
           </p>
 
-          <div className="flex items-center gap-2 mb-4">
+          <div className="flex items-center gap-2 mb-2">
             <span className="text-xs text-kiviMuted font-medium">Constant:</span>
             <input
               type="number"
@@ -194,19 +231,37 @@ export const HeatmapDialogs: React.FC<HeatmapDialogsProps> = ({
               aria-label="Paste special constant"
               value={pasteSpecialValue}
               onChange={(e) => onChangePasteSpecialValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (trimmedPaste !== '' && isPasteInputValid) {
+                    onRunPasteSpecial(pasteSpecialMode, trimmedPaste);
+                  }
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  onClosePasteSpecial();
+                }
+              }}
               placeholder={pasteSpecialMode === 'add' ? 'e.g. 5 or -2.5' : 'e.g. 1.05 for +5%'}
-              className="flex-1 rounded border border-kiviBorder bg-kiviSurface px-3 py-1.5 text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent focus:border-kiviAccent"
+              className="min-w-0 flex-1 rounded border border-kiviBorder bg-kiviSurface px-3 py-1.5 text-xs text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent focus:border-kiviAccent"
             />
             <button
               type="button"
-              onClick={() => onRunPasteSpecial(pasteSpecialMode, pasteSpecialValue)}
-              className="rounded bg-kiviElevated px-3 py-1.5 text-xs text-kiviInk hover:bg-kiviBorderStrong hover:text-kiviInk transition-colors"
+              disabled={trimmedPaste === '' || !isPasteInputValid}
+              onClick={() => onRunPasteSpecial(pasteSpecialMode, trimmedPaste)}
+              className="rounded bg-kiviElevated px-3 py-1.5 text-xs text-kiviInk hover:bg-kiviBorderStrong hover:text-kiviInk disabled:opacity-45 transition-colors"
             >
               Apply
             </button>
           </div>
 
-          <div className="flex justify-between items-center border-t border-kiviBorder pt-3">
+          {!isPasteInputValid && (
+            <p className="mb-3 text-[11px] text-kiviRed" role="alert">
+              Enter a finite numeric constant.
+            </p>
+          )}
+
+          <div className="mt-2 flex justify-between items-center border-t border-kiviBorder pt-3">
             <button
               type="button"
               onClick={onClosePasteSpecial}

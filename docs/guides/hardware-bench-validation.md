@@ -1,7 +1,7 @@
 # Hardware Bench Validation Guide
 
 ## Scope & Verification Boundary
-Automated unit tests (`cargo test`) verify wire protocol encoding, seed-key cryptography, checksum verification/repair, kernel upload/command framing, and differential safety gates against deterministic loopback scripts (`MockDevice` / `MockKernelSession`). They **cannot** assert physical silicon electrical behavior without an attached bench harness. Hardware acceptance remains the operator's responsibility.
+Automated unit tests (`cargo test`) verify wire protocol encoding, offline seed-key math/bounds (`vag_sa2` `2/2` offline vectors; **`0 / 12` registered Seed-Key engines physically hardware-tested**, all `12/12` set to `verified_for_live_hardware: false`), checksum verification/repair, kernel upload/command framing, and differential safety gates against deterministic loopback scripts (`MockDevice` / `MockKernelSession`). They **cannot** assert physical silicon electrical behavior or live `0x27` SecurityAccess acceptance without an attached bench harness. Real hardware write operations remain fail-closed blocked for unverified Seed-Key profiles, and hardware acceptance remains the operator's responsibility.
 
 ## Pre-Flash Bench Requirements
 1. **Stabilized Bench Power Supply:** Maintain `12.6 V - 13.8 V` DC (`>= 10 A` capability on bench harness). Never flash with battery voltage below `12.0 V` or during engine cranking.

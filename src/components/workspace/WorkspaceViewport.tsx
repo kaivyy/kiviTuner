@@ -29,6 +29,7 @@ import {
   type SelectionRange,
   type TablePalette,
 } from '../editor';
+import type { HeatmapWriteOutcome } from '../editor/heatmap/useHeatmapActions';
 import type { DetectedMapCandidate, DiffRegion } from '../../lib/tauriBridge';
 import type { MapDef } from '../../types/kivi';
 import type { WorkspaceTab } from '../../stores/useWorkspaceTabsStore';
@@ -41,12 +42,13 @@ import { RomMemoryMapView } from './RomMemoryMapView';
 import { useMapStore } from '../../stores/useMapStore';
 import { resolveLookupTableForMap } from '../../lib/xdfParser';
 
-interface WorkspaceViewportProps {
+export interface WorkspaceViewportProps {
   layoutPreset: LayoutPreset;
   setLayoutPreset: (preset: LayoutPreset) => void;
   maps?: MapDef[];
   selectedMap: MapDef | undefined;
   activeMatrix: number[][] | null;
+  engineeringMatrix?: Array<Array<number | null>> | null;
   baseMatrix: number[][] | null;
   rawMatrix?: number[][] | null;
   displayMode: CellDisplayMode;
@@ -57,13 +59,20 @@ interface WorkspaceViewportProps {
   yLabels: (string | number)[];
   xAxisName: string;
   yAxisName: string;
+  matrixConversionError?: string | null;
   diagnosticNotice?: string | null;
   interpolationAxes: { x: number[] | null; y: number[] | null };
   tableSelection: SelectionRange | null;
   setTableSelection: (range: SelectionRange | null) => void;
-  onChangeMatrix: (next: number[][]) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onPatchRawCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onChangeMatrix: (next: number[][]) => Promise<boolean | void> | boolean | void;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
+  onPatchRawCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
   onPatchAxis?: (
     axisKind: 'x' | 'y',
     newBreakpoints: number[],
@@ -80,8 +89,8 @@ interface WorkspaceViewportProps {
   hexJumpAddress?: number | null;
   onCreateMapFromHex?: (startAddress: number, byteLength: number, hint?: HexCreateMapHint) => void;
   heatmapActionRef?: React.RefObject<TableEditorHandle | null>;
-  onRevertToOriginal?: (selection?: SelectionRange | null) => void;
-  onRevertMapToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => void;
+  onRevertToOriginal?: (selection?: SelectionRange | null) => HeatmapWriteOutcome;
+  onRevertMapToOriginal?: (mapDef: MapDef, selection?: SelectionRange | null) => HeatmapWriteOutcome;
   onEditMapProperties?: () => void;
   onEditTargetMapProperties?: (mapDef: MapDef) => void;
   waveformPitch: number;
@@ -114,6 +123,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   maps = [],
   selectedMap,
   activeMatrix,
+  engineeringMatrix = null,
   baseMatrix,
   rawMatrix = null,
   displayMode,
@@ -124,6 +134,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   yLabels,
   xAxisName,
   yAxisName,
+  matrixConversionError = null,
   diagnosticNotice = null,
   interpolationAxes,
   tableSelection,
@@ -200,6 +211,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
   }, [Boolean(splitTab)]);
 
   const effectiveRomReady = romLoaded || Boolean(romData && romData.length > 0);
+  const effectiveRomSize = romData?.length ?? (romSize > 0 ? romSize : undefined);
   const showScalarFlagPrimary = Boolean(
     selectedMap && activeMatrix && isScalarOrFlagMap(selectedMap) && !forceGridView
   );
@@ -459,14 +471,14 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     <Activity className="h-4 w-4 text-kiviAccent" />
                     <span>2D Binary ROM Waveform Explorer</span>
                   </h2>
-                  <p className="mt-0.5 text-xs text-kiviMuted">
+                  <p className="mt-0.5 text-xs text-kiviMuted [@media(max-height:600px)]:hidden">
                     Overlay marks: Red = Diff regions, Amber = Scanned candidate maps. Click a region
                     to inspect or select.
                   </p>
                 </div>
               </div>
 
-              <div className="min-h-[340px] flex-1">
+              <div className="flex min-h-0 flex-1 flex-col">
                 <KiviWaveform
                   data={romData}
                   romSize={romSize}
@@ -481,6 +493,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   detectedCandidates={detectedCandidates}
                   onSelectRegion={onJumpToWaveform}
                   height={420}
+                  fillHeight
                 />
               </div>
             </div>
@@ -508,7 +521,9 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   tableId={selectedMap.id}
                   tableUniqueId={selectedMap.unique_id ?? null}
                   matrix={activeMatrix}
+                  engineeringMatrix={engineeringMatrix}
                   baseMatrix={baseMatrix || undefined}
+                  rawMatrix={rawMatrix || undefined}
                   xLabels={xLabels}
                   yLabels={yLabels}
                   xAxisName={xAxisName}
@@ -520,6 +535,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   onChangeMatrix={onChangeMatrix}
                   onPatchCells={onPatchCells}
                   readOnly={Boolean(selectedMap.read_only)}
+                  conversionError={matrixConversionError}
                   diagnosticNotice={diagnosticNotice}
                   palette={palette}
                 />
@@ -551,9 +567,11 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     title={`${selectedMap.name} (2D)`}
                     tableId={selectedMap.id}
                     matrix={activeMatrix}
+                    engineeringMatrix={engineeringMatrix}
                     baseMatrix={baseMatrix || undefined}
                     rawMatrix={rawMatrix || undefined}
                     dtype={selectedMap.dtype}
+                    romSize={effectiveRomSize}
                     readOnly={Boolean(selectedMap.read_only)}
                     fineStep={selectedMap.fine_step ?? null}
                     coarseStep={selectedMap.coarse_step ?? null}
@@ -579,6 +597,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     xAxisDef={selectedMap.x_axis ?? null}
                     yAxisDef={selectedMap.y_axis ?? null}
                     onPatchAxis={onPatchAxis}
+                    conversionError={matrixConversionError}
                     diagnosticNotice={diagnosticNotice}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
@@ -625,7 +644,9 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     tableId={selectedMap.id}
                     tableUniqueId={selectedMap.unique_id ?? null}
                     matrix={activeMatrix}
+                    engineeringMatrix={engineeringMatrix}
                     baseMatrix={baseMatrix || undefined}
+                    rawMatrix={rawMatrix || undefined}
                     xLabels={xLabels}
                     yLabels={yLabels}
                     xAxisName={xAxisName}
@@ -637,7 +658,8 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     onChangeMatrix={onChangeMatrix}
                     onPatchCells={onPatchCells}
                     readOnly={Boolean(selectedMap.read_only)}
-                    diagnosticNotice={diagnosticNotice}
+                    conversionError={matrixConversionError}
+                    diagnosticNotice={null}
                     palette={palette}
                   />
                 </div>
@@ -666,9 +688,11 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     title={selectedMap.name}
                     tableId={selectedMap.id}
                     matrix={activeMatrix}
+                    engineeringMatrix={engineeringMatrix}
                     baseMatrix={baseMatrix || undefined}
                     rawMatrix={rawMatrix || undefined}
                     dtype={selectedMap.dtype}
+                    romSize={effectiveRomSize}
                     readOnly={Boolean(selectedMap.read_only)}
                     fineStep={selectedMap.fine_step ?? null}
                     coarseStep={selectedMap.coarse_step ?? null}
@@ -694,6 +718,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     xAxisDef={selectedMap.x_axis ?? null}
                     yAxisDef={selectedMap.y_axis ?? null}
                     onPatchAxis={onPatchAxis}
+                    conversionError={matrixConversionError}
                     diagnosticNotice={diagnosticNotice}
                     onCellDisplayModeChange={setDisplayMode}
                     onPaletteChange={setPalette}
@@ -737,7 +762,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     <span>ROM Waveform Profile (Pitch: {waveformPitch})</span>
                   </span>
                 </div>
-                <div className="min-h-0 flex-1 overflow-auto">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
                   <KiviWaveform
                     data={romData}
                     romSize={romSize}
@@ -747,6 +772,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     is16Bit={waveformIs16Bit}
                     isBigEndian={waveformIsBigEndian}
                     height={220}
+                    fillHeight
                     diffRegions={diffRegions}
                     detectedCandidates={detectedCandidates}
                     onSelectRange={onSelectRange}
@@ -761,21 +787,24 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                 showScalarFlagPrimary ? (
                   <ScalarFlagEditor
                     mapDef={selectedMap}
-                    value={activeMatrix[0]?.[0] ?? 0}
+                    value={
+                      engineeringMatrix?.[0]?.[0] ??
+                      (matrixConversionError ? Number.NaN : activeMatrix[0]?.[0] ?? 0)
+                    }
                     baseValue={baseMatrix?.[0]?.[0] ?? null}
                     rawValue={rawMatrix?.[0]?.[0] ?? null}
                     readOnly={Boolean(selectedMap.read_only)}
+                    conversionError={matrixConversionError}
+                    diagnosticNotice={diagnosticNotice}
                     fineStep={selectedMap.fine_step ?? null}
                     coarseStep={selectedMap.coarse_step ?? null}
                     lookupTable={resolveLookupTableForMap(selectedMap, xdfLookupTables)}
                     disableArbitraryInput={Boolean(selectedMap.disable_arbitrary_input)}
-                    onCommitValue={(nextVal) => {
-                      if (onPatchCells) {
-                        onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${selectedMap.name}`);
-                      } else {
-                        onChangeMatrix([[nextVal]]);
-                      }
-                    }}
+                    onCommitValue={(nextVal) =>
+                      onPatchCells
+                        ? onPatchCells([{ row: 0, col: 0, value: nextVal }], `Edit ${selectedMap.name}`)
+                        : onChangeMatrix([[nextVal]])
+                    }
                     onCommitRawValue={
                       onPatchRawCells
                         ? (nextRaw) =>
@@ -808,9 +837,11 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       title={selectedMap.name}
                       tableId={selectedMap.id}
                       matrix={activeMatrix}
+                      engineeringMatrix={engineeringMatrix}
                       baseMatrix={baseMatrix || undefined}
                       rawMatrix={rawMatrix || undefined}
                       dtype={selectedMap.dtype}
+                      romSize={effectiveRomSize}
                       readOnly={Boolean(selectedMap.read_only)}
                       fineStep={selectedMap.fine_step ?? null}
                       coarseStep={selectedMap.coarse_step ?? null}
@@ -836,6 +867,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       xAxisDef={selectedMap.x_axis ?? null}
                       yAxisDef={selectedMap.y_axis ?? null}
                       onPatchAxis={onPatchAxis}
+                      conversionError={matrixConversionError}
                       diagnosticNotice={diagnosticNotice}
                       onCellDisplayModeChange={setDisplayMode}
                       onPaletteChange={setPalette}
@@ -859,56 +891,58 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       onSmartDropFiles(e.dataTransfer.files);
                     }
                   }}
-                  className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-kiviBorder bg-kiviSurface/40 p-6 sm:p-8 text-center"
+                  className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto rounded-xl border border-dashed border-kiviBorder bg-kiviSurface/40 p-3 text-center sm:p-8"
                 >
-                  <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-lg border border-kiviBorder bg-kiviSurface">
-                    <Binary className="h-7 w-7 text-kiviAccent" />
-                  </div>
-                  <h3 className="mb-1 text-base font-medium text-kiviInk">
-                    {effectiveRomReady
-                      ? 'Select a Calibration Table or Tool Tab'
-                      : 'Drop or Smart Open ECU Files'}
-                  </h3>
-                  <p className="mb-4 max-w-md text-xs leading-relaxed text-kiviMuted">
-                    {effectiveRomReady
-                      ? 'Pick a mapped table from Explorer, inspect segments in ROM Memory Map, or run Auto-Scan on unmapped areas.'
-                      : 'Drop or select any firmware (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'}
-                  </p>
-                  {!effectiveRomReady && (
-                    <div className="mb-4 flex flex-wrap items-center justify-center gap-1.5 font-sans text-[10px] text-kiviSecondary">
-                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.BIN / .HEX / .S19</span>
-                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.XDF / .A2L / .DAM</span>
-                      <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.KP / .OLS / .KIVIPROJ</span>
+                  <div className="my-auto flex w-full flex-col items-center">
+                    <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-kiviBorder bg-kiviSurface sm:mb-4 sm:h-14 sm:w-14">
+                      <Binary className="h-5 w-5 text-kiviAccent sm:h-7 sm:w-7" />
                     </div>
-                  )}
-                  <div className="flex flex-wrap items-center justify-center gap-2.5">
-                    {onSmartImport && (
+                    <h3 className="mb-1 text-sm font-medium text-kiviInk sm:text-base">
+                      {effectiveRomReady
+                        ? 'Select a Calibration Table or Tool Tab'
+                        : 'Drop or Smart Open ECU Files'}
+                    </h3>
+                    <p className="mb-2 max-w-md text-xs leading-relaxed text-kiviMuted sm:mb-4">
+                      {effectiveRomReady
+                        ? 'Pick a mapped table from Explorer, inspect segments in ROM Memory Map, or run Auto-Scan on unmapped areas.'
+                        : 'Drop or select any firmware (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'}
+                    </p>
+                    {!effectiveRomReady && (
+                      <div className="mb-2.5 flex flex-wrap items-center justify-center gap-1.5 font-sans text-[10px] text-kiviSecondary sm:mb-4">
+                        <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.BIN / .HEX / .S19</span>
+                        <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.XDF / .A2L / .DAM</span>
+                        <span className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5">.KP / .OLS / .KIVIPROJ</span>
+                      </div>
+                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2.5">
+                      {onSmartImport && (
+                        <button
+                          type="button"
+                          data-testid="btn-welcome-smart-import"
+                          onClick={onSmartImport}
+                          className="flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-kiviAccent px-2.5 py-1.5 text-[11px] font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-kiviAccent sm:min-h-0 sm:px-4 sm:py-2 sm:text-xs"
+                        >
+                          <Upload className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                          <span>{effectiveRomReady ? 'Smart Import Files...' : 'Smart Open / Import...'}</span>
+                        </button>
+                      )}
                       <button
                         type="button"
-                        data-testid="btn-welcome-smart-import"
-                        onClick={onSmartImport}
-                        className="flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md bg-kiviAccent px-4 py-2 text-xs font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-kiviAccent sm:min-h-0"
+                        onClick={onRunScanner}
+                        disabled={!effectiveRomReady}
+                        className="flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2.5 py-1.5 text-[11px] font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25 disabled:opacity-40 sm:min-h-0 sm:px-4 sm:py-2 sm:text-xs"
                       >
-                        <Upload className="h-4 w-4 shrink-0" />
-                        <span>{effectiveRomReady ? 'Smart Import Files...' : 'Smart Open / Import...'}</span>
+                        <Search className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
+                        <span>Run Heuristic Scanner</span>
                       </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={onRunScanner}
-                      disabled={!effectiveRomReady}
-                      className="flex min-h-[44px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-4 py-2 text-xs font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25 disabled:opacity-40 sm:min-h-0"
-                    >
-                      <Search className="h-4 w-4 shrink-0" />
-                      <span>Run Heuristic Scanner</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setLayoutPreset('full_waveform')}
-                      className="min-h-[44px] cursor-pointer whitespace-nowrap rounded-md border border-kiviBorder bg-kiviSurface px-4 py-2 text-xs font-semibold text-kiviInk transition-colors hover:bg-kiviElevated sm:min-h-0"
-                    >
-                      Open Waveform Explorer
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setLayoutPreset('full_waveform')}
+                        className="min-h-[36px] cursor-pointer whitespace-nowrap rounded-md border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[11px] font-semibold text-kiviInk transition-colors hover:bg-kiviElevated sm:min-h-0 sm:px-4 sm:py-2 sm:text-xs"
+                      >
+                        Open Waveform Explorer
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

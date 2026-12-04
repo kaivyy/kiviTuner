@@ -22,10 +22,12 @@ import {
   serializeMapToCsv,
 } from '../lib/exportHelpers';
 import type { DetailedContentVerdict } from '../lib/pairVerifyLocal';
+import type { IdentityVerification } from '../lib/romIdentityLocal';
 import type { SmartBatchImportOutcome, SmartImportFileInput } from '../lib/smartImport';
 import {
   bridgeExportEcuIni,
   bridgeExportKpAr,
+  bridgeExportTuningReport,
   bridgeExportXdfXml,
   isDesktopApp,
   type DetectedMapCandidate,
@@ -34,6 +36,7 @@ import {
 } from '../lib/tauriBridge';
 import { useAppScannerActions } from './useAppScannerActions';
 import type { XdfChecksumDef } from '../lib/xdfParser';
+import { hydrateMapsAxesFromRom } from '../lib/xdfParser';
 import { useMapStore, type MapStoreState, type RecentRomEntry } from '../stores/useMapStore';
 import { useTelemetryStore, type TelemetryState } from '../stores/useTelemetryStore';
 import {
@@ -41,6 +44,10 @@ import {
   type WorkspaceTab,
   type WorkspaceTabsState,
 } from '../stores/useWorkspaceTabsStore';
+import type {
+  AnalysisExecutionMode,
+  DefinitionCompatibilityReport,
+} from '../lib/confidenceProvenanceContract';
 import type { BinaryHashes, MapDef, SignatureMatchResult } from '../types/kivi';
 import type { LayoutPreset } from '../App';
 
@@ -86,6 +93,9 @@ export interface UseAppDocumentActionsParams {
       verdict: DetailedContentVerdict | null;
       signatureMatch?: SignatureMatchResult | null;
       passwordRequiredFileName?: string | null;
+      identityVerification?: IdentityVerification | null;
+      compatibilityReport?: DefinitionCompatibilityReport | null;
+      analysisMode?: AnalysisExecutionMode;
     } | null>
   >;
   setIsWindowDragActive: React.Dispatch<React.SetStateAction<boolean>>;
@@ -116,6 +126,7 @@ export interface UseAppDocumentActionsParams {
   handleOpenWaveformTab: () => void;
   handleOpenMemoryMapTab: () => void;
   handleOpenDiff: () => void;
+  handleOpenMultiRomCompare?: () => void;
   openTab: WorkspaceTabsState['openTab'];
   activateTab: WorkspaceTabsState['activateTab'];
   closeTab: WorkspaceTabsState['closeTab'];
@@ -199,6 +210,7 @@ export function useAppDocumentActions({
   handleOpenWaveformTab,
   handleOpenMemoryMapTab,
   handleOpenDiff,
+  handleOpenMultiRomCompare,
   openTab,
   activateTab,
   closeTab,
@@ -212,7 +224,7 @@ export function useAppDocumentActions({
   openRomDocument,
   openRomDocumentFile,
   switchRomDocument,
-  loadXdfString,
+  loadXdfString: _loadXdfString,
   exportKiviProject,
   importKiviProject,
   exportRom,
@@ -230,21 +242,28 @@ export function useAppDocumentActions({
         await useTelemetryStore.getState().importDatalogCsv(outcome.localDatalogCsv);
       }
 
-      if (
-        outcome.awaiting_confirmation &&
-        (outcome.verification || outcome.password_required_file_name)
-      ) {
+      if (outcome.awaiting_confirmation) {
+        const compatReport =
+          outcome.compatibility_report ??
+          outcome.xdf_details?.compatibility_report ??
+          outcome.inspections.find((insp) => insp.compatibility_report)?.compatibility_report ??
+          null;
         setPendingSmartConfirm({
           inputs,
           fileName: outcome.password_required_file_name ?? outcome.mismatch_file_name,
           verdict: outcome.verification ?? null,
           signatureMatch: outcome.signature_match ?? null,
           passwordRequiredFileName: outcome.password_required_file_name ?? null,
+          identityVerification: outcome.identity_verification ?? null,
+          compatibilityReport: compatReport,
+          analysisMode: outcome.analysis_mode ?? 'desktop_ipc',
         });
         notify(
           outcome.password_required_file_name
             ? `Password required to unlock ${outcome.password_required_file_name}.`
-            : `Definition mismatch on ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`,
+            : outcome.identity_verification?.status === 'conflict'
+              ? `ECU identity conflict on ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`
+              : `Definition safety check flagged ${outcome.mismatch_file_name ?? 'file'}: confirmation required.`,
           'warning'
         );
         return;
@@ -378,27 +397,31 @@ export function useAppDocumentActions({
   }, [toggleSplitView]);
 
   const handleChangeMatrix = useCallback(
-    (newMatrix: number[][]) => {
-      if (selectedMap) void updateMatrix(selectedMap, newMatrix);
-      else setActiveMatrix(newMatrix);
+    async (newMatrix: number[][]): Promise<boolean> => {
+      if (selectedMap) {
+        await updateMatrix(selectedMap, newMatrix);
+        return true;
+      }
+      setActiveMatrix(newMatrix);
+      return true;
     },
     [selectedMap, updateMatrix, setActiveMatrix]
   );
 
   const handlePatchCells = useCallback(
-    (edits: Array<{ row: number; col: number; value: number }>, label?: string) => {
-      if (selectedMap) {
-        void patchActiveMapCells(selectedMap, edits, label);
-      }
+    async (edits: Array<{ row: number; col: number; value: number }>, label?: string): Promise<boolean> => {
+      if (!selectedMap) return false;
+      await patchActiveMapCells(selectedMap, edits, label);
+      return true;
     },
     [selectedMap, patchActiveMapCells]
   );
 
   const handlePatchRawCells = useCallback(
-    (edits: Array<{ row: number; col: number; value: number }>, label?: string) => {
-      if (selectedMap) {
-        void patchActiveMapRawCells(selectedMap, edits, label);
-      }
+    async (edits: Array<{ row: number; col: number; value: number }>, label?: string): Promise<boolean> => {
+      if (!selectedMap) return false;
+      await patchActiveMapRawCells(selectedMap, edits, label);
+      return true;
     },
     [selectedMap, patchActiveMapRawCells]
   );
@@ -445,6 +468,9 @@ export function useAppDocumentActions({
       if (st.activeDocId !== docBefore || st.romRevision !== revBefore) {
         setRomFileName(file.name);
       }
+      if (useWorkspaceTabsStore.getState().tabs.length === 0) {
+        handleOpenWaveformTab();
+      }
       notify(`Opened project tab ${file.name}`);
     } catch (err) {
       notify(`Failed to open tab: ${err instanceof Error ? err.message : String(err)}`);
@@ -458,16 +484,7 @@ export function useAppDocumentActions({
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (bytes.length >= 2 && bytes[0] === 0x05 && bytes[1] === 0x22) {
-        throw new Error(
-          'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
-        );
-      }
-      const defs = await loadXdfString(new TextDecoder('utf-8').decode(bytes));
-      if (defs.length > 0) {
-        syncMapTab(defs[0], 'map-table');
-      }
-      notify(`Loaded ${defs.length} map definition(s)`);
+      await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
     } catch (err) {
       notify(`Failed to parse XDF: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -518,16 +535,13 @@ export function useAppDocumentActions({
     if (!file) return;
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
-      if (bytes.length >= 2 && bytes[0] === 0x05 && bytes[1] === 0x22) {
-        throw new Error(
-          'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
-        );
+      if (file.name.toLowerCase().endsWith('.xdf')) {
+        await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
+        return;
       }
       const text = new TextDecoder('utf-8').decode(bytes);
-      if (file.name.toLowerCase().endsWith('.xdf') || file.name.toLowerCase().endsWith('.xml')) {
-        const defs = await loadXdfString(text);
-        if (defs.length > 0) syncMapTab(defs[0], 'map-table');
-        notify(`Imported ${defs.length} definition(s) from ${file.name}`);
+      if (file.name.toLowerCase().endsWith('.xml')) {
+        await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
       } else {
         const parsed = JSON.parse(text) as MapDef[] | { maps?: MapDef[] };
         const incoming = Array.isArray(parsed) ? parsed : Array.isArray(parsed.maps) ? parsed.maps : [];
@@ -635,19 +649,61 @@ export function useAppDocumentActions({
       notify('Select a loaded calibration table to export CSV.');
       return;
     }
-    const csv = serializeMapToCsv(selectedMap, activeMatrix, baseMatrix);
+    const csv = serializeMapToCsv(selectedMap, activeMatrix, baseMatrix, romSize || undefined);
     const cleanName = selectedMap.name.replace(/[^A-Za-z0-9_-]/g, '_');
     downloadTextFile(csv, `${cleanName}.csv`, 'text/csv;charset=utf-8');
     notify(`Exported ${cleanName}.csv`);
-  }, [selectedMap, activeMatrix, baseMatrix, notify]);
+  }, [selectedMap, activeMatrix, baseMatrix, romSize, notify]);
 
-  const handleExportReport = useCallback(() => {
-    if (!hasRom) {
-      notify('Load a ROM first to export a calibration report.');
-      return;
-    }
-    const md = buildCalibrationReportMarkdown({
-      romLabel: activeDocLabel ?? 'loaded.bin',
+  const handleExportReport = useCallback(
+    async (format: 'markdown' | 'html' = 'markdown') => {
+      if (!hasRom) {
+        notify('Load a ROM first to export a calibration report.');
+        return;
+      }
+      if (isDesktopApp()) {
+        try {
+          const content = await bridgeExportTuningReport(format, {
+            baseLabel: 'Stock Baseline',
+            tunedLabel: activeDocLabel ?? 'Tuned ROM',
+            title: 'kiviTuner Calibration Report',
+          });
+          if (!content) {
+            notify('Desktop backend unavailable for tuning report export.');
+            return;
+          }
+          const isHtml = format === 'html';
+          const filename = isHtml
+            ? 'kivituner_calibration_report.html'
+            : 'kivituner_calibration_report.md';
+          downloadTextFile(
+            content,
+            filename,
+            isHtml ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
+          );
+          notify(`Exported ${filename}`);
+        } catch (err) {
+          notify(`Export report failed: ${err instanceof Error ? err.message : String(err)}`);
+        }
+        return;
+      }
+      const md = buildCalibrationReportMarkdown({
+        romLabel: activeDocLabel ?? 'loaded.bin',
+        romSize,
+        hashes,
+        checksumStatus,
+        checksumAlgorithmName,
+        maps,
+        selectedMap,
+        activeMatrix,
+        baseMatrix,
+      });
+      downloadTextFile(md, 'kivituner_calibration_report.md', 'text/markdown;charset=utf-8');
+      notify('Exported kivituner_calibration_report.md');
+    },
+    [
+      hasRom,
+      activeDocLabel,
       romSize,
       hashes,
       checksumStatus,
@@ -656,22 +712,9 @@ export function useAppDocumentActions({
       selectedMap,
       activeMatrix,
       baseMatrix,
-    });
-    downloadTextFile(md, 'kivituner_calibration_report.md', 'text/markdown;charset=utf-8');
-    notify('Exported kivituner_calibration_report.md');
-  }, [
-    hasRom,
-    activeDocLabel,
-    romSize,
-    hashes,
-    checksumStatus,
-    checksumAlgorithmName,
-    maps,
-    selectedMap,
-    activeMatrix,
-    baseMatrix,
-    notify,
-  ]);
+      notify,
+    ]
+  );
 
   const handleExportDef = useCallback(
     async (format: 'xdf' | 'json' | 'ini' | 'kp') => {
@@ -699,10 +742,15 @@ export function useAppDocumentActions({
           }
         }
         const stateNow = useMapStore.getState();
+        const effectiveRomSize = romSize || stateNow.romSize || stateNow.romData?.length || 0;
+        const exportMaps =
+          format === 'xdf' && stateNow.romData
+            ? hydrateMapsAxesFromRom(maps, stateNow.romData)
+            : maps;
         const fallback = exportDefinitions(
-          maps,
+          exportMaps,
           format,
-          romSize,
+          effectiveRomSize,
           format === 'xdf'
             ? {
                 header: stateNow.xdfHeaderMeta ?? undefined,
@@ -766,6 +814,7 @@ export function useAppDocumentActions({
     setRightPanel,
     closeOverlayDrawersIfCompact,
     handleOpenDiff,
+    handleOpenMultiRomCompare,
     openTab,
     syncMapTab,
     selectMap,
@@ -897,13 +946,16 @@ export function useAppDocumentActions({
       }
       if (isDesktopApp() && rec.filePath) {
         await openRomDocumentFile(rec.filePath, { label: rec.label });
+        if (useWorkspaceTabsStore.getState().tabs.length === 0) {
+          handleOpenWaveformTab();
+        }
         notify(`Re-opened ${rec.label}`);
         return;
       }
       notify(`Select "${rec.label}" again via Open ROM (Ctrl+O) in Web mode.`);
       binFileInputRef.current?.click();
     },
-    [recentRoms, romDocuments, switchRomDocument, openRomDocumentFile, notify]
+    [recentRoms, romDocuments, switchRomDocument, openRomDocumentFile, handleOpenWaveformTab, notify]
   );
 
   const runTableAction = useCallback(

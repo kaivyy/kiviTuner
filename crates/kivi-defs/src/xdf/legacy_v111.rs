@@ -1,7 +1,7 @@
 use super::finalize::{resolve_joined_category, resolve_linked_axes};
 use super::types::{
     apply_base_offset, normalize_unique_id, parse_int, parse_type_flags, parse_usize,
-    ChecksumRegionState, ConstantState, FlagState, XdfError,
+    ChecksumRegionState, ConstantState, FlagState, XdfError, MAX_AXIS_POINTS, MAX_TABLE_CELLS,
 };
 use crate::model::{
     AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind, Scaling,
@@ -598,7 +598,7 @@ fn build_legacy_axis(
         } else {
             0
         },
-        length: spec.length.max(1),
+        length: spec.length.clamp(1, MAX_AXIS_POINTS),
         dtype,
         endian,
         scaling: Scaling {
@@ -620,6 +620,7 @@ fn build_legacy_axis(
         min_val: spec.min_val,
         max_val: spec.max_val,
         provenance,
+        provenance_unverified: provenance == crate::model::AxisProvenance::RomBacked,
         state_reason,
         ..Default::default()
     })
@@ -641,8 +642,15 @@ fn finalize_legacy_table(
     } else {
         0
     };
-    let rows = t.rows.max(1);
-    let cols = t.cols.max(1);
+    let raw_rows = t.rows.max(1);
+    let raw_cols = t.cols.max(1);
+    let (rows, cols) = if raw_rows.saturating_mul(raw_cols) > MAX_TABLE_CELLS {
+        let clamped_r = raw_rows.min(MAX_TABLE_CELLS);
+        let clamped_c = (MAX_TABLE_CELLS / clamped_r.max(1)).max(1);
+        (clamped_r, clamped_c)
+    } else {
+        (raw_rows, raw_cols)
+    };
     let cat_mems = collect_cat_mems(&t.cat_ids, categories);
     let name = non_empty_or(&t.title, || format!("Table_0x{:X}", address));
 

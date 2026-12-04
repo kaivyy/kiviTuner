@@ -22,20 +22,30 @@ use kivi_scanner::model::{AxisCandidate, RawTableCandidate};
 use kivi_scanner::scorer::score_and_pair_with_min_confidence;
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 
-const ROM_48L20: &str =
-    "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin";
-const XDF_48L20: &str =
-    "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf";
+fn ecu_master_path(rel: &str) -> Option<std::path::PathBuf> {
+    std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|root| Path::new(&root).join(rel))
+}
 
 #[test]
 fn real_suzuki_32990_48l20_eu_full_blind_accuracy_ranking_and_classification() {
-    if !Path::new(ROM_48L20).exists() || !Path::new(XDF_48L20).exists() {
+    let Some(rom_48l20) = ecu_master_path("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin") else {
+        eprintln!("SKIP: ECU_MASTER_DB not set");
+        return;
+    };
+    let Some(xdf_48l20) = ecu_master_path("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf") else {
+        return;
+    };
+    if !rom_48l20.exists() || !xdf_48l20.exists() {
         eprintln!("SKIP: 32990-48L20-EU pair not found on disk");
         return;
     }
 
-    let rom = std::fs::read(ROM_48L20).expect("read 32990-48L20-EU.bin");
-    let xdf_xml = std::fs::read_to_string(XDF_48L20).expect("read 32990-48L20-EU.xdf");
+    let rom = std::fs::read(&rom_48l20).expect("read 32990-48L20-EU.bin");
+    let xdf_xml = std::fs::read_to_string(&xdf_48l20).expect("read 32990-48L20-EU.xdf");
     let parsed = parse_xdf_xml(&xdf_xml).expect("parse 32990-48L20-EU.xdf");
 
     let fp = identify_ecu_rom(&rom);
@@ -195,6 +205,7 @@ fn stratified_selector_keeps_varying_2d_and_1d_and_drops_flat_flood() {
             quality_score: 0.01,
             status: DiscoveryStatus::StructurallySupported,
             detection_source: "denso_rh850_descriptor(u16_le)".to_string(),
+            diagnostics: Default::default(),
         });
     }
     for i in 0..200usize {
@@ -214,6 +225,7 @@ fn stratified_selector_keeps_varying_2d_and_1d_and_drops_flat_flood() {
             quality_score: 40.0 + i as f64 * 0.1,
             status: DiscoveryStatus::StructurallySupported,
             detection_source: "denso_rh850_curve_descriptor(u16_le)".to_string(),
+            diagnostics: Default::default(),
         });
     }
     for i in 0..40usize {
@@ -233,6 +245,7 @@ fn stratified_selector_keeps_varying_2d_and_1d_and_drops_flat_flood() {
             quality_score: 8000.0 + i as f64 * 10.0,
             status: DiscoveryStatus::StructurallySupported,
             detection_source: "denso_rh850_descriptor(u16_le)".to_string(),
+            diagnostics: Default::default(),
         });
     }
 

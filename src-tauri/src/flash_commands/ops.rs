@@ -30,8 +30,11 @@ pub fn dump_ecu_inner_with_progress<F>(
 where
     F: FnMut(usize, usize, usize),
 {
-    if length == 0 || block_size == 0 {
-        return Err("invalid dump options: length and block size must be positive".to_string());
+    if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(format!(
+            "invalid dump options: length must be 1..={} bytes and block size positive",
+            kivi_core::ingest::MAX_BINARY_SIZE
+        ));
     }
     let mut s = lock_or_err(&state.session, "flash_session")?;
     let outcome = {
@@ -101,8 +104,11 @@ pub fn dump_ecu_uds23_inner_with_progress<F>(
 where
     F: FnMut(usize, usize, usize, usize),
 {
-    if length == 0 || block_size == 0 {
-        return Err("invalid dump options: length and block size must be positive".to_string());
+    if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(format!(
+            "invalid dump options: length must be 1..={} bytes and block size positive",
+            kivi_core::ingest::MAX_BINARY_SIZE
+        ));
     }
     let mut s = lock_or_err(&state.session, "flash_session")?;
     let bench = s.bench.as_mut().ok_or("No flash device attached")?;
@@ -254,12 +260,14 @@ fn validate_flash_preconditions(
                     .to_string(),
             );
         }
-        if let Some(algo) = s.selected_seed_key_algo.as_deref() {
-            if !is_seed_key_verified_for_live(algo) {
-                return Err(format!(
-                    "Seed-key algorithm '{algo}' is marked simulated/unverified and is blocked on live hardware."
-                ));
-            }
+        let algo = s.selected_seed_key_algo.as_deref().ok_or_else(|| {
+            "Live hardware write refused: no hardware-verified Seed-Key algorithm is selected for the attached session."
+                .to_string()
+        })?;
+        if !is_seed_key_verified_for_live(algo) {
+            return Err(format!(
+                "Seed-key algorithm '{algo}' is marked simulated/unverified and is blocked on live hardware."
+            ));
         }
     }
 

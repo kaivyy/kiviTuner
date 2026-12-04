@@ -5,6 +5,11 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
+import type {
+  MapConfirmationCounts,
+  MapConfirmationReport,
+  McuArchitectureAssessment,
+} from '../confidenceProvenanceContract.ts';
 import type { BlindTable, MapClassification } from '../workbenchBridge.ts';
 import type {
   DtcTableCandidate,
@@ -44,9 +49,79 @@ export interface BlindV3Limiter {
   limiter_type: string;
 }
 
+export interface LayoutHypothesis {
+  rows: number;
+  cols: number;
+  is_column_major: boolean;
+  major_stride_bits: number;
+  minor_stride_bits: number;
+  smoothness_mdsd: number;
+  autocorrelation: number;
+  score: number;
+  rationale: string;
+}
+
+export interface DtypeHypothesis {
+  dtype_label: string;
+  elem_bytes: number;
+  little_endian: boolean;
+  is_signed: boolean;
+  is_float: boolean;
+  smoothness_mdsd: number;
+  autocorrelation: number;
+  packed_bitfield_score: number;
+  score: number;
+  rationale: string;
+}
+
+export type AxisSpacingKind =
+  | 'unknown'
+  | 'uniform'
+  | 'progressive_non_uniform'
+  | 'piecewise_step_anomaly';
+
+export type AxisUnitProvenance =
+  | 'none'
+  | 'structural_descriptor'
+  | 'heuristic_range_estimate'
+  | 'rulepack_inferred';
+
+export interface AxisDiagnostics {
+  address: number;
+  points: number;
+  spacing_kind: AxisSpacingKind;
+  linearity: number;
+  unit_provenance: AxisUnitProvenance;
+  shared_ref_count: number;
+  notes?: string[];
+}
+
+export interface BlindStructureDiagnostics {
+  is_column_major: boolean;
+  major_stride_bits: number;
+  minor_stride_bits: number;
+  layout_ambiguous: boolean;
+  dtype_ambiguous: boolean;
+  endianness_ambiguous: boolean;
+  signedness_ambiguous: boolean;
+  packed_bitfield_suspected: boolean;
+  compound_split_col?: number | null;
+  partial_or_truncated: boolean;
+  has_high_erasure_fraction: boolean;
+  alignment_valid: boolean;
+  scaling_is_heuristic: boolean;
+  structural_warnings?: string[];
+  layout_hypotheses?: LayoutHypothesis[];
+  dtype_hypotheses?: DtypeHypothesis[];
+  x_axis_diag?: AxisDiagnostics | null;
+  y_axis_diag?: AxisDiagnostics | null;
+}
+
 export interface BlindV3TableEntry {
   table: BlindTable;
   classification: MapClassification | null;
+  confirmation?: MapConfirmationReport | null;
+  structure_diagnostics?: BlindStructureDiagnostics | null;
 }
 
 export interface RulepackSummary {
@@ -56,6 +131,7 @@ export interface RulepackSummary {
   custom_rules: number;
   starter_rules: number;
   group_names: string[];
+  custom_rules_error?: string | null;
 }
 
 export interface RulepackSummaryDto {
@@ -71,6 +147,8 @@ export interface BlindAutoCoreReport {
   limiters: BlindV3Limiter[];
   dtc_tables: DtcTableCandidate[];
   rulepack: RulepackSummary;
+  mcu_assessment?: McuArchitectureAssessment | null;
+  confirmation_summary?: MapConfirmationCounts | null;
 }
 
 export interface ChecksumAdvisorySummary {

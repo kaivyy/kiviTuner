@@ -68,7 +68,7 @@ const RailButton: React.FC<RailButtonProps> = ({
     aria-pressed={Boolean(active || openIndicator)}
     title={label}
     onClick={onClick}
-    className={`relative flex h-9 w-9 items-center justify-center rounded-md transition-[background-color,color,transform] duration-150 ease-out active:scale-95 ${
+    className={`relative flex h-9 w-9 [@media(max-height:600px)]:h-8 [@media(max-height:600px)]:w-8 shrink-0 items-center justify-center rounded-md transition-[background-color,color,transform] duration-150 ease-out active:scale-95 ${
       active
         ? 'bg-kiviAccent/15 text-kiviAccent'
         : openIndicator
@@ -133,9 +133,9 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
   return (
     <aside
       aria-label="Workspace tools rail"
-      className="relative z-40 hidden w-11 shrink-0 flex-col items-center justify-between border-r border-kiviBorder/60 bg-kiviSurface py-2 md:flex"
+      className="kivi-tab-scrollbar relative z-40 hidden w-11 shrink-0 flex-col items-center justify-between overflow-x-hidden overflow-y-auto border-r border-kiviBorder/60 bg-kiviSurface py-1.5 md:flex"
     >
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex flex-col items-center gap-1 [@media(min-height:700px)]:gap-1.5">
         <RailButton
           itemId="maps"
           label="Toggle Map Explorer"
@@ -213,9 +213,9 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
         >
           <GitCompare className="h-4 w-4" />
         </RailButton>
-      </div>
+  </div>
 
-      <div className="flex flex-col items-center gap-1.5">
+      <div className="flex shrink-0 flex-col items-center gap-1 pt-1 [@media(min-height:700px)]:gap-1.5">
         {onToggleInspector && (
           <RailButton
             itemId="inspector"

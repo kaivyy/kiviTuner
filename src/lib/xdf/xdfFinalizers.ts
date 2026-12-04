@@ -108,6 +108,7 @@ export type ChecksumRegionDraft = {
   sumBits: number;
   littleEndian: boolean;
   calculationMethod: string;
+  invalidWidth?: string | null;
 };
 
 export type ChecksumDraft = {
@@ -153,10 +154,10 @@ export function pushFinalizedFunction(
     category: resolveJoinedCategory(currentFunc.catMems, currentFunc.category),
     x_axis: currentFunc.axes.x
       ? finalizeAxis(currentFunc.axes.x, Math.max(1, currentFunc.axes.x.cols, currentFunc.axes.x.rows), baseOffset, baseSubtract)
-      : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 } },
+      : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 }, source: 'external', provenance: 'missing' },
     y_axis: currentFunc.axes.y
       ? finalizeAxis(currentFunc.axes.y, Math.max(1, currentFunc.axes.y.rows, currentFunc.axes.y.cols), baseOffset, baseSubtract)
-      : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 } },
+      : { address: 0, length: 0, dtype: 'u8', endian: 'big', scaling: { equation: 'X', unit: '', decimals: 2 }, source: 'external', provenance: 'missing' },
     base_flags: currentFunc.baseFlags,
     description: currentFunc.description.trim(),
     read_only: (currentFunc.baseFlags & 0x02) !== 0,
@@ -191,7 +192,15 @@ export function pushFinalizedTable(
   }
   const addr = applyBaseOffset(z.address, baseOffset, baseSubtract);
   const shouldEmit = (ax?: AxisDraft) =>
-    Boolean(ax && (ax.hasEmbeddedData || ax.labels.length > 0 || ax.linkObjId || ax.daLinkId || (ax.embedType !== null && [1, 2, 3].includes(ax.embedType))));
+    Boolean(
+      ax &&
+        (ax.hasEmbeddedData ||
+          ax.labels.length > 0 ||
+          ax.linkObjId ||
+          ax.daLinkId ||
+          (ax.embedType !== null && [1, 2, 3].includes(ax.embedType)) ||
+          ax.kiviProvenance.kind !== 'absent')
+    );
   const useLowRange = (currentTable.flags & 0x10) !== 0;
   const useHighRange = (currentTable.flags & 0x20) !== 0;
   const baseId = `map_${addr.toString(16)}`;
@@ -358,8 +367,11 @@ export function pushFinalizedChecksum(
           },
         ];
   regions.forEach((reg, idx) => {
+    if (reg.invalidWidth) {
+      throw new Error(`Invalid XDF metadata: ${reg.invalidWidth}`);
+    }
     const regionId = regions.length > 1 ? `${baseId}#${idx + 1}` : baseId;
-    const regionName = regions.length > 1 ? `${baseTitle} [${idx + 1}]` : baseTitle;
+    const regionName = regions.length > 1 ? `${baseTitle} (Region ${idx + 1})` : baseTitle;
     defs.checksums?.push({
       id: regionId,
       name: regionName,

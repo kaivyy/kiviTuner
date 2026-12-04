@@ -159,7 +159,7 @@ export const FlashTransportSection: React.FC<FlashTransportSectionProps> = ({
             type="button"
             disabled={isBusy || autoConnecting}
             onClick={onAutoConnect}
-            className="inline-flex min-w-[198px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded border border-kiviAccent/50 bg-kiviAccent px-2.5 py-1 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex min-w-0 sm:min-w-[198px] shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded border border-kiviAccent/50 bg-kiviAccent px-2.5 py-1 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {autoConnecting ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

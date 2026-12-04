@@ -16,7 +16,9 @@ use std::collections::HashSet;
 
 use kivi_core::address_translation::MemoryAddressTranslator;
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{axis_element_byte_offset, cell_byte_offset, AxisDef, AxisSource, MapDef};
+use kivi_defs::model::{
+    axis_element_byte_offset, cell_byte_offset, AxisDef, AxisProvenance, AxisSource, MapDef,
+};
 
 use crate::a2l_parse::A2lDocument;
 use crate::damos_parse::DamosDocument;
@@ -138,7 +140,7 @@ pub struct DetailedContentVerdict {
 }
 
 /// Mean absolute neighbour difference divided by standard deviation (1D + 2D).
-fn roughness(grid: &[Vec<f64>]) -> f64 {
+pub(crate) fn roughness(grid: &[Vec<f64>]) -> f64 {
     let rows = grid.len();
     if rows == 0 {
         return f64::INFINITY;
@@ -176,7 +178,7 @@ fn roughness(grid: &[Vec<f64>]) -> f64 {
 }
 
 /// Normalized second-difference smoothness for short 1D curves (handles linear ramps cleanly).
-fn second_diff_roughness(grid: &[Vec<f64>]) -> f64 {
+pub(crate) fn second_diff_roughness(grid: &[Vec<f64>]) -> f64 {
     let flat: Vec<f64> = if grid.len() == 1 {
         grid[0].clone()
     } else if grid.first().is_some_and(|r| r.len() == 1) {
@@ -207,7 +209,7 @@ fn second_diff_roughness(grid: &[Vec<f64>]) -> f64 {
     }
 }
 
-fn dtype_from_spec(elem_bytes: usize, is_signed: bool, is_float: bool) -> DType {
+pub(crate) fn dtype_from_spec(elem_bytes: usize, is_signed: bool, is_float: bool) -> DType {
     if is_float && elem_bytes == 4 {
         return DType::F32;
     }
@@ -222,7 +224,7 @@ fn dtype_from_spec(elem_bytes: usize, is_signed: bool, is_float: bool) -> DType 
     }
 }
 
-fn decode_scalar(
+pub(crate) fn decode_scalar(
     rom: &[u8],
     off: usize,
     elem_bytes: usize,
@@ -265,13 +267,13 @@ fn decode_scalar(
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AxisCheckResult {
+pub(crate) enum AxisCheckResult {
     Monotonic,
     Constant,
     Invalid,
 }
 
-fn check_embedded_axis(rom: &[u8], spec: &VerifyAxisSpec) -> AxisCheckResult {
+pub(crate) fn check_embedded_axis(rom: &[u8], spec: &VerifyAxisSpec) -> AxisCheckResult {
     if spec.length < 2 || spec.address == 0 || spec.address >= rom.len() {
         return AxisCheckResult::Invalid;
     }
@@ -288,6 +290,7 @@ fn check_embedded_axis(rom: &[u8], spec: &VerifyAxisSpec) -> AxisCheckResult {
         major_stride_bits: spec.major_stride_bits,
         minor_stride_bits: spec.minor_stride_bits,
         source: AxisSource::InternalPure,
+        provenance: AxisProvenance::RomBacked,
         ..Default::default()
     };
 
@@ -718,6 +721,9 @@ pub fn verify_tables_detailed(rom: &[u8], specs: &[VerifyTableSpec]) -> Detailed
     } else if total_axes_checked >= 4 {
         (0.60 * smooth_fraction + 0.30 * axis_valid_fraction + 0.10 * in_rom_fraction)
             .clamp(0.0, 1.0)
+    } else if total_axes_checked > 0 {
+        (0.65 * smooth_fraction + 0.25 * axis_valid_fraction + 0.10 * in_rom_fraction)
+            .clamp(0.0, 1.0)
     } else {
         (0.85 * smooth_fraction + 0.15 * in_rom_fraction).clamp(0.0, 1.0)
     };
@@ -728,13 +734,15 @@ pub fn verify_tables_detailed(rom: &[u8], specs: &[VerifyTableSpec]) -> Detailed
         MatchLevel::Inconclusive
     } else if in_rom_fraction < 0.35 || tables_smooth == 0 {
         MatchLevel::Mismatch
+    } else if total_axes_checked > 0 && axis_valid_fraction < 0.45 {
+        MatchLevel::Mismatch
     } else if smooth_fraction >= 0.65
-        && (total_axes_checked < 4 || axis_valid_fraction >= 0.70)
+        && (total_axes_checked == 0 || axis_valid_fraction >= 0.70)
         && in_rom_fraction >= 0.70
     {
         MatchLevel::Verified
     } else if smooth_fraction >= 0.40
-        && (total_axes_checked < 4 || axis_valid_fraction >= 0.45)
+        && (total_axes_checked == 0 || axis_valid_fraction >= 0.45)
     {
         MatchLevel::Warning
     } else {

@@ -179,7 +179,16 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   const handleExportVbf = async () => {
     const reqId = ++vbfRequestRef.current;
     const expectedRom = baseRom;
-    const romForExport = baseRom ?? (romLoaded ? await bridgeSaveBinRaw(null) : null);
+    let romForExport: Uint8Array | null = baseRom;
+    if (!romForExport && romLoaded) {
+      try {
+        romForExport = await bridgeSaveBinRaw(null);
+      } catch (err) {
+        if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
+        setVbfNotice(err instanceof Error ? err.message : String(err));
+        return;
+      }
+    }
     if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
     const state = await exportRomAsVbf(romForExport, storedBase, 'KIVITUNER');
     if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
@@ -722,7 +731,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
 
         {/* Category Filter Tabs */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviSurface px-5 py-2">
-          <div className="flex items-center gap-1 rounded-lg border border-kiviBorder bg-kiviSurface p-0.5 text-xs">
+          <div className="flex flex-wrap items-center gap-1 rounded-lg border border-kiviBorder bg-kiviSurface p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setFilter('all')}
@@ -769,14 +778,14 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 sm:flex-initial">
             <input
               type="text"
               aria-label="Filter diff regions"
               placeholder="Search (AND/OR/NOT, addr:0x..., kind:2d)"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-56 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+              className="w-full min-w-[180px] sm:w-56 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
             />
             <span className="text-xs text-kiviMuted">
               Showing <strong className="text-kiviInk">{filteredDiffs.length}</strong> of{' '}

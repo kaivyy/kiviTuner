@@ -11,8 +11,10 @@
  */
 
 import {
+  bridgeLookupDtcWithTsv,
   bridgeParseDtc,
   bridgePatchDtcDisable,
+  type DtcTsvLookupDescription,
   type DtcView,
 } from '../../lib/tauriBridge.ts';
 
@@ -29,12 +31,7 @@ function wrap<T>(value: T | null): ToolkitState<T> {
   return { kind: 'ok', data: value };
 }
 
-/**
- * Parses a 5-character diagnostic trouble code.
- *
- * Validated locally first so an obvious typo never reaches the backend.
- */
-export async function runDtcParse(text: string): Promise<ToolkitState<DtcView>> {
+function validateFiveCharDtc(text: string): { trimmed: string } | ToolkitState<never> {
   const trimmed = text.trim();
   if (trimmed.length !== 5) {
     return {
@@ -46,7 +43,31 @@ export async function runDtcParse(text: string): Promise<ToolkitState<DtcView>> 
   if (!['P', 'C', 'B', 'U'].includes(prefix)) {
     return { kind: 'error', message: 'The DTC prefix must be P, C, B, or U.' };
   }
-  return wrap(await bridgeParseDtc(trimmed));
+  return { trimmed };
+}
+
+/**
+ * Parses a 5-character diagnostic trouble code.
+ *
+ * Validated locally first so an obvious typo never reaches the backend.
+ */
+export async function runDtcParse(text: string): Promise<ToolkitState<DtcView>> {
+  const check = validateFiveCharDtc(text);
+  if ('kind' in check) return check;
+  return wrap(await bridgeParseDtc(check.trimmed));
+}
+
+/**
+ * Looks up a DTC code against the offline SAE/OEM dictionary with optional custom TSV overrides (`CODE<TAB>DESCRIPTION`).
+ */
+export async function runDtcLookupWithTsv(
+  code: string,
+  customTsv?: string | null
+): Promise<ToolkitState<DtcTsvLookupDescription>> {
+  const check = validateFiveCharDtc(code);
+  if ('kind' in check) return check;
+  const tsv = customTsv?.trim() ? customTsv : null;
+  return wrap(await bridgeLookupDtcWithTsv(check.trimmed, tsv));
 }
 
 /**

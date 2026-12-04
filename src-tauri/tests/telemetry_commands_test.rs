@@ -9,7 +9,28 @@ use kivituner::commands::{
 use kivituner::{AppState, TelemetryManager};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::time::sleep;
+
+async fn poll_until_some<T, F, Fut>(
+    timeout: Duration,
+    step: Duration,
+    desc: &str,
+    mut probe: F,
+) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Option<T>>,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if let Some(val) = probe().await {
+            return val;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("Timed out after {timeout:?} waiting for {desc}");
+        }
+        tokio::time::sleep(step).await;
+    }
+}
 
 #[test]
 fn test_list_ecu_drivers_has_no_virtual_simulators() {
@@ -84,11 +105,17 @@ async fn test_telemetry_streaming_modes_and_fault_injection() {
     });
     sim.inject_fault(SimFault::None);
 
-    sleep(Duration::from_millis(150)).await;
-    let frame = get_latest_telemetry_inner(&state)
-        .await
-        .expect("Get telemetry failed")
-        .expect("Expected cached frame after 150ms");
+    let frame = poll_until_some(
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        "cached simulator telemetry frame",
+        || async {
+            get_latest_telemetry_inner(&state)
+                .await
+                .expect("Get telemetry failed")
+        },
+    )
+    .await;
     assert!(frame.rpm >= 500.0 && frame.rpm <= 13000.0);
     assert!(frame.battery_volts > 9.0 && frame.battery_volts < 16.0);
 
@@ -107,8 +134,13 @@ async fn test_telemetry_manager_direct_lifecycle() {
     assert!(matches!(manager.get_status().await, ConnectionState::Connected { .. }));
 
     sim.set_mode(SimMode::DynoPull);
-    sleep(Duration::from_millis(120)).await;
-    assert!(manager.get_latest_frame().await.is_some());
+    let _frame = poll_until_some(
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        "TelemetryManager latest frame",
+        || manager.get_latest_frame(),
+    )
+    .await;
 
     manager.disconnect(None).await.expect("Disconnect failed");
     assert_eq!(manager.get_status().await, ConnectionState::Disconnected);

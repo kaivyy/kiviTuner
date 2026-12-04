@@ -28,6 +28,7 @@ import {
   type OwnedTriCoreCrcBlockSpec,
   type SweepMatch,
   type XdfChecksumResult,
+  formatXdfChecksumHex,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type { ScanProgressEvent } from '../../../lib/bridge/windowBridge';
 import { useMapStore } from '../../../stores/useMapStore';
@@ -362,7 +363,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         }
         setXdfResults(res.results);
         const allOk = res.results.every((r) => r.ok);
-        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, allOk, isStale, false);
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, allOk, isStale, true);
         if (isStale()) return;
         onInfo(`Repaired ${res.results.length} XDF checksum(s).`);
       } else {
@@ -438,7 +439,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
           return;
         }
         setCustomPluginReport(res.report);
-        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, res.report.all_valid, isStale, false);
+        await applyRepairOutcome(applyWorkspace, res.repaired_bytes, res.report.all_valid, isStale, true);
         if (isStale()) return;
         onInfo(
           `Custom plugin '${res.report.plugin_name}': ${res.report.all_valid ? 'REPAIRED' : 'CHECK'}.`
@@ -548,7 +549,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
             onClick={() => void handleDetectOem()}
             className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-3 py-1 font-medium text-kiviGreen hover:bg-kiviGreen/20 disabled:opacity-50"
           >
-            Auto-Detect All OEM ({oemEngines.length || 51})
+            Auto-Detect All OEM ({oemEngines.length || 55})
           </button>
           <button
             type="button"
@@ -883,7 +884,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
             </button>
           </div>
         </div>
-        <div className="grid grid-cols-2 gap-2 md:grid-cols-5 font-sans text-[10px]">
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-5 font-sans text-[10px]">
           <label className="space-y-0.5 text-kiviSecondary">
             <span className="text-[9px] uppercase">Label</span>
             <input
@@ -939,9 +940,9 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         {edc17Report && (
           <div className="space-y-1 font-sans text-[10px]">
             {edc17Report.blocks.map((blk, idx) => (
-              <div key={idx} className="flex justify-between border-t border-kiviBorder pt-1">
-                <span className="text-kiviSecondary">{blk.label}</span>
-                <span className={blk.ok ? 'text-kiviGreen' : 'text-kiviRed'}>
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder pt-1">
+                <span className="min-w-0 truncate text-kiviSecondary">{blk.label}</span>
+                <span className={`break-all ${blk.ok ? 'text-kiviGreen' : 'text-kiviRed'}`}>
                   stored {blk.stored !== null ? `0x${blk.stored.toString(16).toUpperCase()}` : '-'} /
                   computed {blk.computed !== null ? `0x${blk.computed.toString(16).toUpperCase()}` : '-'} ({blk.status})
                 </span>
@@ -1004,13 +1005,13 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         {xdfResults.length > 0 && (
           <div className="space-y-1 font-sans text-[10px]">
             {xdfResults.map((r) => (
-              <div key={r.id} className="flex justify-between border-t border-kiviBorder pt-1">
-                <span className="text-kiviSecondary">
+              <div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder pt-1">
+                <span className="min-w-0 truncate text-kiviSecondary">
                   {r.name} @0x{r.store_address.toString(16).toUpperCase()}
                 </span>
-                <span className={r.ok ? 'text-kiviGreen' : 'text-kiviRed'}>
-                  stored 0x{r.stored.toString(16).toUpperCase()} / computed 0x
-                  {r.computed.toString(16).toUpperCase()} ({r.ok ? 'OK' : 'STALE'})
+                <span className={`break-all ${r.ok ? 'text-kiviGreen' : 'text-kiviRed'}`}>
+                  stored 0x{formatXdfChecksumHex(r, 'stored')} / computed 0x
+                  {formatXdfChecksumHex(r, 'computed')} ({r.ok ? 'OK' : 'STALE'})
                 </span>
               </div>
             ))}
@@ -1059,11 +1060,11 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         {customPluginReport && (
           <div className="space-y-1 font-sans text-[10px] tabular-nums">
             {customPluginReport.blocks.map((blk, idx) => (
-              <div key={idx} className="flex justify-between border-t border-kiviBorder pt-1">
-                <span className="text-kiviSecondary">
+              <div key={idx} className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder pt-1">
+                <span className="min-w-0 truncate text-kiviSecondary">
                   {blk.name} @0x{blk.store_offset.toString(16).toUpperCase()}
                 </span>
-                <span className={blk.valid ? 'text-kiviGreen' : 'text-kiviRed'}>
+                <span className={`break-all ${blk.valid ? 'text-kiviGreen' : 'text-kiviRed'}`}>
                   stored {blk.stored_hex} / computed {blk.computed_hex} (
                   {blk.valid ? 'OK' : 'STALE'})
                 </span>

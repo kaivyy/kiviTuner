@@ -104,14 +104,15 @@ export function applyCoupledWritesToRom(
   romData: Uint8Array,
   masterMap: MapDef,
   edits: CellWriteInput[],
-  targets: CoupledSlaveTarget[]
+  targets: CoupledSlaveTarget[],
+  allMaps: MapDef[] = []
 ): Uint8Array {
   if (edits.length === 0) return romData;
-  const masterBefore = extractMatrixFromRom(romData, masterMap);
+  const masterBefore = extractMatrixFromRom(romData, masterMap, allMaps);
   const slaveEditSets: Array<{ mapDef: MapDef; edits: CellWriteInput[] }> = [];
 
   for (const target of targets) {
-    const slaveBefore = extractMatrixFromRom(romData, target.mapDef);
+    const slaveBefore = extractMatrixFromRom(romData, target.mapDef, allMaps);
     const { slaveEdits } = computeCoupledSlaveMatrix(
       masterBefore,
       slaveBefore,
@@ -121,10 +122,10 @@ export function applyCoupledWritesToRom(
     slaveEditSets.push({ mapDef: target.mapDef, edits: slaveEdits });
   }
 
-  let nextRom = writeCellsToRom(romData, masterMap, edits);
+  let nextRom = writeCellsToRom(romData, masterMap, edits, allMaps);
   for (const item of slaveEditSets) {
     if (item.edits.length > 0) {
-      nextRom = writeCellsToRom(nextRom, item.mapDef, item.edits);
+      nextRom = writeCellsToRom(nextRom, item.mapDef, item.edits, allMaps);
     }
   }
   return nextRom;
@@ -138,11 +139,12 @@ export function propagateMasterMatrixDiffToSlavesRom(
   prevRom: Uint8Array,
   masterUpdatedRom: Uint8Array,
   masterMap: MapDef,
-  targets: CoupledSlaveTarget[]
+  targets: CoupledSlaveTarget[],
+  allMaps: MapDef[] = []
 ): Uint8Array {
   if (targets.length === 0) return masterUpdatedRom;
-  const masterBefore = extractMatrixFromRom(prevRom, masterMap);
-  const masterAfter = extractMatrixFromRom(masterUpdatedRom, masterMap);
+  const masterBefore = extractMatrixFromRom(prevRom, masterMap, allMaps);
+  const masterAfter = extractMatrixFromRom(masterUpdatedRom, masterMap, allMaps);
   const edits: CellWriteInput[] = [];
   for (let r = 0; r < masterBefore.length; r++) {
     for (let c = 0; c < masterBefore[r].length; c++) {
@@ -154,7 +156,7 @@ export function propagateMasterMatrixDiffToSlavesRom(
   if (edits.length === 0) return masterUpdatedRom;
   let out = masterUpdatedRom;
   for (const target of targets) {
-    const slaveBefore = extractMatrixFromRom(prevRom, target.mapDef);
+    const slaveBefore = extractMatrixFromRom(prevRom, target.mapDef, allMaps);
     const { slaveEdits } = computeCoupledSlaveMatrix(
       masterBefore,
       slaveBefore,
@@ -162,7 +164,7 @@ export function propagateMasterMatrixDiffToSlavesRom(
       target.mode
     );
     if (slaveEdits.length > 0) {
-      out = writeCellsToRom(out, target.mapDef, slaveEdits);
+      out = writeCellsToRom(out, target.mapDef, slaveEdits, allMaps);
     }
   }
   return out;

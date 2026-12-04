@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Columns, Copy, FolderPlus, X } from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
+import { resolveDisplayAxisLabels } from '../../lib/matrixRom';
 import { useMapStore } from '../../stores/useMapStore';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
 
-interface MultiRomCompareModalProps {
+export interface MultiRomCompareModalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedMap: MapDef | undefined;
@@ -37,8 +38,13 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
   const activeDocId = useMapStore((s) => s.activeDocId);
   const activeMatrix = useMapStore((s) => s.activeMatrix);
   const romRevision = useMapStore((s) => s.romRevision);
+  const romSize = useMapStore((s) => s.romSize);
   const extractMapFromDocument = useMapStore((s) => s.extractMapFromDocument);
   const copyMapCellsFromDocument = useMapStore((s) => s.copyMapCellsFromDocument);
+  const displayAxes = useMemo(
+    () => resolveDisplayAxisLabels(selectedMap, romSize || undefined),
+    [selectedMap, romSize]
+  );
 
   const visibleDocs = useMemo(() => romDocuments.slice(0, 4), [romDocuments]);
   const donorCandidates = useMemo(
@@ -305,9 +311,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
                       <th className="sticky left-0 border border-kiviBorder bg-kiviBg px-2 py-1">Row</th>
                       {Array.from({ length: selectedMap.cols }).map((_, c) => (
                         <th key={c} className="border border-kiviBorder px-2 py-1">
-                          {selectedMap.x_axis?.labels?.[c] ??
-                            selectedMap.x_axis?.values?.[c] ??
-                            `C${c}`}
+                          {displayAxes.xLabels[c] ?? `C${c}`}
                         </th>
                       ))}
                     </tr>
@@ -316,9 +320,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
                     {activeMat.map((rowVals, r) => (
                       <tr key={r}>
                         <th className="sticky left-0 border border-kiviBorder bg-kiviBg px-2 py-1 text-right text-kiviSecondary">
-                          {selectedMap.y_axis?.labels?.[r] ??
-                            selectedMap.y_axis?.values?.[r] ??
-                            `R${r}`}
+                          {displayAxes.yLabels[r] ?? `R${r}`}
                         </th>
                         {rowVals.map((activeVal, c) => {
                           const donorVal = donorMat[r]?.[c] ?? activeVal;

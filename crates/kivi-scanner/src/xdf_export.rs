@@ -9,110 +9,197 @@ use crate::blind_v3::{BlindV3Limiter, BlindV3TableEntry};
 use crate::dtc_table_scan::DtcTableCandidate;
 use kivi_core::types::{DType, Endian};
 use kivi_defs::model::{
-    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind, Scaling,
-    XdfChecksumDef,
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind,
+    Scaling, XdfChecksumDef,
 };
 use kivi_defs::xdf_export::export_xdf_definitions;
-use std::fmt::Write as _;
 
-/// Serialises discovered tables and limiters into an XDF 1.60 document.
+fn zero_xdf_axis_to_def(
+    axis: Option<&crate::zero_xdf_scan::DiscoveredAxis>,
+    len: usize,
+) -> AxisDef {
+    match axis {
+        Some(ax) => {
+            let dtype = if ax.is_16bit { DType::U16 } else { DType::U8 };
+            let endian = if ax.endianness == crate::zero_xdf_scan::Endianness::LittleEndian {
+                Endian::Little
+            } else {
+                Endian::Big
+            };
+            let provenance = if ax.address > 0 {
+                AxisProvenance::Inferred
+            } else if len > 1 {
+                AxisProvenance::Virtual
+            } else {
+                AxisProvenance::Missing
+            };
+            AxisDef {
+                address: ax.address,
+                length: len.max(1),
+                dtype,
+                endian,
+                scaling: Scaling {
+                    equation: "X".to_string(),
+                    unit: ax.estimated_unit.clone(),
+                    decimals: 0,
+                },
+                values: ax.values.clone(),
+                raw_values: ax.values.clone(),
+                source: AxisSource::External,
+                provenance,
+                state_reason: Some(
+                    "Heuristically inferred axis from blind scan; verify against ECU definition"
+                        .to_string(),
+                ),
+                ..Default::default()
+            }
+        }
+        None => {
+            let provenance = if len > 1 {
+                AxisProvenance::Virtual
+            } else {
+                AxisProvenance::Missing
+            };
+            AxisDef {
+                address: 0,
+                length: len.max(1),
+                dtype: DType::U8,
+                endian: Endian::Big,
+                source: AxisSource::External,
+                provenance,
+                state_reason: Some(if len > 1 {
+                    "virtual index axis (no ROM breakpoint address)".to_string()
+                } else {
+                    "axis has no breakpoint definition".to_string()
+                }),
+                ..Default::default()
+            }
+        }
+    }
+}
+
+/// Converts Zero-XDF discovery artifacts into unified [`Definitions`]
+/// so all XDF exports flow through `kivi_defs::xdf_export::export_xdf_definitions`.
+pub fn zero_xdf_to_definitions(
+    title_header: &str,
+    tables: &[crate::zero_xdf_scan::DiscoveredFullTable],
+    limiters: &[crate::limiter_scan::DiscoveredLimiter],
+) -> Definitions {
+    let mut defs = Definitions::default();
+    defs.header.title = title_header.to_string();
+    defs.header.author = "ECU Engine Autonomous Zero-XDF".to_string();
+
+    for (i, lim) in limiters.iter().enumerate() {
+        defs.constants.push(ConstantDef {
+            id: format!("zero_lim_{i}_{:x}", lim.address),
+            name: format!("[TIER 1] {} (0x{:06X})", lim.limiter_type, lim.address),
+            category: "[TIER 1] RPM Limiters & Critical 1D Scalars".to_string(),
+            address: lim.address,
+            dtype: DType::U16,
+            endian: Endian::Little,
+            scaling: Scaling {
+                equation: "X".to_string(),
+                unit: "RPM".to_string(),
+                decimals: 0,
+            },
+            unique_id: Some(format!("0x{:04X}", 0x1000 + i)),
+            description: format!("Discovered Rev Limiter: {:.1} RPM", lim.converted_rpm),
+            ..Default::default()
+        });
+    }
+
+    for (i, tbl) in tables.iter().enumerate() {
+        let (base_category, type_str) = match tbl.semantic_type {
+            crate::zero_xdf_scan::SemanticMapType::IgnitionAdvance => {
+                ("[TIER 1] Ignition Advance Maps", "Ignition Advance Map")
+            }
+            crate::zero_xdf_scan::SemanticMapType::FuelAirChargeVE => (
+                "[TIER 1] Fuel & VE Air-Charge Maps",
+                "Fuel / VE Air-Charge Map",
+            ),
+            crate::zero_xdf_scan::SemanticMapType::BoostTorqueLimiter => (
+                "[TIER 1] Boost Target & Torque Limiter Maps",
+                "Boost / Torque Limit Map",
+            ),
+            crate::zero_xdf_scan::SemanticMapType::TargetLambdaAFR => (
+                "[TIER 1] Fuel & VE Air-Charge Maps",
+                "Target Lambda / AFR Map",
+            ),
+            _ => (
+                "[TIER 2] OEM Extended / Hidden Gem Discovery",
+                "OEM Extended Calibration Map",
+            ),
+        };
+        let is_tier1 = tbl.confidence_score >= 0.85
+            && tbl.x_axis.is_some()
+            && tbl.y_axis.is_some()
+            && base_category != "[TIER 2] OEM Extended / Hidden Gem Discovery";
+        let category = if is_tier1 {
+            base_category
+        } else {
+            "[TIER 2] OEM Extended / Hidden Gem Discovery"
+        };
+        let tier_prefix = if is_tier1 { "[TIER 1]" } else { "[TIER 2]" };
+
+        let (dtype, endian) = match tbl.data_format {
+            crate::zero_xdf_scan::MapDataBits::Bits8 => (DType::U8, Endian::Big),
+            crate::zero_xdf_scan::MapDataBits::Bits16(
+                crate::zero_xdf_scan::Endianness::LittleEndian,
+            ) => (DType::U16, Endian::Little),
+            crate::zero_xdf_scan::MapDataBits::Bits16(
+                crate::zero_xdf_scan::Endianness::BigEndian,
+            ) => (DType::U16, Endian::Big),
+            crate::zero_xdf_scan::MapDataBits::Bits32(
+                crate::zero_xdf_scan::Endianness::LittleEndian,
+            ) => (DType::U32, Endian::Little),
+            crate::zero_xdf_scan::MapDataBits::Bits32(
+                crate::zero_xdf_scan::Endianness::BigEndian,
+            ) => (DType::U32, Endian::Big),
+        };
+
+        defs.maps.push(MapDef {
+            id: format!("zero_tbl_{i}_{:x}", tbl.z_address),
+            name: format!(
+                "{} {} (0x{:06X} - {}x{})",
+                tier_prefix, type_str, tbl.z_address, tbl.rows, tbl.cols
+            ),
+            category: category.to_string(),
+            address: tbl.z_address,
+            rows: tbl.rows.max(1),
+            cols: tbl.cols.max(1),
+            dtype,
+            endian,
+            scaling: Scaling {
+                equation: "X".to_string(),
+                unit: String::new(),
+                decimals: 0,
+            },
+            x_axis: Some(zero_xdf_axis_to_def(tbl.x_axis.as_ref(), tbl.cols.max(1))),
+            y_axis: Some(zero_xdf_axis_to_def(tbl.y_axis.as_ref(), tbl.rows.max(1))),
+            description: format!(
+                "Smoothness: {:.3}, Confidence: {:.1}%",
+                tbl.smoothness,
+                tbl.confidence_score * 100.0
+            ),
+            unique_id: Some(format!("0x{:04X}", 0x2000 + i)),
+            kind: MapKind::Table,
+            origin: Some("zero_xdf".to_string()),
+            ..Default::default()
+        });
+    }
+
+    defs
+}
+
+/// Serializes Zero-XDF discovered tables and limiters into a standard XDF 1.70 document
+/// via the unified [`export_xdf_definitions`] serializer.
 pub fn export_xdf_xml(
-
     title_header: &str,
     tables: &[crate::zero_xdf_scan::DiscoveredFullTable],
     limiters: &[crate::limiter_scan::DiscoveredLimiter],
 ) -> String {
-    let mut xdf = String::with_capacity(16384);
-    let _ = writeln!(xdf, "<!-- XDF Calibration Definition Generated Autonomously by ECU Engine (Zero-XDF Engine) -->");
-    let _ = writeln!(xdf, "<XDFFORMAT version=\"1.60\">");
-    let _ = writeln!(xdf, "  <XDFHEADER>");
-    let _ = writeln!(xdf, "    <flags>0x1</flags>");
-    let _ = writeln!(xdf, "    <deftitle>{}</deftitle>", title_header);
-    let _ = writeln!(xdf, "    <author>ECU Engine Autonomous Zero-XDF</author>");
-    let _ = writeln!(xdf, "  </XDFHEADER>");
-    xdf.push('\n');
-    let _ = writeln!(xdf, "  <!-- Hierarchical 2-Tier Categories -->");
-    let _ = writeln!(xdf, "  <CATEGORY index=\"0\" name=\"[TIER 1] Ignition Advance Maps\" />");
-    let _ = writeln!(xdf, "  <CATEGORY index=\"1\" name=\"[TIER 1] Fuel &amp; VE Air-Charge Maps\" />");
-    let _ = writeln!(xdf, "  <CATEGORY index=\"2\" name=\"[TIER 1] Boost Target &amp; Torque Limiter Maps\" />");
-    let _ = writeln!(xdf, "  <CATEGORY index=\"3\" name=\"[TIER 1] RPM Limiters &amp; Critical 1D Scalars\" />");
-    let _ = writeln!(xdf, "  <CATEGORY index=\"4\" name=\"[TIER 2] OEM Extended / Hidden Gem Discovery\" />");
-    xdf.push('\n');
-
-    // Export 1D Limiters / Constants
-    for (i, lim) in limiters.iter().enumerate() {
-        let _ = writeln!(xdf, "  <XDFCONSTANT uniqueid=\"0x{:04X}\">", 0x1000 + i);
-        let _ = writeln!(xdf, "    <title>[TIER 1] {} (0x{:06X})</title>", lim.limiter_type, lim.address);
-        let _ = writeln!(xdf, "    <description>Discovered Rev Limiter: {:.1} RPM</description>", lim.converted_rpm);
-        let _ = writeln!(xdf, "    <CATEGORYMEM index=\"0\" category=\"3\" />");
-        let _ = writeln!(xdf, "    <EMBEDDEDDATA mmedaddress=\"0x{:06X}\" mmedelementsizebits=\"16\" mmedtypeflags=\"0x02\" />", lim.address);
-        let _ = writeln!(xdf, "    <units>RPM</units>");
-        let _ = writeln!(xdf, "    <MATH equation=\"X\" />");
-        let _ = writeln!(xdf, "  </XDFCONSTANT>");
-    }
-
-    // Export 3D Tables with X and Y Axes
-    for (i, tbl) in tables.iter().enumerate() {
-        let (cat_idx, type_str) = match tbl.semantic_type {
-            crate::zero_xdf_scan::SemanticMapType::IgnitionAdvance => (0, "Ignition Advance Map"),
-            crate::zero_xdf_scan::SemanticMapType::FuelAirChargeVE => (1, "Fuel / VE Air-Charge Map"),
-            crate::zero_xdf_scan::SemanticMapType::BoostTorqueLimiter => (2, "Boost / Torque Limit Map"),
-            crate::zero_xdf_scan::SemanticMapType::TargetLambdaAFR => (1, "Target Lambda / AFR Map"),
-            _ => (4, "OEM Extended Calibration Map"),
-        };
-        let is_tier1 = tbl.confidence_score >= 0.85 && tbl.x_axis.is_some() && tbl.y_axis.is_some() && cat_idx != 4;
-        let final_cat = if is_tier1 { cat_idx } else { 4 };
-        let tier_prefix = if is_tier1 { "[TIER 1]" } else { "[TIER 2]" };
-
-        let (bits, flags) = match tbl.data_format {
-            crate::zero_xdf_scan::MapDataBits::Bits8 => (8, "0x01"),
-            crate::zero_xdf_scan::MapDataBits::Bits16(crate::zero_xdf_scan::Endianness::LittleEndian) => (16, "0x02"),
-            crate::zero_xdf_scan::MapDataBits::Bits16(crate::zero_xdf_scan::Endianness::BigEndian) => (16, "0x00"),
-            crate::zero_xdf_scan::MapDataBits::Bits32(crate::zero_xdf_scan::Endianness::LittleEndian) => (32, "0x02"),
-            crate::zero_xdf_scan::MapDataBits::Bits32(crate::zero_xdf_scan::Endianness::BigEndian) => (32, "0x00"),
-        };
-
-        let _ = writeln!(xdf, "  <XDFTABLE uniqueid=\"0x{:04X}\">", 0x2000 + i);
-        let _ = writeln!(xdf, "    <title>{} {} (0x{:06X} - {}x{})</title>", tier_prefix, type_str, tbl.z_address, tbl.rows, tbl.cols);
-        let _ = writeln!(xdf, "    <description>Smoothness: {:.3}, Confidence: {:.1}%</description>", tbl.smoothness, tbl.confidence_score * 100.0);
-        let _ = writeln!(xdf, "    <CATEGORYMEM index=\"0\" category=\"{}\" />", final_cat);
-
-        // X-Axis (Columns)
-        let _ = writeln!(xdf, "    <XDFAXIS id=\"x\">");
-        let _ = writeln!(xdf, "      <indexcount>{}</indexcount>", tbl.cols);
-        if let Some(ref x_ax) = tbl.x_axis {
-            let x_flags = if x_ax.endianness == crate::zero_xdf_scan::Endianness::LittleEndian { "0x02" } else { "0x00" };
-            let x_bits = if x_ax.is_16bit { 16 } else { 8 };
-            let _ = writeln!(xdf, "      <EMBEDDEDDATA mmedaddress=\"0x{:06X}\" mmedelementsizebits=\"{}\" mmedtypeflags=\"{}\" />", x_ax.address, x_bits, x_flags);
-            let _ = writeln!(xdf, "      <units>{}</units>", x_ax.estimated_unit);
-        }
-        let _ = writeln!(xdf, "      <MATH equation=\"X\" />");
-        let _ = writeln!(xdf, "    </XDFAXIS>");
-
-        // Y-Axis (Rows)
-        let _ = writeln!(xdf, "    <XDFAXIS id=\"y\">");
-        let _ = writeln!(xdf, "      <indexcount>{}</indexcount>", tbl.rows);
-        if let Some(ref y_ax) = tbl.y_axis {
-            let y_flags = if y_ax.endianness == crate::zero_xdf_scan::Endianness::LittleEndian { "0x02" } else { "0x00" };
-            let y_bits = if y_ax.is_16bit { 16 } else { 8 };
-            let _ = writeln!(xdf, "      <EMBEDDEDDATA mmedaddress=\"0x{:06X}\" mmedelementsizebits=\"{}\" mmedtypeflags=\"{}\" />", y_ax.address, y_bits, y_flags);
-            let _ = writeln!(xdf, "      <units>{}</units>", y_ax.estimated_unit);
-        }
-        let _ = writeln!(xdf, "      <MATH equation=\"X\" />");
-        let _ = writeln!(xdf, "    </XDFAXIS>");
-
-        // Z-Axis (Data Cells)
-        let _ = writeln!(xdf, "    <XDFAXIS id=\"z\">");
-        let _ = writeln!(xdf, "      <EMBEDDEDDATA mmedaddress=\"0x{:06X}\" mmedelementsizebits=\"{}\" mmedtypeflags=\"{}\" mmedrowcount=\"{}\" mmedcolcount=\"{}\" />",
-            tbl.z_address, bits, flags, tbl.rows, tbl.cols);
-        let _ = writeln!(xdf, "      <MATH equation=\"X\" />");
-        let _ = writeln!(xdf, "    </XDFAXIS>");
-
-        let _ = writeln!(xdf, "  </XDFTABLE>");
-    }
-
-    let _ = writeln!(xdf, "</XDFFORMAT>");
-    xdf
+    let defs = zero_xdf_to_definitions(title_header, tables, limiters);
+    export_xdf_definitions(&defs, title_header)
 }
 
 /// Checksum block metadata attached to Blind Auto V3 XDF exports.
@@ -132,9 +219,17 @@ fn blind_table_dtype(bits: u16, is_signed: bool, is_float: bool) -> DType {
     if is_float && bits == 32 {
         DType::F32
     } else if bits >= 32 {
-        if is_signed { DType::I32 } else { DType::U32 }
+        if is_signed {
+            DType::I32
+        } else {
+            DType::U32
+        }
     } else if bits >= 16 {
-        if is_signed { DType::I16 } else { DType::U16 }
+        if is_signed {
+            DType::I16
+        } else {
+            DType::U16
+        }
     } else if is_signed {
         DType::I8
     } else {
@@ -144,7 +239,11 @@ fn blind_table_dtype(bits: u16, is_signed: bool, is_float: bool) -> DType {
 
 fn blind_axis_to_def(ax: &BlindAxis) -> AxisDef {
     let dtype = if ax.is_16bit { DType::U16 } else { DType::U8 };
-    let endian = if ax.little_endian { Endian::Little } else { Endian::Big };
+    let endian = if ax.little_endian {
+        Endian::Little
+    } else {
+        Endian::Big
+    };
     let eq = if ax.suggested_equation.trim().is_empty() {
         "X".to_string()
     } else {
@@ -161,7 +260,13 @@ fn blind_axis_to_def(ax: &BlindAxis) -> AxisDef {
             decimals: ax.suggested_decimals,
         },
         values: ax.values.clone(),
+        raw_values: ax.values.clone(),
         source: AxisSource::External,
+        provenance: kivi_defs::model::AxisProvenance::Inferred,
+        state_reason: Some(
+            "Heuristically inferred axis from blind scan; verify against ECU definition"
+                .to_string(),
+        ),
         ..Default::default()
     }
 }
@@ -182,14 +287,18 @@ pub fn blind_v3_to_definitions(
     for (idx, entry) in entries.iter().enumerate() {
         let t = &entry.table;
         let dtype = blind_table_dtype(t.cell_bits, t.is_signed, t.is_float);
-        let endian = if t.little_endian { Endian::Little } else { Endian::Big };
+        let endian = if t.little_endian {
+            Endian::Little
+        } else {
+            Endian::Big
+        };
         let addr_hex = format!("0x{:X}", t.address);
 
-        let (name, category, scaling) = if let Some(cls) = entry
-            .classification
-            .as_ref()
-            .filter(|c| c.category != "Unused & Flat")
-        {
+        let (name, category, scaling) = if let Some(cls) =
+            entry.classification.as_ref().filter(|c| {
+                crate::map_classifier::is_accepted_classification(c)
+                    && c.category != "Unused & Flat"
+            }) {
             (
                 format!("{} ({addr_hex})", cls.role_name),
                 if cls.category.trim().is_empty() {
@@ -289,7 +398,11 @@ pub fn blind_v3_to_definitions(
         for entry in tbl.entries.iter().take(32) {
             defs.flags.push(FlagDef {
                 id: format!("v3_dtc_{flag_idx}_{:x}", sw_off + entry.index),
-                name: format!("DTC {} Switch (0x{:X})", entry.formatted_code, sw_off + entry.index),
+                name: format!(
+                    "DTC {} Switch (0x{:X})",
+                    entry.formatted_code,
+                    sw_off + entry.index
+                ),
                 category: "Diagnostics / DTC".to_string(),
                 address: sw_off + entry.index,
                 dtype: DType::U8,
@@ -397,7 +510,10 @@ mod tests {
                 max_region: ExtremaRegion::TopRight,
                 is_proposal: true,
                 rationale: "test".to_string(),
+                ..Default::default()
             }),
+            confirmation: None,
+            structure_diagnostics: None,
         }];
         let limiters = vec![BlindV3Limiter {
             address: 0x2000,
@@ -438,12 +554,61 @@ mod tests {
         let parsed = parse_xdf_full(&xml).expect("exported V3 XDF should parse cleanly");
         assert_eq!(parsed.maps.len(), 1);
         assert_eq!(parsed.maps[0].address, 0x1200);
-        assert!(parsed.maps[0].name.contains("Suspected Ignition / Spark Advance"));
+        assert!(parsed.maps[0]
+            .name
+            .contains("Suspected Ignition / Spark Advance"));
         assert_eq!(parsed.maps[0].scaling.equation, "X * 0.75");
         assert_eq!(parsed.maps[0].scaling.unit, "deg");
-        assert_eq!(parsed.maps[0].x_axis.as_ref().unwrap().address, 0x1100);
+        let x_ax = parsed.maps[0].x_axis.as_ref().unwrap();
+        assert_eq!(x_ax.address, 0x1100);
+        assert_eq!(x_ax.provenance, kivi_defs::model::AxisProvenance::Inferred);
+        assert!(!x_ax.is_rom_readable());
+        assert!(!x_ax.is_rom_editable());
         assert_eq!(parsed.constants.len(), 1);
         assert_eq!(parsed.flags.len(), 1);
         assert_eq!(parsed.checksums.len(), 1);
+    }
+
+    #[test]
+    fn zero_xdf_export_delegates_to_unified_serializer_preserving_inferred_provenance() {
+        use crate::zero_xdf_scan::{
+            DiscoveredAxis, DiscoveredFullTable, Endianness, MapDataBits, SemanticMapType,
+        };
+        let tables = vec![DiscoveredFullTable {
+            z_address: 0x3000,
+            rows: 3,
+            cols: 4,
+            data_format: MapDataBits::Bits16(Endianness::LittleEndian),
+            semantic_type: SemanticMapType::FuelAirChargeVE,
+            confidence_score: 0.91,
+            smoothness: 0.1,
+            x_axis: Some(DiscoveredAxis {
+                address: 0x2000,
+                points_count: 4,
+                is_16bit: true,
+                endianness: Endianness::LittleEndian,
+                estimated_unit: "RPM & Load".to_string(),
+                min_val: 1000.0,
+                max_val: 4000.0,
+                values: vec![1000.0, 2000.0, 3000.0, 4000.0],
+            }),
+            y_axis: None,
+            sample_matrix: vec![vec![1.0; 4]; 3],
+        }];
+        let xml = export_xdf_xml("Zero <Scan> & Test", &tables, &[]);
+        assert!(xml.contains("Zero &lt;Scan&gt; &amp; Test"));
+        assert!(xml.contains("<KIVIMETA provenance=\"inferred\" />"));
+        assert!(xml.contains("<KIVIMETA provenance=\"virtual\" />"));
+        let parsed = parse_xdf_full(&xml).expect("parse zero_xdf export");
+        assert_eq!(parsed.maps.len(), 1);
+        let x = parsed.maps[0].x_axis.as_ref().unwrap();
+        assert_eq!(x.provenance, AxisProvenance::Inferred);
+        assert_eq!(x.address, 0x2000);
+        assert_eq!(x.scaling.unit, "RPM & Load");
+        assert!(!x.is_rom_readable());
+        assert!(!x.is_rom_editable());
+        let y = parsed.maps[0].y_axis.as_ref().unwrap();
+        assert_eq!(y.provenance, AxisProvenance::Virtual);
+        assert!(!y.is_rom_editable());
     }
 }

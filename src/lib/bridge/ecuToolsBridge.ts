@@ -28,6 +28,9 @@ export interface EcuFingerprint {
   part_numbers: string[];
   confidence: number;
   evidence: string[];
+  identity_status?: 'confirmed' | 'tentative' | 'conflict' | 'unknown';
+  secondary_part_numbers?: string[];
+  conflicts?: string[];
 }
 
 export interface DensoDescriptorMapHit {
@@ -120,12 +123,35 @@ export interface XdfChecksumResult {
   store_address: number;
   stored: number;
   computed: number;
+  stored_u64?: number;
+  computed_u64?: number;
+  stored_u64_hex?: string;
+  computed_u64_hex?: string;
   stored_hex?: string;
   computed_hex?: string;
   storedU64Hex?: string;
   computedU64Hex?: string;
   width_bits: number;
   ok: boolean;
+}
+
+export function formatXdfChecksumHex(
+  result: XdfChecksumResult,
+  field: 'stored' | 'computed'
+): string {
+  const hexField =
+    field === 'stored'
+      ? result.stored_u64_hex ?? result.stored_hex ?? result.storedU64Hex
+      : result.computed_u64_hex ?? result.computed_hex ?? result.computedU64Hex;
+  if (typeof hexField === 'string' && hexField.trim().length > 0) {
+    return hexField.replace(/^0x/i, '').toUpperCase();
+  }
+  const u64Field = field === 'stored' ? result.stored_u64 : result.computed_u64;
+  if (typeof u64Field === 'number' && Number.isFinite(u64Field) && u64Field >= 0) {
+    return Math.trunc(u64Field).toString(16).toUpperCase();
+  }
+  const u32Field = field === 'stored' ? result.stored : result.computed;
+  return (u32Field >>> 0).toString(16).toUpperCase();
 }
 
 export interface XdfRepairPayload {
@@ -140,6 +166,7 @@ export interface SeedKeyEngineInfo {
   family: string;
   key_bits: number;
   verified_for_live_hardware?: boolean;
+  requires_rom?: boolean;
   notes: string;
 }
 
@@ -408,18 +435,175 @@ export async function bridgeListSeedKeyAlgorithms(): Promise<SeedKeyEngineInfo[]
   return await invoke<SeedKeyEngineInfo[]>('list_seed_key_algorithms_cmd');
 }
 
+export interface SeedKeyRomBinding {
+  expectedDocId?: string | null;
+  expectedRomRevision?: number | null;
+}
+
+export interface SeedKeyUiContract {
+  seedPlaceholder: string;
+  algoIndexPlaceholder: string;
+  extraPlaceholder: string;
+  defaultAlgoIndex: string;
+  defaultSeedHex: string;
+  extraRequired: boolean;
+}
+
+const DEFAULT_SEED_KEY_CONTRACT: SeedKeyUiContract = {
+  seedPlaceholder: 'Seed hex (e.g. 1234)',
+  algoIndexPlaceholder: 'Algo idx (0)',
+  extraPlaceholder: 'Extra hex (optional)',
+  defaultAlgoIndex: '0',
+  defaultSeedHex: '1234',
+  extraRequired: false,
+};
+
+const SEED_KEY_UI_CONTRACTS: Record<string, SeedKeyUiContract> = {
+  gm_vpw: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'VPW algo (1..255)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '1',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  gm_gmlan: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'GMLAN algo (1..251)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '1',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  gm_other: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'GM-Other algo (1..251, 255)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '1',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  vag_sa2: {
+    seedPlaceholder: '32-bit seed (8 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Required SA2 bytecode hex',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '11223344',
+    extraRequired: true,
+  },
+  bosch_me7: {
+    seedPlaceholder: '32-bit seed (8 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '12345678',
+    extraRequired: false,
+  },
+  bosch_edc16: {
+    seedPlaceholder: '32-bit seed (8 hex chars)',
+    algoIndexPlaceholder: 'Single simulated mode (0)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '11223344',
+    extraRequired: false,
+  },
+  subaru_denso_sh705x: {
+    seedPlaceholder: '32-bit seed (8 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '11223344',
+    extraRequired: false,
+  },
+  honda_shindengen_rom: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Backend reads active ROM',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  honda_shindengen_recovery: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Backend reads active ROM',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  denso_ram_kernel: {
+    seedPlaceholder: '32-bit seed (8 hex chars)',
+    algoIndexPlaceholder: 'Algo idx (must be 0)',
+    extraPlaceholder: 'Required XOR key (4/8 hex: e.g. 6703, A5A55A5A)',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '11223344',
+    extraRequired: true,
+  },
+  saab_trionic7: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'KnockKnock method (0..4)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '0',
+    defaultSeedHex: '1234',
+    extraRequired: false,
+  },
+  saab_trionic8: {
+    seedPlaceholder: '16-bit seed (4 hex chars)',
+    algoIndexPlaceholder: 'Level (1, 0xFB/251, 0xFD/253)',
+    extraPlaceholder: 'Unused',
+    defaultAlgoIndex: '0xFB',
+    defaultSeedHex: '5678',
+    extraRequired: false,
+  },
+};
+
+export function getSeedKeyUiContract(algorithmId: string): SeedKeyUiContract {
+  return SEED_KEY_UI_CONTRACTS[algorithmId] ?? DEFAULT_SEED_KEY_CONTRACT;
+}
+
+/**
+ * Strictly parses an unsigned 16-bit algorithm index / security level from decimal (`0..65535`)
+ * or hexadecimal (`0x..`) text, rejecting partial numeric prefixes or fallback defaults.
+ */
+export function parseSeedKeyAlgoIndex(raw: string): number {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error('Algorithm index / security level is required (enter decimal 0..65535 or 0x hex).');
+  }
+  let parsed: number;
+  if (/^0x[0-9a-f]+$/i.test(trimmed)) {
+    parsed = Number.parseInt(trimmed.slice(2), 16);
+  } else if (/^\d+$/.test(trimmed)) {
+    parsed = Number.parseInt(trimmed, 10);
+  } else {
+    throw new Error(
+      `Invalid algorithm index / security level '${raw}': use an exact integer (e.g. 0, 1, 251, or 0xFB).`
+    );
+  }
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 0xffff) {
+    throw new Error(`Algorithm index / security level must be between 0 and 65535 (got '${raw}').`);
+  }
+  return parsed;
+}
+
 export async function bridgeComputeOemSeedKey(
   algorithmId: string,
   seedHex: string,
   algoIndex = 0,
-  extraHex?: string
+  extraHex?: string,
+  romBinding?: SeedKeyRomBinding
 ): Promise<SeedKeyResult | null> {
   if (!isDesktopApp()) return null;
+  if (!Number.isInteger(algoIndex) || algoIndex < 0 || algoIndex > 0xffff) {
+    throw new Error(`Algorithm index / security level must be an integer 0..65535 (got ${algoIndex}).`);
+  }
   return await invoke<SeedKeyResult>('compute_oem_seed_key_cmd', {
     algorithmId,
     seedHex,
     algoIndex,
     extraHex: extraHex?.trim() ? extraHex.trim() : null,
+    expectedDocId: romBinding?.expectedDocId ?? null,
+    expectedRomRevision: romBinding?.expectedRomRevision ?? null,
   });
 }
 

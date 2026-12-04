@@ -157,3 +157,55 @@ fn a_for_loop_runs_the_declared_number_of_times() {
     let key = Sa2SeedKey::new(&tape, 10).execute().unwrap();
     assert_eq!(key, 13);
 }
+
+#[test]
+fn nested_published_vector_sub_borrow_bra_and_step_limit_match_vm() {
+    use kivi_flashing::bytecode_security_vm::VagSa2BytecodeVm;
+
+    // Second published MIT sa2_seed_key test vector (nested FOR loops + BCC + ADD + EOR + RSL/RSR).
+    let nested_tape = vec![
+        0x68, 0x02, 0x81, 0x4A, 0x10, 0x68, 0x04, 0x93, 0x08, 0x08, 0x20, 0x09, 0x4A, 0x05, 0x87,
+        0x22, 0x12, 0x19, 0x54, 0x82, 0x49, 0x93, 0x07, 0x12, 0x20, 0x11, 0x82, 0x4A, 0x05, 0x87,
+        0x03, 0x11, 0x20, 0x10, 0x82, 0x4A, 0x01, 0x81, 0x49, 0x4C,
+    ];
+    let sa2_key = Sa2SeedKey::new(&nested_tape, 0xA04E_B1ED).execute().unwrap();
+    assert_eq!(sa2_key, 0x3C78_76D8);
+    assert_eq!(
+        VagSa2BytecodeVm::new(nested_tape).execute(0xA04E_B1ED).unwrap(),
+        0x3C78_76D8
+    );
+
+    // FOR 0 runs loop body once (matching reference `loop_counter = 0 - 1` then NEXT pop).
+    let for_zero = vec![0x68, 0x00, 0x93, 0x00, 0x00, 0x00, 0x02, 0x49, 0x4C];
+    assert_eq!(Sa2SeedKey::new(&for_zero, 10).execute().unwrap(), 12);
+    assert_eq!(VagSa2BytecodeVm::new(for_zero).execute(10).unwrap(), 12);
+
+    // SUB underflow sets carry (BCC does NOT skip XOR); SUB without borrow clears carry (BCC skips).
+    let sub_bcc = vec![0x84, 0x00, 0x00, 0x00, 0x05, 0x4A, 0x05, 0x87, 0x00, 0x00, 0x00, 0xFF, 0x4C];
+    assert_eq!(
+        Sa2SeedKey::new(&sub_bcc, 1).execute().unwrap(),
+        1u32.wrapping_sub(5) ^ 0xFF
+    );
+    assert_eq!(Sa2SeedKey::new(&sub_bcc, 10).execute().unwrap(), 5);
+
+    // BRA forward skip past tape end stops cleanly without panicking.
+    let bra_end = vec![0x6B, 0x10, 0x87, 0xFF, 0xFF, 0xFF, 0xFF];
+    assert_eq!(Sa2SeedKey::new(&bra_end, 42).execute().unwrap(), 42);
+    assert_eq!(VagSa2BytecodeVm::new(bra_end).execute(42).unwrap(), 42);
+
+    // Unmatched NEXT & custom step budget rejection match across Sa2SeedKey and VagSa2BytecodeVm.
+    assert!(matches!(
+        Sa2SeedKey::new(&[0x49], 1).execute(),
+        Err(Sa2Error::UnmatchedNext)
+    ));
+    assert!(VagSa2BytecodeVm::new(vec![0x49]).execute(1).is_err());
+
+    let bounded = vec![0x81, 0x81, 0x81, 0x4C];
+    assert!(matches!(
+        Sa2SeedKey::new(&bounded, 1).with_step_limit(2).execute(),
+        Err(Sa2Error::StepLimitExceeded)
+    ));
+    let mut vm_limited = VagSa2BytecodeVm::new(bounded);
+    vm_limited.max_steps = 2;
+    assert!(vm_limited.execute(1).is_err());
+}

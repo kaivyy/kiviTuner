@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use kivi_win_setup::cli::CliArgs;
-use kivi_win_setup::plan::{detect_environment_with, InstallMode};
+use kivi_win_setup::plan::{detect_environment_with, resolve_initial_install_target};
 use kivi_win_setup::ui_html::render_installer_html;
 
 fn main() {
@@ -56,13 +56,21 @@ fn write_preview_html(out_path: &std::path::Path, args: &CliArgs) -> std::io::Re
         true,
         29_360_128,
     );
+    let (initial_mode, initial_dir) = resolve_initial_install_target(
+        &env,
+        args.mode,
+        args.install_dir.as_deref(),
+        args.update_mode,
+        args.uninstall,
+    );
     let bootstrap = serde_json::json!({
-        "initial_mode": args.mode.unwrap_or(InstallMode::CurrentUser),
-        "initial_dir": env.default_user_dir.display().to_string(),
+        "initial_mode": initial_mode,
+        "initial_dir": initial_dir.display().to_string(),
         "desktop_default": !args.no_shortcut,
         "mime_default": !args.no_mime,
         "verify_default": !args.skip_sha256,
         "uninstall_mode": args.uninstall,
+        "update_mode": args.update_mode,
         "env": env,
         "preview_state": serde_json::Value::Null,
     });
@@ -79,7 +87,8 @@ fn write_preview_html(out_path: &std::path::Path, args: &CliArgs) -> std::io::Re
 fn run_windows_entry(args: CliArgs) -> i32 {
     use kivi_win_setup::plan::InstallPlan;
     use kivi_win_setup::win_sys::{
-        detect_windows_env, execute_install, execute_uninstall, run_elevated_worker, show_error_box,
+        detect_windows_env, execute_install, execute_uninstall, launch_installed_app,
+        run_elevated_worker, show_error_box,
     };
 
     if let Some(worker_plan) = args.worker_plan.as_deref() {
@@ -92,24 +101,16 @@ fn run_windows_entry(args: CliArgs) -> i32 {
 
     if args.silent {
         let env = detect_windows_env(args.payload_file.as_deref());
-        let mode = args.mode.unwrap_or(InstallMode::CurrentUser);
-        let install_dir = args.install_dir.clone().unwrap_or_else(|| {
-            if args.uninstall {
-                env.existing_binary
-                    .as_ref()
-                    .and_then(|p| p.parent())
-                    .map(|p| p.to_path_buf())
-                    .unwrap_or_else(|| env.default_user_dir.clone())
-            } else {
-                match mode {
-                    InstallMode::AllUsers => env.default_system_dir.clone(),
-                    InstallMode::CurrentUser => env.default_user_dir.clone(),
-                }
-            }
-        });
+        let (mode, install_dir) = resolve_initial_install_target(
+            &env,
+            args.mode,
+            args.install_dir.as_deref(),
+            args.update_mode,
+            args.uninstall,
+        );
 
         let fin = if args.uninstall {
-            execute_uninstall(&install_dir, &env, args.dry_run, |_| {})
+            execute_uninstall(&install_dir, &env, args.wait_pid, args.dry_run, |_| {})
         } else {
             let plan = InstallPlan {
                 mode,
@@ -118,13 +119,28 @@ fn run_windows_entry(args: CliArgs) -> i32 {
                 register_file_associations: !args.no_mime,
                 verify_integrity: !args.skip_sha256,
             };
-            execute_install(&plan, &env, args.payload_file.as_deref(), args.dry_run, |_| {})
+            execute_install(
+                &plan,
+                &env,
+                args.payload_file.as_deref(),
+                args.wait_pid,
+                args.dry_run,
+                |_| {},
+            )
         };
         if !fin.ok {
             if !args.update_mode {
                 show_error_box(&fin.message);
             }
             return 1;
+        }
+        if args.update_mode && !args.uninstall && !args.dry_run {
+            if let Some(ref exe) = fin.installed_exe {
+                if let Err(err) = launch_installed_app(std::path::Path::new(exe)) {
+                    show_error_box(&err);
+                    return 1;
+                }
+            }
         }
         return 0;
     }

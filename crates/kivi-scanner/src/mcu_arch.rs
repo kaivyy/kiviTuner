@@ -21,6 +21,8 @@ pub enum McuArch {
     SuperH,
     TriCore,
     M68k,
+    Rh850,
+    V850,
     Unknown,
 }
 
@@ -327,6 +329,99 @@ fn is_cortex_m_flash_vec(word: u32) -> bool {
             || (0x0800_0020..=0x0FFF_FFFF).contains(&word))
 }
 
+fn detect_honda_or_suzuki_v850_rh850(rom: &[u8]) -> Option<McuArchReport> {
+    if rom.len() >= 0x10000 && rom.ends_with(&[0x5A, 0x5A, 0x5A, 0x5A]) {
+        const W_KEYSIG: [u8; 7] = [0x11, 0x12, 0x13, 0x14, 0x15, 0x15, 0x17];
+        const R_KEYSIG: [u8; 6] = [0x91, 0x91, 0x0D, 0x00, 0x9E, 0x8D];
+        let has_wk = rom.windows(W_KEYSIG.len()).any(|w| w == W_KEYSIG);
+        let has_rk = rom.windows(R_KEYSIG.len()).any(|w| w == R_KEYSIG);
+        let sv_pos = rom.windows(5).position(|w| w == b"SV850");
+        let sh_pos = rom
+            .windows(5)
+            .position(|w| w == b"SH850" || w == b"DH850");
+
+        if let Some(sv) = sv_pos {
+            if sh_pos.is_none_or(|sh| sv <= sh) {
+                return Some(McuArchReport {
+                    arch: McuArch::V850,
+                    instruction_count: u32::from(has_wk) + u32::from(has_rk) + 1,
+                    reference_count: 1 + usize::from(has_wk) + usize::from(has_rk),
+                    dpp_inits: Vec::new(),
+                    confidence: if has_wk || has_rk { 0.94 } else { 0.88 },
+                });
+            }
+        }
+        if sh_pos.is_some() {
+            return Some(McuArchReport {
+                arch: McuArch::Rh850,
+                instruction_count: u32::from(has_wk) + u32::from(has_rk) + 1,
+                reference_count: 1 + usize::from(has_wk) + usize::from(has_rk),
+                dpp_inits: Vec::new(),
+                confidence: if has_wk || has_rk { 0.94 } else { 0.88 },
+            });
+        }
+        if has_wk || has_rk {
+            return Some(McuArchReport {
+                arch: McuArch::V850,
+                instruction_count: u32::from(has_wk) + u32::from(has_rk),
+                reference_count: usize::from(has_wk) + usize::from(has_rk),
+                dpp_inits: Vec::new(),
+                confidence: 0.86,
+            });
+        }
+    }
+
+    if rom.len() >= 0x80000
+        && (rom.windows(6).any(|w| w == b"32990-")
+            || rom.windows(9).any(|w| w == b"ECM-010L0"))
+    {
+        return Some(McuArchReport {
+            arch: McuArch::Rh850,
+            instruction_count: 1,
+            reference_count: 1,
+            dpp_inits: Vec::new(),
+            confidence: 0.90,
+        });
+    }
+
+    None
+}
+
+fn count_rh850_v850_isa_pairs(rom: &[u8], regions: &[(usize, usize)]) -> usize {
+    let mut pairs = 0usize;
+    for &(s, e) in regions {
+        let mut off = s & !1;
+        let limit = e.min(rom.len()).saturating_sub(8);
+        while off < limit {
+            let h0 = read_le_u16(rom, off).unwrap_or(0);
+            if ((h0 >> 5) & 0x3F) == 0x32 && (h0 & 0x1F) == 0 {
+                let r_w = (h0 >> 11) & 0x1F;
+                if r_w != 0 {
+                    let h2 = read_le_u16(rom, off + 4).unwrap_or(0);
+                    if matches!((h2 >> 5) & 0x3F, 0x31 | 0x38 | 0x39 | 0x3A | 0x3B)
+                        && (h2 & 0x1F) == r_w
+                    {
+                        pairs += 1;
+                    }
+                }
+            }
+            if read_le_u16(rom, off + 2) == Some(0x007F) && (rom[off + 1] & 0xFE) == 0x06 {
+                pairs += 1;
+            }
+            off += 2;
+        }
+    }
+    pairs
+}
+
+fn has_c166_jmps_vector_table(rom: &[u8]) -> bool {
+    if rom.len() < 0x4000 {
+        return false;
+    }
+    let jmps_count = (0..8usize).filter(|&i| rom.get(i * 4) == Some(&0xFA)).count();
+    jmps_count >= 4
+}
+
 fn detect_structural_32bit_or_m68k(rom: &[u8], regions: &[(usize, usize)]) -> Option<McuArchReport> {
     if rom.len() < 32 {
         return None;
@@ -440,7 +535,74 @@ fn detect_structural_32bit_or_m68k(rom: &[u8], regions: &[(usize, usize)]) -> Op
         }
     }
 
-    // 4. Infineon TriCore (TC17xx/TC2xx): BMHD or PFlash 0x8000_xxxx refs paired with RET (00 90) & MOVH.A/CALL32
+    let has_bmhd = rom.windows(4).take(0x4000).any(|w| w == [0x59, 0xB3, 0x59, 0x00]);
+
+    // 4. Renesas RH850 / V850 multi-word opcode pairs (independent of 32990- ASCII markers)
+    let rh850_pairs = count_rh850_v850_isa_pairs(rom, regions);
+    if rh850_pairs >= 20 {
+        let is_rh850 = rom.windows(11).any(|w| w == b"BSW_RH_CORE")
+            || rom.windows(5).any(|w| w == b"RV850")
+            || (rom.len() >= 0x10_0000 && rom[..0x10000].iter().all(|&b| b == 0xFF));
+        return Some(McuArchReport {
+            arch: if is_rh850 { McuArch::Rh850 } else { McuArch::V850 },
+            instruction_count: rh850_pairs as u32,
+            reference_count: rh850_pairs,
+            dpp_inits: Vec::new(),
+            confidence: (0.78 + (rh850_pairs.min(200) as f32) * 0.001).min(0.97),
+        });
+    }
+
+    // 5. Motorola 68K / 683xx (GM P01/P59 & BMW MSS54 Full): check BEFORE loose TriCore byte scan
+    let m68_ssp = read_be_u32(rom, 0).unwrap_or(0);
+    let m68_pc = read_be_u32(rom, 4).unwrap_or(0);
+    let valid_ssp = (0x00FF_0000..=0x00FF_FFFF).contains(&m68_ssp)
+        || (0xFFFF_0000..=0xFFFF_FFFF).contains(&m68_ssp);
+    let zero_ssp_full = m68_ssp == 0 && rom.len() >= 0x8_0000 && (0x100..rom.len()).contains(&(m68_pc as usize));
+    if (m68_ssp & 1) == 0
+        && (m68_pc & 1) == 0
+        && m68_pc != 0
+        && (m68_pc as usize) < rom.len().max(0x0020_0000)
+        && (valid_ssp || zero_ssp_full)
+    {
+        let mut m68_ops = 0usize;
+        for &(start, end) in regions {
+            let mut off = start & !1;
+            while off + 2 <= end {
+                let hw = read_be_u16(rom, off).unwrap_or(0);
+                if matches!(hw, 0x4E75 | 0x4E56 | 0x4E5E | 0x48E7 | 0x4CDF) {
+                    m68_ops += 1;
+                }
+                off += 2;
+            }
+        }
+        let min_ops = if zero_ssp_full { 40 } else { 10 };
+        if m68_ops >= min_ops {
+            return Some(McuArchReport {
+                arch: McuArch::M68k,
+                instruction_count: m68_ops as u32,
+                reference_count: m68_ops,
+                dpp_inits: Vec::new(),
+                confidence: 0.90,
+            });
+        }
+    }
+
+    // 6. Infineon C166 with explicit 0xFA JMPS interrupt vector table at 0x0000 (e.g. BMW MS42/MS43)
+    if !has_bmhd && has_c166_jmps_vector_table(rom) {
+        let dpp_inits = c166_dpp_inits(rom, regions);
+        let (c166_refs, c166_insns) = c166_references(rom, regions);
+        if dpp_inits.len() >= 2 && (c166_refs.len() * 3 + dpp_inits.len() * 6) >= 12 {
+            return Some(McuArchReport {
+                arch: McuArch::C166,
+                instruction_count: c166_insns,
+                reference_count: c166_refs.len(),
+                dpp_inits,
+                confidence: 0.92,
+            });
+        }
+    }
+
+    // 7. Infineon TriCore (TC17xx/TC2xx): BMHD or PFlash 0x8000_xxxx refs paired with RET (00 90) & MOVH.A/CALL32
     let mut tc_pflash_refs = 0usize;
     let mut tc_ops = 0usize;
     for &(start, end) in regions {
@@ -462,7 +624,6 @@ fn detect_structural_32bit_or_m68k(rom: &[u8], regions: &[(usize, usize)]) -> Op
             off += 2;
         }
     }
-    let has_bmhd = rom.windows(4).take(0x4000).any(|w| w == [0x59, 0xB3, 0x59, 0x00]);
     if tc_pflash_refs >= 8 && tc_ops >= 8 && (has_bmhd || tc_pflash_refs >= 16) {
         return Some(McuArchReport {
             arch: McuArch::TriCore,
@@ -471,38 +632,6 @@ fn detect_structural_32bit_or_m68k(rom: &[u8], regions: &[(usize, usize)]) -> Op
             dpp_inits: Vec::new(),
             confidence: 0.91,
         });
-    }
-
-    // 5. Motorola 68K / 683xx: SSP BE @0, PC BE @4 even + LINK/UNLK/RTS/MOVEM.L
-    let m68_ssp = read_be_u32(rom, 0).unwrap_or(0);
-    let m68_pc = read_be_u32(rom, 4).unwrap_or(0);
-    if (m68_ssp & 1) == 0
-        && (m68_pc & 1) == 0
-        && m68_pc != 0
-        && (m68_pc as usize) < rom.len().max(0x0020_0000)
-        && ((0x00FF_0000..=0x00FF_FFFF).contains(&m68_ssp)
-            || (0xFFFF_0000..=0xFFFF_FFFF).contains(&m68_ssp))
-    {
-        let mut m68_ops = 0usize;
-        for &(start, end) in regions {
-            let mut off = start & !1;
-            while off + 2 <= end {
-                let hw = read_be_u16(rom, off).unwrap_or(0);
-                if matches!(hw, 0x4E75 | 0x4E56 | 0x4E5E | 0x48E7 | 0x4CDF) {
-                    m68_ops += 1;
-                }
-                off += 2;
-            }
-        }
-        if m68_ops >= 10 {
-            return Some(McuArchReport {
-                arch: McuArch::M68k,
-                instruction_count: m68_ops as u32,
-                reference_count: m68_ops,
-                dpp_inits: Vec::new(),
-                confidence: 0.90,
-            });
-        }
     }
 
     None
@@ -520,6 +649,10 @@ pub fn detect_mcu_arch(rom: &[u8]) -> McuArchReport {
             dpp_inits: Vec::new(),
             confidence: 0.0,
         };
+    }
+
+    if let Some(renesas_850) = detect_honda_or_suzuki_v850_rh850(rom) {
+        return renesas_850;
     }
 
     let regions = active_code_regions(rom, 0x10_0000);

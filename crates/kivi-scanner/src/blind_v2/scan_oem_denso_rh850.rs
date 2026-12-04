@@ -205,6 +205,7 @@ pub(in crate::blind_v2) fn scan_denso_rh850_le_descriptors_v2(
                                     quality_score: score,
                                     status: DiscoveryStatus::StructurallySupported,
                                     detection_source: format!("denso_rh850_descriptor({label})"),
+                                    diagnostics: Default::default(),
                                 });
                             }
                         }
@@ -333,6 +334,7 @@ pub(in crate::blind_v2) fn scan_denso_rh850_le_curves_v2(
                                     },
                                     status: DiscoveryStatus::StructurallySupported,
                                     detection_source: format!("denso_rh850_curve_descriptor({label})"),
+                                    diagnostics: Default::default(),
                                 });
                             }
                         }

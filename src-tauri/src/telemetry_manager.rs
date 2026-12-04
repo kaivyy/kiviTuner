@@ -378,15 +378,17 @@ impl TelemetryManager {
                 }
                 match rx.recv().await {
                     Ok(frame) => {
+                        if connection_gen.load(Ordering::Acquire) != my_gen {
+                            return;
+                        }
+                        if let Some(ref a) = app {
+                            let _ = a.emit("kivi://telemetry", &frame);
+                        }
                         let mut lf = latest_frame.lock().await;
                         if connection_gen.load(Ordering::Acquire) != my_gen {
                             return;
                         }
-                        *lf = Some(frame.clone());
-                        drop(lf);
-                        if let Some(ref a) = app {
-                            let _ = a.emit("kivi://telemetry", &frame);
-                        }
+                        *lf = Some(frame);
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,

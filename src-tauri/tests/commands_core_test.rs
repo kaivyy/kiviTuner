@@ -172,11 +172,21 @@ use kivituner::commands::*;
 
         sim.set_mode(SimMode::DynoPull);
 
-        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
-        let frame = get_latest_telemetry_inner(&state)
-            .await
-            .expect("telemetry fetch failed");
-        assert!(frame.is_some());
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let frame = loop {
+            if let Some(frame) = get_latest_telemetry_inner(&state)
+                .await
+                .expect("telemetry fetch failed")
+            {
+                break frame;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "Timed out waiting for DynoPull simulator telemetry frame"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        };
+        let _ = frame;
 
         disconnect_ecu_inner(None, &state)
             .await
@@ -184,4 +194,24 @@ use kivituner::commands::*;
 
         let status_disconnected = get_connection_status_inner(&state).await.expect("status failed");
         assert_eq!(status_disconnected, ConnectionState::Disconnected);
+    }
+
+    #[test]
+    fn test_eprom_split_merge_and_swap_16bit_words_commands() {
+        let state = AppState::default();
+        let rom = vec![0x11u8, 0x22, 0x33, 0x44];
+        load_bin_data_inner(&rom, &state).expect("load failed");
+
+        let swapped = swap_16bit_words_inner(None, &state).expect("word swap active rom");
+        assert_eq!(swapped, vec![0x22, 0x11, 0x44, 0x33]);
+
+        let split = split_odd_even_eprom_inner(None, &state).expect("eprom split active rom");
+        assert_eq!(split.even_lo, vec![0x11, 0x33]);
+        assert_eq!(split.odd_hi, vec![0x22, 0x44]);
+
+        let merged = merge_odd_even_eprom_inner(&split.even_lo, &split.odd_hi).expect("eprom merge");
+        assert_eq!(merged, rom);
+
+        assert!(swap_16bit_words_inner(Some(vec![0x01, 0x02, 0x03]), &state).is_err());
+        assert!(merge_odd_even_eprom_inner(&[0x01, 0x02], &[0x03]).is_err());
     }

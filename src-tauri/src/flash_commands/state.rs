@@ -129,6 +129,7 @@ impl FlashEngineState {
             s.cleanup_count = 0;
             s.recovery_journal = None;
             s.last_flash_audit = None;
+            s.selected_seed_key_algo = None;
             s.bench = Some(AttachedBench {
                 device,
                 session,

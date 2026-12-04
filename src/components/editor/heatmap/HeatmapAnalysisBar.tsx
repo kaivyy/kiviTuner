@@ -43,6 +43,7 @@ interface HeatmapAnalysisBarProps {
   onChangeInterpY: (v: string) => void;
   interpPending: boolean;
   interpState: MapInterpolationState | null;
+  interpDisabledReason?: string | null;
   onRunInterpolation: () => void;
 }
 
@@ -71,6 +72,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
   onChangeInterpY,
   interpPending,
   interpState,
+  interpDisabledReason = null,
   onRunInterpolation,
 }) => {
   const [activeTool, setActiveTool] = useState<AnalysisToolTab | null>(null);
@@ -338,12 +340,21 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               type="button"
               data-testid="analysis-query-btn"
               onClick={onRunInterpolation}
-              disabled={interpPending || interpX === '' || interpY === ''}
+              disabled={Boolean(interpDisabledReason) || interpPending || interpX === '' || interpY === ''}
               className="min-w-[84px] shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-center font-medium text-kiviInk hover:border-kiviAccent/60 disabled:opacity-40"
             >
               {interpPending ? 'Querying...' : 'Query'}
             </button>
           </div>
+          {interpDisabledReason && (
+            <div
+              data-testid="analysis-interp-unsupported"
+              role="status"
+              className="w-full break-words rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-600 dark:text-amber-200"
+            >
+              {interpDisabledReason}
+            </div>
+          )}
           {interpOutputText && (
             <div
               data-testid="analysis-interp-output"

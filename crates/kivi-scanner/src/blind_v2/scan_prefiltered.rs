@@ -365,6 +365,49 @@ fn build_prefiltered_i32_candidate(
         return None;
     }
 
+    let erased_sentinel = if is_signed {
+        -1
+    } else if elem_bytes == 1 {
+        255
+    } else {
+        65_535
+    };
+    let ff_erasures = slice.iter().filter(|&&v| v == erased_sentinel).count();
+    if ff_erasures * 100 > cells * 35 {
+        return None;
+    }
+    if rows >= 3 && cols >= 2 {
+        let first_row = &slice[..cols];
+        let last_row = &slice[(rows - 1) * cols..rows * cols];
+        let first_ff = first_row.iter().filter(|&&v| v == erased_sentinel).count();
+        let last_ff = last_row.iter().filter(|&&v| v == erased_sentinel).count();
+        if (last_ff * 5 >= cols * 4 && first_ff * 10 < cols * 5)
+            || (first_ff * 5 >= cols * 4 && last_ff * 10 < cols * 5)
+        {
+            return None;
+        }
+    }
+    if elem_bytes == 1 {
+        let raw_u8: Vec<u8> = slice
+            .iter()
+            .map(|&v| if is_signed { (v as i8) as u8 } else { v.clamp(0, 255) as u8 })
+            .collect();
+        if crate::structural_diagnostics::is_ascii_banner_bytes(&raw_u8) {
+            return None;
+        }
+        // Reject raw byte index counters (e.g. [0,1,2..31] adjacent to 0xFF padding).
+        let unit_steps = slice
+            .windows(2)
+            .filter(|w| w[0] != erased_sentinel && w[1] != erased_sentinel && (w[1] - w[0]).abs() == 1)
+            .count();
+        let valid_pairs = slice
+            .windows(2)
+            .filter(|w| w[0] != erased_sentinel && w[1] != erased_sentinel)
+            .count();
+        if valid_pairs >= 10 && unit_steps * 10 >= valid_pairs * 9 {
+            return None;
+        }
+    }
     if is_signed {
         let mut erasures = 0usize;
         for &v in slice {
@@ -412,6 +455,7 @@ fn build_prefiltered_i32_candidate(
                 DiscoveryStatus::Discovered
             },
             detection_source: "prefiltered_2d_v2".to_string(),
+            diagnostics: Default::default(),
         },
         fine_obj,
     ))
@@ -705,7 +749,6 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
     }
 
     let large_rom = rom.len() >= 65_536;
-    let skip_nondom_i16 = rom.len() >= 131_072;
     let dom_endian = if large_rom {
         Some(crate::zero_xdf_scan::detect_global_endianness(rom))
     } else {
@@ -718,6 +761,11 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
         NON_DOM_U16_SHAPES.to_vec()
     };
     let mut dom_i16_shapes: Vec<(usize, usize)> = I16_CORE_SHAPES.to_vec();
+    let mut non_dom_i16_shapes: Vec<(usize, usize)> = if rom.len() >= 131_072 {
+        vec![(8, 8), (12, 12), (16, 16), (12, 16)]
+    } else {
+        I16_CORE_SHAPES.to_vec()
+    };
     let mut u8_shapes: Vec<(usize, usize)> = if rom.len() <= 131_072 {
         valid_shapes.clone()
     } else {
@@ -731,6 +779,9 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
             }
             if !dom_i16_shapes.contains(&sh) {
                 dom_i16_shapes.push(sh);
+            }
+            if !non_dom_i16_shapes.contains(&sh) {
+                non_dom_i16_shapes.push(sh);
             }
             if !u8_shapes.contains(&sh) {
                 u8_shapes.push(sh);
@@ -777,24 +828,8 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
         let mut kinds = Vec::with_capacity(6);
         kinds.push(IntKind::U16Le);
         kinds.push(IntKind::U16Be);
-        match dom_endian {
-            Some(crate::zero_xdf_scan::Endianness::LittleEndian) => {
-                kinds.push(IntKind::I16Le);
-                if !skip_nondom_i16 {
-                    kinds.push(IntKind::I16Be);
-                }
-            }
-            Some(crate::zero_xdf_scan::Endianness::BigEndian) => {
-                kinds.push(IntKind::I16Be);
-                if !skip_nondom_i16 {
-                    kinds.push(IntKind::I16Le);
-                }
-            }
-            None => {
-                kinds.push(IntKind::I16Le);
-                kinds.push(IntKind::I16Be);
-            }
-        }
+        kinds.push(IntKind::I16Le);
+        kinds.push(IntKind::I16Be);
         if opts.include_8bit {
             kinds.push(IntKind::U8);
             kinds.push(IntKind::I8);
@@ -827,7 +862,11 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
                     if idx.tile_has_no_neg() {
                         continue;
                     }
-                    &dom_i16_shapes
+                    if is_dom {
+                        &dom_i16_shapes
+                    } else {
+                        &non_dom_i16_shapes
+                    }
                 }
                 IntKind::U8 => &u8_shapes,
                 IntKind::I8 => {

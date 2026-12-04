@@ -14,6 +14,14 @@ export function dtypeByteSize(dtype: DType): number {
   return 1;
 }
 
+/** Strict element byte width validation returning `null` for unsupported runtime dtypes. */
+export function checkedDtypeByteSize(dtype: DType): 1 | 2 | 4 | null {
+  if (dtype === 'u8' || dtype === 'i8') return 1;
+  if (dtype === 'u16' || dtype === 'i16') return 2;
+  if (dtype === 'u32' || dtype === 'i32' || dtype === 'f32') return 4;
+  return null;
+}
+
 /**
  * Reads a typed raw value from ROM buffer at specified byte offset.
  */
@@ -152,24 +160,63 @@ export function invertScaling(
   return preserveFloat ? solved : Math.round(solved);
 }
 
-export function isAxisRomEditable(axis: AxisDef | null | undefined): boolean {
-  if (!axis || axis.length <= 0) return false;
-  return effectiveAxisProvenance(axis) === 'rom_backed';
+export function isAxisRomWithinBounds(
+  axis: AxisDef | null | undefined,
+  romLength: number
+): boolean {
+  if (!axis || axis.length <= 0 || axis.address <= 0 || romLength <= 0) {
+    return false;
+  }
+  for (let i = 0; i < axis.length; i++) {
+    if (checkedAxisElementByteOffset(axis, i, romLength) === null) return false;
+  }
+  return true;
+}
+
+export function isAxisRomEditable(axis: AxisDef | null | undefined, romLength?: number): boolean {
+  if (
+    !axis ||
+    axis.length <= 0 ||
+    axis.address <= 0 ||
+    axis.read_only ||
+    axis.provenance_unverified ||
+    axis.conversion_error ||
+    (axis.state_reason && axis.state_reason.trim().length > 0)
+  ) {
+    return false;
+  }
+  if (effectiveAxisProvenance(axis) !== 'rom_backed') return false;
+  if (romLength !== undefined && !isAxisRomWithinBounds(axis, romLength)) {
+    return false;
+  }
+  return true;
 }
 
 export function readAxisValuesFromRom(rom: Uint8Array, axis: AxisDef): number[] {
+  if (!axis || axis.length <= 0) {
+    throw new Error('Cannot read ROM axis with invalid length');
+  }
+  if (axis.address <= 0) {
+    throw new Error('Cannot read axis at ROM offset 0x00 (offset-zero ROM access blocked)');
+  }
+  const provenance = effectiveAxisProvenance(axis);
+  if (provenance !== 'rom_backed') {
+    throw new Error(`Cannot read ${provenance} axis from ROM (only rom_backed axes are readable)`);
+  }
   const out: number[] = [];
-  const bytes = dtypeByteSize(axis.dtype);
   const eq = axis.scaling?.equation ?? 'X';
   const dec = axis.scaling?.decimals;
   for (let i = 0; i < axis.length; i++) {
-    const off = axisElementByteOffset(axis, i);
-    if (off < 0 || off + bytes > rom.length) {
-      throw new Error(`Axis point ${i} at 0x${off.toString(16).toUpperCase()} out of ROM bounds`);
+    const off = checkedAxisElementByteOffset(axis, i, rom.length);
+    if (off === null) {
+      throw new Error(`Axis point ${i} exceeds ROM bounds (${rom.length} B) or has invalid stride`);
     }
     const raw = readRawValue(rom, off, axis.dtype, axis.endian);
-    const scaled = evaluateScaling(raw, eq);
-    out.push(dec !== undefined ? Number(scaled.toFixed(dec)) : scaled);
+    const scaled = evaluateScalingChecked(raw, eq);
+    if (!scaled.ok) {
+      throw new Error(`Axis breakpoint[${i}] scaling '${eq}' failed: ${scaled.error}`);
+    }
+    out.push(dec !== undefined ? Number(scaled.value.toFixed(dec)) : scaled.value);
   }
   return out;
 }
@@ -186,7 +233,7 @@ export function writeAxisAndResampleToRom(
   resampleZ: boolean
 ): Uint8Array {
   const axis = axisKind === 'x' ? map.x_axis : map.y_axis;
-  if (!isAxisRomEditable(axis) || !axis) {
+  if (!axis || axis.address <= 0 || !isAxisRomEditable(axis, rom.length)) {
     throw new Error(`${axisKind.toUpperCase()} axis on '${map.name}' is not ROM-backed`);
   }
   if (newBreakpoints.length !== axis.length) {
@@ -214,7 +261,13 @@ export function writeAxisAndResampleToRom(
       throw new Error(`Cannot resample Z along Y: map rows ${map.rows} != axis length ${axis.length}`);
     }
     const oldBreakpoints = readAxisValuesFromRom(rom, axis);
-    const curZ = extractMatrixFromRom(rom, map);
+    const curZStatus = extractMatrixWithStatusFromRom(rom, map);
+    if (curZStatus.conversionError) {
+      throw new Error(
+        `Cannot resample Z table '${map.name}' while engineering conversion fails: ${curZStatus.conversionError}`
+      );
+    }
+    const curZ = curZStatus.matrix;
     resampledZ = resampleMatrixAlongAxis(
       curZ,
       axisKind,
@@ -317,17 +370,157 @@ export function cellByteOffset(map: MapDef, row: number, col: number, bytesPerEl
   return Math.floor((map.address * 8 + minorIdx * linePitch + majorIdx * cellStep) / 8);
 }
 
-/**
- * Computes byte offset of element `idx` inside a 1D ROM-embedded `AxisDef` (supports negative strides).
- */
-export function axisElementByteOffset(axis: AxisDef, idx: number): number {
+function rawAxisBitOffset(axis: AxisDef, idx: number): number {
   const elem = Math.max(dtypeByteSize(axis.dtype), 1) * 8;
   const maj = axis.major_stride_bits ?? 0;
   const min = axis.minor_stride_bits ?? 0;
   const step = maj !== 0 ? maj : min !== 0 ? min : elem;
-  const bitOff =
-    step < 0 ? Math.max(axis.length - 1 - idx, 0) * Math.abs(step) : idx * step;
-  return Math.max(0, Math.floor((axis.address * 8 + bitOff) / 8));
+  const bitOff = step < 0 ? (axis.length - 1 - idx) * Math.abs(step) : idx * step;
+  return axis.address * 8 + bitOff;
+}
+
+/**
+ * Computes byte offset of element `idx` inside a 1D ROM-embedded `AxisDef` (supports negative strides).
+ */
+export function axisElementByteOffset(axis: AxisDef, idx: number): number {
+  const totalBits = rawAxisBitOffset(axis, idx);
+  return Math.max(0, Math.floor(totalBits / 8));
+}
+
+/**
+ * Checked axis element byte offset within `0..romLength`, returning `null` on invalid index,
+ * negative bit offset, integer overflow, or out-of-bounds read/write instead of clamping to `0`.
+ */
+export function checkedAxisElementByteOffset(
+  axis: AxisDef,
+  idx: number,
+  romLength: number
+): number | null {
+  if (!Number.isInteger(idx) || axis.length <= 0 || idx < 0 || idx >= axis.length) {
+    return null;
+  }
+  const elemBytes = Math.max(dtypeByteSize(axis.dtype), 1);
+  const totalBits = rawAxisBitOffset(axis, idx);
+  if (!Number.isSafeInteger(totalBits) || totalBits < 0) {
+    return null;
+  }
+  const byteOff = Math.floor(totalBits / 8);
+  if (!Number.isSafeInteger(byteOff) || byteOff < 0 || byteOff + elemBytes > romLength) {
+    return null;
+  }
+  return byteOff;
+}
+
+/**
+ * Checked cell byte offset within `0..romLength`, returning `null` on invalid coordinates,
+ * invalid dtype width, negative bit offset, integer overflow, or out-of-bounds read/write instead of clamping to `0`.
+ */
+export function checkedCellByteOffset(
+  map: MapDef,
+  row: number,
+  col: number,
+  romLength: number
+): number | null {
+  const elemBytes = checkedDtypeByteSize(map.dtype);
+  if (
+    elemBytes === null ||
+    !Number.isSafeInteger(romLength) ||
+    romLength < 0 ||
+    !Number.isSafeInteger(map.address) ||
+    map.address < 0 ||
+    !Number.isSafeInteger(map.rows) ||
+    map.rows <= 0 ||
+    !Number.isSafeInteger(map.cols) ||
+    map.cols <= 0 ||
+    !Number.isInteger(row) ||
+    !Number.isInteger(col) ||
+    row < 0 ||
+    col < 0 ||
+    row >= map.rows ||
+    col >= map.cols
+  ) {
+    return null;
+  }
+  const rawMaj = map.major_stride_bits ?? 0;
+  const rawMin = map.minor_stride_bits ?? 0;
+  if (!Number.isSafeInteger(rawMaj) || !Number.isSafeInteger(rawMin)) {
+    return null;
+  }
+
+  const elem = BigInt(elemBytes) * 8n;
+  const maj = BigInt(rawMaj);
+  const min = BigInt(rawMin);
+  const baseBits = BigInt(map.address) * 8n;
+  const rowsB = BigInt(map.rows);
+  const colsB = BigInt(map.cols);
+  const rowB = BigInt(row);
+  const colB = BigInt(col);
+
+  let totalBits: bigint;
+  if (rowsB <= 1n || colsB <= 1n) {
+    const len = rowsB > colsB ? rowsB : colsB;
+    const idx = rowsB <= 1n ? colB : rowB;
+    const step = maj !== 0n ? maj : min !== 0n ? min : elem;
+    const bitOff =
+      step < 0n
+        ? ((len - 1n - idx) > 0n ? len - 1n - idx : 0n) * (-step)
+        : idx * step;
+    totalBits = baseBits + bitOff;
+  } else {
+    const colMajor = Boolean(map.column_major);
+    const majorLen = colMajor ? rowsB : colsB;
+    const majorIdx = colMajor ? rowB : colB;
+    const minorIdx = colMajor ? colB : rowB;
+
+    let cellStep: bigint;
+    let linePitch: bigint;
+    if ((maj === 0n && min === 0n) || (maj === elem && min === 0n)) {
+      cellStep = elem;
+      linePitch = majorLen * elem;
+    } else if (maj === 0n && min > 0n) {
+      if (min === elem) {
+        cellStep = elem;
+        linePitch = majorLen * elem;
+      } else {
+        cellStep = elem;
+        linePitch = (majorLen - 1n) * elem + min;
+      }
+    } else if (maj > 0n && min === 0n) {
+      if (maj >= majorLen * elem) {
+        cellStep = elem;
+        linePitch = maj;
+      } else {
+        cellStep = maj;
+        linePitch = majorLen * maj;
+      }
+    } else if (maj > 0n && min > 0n) {
+      if (maj >= majorLen * min) {
+        cellStep = min;
+        linePitch = maj;
+      } else {
+        const gap = min > elem ? min - elem : 0n;
+        cellStep = maj;
+        linePitch = (majorLen - 1n) * maj + elem + gap;
+      }
+    } else {
+      cellStep = min === 0n ? elem : min;
+      linePitch = maj === 0n ? majorLen * elem : maj;
+    }
+    totalBits = baseBits + minorIdx * linePitch + majorIdx * cellStep;
+  }
+
+  if (totalBits < 0n) {
+    return null;
+  }
+  const byteOffBig = totalBits / 8n;
+  if (byteOffBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return null;
+  }
+  const byteOff = Number(byteOffBig);
+  if (!Number.isSafeInteger(byteOff) || byteOff < 0 || byteOff + elemBytes > romLength) {
+    return null;
+  }
+  return byteOff;
 }
 
 function resolveCellEquationTs(map: MapDef, r: number, c: number): string {
@@ -466,17 +659,21 @@ function buildCellEvalContextTs(
 
 export interface MatrixExtractionStatusResult {
   matrix: number[][];
+  engineeringMatrix: Array<Array<number | null>>;
+  rawMatrix: number[][];
+  failedCells: Array<[number, number]>;
   conversionError: string | null;
 }
 
 function extractMatrixInternal(
   rom: Uint8Array,
   map: MapDef,
-  allMaps: MapDef[] | undefined,
-  fallbackToRawOnError: boolean
+  allMaps: MapDef[] | undefined
 ): MatrixExtractionStatusResult {
-  const bytesPerElem = dtypeByteSize(map.dtype);
   const matrix: number[][] = [];
+  const engineeringMatrix: Array<Array<number | null>> = [];
+  const rawMatrix: number[][] = [];
+  const failedCells: Array<[number, number]> = [];
   const decimals = map.scaling.decimals ?? 1;
   const addrVars = resolveAddressMathVarsTs(map, rom);
   const hasScopedOrVars =
@@ -487,14 +684,20 @@ function extractMatrixInternal(
 
   for (let r = 0; r < map.rows; r++) {
     const row: number[] = [];
+    const engRow: Array<number | null> = [];
+    const rawRow: number[] = [];
     for (let c = 0; c < map.cols; c++) {
-      const offset = cellByteOffset(map, r, c, bytesPerElem);
-      if (offset < 0 || offset + bytesPerElem > rom.length) {
-        firstError ??= `Cell (${r},${c}) offset 0x${Math.max(0, offset).toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${rom.length} B)`;
+      const offset = checkedCellByteOffset(map, r, c, rom.length);
+      if (offset === null) {
+        firstError ??= `Cell (${r},${c}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`;
         row.push(0);
+        engRow.push(null);
+        rawRow.push(0);
+        failedCells.push([r, c]);
         continue;
       }
       const raw = readRawValue(rom, offset, map.dtype, map.endian);
+      rawRow.push(raw);
       const eq = resolveCellEquationTs(map, r, c);
       const scaledRes =
         hasScopedOrVars || /THIS|THAT|ROW|COL|CELL|ADDRESS|INDEX/i.test(eq)
@@ -504,35 +707,44 @@ function extractMatrixInternal(
               buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0)
             )
           : evaluateScalingChecked(raw, eq);
-      if (scaledRes.ok) {
-        row.push(Number(scaledRes.value.toFixed(decimals)));
+      if (scaledRes.ok && Number.isFinite(scaledRes.value)) {
+        const rounded = Number(scaledRes.value.toFixed(decimals));
+        row.push(rounded);
+        engRow.push(rounded);
       } else {
-        firstError ??= `Cell (${r},${c}): ${scaledRes.error}`;
-        row.push(fallbackToRawOnError ? raw : 0);
+        firstError ??= scaledRes.ok
+          ? `Cell (${r},${c}): Scaling produced non-finite value`
+          : `Cell (${r},${c}): ${scaledRes.error}`;
+        row.push(0);
+        engRow.push(null);
+        failedCells.push([r, c]);
       }
     }
     matrix.push(row);
+    engineeringMatrix.push(engRow);
+    rawMatrix.push(rawRow);
   }
-  return { matrix, conversionError: firstError };
+  return { matrix, engineeringMatrix, rawMatrix, failedCells, conversionError: firstError };
 }
 
 /**
  * Extracts a 2D matrix of numbers from ROM data for a given MapDef.
  */
 export function extractMatrixFromRom(rom: Uint8Array, map: MapDef, allMaps?: MapDef[]): number[][] {
-  return extractMatrixInternal(rom, map, allMaps, false).matrix;
+  return extractMatrixInternal(rom, map, allMaps).matrix;
 }
 
 /**
- * Extracts a 2D matrix from ROM data alongside any conversion/bounds error.
- * Preserves raw cell values where scaling evaluation fails instead of silently zeroing.
+ * Extracts 2D raw and engineering matrices from ROM data alongside conversion/bounds status.
+ * Failed cells record `null` in `engineeringMatrix` and `[r, c]` in `failedCells` without
+ * copying raw bytes into engineering values, while preserving the complete `rawMatrix`.
  */
 export function extractMatrixWithStatusFromRom(
   rom: Uint8Array,
   map: MapDef,
   allMaps?: MapDef[]
 ): MatrixExtractionStatusResult {
-  return extractMatrixInternal(rom, map, allMaps, true);
+  return extractMatrixInternal(rom, map, allMaps);
 }
 
 /**
@@ -544,16 +756,23 @@ export function writeMatrixToRom(
   matrix: number[][],
   allMaps?: MapDef[]
 ): Uint8Array {
+  if (matrix.length !== map.rows || matrix.some((row) => row.length !== map.cols)) {
+    throw new Error(
+      `Matrix dimensions (${matrix.length}x${matrix[0]?.length ?? 0}) do not match map '${map.name}' (${map.rows}x${map.cols})`
+    );
+  }
   const nextRom = new Uint8Array(rom);
-  const bytesPerElem = dtypeByteSize(map.dtype);
   const addrVars = resolveAddressMathVarsTs(map, rom);
 
-  for (let r = 0; r < Math.min(map.rows, matrix.length); r++) {
-    for (let c = 0; c < Math.min(map.cols, matrix[r].length); c++) {
-      const offset = cellByteOffset(map, r, c, bytesPerElem);
-      if (offset < 0 || offset + bytesPerElem > nextRom.length) {
+  for (let r = 0; r < map.rows; r++) {
+    for (let c = 0; c < map.cols; c++) {
+      if (!Number.isFinite(matrix[r][c])) {
+        throw new Error(`Cell (${r},${c}) value must be finite`);
+      }
+      const offset = checkedCellByteOffset(map, r, c, nextRom.length);
+      if (offset === null) {
         throw new Error(
-          `Cell (${r},${c}) offset 0x${offset.toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${nextRom.length} B)`
+          `Cell (${r},${c}) resolves outside ROM bounds (${nextRom.length} B) or has invalid stride`
         );
       }
       const eq = resolveCellEquationTs(map, r, c);
@@ -592,15 +811,17 @@ export function writeCellsToRom(
   allMaps?: MapDef[]
 ): Uint8Array {
   const nextRom = new Uint8Array(rom);
-  const bytesPerElem = dtypeByteSize(map.dtype);
   const addrVars = resolveAddressMathVarsTs(map, rom);
 
   for (const edit of edits) {
     if (edit.row < 0 || edit.row >= map.rows || edit.col < 0 || edit.col >= map.cols) continue;
-    const offset = cellByteOffset(map, edit.row, edit.col, bytesPerElem);
-    if (offset < 0 || offset + bytesPerElem > rom.length) {
+    if (!Number.isFinite(edit.value)) {
+      throw new Error(`Cell (${edit.row},${edit.col}) value must be finite`);
+    }
+    const offset = checkedCellByteOffset(map, edit.row, edit.col, rom.length);
+    if (offset === null) {
       throw new Error(
-        `Cell (${edit.row},${edit.col}) offset 0x${offset.toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${rom.length} B)`
+        `Cell (${edit.row},${edit.col}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`
       );
     }
     const eq = resolveCellEquationTs(map, edit.row, edit.col);
@@ -620,13 +841,15 @@ export function writeRawCellsToRom(
   edits: Array<{ row: number; col: number; value: number }>
 ): Uint8Array {
   const nextRom = new Uint8Array(rom);
-  const bytesPerElem = dtypeByteSize(map.dtype);
   for (const edit of edits) {
     if (edit.row < 0 || edit.row >= map.rows || edit.col < 0 || edit.col >= map.cols) continue;
-    const offset = cellByteOffset(map, edit.row, edit.col, bytesPerElem);
-    if (offset < 0 || offset + bytesPerElem > rom.length) {
+    if (!Number.isFinite(edit.value)) {
+      throw new Error(`Cell (${edit.row},${edit.col}) raw value must be finite`);
+    }
+    const offset = checkedCellByteOffset(map, edit.row, edit.col, rom.length);
+    if (offset === null) {
       throw new Error(
-        `Cell (${edit.row},${edit.col}) offset 0x${offset.toString(16).toUpperCase()} (${bytesPerElem} B) out of ROM bounds (${rom.length} B)`
+        `Cell (${edit.row},${edit.col}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`
       );
     }
     writeRawValue(nextRom, offset, edit.value, map.dtype, map.endian);
@@ -635,7 +858,16 @@ export function writeRawCellsToRom(
 }
 
 /**
- * Restores exact stock raw bytes from `originalRom` into `rom` for requested cells (or all cells when `cells` is null/undefined).
+ * Maximum cell count permitted in a single map revert request, matching Rust
+ * `MAX_REVERT_CELLS` (`patching.rs`), `MAX_TABLE_CELLS`, and `MAX_UI_MATRIX_CELLS`.
+ */
+export const MAX_REVERT_CELLS = 65_536;
+
+/**
+ * Restores exact stock raw bytes from `originalRom` into `rom` for requested cells
+ * (or all cells when `cells` is null/undefined), validating the 65,536-cell contract and
+ * every coordinate and offset atomically against `Math.min(rom.length, originalRom.length)`
+ * before copying any byte.
  */
 export function revertMapCellsBytes(
   rom: Uint8Array,
@@ -643,23 +875,74 @@ export function revertMapCellsBytes(
   map: MapDef,
   cells?: Array<[number, number]> | null
 ): Uint8Array {
-  const nextRom = new Uint8Array(rom);
-  const bytesPerElem = dtypeByteSize(map.dtype);
-  const copyCell = (r: number, c: number) => {
-    if (r < 0 || r >= map.rows || c < 0 || c >= map.cols) return;
-    const offset = cellByteOffset(map, r, c, bytesPerElem);
-    if (offset < 0 || offset + bytesPerElem > originalRom.length || offset + bytesPerElem > nextRom.length) {
-      return;
+  const elemBytes = checkedDtypeByteSize(map.dtype);
+  if (elemBytes === null) {
+    throw new Error(`Invalid element dtype "${String(map.dtype)}" for revert on map "${map.name}"`);
+  }
+  const romLen = Math.min(rom.length, originalRom.length);
+
+  let coords: Array<[number, number]>;
+  if (cells !== null && cells !== undefined) {
+    if (cells.length === 0) {
+      return new Uint8Array(rom);
     }
-    for (let b = 0; b < bytesPerElem; b++) {
-      nextRom[offset + b] = originalRom[offset + b];
+    if (cells.length > MAX_REVERT_CELLS) {
+      throw new Error(
+        `Revert cell count ${cells.length} exceeds maximum supported limit of ${MAX_REVERT_CELLS} cells`
+      );
     }
-  };
-  if (cells && cells.length > 0) {
-    for (const [r, c] of cells) copyCell(r, c);
+    coords = cells;
   } else {
+    if (
+      !Number.isSafeInteger(map.rows) ||
+      !Number.isSafeInteger(map.cols) ||
+      map.rows < 0 ||
+      map.cols < 0
+    ) {
+      throw new Error(
+        `Invalid map dimensions (${map.rows}x${map.cols}) for revert on map "${map.name}"`
+      );
+    }
+    if (map.rows === 0 || map.cols === 0) {
+      return new Uint8Array(rom);
+    }
+    const totalCells = BigInt(map.rows) * BigInt(map.cols);
+    if (totalCells > BigInt(MAX_REVERT_CELLS)) {
+      throw new Error(
+        `Map cell count ${totalCells} exceeds maximum supported revert limit of ${MAX_REVERT_CELLS} cells`
+      );
+    }
+    coords = [];
     for (let r = 0; r < map.rows; r++) {
-      for (let c = 0; c < map.cols; c++) copyCell(r, c);
+      for (let c = 0; c < map.cols; c++) {
+        coords.push([r, c]);
+      }
+    }
+  }
+
+  if (coords.length === 0) {
+    return new Uint8Array(rom);
+  }
+
+  const seenOffsets = new Set<number>();
+  const plannedOffsets: number[] = [];
+  for (const [r, c] of coords) {
+    const offset = checkedCellByteOffset(map, r, c, romLen);
+    if (offset === null) {
+      throw new Error(
+        `Cell (${r},${c}) resolves outside ROM bounds (${romLen} B) or has invalid offset/width`
+      );
+    }
+    if (!seenOffsets.has(offset)) {
+      seenOffsets.add(offset);
+      plannedOffsets.push(offset);
+    }
+  }
+
+  const nextRom = new Uint8Array(rom);
+  for (const offset of plannedOffsets) {
+    for (let b = 0; b < elemBytes; b++) {
+      nextRom[offset + b] = originalRom[offset + b];
     }
   }
   return nextRom;
@@ -675,11 +958,54 @@ function formatAxisValuesList(vals: number[], decimals = 0): string[] {
   });
 }
 
+function isAxisUnavailableForDisplayOrInterp(
+  axis: AxisDef | null | undefined,
+  provenance: AxisProvenance,
+  romLength?: number
+): { unavailable: boolean; romOobNotice: string | null } {
+  if (!axis) return { unavailable: false, romOobNotice: null };
+  const hasConvErr = Boolean(axis.conversion_error && axis.conversion_error.trim().length > 0);
+  const hasStateReason = Boolean(axis.state_reason && axis.state_reason.trim().length > 0);
+  const romZero = provenance === 'rom_backed' && axis.address <= 0;
+  const romOob =
+    provenance === 'rom_backed' &&
+    romLength !== undefined &&
+    axis.address > 0 &&
+    !isAxisRomWithinBounds(axis, romLength);
+  const staleRomDerived = Boolean(axis.labels_from_rom) && provenance !== 'rom_backed';
+  const unavailable =
+    staleRomDerived || (provenance === 'rom_backed' && (hasConvErr || hasStateReason || romZero || romOob));
+  const romOobNotice = romOob
+    ? `ROM-backed axis at 0x${axis.address.toString(16).toUpperCase()} exceeds ROM bounds (${romLength} B) — raw and engineering breakpoints unavailable; axis editing and interpolation disabled. Check ROM bounds or axis address.`
+    : null;
+  return { unavailable, romOobNotice };
+}
+
 function extractStrictNumericBreakpoints(
   axis: AxisDef | null | undefined,
-  expectedLen: number
+  expectedLen: number,
+  romLength?: number
 ): number[] | null {
   if (!axis || expectedLen < 2) return null;
+  const provenance = effectiveAxisProvenance(axis);
+  if (provenance === 'virtual' || provenance === 'missing' || provenance === 'unsupported') {
+    return null;
+  }
+  if (axis.conversion_error && axis.conversion_error.trim().length > 0) {
+    return null;
+  }
+  if (axis.state_reason && axis.state_reason.trim().length > 0) {
+    return null;
+  }
+  if (axis.labels_from_rom && provenance !== 'rom_backed') {
+    return null;
+  }
+  if (
+    provenance === 'rom_backed' &&
+    (axis.address <= 0 || (romLength !== undefined && !isAxisRomWithinBounds(axis, romLength)))
+  ) {
+    return null;
+  }
   if (axis.values && axis.values.length === expectedLen) {
     const ok = axis.values.every((v, i) => Number.isFinite(v) && (i === 0 || v > axis.values![i - 1]));
     if (ok) return [...axis.values];
@@ -700,34 +1026,54 @@ function computeAxisNotice(
 ): string | null {
   if (!axis) return null;
   if (axis.conversion_error) {
-    return showingRawFallback
-      ? `Scaling error (${axis.conversion_error}) — showing raw ROM breakpoints`
-      : `Scaling error: ${axis.conversion_error}`;
+    const rawAvailable = Boolean(axis.raw_values && axis.raw_values.length > 0) || showingRawFallback;
+    return rawAvailable
+      ? `Scaling conversion failed (${axis.conversion_error}) — showing raw ROM breakpoints; engineering values unavailable, axis editing and interpolation disabled. Fix the axis scaling equation in Map Properties.`
+      : `Scaling conversion failed (${axis.conversion_error}) — raw and engineering breakpoints unavailable; axis editing and interpolation disabled. Fix the axis scaling equation or ROM address.`;
   }
-  if (provenance === 'unsupported' || provenance === 'inferred') {
-    return (
-      axis.state_reason ??
-      (provenance === 'unsupported'
-        ? 'Axis representation is unsupported'
-        : 'Axis is inferred rather than definition-backed')
-    );
+  if (provenance === 'unsupported') {
+    const detail = axis.state_reason ?? 'Unsupported axis representation';
+    return `${detail} — engineering values unavailable; ROM axis editing disabled. Verify or update the axis definition.`;
+  }
+  if (provenance === 'inferred') {
+    const detail = axis.state_reason ?? 'Heuristically inferred axis from blind scan';
+    return `${detail} — estimated breakpoints shown without confirmation; ROM axis editing disabled. Verify breakpoints against an ECU definition.`;
   }
   if (provenance === 'rom_backed') {
-    const hasResolved =
-      (axis.labels && axis.labels.length > 0) || (axis.values && axis.values.length > 0);
-    if (!hasResolved && axis.state_reason) {
-      return axis.state_reason;
+    if (axis.state_reason && axis.state_reason.trim().length > 0) {
+      return `${axis.state_reason} — raw and engineering breakpoints unavailable; axis editing and interpolation disabled. Check ROM bounds or axis address.`;
     }
+    if (axis.provenance_unverified) {
+      return 'Legacy XDF axis without verified provenance metadata — breakpoints loaded read-only; ROM axis editing disabled until verified.';
+    }
+  }
+  if (
+    provenance === 'virtual' &&
+    (axis.length > 1 || count > 1) &&
+    axis.state_reason &&
+    axis.state_reason.trim().length > 0
+  ) {
+    return `${axis.state_reason} — display uses 0-based cell indices; ROM axis editing and physical interpolation disabled.`;
+  }
+  if (
+    axis.state_reason &&
+    axis.state_reason.includes('offset 0x00') &&
+    (provenance === 'missing' || provenance === 'fixed')
+  ) {
+    return provenance === 'fixed'
+      ? `${axis.state_reason} — definition breakpoints preserved; ROM axis editing disabled.`
+      : `${axis.state_reason} — raw and engineering breakpoints unavailable; axis editing and physical interpolation disabled. Assign a valid non-zero ROM address.`;
+  }
+  if (provenance === 'fixed' && axis.state_reason && axis.state_reason.trim().length > 0) {
+    return `${axis.state_reason} — definition breakpoints preserved; ROM axis editing and physical interpolation disabled.`;
   }
   if (
     provenance === 'missing' &&
     (axis.length > 1 || count > 1) &&
     axis.state_reason &&
-    (axis.state_reason.includes('unresolved') ||
-      axis.state_reason.includes('missing linkobjid') ||
-      axis.state_reason.includes('length 0'))
+    axis.state_reason.trim().length > 0
   ) {
-    return axis.state_reason;
+    return `${axis.state_reason} — raw and engineering breakpoints unavailable; axis editing and physical interpolation disabled. Load the referenced axis/function definition or assign a valid non-zero ROM address.`;
   }
   return null;
 }
@@ -737,7 +1083,10 @@ function computeAxisNotice(
  * along with axis provenance and any diagnostic conversion/resolution notices.
  * Never fabricates synthetic 800..8000 RPM ranges.
  */
-export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
+export function resolveDisplayAxisLabels(
+  map: MapDef | undefined | null,
+  romLength?: number
+): {
   xLabels: (string | number)[];
   yLabels: (string | number)[];
   xAxisName: string;
@@ -763,6 +1112,23 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
   const resolveSingle = (axis: AxisDef | null | undefined, count: number) => {
     const provenance: AxisProvenance = axis ? effectiveAxisProvenance(axis) : 'missing';
     const target = Math.max(1, count);
+    const { unavailable, romOobNotice } = isAxisUnavailableForDisplayOrInterp(
+      axis,
+      provenance,
+      romLength
+    );
+    if (romOobNotice) {
+      const hasFreshOobReason = Boolean(axis?.state_reason && /exceeds ROM/i.test(axis.state_reason));
+      return {
+        labels: Array.from({ length: target }, (_, i) => String(i)),
+        provenance,
+        notice: hasFreshOobReason
+          ? (computeAxisNotice(axis, provenance, count, false) ?? romOobNotice)
+          : romOobNotice,
+        hasReal: false,
+        showingRaw: false,
+      };
+    }
     if (axis?.conversion_error && axis.raw_values && axis.raw_values.length > 0) {
       const formatted = formatAxisValuesList(axis.raw_values, 0);
       return {
@@ -773,7 +1139,7 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
         showingRaw: true,
       };
     }
-    if (axis?.labels && axis.labels.length > 0) {
+    if (!unavailable && axis?.labels && axis.labels.length > 0) {
       return {
         labels: Array.from({ length: target }, (_, i) => {
           const raw = axis.labels?.[i];
@@ -785,7 +1151,7 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
         showingRaw: false,
       };
     }
-    if (axis?.values && axis.values.length > 0) {
+    if (!unavailable && axis?.values && axis.values.length > 0) {
       const formatted = formatAxisValuesList(axis.values, axis.scaling?.decimals ?? 0);
       return {
         labels: Array.from({ length: target }, (_, i) => formatted[i] ?? String(i)),
@@ -798,7 +1164,7 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
     return {
       labels: Array.from({ length: target }, (_, i) => String(i)),
       provenance,
-      notice: computeAxisNotice(axis, provenance, count, false),
+      notice: computeAxisNotice(axis, provenance, count, false) ?? romOobNotice,
       hasReal: false,
       showingRaw: false,
     };
@@ -810,22 +1176,30 @@ export function resolveDisplayAxisLabels(map: MapDef | undefined | null): {
   const yUnit = map.y_axis?.scaling?.unit?.trim();
   const xAxisName = xRes.showingRaw
     ? 'X (raw)'
-    : xRes.hasReal
+    : xRes.provenance === 'inferred'
       ? xUnit
-        ? `X (${xUnit})`
-        : 'X Axis'
-      : xUnit
-        ? `Col (${xUnit})`
-        : 'Col';
+        ? `X (${xUnit} · Inferred)`
+        : 'X Axis (Inferred)'
+      : xRes.hasReal
+        ? xUnit
+          ? `X (${xUnit})`
+          : 'X Axis'
+        : xUnit
+          ? `Col (${xUnit})`
+          : 'Col';
   const yAxisName = yRes.showingRaw
     ? 'Y (raw)'
-    : yRes.hasReal
+    : yRes.provenance === 'inferred'
       ? yUnit
-        ? `Y (${yUnit})`
-        : 'Y Axis'
-      : yUnit
-        ? `Row (${yUnit})`
-        : 'Row';
+        ? `Y (${yUnit} · Inferred)`
+        : 'Y Axis (Inferred)'
+      : yRes.hasReal
+        ? yUnit
+          ? `Y (${yUnit})`
+          : 'Y Axis'
+        : yUnit
+          ? `Row (${yUnit})`
+          : 'Row';
   return {
     xLabels: xRes.labels,
     yLabels: yRes.labels,
@@ -895,7 +1269,10 @@ export function generateAxisLabels(
  * Resolves effective display axis labels, provenance, notices & real numeric interpolation breakpoints.
  * Falls back cleanly to 0-based indices (`null` breakpoints) instead of fabricating 800..8000 RPM ranges.
  */
-export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
+export function resolveEffectiveMapAxes(
+  mapDef: MapDef | undefined,
+  romLength?: number
+): {
   xLabels: (string | number)[];
   yLabels: (string | number)[];
   xAxisName: string;
@@ -919,7 +1296,7 @@ export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
       interpolationAxes: { x: null, y: null },
     };
   }
-  const resolved = resolveDisplayAxisLabels(mapDef);
+  const resolved = resolveDisplayAxisLabels(mapDef, romLength);
   return {
     xLabels: resolved.xLabels,
     yLabels: resolved.yLabels,
@@ -930,14 +1307,14 @@ export function resolveEffectiveMapAxes(mapDef: MapDef | undefined): {
     xAxisNotice: resolved.xAxisNotice,
     yAxisNotice: resolved.yAxisNotice,
     interpolationAxes: {
-      x: extractStrictNumericBreakpoints(mapDef.x_axis, mapDef.cols),
-      y: extractStrictNumericBreakpoints(mapDef.y_axis, mapDef.rows),
+      x: extractStrictNumericBreakpoints(mapDef.x_axis, mapDef.cols, romLength),
+      y: extractStrictNumericBreakpoints(mapDef.y_axis, mapDef.rows, romLength),
     },
   };
 }
 
 /**
- * Formats matrix conversion and axis diagnostic notices into a single concise warning string.
+ * Formats matrix conversion and axis diagnostic notices into a single actionable diagnostic string.
  */
 export function formatMapDiagnosticNotice(
   matrixConversionError?: string | null,
@@ -946,13 +1323,15 @@ export function formatMapDiagnosticNotice(
 ): string | null {
   const parts: string[] = [];
   if (matrixConversionError) {
-    parts.push(`Matrix scaling error (raw values preserved): ${matrixConversionError}`);
+    parts.push(
+      `Matrix scaling failed (${matrixConversionError}) — Z table cells affected: raw ROM values preserved, engineering values unavailable, engineering editing and interpolation disabled. Switch to Raw Dec/Hex to edit bytes or fix the scaling equation in Map Properties.`
+    );
   }
   if (xAxisNotice) {
-    parts.push(`X axis: ${xAxisNotice}`);
+    parts.push(`X axis breakpoints: ${xAxisNotice}`);
   }
   if (yAxisNotice) {
-    parts.push(`Y axis: ${yAxisNotice}`);
+    parts.push(`Y axis breakpoints: ${yAxisNotice}`);
   }
   return parts.length > 0 ? parts.join(' | ') : null;
 }

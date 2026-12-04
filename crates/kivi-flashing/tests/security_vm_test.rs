@@ -118,19 +118,14 @@ fn different_seeds_produce_different_security_keys() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn an_empty_script_returns_the_seed_unchanged() {
-    // SOURCE BEHAVIOUR, documented: with no bytecode to execute the VM performs
-    // no transformation and returns the input seed verbatim. That is a silent
-    // identity, not an error — a caller that forgets to load a script would get
-    // a plausible-looking key that is simply the seed.
-    //
-    // Pinned so that any future change to reject an empty script is a deliberate,
-    // visible decision.
+fn an_empty_script_is_rejected_consistently_with_sa2() {
+    // SK-AUD-06 remediation: empty SA2 scripts must fail explicitly rather than
+    // silently returning the seed unchanged (matching canonical Sa2SeedKey::EmptyTape).
     let vm = VagSa2BytecodeVm::new(vec![]);
-    match vm.execute(0x1234) {
-        Ok(k) => assert_eq!(k, 0x1234, "an empty script must be the identity"),
-        Err(_) => panic!("the source returns Ok(seed) for an empty script"),
-    }
+    assert!(
+        vm.execute(0x1234).is_err(),
+        "an empty SA2 script must return Err consistently with Sa2SeedKey"
+    );
 }
 
 #[test]

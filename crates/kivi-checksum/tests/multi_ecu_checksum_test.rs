@@ -215,11 +215,19 @@ fn all_ten_checksum_engines_verify_corrupt_repair_and_reverify() {
 
 #[test]
 fn real_honda_xadv_38770_mkh_d42_auto_detects_and_verifies_valid_checksum() {
-    let path = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin";
-    if !std::path::Path::new(path).exists() {
+    let Some(ecu_db) = std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let path = std::path::Path::new(&ecu_db)
+        .join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin");
+    if !path.exists() {
         return;
     }
-    let rom = std::fs::read(path).expect("read X-ADV ROM");
+    let rom = std::fs::read(&path).expect("read X-ADV ROM");
     let matches = auto_detect_checksums(&rom);
     let m = matches
         .iter()
@@ -280,4 +288,32 @@ fn expanded_honda_keihin_and_yamaha_aerox_roundtrips_and_negative_collision_chec
     assert!(auto_detect_checksums(&plain).is_empty());
     let plain_512 = vec![0xFFu8; 0x8_0000];
     assert!(auto_detect_checksums(&plain_512).is_empty());
+}
+
+#[test]
+fn detects_and_repairs_honda_keihin_k61_256k_checksum() {
+    let mut k61 = vec![0xFFu8; 0x40000];
+    k61[0..4].copy_from_slice(&[0x00, 0x5A, 0x00, 0x5A]);
+    k61[0x3D16C..0x3D174].copy_from_slice(b"K61A601 ");
+    let (fixed, rep) =
+        repair_checksum_by_id(&k61, "honda_keihin_moto", ChecksumRepairMode::UpdateChecksum)
+            .expect("repair K61 256K");
+    assert!(rep.all_ok);
+    assert_eq!(fixed.iter().fold(0u8, |a, &b| a.wrapping_add(b)), 0);
+
+    if let Some(real_k61) = std::env::var("ANALIST_PRO_DIR")
+        .ok()
+        .filter(|d| !d.trim().is_empty())
+        .map(|d| std::path::Path::new(&d).join("_3D_Chart_Graph.BEAT POP K61-601.bin"))
+        .filter(|p| p.exists())
+    {
+        let raw = std::fs::read(&real_k61).expect("read real K61 fixture");
+        let matches = auto_detect_checksums(&raw);
+        assert!(
+            matches
+                .iter()
+                .any(|m| m.algorithm_id == "honda_keihin_moto" && m.all_ok),
+            "expected valid honda_keihin_moto checksum on real K61 fixture, got {matches:?}"
+        );
+    }
 }

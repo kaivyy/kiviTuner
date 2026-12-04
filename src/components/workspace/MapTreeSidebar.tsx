@@ -779,7 +779,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                         type="button"
                         data-testid="btn-clear-blind-maps"
                         onClick={onClearBlindMaps}
-                        title="Hapus hasil Blind Scan dari Map Explorer tanpa menghapus XDF/definisi"
+                        title="Clear Blind Scan maps from Map Explorer without unloading XDF definitions"
                         className="shrink-0 rounded border border-kiviWarn/40 px-1.5 py-0.5 text-[9px] font-semibold text-kiviWarn hover:bg-kiviWarn/20"
                       >
                         Clear

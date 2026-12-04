@@ -1,20 +1,30 @@
-//! Application-path tests for the XDF axis breakpoint policy.
+//! Application-path tests for the strict physical XDF axis breakpoint policy.
 //!
 //! Verifies that `interpolate_map_at_inner` uses **engineering coordinates**
-//! when the parser accepts numeric breakpoints, and falls back to index
-//! coordinates when the policy rejects them.
-//!
-//! Expected values follow from the Slice 4 interpolation semantics: out-of-range
-//! coordinates clamp, in-range coordinates interpolate bilinearly.
+//! when both axes carry finite strictly ascending breakpoints, and rejects
+//! missing, virtual, display-only, constant, or descending axes instead of
+//! silently falling back to cell indices. Explicit index-space queries use
+//! `interpolate_map_at_index_inner`.
 
-use kivituner::commands::{interpolate_map_at_inner, load_bin_data_inner, parse_xdf_content_inner};
+use kivituner::commands::{
+    interpolate_map_at_index_inner, interpolate_map_at_inner, load_bin_data_inner,
+    parse_xdf_content_inner,
+};
 use kivituner::AppState;
 
-/// Builds an XDF whose x axis has `labels` (as `(index, value)` pairs).
-fn xdf_with_x_labels(labels: &[(usize, &str)], indexcount: usize) -> String {
-    let mut label_xml = String::new();
-    for (i, v) in labels {
-        label_xml.push_str(&format!(r#"<LABEL index="{}" value="{}" />"#, i, v));
+/// Builds an XDF whose x and y axes have `(index, value)` `<LABEL>` entries.
+fn xdf_with_labels(
+    x_labels: &[(usize, &str)],
+    y_labels: &[(usize, &str)],
+    x_indexcount: usize,
+) -> String {
+    let mut x_xml = String::new();
+    for (i, v) in x_labels {
+        x_xml.push_str(&format!(r#"<LABEL index="{}" value="{}" />"#, i, v));
+    }
+    let mut y_xml = String::new();
+    for (i, v) in y_labels {
+        y_xml.push_str(&format!(r#"<LABEL index="{}" value="{}" />"#, i, v));
     }
     format!(
         r#"<?xml version="1.0"?>
@@ -32,6 +42,7 @@ fn xdf_with_x_labels(labels: &[(usize, &str)], indexcount: usize) -> String {
       <EMBEDDEDDATA mmedelementsizebits="16" mmedmajorstridebits="0" />
       <indexcount>3</indexcount>
       <units>load</units>
+      {}
       <MATH equation="X"><VAR id="X"/></MATH>
     </XDFAXIS>
     <XDFAXIS id="z">
@@ -42,8 +53,12 @@ fn xdf_with_x_labels(labels: &[(usize, &str)], indexcount: usize) -> String {
     </XDFAXIS>
   </XDFTABLE>
 </XDFFORMAT>"#,
-        indexcount, label_xml
+        x_indexcount, x_xml, y_xml
     )
+}
+
+fn valid_y_labels() -> &'static [(usize, &'static str)] {
+    &[(0, "10"), (1, "20"), (2, "30")]
 }
 
 fn make_rom() -> Vec<u8> {
@@ -68,73 +83,103 @@ fn setup(xdf: &str) -> (AppState, String) {
 
 #[test]
 fn interpolation_uses_engineering_coordinates_when_breakpoints_accepted() {
-    // x axis: 1000..4000 rpm at indices 0..3 (strictly increasing, complete).
-    let xdf = xdf_with_x_labels(&[(0, "1000"), (1, "2000"), (2, "3000"), (3, "4000")], 4);
+    // x axis: 1000..4000 rpm at indices 0..3; y axis: 10..30 load at indices 0..2.
+    let xdf = xdf_with_labels(
+        &[(0, "1000"), (1, "2000"), (2, "3000"), (3, "4000")],
+        valid_y_labels(),
+        4,
+    );
     let (state, map_id) = setup(&xdf);
 
-    // 2000 rpm is index 1; y axis has no labels -> index coordinates.
-    let exact = interpolate_map_at_inner(&map_id, 2000.0, 1.0, &state).expect("interp");
-    assert_eq!(exact.value, 25.0, "2000rpm/row1 must hit cell value 25");
+    // (2000 rpm, 20 load) is (col 1, row 1) -> cell value 25.
+    let exact = interpolate_map_at_inner(&map_id, 2000.0, 20.0, &state).expect("interp");
+    assert_eq!(exact.value, 25.0, "2000rpm/20load must hit cell value 25");
     assert_eq!(exact.x_low, 1);
     assert_eq!(exact.x_high, 2);
 
     // 2500 rpm sits halfway between 2000 and 3000 -> x_t = 0.5.
-    let mid = interpolate_map_at_inner(&map_id, 2500.0, 1.0, &state).expect("interp");
+    let mid = interpolate_map_at_inner(&map_id, 2500.0, 20.0, &state).expect("interp");
     assert!(
         (mid.x_t - 0.5).abs() < 1e-12,
         "x_t should be 0.5, got {}",
         mid.x_t
     );
     assert_eq!(mid.value, 27.5, "halfway between 25 and 30");
-}
 
-#[test]
-fn interpolation_falls_back_to_index_coordinates_for_display_labels() {
-    // "On"/"Off" is a display label, not a breakpoint -> fallback to indices.
-    let xdf = xdf_with_x_labels(&[(0, "On"), (1, "Off")], 4);
-    let (state, map_id) = setup(&xdf);
-
-    // With index fallback the axis is 0,1,2,3 regardless of the labels.
-    let exact = interpolate_map_at_inner(&map_id, 1.0, 1.0, &state).expect("interp");
-    assert_eq!(exact.value, 25.0);
-    assert_eq!(exact.x_low, 1);
-
-    // Engineering coordinate 2000 would clamp to the top of a 0..3 axis.
-    let clamped = interpolate_map_at_inner(&map_id, 2000.0, 1.0, &state).expect("interp");
-    assert!(clamped.x_clamped, "2000 must clamp on a 0..3 index axis");
-    assert_eq!(clamped.x_t, 1.0);
-}
-
-#[test]
-fn interpolation_falls_back_for_constant_placeholder_labels() {
-    // Real-world placeholder: every label is "0".
-    let xdf = xdf_with_x_labels(&[(0, "0"), (1, "0"), (2, "0"), (3, "0")], 4);
-    let (state, map_id) = setup(&xdf);
-
-    let r = interpolate_map_at_inner(&map_id, 1.0, 1.0, &state).expect("interp");
-    assert_eq!(r.value, 25.0);
-    assert_eq!(r.x_low, 1, "must use index coordinates, not all-zero axis");
-}
-
-#[test]
-fn descending_axis_is_rejected_and_falls_back_to_indices() {
-    // Descending breakpoints are rejected by the policy because
-    // `search_interval` assumes an ascending axis (the source engine shares
-    // this limitation). The map must therefore use index coordinates.
-    let xdf = xdf_with_x_labels(&[(0, "4000"), (1, "3000"), (2, "2000"), (3, "1000")], 4);
-    let (state, map_id) = setup(&xdf);
-
-    let r = interpolate_map_at_inner(&map_id, 1.0, 1.0, &state).expect("interp");
-    assert_eq!(
-        r.x_low, 1,
-        "must use index coordinates, not the descending axis"
+    // Missing/virtual Y axis must be rejected in physical mode rather than using 0..2 silently.
+    let no_y_xdf = xdf_with_labels(
+        &[(0, "1000"), (1, "2000"), (2, "3000"), (3, "4000")],
+        &[],
+        4,
     );
-    assert_eq!(r.value, 25.0);
+    let (no_y_state, no_y_id) = setup(&no_y_xdf);
+    let no_y_err = interpolate_map_at_inner(&no_y_id, 2000.0, 1.0, &no_y_state)
+        .expect_err("virtual Y axis must be rejected for physical interpolation");
+    assert!(no_y_err.to_ascii_lowercase().contains("virtual") || no_y_err.contains("Y"));
+
+    // Explicit index-space query remains separate and functional.
+    let idx_res =
+        interpolate_map_at_index_inner(&no_y_id, 1.0, 1.0, &no_y_state).expect("explicit index");
+    assert_eq!(idx_res.value, 25.0);
+}
+
+#[test]
+fn interpolation_rejects_display_labels_without_silent_index_fallback() {
+    // "On"/"Off" is a display label, not a strictly ascending physical breakpoint sequence.
+    let xdf = xdf_with_labels(&[(0, "On"), (1, "Off")], valid_y_labels(), 4);
+    let (state, map_id) = setup(&xdf);
+
+    let err = interpolate_map_at_inner(&map_id, 1.0, 20.0, &state)
+        .expect_err("display labels must reject physical interpolation");
+    assert!(err.contains("Interpolation disabled") || err.contains("X"));
+
+    // Explicit index-space interpolation remains separately addressable.
+    let idx = interpolate_map_at_index_inner(&map_id, 1.0, 1.0, &state).expect("index interp");
+    assert_eq!(idx.value, 25.0);
+    assert_eq!(idx.x_low, 1);
+}
+
+#[test]
+fn interpolation_rejects_constant_placeholder_labels() {
+    // Real-world placeholder: every label is "0".
+    let xdf = xdf_with_labels(
+        &[(0, "0"), (1, "0"), (2, "0"), (3, "0")],
+        valid_y_labels(),
+        4,
+    );
+    let (state, map_id) = setup(&xdf);
+
+    let err = interpolate_map_at_inner(&map_id, 0.0, 20.0, &state)
+        .expect_err("constant axis must be rejected");
+    assert!(err.to_ascii_lowercase().contains("constant"));
+}
+
+#[test]
+fn descending_axis_is_rejected_without_index_fallback() {
+    // Decreasing breakpoints must be rejected explicitly rather than silently falling back to 0..3.
+    let xdf = xdf_with_labels(
+        &[(0, "4000"), (1, "3000"), (2, "2000"), (3, "1000")],
+        valid_y_labels(),
+        4,
+    );
+    let (state, map_id) = setup(&xdf);
+
+    let err = interpolate_map_at_inner(&map_id, 2500.0, 20.0, &state)
+        .expect_err("decreasing axis must reject physical interpolation");
+    assert!(err.to_ascii_lowercase().contains("decreasing"));
+
+    let idx = interpolate_map_at_index_inner(&map_id, 1.0, 1.0, &state).expect("index interp");
+    assert_eq!(idx.x_low, 1);
+    assert_eq!(idx.value, 25.0);
 }
 
 #[test]
 fn interpolation_does_not_mutate_rom_or_definitions_with_breakpoints() {
-    let xdf = xdf_with_x_labels(&[(0, "1000"), (1, "2000"), (2, "3000"), (3, "4000")], 4);
+    let xdf = xdf_with_labels(
+        &[(0, "1000"), (1, "2000"), (2, "3000"), (3, "4000")],
+        valid_y_labels(),
+        4,
+    );
     let (state, map_id) = setup(&xdf);
 
     let rom_before = {
@@ -146,7 +191,7 @@ fn interpolation_does_not_mutate_rom_or_definitions_with_breakpoints() {
         g.clone()
     };
 
-    let _ = interpolate_map_at_inner(&map_id, 2750.0, 1.5, &state).expect("interp");
+    let _ = interpolate_map_at_inner(&map_id, 2750.0, 25.0, &state).expect("interp");
 
     let rom_after = {
         let g = state.memory.lock().unwrap();

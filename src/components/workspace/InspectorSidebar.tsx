@@ -29,7 +29,17 @@ import {
   type CouplingMode,
 } from '../../lib/coupledMaps';
 import { computeRomDeltaLedger, type RomDeltaLedger } from './deltaLedgerModel';
+import {
+  CompatibilityGradeBadge,
+  EvidenceProvenanceDrawer,
+  MapConfirmationBadge,
+} from '../common/EvidenceProvenanceDrawer';
+import { lookupMapConfirmation } from '../common/provenanceDisplayModel';
 import type { RightDockAnimState } from './rightDockModel';
+import {
+  InspectorMapAnnotationSection,
+  InspectorSavepointsSection,
+} from './InspectorProjectTools';
 
 interface InspectorSidebarProps {
   selectedRange: { start: number; end: number } | null;
@@ -102,11 +112,24 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
   const romDocuments = useMapStore((s) => s.romDocuments);
   const xdfPatches = useMapStore((s) => s.xdfPatches);
   const applyWorkspaceXdfPatch = useMapStore((s) => s.applyWorkspaceXdfPatch);
+  const compatibilityReport = useMapStore((s) => s.compatibilityReport);
+  const mapConfirmations = useMapStore((s) => s.mapConfirmations);
+  const executionMode = useMapStore((s) => s.executionMode);
 
   const [commitMessage, setCommitMessage] = useState('');
   const [commitBusy, setCommitBusy] = useState(false);
   const [selectedSlaveId, setSelectedSlaveId] = useState('');
   const [selectedCouplingMode, setSelectedCouplingMode] = useState<CouplingMode>('delta');
+  const [showInspectorProvenance, setShowInspectorProvenance] = useState(false);
+
+  const selectedMapConfirmation = useMemo(
+    () => lookupMapConfirmation(mapConfirmations?.reports, selectedMap?.id),
+    [mapConfirmations, selectedMap?.id]
+  );
+
+  useEffect(() => {
+    setShowInspectorProvenance(false);
+  }, [activeDocId, selectedMap?.id]);
 
   const eligibleSlaves = useMemo(() => {
     if (!selectedMap) return [];
@@ -153,9 +176,21 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
       return;
     }
     if (romData && originalRomData) return;
-    void bridgeGetRomDeltaLedger(12, romData, originalRomData).then((res) => {
-      if (seq === ledgerSeqRef.current) setDesktopLedger(res);
-    });
+    void bridgeGetRomDeltaLedger(12, romData, originalRomData)
+      .then((res) => {
+        if (seq === ledgerSeqRef.current) setDesktopLedger(res);
+      })
+      .catch((err) => {
+        if (seq === ledgerSeqRef.current) {
+          console.warn('Failed to fetch desktop delta ledger:', err);
+          setDesktopLedger({
+            totalChangedBytes: 0,
+            totalClusterCount: 0,
+            clusters: [],
+            truncated: false,
+          });
+        }
+      });
   }, [romLoaded, romData, originalRomData, romRevision, activeDocId]);
 
   const deltaLedger = romData && originalRomData ? browserLedger : desktopLedger;
@@ -382,6 +417,12 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             )}
           </div>
         )}
+        <InspectorSavepointsSection
+          romLoaded={romLoaded}
+          romLabel={romLabel}
+          activeDocId={activeDocId}
+          romRevision={romRevision}
+        />
       </div>
 
       <div className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5">
@@ -480,6 +521,12 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             >
               Recalculate &amp; Repair
             </button>
+          )}
+          {compatibilityReport && (
+            <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 border-t border-kiviBorder/60 pt-2">
+              <span className="text-[10px] text-kiviMuted">Definition Gate:</span>
+              <CompatibilityGradeBadge grade={compatibilityReport.grade} />
+            </div>
           )}
         </div>
       </div>
@@ -619,9 +666,14 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
 
       {selectedMap && (
         <div className="rounded-md border border-kiviBorder/60 bg-kiviBg p-2.5">
-          <h3 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
-            Selected Map
-          </h3>
+          <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
+            <h3 className="text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
+              Selected Map
+            </h3>
+            {selectedMapConfirmation && (
+              <MapConfirmationBadge outcome={selectedMapConfirmation.outcome} compact />
+            )}
+          </div>
           <div className="space-y-1 font-sans text-[11px] tabular-nums">
             <div className="flex justify-between">
               <span className="text-kiviMuted">Offset:</span>
@@ -752,7 +804,25 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             )}
           </div>
 
+          <InspectorMapAnnotationSection
+            activeDocId={activeDocId}
+            mapId={selectedMap.id}
+            mapName={selectedMap.name}
+          />
+
           <div className="mt-2.5 grid grid-cols-1 gap-1.5 border-t border-kiviBorder pt-2">
+            {(selectedMapConfirmation || compatibilityReport) && (
+              <button
+                type="button"
+                data-testid="btn-inspector-provenance"
+                aria-expanded={showInspectorProvenance}
+                onClick={() => setShowInspectorProvenance(true)}
+                className="flex cursor-pointer items-center justify-center gap-1 rounded border border-kiviAccent/40 bg-kiviAccent/10 py-1 text-[11px] font-medium text-kiviAccent hover:bg-kiviAccent/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              >
+                <Info className="h-3 w-3" />
+                <span>Inspect Map Provenance</span>
+              </button>
+            )}
             {onEditMapProperties && (
               <button
                 type="button"
@@ -785,6 +855,17 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = ({
             )}
           </div>
         </div>
+      )}
+      {selectedMap && showInspectorProvenance && (
+        <EvidenceProvenanceDrawer
+          asModal
+          title={`Map Provenance: ${selectedMap.name}`}
+          subtitle={`0x${selectedMap.address.toString(16).toUpperCase()} (${selectedMap.rows}x${selectedMap.cols})`}
+          compatibilityReport={compatibilityReport}
+          mapReport={selectedMapConfirmation}
+          executionMode={executionMode}
+          onClose={() => setShowInspectorProvenance(false)}
+        />
       )}
     </div>
   </aside>

@@ -381,9 +381,12 @@ export function repairXdfChecksumsTs(
   specs: XdfChecksumSpecInput[]
 ): { repaired: Uint8Array; results: XdfChecksumVerifyOutcome[] } {
   const out = new Uint8Array(rom);
-  for (const spec of specs) {
-    const computed = computeXdfChecksumBigInt(out, spec);
-    writeWordBig(out, spec.store_address, spec.sum_bits, spec.little_endian, computed);
+  const passes = specs.length > 1 ? 2 : 1;
+  for (let pass = 0; pass < passes; pass++) {
+    for (const spec of specs) {
+      const computed = computeXdfChecksumBigInt(out, spec);
+      writeWordBig(out, spec.store_address, spec.sum_bits, spec.little_endian, computed);
+    }
   }
   const results = specs.map((spec) => verifyXdfChecksumTs(out, spec));
   return { repaired: out, results };

@@ -10,15 +10,19 @@ import type {
   ScanProgressEvent,
 } from '../lib/tauriBridge';
 import { useCorrelationStore } from '../stores/useCorrelationStore';
+import { buildSelectedMapSyncFingerprint } from '../stores/mapStoreState';
 import { useTelemetryStore } from '../stores/useTelemetryStore';
 import type { WorkspaceTabsState } from '../stores/useWorkspaceTabsStore';
 import type { MapDef } from '../types/kivi';
 import type { LayoutPreset } from '../App';
 
+export { buildSelectedMapSyncFingerprint };
+
 export interface UseAppRomSyncEffectsParams {
   isDesktop: boolean;
   hasRom: boolean;
   romRevision: number;
+  mapsRevision?: number;
   activeDocId: string | null;
   romDocuments: RomDocumentSummary[];
   selectedMap: MapDef | undefined;
@@ -42,6 +46,7 @@ export function useAppRomSyncEffects({
   isDesktop,
   hasRom,
   romRevision,
+  mapsRevision = 0,
   activeDocId,
   romDocuments,
   selectedMap,
@@ -60,6 +65,7 @@ export function useAppRomSyncEffects({
   checkForUpdates,
   openTab,
 }: UseAppRomSyncEffectsParams) {
+  const isMountedRef = useRef(true);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [appNotice, setAppNotice] = useState<{
     message: string;
@@ -93,7 +99,7 @@ export function useAppRomSyncEffects({
   const [romFileName, setRomFileName] = useState<string | undefined>(undefined);
 
   const activeDocSummary = useMemo(
-    () => romDocuments.find((d) => d.id === activeDocId || d.is_active),
+    () => romDocuments.find((d) => (activeDocId ? d.id === activeDocId : d.is_active)),
     [romDocuments, activeDocId]
   );
   const activeDocLabel =
@@ -101,16 +107,27 @@ export function useAppRomSyncEffects({
 
   const notify = useCallback(
     (message: string, tone: 'info' | 'success' | 'warning' = 'info') => {
+      if (!isMountedRef.current) return;
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
       setAppNotice({ message, tone });
-      noticeTimerRef.current = setTimeout(() => setAppNotice(null), 3800);
+      noticeTimerRef.current = setTimeout(() => {
+        noticeTimerRef.current = null;
+        if (isMountedRef.current) {
+          setAppNotice(null);
+        }
+      }, 3800);
     },
     []
   );
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      isMountedRef.current = false;
+      if (noticeTimerRef.current) {
+        clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
     };
   }, []);
 
@@ -150,24 +167,22 @@ export function useAppRomSyncEffects({
     }
   }, [selectedMap]);
 
-  const currentMapIdRef = useRef<string | null>(null);
-  const currentRevRef = useRef<number>(romRevision);
+  const currentExtractFingerprintRef = useRef<string | null>(null);
+  const extractFingerprint = useMemo(
+    () => buildSelectedMapSyncFingerprint(activeDocId, romRevision, mapsRevision, selectedMap),
+    [activeDocId, romRevision, mapsRevision, selectedMap]
+  );
   useEffect(() => {
     if (selectedMap && hasRom) {
-      if (
-        currentMapIdRef.current !== selectedMap.id ||
-        currentRevRef.current !== romRevision ||
-        !activeMatrix
-      ) {
-        currentMapIdRef.current = selectedMap.id;
-        currentRevRef.current = romRevision;
+      if (currentExtractFingerprintRef.current !== extractFingerprint || !activeMatrix) {
+        currentExtractFingerprintRef.current = extractFingerprint;
         void extractMatrix(selectedMap);
       }
     } else {
-      currentMapIdRef.current = null;
+      currentExtractFingerprintRef.current = null;
       setActiveMatrix(null);
     }
-  }, [selectedMap, hasRom, romRevision, activeMatrix, extractMatrix, setActiveMatrix]);
+  }, [selectedMap, hasRom, extractFingerprint, activeMatrix, extractMatrix, setActiveMatrix]);
 
   const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
   const sourceEpoch = useTelemetryStore((s) => s.sourceEpoch);

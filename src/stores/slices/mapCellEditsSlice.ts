@@ -28,8 +28,8 @@ import {
   propagateMasterMatrixDiffToSlavesRom,
 } from '../../lib/coupledMaps.ts';
 import {
-  extractMatrixFromRom,
-  extractRawMatrixFromRom,
+  extractMatrixWithStatusFromRom,
+  MAX_REVERT_CELLS,
   revertMapCellsBytes,
   writeAxisAndResampleToRom,
   writeCellsToRom,
@@ -45,9 +45,11 @@ import {
   enqueueWrite,
   getActiveBrowserSlot,
   getCachedMatrix,
+  nextMonotonicWorkspaceRevision,
   pushBrowserUndo,
   putCachedMatrix,
   rt,
+  syncActiveRomDocumentSummary,
   toBrowserSummaries,
   toBrowserUndoStatus,
   type HydrateAndSyncFn,
@@ -55,6 +57,108 @@ import {
   type StoreGet,
   type StoreSet,
 } from '../mapStoreState.ts';
+
+export interface ExtractedStatusSnapshot {
+  activeMatrix: number[][];
+  engineeringMatrix: Array<Array<number | null>>;
+  rawMatrix: number[][];
+  matrixFailedCells: Array<[number, number]>;
+  matrixConversionError: string | null;
+}
+
+/**
+ * Shared authoritative extractor for active matrix, nullable engineering matrix,
+ * raw ROM matrix, and scaling conversion error status. Never substitutes raw
+ * ROM values into the engineering matrix when scaling fails.
+ */
+export async function extractStatusAndRawForMap(
+  mapDef: MapDef,
+  romData: Uint8Array | null,
+  allMaps: MapDef[],
+  desktop: boolean
+): Promise<ExtractedStatusSnapshot> {
+  if (desktop) {
+    const status = await bridgeExtractMapMatrixWithStatus(mapDef, null, allMaps);
+    const raw =
+      status.rawMatrix && status.rawMatrix.length > 0
+        ? status.rawMatrix
+        : await bridgeExtractMapRawMatrix(mapDef, null).catch((err) => {
+            // Preserve scaling/bounds status banner when secondary raw fetch also rejects.
+            if (status.conversionError) return [];
+            throw err;
+          });
+    const engineeringMatrix =
+      status.engineeringMatrix.length > 0
+        ? status.engineeringMatrix
+        : raw.map((row) => row.map(() => null));
+    const failedCells =
+      status.failedCells.length > 0
+        ? status.failedCells
+        : status.engineeringMatrix.length === 0 && raw.length > 0
+          ? raw.flatMap((row, r) => row.map((_, c): [number, number] => [r, c]))
+          : [];
+    const activeMatrix =
+      status.matrix.length > 0
+        ? status.matrix
+        : raw.map((row) => row.map(() => Number.NaN));
+    return {
+      activeMatrix,
+      engineeringMatrix,
+      rawMatrix: raw,
+      matrixFailedCells: failedCells,
+      matrixConversionError: status.conversionError,
+    };
+  }
+  if (!romData) {
+    return {
+      activeMatrix: [],
+      engineeringMatrix: [],
+      rawMatrix: [],
+      matrixFailedCells: [],
+      matrixConversionError: null,
+    };
+  }
+  const status = extractMatrixWithStatusFromRom(romData, mapDef, allMaps);
+  return {
+    activeMatrix: status.matrix,
+    engineeringMatrix: status.engineeringMatrix,
+    rawMatrix: status.rawMatrix,
+    matrixFailedCells: status.failedCells,
+    matrixConversionError: status.conversionError,
+  };
+}
+
+/**
+ * Extracts active status snapshot together with stock baseline matrix.
+ * When active scaling fails (`matrixConversionError`), stock scaling failure is
+ * tolerated so the raw fallback view can still open instead of throwing.
+ */
+export async function extractMatrixWithStockForMap(
+  mapDef: MapDef,
+  romData: Uint8Array | null,
+  originalRomData: Uint8Array | null,
+  allMaps: MapDef[],
+  desktop: boolean
+): Promise<{ snapshot: ExtractedStatusSnapshot; stock: number[][] | null }> {
+  if (desktop) {
+    const [snapshot, stockOutcome] = await Promise.all([
+      extractStatusAndRawForMap(mapDef, null, allMaps, true),
+      bridgeExtractOriginalMapMatrix(mapDef, null).then(
+        (data) => ({ data, err: null as unknown }),
+        (err) => ({ data: null as number[][] | null, err })
+      ),
+    ]);
+    if (stockOutcome.err && !snapshot.matrixConversionError) {
+      throw stockOutcome.err;
+    }
+    return { snapshot, stock: stockOutcome.data };
+  }
+  const snapshot = await extractStatusAndRawForMap(mapDef, romData, allMaps, false);
+  const stock = originalRomData
+    ? await bridgeExtractOriginalMapMatrix(mapDef, originalRomData)
+    : null;
+  return { snapshot, stock };
+}
 
 /**
  * Propagates master matrix changes to coupled slave maps over desktop IPC,
@@ -102,20 +206,24 @@ export function createCellEditsSlice(
     const state = get();
     const myDocId = state.activeDocId;
     const rev = state.romRevision;
+    const myMapsRev = state.mapsRevision;
     const cacheKey = buildMatrixCacheKey(myDocId, rev, mapDef);
     const cached = getCachedMatrix(cacheKey);
     if (cached) {
       if (
         state.selectedMapId !== mapDef.id ||
         state.activeMatrix !== cached.active ||
+        state.engineeringMatrix !== cached.engineeringMatrix ||
         state.baseMatrix !== cached.base ||
         state.rawMatrix !== cached.raw ||
         state.matrixConversionError !== cached.conversionError
       ) {
         set({
           activeMatrix: cached.active,
+          engineeringMatrix: cached.engineeringMatrix,
           baseMatrix: cached.base,
           rawMatrix: cached.raw,
+          matrixFailedCells: cached.failedCells,
           matrixConversionError: cached.conversionError,
         });
       }
@@ -125,46 +233,86 @@ export function createCellEditsSlice(
     const seq = ++rt.extractSeq;
     const myDocSeq = rt.docOpSeq;
     const desktop = isDesktopApp();
+    const isStaleExtract = (): boolean => {
+      const cur = get();
+      return (
+        seq !== rt.extractSeq ||
+        myDocSeq !== rt.docOpSeq ||
+        cur.activeDocId !== myDocId ||
+        cur.romRevision !== rev ||
+        cur.mapsRevision !== myMapsRev
+      );
+    };
 
     if (desktop) {
-      const [{ matrix, conversionError }, stock, raw] = await Promise.all([
-        bridgeExtractMapMatrixWithStatus(mapDef, null),
-        bridgeExtractOriginalMapMatrix(mapDef, null),
-        bridgeExtractMapRawMatrix(mapDef, null),
-      ]);
-      const resolvedMatrix = matrix.length > 0 ? matrix : raw;
-      if (seq !== rt.extractSeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId) {
-        return resolvedMatrix;
+      const {
+        snapshot: {
+          activeMatrix: resolvedMatrix,
+          engineeringMatrix,
+          rawMatrix: raw,
+          matrixFailedCells,
+          matrixConversionError: conversionError,
+        },
+        stock,
+      } = await extractMatrixWithStockForMap(mapDef, null, null, state.maps, true);
+      if (isStaleExtract()) {
+        return get().activeMatrix ?? resolvedMatrix;
       }
-      const base = stock ?? resolvedMatrix.map((row) => [...row]);
-      putCachedMatrix(cacheKey, resolvedMatrix, base, raw, conversionError);
+      const base =
+        !conversionError && stock && stock.length > 0
+          ? stock
+          : conversionError
+            ? []
+            : resolvedMatrix.map((row) => [...row]);
+      putCachedMatrix(
+        cacheKey,
+        resolvedMatrix,
+        base,
+        raw,
+        conversionError,
+        engineeringMatrix,
+        matrixFailedCells
+      );
       set({
         activeMatrix: resolvedMatrix,
+        engineeringMatrix,
         baseMatrix: base,
         rawMatrix: raw,
+        matrixFailedCells,
         matrixConversionError: conversionError,
       });
       return resolvedMatrix;
     }
 
-    const { matrix, conversionError } = await bridgeExtractMapMatrixWithStatus(
-      mapDef,
-      state.romData
-    );
+    const {
+      activeMatrix: resolvedMatrix,
+      engineeringMatrix,
+      rawMatrix: raw,
+      matrixFailedCells,
+      matrixConversionError: conversionError,
+    } = await extractStatusAndRawForMap(mapDef, state.romData, state.maps, false);
     const stock = state.originalRomData
       ? await bridgeExtractOriginalMapMatrix(mapDef, state.originalRomData)
       : null;
-    const raw = await bridgeExtractMapRawMatrix(mapDef, state.romData);
-    const resolvedMatrix = matrix.length > 0 ? matrix : raw;
-    if (seq !== rt.extractSeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId) {
-      return resolvedMatrix;
+    if (isStaleExtract()) {
+      return get().activeMatrix ?? resolvedMatrix;
     }
-    const base = stock ?? resolvedMatrix.map((row) => [...row]);
-    putCachedMatrix(cacheKey, resolvedMatrix, base, raw, conversionError);
+    const base = stock && stock.length > 0 ? stock : resolvedMatrix.map((row) => [...row]);
+    putCachedMatrix(
+      cacheKey,
+      resolvedMatrix,
+      base,
+      raw,
+      conversionError,
+      engineeringMatrix,
+      matrixFailedCells
+    );
     set({
       activeMatrix: resolvedMatrix,
+      engineeringMatrix,
       baseMatrix: base,
       rawMatrix: raw,
+      matrixFailedCells,
       matrixConversionError: conversionError,
     });
     return resolvedMatrix;
@@ -177,30 +325,28 @@ export function createCellEditsSlice(
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
-    const current = get();
-    const prevActive =
-      current.activeMatrix && current.selectedMapId === mapDef.id
-        ? current.activeMatrix.map((r) => [...r])
-        : undefined;
-    if (current.activeMatrix && current.selectedMapId === mapDef.id) {
-      const patched = current.activeMatrix.map((r) => [...r]);
-      for (const edit of edits) {
-        if (
-          edit.row >= 0 &&
-          edit.row < patched.length &&
-          edit.col >= 0 &&
-          edit.col < patched[edit.row].length
-        ) {
-          patched[edit.row][edit.col] = edit.value;
-        }
-      }
-      set({ activeMatrix: patched });
-    }
-
     await enqueueWrite(async () => {
       assertWritableMap(mapDef);
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
       const state = get();
+      const prevActive =
+        state.activeMatrix && state.selectedMapId === mapDef.id
+          ? state.activeMatrix.map((r) => [...r])
+          : undefined;
+      if (state.activeMatrix && state.selectedMapId === mapDef.id) {
+        const patched = state.activeMatrix.map((r) => [...r]);
+        for (const edit of edits) {
+          if (
+            edit.row >= 0 &&
+            edit.row < patched.length &&
+            edit.col >= 0 &&
+            edit.col < patched[edit.row].length
+          ) {
+            patched[edit.row][edit.col] = edit.value;
+          }
+        }
+        set({ activeMatrix: patched });
+      }
       try {
         const coupledTargets = collectSyncTargets(
           state.coupledLinks,
@@ -225,23 +371,29 @@ export function createCellEditsSlice(
                 )
               : await bridgePatchMapCells(mapDef, edits, label);
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
-          const [refreshed, nextRaw] =
+          const refreshedSnap =
             get().selectedMapId === mapDef.id
-              ? await Promise.all([
-                  bridgeExtractMapMatrix(mapDef, null),
-                  bridgeExtractMapRawMatrix(mapDef, null),
-                ])
-              : [undefined, undefined];
+              ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
+              : undefined;
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           if (outcome) {
+            rt.extractSeq += 1;
+            clearMatrixCache();
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
+              romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
               romRevision: s.romRevision + 1,
-              workspaceRevision: s.workspaceRevision + 1,
-              ...(refreshed !== undefined && s.selectedMapId === mapDef.id
-                ? { activeMatrix: refreshed, rawMatrix: nextRaw ?? null }
+              workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+              ...(refreshedSnap && s.selectedMapId === mapDef.id
+                ? {
+                    activeMatrix: refreshedSnap.activeMatrix,
+                    engineeringMatrix: refreshedSnap.engineeringMatrix,
+                    rawMatrix: refreshedSnap.rawMatrix,
+                    matrixFailedCells: refreshedSnap.matrixFailedCells,
+                    matrixConversionError: refreshedSnap.matrixConversionError,
+                  }
                 : {}),
             }));
           }
@@ -259,13 +411,18 @@ export function createCellEditsSlice(
                 coupledTargets.map(({ link, target }) => ({
                   mapDef: target,
                   mode: link.mode,
-                }))
+                })),
+                state.maps
               )
             : writeCellsToRom(state.romData, mapDef, edits, state.maps);
         const hashes = computeHashesLocal(nextRom);
-        const nextActive = extractMatrixFromRom(nextRom, mapDef, state.maps);
-        const nextRaw = extractRawMatrixFromRom(nextRom, mapDef);
+        const refreshedSnap =
+          get().selectedMapId === mapDef.id
+            ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
+            : undefined;
         rt.browserRevision += 1;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
           const defaultLabel =
@@ -281,11 +438,17 @@ export function createCellEditsSlice(
           hashes,
           checksumStatus: null,
           romRevision: rt.browserRevision,
-          workspaceRevision: rt.browserRevision,
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-          ...(s.selectedMapId === mapDef.id
-            ? { activeMatrix: nextActive, rawMatrix: nextRaw }
+          ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
             : {}),
         }));
         void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
@@ -310,30 +473,28 @@ export function createCellEditsSlice(
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
-    const current = get();
-    const prevRaw =
-      current.rawMatrix && current.selectedMapId === mapDef.id
-        ? current.rawMatrix.map((r) => [...r])
-        : undefined;
-    if (current.rawMatrix && current.selectedMapId === mapDef.id) {
-      const patchedRaw = current.rawMatrix.map((r) => [...r]);
-      for (const edit of edits) {
-        if (
-          edit.row >= 0 &&
-          edit.row < patchedRaw.length &&
-          edit.col >= 0 &&
-          edit.col < patchedRaw[edit.row].length
-        ) {
-          patchedRaw[edit.row][edit.col] = edit.value;
-        }
-      }
-      set({ rawMatrix: patchedRaw });
-    }
-
     await enqueueWrite(async () => {
       assertWritableMap(mapDef);
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
       const state = get();
+      const prevRaw =
+        state.rawMatrix && state.selectedMapId === mapDef.id
+          ? state.rawMatrix.map((r) => [...r])
+          : undefined;
+      if (state.rawMatrix && state.selectedMapId === mapDef.id) {
+        const patchedRaw = state.rawMatrix.map((r) => [...r]);
+        for (const edit of edits) {
+          if (
+            edit.row >= 0 &&
+            edit.row < patchedRaw.length &&
+            edit.col >= 0 &&
+            edit.col < patchedRaw[edit.row].length
+          ) {
+            patchedRaw[edit.row][edit.col] = edit.value;
+          }
+        }
+        set({ rawMatrix: patchedRaw });
+      }
       try {
         const coupledTargets = collectSyncTargets(
           state.coupledLinks,
@@ -361,23 +522,29 @@ export function createCellEditsSlice(
             if (!propagated) return;
             outcome = propagated;
           }
-          const [refreshed, nextRaw] =
+          const refreshedSnap =
             get().selectedMapId === mapDef.id
-              ? await Promise.all([
-                  bridgeExtractMapMatrix(mapDef, null),
-                  bridgeExtractMapRawMatrix(mapDef, null),
-                ])
-              : [undefined, undefined];
+              ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
+              : undefined;
           if (isStaleDoc()) return;
           if (outcome) {
+            rt.extractSeq += 1;
+            clearMatrixCache();
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
+              romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
               romRevision: s.romRevision + 1,
-              workspaceRevision: s.workspaceRevision + 1,
-              ...(refreshed !== undefined && s.selectedMapId === mapDef.id
-                ? { activeMatrix: refreshed, rawMatrix: nextRaw ?? null }
+              workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+              ...(refreshedSnap && s.selectedMapId === mapDef.id
+                ? {
+                    activeMatrix: refreshedSnap.activeMatrix,
+                    engineeringMatrix: refreshedSnap.engineeringMatrix,
+                    rawMatrix: refreshedSnap.rawMatrix,
+                    matrixFailedCells: refreshedSnap.matrixFailedCells,
+                    matrixConversionError: refreshedSnap.matrixConversionError,
+                  }
                 : {}),
             }));
           }
@@ -391,12 +558,17 @@ export function createCellEditsSlice(
           state.romData,
           masterUpdated,
           mapDef,
-          coupledTargets.map(({ link, target }) => ({ mapDef: target, mode: link.mode }))
+          coupledTargets.map(({ link, target }) => ({ mapDef: target, mode: link.mode })),
+          state.maps
         );
         const hashes = computeHashesLocal(nextRom);
-        const nextActive = extractMatrixFromRom(nextRom, mapDef, state.maps);
-        const nextRaw = extractRawMatrixFromRom(nextRom, mapDef);
+        const refreshedSnap =
+          get().selectedMapId === mapDef.id
+            ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
+            : undefined;
         rt.browserRevision += 1;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
           pushBrowserUndo(
@@ -412,11 +584,17 @@ export function createCellEditsSlice(
           hashes,
           checksumStatus: null,
           romRevision: rt.browserRevision,
-          workspaceRevision: rt.browserRevision,
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-          ...(s.selectedMapId === mapDef.id
-            ? { activeMatrix: nextActive, rawMatrix: nextRaw }
+          ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
             : {}),
         }));
         void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
@@ -456,21 +634,28 @@ export function createCellEditsSlice(
         if (!outcome || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
-        const [refreshed, nextRaw] =
+        const refreshedSnap =
           get().selectedMapId === mapDef.id
-            ? await Promise.all([
-                bridgeExtractMapMatrix(mapDef, null),
-                bridgeExtractMapRawMatrix(mapDef, null),
-              ])
-            : [undefined, undefined];
+            ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
+            : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
+          romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           romRevision: s.romRevision + 1,
-          ...(refreshed !== undefined && s.selectedMapId === mapDef.id
-            ? { activeMatrix: refreshed, rawMatrix: nextRaw ?? null }
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
             : {}),
         }));
         await hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
@@ -487,9 +672,13 @@ export function createCellEditsSlice(
       );
       const patches = diffByteSlices(state.romData, nextRom);
       const hashes = computeHashesLocal(nextRom);
-      const nextActive = extractMatrixFromRom(nextRom, mapDef, state.maps);
-      const nextRaw = extractRawMatrixFromRom(nextRom, mapDef);
+      const refreshedSnap =
+        get().selectedMapId === mapDef.id
+          ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
+          : undefined;
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot && patches.length > 0) {
         const txLabel =
@@ -506,10 +695,17 @@ export function createCellEditsSlice(
         hashes,
         checksumStatus: null,
         romRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(s.selectedMapId === mapDef.id
-          ? { activeMatrix: nextActive, rawMatrix: nextRaw }
+        ...(refreshedSnap && s.selectedMapId === mapDef.id
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
           : {}),
       }));
       await hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
@@ -533,17 +729,30 @@ export function createCellEditsSlice(
           return false;
         }
         const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
-        const nextMatrix = selectedMap
-          ? await bridgeExtractMapMatrix(selectedMap, null)
-          : get().activeMatrix;
+        const refreshedSnap = selectedMap
+          ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+          : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
+          romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           romRevision: s.romRevision + 1,
-          activeMatrix: nextMatrix,
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          ...(refreshedSnap
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
+            : {}),
         }));
+        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
         return true;
       }
 
@@ -561,6 +770,8 @@ export function createCellEditsSlice(
       }
       const hashes = computeHashesLocal(nextRom);
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         pushBrowserUndo(slot, label ?? 'Hex Edit', diffByteSlices(state.romData, nextRom));
@@ -568,18 +779,30 @@ export function createCellEditsSlice(
         slot.hashes = hashes;
       }
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
-      const nextMatrix = selectedMap
-        ? extractMatrixFromRom(nextRom, selectedMap, state.maps)
-        : state.activeMatrix;
-      set({
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
+        : undefined;
+      set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
         romRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        activeMatrix: nextMatrix,
-      });
+        ...(refreshedSnap
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
+          : {
+              activeMatrix: s.activeMatrix,
+            }),
+      }));
+      void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
       return true;
     });
   },
@@ -597,13 +820,33 @@ export function createCellEditsSlice(
       const desktop = isDesktopApp();
       const cells: Array<[number, number]> | null = selection
         ? (() => {
+            if (
+              !Number.isInteger(selection.minR) ||
+              !Number.isInteger(selection.maxR) ||
+              !Number.isInteger(selection.minC) ||
+              !Number.isInteger(selection.maxC) ||
+              selection.minR < 0 ||
+              selection.minC < 0 ||
+              selection.maxR >= mapDef.rows ||
+              selection.maxC >= mapDef.cols ||
+              selection.minR > selection.maxR ||
+              selection.minC > selection.maxC
+            ) {
+              throw new Error(
+                `Revert selection [${selection.minR}..${selection.maxR}, ${selection.minC}..${selection.maxC}] is outside ${mapDef.rows}x${mapDef.cols} map bounds`
+              );
+            }
+            const selCells =
+              BigInt(selection.maxR - selection.minR + 1) *
+              BigInt(selection.maxC - selection.minC + 1);
+            if (selCells > BigInt(MAX_REVERT_CELLS)) {
+              throw new Error(
+                `Revert cell count ${selCells} exceeds maximum supported limit of ${MAX_REVERT_CELLS} cells`
+              );
+            }
             const list: Array<[number, number]> = [];
-            const minR = Math.max(0, selection.minR);
-            const maxR = Math.min(mapDef.rows - 1, selection.maxR);
-            const minC = Math.max(0, selection.minC);
-            const maxC = Math.min(mapDef.cols - 1, selection.maxC);
-            for (let r = minR; r <= maxR; r++) {
-              for (let c = minC; c <= maxC; c++) {
+            for (let r = selection.minR; r <= selection.maxR; r++) {
+              for (let c = selection.minC; c <= selection.maxC; c++) {
                 list.push([r, c]);
               }
             }
@@ -640,20 +883,35 @@ export function createCellEditsSlice(
           if (!propagated) return false;
           outcome = propagated;
         }
-        const [refreshed, stockMatrix, nextRaw] = await Promise.all([
-          bridgeExtractMapMatrix(mapDef, null),
-          bridgeExtractOriginalMapMatrix(mapDef, null),
-          bridgeExtractMapRawMatrix(mapDef, null),
-        ]);
+        const refreshResult =
+          get().selectedMapId === mapDef.id
+            ? await extractMatrixWithStockForMap(mapDef, null, null, get().maps, true)
+            : null;
+        const refreshedSnap = refreshResult?.snapshot;
+        const stockMatrix = refreshResult?.stock;
         if (isStaleDoc()) return false;
+        rt.extractSeq += 1;
+        clearMatrixCache();
+        const resolvedBase =
+          refreshedSnap && stockMatrix && stockMatrix.length > 0
+            ? stockMatrix
+            : refreshedSnap?.activeMatrix.map((r) => [...r]);
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
+          romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           romRevision: s.romRevision + 1,
-          workspaceRevision: s.workspaceRevision + 1,
-          ...(s.selectedMapId === mapDef.id
-            ? { activeMatrix: refreshed, baseMatrix: stockMatrix, rawMatrix: nextRaw }
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                baseMatrix: resolvedBase ?? null,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
             : {}),
         }));
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
@@ -666,34 +924,52 @@ export function createCellEditsSlice(
         state.romData,
         revertedMaster,
         mapDef,
-        coupledTargets.map(({ link, target }) => ({ mapDef: target, mode: link.mode }))
+        coupledTargets.map(({ link, target }) => ({ mapDef: target, mode: link.mode })),
+        state.maps
       );
       const patches = diffByteSlices(state.romData, nextRom);
       if (patches.length === 0) return false;
 
-      const nextActive = extractMatrixFromRom(nextRom, mapDef, state.maps);
-      const stockMatrix = extractMatrixFromRom(state.originalRomData, mapDef, state.maps);
-      const nextRaw = extractRawMatrixFromRom(nextRom, mapDef);
+      const refreshedSnap =
+        state.selectedMapId === mapDef.id
+          ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
+          : undefined;
+      const stockStatus =
+        state.selectedMapId === mapDef.id
+          ? extractMatrixWithStatusFromRom(state.originalRomData, mapDef, state.maps)
+          : undefined;
       const hashes = computeHashesLocal(nextRom);
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         pushBrowserUndo(slot, label, patches);
         slot.romData = nextRom;
         slot.hashes = hashes;
       }
-      set({
+      set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
         romRevision: rt.browserRevision,
-        workspaceRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(state.selectedMapId === mapDef.id
-          ? { activeMatrix: nextActive, baseMatrix: stockMatrix, rawMatrix: nextRaw }
+        ...(refreshedSnap && s.selectedMapId === mapDef.id
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              baseMatrix:
+                stockStatus && stockStatus.matrix.length > 0
+                  ? stockStatus.matrix
+                  : refreshedSnap.activeMatrix.map((r) => [...r]),
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
           : {}),
-      });
+      }));
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
       return true;
     });
@@ -714,21 +990,28 @@ export function createCellEditsSlice(
           return false;
         }
         const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
-        const [nextMatrix, nextRaw] = selectedMap
-          ? await Promise.all([
-              bridgeExtractMapMatrix(selectedMap, null),
-              bridgeExtractMapRawMatrix(selectedMap, null),
-            ])
-          : [get().activeMatrix, get().rawMatrix];
+        const refreshedSnap = selectedMap
+          ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+          : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
+          romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           romRevision: s.romRevision + 1,
-          workspaceRevision: s.workspaceRevision + 1,
-          activeMatrix: nextMatrix,
-          rawMatrix: nextRaw,
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          ...(refreshedSnap
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
+            : {}),
         }));
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
         return true;
@@ -746,24 +1029,35 @@ export function createCellEditsSlice(
       slot.romData = nextRom;
       slot.hashes = computeHashesLocal(nextRom);
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
-      const nextMatrix = selectedMap
-        ? extractMatrixFromRom(nextRom, selectedMap, state.maps)
-        : state.activeMatrix;
-      const nextRaw = selectedMap
-        ? extractRawMatrixFromRom(nextRom, selectedMap)
-        : state.rawMatrix;
-      set({
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
+        : undefined;
+      set((s) => ({
         romData: nextRom,
         hashes: slot.hashes,
         checksumStatus: null,
         romRevision: rt.browserRevision,
-        workspaceRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
-        activeMatrix: nextMatrix,
-        rawMatrix: nextRaw,
-      });
+        ...(refreshedSnap
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
+          : {
+              activeMatrix: s.activeMatrix,
+              engineeringMatrix: s.engineeringMatrix,
+              rawMatrix: s.rawMatrix,
+              matrixFailedCells: s.matrixFailedCells,
+            }),
+      }));
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
       return true;
     });
@@ -784,21 +1078,28 @@ export function createCellEditsSlice(
           return false;
         }
         const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
-        const [nextMatrix, nextRaw] = selectedMap
-          ? await Promise.all([
-              bridgeExtractMapMatrix(selectedMap, null),
-              bridgeExtractMapRawMatrix(selectedMap, null),
-            ])
-          : [get().activeMatrix, get().rawMatrix];
+        const refreshedSnap = selectedMap
+          ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+          : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        rt.extractSeq += 1;
+        clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
+          romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           romRevision: s.romRevision + 1,
-          workspaceRevision: s.workspaceRevision + 1,
-          activeMatrix: nextMatrix,
-          rawMatrix: nextRaw,
+          workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          ...(refreshedSnap
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
+            : {}),
         }));
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
         return true;
@@ -815,24 +1116,35 @@ export function createCellEditsSlice(
       slot.romData = nextRom;
       slot.hashes = computeHashesLocal(nextRom);
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
-      const nextMatrix = selectedMap
-        ? extractMatrixFromRom(nextRom, selectedMap, state.maps)
-        : state.activeMatrix;
-      const nextRaw = selectedMap
-        ? extractRawMatrixFromRom(nextRom, selectedMap)
-        : state.rawMatrix;
-      set({
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
+        : undefined;
+      set((s) => ({
         romData: nextRom,
         hashes: slot.hashes,
         checksumStatus: null,
         romRevision: rt.browserRevision,
-        workspaceRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
-        activeMatrix: nextMatrix,
-        rawMatrix: nextRaw,
-      });
+        ...(refreshedSnap
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
+          : {
+              activeMatrix: s.activeMatrix,
+              engineeringMatrix: s.engineeringMatrix,
+              rawMatrix: s.rawMatrix,
+              matrixFailedCells: s.matrixFailedCells,
+            }),
+      }));
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
       return true;
     });
@@ -852,16 +1164,34 @@ export function createCellEditsSlice(
         if (!res || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
+        rt.extractSeq += 1;
         clearMatrixCache();
         const undoStatus = await bridgeGetUndoStatus();
         const summary = await bridgeGetRomSessionSummary();
+        const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+        const refreshedSnap = selectedMap
+          ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+          : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         set((s) => ({
           undoStatus,
           hashes: summary?.hashes ?? s.hashes,
           romDocuments: summary?.documents ?? s.romDocuments,
           romRevision: s.romRevision + 1,
+          workspaceRevision: nextMonotonicWorkspaceRevision(
+            s.workspaceRevision,
+            summary?.workspace_revision
+          ),
           checksumStatus: null,
+          ...(refreshedSnap
+            ? {
+                activeMatrix: refreshedSnap.activeMatrix,
+                engineeringMatrix: refreshedSnap.engineeringMatrix,
+                rawMatrix: refreshedSnap.rawMatrix,
+                matrixFailedCells: refreshedSnap.matrixFailedCells,
+                matrixConversionError: refreshedSnap.matrixConversionError,
+              }
+            : {}),
         }));
         void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
         return true;
@@ -877,6 +1207,7 @@ export function createCellEditsSlice(
       const hashes = computeHashesLocal(nextRom);
       const slot = getActiveBrowserSlot(targetDocId);
       rt.browserRevision += 1;
+      rt.extractSeq += 1;
       clearMatrixCache();
       if (slot) {
         pushBrowserUndo(
@@ -887,13 +1218,28 @@ export function createCellEditsSlice(
         slot.romData = nextRom;
         slot.hashes = hashes;
       }
+      const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
+        : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
         undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        romRevision: rt.browserRevision || s.romRevision + 1,
+        romRevision: rt.browserRevision,
+        workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+        ...(refreshedSnap
+          ? {
+              activeMatrix: refreshedSnap.activeMatrix,
+              engineeringMatrix: refreshedSnap.engineeringMatrix,
+              rawMatrix: refreshedSnap.rawMatrix,
+              matrixFailedCells: refreshedSnap.matrixFailedCells,
+              matrixConversionError: refreshedSnap.matrixConversionError,
+            }
+          : {}),
       }));
       void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
       return true;

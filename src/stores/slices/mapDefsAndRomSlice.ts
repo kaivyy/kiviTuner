@@ -1,4 +1,5 @@
 import { classifyMapSource } from '../../components/editor/mapTreeModel.ts';
+import { useWorkspaceTabsStore } from '../useWorkspaceTabsStore.ts';
 import {
   isDesktopApp,
   bridgeLoadBinData,
@@ -41,6 +42,7 @@ import {
   getCachedMatrix,
   mergeMapsById,
   mergePreservingNonDefinitionMaps,
+  nextMonotonicWorkspaceRevision,
   pushBrowserUndo,
   recordRecentRom,
   rt,
@@ -55,6 +57,7 @@ import {
   type StoreGet,
   type StoreSet,
 } from '../mapStoreState.ts';
+import { extractStatusAndRawForMap } from './mapCellEditsSlice.ts';
 
 function commitChecksumOutcome(
   set: StoreSet,
@@ -94,8 +97,10 @@ export function createDefsAndRomSlice(
 ): Partial<MapStoreState> {
   return {
   setMaps: (maps, syncBackend = true) => {
+    clearMatrixCache();
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
     rt.verifySeq += 1;
     const activeSlot = getActiveBrowserSlot(get().activeDocId);
     if (activeSlot) {
@@ -106,7 +111,7 @@ export function createDefsAndRomSlice(
       maps,
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -163,6 +168,7 @@ export function createDefsAndRomSlice(
     const targetDocId = get().activeDocId;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
     rt.verifySeq += 1;
     const res = await bridgeBulkEditMaps(get().maps, targetIds, op, forceReadOnly);
     if (rt.docOpSeq !== myDocSeq || get().activeDocId !== targetDocId) {
@@ -178,7 +184,7 @@ export function createDefsAndRomSlice(
       verificationVerdict: null,
       lastBulkEditReport: res.report,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -206,6 +212,7 @@ export function createDefsAndRomSlice(
     if (newMaps.length === 0) return;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
     rt.verifySeq += 1;
     const state = get();
     const merged = mergeMapsById(state.maps, newMaps);
@@ -221,7 +228,7 @@ export function createDefsAndRomSlice(
       selectedMapId: nextSelected,
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -236,6 +243,7 @@ export function createDefsAndRomSlice(
     clearMatrixCache();
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
     rt.verifySeq += 1;
     const state = get();
     const exists = state.maps.some((m) => m.id === mapDef.id);
@@ -251,14 +259,31 @@ export function createDefsAndRomSlice(
       maps: nextMaps,
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
       enqueueMapSync(myDocSeq, myDefSeq, nextMaps);
     }
-    if (get().selectedMapId === mapDef.id && (get().romLoaded || get().romData)) {
-      await get().extractMatrix(mapDef);
+    if (get().romLoaded || get().romData) {
+      const hydrated = await hydrateAndSyncMaps(
+        nextMaps,
+        get().romData,
+        state.activeDocId,
+        myDocSeq,
+        myDefSeq
+      );
+      if (
+        rt.docOpSeq !== myDocSeq ||
+        rt.defOpSeq !== myDefSeq ||
+        get().activeDocId !== state.activeDocId
+      ) {
+        return;
+      }
+      const hydratedTarget = hydrated.find((m) => m.id === mapDef.id) ?? mapDef;
+      if (get().selectedMapId === mapDef.id) {
+        await get().extractMatrix(hydratedTarget);
+      }
     }
   },
 
@@ -287,11 +312,19 @@ export function createDefsAndRomSlice(
       selectedMapId: nextSelected,
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       ...(removingSelected
-        ? { activeMatrix: null, baseMatrix: null, rawMatrix: null, matrixConversionError: null }
+        ? {
+            activeMatrix: null,
+            engineeringMatrix: null,
+            baseMatrix: null,
+            rawMatrix: null,
+            matrixFailedCells: [],
+            matrixConversionError: null,
+          }
         : {}),
     }));
+    useWorkspaceTabsStore.getState().pruneMissingMapTabs(new Set(nextMaps.map((m) => m.id)));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
       enqueueMapSync(myDocSeq, myDefSeq, nextMaps);
@@ -325,15 +358,23 @@ export function createDefsAndRomSlice(
       selectedMapId: nextSelected,
       verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       ...(removingSelected
-        ? { activeMatrix: null, baseMatrix: null, rawMatrix: null, matrixConversionError: null }
+        ? {
+            activeMatrix: null,
+            engineeringMatrix: null,
+            baseMatrix: null,
+            rawMatrix: null,
+            matrixFailedCells: [],
+            matrixConversionError: null,
+          }
         : {}),
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
       enqueueMapSync(myDocSeq, myDefSeq, nextMaps);
     }
+    useWorkspaceTabsStore.getState().pruneMissingMapTabs(survivingIds);
   },
 
   selectMap: (id) => {
@@ -348,15 +389,22 @@ export function createDefsAndRomSlice(
         set({
           selectedMapId: id,
           activeMatrix: cached.active,
+          engineeringMatrix: cached.engineeringMatrix,
           baseMatrix: cached.base,
           rawMatrix: cached.raw,
+          matrixFailedCells: cached.failedCells,
           matrixConversionError: cached.conversionError ?? null,
         });
         if (isDesktopApp()) saveDesktopDocMeta(get());
         return;
       }
     }
-    set({ selectedMapId: id, matrixConversionError: null });
+    set({
+      selectedMapId: id,
+      engineeringMatrix: null,
+      matrixFailedCells: [],
+      matrixConversionError: null,
+    });
     if (isDesktopApp()) saveDesktopDocMeta(get());
   },
 
@@ -397,7 +445,7 @@ export function createDefsAndRomSlice(
       null,
       'Primary ROM'
     );
-    set({
+    set((s) => ({
       ...EMPTY_ROM_FIELDS,
       romLoaded: true,
       romSize: data.length,
@@ -405,11 +453,13 @@ export function createDefsAndRomSlice(
       originalRomData: originalSnap,
       hashes,
       romRevision: rt.browserRevision,
-      workspaceRevision: rt.browserRevision,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
       romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
       activeDocId: slot.id,
-    });
+    }));
+    useWorkspaceTabsStore.getState().reset();
+    useWorkspaceTabsStore.getState().syncActiveDocument(slot.id);
   },
 
   updateCell: (row, col, value) =>
@@ -467,6 +517,10 @@ export function createDefsAndRomSlice(
         hashes,
         romBaseAddress: syncedBase,
         romRevision: state.romRevision + 1,
+        workspaceRevision: nextMonotonicWorkspaceRevision(
+          state.workspaceRevision,
+          summary?.workspace_revision
+        ),
         undoStatus: summary?.undo ?? emptyUndoStatus(),
         romDocuments: summary?.documents ?? [],
         activeDocId: nextDocId,
@@ -478,6 +532,11 @@ export function createDefsAndRomSlice(
           loadedAt: Date.now(),
         }),
       }));
+      useWorkspaceTabsStore.getState().syncActiveDocument(nextDocId);
+      useWorkspaceTabsStore
+        .getState()
+        .pruneMissingMapTabs(new Set(prevMaps.map((m) => m.id)));
+      saveDesktopDocMeta(get());
       void hydrateAndSyncMaps(prevMaps, null, nextDocId, myDocSeq, myDefSeq);
       void get().refreshSafetyOverview();
       return hashes;
@@ -486,6 +545,7 @@ export function createDefsAndRomSlice(
     if (myDocSeq !== rt.docOpSeq) return hashes;
     const originalSnap = new Uint8Array(data);
     rt.browserRevision += 1;
+    rt.hydrateSeq += 1;
     rt.browserDocs = [];
     const label = meta?.label ?? 'Primary ROM';
     const hydratedMaps = get().maps;
@@ -522,7 +582,7 @@ export function createDefsAndRomSlice(
       originalRomData: originalSnap,
       hashes,
       romRevision: rt.browserRevision,
-      workspaceRevision: rt.browserRevision,
+      workspaceRevision: nextMonotonicWorkspaceRevision(state.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
       romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
       activeDocId: slot.id,
@@ -534,26 +594,32 @@ export function createDefsAndRomSlice(
         loadedAt: Date.now(),
       }),
     }));
+    useWorkspaceTabsStore.getState().reset();
+    useWorkspaceTabsStore.getState().syncActiveDocument(slot.id);
     void hydrateAndSyncMaps(slot.maps, data, slot.id, myDocSeq, myDefSeq);
     void get().refreshSafetyOverview();
     return hashes;
   },
 
-  loadXdfString: async (xml) => {
+  loadXdfString: async (xml, options) => {
     clearMatrixCache();
     set({ lastXdfError: null });
     const myDocId = get().activeDocId;
     const prevXdfChecksumCount = get().xdfChecksums.length;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
+    rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
     rt.verifySeq += 1;
     let payload;
     try {
-      payload = await bridgeLoadXdfWorkspace(xml, get().romData);
+      payload = await bridgeLoadXdfWorkspace(xml, get().romData, options);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      set({ lastXdfError: msg });
+      if (myDocSeq === rt.docOpSeq && myDefSeq === rt.defOpSeq && get().activeDocId === myDocId) {
+        set({ lastXdfError: msg });
+      }
       throw err;
     }
     if (myDocSeq !== rt.docOpSeq || myDefSeq !== rt.defOpSeq || get().activeDocId !== myDocId) {
@@ -580,7 +646,9 @@ export function createDefsAndRomSlice(
       activeSlot.xdfChecksums = xdfFields.xdfChecksums;
       activeSlot.xdfFunctions = xdfFields.xdfFunctions;
       Object.assign(activeSlot, extMeta);
-      activeSlot.verificationVerdict = null;
+      activeSlot.verificationVerdict = payload.verification ?? null;
+      activeSlot.compatibilityReport = payload.compatibility_report ?? null;
+      activeSlot.mapConfirmations = payload.map_confirmations ?? null;
       if (checksumDefsChanged) {
         activeSlot.checksumStatus = null;
         activeSlot.checksumNotice = null;
@@ -591,15 +659,22 @@ export function createDefsAndRomSlice(
       maps: mergedMaps,
       ...xdfFields,
       lastXdfError: null,
-      verificationVerdict: null,
+      verificationVerdict: payload.verification ?? null,
+      compatibilityReport: payload.compatibility_report ?? null,
+      mapConfirmations: payload.map_confirmations ?? null,
+      executionMode: isDesktopApp() ? 'desktop_ipc' : 'browser_local_fallback',
       ...(checksumDefsChanged ? { checksumStatus: null, checksumNotice: null } : {}),
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       activeMatrix: null,
+      engineeringMatrix: null,
       baseMatrix: null,
       rawMatrix: null,
+      matrixFailedCells: [],
+      matrixConversionError: null,
       selectedMapId: nextSelected,
     }));
+    useWorkspaceTabsStore.getState().pruneMissingMapTabs(new Set(mergedMaps.map((m) => m.id)));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
       enqueueMapSync(myDocSeq, myDefSeq, mergedMaps);
@@ -619,6 +694,8 @@ export function createDefsAndRomSlice(
     const myDocId = state.activeDocId;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
+    rt.extractSeq += 1;
+    rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
     rt.verifySeq += 1;
     const hadXdfChecksums = state.xdfChecksums.length > 0;
@@ -646,6 +723,8 @@ export function createDefsAndRomSlice(
       activeSlot.xdfFunctions = [];
       Object.assign(activeSlot, EMPTY_XDF_EXTENDED_META);
       activeSlot.verificationVerdict = null;
+      activeSlot.compatibilityReport = null;
+      activeSlot.mapConfirmations = null;
       if (hadXdfChecksums) {
         activeSlot.checksumStatus = null;
         activeSlot.checksumNotice = null;
@@ -661,11 +740,23 @@ export function createDefsAndRomSlice(
       ...EMPTY_XDF_EXTENDED_META,
       lastXdfError: null,
       verificationVerdict: null,
+      compatibilityReport: null,
+      mapConfirmations: null,
       ...(hadXdfChecksums ? { checksumStatus: null, checksumNotice: null } : {}),
-      ...(removingSelected ? { activeMatrix: null, baseMatrix: null, rawMatrix: null } : {}),
+      ...(removingSelected
+        ? {
+            activeMatrix: null,
+            engineeringMatrix: null,
+            baseMatrix: null,
+            rawMatrix: null,
+            matrixFailedCells: [],
+            matrixConversionError: null,
+          }
+        : {}),
       mapsRevision: s.mapsRevision + 1,
-      workspaceRevision: s.workspaceRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
+    useWorkspaceTabsStore.getState().pruneMissingMapTabs(survivingIds);
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
     }
@@ -749,7 +840,24 @@ export function createDefsAndRomSlice(
       }
     }
 
-    const valid = await bridgeVerifyChecksum(state.romData);
+    let valid = false;
+    try {
+      valid = await bridgeVerifyChecksum(state.romData);
+    } catch (err) {
+      if (isStale()) {
+        return false;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      commitChecksumOutcome(set, get, myDocId, {
+        checksumStatus: 'invalid',
+        checksumAlgorithmId: null,
+        checksumAlgorithmName: null,
+        checksumCoverage: 'unverified',
+        flasherMayBeRequired: false,
+        checksumNotice: `Checksum verification failed: ${msg}`,
+      });
+      return false;
+    }
     if (isStale()) {
       return false;
     }
@@ -801,9 +909,14 @@ export function createDefsAndRomSlice(
               : `${xdfRes.results.length - okCount} XDF checksum(s) still invalid`;
             if (applyWorkspace) {
               clearMatrixCache();
+              rt.extractSeq += 1;
               const oemSummary = await detectDesktopOemSummary(null, state.checksumAlgorithmId);
               const undoStatus = await bridgeGetUndoStatus();
               const summary = await bridgeGetRomSessionSummary();
+              const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+              const refreshedSnap = selectedMap
+                ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+                : undefined;
               if (isStaleChecksumOp()) return false;
               const combined = combineXdfWithOemRisk({
                 xdfOkCount: okCount,
@@ -827,7 +940,19 @@ export function createDefsAndRomSlice(
                   hashes: summary?.hashes ?? s.hashes,
                   romDocuments: summary?.documents ?? s.romDocuments,
                   romRevision: s.romRevision + 1,
-                  workspaceRevision: s.workspaceRevision + 1,
+                  workspaceRevision: nextMonotonicWorkspaceRevision(
+                    s.workspaceRevision,
+                    summary?.workspace_revision
+                  ),
+                  ...(refreshedSnap
+                    ? {
+                        activeMatrix: refreshedSnap.activeMatrix,
+                        engineeringMatrix: refreshedSnap.engineeringMatrix,
+                        rawMatrix: refreshedSnap.rawMatrix,
+                        matrixFailedCells: refreshedSnap.matrixFailedCells,
+                        matrixConversionError: refreshedSnap.matrixConversionError,
+                      }
+                    : {}),
                 })
               );
               void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
@@ -850,12 +975,18 @@ export function createDefsAndRomSlice(
               const hashes = computeHashesLocal(nextRom);
               const slot = getActiveBrowserSlot(targetDocId);
               if (!isDesktopApp()) rt.browserRevision += 1;
+              rt.extractSeq += 1;
               clearMatrixCache();
               if (slot && workingBuffer) {
                 pushBrowserUndo(slot, 'Repair XDF Checksums', diffByteSlices(workingBuffer, nextRom));
                 slot.romData = nextRom;
                 slot.hashes = hashes;
               }
+              const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+              const refreshedSnap = selectedMap
+                ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
+                : undefined;
+              if (isStaleChecksumOp()) return false;
               commitChecksumOutcome(
                 set,
                 get,
@@ -874,7 +1005,16 @@ export function createDefsAndRomSlice(
                   undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
                   romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
                   romRevision: rt.browserRevision || s.romRevision + 1,
-                  workspaceRevision: rt.browserRevision || s.workspaceRevision + 1,
+                  workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+                  ...(refreshedSnap
+                    ? {
+                        activeMatrix: refreshedSnap.activeMatrix,
+                        engineeringMatrix: refreshedSnap.engineeringMatrix,
+                        rawMatrix: refreshedSnap.rawMatrix,
+                        matrixFailedCells: refreshedSnap.matrixFailedCells,
+                        matrixConversionError: refreshedSnap.matrixConversionError,
+                      }
+                    : {}),
                 })
               );
               void hydrateAndSyncMaps(get().maps, nextRom, targetDocId, targetDocSeq);
@@ -1023,15 +1163,32 @@ export function createDefsAndRomSlice(
 
             if (oemApplyWorkspace && (mutatedWorkspace || finalAllOk)) {
               clearMatrixCache();
+              rt.extractSeq += 1;
               const undoStatus = await bridgeGetUndoStatus();
               const summary = await bridgeGetRomSessionSummary();
+              const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+              const refreshedSnap = selectedMap
+                ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+                : undefined;
               if (isStaleChecksumOp()) return false;
               commitChecksumOutcome(set, get, targetDocId, meta, (s) => ({
                 undoStatus,
                 hashes: summary?.hashes ?? s.hashes,
                 romDocuments: summary?.documents ?? s.romDocuments,
                 romRevision: s.romRevision + 1,
-                workspaceRevision: s.workspaceRevision + 1,
+                workspaceRevision: nextMonotonicWorkspaceRevision(
+                  s.workspaceRevision,
+                  summary?.workspace_revision
+                ),
+                ...(refreshedSnap
+                  ? {
+                      activeMatrix: refreshedSnap.activeMatrix,
+                      engineeringMatrix: refreshedSnap.engineeringMatrix,
+                      rawMatrix: refreshedSnap.rawMatrix,
+                      matrixFailedCells: refreshedSnap.matrixFailedCells,
+                      matrixConversionError: refreshedSnap.matrixConversionError,
+                    }
+                  : {}),
               }));
               void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
               return finalAllOk;
@@ -1041,6 +1198,7 @@ export function createDefsAndRomSlice(
               const hashes = computeHashesLocal(workingRom);
               const slot = getActiveBrowserSlot(targetDocId);
               if (!isDesktopApp()) rt.browserRevision += 1;
+              rt.extractSeq += 1;
               clearMatrixCache();
               if (slot && workingBuffer) {
                 pushBrowserUndo(
@@ -1051,13 +1209,27 @@ export function createDefsAndRomSlice(
                 slot.romData = workingRom;
                 slot.hashes = hashes;
               }
+              const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+              const refreshedSnap = selectedMap
+                ? await extractStatusAndRawForMap(selectedMap, workingRom, get().maps, false)
+                : undefined;
+              if (isStaleChecksumOp()) return false;
               commitChecksumOutcome(set, get, targetDocId, meta, (s) => ({
                 romData: workingRom,
                 hashes,
                 undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
                 romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
                 romRevision: rt.browserRevision || s.romRevision + 1,
-                workspaceRevision: rt.browserRevision || s.workspaceRevision + 1,
+                workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+                ...(refreshedSnap
+                  ? {
+                      activeMatrix: refreshedSnap.activeMatrix,
+                      engineeringMatrix: refreshedSnap.engineeringMatrix,
+                      rawMatrix: refreshedSnap.rawMatrix,
+                      matrixFailedCells: refreshedSnap.matrixFailedCells,
+                      matrixConversionError: refreshedSnap.matrixConversionError,
+                    }
+                  : {}),
               }));
               void hydrateAndSyncMaps(get().maps, workingRom, targetDocId, targetDocSeq);
               return finalAllOk;
@@ -1104,8 +1276,13 @@ export function createDefsAndRomSlice(
       if (res.ok) {
         if (isDesktopApp()) {
           clearMatrixCache();
+          rt.extractSeq += 1;
           const undoStatus = await bridgeGetUndoStatus();
           const summary = await bridgeGetRomSessionSummary();
+          const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+          const refreshedSnap = selectedMap
+            ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
+            : undefined;
           if (isStaleChecksumOp()) return false;
           commitChecksumOutcome(
             set,
@@ -1124,7 +1301,19 @@ export function createDefsAndRomSlice(
               hashes: summary?.hashes ?? s.hashes,
               romDocuments: summary?.documents ?? s.romDocuments,
               romRevision: s.romRevision + 1,
-              workspaceRevision: s.workspaceRevision + 1,
+              workspaceRevision: nextMonotonicWorkspaceRevision(
+                s.workspaceRevision,
+                summary?.workspace_revision
+              ),
+              ...(refreshedSnap
+                ? {
+                    activeMatrix: refreshedSnap.activeMatrix,
+                    engineeringMatrix: refreshedSnap.engineeringMatrix,
+                    rawMatrix: refreshedSnap.rawMatrix,
+                    matrixFailedCells: refreshedSnap.matrixFailedCells,
+                    matrixConversionError: refreshedSnap.matrixConversionError,
+                  }
+                : {}),
             })
           );
           void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
@@ -1136,6 +1325,7 @@ export function createDefsAndRomSlice(
         let hashes = state.hashes;
         if (nextRom) {
           rt.browserRevision += 1;
+          rt.extractSeq += 1;
           clearMatrixCache();
           hashes = computeHashesLocal(nextRom);
           if (slot && prevRom) {
@@ -1144,6 +1334,14 @@ export function createDefsAndRomSlice(
             slot.hashes = hashes;
           }
         }
+        const selectedMap = nextRom
+          ? get().maps.find((m) => m.id === get().selectedMapId)
+          : undefined;
+        const refreshedSnap =
+          nextRom && selectedMap
+            ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
+            : undefined;
+        if (isStaleChecksumOp()) return false;
         commitChecksumOutcome(
           set,
           get,
@@ -1160,8 +1358,17 @@ export function createDefsAndRomSlice(
             ...(nextRom ? { romData: nextRom, hashes } : {}),
             undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
             romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-            romRevision: rt.browserRevision || s.romRevision + 1,
-            workspaceRevision: rt.browserRevision || s.workspaceRevision + 1,
+            romRevision: nextRom ? rt.browserRevision : s.romRevision,
+            workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+            ...(refreshedSnap
+              ? {
+                  activeMatrix: refreshedSnap.activeMatrix,
+                  engineeringMatrix: refreshedSnap.engineeringMatrix,
+                  rawMatrix: refreshedSnap.rawMatrix,
+                  matrixFailedCells: refreshedSnap.matrixFailedCells,
+                  matrixConversionError: refreshedSnap.matrixConversionError,
+                }
+              : {}),
           })
         );
         if (nextRom) {

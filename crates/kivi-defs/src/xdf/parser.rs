@@ -1,9 +1,10 @@
 use super::attrs::{
     handle_category_ref, handle_checksum_region, handle_dalink, handle_embedded_data,
-    handle_embedinfo, handle_include_override_tag, handle_include_tag, handle_math,
-    handle_math_var, handle_patch_entry, handle_value_lookup_ref, read_base_vis_attrs,
-    read_defaults_bits, read_flags_attr, read_header_attrs, read_label_attrs,
-    read_lookup_entry_attrs, normalize_checksum_bits, read_merge_map_attrs, read_synced_item_id,
+    handle_embedinfo, handle_include_override_tag, handle_include_tag, handle_kivi_meta,
+    handle_math, handle_math_var, handle_patch_entry, handle_value_lookup_ref,
+    read_base_vis_attrs, read_defaults_bits, read_flags_attr, read_header_attrs,
+    read_header_region_attrs, read_label_attrs,
+    read_lookup_entry_attrs, read_merge_map_attrs, read_synced_item_id,
     read_uniqueid,
 };
 use super::finalize::resolve_linked_axes;
@@ -13,7 +14,9 @@ use super::types::{
     FunctionState, LookupTableState, MergeState, PatchState, SyncGroupState, TableState,
     TextTarget, XdfError, MAX_AXIS_POINTS,
 };
-use kivi_core::xdf_primitives::normalize_checksum_exact_bits;
+use kivi_core::xdf_primitives::{
+    normalize_checksum_byte_or_bit_size, normalize_checksum_exact_bits,
+};
 use crate::model::{Definitions, MapDef};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -50,13 +53,16 @@ pub(crate) fn decode_xdf_bytes(bytes: &[u8]) -> String {
     }
     if bytes.len() >= 2 && matches!(&bytes[..2], [0xFF, 0xFE] | [0xFE, 0xFF]) {
         let le = bytes[0] == 0xFF;
-        let units: Vec<u16> = bytes[2..]
-            .as_chunks::<2>()
-            .0
+        let (chunks, rem) = bytes[2..].as_chunks::<2>();
+        let units: Vec<u16> = chunks
             .iter()
             .map(|&pair| if le { u16::from_le_bytes(pair) } else { u16::from_be_bytes(pair) })
             .collect();
-        return String::from_utf16_lossy(&units);
+        let mut decoded = String::from_utf16_lossy(&units);
+        if !rem.is_empty() {
+            decoded.push(char::REPLACEMENT_CHARACTER);
+        }
+        return decoded;
     }
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -240,6 +246,18 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         handle_value_lookup_ref(e, &mut current_constant, &mut current_table);
                     }
                     b"XDFTABLE" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFTABLE>"
+                                    .to_string(),
+                            ));
+                        }
                         let flags = read_flags_attr(e);
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
                         current_table = Some(TableState {
@@ -253,6 +271,18 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         });
                     }
                     b"XDFFUNCTION" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFFUNCTION>"
+                                    .to_string(),
+                            ));
+                        }
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
                         current_function = Some(FunctionState {
                             unique_id: normalize_unique_id(&read_uniqueid(e)),
@@ -262,6 +292,20 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         });
                     }
                     b"XDFAXIS" => {
+                        if current_axis.is_some() {
+                            return Err(XdfError::Validation(
+                                "malformed nested or unclosed <XDFAXIS> element".to_string(),
+                            ));
+                        }
+                        if current_table.is_none()
+                            && current_function.is_none()
+                            && current_constant.is_none()
+                        {
+                            return Err(XdfError::Validation(
+                                "<XDFAXIS> outside <XDFTABLE>, <XDFFUNCTION>, or <XDFCONSTANT>"
+                                    .to_string(),
+                            ));
+                        }
                         let mut axis_id = String::new();
                         for attr in e.attributes().flatten() {
                             if attr.key.into_inner().eq_ignore_ascii_case(b"id") {
@@ -288,10 +332,25 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                     b"EMBEDINFO" => {
                         handle_embedinfo(e, &mut current_axis);
                     }
+                    b"KIVIMETA" => {
+                        handle_kivi_meta(e, &mut current_axis);
+                    }
                     b"DALINK" => {
                         handle_dalink(e, &mut current_axis, &mut current_table, &mut current_constant);
                     }
                     b"XDFCONSTANT" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFCONSTANT>"
+                                    .to_string(),
+                            ));
+                        }
                         let item_flags = read_flags_attr(e);
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
                         current_constant = Some(ConstantState {
@@ -308,6 +367,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         });
                     }
                     b"XDFFLAG" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFFLAG>".to_string(),
+                            ));
+                        }
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
                         current_flag = Some(FlagState {
                             unique_id: normalize_unique_id(&read_uniqueid(e)),
@@ -320,6 +390,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         });
                     }
                     b"XDFPATCH" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFPATCH>".to_string(),
+                            ));
+                        }
                         let flags = read_flags_attr(e);
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
                         current_patch = Some(PatchState {
@@ -335,6 +416,18 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         handle_patch_entry(e, &mut current_patch);
                     }
                     b"XDFCHECKSUM" => {
+                        let has_open_item = current_table.is_some()
+                            || current_function.is_some()
+                            || current_constant.is_some()
+                            || current_flag.is_some()
+                            || current_patch.is_some()
+                            || current_checksum.is_some();
+                        if current_axis.is_some() || has_open_item {
+                            return Err(XdfError::Validation(
+                                "malformed nested item/axis element before <XDFCHECKSUM>"
+                                    .to_string(),
+                            ));
+                        }
                         current_checksum = Some(ChecksumState {
                             id: read_uniqueid(e),
                             ..Default::default()
@@ -345,6 +438,8 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                             let mut reg = ChecksumRegionState::default();
                             handle_checksum_region(e, &mut reg);
                             cs.active_region = Some(reg);
+                        } else if in_xdf_header {
+                            read_header_region_attrs(e, &mut definitions.header);
                         }
                     }
                     b"EMBEDDEDDATA" | b"EMBEDDED" => {
@@ -553,6 +648,9 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                     b"EMBEDINFO" => {
                         handle_embedinfo(e, &mut current_axis);
                     }
+                    b"KIVIMETA" => {
+                        handle_kivi_meta(e, &mut current_axis);
+                    }
                     b"DALINK" => {
                         handle_dalink(e, &mut current_axis, &mut current_table, &mut current_constant);
                     }
@@ -619,6 +717,8 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                             let mut reg = ChecksumRegionState::default();
                             handle_checksum_region(e, &mut reg);
                             cs.regions.push(reg);
+                        } else if in_xdf_header {
+                            read_header_region_attrs(e, &mut definitions.header);
                         }
                     }
                     _ => {}
@@ -890,8 +990,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         TextTarget::DataSize => {
                             if let Some(ref mut cs) = current_checksum {
                                 if let Some(ref mut reg) = cs.active_region {
-                                    if let Some(v) = parse_usize(&text) {
-                                        reg.data_bits = normalize_checksum_bits(v);
+                                    if !text.trim().is_empty() {
+                                        match parse_usize(&text)
+                                            .and_then(normalize_checksum_byte_or_bit_size)
+                                        {
+                                            Some(bits) => reg.data_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width =
+                                                    Some(format!("unsupported datasize '{text}'"));
+                                            }
+                                            None => {}
+                                        }
                                     }
                                 }
                             }
@@ -899,10 +1008,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         TextTarget::DataSizeBits => {
                             if let Some(ref mut cs) = current_checksum {
                                 if let Some(ref mut reg) = cs.active_region {
-                                    match parse_usize(&text).and_then(normalize_checksum_exact_bits) {
-                                        Some(bits) => reg.data_bits = bits,
-                                        None => {
-                                            reg.invalid_width = Some(format!("unsupported datasizebits '{text}'"));
+                                    if !text.trim().is_empty() {
+                                        match parse_usize(&text)
+                                            .and_then(normalize_checksum_exact_bits)
+                                        {
+                                            Some(bits) => reg.data_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!(
+                                                    "unsupported datasizebits '{text}'"
+                                                ));
+                                            }
+                                            None => {}
                                         }
                                     }
                                 }
@@ -911,8 +1027,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         TextTarget::SumSize => {
                             if let Some(ref mut cs) = current_checksum {
                                 if let Some(ref mut reg) = cs.active_region {
-                                    if let Some(v) = parse_usize(&text) {
-                                        reg.sum_bits = normalize_checksum_bits(v);
+                                    if !text.trim().is_empty() {
+                                        match parse_usize(&text)
+                                            .and_then(normalize_checksum_byte_or_bit_size)
+                                        {
+                                            Some(bits) => reg.sum_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width =
+                                                    Some(format!("unsupported sumsize '{text}'"));
+                                            }
+                                            None => {}
+                                        }
                                     }
                                 }
                             }
@@ -920,10 +1045,17 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                         TextTarget::StoreSizeBits => {
                             if let Some(ref mut cs) = current_checksum {
                                 if let Some(ref mut reg) = cs.active_region {
-                                    match parse_usize(&text).and_then(normalize_checksum_exact_bits) {
-                                        Some(bits) => reg.sum_bits = bits,
-                                        None => {
-                                            reg.invalid_width = Some(format!("unsupported storesizebits '{text}'"));
+                                    if !text.trim().is_empty() {
+                                        match parse_usize(&text)
+                                            .and_then(normalize_checksum_exact_bits)
+                                        {
+                                            Some(bits) => reg.sum_bits = bits,
+                                            None if reg.invalid_width.is_none() => {
+                                                reg.invalid_width = Some(format!(
+                                                    "unsupported storesizebits '{text}'"
+                                                ));
+                                            }
+                                            None => {}
                                         }
                                     }
                                 }
@@ -979,6 +1111,19 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
             _ => {}
         }
         buf.clear();
+    }
+
+    if current_axis.is_some()
+        || current_table.is_some()
+        || current_function.is_some()
+        || current_constant.is_some()
+        || current_flag.is_some()
+        || current_patch.is_some()
+        || current_checksum.is_some()
+    {
+        return Err(XdfError::Validation(
+            "unclosed XDF container or axis at end of document".to_string(),
+        ));
     }
 
     resolve_linked_axes(&mut definitions);

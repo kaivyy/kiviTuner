@@ -4,202 +4,42 @@
 //! composable OR/AND condition groups, 3x3 extrema localization, axis bounds,
 //! and optional ROM byte/ASCII signatures.
 
-use std::collections::HashMap;
 
-use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 use crate::blind_automap::BlindTable;
-use crate::pattern_search::MaskedSignatureScanner;
 
-/// 3x3 spatial region of a matrix where an extremum value occurs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[repr(u8)]
-pub enum ExtremaRegion {
-    TopLeft = 0,
-    TopEdge = 1,
-    TopRight = 2,
-    LeftEdge = 3,
-    Inner = 4,
-    RightEdge = 5,
-    BottomLeft = 6,
-    BottomEdge = 7,
-    BottomRight = 8,
-}
+#[path = "map_classifier_schema.rs"]
+mod schema;
+#[path = "map_classifier_signature.rs"]
+mod signature;
+#[path = "map_classifier_identity.rs"]
+mod identity;
+#[path = "map_classifier_validation.rs"]
+mod validation;
+#[path = "map_classifier_resolution.rs"]
+mod resolution;
+#[cfg(test)]
+#[path = "map_classifier_strict.rs"]
+mod strict;
 
-impl ExtremaRegion {
-    pub fn index(self) -> usize {
-        self as usize
-    }
-}
+pub use identity::{
+    build_identity_conflict_classification, classify_mcu_arch_verification,
+    classify_mcu_arch_verification_with_xref, expected_mcu_arches_for_family, matches_ecu_family,
+    matches_ecu_variant, matches_mcu_arch, mcu_arch_is_family_derived_only,
+    mcu_arch_matches_cpu_arch, ClassifierIdentityContext,
+};
+pub use schema::*;
+pub use signature::{
+    eval_legacy_ascii_strict, eval_legacy_pattern_strict, eval_signature_spec,
+    extract_rom_ascii_index, validate_signature_spec, validate_wildcard_signature,
+};
+pub use validation::{check_axis_direction, validate_classifier_db};
 
-fn axis_bucket(idx: usize, len: usize) -> usize {
-    if len <= 1 {
-        1
-    } else if idx == 0 {
-        0
-    } else if idx + 1 == len {
-        2
-    } else {
-        1
-    }
-}
-
-fn region_from_buckets(row_b: usize, col_b: usize) -> ExtremaRegion {
-    match row_b * 3 + col_b {
-        0 => ExtremaRegion::TopLeft,
-        1 => ExtremaRegion::TopEdge,
-        2 => ExtremaRegion::TopRight,
-        3 => ExtremaRegion::LeftEdge,
-        4 => ExtremaRegion::Inner,
-        5 => ExtremaRegion::RightEdge,
-        6 => ExtremaRegion::BottomLeft,
-        7 => ExtremaRegion::BottomEdge,
-        _ => ExtremaRegion::BottomRight,
-    }
-}
-
-/// Identifies the 3x3 spatial regions of `(min, max)` values inside `matrix`.
-pub fn classify_extrema_regions(matrix: &[Vec<f64>]) -> (ExtremaRegion, ExtremaRegion) {
-    let rows = matrix.len();
-    let cols = matrix.first().map_or(0, Vec::len);
-    if rows == 0 || cols == 0 {
-        return (ExtremaRegion::Inner, ExtremaRegion::Inner);
-    }
-
-    let mut min_v = f64::INFINITY;
-    let mut max_v = f64::NEG_INFINITY;
-    let mut min_pos = (0usize, 0usize);
-    let mut max_pos = (0usize, 0usize);
-
-    for (r, row) in matrix.iter().enumerate() {
-        for (c, &val) in row.iter().enumerate() {
-            if !val.is_finite() {
-                continue;
-            }
-            if val < min_v {
-                min_v = val;
-                min_pos = (r, c);
-            }
-            if val > max_v {
-                max_v = val;
-                max_pos = (r, c);
-            }
-        }
-    }
-
-    let min_region = region_from_buckets(
-        axis_bucket(min_pos.0, rows),
-        axis_bucket(min_pos.1, row_len_at(matrix, min_pos.0)),
-    );
-    let max_region = region_from_buckets(
-        axis_bucket(max_pos.0, rows),
-        axis_bucket(max_pos.1, row_len_at(matrix, max_pos.0)),
-    );
-    (min_region, max_region)
-}
-
-#[inline]
-fn row_len_at(matrix: &[Vec<f64>], r: usize) -> usize {
-    matrix.get(r).map_or(0, Vec::len)
-}
-
-/// Target axis selector for [`MapCondition::AxisBounds`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum AxisSelector {
-    X,
-    Y,
-}
-
-/// Atomic classification predicate evaluated against a [`BlindTable`] and optional ROM bytes.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "value")]
-pub enum MapCondition {
-    Dimensions {
-        min_rows: Option<usize>,
-        max_rows: Option<usize>,
-        min_cols: Option<usize>,
-        max_cols: Option<usize>,
-    },
-    CellBits(Vec<u16>),
-    RawRange {
-        min_lo: Option<f64>,
-        min_hi: Option<f64>,
-        max_lo: Option<f64>,
-        max_hi: Option<f64>,
-    },
-    AxisBounds {
-        axis: AxisSelector,
-        first_min: Option<f64>,
-        first_max: Option<f64>,
-        last_min: Option<f64>,
-        last_max: Option<f64>,
-    },
-    MaxPositionMask([bool; 9]),
-    MinPositionMask([bool; 9]),
-    RomPatternPresent(String),
-    RomAsciiContains(String),
-    IsCurve(bool),
-}
-
-/// OR-disjunction of conditions; all conditions inside [`any_of`] are ORed together.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ConditionGroup {
-    pub any_of: Vec<MapCondition>,
-}
-
-/// Semantic role & physical display proposal attached when a [`MapRule`] matches.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ClassificationProposal {
-    pub role_name: String,
-    pub category: String,
-    pub unit: String,
-    pub factor: f64,
-    pub offset: f64,
-    pub decimals: u8,
-    pub priority: u32,
-}
-
-/// One classification rule: matches when every [`ConditionGroup`] in [`condition_groups`] holds.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MapRule {
-    pub id: String,
-    pub description: String,
-    pub condition_groups: Vec<ConditionGroup>,
-    pub proposal: ClassificationProposal,
-}
-
-/// Named collection of rules guarded by group-level [`preconditions`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RuleGroup {
-    pub name: String,
-    pub preconditions: Vec<ConditionGroup>,
-    pub rules: Vec<MapRule>,
-}
-
-/// Serializable rule database for semantic blind-map hints.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MapClassifierDb {
-    pub schema_version: u32,
-    pub groups: Vec<RuleGroup>,
-}
-
-/// Classification outcome emitted by [`classify_blind_table`].
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct MapClassification {
-    pub rule_id: String,
-    pub group_name: String,
-    pub role_name: String,
-    pub category: String,
-    pub unit: String,
-    pub equation: String,
-    pub factor: f64,
-    pub offset: f64,
-    pub decimals: u8,
-    pub min_region: ExtremaRegion,
-    pub max_region: ExtremaRegion,
-    pub is_proposal: bool,
-    pub rationale: String,
-}
+use resolution::{resolve_matched_candidates, MatchedCandidate};
+use validation::{
+    compute_group_requirement, compute_rule_requirement, compute_rule_specificity_tier,
+};
 
 fn check_bound_usize(val: usize, min_v: Option<usize>, max_v: Option<usize>) -> bool {
     min_v.is_none_or(|lo| val >= lo) && max_v.is_none_or(|hi| val <= hi)
@@ -209,81 +49,138 @@ fn check_bound_f64(val: f64, min_v: Option<f64>, max_v: Option<f64>) -> bool {
     min_v.is_none_or(|lo| val >= lo) && max_v.is_none_or(|hi| val <= hi)
 }
 
-fn ascii_contains_ignore_case(haystack: &[u8], needle: &str) -> bool {
-    let nb = needle.as_bytes();
-    if nb.is_empty() {
-        return true;
-    }
-    if haystack.len() < nb.len() {
-        return false;
-    }
-    haystack
-        .windows(nb.len())
-        .any(|w| w.eq_ignore_ascii_case(nb))
-}
-
-fn evaluate_rom_condition(cond: &MapCondition, rom: Option<&[u8]>) -> Option<bool> {
-    match cond {
-        MapCondition::RomPatternPresent(pat) => Some(rom.is_some_and(|bytes| {
-            MaskedSignatureScanner::parse_pattern(pat)
-                .ok()
-                .is_some_and(|parsed| MaskedSignatureScanner::find_first(bytes, &parsed).is_some())
-        })),
-        MapCondition::RomAsciiContains(text) => {
-            if text.is_empty() {
-                return Some(true);
-            }
-            Some(rom.is_some_and(|bytes| ascii_contains_ignore_case(bytes, text)))
-        }
-        _ => None,
-    }
-}
-
 struct RomPredicateCache<'a> {
     rom: Option<&'a [u8]>,
+    tokens: Vec<RomAsciiToken>,
+    runs: Vec<RomPrintableRun>,
     patterns: HashMap<&'a str, bool>,
     ascii: HashMap<&'a str, bool>,
+    signatures: HashMap<&'a SignatureSpec, bool>,
 }
 
 impl<'a> RomPredicateCache<'a> {
+    fn collect_cond<'b>(
+        cond: &'a MapCondition,
+        rom: Option<&'a [u8]>,
+        tokens: &[RomAsciiToken],
+        runs: &[RomPrintableRun],
+        patterns: &'b mut HashMap<&'a str, bool>,
+        ascii: &'b mut HashMap<&'a str, bool>,
+        signatures: &'b mut HashMap<&'a SignatureSpec, bool>,
+    ) {
+        match cond {
+            MapCondition::RomPatternPresent(pat) => {
+                patterns.entry(pat.as_str()).or_insert_with(|| {
+                    rom.is_some_and(|bytes| eval_legacy_pattern_strict(bytes, pat))
+                });
+            }
+            MapCondition::RomAsciiContains(text) => {
+                ascii.entry(text.as_str()).or_insert_with(|| {
+                    rom.is_some_and(|bytes| eval_legacy_ascii_strict(bytes, tokens, text))
+                });
+            }
+            MapCondition::Signature(spec) => {
+                signatures.entry(spec).or_insert_with(|| {
+                    rom.is_some_and(|bytes| eval_signature_spec(bytes, tokens, runs, spec))
+                });
+            }
+            MapCondition::Not(inner) => {
+                Self::collect_cond(inner, rom, tokens, runs, patterns, ascii, signatures);
+            }
+            _ => {}
+        }
+    }
+
     fn collect_groups<'b>(
         groups: &'a [ConditionGroup],
         rom: Option<&'a [u8]>,
+        tokens: &[RomAsciiToken],
+        runs: &[RomPrintableRun],
         patterns: &'b mut HashMap<&'a str, bool>,
         ascii: &'b mut HashMap<&'a str, bool>,
+        signatures: &'b mut HashMap<&'a SignatureSpec, bool>,
     ) {
         for cg in groups {
             for cond in &cg.any_of {
-                match cond {
-                    MapCondition::RomPatternPresent(pat) => {
-                        patterns.entry(pat.as_str()).or_insert_with(|| {
-                            evaluate_rom_condition(cond, rom).unwrap_or(false)
-                        });
-                    }
-                    MapCondition::RomAsciiContains(text) => {
-                        ascii.entry(text.as_str()).or_insert_with(|| {
-                            evaluate_rom_condition(cond, rom).unwrap_or(false)
-                        });
-                    }
-                    _ => {}
-                }
+                Self::collect_cond(cond, rom, tokens, runs, patterns, ascii, signatures);
             }
         }
     }
 
     fn build(rom: Option<&'a [u8]>, db: &'a MapClassifierDb) -> Self {
+        let (tokens, runs) = rom
+            .map(extract_rom_ascii_index)
+            .unwrap_or_else(|| (Vec::new(), Vec::new()));
         let mut patterns = HashMap::new();
         let mut ascii = HashMap::new();
+        let mut signatures = HashMap::new();
         for group in &db.groups {
-            Self::collect_groups(&group.preconditions, rom, &mut patterns, &mut ascii);
+            Self::collect_groups(
+                &group.preconditions,
+                rom,
+                &tokens,
+                &runs,
+                &mut patterns,
+                &mut ascii,
+                &mut signatures,
+            );
+            Self::collect_groups(
+                &group.exclusions,
+                rom,
+                &tokens,
+                &runs,
+                &mut patterns,
+                &mut ascii,
+                &mut signatures,
+            );
             for rule in &group.rules {
-                Self::collect_groups(&rule.condition_groups, rom, &mut patterns, &mut ascii);
+                Self::collect_groups(
+                    &rule.condition_groups,
+                    rom,
+                    &tokens,
+                    &runs,
+                    &mut patterns,
+                    &mut ascii,
+                    &mut signatures,
+                );
+                Self::collect_groups(
+                    &rule.exclusions,
+                    rom,
+                    &tokens,
+                    &runs,
+                    &mut patterns,
+                    &mut ascii,
+                    &mut signatures,
+                );
+                Self::collect_groups(
+                    &rule.supporting_conditions,
+                    rom,
+                    &tokens,
+                    &runs,
+                    &mut patterns,
+                    &mut ascii,
+                    &mut signatures,
+                );
+                for path in &rule.any_of_paths {
+                    Self::collect_groups(
+                        path,
+                        rom,
+                        &tokens,
+                        &runs,
+                        &mut patterns,
+                        &mut ascii,
+                        &mut signatures,
+                    );
+                }
             }
         }
         Self {
             rom,
+            tokens,
+            runs,
             patterns,
             ascii,
+            signatures,
         }
     }
 
@@ -291,30 +188,32 @@ impl<'a> RomPredicateCache<'a> {
         if let Some(&cached) = self.patterns.get(pat) {
             return cached;
         }
-        self.rom.is_some_and(|bytes| {
-            MaskedSignatureScanner::parse_pattern(pat)
-                .ok()
-                .is_some_and(|parsed| MaskedSignatureScanner::find_first(bytes, &parsed).is_some())
-        })
+        self.rom
+            .is_some_and(|bytes| eval_legacy_pattern_strict(bytes, pat))
     }
 
     fn eval_ascii(&self, text: &str) -> bool {
-        if text.is_empty() {
-            return true;
-        }
         if let Some(&cached) = self.ascii.get(text) {
             return cached;
         }
         self.rom
-            .is_some_and(|bytes| ascii_contains_ignore_case(bytes, text))
+            .is_some_and(|bytes| eval_legacy_ascii_strict(bytes, &self.tokens, text))
+    }
+
+    fn eval_signature(&self, spec: &SignatureSpec) -> bool {
+        if let Some(&cached) = self.signatures.get(spec) {
+            return cached;
+        }
+        self.rom
+            .is_some_and(|bytes| eval_signature_spec(bytes, &self.tokens, &self.runs, spec))
     }
 }
 
 fn evaluate_condition(
     cond: &MapCondition,
     table: &BlindTable,
-    rom: Option<&[u8]>,
-    rom_cache: Option<&RomPredicateCache<'_>>,
+    rom_cache: &RomPredicateCache<'_>,
+    identity_context: &ClassifierIdentityContext,
     min_reg: ExtremaRegion,
     max_reg: ExtremaRegion,
 ) -> bool {
@@ -360,57 +259,96 @@ fn evaluate_condition(
         }
         MapCondition::MaxPositionMask(mask) => mask[max_reg.index()],
         MapCondition::MinPositionMask(mask) => mask[min_reg.index()],
-        MapCondition::RomPatternPresent(pat) => match rom_cache {
-            Some(c) => c.eval_pattern(pat),
-            None => evaluate_rom_condition(cond, rom).unwrap_or(false),
-        },
-        MapCondition::RomAsciiContains(text) => match rom_cache {
-            Some(c) => c.eval_ascii(text),
-            None => evaluate_rom_condition(cond, rom).unwrap_or(false),
-        },
+        MapCondition::RomPatternPresent(pat) => rom_cache.eval_pattern(pat),
+        MapCondition::RomAsciiContains(text) => rom_cache.eval_ascii(text),
+        MapCondition::Signature(spec) => rom_cache.eval_signature(spec),
+        MapCondition::EcuFamily(allowed) => matches_ecu_family(identity_context, allowed),
+        MapCondition::EcuVariant(allowed) => matches_ecu_variant(identity_context, allowed),
+        MapCondition::McuArch(allowed) => matches_mcu_arch(identity_context, allowed),
+        MapCondition::RomSize {
+            min_bytes,
+            max_bytes,
+            exact_bytes,
+        } => {
+            let Some(len) = identity_context
+                .rom_len
+                .or_else(|| rom_cache.rom.map(|r| r.len()))
+            else {
+                return false;
+            };
+            check_bound_usize(len, *min_bytes, *max_bytes)
+                && (exact_bytes.is_empty() || exact_bytes.contains(&len))
+        }
+        MapCondition::AddressRange { min_addr, max_addr } => {
+            if let (Some(lo), Some(hi)) = (min_addr, max_addr) {
+                if lo > hi {
+                    return false;
+                }
+            }
+            let span = table
+                .rows
+                .max(1)
+                .saturating_mul(table.cols.max(1))
+                .saturating_mul((table.cell_bits as usize / 8).max(1));
+            let end_addr = table.address.saturating_add(span.saturating_sub(1));
+            min_addr.is_none_or(|lo| table.address >= lo)
+                && max_addr.is_none_or(|hi| end_addr <= hi)
+        }
+        MapCondition::Endianness { little_endian } => table.little_endian == *little_endian,
+        MapCondition::Signedness { is_signed } => table.is_signed == *is_signed,
+        MapCondition::FloatData { is_float } => table.is_float == *is_float,
+        MapCondition::AxisDirection { axis, direction } => {
+            let ax = match axis {
+                AxisSelector::X => table.x_axis.as_ref(),
+                AxisSelector::Y => table.y_axis.as_ref(),
+            };
+            ax.is_some_and(|a| check_axis_direction(&a.values, *direction))
+        }
         MapCondition::IsCurve(expected) => {
             let is_curve = table.rows <= 1 && table.cols >= 2;
             is_curve == *expected
         }
+        MapCondition::Not(inner) => !evaluate_condition(
+            inner,
+            table,
+            rom_cache,
+            identity_context,
+            min_reg,
+            max_reg,
+        ),
     }
 }
 
 fn evaluate_groups(
     groups: &[ConditionGroup],
     table: &BlindTable,
-    rom: Option<&[u8]>,
-    rom_cache: Option<&RomPredicateCache<'_>>,
+    rom_cache: &RomPredicateCache<'_>,
+    identity_context: &ClassifierIdentityContext,
     min_reg: ExtremaRegion,
     max_reg: ExtremaRegion,
 ) -> bool {
     groups.iter().all(|g| {
-        g.any_of.is_empty()
-            || g.any_of
-                .iter()
-                .any(|c| evaluate_condition(c, table, rom, rom_cache, min_reg, max_reg))
+        !g.any_of.is_empty()
+            && g.any_of.iter().any(|c| {
+                evaluate_condition(c, table, rom_cache, identity_context, min_reg, max_reg)
+            })
     })
 }
 
-fn format_proposal_equation(factor: f64, offset: f64) -> String {
-    if (factor - 1.0).abs() < 1e-12 && offset.abs() < 1e-12 {
-        "X".to_string()
-    } else if offset.abs() < 1e-12 {
-        format!("X * {factor}")
-    } else if offset > 0.0 {
-        format!("X * {factor} + {offset}")
-    } else {
-        format!("X * {factor} - {}", -offset)
-    }
-}
-
-impl MapClassifierDb {
-    pub fn to_json_pretty(&self) -> Result<String, serde_json::Error> {
-        serde_json::to_string_pretty(self)
-    }
-
-    pub fn from_json_str(json: &str) -> Result<Self, serde_json::Error> {
-        serde_json::from_str(json)
-    }
+fn evaluate_any_exclusion(
+    exclusions: &[ConditionGroup],
+    table: &BlindTable,
+    rom_cache: &RomPredicateCache<'_>,
+    identity_context: &ClassifierIdentityContext,
+    min_reg: ExtremaRegion,
+    max_reg: ExtremaRegion,
+) -> bool {
+    exclusions.iter().any(|g| {
+        !g.any_of.is_empty()
+            && g.any_of.iter().any(|c| {
+                evaluate_condition(c, table, rom_cache, identity_context, min_reg, max_reg)
+            })
+    })
 }
 
 #[path = "map_classifier_rules.rs"]
@@ -423,67 +361,153 @@ mod rules;
 pub struct PreparedMapClassifier<'a> {
     db: &'a MapClassifierDb,
     is_builtin_db: bool,
-    rom: Option<&'a [u8]>,
     rom_cache: RomPredicateCache<'a>,
+    identity_context: ClassifierIdentityContext,
+    validation_report: RulepackValidationReport,
+    rejected_ids: HashSet<String>,
+    pre_blocked_reasons: Vec<String>,
     active_groups: Vec<&'a RuleGroup>,
 }
 
-fn group_precondition_possible(group: &RuleGroup, cache: &RomPredicateCache<'_>) -> bool {
+fn group_precondition_possible(
+    group: &RuleGroup,
+    cache: &RomPredicateCache<'_>,
+    ctx: &ClassifierIdentityContext,
+) -> bool {
+    if ctx.allows_requirement(compute_group_requirement(group)).is_err() {
+        return false;
+    }
     group.preconditions.iter().all(|cg| {
         if cg.any_of.is_empty() {
-            return true;
+            return false;
         }
-        let all_rom_only = cg.any_of.iter().all(|c| {
+        let all_rom_or_id = cg.any_of.iter().all(|c| {
             matches!(
                 c,
-                MapCondition::RomPatternPresent(_) | MapCondition::RomAsciiContains(_)
+                MapCondition::RomPatternPresent(_)
+                    | MapCondition::RomAsciiContains(_)
+                    | MapCondition::Signature(_)
+                    | MapCondition::EcuFamily(_)
+                    | MapCondition::EcuVariant(_)
+                    | MapCondition::McuArch(_)
+                    | MapCondition::RomSize { .. }
             )
         });
-        if !all_rom_only {
+        if !all_rom_or_id {
             return true;
         }
         cg.any_of.iter().any(|c| match c {
             MapCondition::RomPatternPresent(p) => cache.eval_pattern(p),
             MapCondition::RomAsciiContains(t) => cache.eval_ascii(t),
+            MapCondition::Signature(s) => cache.eval_signature(s),
+            MapCondition::EcuFamily(f) => matches_ecu_family(ctx, f),
+            MapCondition::EcuVariant(v) => matches_ecu_variant(ctx, v),
+            MapCondition::McuArch(a) => matches_mcu_arch(ctx, a),
+            MapCondition::RomSize {
+                min_bytes,
+                max_bytes,
+                exact_bytes,
+            } => ctx
+                .rom_len
+                .or_else(|| cache.rom.map(|r| r.len()))
+                .is_some_and(|len| {
+                    check_bound_usize(len, *min_bytes, *max_bytes)
+                        && (exact_bytes.is_empty() || exact_bytes.contains(&len))
+                }),
             _ => true,
         })
     })
 }
 
-/// Builds a reusable per-ROM classifier handle with cached ROM byte/ASCII predicates.
-pub fn prepare_classifier<'a>(
+/// Builds a reusable per-ROM classifier handle with Phase 1D.1 identity context, validation,
+/// and cached ROM predicates.
+pub fn prepare_classifier_with_context<'a>(
     rom: Option<&'a [u8]>,
     db: &'a MapClassifierDb,
+    identity_context: ClassifierIdentityContext,
 ) -> PreparedMapClassifier<'a> {
+    let validation_report = validate_classifier_db(db);
+    let rejected_ids: HashSet<String> = validation_report
+        .rejected_rule_ids
+        .iter()
+        .cloned()
+        .collect();
     let rom_cache = RomPredicateCache::build(rom, db);
     let is_builtin_db = db
         .groups
         .iter()
         .any(|g| g.name == "Builtin Generic ECU Heuristics");
-    let active_groups = db
-        .groups
-        .iter()
-        .filter(|g| group_precondition_possible(g, &rom_cache))
-        .collect();
+    let mut pre_blocked_reasons = Vec::new();
+    if !validation_report.is_valid && rejected_ids.is_empty() {
+        pre_blocked_reasons.push("rulepack validation failed".to_string());
+    }
+    let mut active_groups = Vec::new();
+    for g in &db.groups {
+        let group_req = compute_group_requirement(g);
+        if let Err(reason) = identity_context.allows_requirement(group_req) {
+            pre_blocked_reasons.push(format!("{}: {reason}", g.name));
+            continue;
+        }
+        if group_precondition_possible(g, &rom_cache, &identity_context) {
+            active_groups.push(g);
+        }
+    }
     PreparedMapClassifier {
         db,
         is_builtin_db,
-        rom,
         rom_cache,
+        identity_context,
+        validation_report,
+        rejected_ids,
+        pre_blocked_reasons,
         active_groups,
     }
 }
 
+/// Builds a reusable per-ROM classifier handle deriving identity from `rom` via Phase 1D.1 detectors.
+pub fn prepare_classifier<'a>(
+    rom: Option<&'a [u8]>,
+    db: &'a MapClassifierDb,
+) -> PreparedMapClassifier<'a> {
+    let identity_context = match rom {
+        Some(bytes) => ClassifierIdentityContext::from_rom(bytes),
+        None => ClassifierIdentityContext::unknown(None),
+    };
+    prepare_classifier_with_context(rom, db, identity_context)
+}
+
 impl<'a> PreparedMapClassifier<'a> {
-    /// Classifies `table` using the precomputed per-ROM predicate cache.
-    pub fn classify(&self, table: &BlindTable) -> Option<MapClassification> {
-        classify_with_cache(
+    /// Returns the Phase 1D.1 ECU identity context bound to this classifier handle.
+    pub fn identity_context(&self) -> &ClassifierIdentityContext {
+        &self.identity_context
+    }
+
+    /// Returns the rulepack validation diagnostics emitted for this classifier database.
+    pub fn validation_report(&self) -> &RulepackValidationReport {
+        &self.validation_report
+    }
+
+    /// Classifies `table` returning an explicit decision (`Matched`, `Conflict`, `Ambiguous`, or `Unmatched`).
+    pub fn classify_detailed(&self, table: &BlindTable) -> ClassificationDecision {
+        classify_with_context_detailed(
             table,
-            self.rom,
             self.active_groups.iter().copied(),
             self.is_builtin_db,
-            Some(&self.rom_cache),
+            &self.rom_cache,
+            &self.identity_context,
+            &self.rejected_ids,
+            &self.pre_blocked_reasons,
         )
+    }
+
+    /// Classifies `table` using the precomputed per-ROM predicate cache and Phase 1D.1 identity gate.
+    pub fn classify(&self, table: &BlindTable) -> Option<MapClassification> {
+        match self.classify_detailed(table) {
+            ClassificationDecision::Matched(c)
+            | ClassificationDecision::Conflict(c)
+            | ClassificationDecision::Ambiguous(c) => Some(c),
+            ClassificationDecision::Unmatched { .. } => None,
+        }
     }
 
     /// Returns the underlying database referenced by this prepared classifier.
@@ -492,19 +516,28 @@ impl<'a> PreparedMapClassifier<'a> {
     }
 }
 
-fn classify_with_cache<'a, I>(
+fn classify_with_context_detailed<'a, I>(
     table: &BlindTable,
-    rom: Option<&[u8]>,
     groups: I,
     is_builtin_db: bool,
-    rom_cache: Option<&RomPredicateCache<'_>>,
-) -> Option<MapClassification>
+    rom_cache: &RomPredicateCache<'_>,
+    identity_context: &ClassifierIdentityContext,
+    rejected_ids: &HashSet<String>,
+    pre_blocked_reasons: &[String],
+) -> ClassificationDecision
 where
     I: IntoIterator<Item = &'a RuleGroup>,
 {
     let (min_region, max_region) = classify_extrema_regions(&table.matrix);
+    if identity_context.identity_state == ClassifierIdentityState::Conflict {
+        return ClassificationDecision::Conflict(build_identity_conflict_classification(
+            identity_context,
+            min_region,
+            max_region,
+        ));
+    }
     if is_builtin_db && (table.is_flat || (table.raw_max - table.raw_min).abs() < 1e-9) {
-        return Some(MapClassification {
+        return ClassificationDecision::Matched(MapClassification {
             rule_id: "flat_unused_table".to_string(),
             group_name: "Structural Filter".to_string(),
             role_name: "Flat / Unused Table".to_string(),
@@ -518,63 +551,155 @@ where
             max_region,
             is_proposal: true,
             rationale: "Constant cell matrix; excluded from Fuel/Ignition tuning suggestions".to_string(),
+            status: ClassificationStatus::Matched,
+            specificity_tier: SpecificityTier::RomStructural,
+            conflicts: Vec::new(),
+            competing_rule_ids: Vec::new(),
         });
     }
-    let mut best: Option<(u32, &str, &str, &MapRule)> = None;
+
+    let mut blocked_reasons = pre_blocked_reasons.to_vec();
+    let mut matched_candidates: Vec<MatchedCandidate<'a>> = Vec::new();
 
     for group in groups {
-        if !evaluate_groups(&group.preconditions, table, rom, rom_cache, min_region, max_region) {
+        let group_req = compute_group_requirement(group);
+        if let Err(reason) = identity_context.allows_requirement(group_req) {
+            blocked_reasons.push(format!("{}: {reason}", group.name));
+            continue;
+        }
+        if !evaluate_groups(
+            &group.preconditions,
+            table,
+            rom_cache,
+            identity_context,
+            min_region,
+            max_region,
+        ) {
+            continue;
+        }
+        if evaluate_any_exclusion(
+            &group.exclusions,
+            table,
+            rom_cache,
+            identity_context,
+            min_region,
+            max_region,
+        ) {
+            blocked_reasons.push(format!("{}: excluded by group exclusion condition", group.name));
             continue;
         }
         for rule in &group.rules {
-            if !evaluate_groups(&rule.condition_groups, table, rom, rom_cache, min_region, max_region) {
+            let rid = rule.id.trim();
+            if rid.is_empty() || rejected_ids.contains(rid) {
+                blocked_reasons.push(format!(
+                    "{}: rejected invalid or duplicate rule",
+                    if rid.is_empty() { "<empty>" } else { rid }
+                ));
                 continue;
             }
-            let replace = match best {
-                None => true,
-                Some((best_prio, _, best_id, _)) => {
-                    rule.proposal.priority > best_prio
-                        || (rule.proposal.priority == best_prio && rule.id.as_str() < best_id)
-                }
-            };
-            if replace {
-                best = Some((rule.proposal.priority, &group.name, &rule.id, rule));
+            let rule_req = compute_rule_requirement(group, rule);
+            if let Err(reason) = identity_context.allows_requirement(rule_req) {
+                blocked_reasons.push(format!("{}: {reason}", rule.id));
+                continue;
             }
+            let mandatory_ok = evaluate_groups(
+                &rule.condition_groups,
+                table,
+                rom_cache,
+                identity_context,
+                min_region,
+                max_region,
+            );
+            if !mandatory_ok {
+                continue;
+            }
+            if !rule.any_of_paths.is_empty()
+                && !rule.any_of_paths.iter().any(|path| {
+                    !path.is_empty()
+                        && evaluate_groups(
+                            path,
+                            table,
+                            rom_cache,
+                            identity_context,
+                            min_region,
+                            max_region,
+                        )
+                })
+            {
+                continue;
+            }
+            if evaluate_any_exclusion(
+                &rule.exclusions,
+                table,
+                rom_cache,
+                identity_context,
+                min_region,
+                max_region,
+            ) {
+                blocked_reasons.push(format!("{}: excluded by rule exclusion condition", rule.id));
+                continue;
+            }
+            let supporting_hits = rule
+                .supporting_conditions
+                .iter()
+                .filter(|cg| {
+                    !cg.any_of.is_empty()
+                        && cg.any_of.iter().any(|c| {
+                            evaluate_condition(
+                                c,
+                                table,
+                                rom_cache,
+                                identity_context,
+                                min_region,
+                                max_region,
+                            )
+                        })
+                })
+                .count();
+            let tier = compute_rule_specificity_tier(group, rule);
+            matched_candidates.push(MatchedCandidate {
+                group_name: &group.name,
+                group,
+                rule,
+                tier,
+                supporting_hits,
+            });
         }
     }
 
-    let (_prio, group_name, _rule_id, rule) = best?;
-    let p = &rule.proposal;
-    Some(MapClassification {
-        rule_id: rule.id.clone(),
-        group_name: group_name.to_string(),
-        role_name: p.role_name.clone(),
-        category: p.category.clone(),
-        unit: p.unit.clone(),
-        equation: format_proposal_equation(p.factor, p.offset),
-        factor: p.factor,
-        offset: p.offset,
-        decimals: p.decimals,
-        min_region,
-        max_region,
-        is_proposal: true,
-        rationale: format!(
-            "{} (matched heuristic rule '{}' in '{}')",
-            rule.description, rule.id, group_name
-        ),
-    })
+    if matched_candidates.is_empty() {
+        blocked_reasons.sort();
+        blocked_reasons.dedup();
+        return ClassificationDecision::Unmatched { blocked_reasons };
+    }
+    resolve_matched_candidates(&matched_candidates, min_region, max_region)
+}
+
+/// Evaluates `db` against `table` with an explicit [`ClassifierIdentityContext`].
+pub fn classify_blind_table_with_context(
+    table: &BlindTable,
+    rom: Option<&[u8]>,
+    db: &MapClassifierDb,
+    identity_context: &ClassifierIdentityContext,
+) -> ClassificationDecision {
+    prepare_classifier_with_context(rom, db, identity_context.clone()).classify_detailed(table)
 }
 
 /// Evaluates `db` against `table` (and optional full `rom` bytes) and returns the
-/// highest-priority matching semantic proposal.
+/// highest-priority matching semantic proposal or explicit conflict/ambiguity outcome.
 pub fn classify_blind_table(
     table: &BlindTable,
     rom: Option<&[u8]>,
     db: &MapClassifierDb,
 ) -> Option<MapClassification> {
-    let is_builtin_db = db
-        .groups
-        .iter()
-        .any(|g| g.name == "Builtin Generic ECU Heuristics");
-    classify_with_cache(table, rom, db.groups.iter(), is_builtin_db, None)
+    let identity_context = match rom {
+        Some(bytes) => ClassifierIdentityContext::from_rom(bytes),
+        None => ClassifierIdentityContext::unknown(None),
+    };
+    match classify_blind_table_with_context(table, rom, db, &identity_context) {
+        ClassificationDecision::Matched(c)
+        | ClassificationDecision::Conflict(c)
+        | ClassificationDecision::Ambiguous(c) => Some(c),
+        ClassificationDecision::Unmatched { .. } => None,
+    }
 }

@@ -52,6 +52,13 @@ Every registered checksum algorithm in `crates/kivi-checksum` (`55` total engine
 - **Pre-Flash Interlock (`verify_and_prepare_checksums`):** In `src-tauri/src/flash_commands/ops.rs`, live hardware flashing reconciles superseded subsets (`reconcile_oem_reports`), permits additive Bosch co-layered repairs in inner-then-outer order (`are_reports_co_layered`), refuses unrelated ambiguous multi-family matches, cross re-verifies all families post-repair, and keeps live hardware write gated behind `Bench / Expert Write Unlock`.
 - **External Plugins (`src-tauri/src/commands/external_dll.rs` & `tools/winols_bridge/main.c`):** PE32 DLL scanning executes strictly zero plugin code (`external_dll.rs`). Open/unprotected `DefDLLProc` DLLs (via user-compiled bridge/Wine) and cross-platform CLI JSON plugins write isolated temp ROM copies (`0600` on Unix, RAII cleanup), enforce a `30s` hard timeout, and commit repaired slices only via `apply_repaired_slice_if_unchanged`; host-locked proprietary DLLs (`HostAuthRequired`) and UPX binaries (`PackedUpx`) are flagged and never bypassed.
 
+### 1.3 Seed-Key (`SecurityAccess 0x27`) Physical Hardware Validation Status (`0 / 12`)
+
+All **`12 / 12`** registered Seed-Key algorithms in [`crates/kivi-flashing/src/seed_key_registry.rs`](../../crates/kivi-flashing/src/seed_key_registry.rs) currently enforce **`verified_for_live_hardware: false`** and **have NOT been physically bench-tested or vehicle-verified on target ECU silicon**:
+
+- **Live Hardware Writes Fail-Closed:** Live `KernelSession` paths (`UdsHardwareKernelSession`, `HondaKLineKernelSession`, `RamKernelHardwareSession`) reject unverified Seed-Key writes before transmitting frames onto real transports.
+- **Offline Evidence vs. Physical Proof:** Only `vag_sa2` has external published known-answer vector (`KAT`) offline verification (`2/2` MIT vectors); `bosch_edc16` and `KawasakiKdsProtocol::calculate_kds_key` remain explicitly labeled simulated placeholders. Offline unit tests and virtual ECU loops do not authorize physical flashing. See [SEED_KEY_COMPREHENSIVE_AUDIT.md](../security/seed-key-audit/SEED_KEY_COMPREHENSIVE_AUDIT.md) and [SEED_KEY_WAVE_S2_EVIDENCE_REPORT.md](../security/seed-key-audit/SEED_KEY_WAVE_S2_EVIDENCE_REPORT.md).
+
 ---
 
 ## 2. Blind Auto V3 Benchmarks (Held-Out Legacy + Modern 2–8 MiB ECUs)

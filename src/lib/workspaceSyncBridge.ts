@@ -40,6 +40,7 @@ export type WorkspaceSyncEvent =
   | { type: 'update-map-scaling'; mapId: string; equation: string; sourceWindowId?: string }
   | { type: 'jump-waveform'; startAddr: number; endAddr: number; sourceWindowId?: string }
   | { type: 'diffs-updated'; diffs: DiffRegion[]; sourceWindowId?: string }
+  | { type: 'flush-session'; sourceWindowId?: string }
   | {
       type: 'rom-updated';
       checksumOk?: boolean;

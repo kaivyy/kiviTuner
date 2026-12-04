@@ -5,8 +5,10 @@ use kivi_win_setup::payload::{
     build_kivipkg_bytes, extract_payload_bytes, read_payload_manifest, PayloadError,
 };
 use kivi_win_setup::plan::{
-    detect_environment_with, validate_install_plan, InstallMode, InstallPlan,
+    detect_environment_with, is_forbidden_install_dir, resolve_initial_install_target,
+    targets_privileged_location, validate_install_plan, InstallMode, InstallPlan,
 };
+use kivi_win_setup::ui_html::render_installer_html;
 
 #[test]
 fn cli_parses_silent_nsis_and_unix_style_flags() {
@@ -152,6 +154,102 @@ fn validation_protects_drive_roots_and_checks_disk_space() {
     assert!(bad.requires_elevation);
 
     let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn cli_parses_update_and_wait_pid_and_rejects_invalid_pid() {
+    let parsed = CliArgs::parse(&[
+        "kiviTuner-setup.exe".into(),
+        "--update".into(),
+        "--wait-pid".into(),
+        "4242".into(),
+    ])
+    .expect("CLI should parse --update --wait-pid");
+    assert!(parsed.update_mode);
+    assert_eq!(parsed.wait_pid, Some(4242));
+
+    let eq_parsed = CliArgs::parse(&[
+        "kiviTuner-setup.exe".into(),
+        "/update".into(),
+        "--wait-pid=9876".into(),
+    ])
+    .expect("CLI should parse --wait-pid=");
+    assert!(eq_parsed.update_mode);
+    assert_eq!(eq_parsed.wait_pid, Some(9876));
+
+    assert!(CliArgs::parse(&["setup.exe".into(), "--wait-pid".into(), "0".into()]).is_err());
+    assert!(CliArgs::parse(&["setup.exe".into(), "--wait-pid=abc".into()]).is_err());
+}
+
+#[test]
+fn resolve_initial_install_target_preserves_existing_custom_and_system_dirs() {
+    let temp = tempfile_dir("target_resolve");
+    let custom_dir = PathBuf::from(r"D:\ECU\kiviTuner");
+    let user_env = detect_environment_with(
+        Some(custom_dir.join("kiviTuner.exe")),
+        temp.join("Roaming/com.kivituner.app"),
+        temp.join("Local/com.kivituner.app"),
+        true,
+        "0.1.7",
+        "x64",
+        true,
+        10_000_000,
+    );
+    assert_eq!(
+        resolve_initial_install_target(&user_env, None, None, true, false),
+        (InstallMode::CurrentUser, custom_dir.clone())
+    );
+    assert_eq!(
+        resolve_initial_install_target(&user_env, None, None, false, false),
+        (InstallMode::CurrentUser, user_env.default_user_dir.clone())
+    );
+
+    let sys_dir = PathBuf::from(r"C:\Program Files\kiviTuner Custom");
+    let sys_env = detect_environment_with(
+        Some(sys_dir.join("kiviTuner.exe")),
+        temp.join("Roaming/com.kivituner.app"),
+        temp.join("Local/com.kivituner.app"),
+        false,
+        "0.1.7",
+        "x64",
+        true,
+        10_000_000,
+    );
+    assert_eq!(
+        resolve_initial_install_target(&sys_env, None, None, true, false),
+        (InstallMode::AllUsers, sys_dir)
+    );
+
+    let _ = std::fs::remove_dir_all(&temp);
+}
+
+#[test]
+fn rendered_installer_html_styles_dark_scrollbars_and_supports_update_mode() {
+    let html = render_installer_html(r#"{"update_mode":true,"env":{"payload_version":"0.1.7"}}"#);
+    assert!(html.contains("color-scheme: dark;"));
+    assert!(html.contains("--scroll-track: #080F1A;"));
+    assert!(html.contains("@supports not selector(::-webkit-scrollbar)"));
+    assert!(html.contains("*::-webkit-scrollbar-button"));
+    assert!(html.contains("autoLaunchTimerId"));
+    assert!(html.contains("updateMode"));
+}
+
+#[test]
+fn forbidden_and_privileged_path_checks_cover_non_c_windows_drives() {
+    assert!(is_forbidden_install_dir(r"D:\"));
+    assert!(is_forbidden_install_dir(r"D:\Windows"));
+    assert!(is_forbidden_install_dir(r"E:\Windows\System32"));
+    assert!(is_forbidden_install_dir(r"F:\Program Files"));
+    assert!(is_forbidden_install_dir(r"G:\Program Files (x86)"));
+    assert!(is_forbidden_install_dir(r"D:\Users"));
+    assert!(!is_forbidden_install_dir(r"D:\Apps\kiviTuner"));
+    assert!(!is_forbidden_install_dir(r"E:\Program Files\kiviTuner"));
+
+    assert!(targets_privileged_location(r"D:\Windows\Subdir"));
+    assert!(targets_privileged_location(r"D:\ProgramData\kiviTuner"));
+    assert!(targets_privileged_location(r"E:\Program Files\kiviTuner"));
+    assert!(!targets_privileged_location(r"D:\Games\kiviTuner"));
+    assert!(!targets_privileged_location(r"C:\Users\dev\AppData\Local\Programs\kiviTuner"));
 }
 
 fn tempfile_dir(prefix: &str) -> PathBuf {

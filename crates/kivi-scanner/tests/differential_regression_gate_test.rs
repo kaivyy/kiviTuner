@@ -6,7 +6,7 @@ use common::diff_bench::{
 };
 use common::synthetic_kp::{build_kp_v2, build_kp_v3, SynthKpAxis, SynthKpMap};
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{AxisDef, AxisSource, Definitions, MapDef, Scaling};
+use kivi_defs::model::{AxisDef, AxisProvenance, AxisSource, Definitions, MapDef, Scaling};
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::blind_v3::{discover_blind_v3, BlindV3ScanOptions};
 use kivi_scanner::rule_distiller::a2l_to_definitions;
@@ -124,6 +124,7 @@ fn build_synthetic_rh850_fixture() -> (Vec<u8>, Definitions, PairProvenance) {
                     decimals: 0,
                 },
                 source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
                 ..Default::default()
             }),
             y_axis: Some(AxisDef {
@@ -137,6 +138,7 @@ fn build_synthetic_rh850_fixture() -> (Vec<u8>, Definitions, PairProvenance) {
                     decimals: 0,
                 },
                 source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
                 ..Default::default()
             }),
             ..Default::default()
@@ -194,6 +196,7 @@ fn build_synthetic_rh850_fixture() -> (Vec<u8>, Definitions, PairProvenance) {
                     decimals: 0,
                 },
                 source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
                 ..Default::default()
             }),
             y_axis: None,
@@ -337,6 +340,7 @@ fn ci_a2l_and_kp_15dim_differential_gate() {
                         decimals: 2,
                     },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -350,6 +354,7 @@ fn ci_a2l_and_kp_15dim_differential_gate() {
                         decimals: 1,
                     },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -380,6 +385,7 @@ fn ci_a2l_and_kp_15dim_differential_gate() {
                         decimals: 2,
                     },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 y_axis: Some(AxisDef {
@@ -393,6 +399,7 @@ fn ci_a2l_and_kp_15dim_differential_gate() {
                         decimals: 1,
                     },
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -626,6 +633,7 @@ fn ci_mismatch_localization_reports_ecu_dim_addr_and_cell() {
                 decimals: 0,
             },
             source: AxisSource::InternalPure,
+            provenance: AxisProvenance::RomBacked,
             ..Default::default()
         }),
         y_axis: Some(AxisDef {
@@ -639,6 +647,7 @@ fn ci_mismatch_localization_reports_ecu_dim_addr_and_cell() {
                 decimals: 0,
             },
             source: AxisSource::InternalPure,
+            provenance: AxisProvenance::RomBacked,
             ..Default::default()
         }),
         ..Default::default()
@@ -806,31 +815,41 @@ fn local_corpus_confirmed_15dim_differential_gate() {
         tokens: &'static [&'static str],
         min_tier_raw: usize,
     }
+    let Some(ecu_db) = std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let ecu_root = Path::new(&ecu_db);
     let cases = [
         LocalCase {
             label: "Suzuki_Hayabusa_32990_48L20_EU",
             family: "Denso RH850 LE",
-            bin: "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin",
-            xdf: "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf",
+            bin: "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin",
+            xdf: "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf",
             tokens: &["32990-48L2"],
             min_tier_raw: 480,
         },
         LocalCase {
             label: "Suzuki_Hayabusa_5JCZSNC0",
             family: "Denso SuperH / RH850",
-            bin: "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin",
-            xdf: "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf",
+            bin: "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin",
+            xdf: "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf",
             tokens: &["32920", "16"],
             min_tier_raw: 507,
         },
     ];
 
     for c in cases {
-        if !Path::new(c.bin).exists() || !Path::new(c.xdf).exists() {
+        let bin_path = ecu_root.join(c.bin);
+        let xdf_path = ecu_root.join(c.xdf);
+        if !bin_path.exists() || !xdf_path.exists() {
             continue;
         }
-        let rom = std::fs::read(c.bin).unwrap();
-        let xdf_bytes = std::fs::read(c.xdf).unwrap();
+        let rom = std::fs::read(&bin_path).unwrap();
+        let xdf_bytes = std::fs::read(&xdf_path).unwrap();
         let gt_defs = parse_xdf_full_bytes(&xdf_bytes).unwrap();
         let prov = verify_pair_provenance(
             c.label, c.family, &rom, "XDF", &xdf_bytes, &gt_defs, c.tokens,
@@ -863,12 +882,11 @@ fn local_corpus_confirmed_15dim_differential_gate() {
     }
 
     // Verify known cross-variant sibling XDF is kept strictly separated as Mismatch.
-    let mismatch_xdf = "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/Suzuki-GSXR1300-32910-10LX0.xdf";
-    let eu_bin =
-        "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin";
-    if Path::new(mismatch_xdf).exists() && Path::new(eu_bin).exists() {
-        let rom = std::fs::read(eu_bin).unwrap();
-        let xb = std::fs::read(mismatch_xdf).unwrap();
+    let mismatch_xdf = ecu_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/Suzuki-GSXR1300-32910-10LX0.xdf");
+    let eu_bin = ecu_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin");
+    if mismatch_xdf.exists() && eu_bin.exists() {
+        let rom = std::fs::read(&eu_bin).unwrap();
+        let xb = std::fs::read(&mismatch_xdf).unwrap();
         let defs = parse_xdf_full_bytes(&xb).unwrap();
         let prov = verify_pair_provenance(
             "32910-10LX0_on_48L20",

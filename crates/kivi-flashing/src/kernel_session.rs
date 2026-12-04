@@ -57,6 +57,8 @@ pub enum KernelError {
     NegativeResponse(u8),
     /// The restore to stock OS failed. This is the dangerous one.
     RestoreFailed(String),
+    /// Protocol or framing parameter error (e.g. length/address overflow).
+    Protocol(String),
 }
 
 impl std::fmt::Display for KernelError {
@@ -71,6 +73,7 @@ impl std::fmt::Display for KernelError {
             }
             KernelError::NegativeResponse(nrc) => write!(f, "negative response code {nrc:#04x}"),
             KernelError::RestoreFailed(m) => write!(f, "failed to restore stock OS: {m}"),
+            KernelError::Protocol(msg) => f.write_str(msg),
         }
     }
 }

@@ -13,12 +13,40 @@ pub enum PatchStatus {
     OutOfBounds { entry_index: usize, address: usize },
 }
 
+/// Policy requirement tier for declared definition byte signatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureRequirement {
+    Required,
+    OptionalAdvisory,
+    #[default]
+    Absent,
+    UnsupportedOrUnrecognized,
+}
+
+/// Evaluation outcome for declared definition byte signatures against ROM bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SignatureEvaluation {
+    Matched,
+    Failed,
+    NotEvaluated,
+    #[default]
+    NotApplicable,
+}
+
 /// Summary of checking `<XDFPATCH>` Default Def Signatures against a binary ROM image.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignatureMatchResult {
     pub has_signatures: bool,
     pub matched: bool,
     pub matched_patch_names: Vec<String>,
+    #[serde(default)]
+    pub requirement: SignatureRequirement,
+    #[serde(default)]
+    pub evaluation: SignatureEvaluation,
+    #[serde(default)]
+    pub unsupported_reasons: Vec<String>,
 }
 
 fn entry_is_applied(slice: &[u8], patch_data: &[u8], base_data: &[u8], op: PatchEntryOp) -> bool {
@@ -211,35 +239,93 @@ pub fn apply_patch_safe(rom: &[u8], patch: &PatchDef, revert: bool) -> Result<Ve
     Ok(out)
 }
 
-/// Checks whether a ROM matches any `Default Def Signature` patch in `defs`.
-pub fn match_default_def_signatures(rom: &[u8], defs: &Definitions) -> SignatureMatchResult {
-    let sig_patches: Vec<&PatchDef> = defs
+/// Checks whether a ROM matches any `Default Def Signature` patch in `defs` using explicit
+/// `advisory_mode` vs default Phase 1D.1 `Required` enforcement, isolating malformed or bitwise
+/// signature patches into `(UnsupportedOrUnrecognized, NotEvaluated)`.
+pub fn match_default_def_signatures_with_policy(
+    rom: &[u8],
+    defs: &Definitions,
+    advisory_mode: bool,
+) -> SignatureMatchResult {
+    let all_default_sigs: Vec<&PatchDef> = defs
         .patches
         .iter()
-        .filter(|p| p.is_default_signature && !p.entries.is_empty())
+        .filter(|p| p.is_default_signature)
         .collect();
-    if sig_patches.is_empty() {
+    if all_default_sigs.is_empty() {
         return SignatureMatchResult::default();
     }
+
+    let mut unsupported_reasons = Vec::new();
+    let mut evaluable: Vec<&PatchDef> = Vec::new();
+    for patch in &all_default_sigs {
+        if patch.entries.is_empty() {
+            unsupported_reasons.push(format!(
+                "Default Def Signature patch '{}' has 0 entries",
+                patch.name
+            ));
+            continue;
+        }
+        let has_empty_or_bitwise = patch
+            .entries
+            .iter()
+            .any(|e| e.patch_data.is_empty() || e.op != PatchEntryOp::Overwrite);
+        if has_empty_or_bitwise {
+            unsupported_reasons.push(format!(
+                "Default Def Signature patch '{}' uses empty data or non-Overwrite bitwise op",
+                patch.name
+            ));
+            continue;
+        }
+        evaluable.push(patch);
+    }
+
+    if evaluable.is_empty() {
+        return SignatureMatchResult {
+            has_signatures: false,
+            matched: false,
+            matched_patch_names: Vec::new(),
+            requirement: SignatureRequirement::UnsupportedOrUnrecognized,
+            evaluation: SignatureEvaluation::NotEvaluated,
+            unsupported_reasons,
+        };
+    }
+
     let mut matched_names = Vec::new();
-    for patch in &sig_patches {
+    for patch in &evaluable {
         let matches = patch.entries.iter().all(|e| {
             let Some(end) = e.address.checked_add(e.patch_data.len()) else {
                 return false;
             };
-            end <= rom.len()
-                && !e.patch_data.is_empty()
-                && rom[e.address..end] == e.patch_data[..]
+            end <= rom.len() && rom[e.address..end] == e.patch_data[..]
         });
         if matches {
             matched_names.push(patch.name.clone());
         }
     }
+
+    let matched = !matched_names.is_empty();
     SignatureMatchResult {
         has_signatures: true,
-        matched: !matched_names.is_empty(),
+        matched,
         matched_patch_names: matched_names,
+        requirement: if advisory_mode {
+            SignatureRequirement::OptionalAdvisory
+        } else {
+            SignatureRequirement::Required
+        },
+        evaluation: if matched {
+            SignatureEvaluation::Matched
+        } else {
+            SignatureEvaluation::Failed
+        },
+        unsupported_reasons,
     }
+}
+
+/// Checks whether a ROM matches any `Default Def Signature` patch in `defs` (default `Required` policy).
+pub fn match_default_def_signatures(rom: &[u8], defs: &Definitions) -> SignatureMatchResult {
+    match_default_def_signatures_with_policy(rom, defs, false)
 }
 
 #[cfg(test)]

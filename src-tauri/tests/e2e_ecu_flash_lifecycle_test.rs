@@ -307,18 +307,27 @@ impl Device for VirtualUdsEcuDevice {
         self.0.lock().unwrap().connected
     }
     fn is_mock(&self) -> bool {
-        false
+        // Explicit in-memory simulator double; never masquerades as validated physical hardware.
+        true
     }
 }
 
 fn load_real_keihin_or_fixture() -> (Vec<u8>, bool) {
-    let real = Path::new(
-        "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin",
-    );
-    if real.exists() {
-        return (std::fs::read(real).expect("read real MKH ROM"), true);
+    if let Some(real) = std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|root| Path::new(&root).join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin"))
+        .filter(|p| p.exists())
+    {
+        return (std::fs::read(&real).expect("read real MKH ROM"), true);
     }
     let mut synthetic = vec![0xFFu8; 0x80000];
+    // Populate realistic non-FF code/calibration pattern so dump integrity never rejects a >98% blank image,
+    // while keeping the Keihin FF trailer around (len - 16..len) intact.
+    for (i, byte) in synthetic[0x1000..0x40000].iter_mut().enumerate() {
+        *byte = ((i.wrapping_mul(31) ^ (i >> 8).wrapping_mul(17) ^ 0x5A) & 0xFE) as u8;
+    }
     synthetic[0x100..0x108].copy_from_slice(b"MKHF204\0");
     for i in 0..64u8 {
         synthetic[0x20000 + i as usize] = 40u8.saturating_add(i);
@@ -339,7 +348,10 @@ fn attach_virtual_uds(
     let shared = SharedDevice::new(Box::new(dev));
     let session = UdsHardwareKernelSession::new(shared.clone(), rom_len).with_seed_key(algo, 0);
     flash_state.attach_custom_transport(Box::new(shared), Box::new(session), TransportChoice::J2534);
-    flash_state.set_experimental_write_unlocked(true);
+    assert!(
+        !flash_state.is_experimental_write_unlocked(),
+        "live hardware write unlock must remain disabled by default during virtual ECU simulation"
+    );
 }
 
 #[test]

@@ -1,5 +1,11 @@
 import React from 'react';
-import type { CellDisplayMode, HeatmapTableHandle, SelectionRange, TablePalette } from '../components/editor';
+import {
+  formatScalarWriteErrorMessage,
+  type CellDisplayMode,
+  type HeatmapTableHandle,
+  type SelectionRange,
+  type TablePalette,
+} from '../components/editor';
 import type { MenuBarCallbacks } from '../components/layout';
 import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 import type { CommandPaletteAction } from '../components/workspace/CommandPalette';
@@ -99,7 +105,12 @@ export function buildAppPaletteActions({
         onSaveRom: (saveAs) => void handleSaveRom(saveAs),
         onCreateMap: () =>
           setMapPropsModal({ open: true, mode: 'create', map: null, preset: 'table' }),
-        onRevertToOriginal: () => void handleRevertToOriginal(null),
+        onRevertToOriginal: () => {
+          void handleRevertToOriginal(null).catch((err: unknown) => {
+            console.error('Revert failed:', err);
+            notify(formatScalarWriteErrorMessage(err), 'warning');
+          });
+        },
         onUndo: () => void undoEdit(),
         onRedo: () => void redoEdit(),
         onOpenHex: handleOpenHexTab,
@@ -138,6 +149,7 @@ export interface BuildAppMenuCallbacksParams {
   handleOpenRecentRom: (entryId: string) => Promise<void>;
   clearRecentRoms: MapStoreState['clearRecentRoms'];
   handleOpenDiff: () => void;
+  handleOpenMultiRomCompare?: () => void;
   setDiffRegions: React.Dispatch<React.SetStateAction<DiffRegion[]>>;
   handleSaveRom: (forcePicker?: boolean) => Promise<void>;
   handleExportCsv: () => void;
@@ -177,7 +189,7 @@ export interface BuildAppMenuCallbacksParams {
   handleRunScanner: () => Promise<void>;
   setScannerSensitivity: React.Dispatch<React.SetStateAction<'strict' | 'balanced' | 'aggressive'>>;
   setDetectedCandidates: React.Dispatch<React.SetStateAction<DetectedMapCandidate[]>>;
-  handleQuickDiff: () => Promise<void>;
+  handleQuickDiff: (target?: 'base' | 'stage1') => Promise<void>;
   handleExtractAllDiffTables: (regions: DiffRegion[]) => Promise<void>;
   verifyChecksum: MapStoreState['verifyChecksum'];
   fixChecksum: MapStoreState['fixChecksum'];
@@ -197,6 +209,7 @@ export interface BuildAppMenuCallbacksParams {
   stopRecording: TelemetryState['stopRecording'];
   handleExportLogCsv: () => Promise<void>;
   setIsFlashPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
+  setFlashPanelTab?: React.Dispatch<React.SetStateAction<'flash' | 'diagnostics'>>;
   setIsCatalogueOpen: React.Dispatch<React.SetStateAction<boolean>>;
 }
 
@@ -213,6 +226,7 @@ export function buildAppMenuCallbacks({
   handleOpenRecentRom,
   clearRecentRoms,
   handleOpenDiff,
+  handleOpenMultiRomCompare,
   setDiffRegions,
   handleSaveRom,
   handleExportCsv,
@@ -265,6 +279,7 @@ export function buildAppMenuCallbacks({
   stopRecording,
   handleExportLogCsv,
   setIsFlashPanelOpen,
+  setFlashPanelTab,
   setIsCatalogueOpen,
 }: BuildAppMenuCallbacksParams): MenuBarCallbacks {
   return {
@@ -275,7 +290,13 @@ export function buildAppMenuCallbacks({
       clearRecentRoms();
       notify('Cleared recent ROM list');
     },
-    onReferenceSlot: handleOpenDiff,
+    onReferenceSlot: (slot) => {
+      if (slot === 2 && handleOpenMultiRomCompare) {
+        handleOpenMultiRomCompare();
+        return;
+      }
+      handleOpenDiff();
+    },
     onClearReferences: () => {
       setDiffRegions([]);
       notify('Cleared diff comparison regions');
@@ -319,7 +340,12 @@ export function buildAppMenuCallbacks({
         notify(c ? `Committed snapshot #${c.id} (${c.delta_count} byte deltas)` : 'Load a ROM to commit a snapshot')
       );
     },
-    onRollbackProject: () => void handleRevertToOriginal(null),
+    onRollbackProject: () => {
+      void handleRevertToOriginal(null).catch((err: unknown) => {
+        console.error('Revert failed:', err);
+        notify(formatScalarWriteErrorMessage(err), 'warning');
+      });
+    },
     onViewLedger: () => {
       closeOverlayDrawersIfCompact();
       setRightPanel('inspector');
@@ -356,7 +382,9 @@ export function buildAppMenuCallbacks({
     onScannerSensitivityChange: (s) => setScannerSensitivity(s),
     onClearScanner: () => setDetectedCandidates([]),
     onOpenDiffModal: handleOpenDiff,
-    onQuickDiff: handleQuickDiff,
+    onQuickDiff: (target) => {
+      void handleQuickDiff(target);
+    },
     onExtractDiffs: () =>
       handleExtractAllDiffTables(diffRegions.filter((d) => d.classification.type === 'Table2D')),
     onVerifyChecksum: () => verifyChecksum(),
@@ -397,16 +425,19 @@ export function buildAppMenuCallbacks({
     onReadEcuId: () => {
       setFocusedRailItem('flash');
       closeOverlayDrawersIfCompact();
+      setFlashPanelTab?.('diagnostics');
       void openToolOrFloating('flash', () => setIsFlashPanelOpen(true));
     },
     onReadFlash: () => {
       setFocusedRailItem('flash');
       closeOverlayDrawersIfCompact();
+      setFlashPanelTab?.('flash');
       void openToolOrFloating('flash', () => setIsFlashPanelOpen(true));
     },
     onWriteFlash: () => {
       setFocusedRailItem('flash');
       closeOverlayDrawersIfCompact();
+      setFlashPanelTab?.('flash');
       void openToolOrFloating('flash', () => setIsFlashPanelOpen(true));
     },
     onOpenCatalogue: () => void openToolOrFloating('catalogue', () => setIsCatalogueOpen(true)),

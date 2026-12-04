@@ -6,6 +6,7 @@ import {
   type OlsProjectSummary,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type { AdxSummary } from '../../../lib/workbenchBridge';
+import { isDesktopApp } from '../../../lib/tauriBridge';
 import { hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
 import { useMapStore } from '../../../stores/useMapStore';
 import type { MapDef } from '../../../types/kivi';
@@ -61,7 +62,8 @@ export const DefinitionsExtraSummaries: React.FC<DefinitionsExtraSummariesProps>
             <button
               type="button"
               onClick={() => {
-                const finalMaps = rom ? hydrateMapsAxesFromRom(csvXdfMaps, rom) : csvXdfMaps;
+                const finalMaps =
+                  !isDesktopApp() && rom ? hydrateMapsAxesFromRom(csvXdfMaps, rom) : csvXdfMaps;
                 onAddMaps(finalMaps, true);
                 onInfo(`Imported ${finalMaps.length} CSV/TSV definition(s).`);
               }}

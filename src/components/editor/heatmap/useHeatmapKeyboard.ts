@@ -9,6 +9,10 @@ export interface UseHeatmapKeyboardParams {
   isSetConstantOpen: boolean;
   editingCell: { r: number; c: number; value: string } | null;
   readOnly: boolean;
+  conversionError?: string | null;
+  displayMode?: 'engineering' | 'raw_hex' | 'raw_dec' | 'delta' | 'percent_delta';
+  onStartCellEdit?: (r: number, c: number, currentVal: number) => void;
+  onGuardEngineeringAction?: () => boolean;
   numRows: number;
   dispRows: number;
   dispCols: number;
@@ -50,6 +54,10 @@ export function useHeatmapKeyboard({
   isSetConstantOpen,
   editingCell,
   readOnly,
+  conversionError = null,
+  displayMode = 'engineering',
+  onStartCellEdit,
+  onGuardEngineeringAction,
   numRows,
   dispRows,
   dispCols,
@@ -130,8 +138,12 @@ export function useHeatmapKeyboard({
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       if (readOnly) return;
-      if (e.shiftKey) setIsPasteSpecialOpen(true);
-      else handlePasteTSV();
+      if (e.shiftKey) {
+        if (conversionError && onGuardEngineeringAction?.()) return;
+        setIsPasteSpecialOpen(true);
+      } else {
+        handlePasteTSV();
+      }
       return;
     }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
@@ -152,6 +164,7 @@ export function useHeatmapKeyboard({
     if (e.key === '=' && noModifier && !e.shiftKey) {
       e.preventDefault();
       if (readOnly) return;
+      if (conversionError && onGuardEngineeringAction?.()) return;
       const target = cursorCell || anchorCell || { r: activeSelection.minR, c: activeSelection.minC };
       const currentVal = matrix[target.r]?.[target.c] ?? 0;
       setConstantInput(currentVal.toFixed(decimals));
@@ -161,6 +174,7 @@ export function useHeatmapKeyboard({
     if (e.key === '*') {
       e.preventDefault();
       if (readOnly) return;
+      if (conversionError && onGuardEngineeringAction?.()) return;
       setPasteSpecialMode('multiply');
       setIsPasteSpecialOpen(true);
       return;
@@ -213,19 +227,32 @@ export function useHeatmapKeyboard({
     if (noModifier && (e.key.toLowerCase() === 'p' || e.key === '%')) {
       e.preventDefault();
       if (readOnly) return;
+      if (conversionError && onGuardEngineeringAction?.()) return;
       setIsPercentModalOpen(true);
       return;
     }
     if (e.key === 'Enter') {
       e.preventDefault();
       if (readOnly) return;
+      if (
+        conversionError &&
+        displayMode !== 'raw_hex' &&
+        displayMode !== 'raw_dec' &&
+        onGuardEngineeringAction?.()
+      ) {
+        return;
+      }
       const target = cursorCell || anchorCell || { r: activeSelection.minR, c: activeSelection.minC };
       const currentVal = matrix[target.r]?.[target.c] ?? 0;
-      setEditingCell({
-        r: target.r,
-        c: target.c,
-        value: formatInitialEditValue(target.r, target.c, currentVal),
-      });
+      if (onStartCellEdit) {
+        onStartCellEdit(target.r, target.c, currentVal);
+      } else {
+        setEditingCell({
+          r: target.r,
+          c: target.c,
+          value: formatInitialEditValue(target.r, target.c, currentVal),
+        });
+      }
       return;
     }
 

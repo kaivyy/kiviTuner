@@ -27,7 +27,9 @@ import {
   bridgeParseAdxDefinition,
   bridgeParseDelimitedXdf,
 } from '../../../lib/workbenchBridge';
-import { exportDefinitions } from '../../../lib/exportHelpers';
+import { exportDefinitions, downloadBlob } from '../../../lib/exportHelpers';
+import { bridgeExportOlsProject } from '../../../lib/bridge/projectBridge';
+import { isDesktopApp } from '../../../lib/tauriBridge';
 import { definitionsToWorkspaceMaps, hydrateMapsAxesFromRom, parseXdfFull } from '../../../lib/xdfParser';
 import { DefinitionsExtraSummaries } from './DefinitionsExtraSummaries';
 import { XdfMergeControls } from './XdfMergeControls';
@@ -308,10 +310,16 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                       ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
                       : await bridgeExportKpAr('kiviTuner', storeMaps);
                   if (!text) {
+                    const effectiveRom = rom ?? useMapStore.getState().romData;
+                    const effectiveRomSize = romSize || effectiveRom?.length || 0;
+                    const exportMaps =
+                      fmt === 'xdf' && !isDesktopApp() && effectiveRom
+                        ? hydrateMapsAxesFromRom(storeMaps, effectiveRom)
+                        : storeMaps;
                     text = exportDefinitions(
-                      storeMaps,
+                      exportMaps,
                       fmt,
-                      romSize || rom?.length || 0,
+                      effectiveRomSize,
                       fmt === 'xdf'
                         ? {
                             header: xdfHeaderMeta ?? undefined,
@@ -342,6 +350,45 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               <span>Export .{fmt}</span>
             </button>
           ))}
+          <button
+            type="button"
+            data-testid="btn-export-ols-project"
+            disabled={extraBusy || !hasRom}
+            onClick={() =>
+              void (async () => {
+                setExtraBusy(true);
+                setExtraError(null);
+                try {
+                  const bytes = await bridgeExportOlsProject({
+                    make: olsSummary?.make || undefined,
+                    model: olsSummary?.model || undefined,
+                    ecuName: olsSummary?.ecu_name || undefined,
+                    hwNumber: olsSummary?.hw_number || undefined,
+                    swNumber: olsSummary?.sw_number || undefined,
+                    baseAddress: baseOffset || undefined,
+                  });
+                  if (!bytes) {
+                    setExtraError(
+                      'Exporting WinOLS .ols projects requires the kiviTuner desktop application.'
+                    );
+                    return;
+                  }
+                  const buf = new Uint8Array(bytes.byteLength);
+                  buf.set(bytes);
+                  downloadBlob(new Blob([buf], { type: 'application/octet-stream' }), 'kivituner_export.ols');
+                  onInfo(`Exported WinOLS project (${bytes.length.toLocaleString()} bytes) as kivituner_export.ols.`);
+                } catch (err) {
+                  setExtraError(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setExtraBusy(false);
+                }
+              })()
+            }
+            className="flex items-center gap-1 rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-1 text-[10px] font-medium text-kiviInk hover:border-kiviAccent disabled:opacity-40"
+          >
+            <Download className="h-3 w-3 text-kiviAccent" />
+            <span>Export .ols</span>
+          </button>
         </div>
       </div>
 
@@ -540,7 +587,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               Import Filtered ({filteredA2l.length})
             </button>
           </div>
-          <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
+          <div className="max-h-56 overflow-auto rounded border border-kiviBorder">
             <table className="w-full text-left font-sans text-[10px]">
               <thead className="bg-kiviSurface text-kiviMuted">
                 <tr>
@@ -624,7 +671,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               Import Filtered ({filteredDamos.length})
             </button>
           </div>
-          <div className="max-h-56 overflow-y-auto rounded border border-kiviBorder">
+          <div className="max-h-56 overflow-auto rounded border border-kiviBorder">
             <table className="w-full text-left font-sans text-[10px]">
               <thead className="bg-kiviSurface text-kiviMuted">
                 <tr>
@@ -680,7 +727,30 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               xdfSummary.flags.length > 0) && (
               <button
                 type="button"
+                disabled={extraBusy}
                 onClick={() => {
+                  const seq = ++opSeqRef.current;
+                  setExtraError(null);
+                  if (isDesktopApp() && useMapStore.getState().romLoaded && defText.trim()) {
+                    setExtraBusy(true);
+                    void useMapStore
+                      .getState()
+                      .loadXdfString(defText)
+                      .then((loaded) => {
+                        if (seq !== opSeqRef.current) return;
+                        onInfo(
+                          `Loaded ${loaded.length} XDF items via Safety Gate (${xdfSummary.patches.length} patch(es), ${xdfSummary.checksums.length} checksum(s)).`
+                        );
+                      })
+                      .catch((err) => {
+                        if (seq !== opSeqRef.current) return;
+                        setExtraError(err instanceof Error ? err.message : String(err));
+                      })
+                      .finally(() => {
+                        if (seq === opSeqRef.current) setExtraBusy(false);
+                      });
+                    return;
+                  }
                   let parsedXdf: ReturnType<typeof parseXdfFull> | null = null;
                   let extMeta: Parameters<ReturnType<typeof useMapStore.getState>['setXdfMetadata']>[3];
                   try {
@@ -703,7 +773,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                     checksums: xdfSummary.checksums,
                     functions: parsedXdf?.functions ?? [],
                   });
-                  const finalMaps = rom ? hydrateMapsAxesFromRom(rawMaps, rom) : rawMaps;
+                  const finalMaps = !isDesktopApp() && rom ? hydrateMapsAxesFromRom(rawMaps, rom) : rawMaps;
                   useMapStore
                     .getState()
                     .setXdfMetadata(xdfSummary.patches, xdfSummary.checksums, parsedXdf?.functions, extMeta);
@@ -712,7 +782,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                     `Loaded ${finalMaps.length} XDF items, ${xdfSummary.patches.length} patch(es), ${xdfSummary.checksums.length} checksum(s).`
                   );
                 }}
-                className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent"
+                className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 py-1 text-kiviAccent disabled:opacity-40"
               >
                 Load Maps ({xdfSummary.maps.length + xdfSummary.constants.length + xdfSummary.flags.length})
               </button>

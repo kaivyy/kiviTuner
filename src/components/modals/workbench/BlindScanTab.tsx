@@ -1,5 +1,8 @@
 import React from 'react';
 import type { MapDef } from '../../../types/kivi';
+import { isAcceptedClassification } from '../../../lib/ruleMatchingContract';
+import { useMapStore } from '../../../stores/useMapStore';
+import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../../common/EvidenceProvenanceDrawer';
 import { blindTableToMapDef, type ClassifiedBlindEntry } from '../calibrationWorkbenchController';
 
 export interface BlindScanTabProps {
@@ -40,6 +43,8 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
   onInfo,
 }) => {
   const [visibleLimit, setVisibleLimit] = React.useState(150);
+  const [expandedRowKey, setExpandedRowKey] = React.useState<string | null>(null);
+  const executionMode = useMapStore((s) => s.executionMode);
   const shownResults = blindResults.slice(0, visibleLimit);
 
   return (
@@ -150,8 +155,11 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                   ? 'f32'
                   : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
               const dimKind = t.is_curve || t.rows <= 1 ? '1D' : '2D';
+              const rowKey = `${t.address}-${idx}`;
+              const isProvOpen = expandedRowKey === rowKey;
               return (
-              <tr key={idx} className="border-t border-kiviBorder">
+              <React.Fragment key={rowKey}>
+              <tr className="border-t border-kiviBorder">
                 <td className="px-2 py-1.5 text-kiviAccent">
                   0x{t.address.toString(16).toUpperCase()}
                 </td>
@@ -174,7 +182,41 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                   </div>
                 </td>
                 <td className="px-2 py-1.5">
-                  {entry.classification ? (
+                  {entry.classification?.status === 'conflict' ? (
+                    <div
+                      className="space-y-0.5"
+                      title={[
+                        entry.classification.rationale,
+                        entry.classification.competing_rule_ids?.length
+                          ? `Competing: ${entry.classification.competing_rule_ids.join(', ')}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' | ')}
+                    >
+                      <span className="rounded border border-red-500/50 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-400">
+                        Conflict: {entry.classification.role_name}
+                      </span>
+                      <div className="text-[10px] text-kiviMuted">{t.label}</div>
+                    </div>
+                  ) : entry.classification?.status === 'ambiguous' ? (
+                    <div
+                      className="space-y-0.5"
+                      title={[
+                        entry.classification.rationale,
+                        entry.classification.competing_rule_ids?.length
+                          ? `Competing: ${entry.classification.competing_rule_ids.join(', ')}`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' | ')}
+                    >
+                      <span className="rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
+                        Ambiguous: {entry.classification.role_name}
+                      </span>
+                      <div className="text-[10px] text-kiviMuted">{t.label}</div>
+                    </div>
+                  ) : isAcceptedClassification(entry.classification) && entry.classification ? (
                     <div>
                       <span className="rounded border border-kiviWarn/40 bg-kiviWarn/15 px-1.5 py-0.5 text-[10px] text-kiviWarn">
                         {entry.classification.role_name}
@@ -184,21 +226,52 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                   ) : (
                     <span className="text-kiviMuted">{t.label}</span>
                   )}
+                  {entry.confirmation && (
+                    <div className="mt-1">
+                      <MapConfirmationBadge outcome={entry.confirmation.outcome} compact />
+                    </div>
+                  )}
                 </td>
                 <td className="px-2 py-1.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const m = blindTableToMapDef(entry, idx);
-                      onAddMaps([m], true);
-                      onSelectMap(m.id);
-                    }}
-                    className="rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent"
-                  >
-                    Open Map
-                  </button>
+                  <div className="flex flex-wrap gap-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const m = blindTableToMapDef(entry, idx);
+                        onAddMaps([m], true);
+                        onSelectMap(m.id);
+                      }}
+                      className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px] text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    >
+                      Open Map
+                    </button>
+                    {entry.confirmation && (
+                      <button
+                        type="button"
+                        data-testid={`btn-workbench-blind-provenance-${idx}`}
+                        aria-expanded={isProvOpen}
+                        onClick={() => setExpandedRowKey((prev) => (prev === rowKey ? null : rowKey))}
+                        className="cursor-pointer rounded border border-kiviBorder/70 bg-kiviBg px-2 py-0.5 text-[10px] text-kiviSecondary hover:border-kiviAccent hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                      >
+                        {isProvOpen ? 'Hide' : 'Provenance'}
+                      </button>
+                    )}
+                  </div>
                 </td>
               </tr>
+              {entry.confirmation && isProvOpen && (
+                <tr className="border-t border-kiviBorder/60 bg-kiviBg">
+                  <td colSpan={5} className="p-2">
+                    <EvidenceProvenanceDrawer
+                      title={entry.confirmation.map_name || t.label}
+                      subtitle={`0x${t.address.toString(16).toUpperCase()} (${t.rows}x${t.cols})`}
+                      mapReport={entry.confirmation}
+                      executionMode={executionMode}
+                    />
+                  </td>
+                </tr>
+              )}
+              </React.Fragment>
               );
             })}
           </tbody>

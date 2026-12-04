@@ -258,8 +258,15 @@ fn hardware_verification_matrix_and_experimental_unlock_behave_honestly() {
     assert!(get_experimental_write_unlock_inner(&state));
     assert!(!set_experimental_write_unlock_inner(false, &state));
 
-    assert!(is_seed_key_verified_for_live("bosch_me7"));
+    assert!(!is_seed_key_verified_for_live("bosch_me7"));
     assert!(!is_seed_key_verified_for_live("bosch_edc16"));
+    for info in kivi_flashing::seed_key_registry::list_seed_key_algorithms() {
+        assert!(
+            !info.verified_for_live_hardware,
+            "{} must remain unverified for live hardware until physical capture exists",
+            info.id
+        );
+    }
 }
 
 #[test]
@@ -363,6 +370,146 @@ fn live_device_safety_gate_locks_writes_until_unlocked_and_blocks_simulated_seed
     assert!(export_bus_flight_log_jsonl_inner(&state).lines().count() >= 3);
     assert!(clear_bus_flight_log_inner(&state) >= 3);
     assert!(get_bus_flight_log_inner(None, &state).is_empty());
+}
+
+#[test]
+fn non_mock_flash_rejects_missing_or_unverified_seed_key_selection_even_when_unlocked() {
+    use kivi_flashing::device::{Device, DeviceError, DeviceInfo};
+    use kivi_flashing::flight_recorder::RecordingDevice;
+    use kivi_flashing::hardware_kernel_session::{SharedDevice, UdsHardwareKernelSession};
+    use kivi_flashing::j2534_types::{PassThruMsg, ProtocolId};
+    use kivituner::flash_commands::{
+        configure_flash_session_inner, get_experimental_write_unlock_inner,
+        set_experimental_write_unlock_inner, SessionProtocolChoice,
+    };
+
+    struct LiveStubDevice(MockDevice);
+    impl Device for LiveStubDevice {
+        fn open(&mut self) -> Result<(), DeviceError> {
+            self.0.open()
+        }
+        fn close(&mut self) -> Result<(), DeviceError> {
+            self.0.close()
+        }
+        fn connect(&mut self, p: ProtocolId, b: u32) -> Result<(), DeviceError> {
+            self.0.connect(p, b)
+        }
+        fn disconnect(&mut self) -> Result<(), DeviceError> {
+            self.0.disconnect()
+        }
+        fn send(&mut self, m: &PassThruMsg) -> Result<(), DeviceError> {
+            self.0.send(m)
+        }
+        fn receive(&mut self) -> Result<PassThruMsg, DeviceError> {
+            self.0.receive()
+        }
+        fn read_voltage_millivolts(&mut self) -> Result<u32, DeviceError> {
+            self.0.read_voltage_millivolts()
+        }
+        fn info(&self) -> DeviceInfo {
+            self.0.info()
+        }
+        fn is_open(&self) -> bool {
+            self.0.is_open()
+        }
+        fn is_connected(&self) -> bool {
+            self.0.is_connected()
+        }
+        fn connected_protocol(&self) -> Option<ProtocolId> {
+            self.0.connected_protocol()
+        }
+        fn is_mock(&self) -> bool {
+            false
+        }
+    }
+
+    let state = FlashEngineState::default();
+    assert!(!get_experimental_write_unlock_inner(&state));
+
+    let mut mock = MockDevice::new(DeviceKind::OpenPort2, "Live Stub", TransportKind::Usb);
+    mock.open().expect("open live stub");
+    let recording = RecordingDevice::new(Box::new(LiveStubDevice(mock)), state.flight_recorder());
+    let shared = SharedDevice::new(Box::new(recording));
+    let sess = UdsHardwareKernelSession::new(shared.clone(), 0x100);
+    state.attach_shared_transport(
+        shared,
+        Box::new(sess),
+        TransportChoice::OpenPort2,
+    );
+    enable_valid_safety(&state, 0x100);
+    set_experimental_write_unlock_inner(true, &state);
+
+    // 1. Default session (selected_seed_key_algo == None) must fail closed even when unlocked.
+    let err_missing = flash_ecu_inner(0, &[0x5A; 0x100], 0x100, &state)
+        .expect_err("non-mock flash with no selected seed-key algo must refuse");
+    assert!(
+        err_missing.contains("Seed-Key") || err_missing.contains("seed-key"),
+        "unexpected error: {err_missing}"
+    );
+    assert_eq!(state.cleanup_count(), 0);
+
+    // 2. Explicit unverified algorithm selection on non-mock session must be rejected.
+    let err_algo = configure_flash_session_inner(
+        SessionProtocolChoice::UdsStandard {
+            tx_can_id: Some(0x7E0),
+            seed_key_algo_id: Some("bosch_me7".to_string()),
+            seed_key_param: Some(0),
+            security_level: Some(1),
+        },
+        0x100,
+        &state,
+        None,
+    )
+    .expect_err("unverified bosch_me7 must be rejected on non-mock device");
+    assert!(err_algo.contains("unverified") || err_algo.contains("verified"));
+
+    // 3. Passing UdsStandard with seed_key_algo_id=None cannot bypass live write gate.
+    configure_flash_session_inner(
+        SessionProtocolChoice::UdsStandard {
+            tx_can_id: Some(0x7E0),
+            seed_key_algo_id: None,
+            seed_key_param: None,
+            security_level: None,
+        },
+        0x100,
+        &state,
+        None,
+    )
+    .expect("read/session config with None stays allowed for diagnostics");
+    let err_none_cfg = flash_ecu_inner(0, &[0x5A; 0x100], 0x100, &state)
+        .expect_err("non-mock write after seed_key_algo_id=None config must refuse");
+    assert!(
+        err_none_cfg.contains("Seed-Key") || err_none_cfg.contains("seed-key"),
+        "unexpected error: {err_none_cfg}"
+    );
+
+    // 4. Mock/simulator workflow keeps working without hardware unlock even with unverified Seed-Key config.
+    let mock_state = FlashEngineState::default();
+    assert!(!get_experimental_write_unlock_inner(&mock_state));
+    let mock_shared = SharedDevice::new(Box::new(MockDevice::new(
+        DeviceKind::Mock,
+        "Mock UDS Bench",
+        TransportKind::InMemory,
+    )));
+    mock_state.attach_shared_transport(
+        mock_shared,
+        Box::new(MockKernelSession::new(0x100)),
+        TransportChoice::J2534,
+    );
+    enable_valid_safety(&mock_state, 0x100);
+    configure_flash_session_inner(
+        SessionProtocolChoice::UdsStandard {
+            tx_can_id: Some(0x7E0),
+            seed_key_algo_id: Some("bosch_edc16".to_string()),
+            seed_key_param: Some(0),
+            security_level: Some(1),
+        },
+        0x100,
+        &mock_state,
+        None,
+    )
+    .expect("mock workflow allows simulated Seed-Key configuration");
+    assert!(!get_experimental_write_unlock_inner(&mock_state));
 }
 
 #[test]

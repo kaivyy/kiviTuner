@@ -1,14 +1,20 @@
 import React, { useEffect, useState } from 'react';
-import { Cpu, KeyRound, ShieldAlert, Search, FileCode2, ShieldCheck, Usb } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  KeyRound,
+  ShieldAlert,
+  Search,
+  ShieldCheck,
+  Usb,
+} from 'lucide-react';
 import {
   bridgeCheckMotoWriteBoundaries,
   bridgeCheckEcuCoherence,
-  bridgeVerifyBinEofCrc32,
   bridgeDiscoverWorkspaceTwinMaps,
   bridgeComputeOemSeedKey,
   bridgeDecodeVin,
-  bridgeExportIntelHex,
-  bridgeExportSrec,
   bridgeFingerprintEcuRom,
   bridgeListMotoEcuProfiles,
   bridgeListSeedKeyAlgorithms,
@@ -19,9 +25,10 @@ import {
   bridgeScanDensoShDescriptors,
   bridgeScanDtcTables,
   bridgeVerifyOemChecksum,
+  getSeedKeyUiContract,
+  parseSeedKeyAlgoIndex,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type {
-  BinEofCrc32Report,
   CoherenceReport,
   DensoDescriptorMapHit,
   DtcTableCandidate,
@@ -38,7 +45,12 @@ import type {
   VinDecodeInfo,
 } from '../../../lib/bridge/ecuToolsBridge';
 import { useMapStore } from '../../../stores/useMapStore';
+import {
+  EvidenceProvenanceDrawer,
+  McuAssessmentPanel,
+} from '../../common/EvidenceProvenanceDrawer';
 import { EcuCapabilitiesPanel } from './EcuCapabilitiesPanel';
+import { HexAndBslSection } from './HexAndBslSection';
 
 export interface EcuToolsTabProps {
   rom: Uint8Array | null;
@@ -49,18 +61,21 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
   const activeDocId = useMapStore((s) => s.activeDocId);
   const romRevision = useMapStore((s) => s.romRevision);
+  const executionMode = useMapStore((s) => s.executionMode);
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
   const actionSeqRef = React.useRef(0);
   const epochRef = React.useRef({ activeDocId, romRevision });
   epochRef.current = { activeDocId, romRevision };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showMcuProvenance, setShowMcuProvenance] = useState(false);
 
   useEffect(() => {
     actionSeqRef.current += 1;
     setBusy(false);
     setError(null);
     setTricoreReport(null);
+    setShowMcuProvenance(false);
   }, [activeDocId]);
 
   const [fingerprint, setFingerprint] = useState<EcuFingerprint | null>(null);
@@ -72,7 +87,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const [seedAlgos, setSeedAlgos] = useState<SeedKeyEngineInfo[]>([]);
   const [selectedAlgo, setSelectedAlgo] = useState('gm_vpw');
   const [seedHex, setSeedHex] = useState('1234');
-  const [algoIndex, setAlgoIndex] = useState('0');
+  const [algoIndex, setAlgoIndex] = useState('1');
   const [extraHex, setExtraHex] = useState('');
   const [seedKeyResult, setSeedKeyResult] = useState<SeedKeyResult | null>(null);
 
@@ -82,9 +97,6 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const [writeStartHex, setWriteStartHex] = useState('0x1800');
   const [writeLenHex, setWriteLenHex] = useState('0x1000');
   const [boundaryStatus, setBoundaryStatus] = useState<string | null>(null);
-
-  const [exportBaseHex, setExportBaseHex] = useState('0x0');
-  const [exportedPreview, setExportedPreview] = useState<string | null>(null);
 
   const [stockPackJson, setStockPackJson] = useState('');
   const [stockReport, setStockReport] = useState<StockRomMatchReport | null>(null);
@@ -97,7 +109,6 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
   const [ostrichVerify, setOstrichVerify] = useState<OstrichVerifyReport | null>(null);
   const [vinInput, setVinInput] = useState('');
   const [vinDecoded, setVinDecoded] = useState<VinDecodeInfo | null>(null);
-  const [eofCrcReport, setEofCrcReport] = useState<BinEofCrc32Report | null>(null);
   const [twinGroups, setTwinGroups] = useState<TwinMapGroup[]>([]);
 
   useEffect(() => {
@@ -204,10 +215,45 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       );
     });
 
+  const handleSelectSeedAlgo = (nextAlgo: string) => {
+    setSelectedAlgo(nextAlgo);
+    setSeedKeyResult(null);
+    setError(null);
+    const nextContract = getSeedKeyUiContract(nextAlgo);
+    setAlgoIndex(nextContract.defaultAlgoIndex);
+    const prevSamples = new Set(['1234', '5678', '11223344', '12345678', '']);
+    if (prevSamples.has(seedHex.trim())) {
+      setSeedHex(nextContract.defaultSeedHex);
+    }
+  };
+
   const handleSolveSeedKey = () =>
     runAction(async () => {
-      const idx = Number.parseInt(algoIndex, 10) || 0;
-      const res = await bridgeComputeOemSeedKey(selectedAlgo, seedHex, idx, extraHex);
+      const selectedInfo = seedAlgos.find((a) => a.id === selectedAlgo);
+      if (selectedInfo?.requires_rom && !hasRom) {
+        setError('This algorithm requires a loaded workspace ROM. Load a Honda Shindengen ROM binary first.');
+        return;
+      }
+      const contract = getSeedKeyUiContract(selectedAlgo);
+      if (contract.extraRequired && !extraHex.trim()) {
+        setError(`${selectedAlgo} requires extra hex input (${contract.extraPlaceholder}).`);
+        return;
+      }
+      const idx = parseSeedKeyAlgoIndex(algoIndex);
+      const seq = actionSeqRef.current;
+      const expectedDoc = epochRef.current.activeDocId;
+      const expectedRev = epochRef.current.romRevision;
+      const res = await bridgeComputeOemSeedKey(selectedAlgo, seedHex, idx, extraHex, {
+        expectedDocId: expectedDoc,
+        expectedRomRevision: expectedRev,
+      });
+      if (
+        seq !== actionSeqRef.current ||
+        epochRef.current.activeDocId !== expectedDoc ||
+        epochRef.current.romRevision !== expectedRev
+      ) {
+        return;
+      }
       if (!res) {
         setError('Requires the kiviTuner desktop application.');
         return;
@@ -226,25 +272,6 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       }
       const err = await bridgeCheckMotoWriteBoundaries(selectedProfileId, start, len);
       setBoundaryStatus(err ? `BLOCKED: ${err}` : 'SAFE: write range is within writable calibration bounds.');
-    });
-
-  const handleExportFormat = (kind: 'ihex' | 'srec') =>
-    runAction(async () => {
-      if (!hasRom) {
-        setError('Load a ROM binary first.');
-        return;
-      }
-      const base = Number.parseInt(exportBaseHex.replace(/^0x/i, ''), 16) || 0;
-      const text =
-        kind === 'ihex'
-          ? await bridgeExportIntelHex(base, rom)
-          : await bridgeExportSrec(base, 'KIVITUNER', rom);
-      if (!text) {
-        setError('Requires the kiviTuner desktop application.');
-        return;
-      }
-      setExportedPreview(text.split('\n').slice(0, 12).join('\n'));
-      onInfo(`Exported ${kind.toUpperCase()} (${text.length} chars).`);
     });
 
   const handleCheckStockRegistry = () =>
@@ -280,13 +307,29 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       onInfo(`Connected Ostrich 2.0 emulator: ${ver.display}`);
     });
 
+  const parseOstrichBaseAddress = (): number | null => {
+    const trimmed = ostrichBaseHex.trim();
+    if (!trimmed) return 0;
+    const match = /^(?:0x)?([0-9a-fA-F]{1,4})$/.exec(trimmed);
+    if (!match) {
+      setError('Invalid Ostrich SRAM base offset: enter 16-bit hex (e.g. 0x0000 to 0xFFFF).');
+      return null;
+    }
+    return Number.parseInt(match[1], 16);
+  };
+
   const handleOstrichUpload = () =>
     runAction(async () => {
       if (!romLoaded) {
         setError('Load a ROM into the desktop workspace first.');
         return;
       }
-      const base = Number.parseInt(ostrichBaseHex.replace(/^0x/i, ''), 16) || 0;
+      if (!ostrichPort.trim()) {
+        setError('Enter the Ostrich 2.0 serial port (e.g. /dev/ttyUSB0 or COM3).');
+        return;
+      }
+      const base = parseOstrichBaseAddress();
+      if (base === null) return;
       const res = await bridgeOstrichUploadActiveRom(ostrichPort.trim(), ostrichBank, base);
       if (!res) {
         setError('Requires the kiviTuner desktop application.');
@@ -303,7 +346,12 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         setError('Load a ROM into the desktop workspace first.');
         return;
       }
-      const base = Number.parseInt(ostrichBaseHex.replace(/^0x/i, ''), 16) || 0;
+      if (!ostrichPort.trim()) {
+        setError('Enter the Ostrich 2.0 serial port (e.g. /dev/ttyUSB0 or COM3).');
+        return;
+      }
+      const base = parseOstrichBaseAddress();
+      if (base === null) return;
       const rep = await bridgeOstrichVerifyActiveRom(ostrichPort.trim(), ostrichBank, base);
       if (!rep) {
         setError('Requires the kiviTuner desktop application.');
@@ -375,10 +423,41 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             {fingerprint.sw_numbers.length > 0 && <div>SW: {fingerprint.sw_numbers.join(', ')}</div>}
             {fingerprint.cal_ids.length > 0 && <div>CAL: {fingerprint.cal_ids.join(', ')}</div>}
             {coherence && (
-              <div>
-                Coherence: <span className="text-kiviInk uppercase">{coherence.status}</span> · CPU:{' '}
-                {coherence.detected_arch}
-                {coherence.expected_arch ? ` (expected ${coherence.expected_arch})` : ''}
+              <div className="space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    Coherence: <span className="text-kiviInk uppercase">{coherence.status}</span> | CPU:{' '}
+                    {coherence.detected_arch}
+                    {coherence.expected_arch ? ` (expected ${coherence.expected_arch})` : ''}
+                  </div>
+                  {coherence.mcu_assessment && (
+                    <button
+                      type="button"
+                      data-testid="btn-toggle-ecu-mcu-provenance"
+                      aria-expanded={showMcuProvenance}
+                      onClick={() => setShowMcuProvenance((prev) => !prev)}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    >
+                      <span>{showMcuProvenance ? 'Hide MCU Provenance' : 'Inspect MCU Provenance'}</span>
+                      {showMcuProvenance ? (
+                        <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                      )}
+                    </button>
+                  )}
+                </div>
+                {coherence.mcu_assessment && !showMcuProvenance && (
+                  <McuAssessmentPanel assessment={coherence.mcu_assessment} />
+                )}
+                {coherence.mcu_assessment && showMcuProvenance && (
+                  <EvidenceProvenanceDrawer
+                    title="MCU & Coherence Evidence Provenance"
+                    subtitle={`${fingerprint.manufacturer} ${fingerprint.family}${fingerprint.variant ? ` (${fingerprint.variant})` : ''}`}
+                    mcuAssessment={coherence.mcu_assessment}
+                    executionMode={executionMode}
+                  />
+                )}
               </div>
             )}
             {twinGroups.length > 0 && (
@@ -479,7 +558,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           <select
             aria-label="Seed-Key algorithm"
             value={selectedAlgo}
-            onChange={(e) => setSelectedAlgo(e.target.value)}
+            onChange={(e) => handleSelectSeedAlgo(e.target.value)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviInk"
           >
             {seedAlgos.map((a) => (
@@ -494,7 +573,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           <input
             type="text"
             aria-label="Seed hex"
-            placeholder="Seed hex (e.g. 1234)"
+            placeholder={getSeedKeyUiContract(selectedAlgo).seedPlaceholder}
             value={seedHex}
             onChange={(e) => setSeedHex(e.target.value)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -502,7 +581,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           <input
             type="text"
             aria-label="Algorithm index"
-            placeholder="Algo idx / level"
+            placeholder={getSeedKeyUiContract(selectedAlgo).algoIndexPlaceholder}
             value={algoIndex}
             onChange={(e) => setAlgoIndex(e.target.value)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -510,7 +589,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           <input
             type="text"
             aria-label="SA2 bytecode or extra hex"
-            placeholder="Extra / SA2 hex (optional)"
+            placeholder={getSeedKeyUiContract(selectedAlgo).extraPlaceholder}
             value={extraHex}
             onChange={(e) => setExtraHex(e.target.value)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -518,14 +597,25 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         </div>
         {(() => {
           const cur = seedAlgos.find((a) => a.id === selectedAlgo);
-          if (!cur || cur.verified_for_live_hardware !== false) return null;
+          if (!cur) return null;
           return (
-            <p className="text-[10px] text-kiviWarn">
-              [Bench/Simulated Only - Blocked on Live ECU] {cur.notes}
-            </p>
+            <div className="space-y-1">
+              {cur.verified_for_live_hardware === false && (
+                <p className="text-[10px] text-kiviWarn">
+                  [Bench/Simulated Only - Blocked on Live ECU] {cur.notes}
+                </p>
+              )}
+              {cur.requires_rom && (
+                <p className={`text-[10px] ${hasRom ? 'text-kiviGreen' : 'text-kiviRed'}`}>
+                  {hasRom
+                    ? `Uses active workspace ROM from backend (${activeDocId ?? 'primary'}, rev ${romRevision}).`
+                    : 'Requires an active workspace ROM binary loaded in the editor before computing key.'}
+                </p>
+              )}
+            </div>
           );
         })()}
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             disabled={busy}
@@ -583,7 +673,7 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
           />
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
             disabled={busy || !selectedProfileId}
@@ -604,77 +694,15 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         </div>
       </section>
 
-      {/* Intel HEX / Motorola S-Record Export */}
-      <section className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 font-semibold text-kiviInk">
-            <FileCode2 className="h-3.5 w-3.5 text-kiviAccent" />
-            <span>Intel HEX / Motorola SREC Export</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              aria-label="Export base address hex"
-              value={exportBaseHex}
-              onChange={(e) => setExportBaseHex(e.target.value)}
-              className="w-28 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleExportFormat('ihex')}
-              className="rounded border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-kiviInk"
-            >
-              Export Intel HEX
-            </button>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleExportFormat('srec')}
-              className="rounded border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-kiviInk"
-            >
-              Export Motorola S37
-            </button>
-            <button
-              type="button"
-              disabled={busy || !hasRom}
-              onClick={() =>
-                void runAction(async () => {
-                  const rep = await bridgeVerifyBinEofCrc32(true, rom);
-                  if (!rep) {
-                    setError('Requires the kiviTuner desktop application.');
-                    return;
-                  }
-                  setEofCrcReport(rep);
-                  onInfo(
-                    rep.valid
-                      ? `BIN EOF CRC32 OK (0x${rep.computed_crc32.toString(16).toUpperCase()})`
-                      : `BIN EOF CRC32 mismatch: stored 0x${rep.stored_crc32.toString(16).toUpperCase()} != 0x${rep.computed_crc32.toString(16).toUpperCase()}`
-                  );
-                })
-              }
-              className="rounded border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-kiviInk disabled:opacity-50"
-            >
-              Verify EOF CRC32
-            </button>
-          </div>
-        </div>
-        {eofCrcReport && (
-          <div className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-[10px] text-kiviSecondary">
-            EOF CRC32 ({eofCrcReport.little_endian ? 'LE' : 'BE'}, payload {eofCrcReport.payload_len} B):{' '}
-            <span className={eofCrcReport.valid ? 'text-kiviGreen' : 'text-kiviWarn'}>
-              {eofCrcReport.valid ? 'VALID' : 'MISMATCH'}
-            </span>{' '}
-            · stored 0x{eofCrcReport.stored_crc32.toString(16).toUpperCase().padStart(8, '0')} · calc 0x
-            {eofCrcReport.computed_crc32.toString(16).toUpperCase().padStart(8, '0')}
-          </div>
-        )}
-        {exportedPreview && (
-          <pre className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary">
-            {exportedPreview}
-          </pre>
-        )}
-      </section>
+      {/* Intel HEX / Motorola S-Record Inspect, Export & BSL Multi-BIN Stacker */}
+      <HexAndBslSection
+        rom={rom}
+        hasRom={hasRom}
+        busy={busy}
+        onRunAction={runAction}
+        onError={(msg) => setError(msg)}
+        onInfo={onInfo}
+      />
 
       {/* Stock ROM SHA-256 Hash & Signature Registry Verification */}
       <section className="space-y-2 rounded border border-kiviBorder bg-kiviSurface p-3">
@@ -754,6 +782,9 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           <Usb className="h-3.5 w-3.5 text-kiviAccent" />
           <span>Ostrich 2.0 Real-Time EPROM Emulator</span>
         </div>
+        <p className="text-[11px] leading-relaxed text-kiviMuted">
+          External Moates Ostrich 2.0 SRAM socket emulator only (921600 baud 8N1; automatically verifies `'V'` emulator identity before bank write/verify). Does not program ECUs over OBD, K-Line, CAN, UDS, DoIP, or J2534.
+        </p>
         <div className="grid grid-cols-1 gap-2 md:grid-cols-3">
           <input
             type="text"

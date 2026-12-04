@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import type { DiffRegion, DiffKind, DetectedMapCandidate, MapDef } from '../../types/kivi.ts';
-import { isDesktopApp } from './romBridge.ts';
+import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
 function buildCompareHeaders(
   baseAddr: number | null,
@@ -144,7 +144,10 @@ export async function bridgeCompareRomBinaries(
         maxGap,
       });
     } catch (err) {
-      console.warn('Tauri compare_rom_binaries IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri compare_rom_binaries handler unavailable, falling back:', err);
     }
   }
 
@@ -250,7 +253,10 @@ export async function bridgeScanRomHeuristics(
         minConfidence,
       });
     } catch (err) {
-      console.warn('Tauri scan_rom_heuristics IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri scan_rom_heuristics handler unavailable, falling back:', err);
     }
   }
 
@@ -306,7 +312,10 @@ export async function bridgeConvertDiffToMap(
     try {
       return await invoke<MapDef>('convert_diff_to_map', { region });
     } catch (err) {
-      console.warn('Tauri convert_diff_to_map IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri convert_diff_to_map handler unavailable, falling back:', err);
     }
   }
 

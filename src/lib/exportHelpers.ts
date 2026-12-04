@@ -5,7 +5,8 @@ import type {
   ValueLookupTableDef,
   XdfHeaderMeta,
 } from '../types/kivi.ts';
-import { resolveDisplayAxisLabels } from './matrixRom.ts';
+import { isAxisRomWithinBounds, resolveDisplayAxisLabels } from './matrixRom.ts';
+import { effectiveAxisProvenance } from './xdf/xdfHelpers.ts';
 
 export function downloadTextFile(
   content: string,
@@ -77,10 +78,11 @@ function escapeCsvCell(val: string | number): string {
 export function serializeMapToCsv(
   map: MapDef,
   matrix: number[][],
-  baseMatrix?: number[][] | null
+  baseMatrix?: number[][] | null,
+  romLength?: number
 ): string {
   const decimals = map.scaling.decimals ?? 2;
-  const { xLabels, yLabels, xAxisName, yAxisName } = resolveDisplayAxisLabels(map);
+  const { xLabels, yLabels, xAxisName, yAxisName } = resolveDisplayAxisLabels(map, romLength);
   const lines: string[] = [];
 
   lines.push(`# Map,${escapeCsvCell(map.name)},Address,0x${map.address.toString(16).toUpperCase()},Unit,${escapeCsvCell(map.scaling.unit || 'raw')}`);
@@ -277,8 +279,21 @@ export function exportDefinitions(
   ) => {
     const bits = xdfBitSize(ax.dtype);
     const flags = xdfTypeFlags(ax.dtype, ax.endian, false);
-    const lines = [`    <XDFAXIS id="${axisId}">`];
-    if (ax.source === 'internal_pure' || ax.address > 0) {
+    const provenance = effectiveAxisProvenance(ax);
+    const axisLen = Math.max(0, ax.length || len);
+    const hasExportableRomAddress =
+      (provenance === 'rom_backed' || provenance === 'inferred') &&
+      ax.address > 0 &&
+      axisLen > 0;
+    const kiviMetaTag =
+      provenance === 'rom_backed' && ax.provenance_unverified
+        ? '      <KIVIMETA provenance="rom_backed" verified="false" />'
+        : `      <KIVIMETA provenance="${provenance}" />`;
+    const lines = [
+      `    <XDFAXIS id="${axisId}">`,
+      kiviMetaTag,
+    ];
+    if (hasExportableRomAddress) {
       lines.push(`      <embedinfo type="1" />`);
       const strides = [
         ax.major_stride_bits ? ` mmedmajorstridebits="${ax.major_stride_bits}"` : '',
@@ -291,8 +306,21 @@ export function exportDefinitions(
     lines.push(`      <indexcount>${Math.max(1, ax.length || len)}</indexcount>`);
     lines.push(`      <units>${escapeXml(ax.scaling.unit || '')}</units>`);
     lines.push(`      <decimalpl>${ax.scaling.decimals ?? 0}</decimalpl>`);
-    const labelList =
-      ax.labels && ax.labels.length > 0
+    const staleRomOob =
+      Boolean(ax.labels_from_rom) &&
+      romSize > 0 &&
+      provenance === 'rom_backed' &&
+      ax.address > 0 &&
+      !isAxisRomWithinBounds(ax, romSize);
+    const suppressStaleLabels =
+      staleRomOob ||
+      (provenance === 'rom_backed' &&
+        (Boolean(ax.conversion_error && ax.conversion_error.trim().length > 0) ||
+          Boolean(ax.state_reason && ax.state_reason.trim().length > 0))) ||
+      (Boolean(ax.labels_from_rom) && provenance !== 'rom_backed');
+    const labelList = suppressStaleLabels
+      ? []
+      : ax.labels && ax.labels.length > 0
         ? ax.labels
         : ax.values?.map((v) => String(v)) ?? [];
     labelList.forEach((lbl, idx) => {

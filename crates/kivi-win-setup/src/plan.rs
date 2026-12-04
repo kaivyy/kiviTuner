@@ -85,6 +85,50 @@ pub fn detect_environment_with(
     }
 }
 
+pub fn resolve_initial_install_target(
+    env: &ExistingEnvironment,
+    explicit_mode: Option<InstallMode>,
+    explicit_dir: Option<&Path>,
+    update_mode: bool,
+    uninstall_mode: bool,
+) -> (InstallMode, PathBuf) {
+    let existing_dir = env
+        .existing_binary
+        .as_ref()
+        .and_then(|p| p.parent())
+        .map(Path::to_path_buf);
+
+    let inferred_existing_mode = existing_dir.as_ref().map(|d| {
+        if targets_privileged_location(&d.to_string_lossy()) {
+            InstallMode::AllUsers
+        } else {
+            InstallMode::CurrentUser
+        }
+    });
+
+    let mode = explicit_mode
+        .or(if update_mode || uninstall_mode {
+            inferred_existing_mode
+        } else {
+            None
+        })
+        .unwrap_or(InstallMode::CurrentUser);
+
+    let install_dir = explicit_dir
+        .map(Path::to_path_buf)
+        .or(if update_mode || uninstall_mode {
+            existing_dir
+        } else {
+            None
+        })
+        .unwrap_or_else(|| match mode {
+            InstallMode::AllUsers => env.default_system_dir.clone(),
+            InstallMode::CurrentUser => env.default_user_dir.clone(),
+        });
+
+    (mode, install_dir)
+}
+
 pub fn validate_install_plan(
     plan: &InstallPlan,
     env: &ExistingEnvironment,
@@ -185,25 +229,35 @@ pub fn is_absolute_install_path(raw: &str) -> bool {
     raw.starts_with('/') || raw.starts_with(r"\\")
 }
 
+fn strip_drive_prefix(norm_lower: &str) -> &str {
+    let bytes = norm_lower.as_bytes();
+    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+        &norm_lower[2..]
+    } else {
+        norm_lower
+    }
+}
+
 pub fn is_forbidden_install_dir(raw: &str) -> bool {
     let norm = raw.trim().replace('/', "\\");
     let no_trail = norm.trim_end_matches('\\');
     if no_trail.is_empty() {
         return true;
     }
-    // Reject bare drive roots like "C:" or "C:\"
-    if no_trail.len() == 2 && no_trail.as_bytes()[1] == b':' {
+    // Reject bare drive roots like "C:" or "D:\"
+    if no_trail.len() == 2 && no_trail.as_bytes()[0].is_ascii_alphabetic() && no_trail.as_bytes()[1] == b':' {
         return true;
     }
     let lower = no_trail.to_ascii_lowercase();
+    let without_drive = strip_drive_prefix(&lower);
     matches!(
-        lower.as_str(),
-        r"c:\windows"
-            | r"c:\windows\system32"
-            | r"c:\windows\syswow64"
-            | r"c:\program files"
-            | r"c:\program files (x86)"
-            | r"c:\users"
+        without_drive,
+        r"\windows"
+            | r"\windows\system32"
+            | r"\windows\syswow64"
+            | r"\program files"
+            | r"\program files (x86)"
+            | r"\users"
             | "/usr"
             | "/bin"
             | "/etc"
@@ -212,7 +266,10 @@ pub fn is_forbidden_install_dir(raw: &str) -> bool {
 
 pub fn targets_privileged_location(raw: &str) -> bool {
     let lower = raw.trim().replace('/', "\\").to_ascii_lowercase();
-    lower.contains(r"\program files") || lower.starts_with(r"c:\programdata")
+    let without_drive = strip_drive_prefix(&lower);
+    lower.contains(r"\program files")
+        || without_drive.starts_with(r"\programdata")
+        || without_drive.starts_with(r"\windows")
 }
 
 pub fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {

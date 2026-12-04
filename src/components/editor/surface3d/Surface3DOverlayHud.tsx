@@ -19,7 +19,7 @@ import {
 
 export interface Surface3DOverlayHudProps {
   activeCellCoord: { r: number; c: number } | null;
-  activeCellValue: number | null | undefined;
+  activeCellValue: number | string | null | undefined;
   activeDelta: number | null;
   decimals: number;
   unit: string;
@@ -91,16 +91,22 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {activeCellCoord && activeCellValue !== null && activeCellValue !== undefined && (
         <div
           data-testid="surface3d-cell-pill"
-          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-84px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[11px] backdrop-blur-sm tabular-nums"
+          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-156px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[11px] backdrop-blur-sm tabular-nums"
         >
           <span className="text-[10px] text-kiviMuted">
             [{activeCellCoord.r},{activeCellCoord.c}]
           </span>
           <span className="font-semibold text-kiviAccent">
             {typeof activeCellValue === 'number'
-              ? activeCellValue.toFixed(decimals)
+              ? Number.isFinite(activeCellValue)
+                ? activeCellValue.toFixed(decimals)
+                : '--'
               : activeCellValue}
-            {unit ? <span className="ml-1 text-[10px] font-normal text-kiviSecondary">{unit}</span> : null}
+            {unit &&
+            activeCellValue !== '--' &&
+            !(typeof activeCellValue === 'number' && !Number.isFinite(activeCellValue)) ? (
+              <span className="ml-1 text-[10px] font-normal text-kiviSecondary">{unit}</span>
+            ) : null}
           </span>
           <span className="text-[10px] text-kiviSecondary">
             {xLabels?.[activeCellCoord.c] ?? activeCellCoord.c} &middot;{' '}

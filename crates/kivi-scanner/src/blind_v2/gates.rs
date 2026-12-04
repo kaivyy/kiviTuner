@@ -407,8 +407,14 @@ pub fn passes_statistical_curve_gates(values: &[f64], elem_bytes: usize, turning
         return false;
     }
 
-    if elem_bytes == 1 && (m.distinct < 6 || m.range < 24.0) {
-        return false;
+    if elem_bytes == 1 {
+        if m.distinct < 6 || m.range < 24.0 {
+            return false;
+        }
+        let sp = crate::structural_diagnostics::analyze_axis_spacing(values, 1, is_signed_hint);
+        if sp.is_coincidental_counter {
+            return false;
+        }
     }
 
     let min_distinct = if turning_points == 0 || n <= 12 {

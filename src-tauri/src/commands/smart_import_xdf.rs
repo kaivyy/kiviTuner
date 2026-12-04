@@ -4,7 +4,7 @@ use super::definitions::{parse_a2l_content_inner, parse_damos_content_inner};
 use super::ecu_tools::list_oem_checksum_engines_inner;
 use super::smart_import::{
     analyze_rom_memory_map_with_maps, category_for_kind, decode_utf8_or_latin1, sniff_file_kind,
-    verify_map_defs_against_rom, SmartFileInspection, SmartFileKind,
+    verify_map_defs_against_rom, SmartFileCategory, SmartFileInspection, SmartFileKind,
 };
 use super::{lock_or_err, read_bounded_file_bytes, AppState, MAX_FILE_READ_BYTES};
 use kivi_checksum::oem::registry::auto_detect_oem_checksums;
@@ -13,11 +13,16 @@ use kivi_formats::ols_project::parse_ols;
 use kivi_formats::phf::parse_ford_phf;
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::damos_parse::parse_damos;
+use kivi_scanner::definition_compatibility::{
+    evaluate_a2l_compatibility, evaluate_damos_compatibility, evaluate_xdf_compatibility,
+    DefinitionCompatibilityReport,
+};
 use kivi_scanner::kp_parse::{parse_kp_any, KpParsedAny};
 use kivi_scanner::pair_verify::{
     specs_from_a2l, specs_from_damos, specs_from_map_defs,
     verify_tables_detailed, DetailedContentVerdict,
 };
+use kivi_scanner::rom_identity::{compare_identity_detailed, IdentityVerification};
 use kivi_scanner::rom_memory_map::RomMemoryMap;
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -83,7 +88,7 @@ pub(crate) fn verify_specs_against_rom_bytes(
         }
         SmartFileKind::EcuXml => {
             let text = decode_utf8_or_latin1(bytes);
-            let res = kivi_defs::ecu_xml::parse_ecu_xml(&text).ok()?;
+            let res = kivi_defs::ecu_xml::parse_ecu_xml_for_rom(&text, Some(rom)).ok()?;
             let specs = specs_from_map_defs(&res.definitions.maps);
             Some(verify_tables_detailed(rom, &specs))
         }
@@ -109,12 +114,20 @@ pub(crate) fn inspect_bytes_against_optional_rom(
     let mut detected_tables = 0usize;
     let mut summary_label: Option<String> = None;
     let mut needs_base_address = false;
+    let mut def_title = String::new();
+    let mut compatibility_report: Option<DefinitionCompatibilityReport> = None;
 
     match kind {
         SmartFileKind::Xdf => {
             if let Ok(defs) = parse_xdf_full_bytes(bytes) {
                 detected_tables = defs.maps.len() + defs.constants.len() + defs.flags.len();
+                def_title = defs.header.title.clone();
                 summary_label = Some(format!("{} definitions", detected_tables));
+                if let Some(rom) = active_rom {
+                    compatibility_report = Some(evaluate_xdf_compatibility(
+                        rom, &defs, file_name, false, false,
+                    ));
+                }
             }
         }
         SmartFileKind::CsvXdf => {
@@ -146,6 +159,13 @@ pub(crate) fn inspect_bytes_against_optional_rom(
                 summary_label = Some(format!("{} characteristics", detected_tables));
                 needs_base_address =
                     summary.ecu_base_suggestions.is_empty() && base_address.is_none();
+                if let Some(rom) = active_rom {
+                    if let Ok(doc) = parse_a2l(&text) {
+                        compatibility_report = Some(evaluate_a2l_compatibility(
+                            rom, &doc, None, file_name, false,
+                        ));
+                    }
+                }
             }
         }
         SmartFileKind::Damos => {
@@ -155,6 +175,13 @@ pub(crate) fn inspect_bytes_against_optional_rom(
                 let ecu_name = summary.ecu.as_deref().unwrap_or("DAMOS");
                 summary_label = Some(format!("{ecu_name} ({detected_tables} entries)"));
                 needs_base_address = summary.base_address.is_none() && base_address.is_none();
+                if let Some(rom) = active_rom {
+                    if let Ok(doc) = parse_damos(&text) {
+                        compatibility_report = Some(evaluate_damos_compatibility(
+                            rom, &doc, base_address, file_name, false,
+                        ));
+                    }
+                }
             }
         }
         SmartFileKind::OlsProject => {
@@ -205,6 +232,12 @@ pub(crate) fn inspect_bytes_against_optional_rom(
 
     let verification =
         active_rom.and_then(|rom| verify_specs_against_rom_bytes(kind, bytes, rom, base_address));
+    let identity_verification: Option<IdentityVerification> =
+        if category == SmartFileCategory::Definition {
+            active_rom.map(|rom| compare_identity_detailed(rom, file_name, &def_title))
+        } else {
+            None
+        };
 
     SmartFileInspection {
         file_name: file_name.to_string(),
@@ -217,6 +250,8 @@ pub(crate) fn inspect_bytes_against_optional_rom(
         detected_tables,
         summary_label,
         needs_base_address,
+        identity_verification,
+        compatibility_report,
     }
 }
 

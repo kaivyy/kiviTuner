@@ -102,6 +102,30 @@ impl KernelSession for HondaKLineKernelSession {
     }
 
     fn start(&mut self, operation: KernelOperation) -> Result<(), KernelError> {
+        if matches!(operation, KernelOperation::Write | KernelOperation::ReadModifyWrite) {
+            let is_mock = self
+                .device
+                .0
+                .lock()
+                .map_err(|_| KernelError::UploadRejected)?
+                .is_mock();
+            if !is_mock {
+                match self.honda.vendor {
+                    HondaEcuVendor::Shindengen => {
+                        if !crate::seed_key_registry::is_seed_key_verified_for_live(
+                            "honda_shindengen_rom",
+                        ) {
+                            return Err(KernelError::UploadRejected);
+                        }
+                    }
+                    HondaEcuVendor::Keihin => {
+                        // Keihin write unlock uses unverified static ASCII unlock sequence;
+                        // block live write-kernel start at crate level just like Shindengen.
+                        return Err(KernelError::UploadRejected);
+                    }
+                }
+            }
+        }
         {
             let mut dev = self.device.0.lock().map_err(|_| KernelError::UploadRejected)?;
             if !dev.is_mock()
@@ -184,13 +208,19 @@ impl KernelSession for HondaKLineKernelSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        if length > kivi_core::ingest::MAX_BINARY_SIZE {
+            return Err(KernelError::Protocol(format!(
+                "read length {length} exceeds maximum binary bound"
+            )));
+        }
         let mut out = Vec::with_capacity(length);
         let mut offset = 0usize;
         while offset < length {
             let take = (length - offset).min(128);
-            let req = self
-                .honda
-                .build_read_chunk_request(address as usize + offset, take as u8);
+            let req_addr = (address as usize)
+                .checked_add(offset)
+                .ok_or_else(|| KernelError::Protocol("read address overflow".to_string()))?;
+            let req = self.honda.build_read_chunk_request(req_addr, take as u8);
             let rep = self.exchange_frame(&req)?;
             if rep.len() < take + 4 {
                 return Err(KernelError::LengthMismatch {
@@ -225,7 +255,12 @@ impl KernelSession for HondaKLineKernelSession {
             return Err(KernelError::KernelNotRunning);
         }
         for (idx, chunk) in data.chunks(128).enumerate() {
-            let addr = address as usize + idx * 128;
+            let delta = idx
+                .checked_mul(128)
+                .ok_or_else(|| KernelError::Protocol("write offset overflow".to_string()))?;
+            let addr = (address as usize)
+                .checked_add(delta)
+                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
             let pkt = self.honda.build_write_chunk_request(addr, chunk);
             let _ = self.exchange_frame(&pkt)?;
         }
@@ -245,10 +280,18 @@ impl KernelSession for HondaKLineKernelSession {
         let mut offset = 0usize;
         while offset < expected.len() {
             let take = (expected.len() - offset).min(128);
-            let got = self.read_memory_block(address + offset as u32, take)?;
+            let off_u32 = u32::try_from(offset)
+                .map_err(|_| KernelError::Protocol("compare offset overflow".to_string()))?;
+            let chunk_addr = address
+                .checked_add(off_u32)
+                .ok_or_else(|| KernelError::Protocol("compare address overflow".to_string()))?;
+            let got = self.read_memory_block(chunk_addr, take)?;
             for i in 0..take {
                 if got[i] != expected[offset + i] {
-                    mismatches.push((address + (offset + i) as u32, got[i], expected[offset + i]));
+                    let abs_addr = chunk_addr
+                        .checked_add(i as u32)
+                        .ok_or_else(|| KernelError::Protocol("compare address overflow".to_string()))?;
+                    mismatches.push((abs_addr, got[i], expected[offset + i]));
                 }
             }
             offset += take;
@@ -419,6 +462,18 @@ impl KernelSession for RamKernelHardwareSession {
     }
 
     fn start(&mut self, operation: KernelOperation) -> Result<(), KernelError> {
+        let is_mock = self
+            .device
+            .0
+            .lock()
+            .map_err(|_| KernelError::UploadRejected)?
+            .is_mock();
+        if !is_mock
+            && (matches!(operation, KernelOperation::Write | KernelOperation::ReadModifyWrite)
+                || !self.ram.kernel_payload.is_empty())
+        {
+            return Err(KernelError::UploadRejected);
+        }
         if !self.ram.kernel_payload.is_empty() {
             let req = self.ram.build_kernel_upload_request();
             let dl_rsp = self.pdu_exchange(&req)?;
@@ -454,14 +509,24 @@ impl KernelSession for RamKernelHardwareSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        if length > kivi_core::ingest::MAX_BINARY_SIZE {
+            return Err(KernelError::Protocol(format!(
+                "ram read length {length} exceeds maximum binary bound"
+            )));
+        }
         let max_blk = self.ram.max_read_block_size.clamp(16, 2048);
         let mut out = Vec::with_capacity(length);
         let mut offset = 0usize;
         while offset < length {
             let take = (length - offset).min(max_blk);
+            let off_u32 = u32::try_from(offset)
+                .map_err(|_| KernelError::Protocol("ram read offset overflow".to_string()))?;
+            let read_addr = address
+                .checked_add(off_u32)
+                .ok_or_else(|| KernelError::Protocol("ram read address overflow".to_string()))?;
             let cmd = self
                 .ram
-                .build_ram_read_block_command(address + offset as u32, take as u16);
+                .build_ram_read_block_command(read_addr, take as u16);
             let rsp = self.pdu_exchange(&cmd)?;
             let data = if rsp.first().copied() == Some(0x75) {
                 &rsp[1..]
@@ -484,10 +549,12 @@ impl KernelSession for RamKernelHardwareSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        let len_u32 = u32::try_from(length)
+            .map_err(|_| KernelError::Protocol("ram erase length overflows u32".to_string()))?;
         let _ = self.send_kernel_cmd(
             KernelCommandDispatcher::CMD_ERASE_SECTOR,
             address,
-            &(length as u32).to_be_bytes(),
+            &len_u32.to_be_bytes(),
         )?;
         Ok(())
     }
@@ -497,9 +564,16 @@ impl KernelSession for RamKernelHardwareSession {
             return Err(KernelError::KernelNotRunning);
         }
         for (idx, chunk) in data.chunks(256).enumerate() {
+            let off = idx
+                .checked_mul(256)
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or_else(|| KernelError::Protocol("ram write offset overflow".to_string()))?;
+            let chunk_addr = address
+                .checked_add(off)
+                .ok_or_else(|| KernelError::Protocol("ram write address overflow".to_string()))?;
             let _ = self.send_kernel_cmd(
                 KernelCommandDispatcher::CMD_WRITE_CHUNK,
-                address + (idx * 256) as u32,
+                chunk_addr,
                 chunk,
             )?;
         }
@@ -519,10 +593,18 @@ impl KernelSession for RamKernelHardwareSession {
         let mut offset = 0usize;
         while offset < expected.len() {
             let take = (expected.len() - offset).min(256);
-            let got = self.read_memory_block(address + offset as u32, take)?;
+            let off_u32 = u32::try_from(offset)
+                .map_err(|_| KernelError::Protocol("ram compare offset overflow".to_string()))?;
+            let chunk_addr = address
+                .checked_add(off_u32)
+                .ok_or_else(|| KernelError::Protocol("ram compare address overflow".to_string()))?;
+            let got = self.read_memory_block(chunk_addr, take)?;
             for i in 0..take {
                 if got[i] != expected[offset + i] {
-                    mismatches.push((address + (offset + i) as u32, got[i], expected[offset + i]));
+                    let abs_addr = chunk_addr
+                        .checked_add(i as u32)
+                        .ok_or_else(|| KernelError::Protocol("ram compare address overflow".to_string()))?;
+                    mismatches.push((abs_addr, got[i], expected[offset + i]));
                 }
             }
             offset += take;

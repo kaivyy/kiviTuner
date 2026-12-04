@@ -116,33 +116,40 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
   const activeBaseVal = activeIdx !== null ? baseValues?.[activeIdx] : undefined;
 
   return (
-    <div className="rounded-lg border border-kiviBorder bg-kiviSurface p-2.5">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-semibold text-kiviInk">
+    <div className="min-w-0 rounded-lg border border-kiviBorder bg-kiviSurface p-2.5">
+      <div className="mb-1 flex min-w-0 items-center justify-between gap-2 text-[11px]">
+        <span className="min-w-0 truncate font-semibold text-kiviInk">
           Curve Profile: {title}{' '}
           <span className="font-normal text-kiviMuted">({xAxisName})</span>
         </span>
-        <div className="flex items-center gap-3 font-sans text-[10px] text-kiviSecondary tabular-nums">
+        <div className="flex shrink-0 items-center gap-3 font-sans text-[10px] text-kiviSecondary tabular-nums">
           {baseValues && (
-            <span className="flex items-center gap-1">
+            <span className="flex items-center gap-1 whitespace-nowrap">
               <span className="inline-block w-3 border-t border-dashed border-kiviMuted" />
               <span>Stock</span>
             </span>
           )}
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1 whitespace-nowrap">
             <span className="inline-block h-2 w-2 rounded-full bg-kiviAccent" />
             <span>Live</span>
           </span>
-          {activeIdx !== null && activeVal !== null && (
-            <span className="text-kiviInk">
-              [{xLabels[activeIdx] ?? activeIdx}] {activeVal.toFixed(decimals)}
-              {unit ? ` ${unit}` : ''}
-              {activeBaseVal !== undefined
-                ? ` (${activeVal - activeBaseVal >= 0 ? '+' : ''}${(activeVal - activeBaseVal).toFixed(decimals)})`
-                : ''}
-            </span>
-          )}
         </div>
+      </div>
+      <div
+        data-testid="curve-profile-readout"
+        className="mb-1.5 h-4 w-full min-w-0 truncate whitespace-nowrap font-sans text-[10px] leading-4 text-kiviInk tabular-nums"
+      >
+        {activeIdx !== null && activeVal !== null ? (
+          <span>
+            [{xLabels[activeIdx] ?? activeIdx}] {activeVal.toFixed(decimals)}
+            {unit ? ` ${unit}` : ''}
+            {activeBaseVal !== undefined
+              ? ` (${activeVal - activeBaseVal >= 0 ? '+' : ''}${(activeVal - activeBaseVal).toFixed(decimals)})`
+              : ''}
+          </span>
+        ) : (
+          <span className="text-kiviMuted">Hover or drag curve point markers to inspect / adjust</span>
+        )}
       </div>
 
       <svg
@@ -245,6 +252,9 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
                 strokeWidth="2"
                 className={readOnly ? '' : 'cursor-ns-resize'}
                 onPointerEnter={() => setHoverIndex(idx)}
+                onPointerLeave={() => {
+                  if (dragIndex === null) setHoverIndex(null);
+                }}
                 onPointerDown={(e) => {
                   if (readOnly || !onPatchPoint) return;
                   e.stopPropagation();

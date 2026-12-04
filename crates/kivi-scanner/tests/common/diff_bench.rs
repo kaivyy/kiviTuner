@@ -902,7 +902,7 @@ fn format_mismatch_detail(d: &MapDiffDetail) -> String {
 
 pub fn decode_axis_raw_values(rom: &[u8], ax: &AxisDef) -> Vec<f64> {
     let prov = ax.effective_provenance();
-    if prov != AxisProvenance::RomBacked || (ax.address == 0 && !ax.values.is_empty()) {
+    if !matches!(prov, AxisProvenance::RomBacked | AxisProvenance::Inferred) || ax.address == 0 {
         if !ax.values.is_empty() {
             let (slope, intercept) = normalize_linear(&ax.scaling.equation);
             if slope.abs() > 1e-12 {

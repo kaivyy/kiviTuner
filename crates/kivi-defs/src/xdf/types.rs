@@ -145,6 +145,17 @@ pub(super) fn parse_type_flags(flags: u32, bits: usize) -> (DType, Endian, bool)
     kivi_core::xdf_primitives::parse_xdf_type_flags(flags, bits)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub(super) enum ParsedProvenanceMeta {
+    #[default]
+    Absent,
+    Valid {
+        provenance: crate::model::AxisProvenance,
+        unverified: bool,
+    },
+    Invalid(String),
+}
+
 #[derive(Default)]
 pub(super) struct AxisState {
     pub(super) id: String,
@@ -177,6 +188,7 @@ pub(super) struct AxisState {
     pub(super) data_type: Option<u32>,
     pub(super) unit_type: Option<u32>,
     pub(super) math_vars: Vec<MathVarDef>,
+    pub(super) kivi_provenance: ParsedProvenanceMeta,
 }
 
 #[derive(Default)]

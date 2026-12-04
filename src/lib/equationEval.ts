@@ -761,13 +761,13 @@ function bisectBracket(
  * Solves `evalEquation(equation, raw) ≈ physicalValue` and optionally picks the nearest
  * representable integer/float value for `dtype` minimizing forward evaluation error.
  */
-export function invertEquation(
+export function tryInvertEquation(
   equation: string,
   physicalValue: number,
   dtype?: DType,
   ctx: EquationContext = {}
-): number {
-  if (!Number.isFinite(physicalValue)) return 0;
+): number | null {
+  if (!Number.isFinite(physicalValue)) return null;
   const eq = equation.trim();
   const evalFn = (x: number) => tryEvalEquation(eq, x, ctx);
 
@@ -868,7 +868,10 @@ export function invertEquation(
     }
   }
 
-  const solved = raw !== null && Number.isFinite(raw) ? raw : physicalValue;
+  if (raw === null || !Number.isFinite(raw)) {
+    return null;
+  }
+  const solved = raw;
   if (!dtype) return solved;
 
   const bounds = dtypeNumericBounds(dtype);
@@ -895,6 +898,21 @@ export function invertEquation(
   return best;
 }
 
+export function invertEquation(
+  equation: string,
+  physicalValue: number,
+  dtype?: DType,
+  ctx: EquationContext = {}
+): number {
+  const solved = tryInvertEquation(equation, physicalValue, dtype, ctx);
+  if (solved === null) {
+    throw new Error(
+      `Failed to invert equation '${equation}' for physical value ${physicalValue}`
+    );
+  }
+  return solved;
+}
+
 export function validateFloatRoundtripTs(equation: string, samples?: number[]): boolean {
   const eq = equation.trim();
   if (!eq || eq === 'X' || eq === 'x' || eq === '[X]' || eq === '[x]') return true;
@@ -902,7 +920,8 @@ export function validateFloatRoundtripTs(equation: string, samples?: number[]): 
   for (const raw of points) {
     const phys = tryEvalEquation(eq, raw);
     if (phys === null) return false;
-    const solved = invertEquation(eq, phys);
+    const solved = tryInvertEquation(eq, phys);
+    if (solved === null) return false;
     const tol = 1e-4 * (1 + Math.abs(raw));
     if (Math.abs(solved - raw) > tol) return false;
   }

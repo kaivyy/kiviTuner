@@ -9,6 +9,10 @@ import {
   verifyTablesDetailedLocal,
   type DetailedContentVerdict,
 } from './pairVerifyLocal.ts';
+import {
+  compareIdentityDetailedLocal,
+  type IdentityVerification,
+} from './romIdentityLocal.ts';
 import { parseKiviProjectBundleJson } from './kiviProject.ts';
 import { isDesktopApp } from './bridge/romBridge.ts';
 import type { OemChecksumReport } from './bridge/ecuToolsBridge.ts';
@@ -18,6 +22,11 @@ import {
   parseXdfFull,
   type XdfWorkspacePayload,
 } from './xdfParser.ts';
+import {
+  BROWSER_LOCAL_FALLBACK_NOTICE,
+  type AnalysisExecutionMode,
+  type DefinitionCompatibilityReport,
+} from './confidenceProvenanceContract.ts';
 import { parseDelimitedXdfTs } from './csvXdfImport.ts';
 import { matchDefaultDefSignaturesTs } from './xdfChecksumPatch.ts';
 import { parseAdxLocalPreview, type AdxSummary } from './workbenchBridge.ts';
@@ -62,6 +71,10 @@ export interface SmartFileInspection {
   detected_tables: number;
   summary_label: string | null;
   needs_base_address: boolean;
+  identity_verification?: IdentityVerification | null;
+  compatibility_report?: DefinitionCompatibilityReport | null;
+  analysis_mode?: AnalysisExecutionMode;
+  fallback_limitations?: string[];
 }
 
 export interface SmartImportFileInput {
@@ -105,6 +118,13 @@ export interface SmartBatchImportOutcome {
   adx_links?: Array<[string, string]>;
   /** Set when a user-owned protected XDF container needs a password before import. */
   password_required_file_name?: string | null;
+  /** Variant/OEM identity comparison summary when a ROM is active. */
+  identity_verification?: IdentityVerification | null;
+  /** Definition compatibility classification when an XDF was analyzed. */
+  compatibility_report?: DefinitionCompatibilityReport | null;
+  /** Phase 1D.3 explicit execution path disclosure (`desktop_ipc` vs `browser_local_fallback`). */
+  analysis_mode?: AnalysisExecutionMode;
+  fallback_limitations?: string[];
 }
 
 export type PortMethod =
@@ -546,6 +566,56 @@ export async function bridgeGetWorkspaceRevisions(): Promise<WorkspaceRevisions 
   return await invoke<WorkspaceRevisions>('get_workspace_revisions_cmd');
 }
 
+export function evaluateDefinitionSafetyGateLocal(
+  rom: Uint8Array,
+  parsedMaps: MapDef[],
+  patches: import('../types/kivi.ts').PatchDef[] | undefined,
+  fileName: string,
+  title: string
+): {
+  verification: DetailedContentVerdict;
+  identity: IdentityVerification;
+  signature: SignatureMatchResult | null;
+  gateReason: string | null;
+} {
+  const verification = verifyTablesDetailedLocal(rom, parsedMaps);
+  const identity = compareIdentityDetailedLocal(rom, fileName, title);
+  const signature =
+    patches && patches.length > 0 ? matchDefaultDefSignaturesTs(rom, patches) : null;
+
+  const sigFailed = Boolean(signature?.has_signatures && !signature.matched);
+  const idConflict = identity.status === 'conflict';
+  const contentMismatch = verification.match_level === 'mismatch';
+  const unconfirmedWarning =
+    verification.match_level === 'warning' &&
+    identity.status !== 'confirmed' &&
+    !signature?.matched;
+
+  const reasons: string[] = [];
+  if (sigFailed) {
+    reasons.push('Default Def Signature check failed against loaded ROM bytes');
+  }
+  if (idConflict) {
+    reasons.push(
+      identity.conflict_detail ?? 'ECU/variant identity conflict between ROM and definition'
+    );
+  }
+  if (contentMismatch) {
+    reasons.push(`Content verification mismatch (${verification.summary})`);
+  } else if (unconfirmedWarning) {
+    reasons.push(
+      `Content verification warning without confirmed identity/signature (${verification.summary})`
+    );
+  }
+
+  return {
+    verification,
+    identity,
+    signature,
+    gateReason: reasons.length > 0 ? reasons.join('; ') : null,
+  };
+}
+
 export async function bridgeInspectFileSmart(
   fileName: string,
   bytes: Uint8Array | null,
@@ -553,17 +623,22 @@ export async function bridgeInspectFileSmart(
   activeRom: Uint8Array | null = null
 ): Promise<SmartFileInspection> {
   if (isDesktopApp()) {
-    return await invoke<SmartFileInspection>('inspect_file_smart_cmd', {
+    const res = await invoke<SmartFileInspection>('inspect_file_smart_cmd', {
       fileName,
       path,
       bytes: bytes ? Array.from(bytes) : null,
     });
+    return {
+      ...res,
+      analysis_mode: res.analysis_mode ?? 'desktop_ipc',
+    };
   }
   const raw = bytes ?? new Uint8Array(0);
   const { kind, confidence, reason } = sniffFileKindLocal(fileName, raw);
   let detected_tables = 0;
   let verification: DetailedContentVerdict | null = null;
   let summary_label: string | null = null;
+  let identity_verification: IdentityVerification | null = null;
 
   if (kind === 'xdf' && raw.length > 0) {
     try {
@@ -572,8 +647,15 @@ export async function bridgeInspectFileSmart(
       const maps = definitionsToWorkspaceMaps(defs);
       detected_tables = defs.maps.length + defs.constants.length + defs.flags.length;
       summary_label = `${detected_tables} definitions`;
-      if (activeRom && activeRom.length > 0 && maps.length > 0) {
-        verification = verifyTablesDetailedLocal(activeRom, maps);
+      if (activeRom && activeRom.length > 0) {
+        if (maps.length > 0) {
+          verification = verifyTablesDetailedLocal(activeRom, maps);
+        }
+        identity_verification = compareIdentityDetailedLocal(
+          activeRom,
+          fileName,
+          defs.header?.title ?? ''
+        );
       }
     } catch {
       // Leave unparsed count at 0 for caller warning
@@ -585,8 +667,15 @@ export async function bridgeInspectFileSmart(
       const maps = definitionsToWorkspaceMaps(defs);
       detected_tables = defs.maps.length + defs.constants.length + defs.flags.length;
       summary_label = `${detected_tables} CSV definitions`;
-      if (activeRom && activeRom.length > 0 && maps.length > 0) {
-        verification = verifyTablesDetailedLocal(activeRom, maps);
+      if (activeRom && activeRom.length > 0) {
+        if (maps.length > 0) {
+          verification = verifyTablesDetailedLocal(activeRom, maps);
+        }
+        identity_verification = compareIdentityDetailedLocal(
+          activeRom,
+          fileName,
+          defs.header?.title ?? ''
+        );
       }
     } catch {
       // Leave unparsed count at 0 for caller warning
@@ -604,6 +693,10 @@ export async function bridgeInspectFileSmart(
     detected_tables,
     summary_label,
     needs_base_address: kind === 'raw_binary',
+    identity_verification,
+    compatibility_report: null,
+    analysis_mode: 'browser_local_fallback',
+    fallback_limitations: [BROWSER_LOCAL_FALLBACK_NOTICE],
   };
 }
 
@@ -615,7 +708,7 @@ export async function bridgeImportFilesBatchSmart(
   }
 ): Promise<SmartBatchImportOutcome> {
   if (isDesktopApp()) {
-    return await invoke<SmartBatchImportOutcome>('import_files_batch_smart_cmd', {
+    const res = await invoke<SmartBatchImportOutcome>('import_files_batch_smart_cmd', {
       files: files.map((f) => ({
         file_name: f.file_name,
         path: f.path ?? null,
@@ -623,8 +716,13 @@ export async function bridgeImportFilesBatchSmart(
         force_apply: Boolean(f.force_apply),
         base_address: f.base_address ?? null,
         decryption_key_hex: f.decryption_key_hex ?? null,
+        password: f.password ?? null,
       })),
     });
+    return {
+      ...res,
+      analysis_mode: res.analysis_mode ?? 'desktop_ipc',
+    };
   }
 
   // Browser local fallback with identical ordering: project -> rom -> definition -> telemetry
@@ -656,6 +754,7 @@ export async function bridgeImportFilesBatchSmart(
   let awaiting_confirmation = false;
   let mismatch_file_name: string | null = null;
   let finalVerification: DetailedContentVerdict | null = null;
+  let finalIdentity: IdentityVerification | null = null;
   let localProjectJson: string | null = null;
   let localDatalogCsv: string | null = null;
   let localXdfMeta: Omit<XdfWorkspacePayload, 'maps'> | null = null;
@@ -742,19 +841,40 @@ export async function bridgeImportFilesBatchSmart(
           const xml = decodeUtf8OrLatin1(item.raw);
           const defs = parseXdfFull(xml);
           const parsedMaps = definitionsToWorkspaceMaps(defs);
-          if (activeRom && defs.patches && defs.patches.length > 0) {
-            const sig = matchDefaultDefSignaturesTs(activeRom, defs.patches);
-            if (sig.has_signatures) signatureMatch = sig;
+          let verdict: DetailedContentVerdict | null = null;
+          let defIdentity: IdentityVerification | null = null;
+          let gateReason: string | null = null;
+          if (activeRom) {
+            const evalRes = evaluateDefinitionSafetyGateLocal(
+              activeRom,
+              parsedMaps,
+              defs.patches,
+              item.input.file_name,
+              defs.header?.title ?? ''
+            );
+            verdict = evalRes.verification;
+            defIdentity = evalRes.identity;
+            if (evalRes.signature?.has_signatures) signatureMatch = evalRes.signature;
+            finalVerification = verdict;
+            finalIdentity = defIdentity;
+            gateReason = evalRes.gateReason;
           }
-          const verdict = activeRom ? verifyTablesDetailedLocal(activeRom, parsedMaps) : null;
-          if (verdict) finalVerification = verdict;
-          if (verdict?.match_level === 'mismatch' && !item.input.force_apply) {
+          if (gateReason && !item.input.force_apply) {
             awaiting_confirmation = true;
             mismatch_file_name = item.input.file_name;
             warnings.push(
-              `Definition '${item.input.file_name}' appears mismatched with the active ROM; awaiting confirmation`
+              `Definition '${item.input.file_name}' requires confirmation before loading: ${gateReason}`
             );
           } else {
+            if (verdict?.match_level === 'inconclusive') {
+              warnings.push(
+                `Definition '${item.input.file_name}' loaded with Inconclusive verification (${defIdentity?.reason ?? 'limited table evidence'})`
+              );
+            } else if (defIdentity?.status === 'unknown') {
+              warnings.push(
+                `ECU identity for '${item.input.file_name}' could not be confirmed from ROM strings (unknown, not a confirmed conflict)`
+              );
+            }
             activeMaps = parsedMaps;
             loaded_definitions = true;
             localXdfMeta = {
@@ -768,6 +888,8 @@ export async function bridgeImportFilesBatchSmart(
               include_overrides: defs.include_overrides,
               merges: defs.merges,
               signature_match: signatureMatch,
+              verification: verdict,
+              identity_verification: defIdentity,
             };
           }
           inspections.push({
@@ -781,6 +903,7 @@ export async function bridgeImportFilesBatchSmart(
             detected_tables: parsedMaps.length,
             summary_label: `${parsedMaps.length} definitions`,
             needs_base_address: false,
+            identity_verification: defIdentity,
           });
         } catch (err) {
           errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -790,10 +913,33 @@ export async function bridgeImportFilesBatchSmart(
           const text = decodeUtf8OrLatin1(item.raw);
           const defs = parseDelimitedXdfTs(text);
           const parsedMaps = definitionsToWorkspaceMaps(defs);
-          const verdict = activeRom ? verifyTablesDetailedLocal(activeRom, parsedMaps) : null;
-          if (verdict) finalVerification = verdict;
-          activeMaps = parsedMaps;
-          loaded_definitions = true;
+          let verdict: DetailedContentVerdict | null = null;
+          let defIdentity: IdentityVerification | null = null;
+          let gateReason: string | null = null;
+          if (activeRom) {
+            const evalRes = evaluateDefinitionSafetyGateLocal(
+              activeRom,
+              parsedMaps,
+              defs.patches,
+              item.input.file_name,
+              defs.header?.title ?? ''
+            );
+            verdict = evalRes.verification;
+            defIdentity = evalRes.identity;
+            finalVerification = verdict;
+            finalIdentity = defIdentity;
+            gateReason = evalRes.gateReason;
+          }
+          if (gateReason && !item.input.force_apply) {
+            awaiting_confirmation = true;
+            mismatch_file_name = item.input.file_name;
+            warnings.push(
+              `Definition '${item.input.file_name}' requires confirmation before loading: ${gateReason}`
+            );
+          } else {
+            activeMaps = parsedMaps;
+            loaded_definitions = true;
+          }
           inspections.push({
             file_name: item.input.file_name,
             kind: item.kind,
@@ -805,6 +951,7 @@ export async function bridgeImportFilesBatchSmart(
             detected_tables: parsedMaps.length,
             summary_label: `${parsedMaps.length} CSV definitions`,
             needs_base_address: false,
+            identity_verification: defIdentity,
           });
         } catch (err) {
           errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
@@ -935,6 +1082,9 @@ export async function bridgeImportFilesBatchSmart(
     signature_match: signatureMatch,
     adx_document: adxDocument,
     adx_links: adxLinks,
+    identity_verification: finalIdentity,
+    analysis_mode: 'browser_local_fallback',
+    fallback_limitations: [BROWSER_LOCAL_FALLBACK_NOTICE],
   };
 }
 

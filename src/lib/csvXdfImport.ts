@@ -104,6 +104,7 @@ function parseAxis(
     Math.min(8, parseNum(colAny(cols, map, `${prefix}Precision`, `${prefix}SigDig`)) ?? 2)
   );
   const dtype = toDType(bits, signed, isFloat);
+  const validAddr = address !== null && address > 0;
   return {
     address: Math.max(0, address ?? 0),
     length: Math.max(1, defaultLen),
@@ -111,7 +112,8 @@ function parseAxis(
     endian,
     scaling: { equation: eq, unit, decimals },
     values: [] as number[],
-    source: address !== null ? ('internal_pure' as const) : ('external' as const),
+    source: validAddr ? ('internal_pure' as const) : ('external' as const),
+    provenance: validAddr ? ('rom_backed' as const) : ('missing' as const),
   };
 }
 
@@ -241,7 +243,8 @@ export function parseDelimitedXdfTs(content: string, delimiter?: string): Defini
         endian,
         scaling: { equation: eq, unit, decimals },
         values: [],
-        source: 'internal_pure' as const,
+        source: address > 0 ? ('internal_pure' as const) : ('external' as const),
+        provenance: address > 0 ? ('rom_backed' as const) : ('missing' as const),
       };
       const yAxis = parseAxis(cols, colMap, 'Y', len) ?? {
         address: 0,
@@ -251,6 +254,7 @@ export function parseDelimitedXdfTs(content: string, delimiter?: string): Defini
         scaling: { equation: 'X', unit: '', decimals: 2 },
         values: [],
         source: 'external' as const,
+        provenance: 'missing' as const,
       };
       functions.push({
         id: `csv-fn-${functions.length + 1}`,

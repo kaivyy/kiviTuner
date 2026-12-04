@@ -101,10 +101,11 @@ pub struct Sa2SeedKey<'a> {
     pc: usize,
     loop_counters: VecDeque<u8>,
     loop_starts: VecDeque<usize>,
+    step_limit: usize,
 }
 
 impl<'a> Sa2SeedKey<'a> {
-    /// Creates a machine that will run `tape` against `seed`.
+    /// Creates a machine that will run `tape` against `seed` using [`STEP_LIMIT`].
     pub fn new(tape: &'a [u8], seed: u32) -> Self {
         Self {
             tape,
@@ -113,7 +114,14 @@ impl<'a> Sa2SeedKey<'a> {
             pc: 0,
             loop_counters: VecDeque::new(),
             loop_starts: VecDeque::new(),
+            step_limit: STEP_LIMIT,
         }
+    }
+
+    /// Configures a custom maximum instruction step budget before aborting.
+    pub fn with_step_limit(mut self, step_limit: usize) -> Self {
+        self.step_limit = step_limit;
+        self
     }
 
     /// Reads a 4-byte big-endian operand at `pc + 1`.
@@ -158,7 +166,7 @@ impl<'a> Sa2SeedKey<'a> {
         let mut steps = 0usize;
         while self.pc < self.tape.len() {
             steps += 1;
-            if steps > STEP_LIMIT {
+            if steps > self.step_limit {
                 return Err(Sa2Error::StepLimitExceeded);
             }
             match self.tape[self.pc] {

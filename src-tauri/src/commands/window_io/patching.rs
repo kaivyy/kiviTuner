@@ -1,10 +1,13 @@
 use super::types::{now_epoch_ms, ByteWriteInput, CellWriteInput, PatchCommitOutcome};
-use crate::commands::rom::{cell_offset, resolve_cell_ref, resolve_math_vars};
+use crate::commands::rom::{
+    base_offset_from_xdf, plan_cell_write_with_context, resolve_authoritative_map_for_mutation,
+    rollback_mem_patches,
+};
 use crate::commands::AppState;
 use kivi_core::undo_history::BytePatch;
-use kivi_defs::ast::EvalContext;
-use kivi_defs::expr::{dtype_numeric_bounds, invert_scaling_for_dtype, resolve_cell_equation};
-use kivi_defs::model::MapDef;
+use kivi_defs::expr::dtype_numeric_bounds;
+use kivi_defs::model::{checked_cell_byte_offset, MapDef};
+use kivi_defs::xdf::hydrate_maps_axes_from_rom;
 use std::collections::HashSet;
 
 pub fn patch_map_cells_inner(
@@ -15,10 +18,14 @@ pub fn patch_map_cells_inner(
 ) -> Result<PatchCommitOutcome, String> {
     crate::commands::rom::ensure_writable_map(map_def)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let base_offset = base_offset_from_xdf(state)?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
+    let rom_len = mem.len();
+    let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
 
     if edits.is_empty() {
         return Ok(PatchCommitOutcome {
@@ -29,74 +36,49 @@ pub fn patch_map_cells_inner(
         });
     }
 
-    let elem_bytes = map_def.dtype.byte_size();
-    let rom_len = mem.len();
-    let vars = resolve_math_vars(map_def, mem);
     let mut planned: Vec<(usize, f64)> = Vec::with_capacity(edits.len());
 
     for edit in edits {
-        if edit.row >= map_def.rows || edit.col >= map_def.cols {
-            return Err(format!(
-                "Cell ({},{}) is outside map bounds ({}x{})",
-                edit.row, edit.col, map_def.rows, map_def.cols
-            ));
-        }
-        let offset = cell_offset(map_def, edit.row, edit.col, elem_bytes);
-        if offset < 0 {
-            return Err(format!(
-                "Map cell ({},{}) resolves to negative offset",
-                edit.row, edit.col
-            ));
-        }
-        let off = offset as usize;
-        if off.saturating_add(elem_bytes) > rom_len {
-            return Err(format!(
-                "Cell ({},{}) at 0x{:X} exceeds ROM length 0x{:X}",
-                edit.row, edit.col, off, rom_len
-            ));
-        }
-        let (eq, _) = resolve_cell_equation(map_def, edit.row, edit.col);
-        let reader = |rr: usize, cc: usize, use_raw: bool| {
-            resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
-        };
-        let ctx = EvalContext {
-            row: edit.row,
-            col: edit.col,
-            rows: map_def.rows,
-            cols: map_def.cols,
-            cell_address: off,
-            vars: Some(&vars),
-            cell_reader: Some(&reader),
-            ..Default::default()
-        };
-        let raw = invert_scaling_for_dtype(eq, edit.value, map_def.dtype, Some(&ctx))
-            .map_err(|e| e.to_string())?;
-        planned.push((off, raw));
+        planned.push(plan_cell_write_with_context(
+            &auth_map,
+            mem,
+            &maps_guard,
+            base_offset,
+            edit.row,
+            edit.col,
+            edit.value,
+        )?);
     }
 
     let mut patches = Vec::new();
     let mut changed_bytes = 0usize;
     for &(off, raw) in &planned {
-        let (written_off, old_bytes, new_bytes) = mem
-            .write_value_deferred_hash(off, raw, map_def.dtype, map_def.endian)
-            .map_err(|e| e.to_string())?;
-        if old_bytes != new_bytes {
-            changed_bytes += new_bytes.len();
-            patches.push(BytePatch {
-                offset: written_off,
-                old_bytes,
-                new_bytes,
-            });
+        match mem.write_value_deferred_hash(off, raw, auth_map.dtype, auth_map.endian) {
+            Ok((written_off, old_bytes, new_bytes)) => {
+                if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
+                    patches.push(BytePatch {
+                        offset: written_off,
+                        old_bytes,
+                        new_bytes,
+                    });
+                }
+            }
+            Err(e) => {
+                rollback_mem_patches(mem, &patches);
+                return Err(e.to_string());
+            }
         }
     }
 
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Edit {} ({} cell(s))", map_def.name, edits.len()));
+            .unwrap_or_else(|| format!("Edit {} ({} cell(s))", auth_map.name, edits.len()));
         undo_guard.push(tx_label, now_epoch_ms(), patches);
         state.bump_rom();
         mem.recompute_hashes().clone()
@@ -116,6 +98,7 @@ pub fn patch_rom_bytes_inner(
     state: &AppState,
 ) -> Result<PatchCommitOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -164,6 +147,7 @@ pub fn patch_rom_bytes_inner(
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
             .map(ToString::to_string)
@@ -191,10 +175,13 @@ pub fn patch_map_raw_cells_inner(
 ) -> Result<PatchCommitOutcome, String> {
     crate::commands::rom::ensure_writable_map(map_def)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
+    let rom_len = mem.len();
+    let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
 
     if edits.is_empty() {
         return Ok(PatchCommitOutcome {
@@ -205,35 +192,14 @@ pub fn patch_map_raw_cells_inner(
         });
     }
 
-    let elem_bytes = map_def.dtype.byte_size();
-    let rom_len = mem.len();
-    let (lo, hi, is_int) = dtype_numeric_bounds(map_def.dtype);
+    let (lo, hi, is_int) = dtype_numeric_bounds(auth_map.dtype);
     let mut planned: Vec<(usize, f64)> = Vec::with_capacity(edits.len());
 
     for edit in edits {
-        if edit.row >= map_def.rows || edit.col >= map_def.cols {
-            return Err(format!(
-                "Cell ({},{}) is outside map bounds ({}x{})",
-                edit.row, edit.col, map_def.rows, map_def.cols
-            ));
-        }
         if !edit.value.is_finite() {
             return Err(format!("Non-finite raw cell value at ({},{})", edit.row, edit.col));
         }
-        let offset = cell_offset(map_def, edit.row, edit.col, elem_bytes);
-        if offset < 0 {
-            return Err(format!(
-                "Map cell ({},{}) resolves to negative offset",
-                edit.row, edit.col
-            ));
-        }
-        let off = offset as usize;
-        if off.saturating_add(elem_bytes) > rom_len {
-            return Err(format!(
-                "Cell ({},{}) at 0x{:X} exceeds ROM length 0x{:X}",
-                edit.row, edit.col, off, rom_len
-            ));
-        }
+        let off = checked_cell_byte_offset(&auth_map, edit.row, edit.col, rom_len)?;
         let clamped = edit.value.clamp(lo, hi);
         let normalized = if is_int { clamped.round() } else { clamped };
         planned.push((off, normalized));
@@ -242,26 +208,32 @@ pub fn patch_map_raw_cells_inner(
     let mut patches: Vec<BytePatch> = Vec::with_capacity(planned.len());
     let mut changed_bytes = 0usize;
     for (off, raw) in planned {
-        let (written_off, old_bytes, new_bytes) = mem
-            .write_value_deferred_hash(off, raw, map_def.dtype, map_def.endian)
-            .map_err(|e| e.to_string())?;
-        if old_bytes != new_bytes {
-            changed_bytes += new_bytes.len();
-            patches.push(BytePatch {
-                offset: written_off,
-                old_bytes,
-                new_bytes,
-            });
+        match mem.write_value_deferred_hash(off, raw, auth_map.dtype, auth_map.endian) {
+            Ok((written_off, old_bytes, new_bytes)) => {
+                if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
+                    patches.push(BytePatch {
+                        offset: written_off,
+                        old_bytes,
+                        new_bytes,
+                    });
+                }
+            }
+            Err(e) => {
+                rollback_mem_patches(mem, &patches);
+                return Err(e.to_string());
+            }
         }
     }
 
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Raw edit {} ({} cell(s))", map_def.name, edits.len()));
+            .unwrap_or_else(|| format!("Raw edit {} ({} cell(s))", auth_map.name, edits.len()));
         undo_guard.push(tx_label, now_epoch_ms(), patches);
         state.bump_rom();
         mem.recompute_hashes().clone()
@@ -276,6 +248,10 @@ pub fn patch_map_raw_cells_inner(
 }
 
 
+/// Maximum number of cells permitted in a single map revert request, matching
+/// `kivi_defs::xdf::types::MAX_TABLE_CELLS` and `commands::rom::MAX_UI_MATRIX_CELLS`.
+pub const MAX_REVERT_CELLS: usize = 65_536;
+
 pub fn revert_map_cells_to_original_inner(
     map_def: &MapDef,
     cells: Option<&[(usize, usize)]>,
@@ -285,6 +261,7 @@ pub fn revert_map_cells_to_original_inner(
     crate::commands::rom::ensure_writable_map(map_def)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
 
     let mem = mem_guard
@@ -294,22 +271,39 @@ pub fn revert_map_cells_to_original_inner(
         .as_ref()
         .ok_or_else(|| "No stock baseline binary loaded".to_string())?;
 
-    let elem_bytes = map_def.dtype.byte_size();
     let rom_len = mem.len().min(orig.len());
+    let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
+    let elem_bytes = auth_map.dtype.byte_size();
     let mut coords: Vec<(usize, usize)> = match cells {
-        Some(list) if !list.is_empty() => list.to_vec(),
-        Some(_) => Vec::new(),
+        Some([]) => Vec::new(),
+        Some(list) => {
+            if list.len() > MAX_REVERT_CELLS {
+                return Err(format!(
+                    "Revert cell count {} exceeds maximum supported limit of {} cells",
+                    list.len(),
+                    MAX_REVERT_CELLS
+                ));
+            }
+            list.to_vec()
+        }
         None => {
-            if map_def.rows == 0 || map_def.cols == 0 {
+            if auth_map.rows == 0 || auth_map.cols == 0 {
                 Vec::new()
             } else {
-                let total = map_def.rows.saturating_mul(map_def.cols).min(65_536);
+                let total = auth_map.rows.checked_mul(auth_map.cols).ok_or_else(|| {
+                    format!(
+                        "Map dimensions {}x{} overflow revert cell count",
+                        auth_map.rows, auth_map.cols
+                    )
+                })?;
+                if total > MAX_REVERT_CELLS {
+                    return Err(format!(
+                        "Map cell count {total} exceeds maximum supported revert limit of {MAX_REVERT_CELLS} cells"
+                    ));
+                }
                 let mut all = Vec::with_capacity(total);
-                'rows: for r in 0..map_def.rows {
-                    for c in 0..map_def.cols {
-                        if all.len() >= 65_536 {
-                            break 'rows;
-                        }
+                for r in 0..auth_map.rows {
+                    for c in 0..auth_map.cols {
                         all.push((r, c));
                     }
                 }
@@ -332,23 +326,7 @@ pub fn revert_map_cells_to_original_inner(
     let orig_slice = orig.as_slice();
 
     for (r, c) in coords.drain(..) {
-        if r >= map_def.rows || c >= map_def.cols {
-            return Err(format!(
-                "Cell ({r},{c}) is outside map bounds ({}x{})",
-                map_def.rows, map_def.cols
-            ));
-        }
-        let off_i = cell_offset(map_def, r, c, elem_bytes);
-        if off_i < 0 {
-            return Err(format!("Cell ({r},{c}) resolves to negative offset"));
-        }
-        let off = off_i as usize;
-        if off.saturating_add(elem_bytes) > rom_len {
-            return Err(format!(
-                "Cell ({r},{c}) at 0x{:X} exceeds ROM length 0x{:X}",
-                off, rom_len
-            ));
-        }
+        let off = checked_cell_byte_offset(&auth_map, r, c, rom_len)?;
         if seen_offsets.insert(off) {
             planned.push((off, orig_slice[off..off + elem_bytes].to_vec()));
         }
@@ -358,26 +336,32 @@ pub fn revert_map_cells_to_original_inner(
     let mut changed_bytes = 0usize;
     let applied_cells = planned.len();
     for (off, bytes) in planned {
-        let (old_bytes, new_bytes) = mem
-            .write_slice_deferred_hash(off, &bytes)
-            .map_err(|e| e.to_string())?;
-        if old_bytes != new_bytes {
-            changed_bytes += new_bytes.len();
-            patches.push(BytePatch {
-                offset: off,
-                old_bytes,
-                new_bytes,
-            });
+        match mem.write_slice_deferred_hash(off, &bytes) {
+            Ok((old_bytes, new_bytes)) => {
+                if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
+                    patches.push(BytePatch {
+                        offset: off,
+                        old_bytes,
+                        new_bytes,
+                    });
+                }
+            }
+            Err(e) => {
+                rollback_mem_patches(mem, &patches);
+                return Err(e.to_string());
+            }
         }
     }
 
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
             .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Revert {} ({} cell(s)) to stock", map_def.name, applied_cells));
+            .unwrap_or_else(|| format!("Revert {} ({} cell(s)) to stock", auth_map.name, applied_cells));
         undo_guard.push(tx_label, now_epoch_ms(), patches);
         state.bump_rom();
         mem.recompute_hashes().clone()

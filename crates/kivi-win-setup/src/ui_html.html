@@ -6,6 +6,7 @@
 <title>kiviTuner Setup</title>
 <style>
 :root {
+  color-scheme: dark;
   --bg: #07111D;
   --sidebar: #080F1A;
   --surface: #0B1422;
@@ -30,6 +31,10 @@
   --error-border: #70292F;
   --info-bg: #0C1D33;
   --info-border: #1E4B80;
+  --scroll-track: #080F1A;
+  --scroll-thumb: #243652;
+  --scroll-thumb-hover: #355078;
+  --scroll-thumb-active: #1683F8;
   --radius: 12px;
   --ctrl-h: 40px;
   --font-ui: "Inter", "Google Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -37,6 +42,41 @@
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+*::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+*::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+}
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid var(--scroll-track);
+  transition: background-color 140ms ease;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scroll-thumb-hover);
+}
+*::-webkit-scrollbar-thumb:active {
+  background-color: var(--scroll-thumb-active);
+}
+*::-webkit-scrollbar-corner {
+  background: var(--scroll-track);
+}
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
+}
 
 html, body {
   width: 100%;
@@ -58,7 +98,7 @@ html, body {
   height: 100vh;
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 8px;
   overflow: hidden;
 }
 .app-shell.maximized {
@@ -250,6 +290,13 @@ html, body {
   overflow-y: auto;
   overflow-x: hidden;
   padding: 22px 28px 16px 28px;
+}
+.content-scroll::-webkit-scrollbar-track,
+.content-scroll::-webkit-scrollbar-corner {
+  background: var(--bg);
+}
+.content-scroll::-webkit-scrollbar-thumb {
+  border-color: var(--bg);
 }
 
 .screen { display: none; flex-direction: column; gap: 14px; animation: fadeIn 150ms ease; }
@@ -478,6 +525,13 @@ html, body {
   white-space: pre-wrap;
   user-select: text;
 }
+.log-box::-webkit-scrollbar-track,
+.log-box::-webkit-scrollbar-corner {
+  background: var(--surface-input);
+}
+.log-box::-webkit-scrollbar-thumb {
+  border-color: var(--surface-input);
+}
 
 /* Finish header */
 .finish-head { display: flex; align-items: center; gap: 14px; }
@@ -627,7 +681,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
         </svg>
       </div>
       <div class="sidebar-footer">
-        <span class="ver-pill" id="ver-pill">v0.1.6</span>
+        <span class="ver-pill" id="ver-pill">v0.1.7</span>
         <span class="tech-note">Built with Rust · Tauri</span>
       </div>
     </div>
@@ -815,7 +869,9 @@ const state = {
   elapsedSec: 0,
   pct: 0,
   timerId: null,
+  autoLaunchTimerId: null,
   uninstallMode: !!BOOTSTRAP.uninstall_mode,
+  updateMode: !!BOOTSTRAP.update_mode,
   installedExe: null,
 };
 
@@ -1012,6 +1068,23 @@ window.__kiviFinish = function(res) {
     setBanner("finish-banner", "finish-banner-msg", "success", res.message || "Completed cleanly.");
     state.screen = "complete";
     syncNavigation();
+    if (!state.uninstallMode && state.updateMode && state.installedExe && !BOOTSTRAP.preview_state) {
+      setBanner(
+        "finish-banner",
+        "finish-banner-msg",
+        "success",
+        "Update installed cleanly. Launching updated kiviTuner..."
+      );
+      if (state.autoLaunchTimerId) {
+        clearTimeout(state.autoLaunchTimerId);
+      }
+      state.autoLaunchTimerId = setTimeout(() => {
+        state.autoLaunchTimerId = null;
+        if (state.installedExe) {
+          sendIpc({ cmd: "launch", exe: state.installedExe });
+        }
+      }, 900);
+    }
   } else {
     state.failed = true;
     fill.classList.remove("ok");
@@ -1097,6 +1170,11 @@ function init() {
     document.getElementById("welcome-sub").textContent = "Remove kiviTuner workstation binaries cleanly.";
     document.getElementById("welcome-desc").textContent = "Program files, shortcuts, and file associations will be removed. Calibration projects, Blind V3 rulepacks, and preferences remain untouched.";
     setBanner("welcome-banner", "welcome-banner-msg", "warning", `Ready to uninstall from ${state.installDir} cleanly.`);
+  } else if (state.updateMode) {
+    document.getElementById("welcome-title").textContent = "Update kiviTuner";
+    document.getElementById("welcome-sub").textContent = "Upgrade to the latest kiviTuner release in place.";
+    document.getElementById("welcome-desc").textContent = "The previous kiviTuner instance closes cleanly before replacing binaries. Your workspace history, projects, calibration backups, and Blind V3 rulepacks remain preserved.";
+    setBanner("welcome-banner", "welcome-banner-msg", "info", `Upgrade destination: ${state.installDir} · Click Configure Installation to install v${env.payload_version}.`);
   } else if (env.existing_binary) {
     setBanner("welcome-banner", "welcome-banner-msg", "info", `Ready to configure installation · Existing installation detected (${env.existing_binary}); user data and Blind V3 rulepacks will stay intact.`);
   }
@@ -1133,10 +1211,18 @@ function init() {
     } else if (state.screen === "options" || state.screen === "progress") {
       startInstallOrUninstall();
     } else {
+      if (state.autoLaunchTimerId) {
+        clearTimeout(state.autoLaunchTimerId);
+        state.autoLaunchTimerId = null;
+      }
       sendIpc({ cmd: "close" });
     }
   });
   document.getElementById("btn-launch").addEventListener("click", () => {
+    if (state.autoLaunchTimerId) {
+      clearTimeout(state.autoLaunchTimerId);
+      state.autoLaunchTimerId = null;
+    }
     if (state.installedExe) sendIpc({ cmd: "launch", exe: state.installedExe });
   });
 
@@ -1154,7 +1240,13 @@ function init() {
     sendIpc({ cmd: "maximize" });
   });
 
-  document.getElementById("btn-close").addEventListener("click", () => sendIpc({ cmd: "close" }));
+  document.getElementById("btn-close").addEventListener("click", () => {
+    if (state.autoLaunchTimerId) {
+      clearTimeout(state.autoLaunchTimerId);
+      state.autoLaunchTimerId = null;
+    }
+    sendIpc({ cmd: "close" });
+  });
 
   document.querySelectorAll("[data-drag-region]").forEach((el) => {
     el.addEventListener("mousedown", (e) => {
@@ -1179,7 +1271,13 @@ function init() {
   });
 
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") sendIpc({ cmd: "close" });
+    if (e.key === "Escape") {
+      if (state.autoLaunchTimerId) {
+        clearTimeout(state.autoLaunchTimerId);
+        state.autoLaunchTimerId = null;
+      }
+      sendIpc({ cmd: "close" });
+    }
   });
 
   selectMode(state.mode, false);

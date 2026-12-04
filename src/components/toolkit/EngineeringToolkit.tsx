@@ -5,6 +5,7 @@ import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import type {
   AirMassResult,
+  DtcTsvLookupDescription,
   HistogramResult,
   DtcView,
   FlashTargetView,
@@ -18,7 +19,7 @@ import type { RescaleResult, TransientResult } from './transientController';
 import { runBlend, runCompressor, runThrottleFlow } from './chemistryController';
 import type { ThrottleFlowResult } from './chemistryController';
 import { runInjectorRescale, runTransient } from './transientController';
-import { runDtcParse } from './dtcController';
+import { runDtcLookupWithTsv, runDtcParse } from './dtcController';
 import {
   runAirMass,
   runDescribeFlashTarget,
@@ -293,7 +294,10 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
 
   // dtc
   const [dtcText, setDtcText] = useState('P0420');
+  const [dtcTsv, setDtcTsv] = useState('');
   const [dtcState, setDtcState] = useState<ToolkitState<DtcView> | null>(null);
+  const [dtcLookupState, setDtcLookupState] =
+    useState<ToolkitState<DtcTsvLookupDescription> | null>(null);
 
   // airflow
   const [tfAngle, setTfAngle] = useState('30');
@@ -418,6 +422,12 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
     const res = await runDtcParse(dtcText);
     if (seq === reqSeqRef.current) setDtcState(res);
   }, [dtcText]);
+
+  const handleDtcTsvLookup = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
+    const res = await runDtcLookupWithTsv(dtcText, dtcTsv);
+    if (seq === reqSeqRef.current) setDtcLookupState(res);
+  }, [dtcText, dtcTsv]);
 
   const handleThrottleFlow = useCallback(async () => {
     const seq = ++reqSeqRef.current;
@@ -814,13 +824,45 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                 <div className="grid grid-cols-[repeat(auto-fit,minmax(215px,1fr))] gap-2">
                   <Field label="DTC code" value={dtcText} onChange={setDtcText} ariaLabel="DTC code" />
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleDtc()}
-                  className="whitespace-nowrap rounded bg-kiviAccent px-3 py-1.5 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90"
-                >
-                  Parse DTC
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleDtc()}
+                    className="whitespace-nowrap rounded bg-kiviAccent px-3 py-1.5 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90"
+                  >
+                    Parse DTC
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-dtc-tsv-lookup"
+                    onClick={() => void handleDtcTsvLookup()}
+                    className="whitespace-nowrap rounded border border-kiviBorder/70 bg-kiviSurface px-3 py-1.5 text-[11px] font-semibold text-kiviInk hover:border-kiviAccent"
+                  >
+                    Lookup Details (.tsv)
+                  </button>
+                  <label className="cursor-pointer whitespace-nowrap rounded border border-kiviBorder/70 bg-kiviSurface px-2.5 py-1 text-[10px] text-kiviSecondary hover:text-kiviInk">
+                    <span>Load UserDTC.tsv</span>
+                    <input
+                      type="file"
+                      accept=".tsv,.txt"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (file) void file.text().then(setDtcTsv);
+                      }}
+                    />
+                  </label>
+                </div>
+                <textarea
+                  rows={2}
+                  data-testid="dtc-custom-tsv"
+                  aria-label="Custom DTC TSV overrides"
+                  value={dtcTsv}
+                  onChange={(e) => setDtcTsv(e.target.value)}
+                  placeholder="Optional custom TSV overrides: P0420<TAB>High-flow cat downstream O2 threshold"
+                  className="w-full rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-mono text-[10px] text-kiviInk placeholder:text-kiviMuted"
+                />
                 <ResultBlock
                   state={dtcState}
                   render={(d) => (
@@ -831,9 +873,25 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                     </div>
                   )}
                 />
+                <ResultBlock
+                  state={dtcLookupState}
+                  render={(d) => (
+                    <div className="space-y-1 font-sans text-[11px]" aria-live="polite">
+                      <div>
+                        <strong>{d.code}</strong> · {d.system} · <span className="text-kiviWarn">{d.severity}</span>
+                      </div>
+                      <div className="text-kiviInk">{d.summary}</div>
+                      {d.probable_causes.length > 0 && (
+                        <div className="text-[10px] text-kiviMuted">
+                          Causes: {d.probable_causes.join('; ')}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                />
                 <p className="text-[10px] leading-relaxed text-kiviMuted">
-                  Parsing only. Patching a DTC switch is available through the command layer but
-                  is not wired to a button here, because it modifies ROM bytes.
+                  Parsing &amp; offline lookup only. Patching a DTC switch is available through the
+                  command layer but is not wired to a button here, because it modifies ROM bytes.
                 </p>
               </section>
             )}

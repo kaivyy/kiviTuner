@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-checksum"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "crc32fast",
  "kivi-core",
@@ -1972,7 +1972,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "byteorder",
  "md-5",
@@ -1984,7 +1984,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-defs"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "md-5",
@@ -1996,7 +1996,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-diff"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2007,7 +2007,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-flashing"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-checksum",
  "kivi-core",
@@ -2024,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-formats"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-checksum",
  "kivi-core",
@@ -2034,14 +2034,14 @@ dependencies = [
 
 [[package]]
 name = "kivi-j2534-bridge"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-flashing",
 ]
 
 [[package]]
 name = "kivi-physics"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2050,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-project"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2061,7 +2061,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-protocol"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "async-trait",
  "kivi-core",
@@ -2078,7 +2078,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-scanner"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-telemetry"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2104,7 +2104,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-win-setup"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "flate2",
  "png",
@@ -2122,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "kivituner"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "async-trait",
  "chrono",

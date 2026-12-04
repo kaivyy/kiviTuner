@@ -17,6 +17,12 @@ import type {
   MathVarDef,
   PatchDef,
 } from '../../types/kivi.ts';
+import type {
+  DefinitionCompatibilityReport,
+  WorkspaceMapConfirmationSummary,
+} from '../confidenceProvenanceContract.ts';
+import type { DetailedContentVerdict } from '../pairVerifyLocal.ts';
+import type { IdentityVerification } from '../romIdentityLocal.ts';
 
 export const MAX_TABLE_CELLS = 65536;
 export const MAX_AXIS_POINTS = 4096;
@@ -34,6 +40,10 @@ export interface XdfWorkspacePayload {
   include_overrides?: XdfIncludeOverrideDef[];
   merges?: XdfMergeDef[];
   signature_match?: SignatureMatchResult | null;
+  verification?: DetailedContentVerdict | null;
+  identity_verification?: IdentityVerification | null;
+  compatibility_report?: DefinitionCompatibilityReport | null;
+  map_confirmations?: WorkspaceMapConfirmationSummary | null;
 }
 
 export function parsePatchOp(raw?: string): PatchEntryOp {
@@ -54,6 +64,8 @@ export function parseIntXdf(s: string): number | null {
   let val: number;
   if (body.startsWith('0x') || body.startsWith('0X')) {
     val = Number.parseInt(body.slice(2), 16);
+  } else if (body.startsWith('$')) {
+    val = Number.parseInt(body.slice(1), 16);
   } else if (/^\d+$/.test(body)) {
     val = Number.parseInt(body, 10);
   } else if (/^[0-9a-fA-F]+$/.test(body)) {
@@ -95,15 +107,107 @@ export function normalizeUniqueId(s: string): string {
   return trimmed.toLowerCase();
 }
 
+const XML_NAMED_ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
 export function decodeXmlEntities(str: string): string {
-  return str
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&#(\d+);/g, (_, d) => String.fromCharCode(Number.parseInt(d, 10)))
-    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => String.fromCharCode(Number.parseInt(h, 16)));
+  return str.replace(
+    /&#x([0-9a-fA-F]+);|&#([0-9]+);|&(amp|lt|gt|quot|apos);/g,
+    (match, hex: string | undefined, dec: string | undefined, named: string | undefined) => {
+      if (hex !== undefined) {
+        const cp = Number.parseInt(hex, 16);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      if (dec !== undefined) {
+        const cp = Number.parseInt(dec, 10);
+        return Number.isFinite(cp) && cp >= 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : match;
+      }
+      return named ? (XML_NAMED_ENTITIES[named] ?? match) : match;
+    }
+  );
+}
+
+export interface StrictXmlAttributesResult {
+  attrs: Record<string, string>;
+  duplicateKeys: string[];
+  malformedReason: string | null;
+}
+
+const isXmlSpace = (ch: string): boolean =>
+  ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r';
+
+const isXmlNameStart = (ch: string): boolean =>
+  (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_' || ch === ':';
+
+const isXmlNameChar = (ch: string): boolean =>
+  isXmlNameStart(ch) || (ch >= '0' && ch <= '9') || ch === '-' || ch === '.';
+
+export function parseStrictXmlAttributes(attrText: string): StrictXmlAttributesResult {
+  const attrs: Record<string, string> = {};
+  const duplicateKeys: string[] = [];
+  let malformedReason: string | null = null;
+  let pos = 0;
+  const len = attrText.length;
+
+  while (pos < len) {
+    while (pos < len && isXmlSpace(attrText[pos])) pos += 1;
+    if (pos >= len) break;
+
+    if (!isXmlNameStart(attrText[pos])) {
+      malformedReason = `unexpected character '${attrText[pos]}' in attribute name`;
+      break;
+    }
+    const nameStart = pos;
+    pos += 1;
+    while (pos < len && isXmlNameChar(attrText[pos])) pos += 1;
+    const rawKey = attrText.slice(nameStart, pos);
+
+    while (pos < len && isXmlSpace(attrText[pos])) pos += 1;
+    if (pos >= len || attrText[pos] !== '=') {
+      malformedReason = `attribute '${rawKey}' must be followed by '='`;
+      break;
+    }
+    pos += 1;
+
+    while (pos < len && isXmlSpace(attrText[pos])) pos += 1;
+    if (pos >= len || (attrText[pos] !== '"' && attrText[pos] !== "'")) {
+      malformedReason = `attribute '${rawKey}' value must be enclosed in quotes`;
+      break;
+    }
+    const quote = attrText[pos];
+    pos += 1;
+    const valStart = pos;
+    const closeIdx = attrText.indexOf(quote, valStart);
+    if (closeIdx < 0) {
+      malformedReason = `attribute '${rawKey}' is missing closing quote`;
+      break;
+    }
+    const rawVal = attrText.slice(valStart, closeIdx);
+    pos = closeIdx + 1;
+
+    if (pos < len && !isXmlSpace(attrText[pos])) {
+      malformedReason = `missing whitespace after attribute '${rawKey}'`;
+      break;
+    }
+
+    const upperKey = rawKey.toUpperCase();
+    if (Object.prototype.hasOwnProperty.call(attrs, upperKey)) {
+      if (!duplicateKeys.includes(upperKey)) {
+        duplicateKeys.push(upperKey);
+      }
+      if (malformedReason === null) {
+        malformedReason = `duplicate attribute '${rawKey}' in kiviTuner metadata element`;
+      }
+    }
+    attrs[upperKey] = decodeXmlEntities(rawVal);
+  }
+
+  return { attrs, duplicateKeys, malformedReason };
 }
 
 export function parseAttributes(attrText: string): Record<string, string> {
@@ -175,29 +279,30 @@ export function normalizeChecksumExactBits(raw: number): number | null {
   return null;
 }
 
-export function normalizeChecksumBits(raw: number): number {
-  if (raw === 1 || raw === 2 || raw === 4) return raw * 8;
+export function normalizeChecksumByteOrBitSizeStrict(raw: number): number | null {
+  if (raw === 1) return 8;
+  if (raw === 2) return 16;
+  if (raw === 4) return 32;
   if (raw === 8 || raw === 16 || raw === 32 || raw === 64) return raw;
-  return 8;
+  return null;
+}
+
+export function normalizeChecksumBits(raw: number): number {
+  return normalizeChecksumByteOrBitSizeStrict(raw) ?? 8;
 }
 
 export function effectiveAxisProvenance(axis: AxisDef | null | undefined): AxisProvenance {
-  if (!axis) return 'missing';
-  if (axis.provenance && axis.provenance !== 'missing') {
-    return axis.provenance;
+  if (!axis || !axis.provenance) return 'missing';
+  if (axis.provenance === 'rom_backed' && axis.address <= 0) {
+    return !axis.labels_from_rom &&
+      ((axis.labels && axis.labels.length > 0) || (axis.values && axis.values.length > 0))
+      ? 'fixed'
+      : 'missing';
   }
-  if (axis.address > 0) return 'rom_backed';
-  if ((axis.labels && axis.labels.length > 0) || (axis.values && axis.values.length > 0)) {
-    return 'fixed';
+  if (axis.provenance === 'fixed' && axis.labels_from_rom) {
+    return 'missing';
   }
-  if (
-    axis.source === 'internal_pure' ||
-    axis.source === 'linked_function' ||
-    axis.source === 'linked_table'
-  ) {
-    return 'rom_backed';
-  }
-  return 'missing';
+  return axis.provenance;
 }
 
 export function extractAxisBreakpoints(
@@ -249,6 +354,125 @@ export function resolveJoinedCategory(catMems: Array<{ level: number; name: stri
   return fallback.trim() || 'Other';
 }
 
+export type ParsedProvenanceMeta =
+  | { kind: 'absent' }
+  | { kind: 'valid'; provenance: AxisProvenance; unverified: boolean }
+  | { kind: 'invalid'; reason: string };
+
+function parseProvenanceToken(raw: string): AxisProvenance | null {
+  switch (raw.trim().toLowerCase()) {
+    case 'rom_backed':
+      return 'rom_backed';
+    case 'fixed':
+      return 'fixed';
+    case 'virtual':
+      return 'virtual';
+    case 'inferred':
+      return 'inferred';
+    case 'missing':
+      return 'missing';
+    case 'unsupported':
+      return 'unsupported';
+    default:
+      return null;
+  }
+}
+
+export function recordAxisKiviMeta(
+  axis: AxisDraft,
+  attrs: Record<string, string>,
+  rawAttrText?: string
+): void {
+  if (axis.id === 'z') return;
+  if (axis.kiviProvenance.kind === 'invalid') {
+    return;
+  }
+
+  let effectiveAttrs = attrs;
+  if (rawAttrText !== undefined) {
+    const strict = parseStrictXmlAttributes(rawAttrText);
+    if (strict.duplicateKeys.length > 0) {
+      const dupKey = strict.duplicateKeys[0];
+      axis.kiviProvenance = {
+        kind: 'invalid',
+        reason:
+          dupKey === 'PROVENANCE'
+            ? 'duplicate provenance attribute in kiviTuner metadata element'
+            : `duplicate attribute '${dupKey.toLowerCase()}' in kiviTuner metadata element`,
+      };
+      return;
+    }
+    if (strict.malformedReason !== null) {
+      axis.kiviProvenance = {
+        kind: 'invalid',
+        reason: `malformed kiviTuner provenance metadata attributes: ${strict.malformedReason}`,
+      };
+      return;
+    }
+    effectiveAttrs = strict.attrs;
+  }
+
+  const rawVal = effectiveAttrs.PROVENANCE;
+  const trimmed = rawVal !== undefined ? rawVal.trim() : '';
+  const rawVerified = effectiveAttrs.VERIFIED;
+  let verifiedResult: { ok: true; unverified: boolean } | { ok: false; reason: string };
+  if (rawVerified === undefined) {
+    verifiedResult = { ok: true, unverified: false };
+  } else {
+    const vNorm = rawVerified.trim().toLowerCase();
+    if (vNorm === 'true') {
+      verifiedResult = { ok: true, unverified: false };
+    } else if (vNorm === 'false') {
+      verifiedResult = { ok: true, unverified: true };
+    } else {
+      verifiedResult = {
+        ok: false,
+        reason: `unknown kiviTuner axis verified flag '${rawVerified.trim()}'`,
+      };
+    }
+  }
+  const nextResult:
+    | { ok: true; provenance: AxisProvenance; unverified: boolean }
+    | { ok: false; reason: string } =
+    trimmed.length === 0
+      ? {
+          ok: false,
+          reason: 'malformed kiviTuner provenance metadata: missing provenance attribute',
+        }
+      : !verifiedResult.ok
+        ? { ok: false, reason: verifiedResult.reason }
+        : (() => {
+            const parsed = parseProvenanceToken(trimmed);
+            return parsed !== null
+              ? { ok: true, provenance: parsed, unverified: verifiedResult.unverified }
+              : { ok: false, reason: `unknown kiviTuner axis provenance '${trimmed}'` };
+          })();
+
+  if (!nextResult.ok) {
+    axis.kiviProvenance = { kind: 'invalid', reason: nextResult.reason };
+    return;
+  }
+  if (axis.kiviProvenance.kind === 'absent') {
+    axis.kiviProvenance = {
+      kind: 'valid',
+      provenance: nextResult.provenance,
+      unverified: nextResult.unverified,
+    };
+    return;
+  }
+  if (axis.kiviProvenance.provenance !== nextResult.provenance) {
+    axis.kiviProvenance = {
+      kind: 'invalid',
+      reason: `conflicting duplicate kiviTuner axis provenance metadata (${axis.kiviProvenance.provenance} vs ${nextResult.provenance})`,
+    };
+    return;
+  }
+  axis.kiviProvenance = {
+    kind: 'invalid',
+    reason: `duplicate kiviTuner axis provenance metadata (${axis.kiviProvenance.provenance})`,
+  };
+}
+
 export interface AxisDraft {
   id: string;
   address: number;
@@ -280,9 +504,10 @@ export interface AxisDraft {
   dataType: number | null;
   unitType: number | null;
   mathVars: MathVarDef[];
+  kiviProvenance: ParsedProvenanceMeta;
 }
 
-export function createAxisDraft(id: string): AxisDraft {
+export function createAxisDraft(id: string, defaultBits = 8): AxisDraft {
   return {
     id,
     address: 0,
@@ -291,7 +516,7 @@ export function createAxisDraft(id: string): AxisDraft {
     cols: 1,
     rowsExplicit: false,
     colsExplicit: false,
-    bits: 8,
+    bits: defaultBits,
     flags: 0,
     majorStrideBits: 0,
     minorStrideBits: 0,
@@ -314,6 +539,7 @@ export function createAxisDraft(id: string): AxisDraft {
     dataType: null,
     unitType: null,
     mathVars: [],
+    kiviProvenance: { kind: 'absent' },
   };
 }
 
@@ -345,50 +571,117 @@ export function finalizeAxis(
 
   const linkedFn = axis.embedType === 2 && Boolean(axis.linkObjId);
   const linkedTbl = axis.embedType === 3 && Boolean(axis.linkObjId);
-  const romBackedDirect =
-    !linkedFn &&
-    !linkedTbl &&
-    ((axis.hasEmbeddedData && shiftedAddress > 0) ||
-      (axis.embedType === 1 && axis.addressExplicit && !hasLabels));
+  const romBackedDirect = !linkedFn && !linkedTbl && axis.hasEmbeddedData && shiftedAddress > 0;
 
   let source: AxisDef['source'] = 'external';
   let provenance: AxisProvenance = 'missing';
+  let provenanceUnverified = false;
   let address = 0;
   let stateReason: string | null = null;
 
-  if (linkedFn) {
-    source = 'linked_function';
-    provenance = 'rom_backed';
-    address = shiftedAddress;
-  } else if (linkedTbl) {
-    source = 'linked_table';
-    provenance = 'rom_backed';
-    address = shiftedAddress;
-  } else if (romBackedDirect) {
-    source = 'internal_pure';
-    provenance = 'rom_backed';
-    address = shiftedAddress;
-  } else if (hasLabels) {
+  const meta = axis.kiviProvenance;
+  if (meta.kind === 'absent') {
+    if (linkedFn) {
+      source = 'linked_function';
+      provenance = 'rom_backed';
+      provenanceUnverified = true;
+      address = shiftedAddress;
+    } else if (linkedTbl) {
+      source = 'linked_table';
+      provenance = 'rom_backed';
+      provenanceUnverified = true;
+      address = shiftedAddress;
+    } else if (romBackedDirect) {
+      source = 'internal_pure';
+      provenance = 'rom_backed';
+      provenanceUnverified = true;
+      address = shiftedAddress;
+    } else if (hasLabels) {
+      source = 'external';
+      provenance = 'fixed';
+      if (values.length === 0 && literalLabels.length > 0) {
+        stateReason = 'fixed non-numeric or uncounted XDF axis labels';
+      }
+    } else if ((axis.embedType === 2 || axis.embedType === 3) && !axis.linkObjId) {
+      source = 'external';
+      provenance = 'missing';
+      stateReason = 'linked axis missing linkobjid';
+    } else if (length > 1 || axis.hasEmbeddedData) {
+      source = 'external';
+      provenance = length > 1 ? 'virtual' : 'missing';
+      stateReason =
+        length > 1
+          ? 'virtual index axis (no ROM breakpoint address)'
+          : 'axis has no ROM breakpoint address or fixed labels';
+    } else {
+      source = 'external';
+      provenance = 'missing';
+      stateReason = 'axis has no breakpoint definition';
+    }
+  } else if (meta.kind === 'invalid') {
+    source = 'external';
+    provenance = 'unsupported';
+    address = 0;
+    stateReason = meta.reason;
+  } else if (meta.provenance === 'inferred') {
+    source = 'external';
+    provenance = 'inferred';
+    address = axis.hasEmbeddedData && axis.addressExplicit ? shiftedAddress : 0;
+    stateReason = 'Heuristically inferred axis from blind scan; verify against ECU definition';
+  } else if (meta.provenance === 'rom_backed') {
+    if (linkedFn) {
+      source = 'linked_function';
+      provenance = 'rom_backed';
+      provenanceUnverified = meta.unverified;
+      address = shiftedAddress;
+    } else if (linkedTbl) {
+      source = 'linked_table';
+      provenance = 'rom_backed';
+      provenanceUnverified = meta.unverified;
+      address = shiftedAddress;
+    } else if (romBackedDirect) {
+      source = 'internal_pure';
+      provenance = 'rom_backed';
+      provenanceUnverified = meta.unverified;
+      address = shiftedAddress;
+    } else if (hasLabels) {
+      source = 'external';
+      provenance = 'fixed';
+      address = 0;
+      stateReason =
+        'XDF metadata marked rom_backed without a valid non-zero ROM address; preserving fixed labels (ROM access blocked)';
+    } else {
+      source = 'external';
+      provenance = 'missing';
+      address = 0;
+      stateReason =
+        'XDF metadata marked rom_backed without a valid non-zero ROM address (ROM access blocked)';
+    }
+  } else if (meta.provenance === 'fixed') {
     source = 'external';
     provenance = 'fixed';
+    address = 0;
     if (values.length === 0 && literalLabels.length > 0) {
       stateReason = 'fixed non-numeric or uncounted XDF axis labels';
     }
-  } else if ((axis.embedType === 2 || axis.embedType === 3) && !axis.linkObjId) {
+  } else if (meta.provenance === 'virtual') {
+    source = 'external';
+    provenance = 'virtual';
+    address = 0;
+    stateReason = 'virtual index axis (no ROM breakpoint address)';
+  } else if (meta.provenance === 'missing') {
     source = 'external';
     provenance = 'missing';
-    stateReason = 'linked axis missing linkobjid';
-  } else if (length > 1 || axis.hasEmbeddedData) {
-    source = 'external';
-    provenance = length > 1 ? 'virtual' : 'missing';
+    address = 0;
     stateReason =
-      length > 1
-        ? 'virtual index axis (no ROM breakpoint address)'
+      (axis.embedType === 2 || axis.embedType === 3) && !axis.linkObjId
+        ? 'linked axis missing linkobjid'
         : 'axis has no ROM breakpoint address or fixed labels';
   } else {
     source = 'external';
-    provenance = 'missing';
-    stateReason = 'axis has no breakpoint definition';
+    provenance = 'unsupported';
+    address = 0;
+    stateReason = 'unsupported axis representation';
   }
 
   return {
@@ -422,9 +715,11 @@ export function finalizeAxis(
     unit_type: axis.unitType,
     math_vars: axis.mathVars,
     provenance,
+    provenance_unverified: provenanceUnverified,
     raw_values: [],
     state_reason: stateReason,
     conversion_error: null,
+    labels_from_rom: false,
   };
 }
 

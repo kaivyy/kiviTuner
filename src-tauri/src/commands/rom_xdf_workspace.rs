@@ -1,0 +1,272 @@
+use super::super::lock_or_err;
+use super::super::AppState;
+use super::rom_xdf_safety_gate::{
+    compute_workspace_map_confirmations, evaluate_definitions_safety_gate,
+};
+use kivi_defs::model::{
+    Definitions, FunctionDef, MapDef, PatchDef, SyncGroupDef, ValueLookupTableDef,
+    XdfChecksumDef, XdfHeaderMeta, XdfIncludeDef, XdfIncludeOverrideDef, XdfMergeDef,
+};
+use kivi_defs::patch::SignatureMatchResult;
+use kivi_defs::xdf::{
+    definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom, maps_to_definitions,
+    parse_xdf_full,
+};
+use serde::{Deserialize, Serialize};
+
+pub(crate) fn merge_workspace_maps_into_definitions(
+    defs: &mut Definitions,
+    workspace_maps: Vec<MapDef>,
+) {
+    let split = maps_to_definitions(workspace_maps);
+    defs.maps = split.maps;
+    defs.constants = split.constants;
+    defs.flags = split.flags;
+}
+
+pub(crate) fn build_xdf_workspace_payload(
+    defs: &Definitions,
+    workspace_maps: Vec<MapDef>,
+    signature_match: Option<SignatureMatchResult>,
+) -> XdfWorkspacePayload {
+    XdfWorkspacePayload {
+        maps: workspace_maps,
+        patches: defs.patches.clone(),
+        checksums: defs.checksums.clone(),
+        functions: defs.functions.clone(),
+        header: defs.header.clone(),
+        lookup_tables: defs.lookup_tables.clone(),
+        sync_groups: defs.sync_groups.clone(),
+        includes: defs.includes.clone(),
+        include_overrides: defs.include_overrides.clone(),
+        merges: defs.merges.clone(),
+        signature_match,
+        verification: None,
+        identity_verification: None,
+        compatibility_report: None,
+        map_confirmations: None,
+    }
+}
+
+pub(crate) fn build_xdf_workspace_payload_with_safety(
+    defs: &Definitions,
+    workspace_maps: Vec<MapDef>,
+    signature_match: Option<SignatureMatchResult>,
+    verification: Option<kivi_scanner::pair_verify::DetailedContentVerdict>,
+    identity_verification: Option<kivi_scanner::rom_identity::IdentityVerification>,
+    compatibility_report: Option<
+        kivi_scanner::definition_compatibility::DefinitionCompatibilityReport,
+    >,
+    map_confirmations: Option<kivi_scanner::map_confirmation::WorkspaceMapConfirmationSummary>,
+) -> XdfWorkspacePayload {
+    XdfWorkspacePayload {
+        verification,
+        identity_verification,
+        compatibility_report,
+        map_confirmations,
+        ..build_xdf_workspace_payload(defs, workspace_maps, signature_match)
+    }
+}
+
+pub(crate) fn is_non_definition_map(map: &MapDef) -> bool {
+    match map.origin.as_deref() {
+        Some("blind_scan") | Some("custom") => return true,
+        Some("definition") => return false,
+        _ => {}
+    }
+    let id_lower = map.id.to_ascii_lowercase();
+    let cat_lower = map.category.to_ascii_lowercase();
+    id_lower.starts_with("blind_")
+        || id_lower.starts_with("cand_")
+        || id_lower.starts_with("similar_")
+        || id_lower.starts_with("migrated_")
+        || id_lower.starts_with("map_hex_")
+        || id_lower.starts_with("map_custom_")
+        || id_lower.starts_with("diff_")
+        || cat_lower.starts_with("auto-detected")
+        || cat_lower == "similar maps"
+        || cat_lower == "migrated maps"
+        || cat_lower == "custom tables"
+        || cat_lower == "discovered"
+        || cat_lower == "diff regions"
+}
+
+pub(crate) fn merge_preserving_non_definition_maps(
+    next_defs: Vec<MapDef>,
+    existing: &[MapDef],
+) -> Vec<MapDef> {
+    let mut seen_ids: std::collections::HashSet<String> =
+        next_defs.iter().map(|m| m.id.clone()).collect();
+    let mut merged = next_defs;
+    for prev in existing {
+        if is_non_definition_map(prev) && seen_ids.insert(prev.id.clone()) {
+            merged.push(prev.clone());
+        }
+    }
+    merged
+}
+
+pub fn unload_workspace_definitions_inner(state: &AppState) -> Result<Vec<MapDef>, String> {
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let surviving: Vec<MapDef> = maps_guard
+        .iter()
+        .filter(|m| is_non_definition_map(m))
+        .cloned()
+        .collect();
+    *maps_guard = surviving.clone();
+    *xdf_defs_guard = None;
+    state.bump_maps();
+    Ok(surviving)
+}
+
+
+pub fn parse_xdf_content_checked_inner(
+    xml: &str,
+    file_name: Option<&str>,
+    force_apply: bool,
+    state: &AppState,
+) -> Result<Vec<MapDef>, String> {
+    let mut defs = parse_xdf_full(xml).map_err(|e| e.to_string())?;
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    if let Some(ref mem) = *mem_guard {
+        let eval = evaluate_definitions_safety_gate(mem.as_slice(), &defs, file_name, None);
+        if !force_apply {
+            if let Some(reason) = eval.gate_reason {
+                return Err(format!("Blocked unsafe XDF load: {reason}"));
+            }
+        }
+        hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+    }
+    let merged = merge_preserving_non_definition_maps(defs.maps.clone(), &maps_guard);
+    *maps_guard = merged.clone();
+    *xdf_defs_guard = Some(defs);
+    state.bump_maps();
+    Ok(merged)
+}
+
+pub fn parse_xdf_content_inner(xml: &str, state: &AppState) -> Result<Vec<MapDef>, String> {
+    parse_xdf_content_checked_inner(xml, None, false, state)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct XdfWorkspacePayload {
+    pub maps: Vec<MapDef>,
+    pub patches: Vec<PatchDef>,
+    pub checksums: Vec<XdfChecksumDef>,
+    pub functions: Vec<FunctionDef>,
+    #[serde(default)]
+    pub header: XdfHeaderMeta,
+    #[serde(default)]
+    pub lookup_tables: Vec<ValueLookupTableDef>,
+    #[serde(default)]
+    pub sync_groups: Vec<SyncGroupDef>,
+    #[serde(default)]
+    pub includes: Vec<XdfIncludeDef>,
+    #[serde(default)]
+    pub include_overrides: Vec<XdfIncludeOverrideDef>,
+    #[serde(default)]
+    pub merges: Vec<XdfMergeDef>,
+    #[serde(default)]
+    pub signature_match: Option<SignatureMatchResult>,
+    #[serde(default)]
+    pub verification: Option<kivi_scanner::pair_verify::DetailedContentVerdict>,
+    #[serde(default)]
+    pub identity_verification: Option<kivi_scanner::rom_identity::IdentityVerification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compatibility_report:
+        Option<kivi_scanner::definition_compatibility::DefinitionCompatibilityReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_confirmations: Option<kivi_scanner::map_confirmation::WorkspaceMapConfirmationSummary>,
+}
+
+
+pub fn load_xdf_workspace_checked_inner(
+    xml_content: &str,
+    file_name: Option<&str>,
+    force_apply: bool,
+    state: &AppState,
+) -> Result<XdfWorkspacePayload, String> {
+    let mut defs = parse_xdf_full(xml_content).map_err(|e| e.to_string())?;
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let (
+        signature_match,
+        verification,
+        identity_verification,
+        compatibility_report,
+        map_confirmations,
+    ) = match mem_guard.as_ref() {
+        Some(mem) => {
+            let eval = evaluate_definitions_safety_gate(mem.as_slice(), &defs, file_name, None);
+            if !force_apply {
+                if let Some(reason) = eval.gate_reason {
+                    return Err(format!("Blocked unsafe XDF load: {reason}"));
+                }
+            }
+            hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
+            let compat_final = kivi_scanner::definition_compatibility::evaluate_xdf_compatibility(
+                mem.as_slice(),
+                &defs,
+                file_name.unwrap_or(""),
+                false,
+                force_apply,
+            );
+            let sig = compat_final.signature.clone();
+            let confirmations = compute_workspace_map_confirmations(
+                mem.as_slice(),
+                &defs,
+                file_name.unwrap_or("workspace.xdf"),
+                xml_content.as_bytes(),
+                &compat_final,
+                kivi_scanner::confidence_provenance::SourceAuthorityTier::TierC,
+            );
+            (
+                Some(sig),
+                Some(eval.verification),
+                Some(eval.identity),
+                Some(compat_final),
+                Some(confirmations),
+            )
+        }
+        None => (None, None, None, None, None),
+    };
+    let new_def_maps = definitions_to_workspace_maps(&defs);
+    let merged_maps = merge_preserving_non_definition_maps(new_def_maps, &maps_guard);
+    *maps_guard = merged_maps.clone();
+    let payload = build_xdf_workspace_payload_with_safety(
+        &defs,
+        merged_maps,
+        signature_match,
+        verification,
+        identity_verification,
+        compatibility_report,
+        map_confirmations,
+    );
+    *xdf_defs_guard = Some(defs);
+    state.bump_maps();
+    Ok(payload)
+}
+
+pub fn load_xdf_workspace_inner(
+    xml_content: &str,
+    state: &AppState,
+) -> Result<XdfWorkspacePayload, String> {
+    load_xdf_workspace_checked_inner(xml_content, None, false, state)
+}
+
+pub fn hydrate_workspace_axes_inner(
+    mut maps: Vec<MapDef>,
+    state: &AppState,
+) -> Result<Vec<MapDef>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    if let Some(ref mem) = *mem_guard {
+        hydrate_maps_axes_from_rom(&mut maps, mem.as_slice());
+    }
+    drop(mem_guard);
+    Ok(maps)
+}
+

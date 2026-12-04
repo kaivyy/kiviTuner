@@ -1,5 +1,6 @@
 import { classifyMapSource, type MapSourceFilter } from '../components/editor/mapTreeModel.ts';
 import type {
+  AxisDef,
   BinaryHashes,
   FunctionDef,
   MapDef,
@@ -41,6 +42,11 @@ import {
 } from '../lib/xdfParser.ts';
 import type { BulkEditOp, BulkEditReport } from '../lib/xdfBulkEdit.ts';
 import type { ChecksumCoverage } from '../lib/exportChecksumGuard.ts';
+import type {
+  AnalysisExecutionMode,
+  DefinitionCompatibilityReport,
+  WorkspaceMapConfirmationSummary,
+} from '../lib/confidenceProvenanceContract.ts';
 import type { DetailedContentVerdict } from '../lib/pairVerifyLocal.ts';
 import type { RomMemoryMap } from '../lib/memoryMapLocal.ts';
 import { type SmartBatchImportOutcome, type SmartImportFileInput } from '../lib/smartImport.ts';
@@ -175,6 +181,9 @@ export interface BrowserDocSlot extends XdfExtendedDocMeta {
   checksumCoverage: ChecksumCoverage;
   flasherMayBeRequired: boolean;
   verificationVerdict: DetailedContentVerdict | null;
+  compatibilityReport: DefinitionCompatibilityReport | null;
+  mapConfirmations: WorkspaceMapConfirmationSummary | null;
+  executionMode: AnalysisExecutionMode;
   memoryMap: RomMemoryMap | null;
   undoStack: BrowserUndoEntry[];
   redoStack: BrowserUndoEntry[];
@@ -195,6 +204,8 @@ export interface DesktopDocMeta extends XdfExtendedDocMeta {
   checksumCoverage: ChecksumCoverage;
   flasherMayBeRequired: boolean;
   verificationVerdict: DetailedContentVerdict | null;
+  compatibilityReport: DefinitionCompatibilityReport | null;
+  mapConfirmations: WorkspaceMapConfirmationSummary | null;
   memoryMap: RomMemoryMap | null;
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitSummary[];
@@ -206,18 +217,62 @@ export const MAX_MATRIX_CACHE = 16;
 
 export interface CachedMatrixEntry {
   active: number[][];
+  engineeringMatrix: Array<Array<number | null>>;
   base: number[][];
   raw: number[][];
+  failedCells: Array<[number, number]>;
   conversionError: string | null;
 }
 
 export const matrixCache = new Map<string, CachedMatrixEntry>();
 
+function axisCacheKey(axis: AxisDef | null | undefined): string {
+  if (!axis) return 'none';
+  return JSON.stringify([
+    axis.address,
+    axis.length,
+    axis.dtype,
+    axis.endian,
+    axis.major_stride_bits ?? 0,
+    axis.minor_stride_bits ?? 0,
+    axis.scaling.equation,
+    axis.scaling.decimals,
+    axis.provenance ?? '',
+    axis.provenance_unverified ? 1 : 0,
+    axis.labels_from_rom ? 1 : 0,
+    axis.state_reason ?? '',
+    axis.conversion_error ?? '',
+  ]);
+}
+
+/**
+ * Computes deterministic matrix cache identity covering every map field that
+ * affects raw decoding, address layout, unit scaling, axis provenance/hydration
+ * state, cell equations, or linked/math variables.
+ */
 export function buildMatrixCacheKey(docId: string | null, revision: number, mapDef: MapDef): string {
+  const mathVarsKey = (mapDef.math_vars ?? [])
+    .map((v) =>
+      [
+        v.id,
+        v.kind,
+        v.address ?? '',
+        v.size_bits ?? '',
+        v.flags ?? '',
+        v.link_id ?? '',
+      ].join(',')
+    )
+    .join('|');
+  const cellEqKey =
+    mapDef.cell_equations
+      ?.map((e) => `${e.row ?? ''},${e.col ?? ''}=${e.equation}`)
+      .join('|') ?? '';
   return [
     docId ?? 'none',
     revision,
     mapDef.id,
+    mapDef.unique_id ?? '',
+    mapDef.kind ?? 'table',
     mapDef.address,
     `${mapDef.rows}x${mapDef.cols}`,
     mapDef.dtype,
@@ -225,10 +280,25 @@ export function buildMatrixCacheKey(docId: string | null, revision: number, mapD
     mapDef.column_major ? 1 : 0,
     mapDef.major_stride_bits ?? 0,
     mapDef.minor_stride_bits ?? 0,
+    mapDef.bit_mask ?? '',
     mapDef.scaling.equation,
     mapDef.scaling.decimals,
-    mapDef.cell_equations?.length ?? 0,
+    mapDef.scaling.unit ?? '',
+    mathVarsKey,
+    cellEqKey,
+    axisCacheKey(mapDef.x_axis),
+    axisCacheKey(mapDef.y_axis),
   ].join(':');
+}
+
+export function buildSelectedMapSyncFingerprint(
+  activeDocId: string | null,
+  romRevision: number,
+  mapsRevision: number,
+  selectedMap: MapDef | undefined
+): string | null {
+  if (!selectedMap) return null;
+  return `${buildMatrixCacheKey(activeDocId, romRevision, selectedMap)}:m${mapsRevision}`;
 }
 
 export function getCachedMatrix(key: string): CachedMatrixEntry | undefined {
@@ -244,7 +314,9 @@ export function putCachedMatrix(
   active: number[][],
   base: number[][],
   raw: number[][],
-  conversionError: string | null = null
+  conversionError: string | null = null,
+  engineeringMatrix?: Array<Array<number | null>>,
+  failedCells: Array<[number, number]> = []
 ): void {
   if (matrixCache.has(key)) {
     matrixCache.delete(key);
@@ -252,7 +324,17 @@ export function putCachedMatrix(
     const oldest = matrixCache.keys().next().value;
     if (oldest !== undefined) matrixCache.delete(oldest);
   }
-  matrixCache.set(key, { active, base, raw, conversionError });
+  const resolvedEngineering =
+    engineeringMatrix ??
+    active.map((row) => row.map((v) => (Number.isFinite(v) ? v : null)));
+  matrixCache.set(key, {
+    active,
+    engineeringMatrix: resolvedEngineering,
+    base,
+    raw,
+    failedCells,
+    conversionError,
+  });
 }
 
 export function clearMatrixCache(): void {
@@ -321,8 +403,10 @@ export const EMPTY_ROM_FIELDS = {
   originalRomData: null as Uint8Array | null,
   hashes: null as BinaryHashes | null,
   activeMatrix: null as number[][] | null,
+  engineeringMatrix: null as Array<Array<number | null>> | null,
   baseMatrix: null as number[][] | null,
   rawMatrix: null as number[][] | null,
+  matrixFailedCells: [] as Array<[number, number]>,
   matrixConversionError: null as string | null,
   xdfPatches: [] as PatchDef[],
   xdfChecksums: [] as XdfChecksumDef[],
@@ -336,6 +420,9 @@ export const EMPTY_ROM_FIELDS = {
   checksumCoverage: 'unverified' as ChecksumCoverage,
   flasherMayBeRequired: false,
   verificationVerdict: null as DetailedContentVerdict | null,
+  compatibilityReport: null as DefinitionCompatibilityReport | null,
+  mapConfirmations: null as WorkspaceMapConfirmationSummary | null,
+  executionMode: (isDesktopApp() ? 'desktop_ipc' : 'browser_local_fallback') as AnalysisExecutionMode,
   memoryMap: null as RomMemoryMap | null,
   romBaseAddress: null as number | null,
   romRevision: 0,
@@ -356,12 +443,30 @@ export const rt = {
   docOpSeq: 0,
   defOpSeq: 0,
   extractSeq: 0,
+  hydrateSeq: 0,
   checksumSeq: 0,
   verifySeq: 0,
   browserDocSeq: 0,
   browserDocs: [] as BrowserDocSlot[],
   browserRevision: 0,
 };
+
+/**
+ * Authoritative monotonic workspace revision advancement.
+ * Prevents secondary/stale counters (e.g. `rt.browserRevision` or older backend
+ * summaries) from ever moving `workspaceRevision` backwards.
+ */
+export function nextMonotonicWorkspaceRevision(
+  currentWorkspaceRevision: number,
+  serverRevision?: number | null,
+  requireAdvance = true
+): number {
+  const floor = requireAdvance ? currentWorkspaceRevision + 1 : currentWorkspaceRevision;
+  if (typeof serverRevision === 'number' && Number.isFinite(serverRevision)) {
+    return Math.max(floor, serverRevision);
+  }
+  return floor;
+}
 let writeQueue: Promise<unknown> = Promise.resolve();
 let mapSyncQueue: Promise<void> = Promise.resolve();
 
@@ -377,7 +482,9 @@ export function enqueueMapSync(targetDocSeq: number, targetDefSeq: number, maps:
     if (targetDocSeq !== rt.docOpSeq || targetDefSeq !== rt.defOpSeq) return;
     await bridgeSyncWorkspaceMaps(maps);
   };
-  mapSyncQueue = mapSyncQueue.then(run, run).catch(() => undefined);
+  mapSyncQueue = mapSyncQueue.then(run, run).catch((err) => {
+    console.warn('Background workspace map sync failed:', err);
+  });
 }
 
 export function recordRecentRom(
@@ -408,6 +515,8 @@ export function saveDesktopDocMeta(state: MapStoreState): void {
     checksumCoverage: state.checksumCoverage,
     flasherMayBeRequired: state.flasherMayBeRequired,
     verificationVerdict: state.verificationVerdict,
+    compatibilityReport: state.compatibilityReport,
+    mapConfirmations: state.mapConfirmations,
     memoryMap: state.memoryMap,
     coupledLinks: state.coupledLinks,
     projectCommits: state.projectCommits,
@@ -546,6 +655,9 @@ export function syncBrowserDocSlot(
         checksumCoverage: 'unverified',
         flasherMayBeRequired: false,
         verificationVerdict: null,
+        compatibilityReport: null,
+        mapConfirmations: null,
+        executionMode: isDesktopApp() ? 'desktop_ipc' : 'browser_local_fallback',
         memoryMap: null,
         undoStack: [],
         redoStack: [],
@@ -598,9 +710,30 @@ export function mergePreservingNonDefinitionMaps(nextDefs: MapDef[], existing: M
   return merged;
 }
 
+export function syncActiveRomDocumentSummary(
+  docs: RomDocumentSummary[],
+  activeDocId: string | null,
+  hashes?: BinaryHashes | null,
+  undo?: UndoStatus
+): RomDocumentSummary[] {
+  if (!activeDocId || docs.length === 0) return docs;
+  let changed = false;
+  const next = docs.map((doc) => {
+    if (doc.id !== activeDocId) return doc;
+    changed = true;
+    return {
+      ...doc,
+      ...(hashes ? { sha256: hashes.sha256, md5: hashes.md5 } : {}),
+      ...(undo ? { undo } : {}),
+    };
+  });
+  return changed ? next : docs;
+}
+
 export function applySessionSummaryState(
   summary: RomSessionSummary,
-  currentSelectedMapId: string | null
+  currentSelectedMapId: string | null,
+  currentWorkspaceRevision = 0
 ): Partial<MapStoreState> {
   return {
     activeDocId: summary.active_doc_id,
@@ -615,7 +748,7 @@ export function applySessionSummaryState(
     romBaseAddress: summary.base_address ?? null,
     selectedMapId: currentSelectedMapId,
     ...(summary.workspace_revision !== undefined
-      ? { workspaceRevision: summary.workspace_revision }
+      ? { workspaceRevision: Math.max(currentWorkspaceRevision, summary.workspace_revision) }
       : {}),
     ...(summary.maps_revision !== undefined ? { mapsRevision: summary.maps_revision } : {}),
   };
@@ -630,8 +763,10 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   originalRomData: Uint8Array | null;
   hashes: BinaryHashes | null;
   activeMatrix: number[][] | null;
+  engineeringMatrix: Array<Array<number | null>> | null;
   baseMatrix: number[][] | null;
   rawMatrix: number[][] | null;
+  matrixFailedCells: Array<[number, number]>;
   matrixConversionError: string | null;
   xdfPatches: PatchDef[];
   xdfChecksums: XdfChecksumDef[];
@@ -645,6 +780,9 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   checksumCoverage: ChecksumCoverage;
   flasherMayBeRequired: boolean;
   verificationVerdict: DetailedContentVerdict | null;
+  compatibilityReport: DefinitionCompatibilityReport | null;
+  mapConfirmations: WorkspaceMapConfirmationSummary | null;
+  executionMode: AnalysisExecutionMode;
   memoryMap: RomMemoryMap | null;
   /**
    * Lowest logical address of the loaded ROM, or `null` when unknown.
@@ -698,7 +836,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   updateCell: (row: number, col: number, value: number) => void;
   setChecksumStatus: (status: 'valid' | 'invalid' | null) => void;
   /** States the loaded ROM's base address. `null` clears it to unknown. */
-  setRomBaseAddress: (address: number | null) => void;
+  setRomBaseAddress: (address: number | null) => Promise<void>;
   /**
    * Test-only synchronous loader: installs ROM bytes without an async bridge
    * round-trip, so store invariants can be exercised in isolation.
@@ -711,7 +849,10 @@ export interface MapStoreState extends XdfExtendedDocMeta {
     fallbackHashes?: BinaryHashes,
     meta?: { label?: string; path?: string }
   ) => Promise<BinaryHashes>;
-  loadXdfString: (xml: string) => Promise<MapDef[]>;
+  loadXdfString: (
+    xml: string,
+    options?: { fileName?: string; forceApply?: boolean }
+  ) => Promise<MapDef[]>;
   unloadDefinitions: () => Promise<void>;
   extractMatrix: (mapDef: MapDef) => Promise<number[][]>;
   updateMatrix: (mapDef: MapDef, matrix: number[][]) => Promise<void>;
@@ -751,6 +892,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   removeCoupledLink: (linkId: string) => void;
   commitProjectSnapshot: (message: string) => Promise<ProjectCommitSummary | null>;
   checkoutProjectSnapshot: (commitId: number) => Promise<boolean>;
+  restoreSavepoint: (savepointId: string) => Promise<boolean>;
   exportKiviProject: () => Promise<string | null>;
   importKiviProject: (jsonStr: string) => Promise<boolean>;
   extractMapFromDocument: (docId: string, mapDef: MapDef) => Promise<number[][]>;

@@ -4,7 +4,7 @@ This guide walks through a complete calibration workflow in kiviTuner: opening a
 
 ## 1. Install or Launch kiviTuner
 
-Download the native desktop installer for Windows (`.exe` / `.msi`), Linux (`.deb` / `.rpm` / `.AppImage`), or macOS (`.dmg`) from [GitHub Releases](https://github.com/kaivyy/kiviTuner/releases), or run the browser preview locally with `npm ci && npm run dev`.
+Download the native desktop installer for Windows (`*-setup.exe`), Linux (`.deb` / `.rpm` / `.AppImage`), or macOS (`.dmg`) from [GitHub Releases](https://github.com/kaivyy/kiviTuner/releases), or run the browser preview locally with `npm ci && npm run dev`.
 
 Native hardware adapters (SAE J2534 with automatic Win64-to-Win32 bridging, Tactrix OpenPort 2.0 USB-CDC, SocketCAN with software ISO 15765-2 segmentation, ELM327 USB/Bluetooth SPP/Wi-Fi TCP, Raw K-Line USB FTDI/CH340, DoIP Ethernet, Ostrich 2.0, Speeduino/MegaSquirt INI serial) and **Blind Auto V3** ECU-guided discovery run in the desktop application. The browser preview supports offline `.bin`/`.rom`/`.hex`/`.s19` editing, Keihin 8-bit checksum repair, heuristic scanning, and project export.
 
@@ -13,7 +13,7 @@ Native hardware adapters (SAE J2534 with automatic Win64-to-Win32 bridging, Tact
 1. Press `Ctrl+O` or open `File -> Open ROM...` (on macOS, use the global menu bar next to the Apple icon) to load a firmware image (`.bin`, `.rom`, Intel `.hex`, Motorola `.s19`, `.vbf`, or Ford `.phf`).
 2. Press `Ctrl+D` or open `Definition (XDF) -> Load XDF...` (or use `Smart Open / Import...` / `Calibration Workbench -> Definitions`) to load a definition lens (`.xdf` including `<INCLUDE>` / `<MERGE>`, `.csv`/`.tsv` XDF, `.adx` telemetry definitions, `.a2l`, `.kp`, `.ini`, or `.kivi.json`). XDF `Default Def Signature` patches, lookup tables, sync groups, includes, merges, visibility levels, and read-only locks load automatically **without removing** any existing `Blind` or `Custom` maps. To remove loaded XDF definitions while keeping your ROM and scanned maps open, click `Unload Defs` inside the `Defs` chip in `Map Explorer` or choose `Definition (XDF) -> Unload Definitions (Keep ROM)`.
 3. Confirm both the checksum indicator in the top menu bar and any `Def Signature` badge in `Map Explorer` / `Smart Import` show healthy status before making calibration edits.
-4. Open the Command Palette (`Ctrl+K`) at any time to run menu actions without searching through submenus. Any toolbar or tab strip with overflow buttons (`WorkspaceTabBar`, view modes, toolkit tools, and tutorial steps) supports mouse-wheel scrolling, slim horizontal scrollbars, and borderless chevron steppers, and individual studio tabs can be popped out into floating windows or standalone desktop OS windows (`?window=tab`) with live ROM sync.
+4. Open the Command Palette (`Ctrl+K`) at any time to run menu actions without searching through submenus. Any toolbar or tab strip with overflow buttons (`WorkspaceTabBar`, view modes, toolkit tools, and tutorial steps) supports mouse-wheel scrolling, slim themed scrollbars, and borderless chevron steppers. Bottom studio tabs and popped-out floating/standalone OS windows (`?window=tab`) are isolated per open ROM document with live ROM sync, and desktop builds automatically persist open workspace buffers (`history.json` + content-addressed binary blobs) and `Recent ROMs` across restarts.
 
 When a ROM loads, kiviTuner keeps an immutable snapshot of the original bytes (`original_memory` on desktop, `originalRomData` in browser mode) separate from the editable working buffer.
 
@@ -85,4 +85,4 @@ Use `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) to step through edit history, `Ctrl+Shi
 ## 8. Keep kiviTuner Up to Date
 
 1. Desktop builds check GitHub Releases asynchronously shortly after startup and display an update pill in the top menu bar when a newer tag is available.
-2. Open `Help -> Check for Updates...` at any time to inspect release notes, verify package integrity against `SHA256SUMS.txt`, download the platform installer, and restart straight into the updated release.
+2. Open `Help -> Check for Updates...` at any time to inspect release notes, verify package integrity against `SHA256SUMS.txt`, download the platform installer, and upgrade cleanly: on Windows, kiviTuner flushes session history, closes automatically for the installer (`--update --wait-pid`), preserves your install location and saved workspace history, and relaunches straight into the updated release.

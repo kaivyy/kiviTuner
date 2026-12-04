@@ -4,6 +4,38 @@ All notable changes to kiviTuner are documented in this file.
 
 ## [Unreleased]
 
+## [0.1.7] - 2026-12-04
+
+Hardened Seed-Key correctness and live-hardware safety boundaries (`12/12` `verified_for_live_hardware: false`, not physically hardware-tested), added per-ROM isolated workspace tabs and desktop session/Recent ROM recovery, closed the Windows in-app update close/relaunch lifecycle with dark/light WebView2 scrollbars, closed TS↔Rust Legacy `v1.11` XDF and equation parity gaps, accelerated `4–8 MiB` scanner and hex/checksum paths, resolved compact `640x480` responsive/hover viewport regressions, and consolidated TS and offline CI test suites ([v0.1.7 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.7)).
+
+### Security & Safety
+
+- **Seed-Key Wave S1/S2 Remediation & Physical Hardware Disclosure:** Fixed Honda Shindengen active-workspace ROM signature extraction (`honda_shindengen_rom`, `honda_shindengen_recovery`), eliminated silent `algo_param` truncation and hex/opcode parser fallbacks, aligned `VAG SA2` VM parity (verified `2/2` MIT known-answer vectors offline), labeled `bosch_edc16` and `KawasakiKdsProtocol::calculate_kds_key` explicitly as simulated placeholders, and strengthened fail-closed guards in live transport `KernelSession` implementations so unverified writes block before transmitting frames. **None (`0 / 12`) of the registered Seed-Key engines have been tested on physical ECU hardware (`verified_for_live_hardware: false`).**
+- **Rust Bounds, `EvalContext`, & Savepoint Sync:** Enforced bounded table/axis allocation caps (`MAX_TABLE_CELLS`, `MAX_AXIS_POINTS`) in `crates/kivi-defs/src/xdf/legacy_v111.rs`, strict `EvalContext` & equation checks, bounded project savepoints (`MAX_SAVEPOINTS = 64`), serialized session persistence locking (`session_disk_lock`), and synchronized frontend/backend workspace documents and savepoints (`phase1c_tauri_parity_test`).
+- **Windows Updater & Installer Process Hardening (`kivi-win-setup`):** Added single-flight update download locking (`DOWNLOAD_IN_FLIGHT`), idempotent multi-window shutdown (`SHUTTING_DOWN`), explicit `%SystemRoot%\System32` paths (`taskkill.exe`, `cmd.exe`), `QueryFullProcessImageNameW` image path verification (`\kivituner.exe`) excluding own PID, symlink metadata checks (`is_safe_regular_file`), hardened elevated staging nonces, non-`C:` Windows drive protection (`is_forbidden_install_dir` / `targets_privileged_location`), and verified-path `LaunchExe`.
+- **Auto-Tune Apply & Corpus Read-Only Guarantees:** Retained unconditional hard-blocking on `AFR Auto-Tune Apply` across all `6` compatibility grades (`AutoTuneReviewModal`) and verified external corpus fixtures remain strictly read-only.
+
+### Added & Changed
+
+- **Per-ROM Isolated Tabs & Desktop Session Recovery:** Added `tabsByDocId` and per-document `detachedTabs` snapshots in `useWorkspaceTabsStore` so multi-ROM tabs never bleed across open binaries, added atomic desktop session recovery (`history.json` + content-addressed `blobs/<sha256>.bin`, pre-hydration shutdown guard via `session_hydrated`, `MAX_PERSISTED_DOCS = 32`, `MAX_TOTAL_RESTORED_BYTES`, and cross-window `flush-session` sync), and persistent `Recent ROMs` history across desktop and browser sessions.
+- **Windows Updater Handoff & Theme Scrollbars:** Added `--update --wait-pid` installer handoff (`exit_for_installer`), install-target preservation (`resolve_initial_install_target`), automatic running-instance close/wait/relaunch in `kivi-win-setup`, and custom Chromium 121+ WebView2 dark/light scrollbars across both the desktop workbench (`globals.css`) and Windows installer (`ui_html.html`) with `DWMWCP_ROUND` (`8px`) corner alignment.
+- **TS↔Rust XDF Legacy `v1.11`, Equation & Checksum Parity:** Added `src/lib/xdf/xdfLegacyV111.ts` matching Rust `legacy_v111.rs`, supported `$` hex literals in `parseIntXdf`, preserved strict `<datasize>` / `<sumsize>` / bit-width diagnostics without cross-field error clobbering, enabled 2-pass `repairXdfChecksumsTs`, clamped `vis_level` to `0..=10`, and replaced silent equation inversion fallback with strict throwing `invertEquation` + optional `tryInvertEquation`.
+- **Corpus Profiling & Expanded Offline CI Gates:** Added stratified offline/corpus regression profiles (`tests/scripts/run_corpus_profile.sh` Profiles A/B), `tests/scripts/ecu_corpus_tools.py`, Stage 3–9 real-corpus stress/XDF/BlindV3/GUI/performance gates (`stage8_real_corpus_gui_e2e.py`), consolidated frontend test suites under `src/__tests__/` (`0` outside, `0` test files bundled into `dist/`), and expanded `tests/scripts/run_serial_ci_suite.sh` & `.github/workflows/ci-regression.yml`.
+
+### Fixed
+
+- **Multi-ROM Tab Isolation, Session Sync & Updater Races:** Pruned deleted/unloaded map tabs cleanly (`pruneMissingMapTabs`), prevented `'__unscoped__'` tab bleed when closing the last ROM, isolated `importSmartFiles` / `refreshRomSession` / inactive `closeRomDocument` / `clearRecentRoms` against stale async responses, prevented empty `history.json` overwrites before startup hydration completes, and surfaced up-to-date/error feedback in the updater modal.
+- **Responsive & Hover Viewport Remediation:** Fixed `RomMemoryMapBar` hover height jitter, cached DOM hover HUD geometry in `KiviWaveform`, added viewport-adapting `fillHeight` + `h-dvh` root containers, converted `HeatmapDialogs` into validated accessible fixed modals, widened inline hex editors, wrapped narrow modal toolbars (`BinDiffModal`, Workbench tabs, `FlashTransportSection`), and fixed compact `640x480` waveform canvas starvation by collapsing redundant embedded banner/map-bar chrome below `600px` viewport height.
+- **Rust Hygiene:** Resolved `clippy::manual-clamp` in `legacy_v111.rs` and `clippy::needless_borrow` in `blind_v2/mod.rs`.
+
+### Performance
+
+- **Ingest, Verification, Checksum & Blind V3 Scaling (`4–8 MiB`):** Replaced per-byte `BTreeMap` in `crates/kivi-core/src/hex_ingest.rs` with contiguous coalescing `SparseMemoryBuffer` + shared `decode_hex_bytes`, delegated `ChipVerifier` to `kivi_core::verify`, switched VAG Bosch `crc32_vw_mpeg2` to LUT `crc32_mpeg2`, parallelized `classify_rom_blocks_v2` via Rayon, reused `cal_ranges` and `xref_report` across `blind_v3`, replaced linear XREF/rule lookups with binary search and `RuleMcuConstraintIndex`, removed telemetry per-frame clones, and moved heavy XDF inspection off `AppState` locks in `smart_import.rs` (reducing `Stage 9` `--release` 4–8 MiB `BlindV3` times: `4 MiB` `8.90s -> 6.95s`, `7.5 MiB` `9.11s -> 8.03s`, `8 MiB` `11.31s -> 10.75s`, with `0 KiB` net RSS growth across 20 open/close cycles).
+
+### Documentation
+
+- Updated workspace version to `v0.1.7`, refreshed [README.md](README.md), packaging guides, Indonesian user guides (`docs/guides/how-to-use-id/`), in-app tutorial data (`howToUseData.ts`), Seed-Key audit/evidence docs (`docs/security/seed-key-audit/`), and added [KIVITUNER_COMPREHENSIVE_REMEDIATION_REPORT.md](docs/report/quality/KIVITUNER_COMPREHENSIVE_REMEDIATION_REPORT.md) with explicit notices that all `12/12` Seed-Key algorithms remain untested on physical ECU hardware.
+
 ## [0.1.6] - 2026-12-01
 
 Improved ROM discovery ergonomics, preserved Blind Scan and Custom maps alongside external XDF overlays with independent definition unloading, fixed direct `2D Table` switching from `Map Explorer`, and eliminated white corner artifacts around rounded sub-windows on Windows ([v0.1.6 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.6)).

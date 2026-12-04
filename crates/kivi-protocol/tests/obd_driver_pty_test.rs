@@ -15,7 +15,9 @@ use kivi_protocol::model::ConnectionState;
 use kivi_protocol::obd::driver::{Obd2Driver, Obd2DriverConfig};
 use kivi_protocol::obd::framing::SerialBaudRate;
 use kivi_protocol::obd::serial::SerialObdTransport;
+use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 struct PtyFixture {
     master_fd: libc::c_int,
@@ -204,6 +206,8 @@ async fn test_pty_obd2_driver_streaming_and_disconnect() {
 
     let driver = Obd2Driver::new(transport, config);
     let mut rx = driver.subscribe_telemetry();
+    let frame_received = Arc::new(Notify::new());
+    let frame_received_master = frame_received.clone();
 
     // Spawn adapter simulator task on master descriptor
     let master_task = tokio::spawn(async move {
@@ -257,8 +261,10 @@ async fn test_pty_obd2_driver_streaming_and_disconnect() {
             .await;
         pty.write_all_timeout(b"41 0C 1A F8\r\r>", Duration::from_millis(500)); // 1726 RPM
 
-        // Allow driver background loop to ingest and broadcast the frame
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        // Wait deterministically for the driver consumer to receive the live frame before unplugging PTY
+        tokio::time::timeout(Duration::from_secs(2), frame_received_master.notified())
+            .await
+            .expect("master_task timed out waiting for consumer frame_received notification");
 
         // 11. Simulate physical peer disconnect / bridge unplug
         pty.close_master();
@@ -273,6 +279,7 @@ async fn test_pty_obd2_driver_streaming_and_disconnect() {
         .await
         .expect("timeout waiting for PTY telemetry frame")
         .expect("channel error");
+    frame_received.notify_one();
 
     assert!(!frame.is_simulated);
     assert!((frame.rpm - 1726.0).abs() < 1.0);
@@ -280,8 +287,22 @@ async fn test_pty_obd2_driver_streaming_and_disconnect() {
     // Wait for the simulator task to finish and severed PTY to propagate
     master_task.await.expect("master task error");
 
-    // Allow time for the driver polling loop to observe the EOF/disconnect
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    // Poll deterministically until the driver polling loop observes the EOF/disconnect
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if matches!(
+            driver.connection_state(),
+            ConnectionState::Faulted { .. } | ConnectionState::Disconnected
+        ) {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Timed out waiting for Faulted/Disconnected after PTY close; got {:?}",
+            driver.connection_state()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     // Driver must observe disconnect or fault and cleanly halt
     let state = driver.connection_state();

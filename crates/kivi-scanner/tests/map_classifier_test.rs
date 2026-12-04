@@ -169,7 +169,9 @@ fn pattern_ascii_and_boolean_or_and_groups_enforce_preconditions() {
                     decimals: 3,
                     priority: 100,
                 },
+                ..Default::default()
             }],
+            ..Default::default()
         }],
     };
 

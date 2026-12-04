@@ -6,8 +6,16 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::code_xref::CodeXrefReport;
+use crate::confidence_provenance::{sha256_hex, ArtifactKind, OriginArtifact};
 use crate::ecu_fingerprint::EcuFingerprint;
+use crate::map_classifier::{
+    classify_mcu_arch_verification_with_xref, McuArchVerificationState,
+};
 use crate::mcu_arch::{McuArch, McuArchReport};
+use crate::mcu_verification::{
+    assess_mcu_architecture, McuArchitectureAssessment, McuVerificationInput,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -33,13 +41,17 @@ pub struct CoherenceCheckItem {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CoherenceReport {
     pub status: CoherenceStatus,
     pub conflict: bool,
     pub expected_arch: Option<McuArch>,
     pub detected_arch: McuArch,
     pub checks: Vec<CoherenceCheckItem>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_state: Option<McuArchVerificationState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcu_assessment: Option<McuArchitectureAssessment>,
 }
 
 /// Maps a known `(manufacturer, family)` identity string to its expected MCU ISA.
@@ -47,6 +59,12 @@ pub fn expected_arch_for_family(manufacturer: &str, family: &str) -> Option<McuA
     let m = manufacturer.to_ascii_lowercase();
     let f = family.to_ascii_lowercase();
 
+    if f.contains("rh850") {
+        return Some(McuArch::Rh850);
+    }
+    if f.contains("v850") {
+        return Some(McuArch::V850);
+    }
     if f.contains("edc17") || f.contains("med17") || f.contains("me17") || f.contains("pcr2.1") {
         return Some(McuArch::TriCore);
     }
@@ -153,12 +171,35 @@ fn check_identity_arch(
     identity: &EcuFingerprint,
     arch_report: &McuArchReport,
     expected_arch: Option<McuArch>,
+    verification_state: McuArchVerificationState,
 ) -> CoherenceCheckItem {
     if arch_report.arch == McuArch::Unknown {
         return CoherenceCheckItem {
             dimension: "identity_arch".to_string(),
             status: CoherenceStatus::Gap,
             detail: "CPU architecture scan was inconclusive".to_string(),
+        };
+    }
+
+    if verification_state == McuArchVerificationState::ContradictsFamily {
+        return CoherenceCheckItem {
+            dimension: "identity_arch".to_string(),
+            status: CoherenceStatus::Conflict,
+            detail: format!(
+                "Detected CPU {:?} conflicts with ECU family {}",
+                arch_report.arch, identity.family
+            ),
+        };
+    }
+
+    if verification_state == McuArchVerificationState::DerivedFromSameSignal {
+        return CoherenceCheckItem {
+            dimension: "identity_arch".to_string(),
+            status: CoherenceStatus::Gap,
+            detail: format!(
+                "Detected CPU {:?} shares family markers with {} without independent multi-word ISA corroboration (derived_from_same_signal)",
+                arch_report.arch, identity.family
+            ),
         };
     }
 
@@ -193,10 +234,22 @@ pub fn evaluate_coherence(
     arch_report: &McuArchReport,
     checksums: &[CoherenceChecksumObservation],
 ) -> CoherenceReport {
+    evaluate_coherence_with_xref(identity, arch_report, checksums, None)
+}
+
+/// Evaluates cross-checks including independent `code_xref` ISA corroboration and provenance.
+pub fn evaluate_coherence_with_xref(
+    identity: &EcuFingerprint,
+    arch_report: &McuArchReport,
+    checksums: &[CoherenceChecksumObservation],
+    xref_report: Option<&CodeXrefReport>,
+) -> CoherenceReport {
     let expected_arch = expected_arch_for_family(&identity.manufacturer, &identity.family);
+    let verification_state =
+        classify_mcu_arch_verification_with_xref(Some(identity), arch_report.arch, xref_report);
     let checks = vec![
         check_identity_checksums(identity, checksums),
-        check_identity_arch(identity, arch_report, expected_arch),
+        check_identity_arch(identity, arch_report, expected_arch, verification_state),
     ];
     let status = checks
         .iter()
@@ -205,11 +258,35 @@ pub fn evaluate_coherence(
         .unwrap_or(CoherenceStatus::Na);
     let conflict = checks.iter().any(|c| c.status == CoherenceStatus::Conflict);
 
+    let synth_key = format!("{}|{}|{:?}", identity.manufacturer, identity.family, arch_report.arch);
+    let synth_sha = sha256_hex(synth_key.as_bytes());
+    let artifact = OriginArtifact {
+        artifact_id: format!("coherence:{synth_sha}"),
+        artifact_kind: ArtifactKind::RomBinary,
+        source_ref: format!("coherence:{}", identity.family),
+        source_dataset_id: None,
+        source_sha256: None,
+        normalized_content_sha256: None,
+        content_hash_available: false,
+        observed_timestamp: None,
+        timestamp_is_cryptographic_proof: false,
+    };
+    let mcu_assessment = assess_mcu_architecture(McuVerificationInput {
+        artifact,
+        fingerprint: Some(identity),
+        mcu_report: arch_report,
+        xref_report,
+        physical_inspection: None,
+        extra_external_refs: &[],
+    });
+
     CoherenceReport {
         status,
         conflict,
         expected_arch,
         detected_arch: arch_report.arch,
         checks,
+        verification_state: Some(verification_state),
+        mcu_assessment: Some(mcu_assessment),
     }
 }

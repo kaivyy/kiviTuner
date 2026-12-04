@@ -12,7 +12,7 @@
 
 use crate::expr::{evaluate_scaling, invert_scaling};
 use crate::model::{ConstantDef, FlagDef, MapDef};
-use crate::xdf::{parse_xdf_full, XdfError};
+use crate::xdf::XdfError;
 use kivi_core::address_translation::{cpu_to_raw, MemoryAddressTranslator};
 use kivi_core::hash::compute_hashes;
 use serde::{Deserialize, Serialize};
@@ -284,8 +284,11 @@ pub fn cell_file_offset(
     bytes_per_elem: usize,
 ) -> i64 {
     let rel = crate::model::cell_byte_offset(map_def, row, col, bytes_per_elem);
-    rel.saturating_sub(map_def.address as i64)
-        .saturating_add(base.0 as i64)
+    if rel < 0 {
+        return -1;
+    }
+    let delta = rel.saturating_sub(map_def.address as i64);
+    (base.0 as i64).saturating_add(delta)
 }
 
 /// Runs all 5 minimal Step-1 structural checks from Phase 1B-Δ § 4.3 (`F3`, `D7`).
@@ -391,6 +394,62 @@ pub fn validate_map_structure(
     }
 }
 
+fn declare_xdf_file_offset(offset: usize, name: &str) -> (DeclaredAddress, Vec<Diagnostic>) {
+    if let Ok(off32) = u32::try_from(offset) {
+        (DeclaredAddress::file_offset(off32 as usize), Vec::new())
+    } else {
+        (
+            DeclaredAddress {
+                raw: u32::MAX,
+                kind: AddressKind::Unknown,
+                space: AddressSpace::File,
+            },
+            vec![Diagnostic {
+                severity: DiagnosticSeverity::Warning,
+                source_block: Some("ADDR_OVERFLOW_U32".to_string()),
+                message: format!("XDF object '{name}' address 0x{offset:X} exceeds 32-bit FileOffset"),
+            }],
+        )
+    }
+}
+
+fn resolve_scalar_or_flag_structure(
+    address: usize,
+    elem: usize,
+    resolved: &Resolution,
+    bin_len: Option<usize>,
+    diagnostics: &[Diagnostic],
+) -> StructureStatus {
+    if !diagnostics.is_empty() {
+        return StructureStatus::ChecksFailed {
+            failures: vec![StructuralFailure::SpanExceedsBinary {
+                start: address,
+                end: address.saturating_add(elem),
+                bin_len: bin_len.unwrap_or(0),
+            }],
+        };
+    }
+    match (resolved, bin_len) {
+        (Resolution::Resolved { offset, .. }, Some(len)) => {
+            if offset.0.saturating_add(elem) <= len {
+                StructureStatus::Complete
+            } else {
+                StructureStatus::ChecksFailed {
+                    failures: vec![StructuralFailure::SpanExceedsBinary {
+                        start: offset.0,
+                        end: offset.0.saturating_add(elem),
+                        bin_len: len,
+                    }],
+                }
+            }
+        }
+        (_, Some(_)) => StructureStatus::ChecksFailed {
+            failures: vec![StructuralFailure::ResolutionNotValid],
+        },
+        _ => StructureStatus::NotChecked,
+    }
+}
+
 /// Imports an XDF byte buffer into a provenance-tracked [`ParsedDocument`].
 pub fn parse_xdf_document(
     bytes: &[u8],
@@ -402,21 +461,31 @@ pub fn parse_xdf_document(
         SourceFormat::Xdf,
         bytes,
         location,
-        "kivi-defs::xdf::parse_xdf_full",
+        "kivi-defs::xdf::parse_xdf_full_bytes",
         imported_at,
     );
-    let defs = parse_xdf_full(&String::from_utf8_lossy(bytes))?;
+    let defs = crate::xdf::parse_xdf_full_bytes(bytes)?;
     let mut objects = Vec::with_capacity(defs.maps.len() + defs.constants.len() + defs.flags.len());
 
     for m in defs.maps {
-        let declared = DeclaredAddress::file_offset(m.address);
+        let (declared, diagnostics) = declare_xdf_file_offset(m.address, &m.name);
         let resolved = match bin_len {
             Some(len) => resolve_address(declared, None, "XdfFileOffset", false, len),
             None => Resolution::NotAttempted,
         };
-        let structure = match bin_len {
-            Some(len) => validate_map_structure(&m, &resolved, len),
-            None => StructureStatus::NotChecked,
+        let structure = if !diagnostics.is_empty() {
+            StructureStatus::ChecksFailed {
+                failures: vec![StructuralFailure::SpanExceedsBinary {
+                    start: m.address,
+                    end: m.address,
+                    bin_len: bin_len.unwrap_or(0),
+                }],
+            }
+        } else {
+            match bin_len {
+                Some(len) => validate_map_structure(&m, &resolved, len),
+                None => StructureStatus::NotChecked,
+            }
         };
         objects.push(CalObject {
             id: m.id.clone(),
@@ -427,36 +496,18 @@ pub fn parse_xdf_document(
             declared,
             resolved,
             structure,
-            diagnostics: Vec::new(),
+            diagnostics,
         });
     }
 
     for sc in defs.constants {
-        let declared = DeclaredAddress::file_offset(sc.address);
+        let (declared, diagnostics) = declare_xdf_file_offset(sc.address, &sc.name);
         let elem = sc.dtype.byte_size();
         let resolved = match bin_len {
             Some(len) => resolve_address(declared, None, "XdfFileOffset", false, len),
             None => Resolution::NotAttempted,
         };
-        let structure = match (&resolved, bin_len) {
-            (Resolution::Resolved { offset, .. }, Some(len)) => {
-                if offset.0.saturating_add(elem) <= len {
-                    StructureStatus::Complete
-                } else {
-                    StructureStatus::ChecksFailed {
-                        failures: vec![StructuralFailure::SpanExceedsBinary {
-                            start: offset.0,
-                            end: offset.0.saturating_add(elem),
-                            bin_len: len,
-                        }],
-                    }
-                }
-            }
-            (_, Some(_)) => StructureStatus::ChecksFailed {
-                failures: vec![StructuralFailure::ResolutionNotValid],
-            },
-            _ => StructureStatus::NotChecked,
-        };
+        let structure = resolve_scalar_or_flag_structure(sc.address, elem, &resolved, bin_len, &diagnostics);
         objects.push(CalObject {
             id: sc.id.clone(),
             name: sc.name.clone(),
@@ -466,36 +517,18 @@ pub fn parse_xdf_document(
             declared,
             resolved,
             structure,
-            diagnostics: Vec::new(),
+            diagnostics,
         });
     }
 
     for fl in defs.flags {
-        let declared = DeclaredAddress::file_offset(fl.address);
+        let (declared, diagnostics) = declare_xdf_file_offset(fl.address, &fl.name);
         let elem = fl.dtype.byte_size();
         let resolved = match bin_len {
             Some(len) => resolve_address(declared, None, "XdfFileOffset", false, len),
             None => Resolution::NotAttempted,
         };
-        let structure = match (&resolved, bin_len) {
-            (Resolution::Resolved { offset, .. }, Some(len)) => {
-                if offset.0.saturating_add(elem) <= len {
-                    StructureStatus::Complete
-                } else {
-                    StructureStatus::ChecksFailed {
-                        failures: vec![StructuralFailure::SpanExceedsBinary {
-                            start: offset.0,
-                            end: offset.0.saturating_add(elem),
-                            bin_len: len,
-                        }],
-                    }
-                }
-            }
-            (_, Some(_)) => StructureStatus::ChecksFailed {
-                failures: vec![StructuralFailure::ResolutionNotValid],
-            },
-            _ => StructureStatus::NotChecked,
-        };
+        let structure = resolve_scalar_or_flag_structure(fl.address, elem, &resolved, bin_len, &diagnostics);
         objects.push(CalObject {
             id: fl.id.clone(),
             name: fl.name.clone(),
@@ -505,7 +538,7 @@ pub fn parse_xdf_document(
             declared,
             resolved,
             structure,
-            diagnostics: Vec::new(),
+            diagnostics,
         });
     }
 
@@ -617,5 +650,22 @@ mod tests {
             .expect("valid empty xml");
         assert!(empty_doc.objects.is_empty());
         assert_eq!(empty_doc.source.format, SourceFormat::Xdf);
+    }
+
+    #[test]
+    fn parse_xdf_document_handles_utf16le_and_flags_u32_overflow_without_truncation() {
+        let xml = r#"<XDFFORMAT version="1.70"><XDFHEADER><deftitle>UTF16</deftitle></XDFHEADER><XDFTABLE uniqueid="0x1"><title>BigAddr</title><XDFAXIS id="z"><EMBEDDEDDATA mmedaddress="0x100" mmedelementsizebits="8"/><indexcount>1</indexcount></XDFAXIS></XDFTABLE></XDFFORMAT>"#;
+        let mut utf16 = vec![0xFFu8, 0xFEu8];
+        for code_unit in xml.encode_utf16() {
+            utf16.extend_from_slice(&code_unit.to_le_bytes());
+        }
+        let doc = parse_xdf_document(&utf16, Some("utf16.xdf".into()), "2026-12-04", Some(0x1000))
+            .expect("UTF-16LE XDF must parse via parse_xdf_full_bytes");
+        assert_eq!(doc.objects.len(), 1);
+        assert_eq!(doc.objects[0].name, "BigAddr");
+
+        let (declared, diags) = declare_xdf_file_offset((u32::MAX as usize).saturating_add(16), "HighObj");
+        assert_eq!(declared.kind, AddressKind::Unknown);
+        assert!(!diags.is_empty(), "u32 overflow must produce explicit warning diagnostic");
     }
 }

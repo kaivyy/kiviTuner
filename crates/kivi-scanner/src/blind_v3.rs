@@ -4,15 +4,32 @@
 //! `blind_discover_v2`, distilled V3 classification rules (`user > bundled_v3 > starter`),
 //! RPM/speed limiter heuristics, and SAE DTC table discovery.
 
-use crate::blind_automap::{blind_v2_candidates_to_tables_classified, BlindTable};
-use crate::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options};
-use crate::code_xref::CpuArch;
+use crate::blind_automap::{blind_v2_candidates_to_enriched_tables_with_context, BlindTable};
+use crate::blind_v2::{
+    blind_discover_v2_with_context,
+    prefilter::{classify_rom_blocks_v2, coalesce_calibration_ranges},
+    select_top_blind_v2_candidates, BlindV2Options,
+};
+use crate::code_xref::{analyze_code_xrefs, CodeXrefReport, CpuArch};
 use crate::dtc_table_scan::{scan_dtc_tables, DtcTableCandidate};
 use crate::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint};
 use crate::limiter_scan::{scan_limiters, DiscoveredLimiter};
-use crate::map_classifier::{MapClassification, MapClassifierDb};
-use crate::rom_memory_map::analyze_code_xrefs_for_rom;
-use crate::rule_distiller::{load_merged_v3_db, summarize_classifier_db, RulepackSummary};
+use crate::map_classifier::{
+    is_accepted_classification, ClassifierIdentityContext, MapClassification, MapClassifierDb,
+};
+use crate::map_confirmation::{
+    build_rule_mcu_index, evaluate_blind_table_confirmation_with_rule_index,
+    summarize_confirmation_counts, BlindTableConfirmationContext, MapConfirmationCounts,
+    MapConfirmationReport,
+};
+use crate::mcu_arch::detect_mcu_arch;
+use crate::mcu_verification::{
+    assess_mcu_architecture, McuArchitectureAssessment, McuVerificationInput,
+};
+use crate::rom_memory_map::{analyze_code_xrefs_for_rom, analyze_rom_memory_map_from_stats_and_xref};
+use crate::rule_distiller::{
+    load_merged_v3_db_with_diagnostics, summarize_classifier_db, RulepackSummary,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -98,6 +115,10 @@ impl From<&DiscoveredLimiter> for BlindV3Limiter {
 pub struct BlindV3TableEntry {
     pub table: BlindTable,
     pub classification: Option<MapClassification>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation: Option<MapConfirmationReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub structure_diagnostics: Option<crate::structural_diagnostics::BlindStructureDiagnostics>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -108,14 +129,16 @@ pub struct BlindAutoCoreReport {
     pub limiters: Vec<BlindV3Limiter>,
     pub dtc_tables: Vec<DtcTableCandidate>,
     pub rulepack: RulepackSummary,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcu_assessment: Option<McuArchitectureAssessment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirmation_summary: Option<MapConfirmationCounts>,
 }
 
 fn family_contains_any(fp: &EcuFingerprint, needles: &[&str]) -> bool {
     let mfg = fp.manufacturer.to_ascii_lowercase();
     let fam = fp.family.to_ascii_lowercase();
-    needles
-        .iter()
-        .any(|n| mfg.contains(n) || fam.contains(n))
+    needles.iter().any(|n| mfg.contains(n) || fam.contains(n))
 }
 
 fn preferred_shapes_for_family(
@@ -180,8 +203,13 @@ fn preferred_shapes_for_family(
 
 /// Derives hardware/endianness/shape priors from `ecu_fingerprint` and `code_xref`.
 pub fn infer_blind_v3_priors(rom: &[u8]) -> BlindV3Priors {
-    let fingerprint = identify_ecu_rom(rom);
     let xref = analyze_code_xrefs_for_rom(rom);
+    infer_blind_v3_priors_with_xref(rom, &xref)
+}
+
+/// Variant reusing a precomputed [`CodeXrefReport`] to avoid redundant whole-ROM code scans.
+pub fn infer_blind_v3_priors_with_xref(rom: &[u8], xref: &CodeXrefReport) -> BlindV3Priors {
+    let fingerprint = identify_ecu_rom(rom);
 
     let is_bike = family_contains_any(
         &fingerprint,
@@ -202,7 +230,11 @@ pub fn infer_blind_v3_priors(rom: &[u8]) -> BlindV3Priors {
     let preferred_include_32bit = rom.len() >= 262_144
         || matches!(
             xref.arch,
-            CpuArch::Tricore | CpuArch::PowerPcVle | CpuArch::PowerPcBookE | CpuArch::Rh850V850 | CpuArch::ArmCortex
+            CpuArch::Tricore
+                | CpuArch::PowerPcVle
+                | CpuArch::PowerPcBookE
+                | CpuArch::Rh850V850
+                | CpuArch::ArmCortex
         );
 
     let preferred_shapes = preferred_shapes_for_family(&fingerprint, xref.arch, is_bike, rom.len());
@@ -228,7 +260,22 @@ pub fn build_guided_blind_v2_options(
     include_32bit: Option<bool>,
 ) -> (BlindV3Priors, BlindV2Options) {
     let priors = infer_blind_v3_priors(rom);
-    let v2_opts = BlindV2Options {
+    let v2_opts = build_guided_v2_opts_from_priors(
+        &priors,
+        include_curves,
+        include_8bit,
+        include_32bit,
+    );
+    (priors, v2_opts)
+}
+
+fn build_guided_v2_opts_from_priors(
+    priors: &BlindV3Priors,
+    include_curves: bool,
+    include_8bit: Option<bool>,
+    include_32bit: Option<bool>,
+) -> BlindV2Options {
+    BlindV2Options {
         include_8bit: include_8bit.unwrap_or(priors.preferred_include_8bit),
         include_32bit: include_32bit.unwrap_or(priors.preferred_include_32bit),
         include_curves,
@@ -237,8 +284,7 @@ pub fn build_guided_blind_v2_options(
         max_gap: 64,
         padding_offsets: vec![0, 2, 4],
         extra_shapes: priors.preferred_shapes.clone(),
-    };
-    (priors, v2_opts)
+    }
 }
 
 /// Runs Blind Auto V3 discovery with an explicit caller-supplied classifier database.
@@ -247,32 +293,113 @@ pub fn discover_blind_v3_with_db(
     opts: &BlindV3ScanOptions,
     db: &MapClassifierDb,
 ) -> BlindAutoCoreReport {
-    let (priors, v2_opts) = build_guided_blind_v2_options(
-        rom,
+    let raw_stats = classify_rom_blocks_v2(rom, 512);
+    let cal_ranges = coalesce_calibration_ranges(&raw_stats, rom.len());
+    let xref_report = analyze_code_xrefs(rom, &cal_ranges);
+    let priors = infer_blind_v3_priors_with_xref(rom, &xref_report);
+    let v2_opts = build_guided_v2_opts_from_priors(
+        &priors,
         opts.include_curves,
         opts.include_8bit,
         opts.include_32bit,
     );
-    let discovered = blind_discover_v2(rom, &v2_opts);
+    let discovered =
+        blind_discover_v2_with_context(rom, &v2_opts, Some(&cal_ranges), Some(&xref_report));
     let selected = select_top_blind_v2_candidates(discovered, opts.max_tables, opts.include_flat);
-    let classified_tables = blind_v2_candidates_to_tables_classified(rom, &selected, Some(db));
+    let mcu_report = detect_mcu_arch(rom);
+    let identity_context = ClassifierIdentityContext::from_parts_with_xref(
+        Some(priors.fingerprint.clone()),
+        mcu_report.arch,
+        Some(rom.len()),
+        None,
+        Some(&xref_report),
+    );
+    let rom_sha = crate::confidence_provenance::sha256_hex(rom);
+    let rom_memory_map =
+        analyze_rom_memory_map_from_stats_and_xref(rom, &raw_stats, &[], &xref_report);
+    let mcu_assessment = assess_mcu_architecture(McuVerificationInput {
+        artifact: crate::confidence_provenance::OriginArtifact {
+            artifact_id: format!("rom:{rom_sha}"),
+            artifact_kind: crate::confidence_provenance::ArtifactKind::RomBinary,
+            source_ref: "blind_v3_rom".to_string(),
+            source_dataset_id: None,
+            source_sha256: Some(rom_sha.clone()),
+            normalized_content_sha256: Some(rom_sha.clone()),
+            content_hash_available: true,
+            observed_timestamp: None,
+            timestamp_is_cryptographic_proof: false,
+        },
+        fingerprint: Some(&priors.fingerprint),
+        mcu_report: &mcu_report,
+        xref_report: Some(&xref_report),
+        physical_inspection: None,
+        extra_external_refs: &[],
+    });
+    let classified_tables = blind_v2_candidates_to_enriched_tables_with_context(
+        rom,
+        &selected,
+        Some(db),
+        Some(identity_context.clone()),
+    );
+    let mut candidate_spans: Vec<(usize, usize)> = classified_tables
+        .iter()
+        .map(|(t, _, diag)| {
+            let eb = usize::from(t.cell_bits.max(8) / 8).max(1);
+            let end = crate::structural_diagnostics::surface_bounding_end_offset(
+                t.address,
+                t.rows,
+                t.cols,
+                eb,
+                diag.is_column_major,
+                t.major_stride_bits,
+                t.minor_stride_bits,
+            );
+            (t.address, end.saturating_sub(t.address))
+        })
+        .collect();
+    candidate_spans.sort_unstable_by_key(|&(s, _)| s);
+    let rule_mcu_index = build_rule_mcu_index(Some(db));
+    let confirm_ctx = BlindTableConfirmationContext {
+        rom_len: rom.len(),
+        rom_sha256: &rom_sha,
+        identity_context: &identity_context,
+        mcu_assessment: &mcu_assessment,
+        rom_memory_map: &rom_memory_map,
+        xref_report: Some(&xref_report),
+        classifier_db: Some(db),
+        independent_candidate_spans: &candidate_spans,
+        external_corroborators: &[],
+        include_evidence_records: classified_tables.len() <= 256,
+    };
 
     let mut classified_count = 0usize;
+    let mut confirm_reports = Vec::with_capacity(classified_tables.len());
     let entries: Vec<BlindV3TableEntry> = classified_tables
         .into_iter()
-        .map(|(table, classification)| {
+        .map(|(table, classification, struct_diag)| {
             if classification
                 .as_ref()
-                .is_some_and(|c| c.category != "Unused & Flat")
+                .is_some_and(|c| is_accepted_classification(c) && c.category != "Unused & Flat")
             {
                 classified_count += 1;
             }
+            let (confirm_rep, _) = evaluate_blind_table_confirmation_with_rule_index(
+                &table,
+                classification.as_ref(),
+                &confirm_ctx,
+                Some(&struct_diag),
+                Some(&rule_mcu_index),
+            );
+            confirm_reports.push(confirm_rep.clone());
             BlindV3TableEntry {
                 table,
                 classification,
+                confirmation: Some(confirm_rep),
+                structure_diagnostics: Some(struct_diag),
             }
         })
         .collect();
+    let confirmation_summary = summarize_confirmation_counts(&confirm_reports);
 
     let limiters: Vec<BlindV3Limiter> = scan_limiters(rom, priors.is_bike)
         .iter()
@@ -288,13 +415,17 @@ pub fn discover_blind_v3_with_db(
         limiters,
         dtc_tables,
         rulepack,
+        mcu_assessment: Some(mcu_assessment),
+        confirmation_summary: Some(confirmation_summary),
     }
 }
 
 /// Runs Blind Auto V3 discovery using the merged V3 rulepack (`custom > bundled_v3 > starter`).
 pub fn discover_blind_v3(rom: &[u8], opts: &BlindV3ScanOptions) -> BlindAutoCoreReport {
-    let db = load_merged_v3_db(opts.custom_rules_json.as_deref());
-    discover_blind_v3_with_db(rom, opts, &db)
+    let (db, custom_err) = load_merged_v3_db_with_diagnostics(opts.custom_rules_json.as_deref());
+    let mut rep = discover_blind_v3_with_db(rom, opts, &db);
+    rep.rulepack.custom_rules_error = custom_err;
+    rep
 }
 
 #[cfg(test)]
@@ -334,8 +465,14 @@ mod tests {
         assert!(priors.fingerprint.family.contains("Suzuki"));
 
         let report = discover_blind_v3(&rom, &BlindV3ScanOptions::default());
-        assert!(!report.tables.is_empty(), "expected discovered calibration tables");
-        assert!(!report.dtc_tables.is_empty(), "expected DTC table discovery");
+        assert!(
+            !report.tables.is_empty(),
+            "expected discovered calibration tables"
+        );
+        assert!(
+            !report.dtc_tables.is_empty(),
+            "expected DTC table discovery"
+        );
         assert!(report.rulepack.bundled_v3_rules >= 50);
     }
 

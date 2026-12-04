@@ -1,5 +1,6 @@
 import type { AxisDef, DType, Endian, MapDef } from '../types/kivi.ts';
 import { axisElementByteOffset, dtypeByteSize, readRawValue } from './matrixRom.ts';
+import { effectiveAxisProvenance } from './xdf/xdfHelpers.ts';
 
 export type TableVerifyStatus =
   | 'smooth'
@@ -180,7 +181,7 @@ function secondDiffRoughness(grid: number[][]): number {
 
 function shouldCheckAxis(ax: AxisDef | null | undefined): ax is AxisDef {
   if (!ax || ax.length < 2 || ax.address <= 0) return false;
-  return ax.source === 'internal_pure' || ax.source === undefined;
+  return effectiveAxisProvenance(ax) === 'rom_backed';
 }
 
 export function verifyTablesDetailedLocal(rom: Uint8Array, maps: MapDef[]): DetailedContentVerdict {
@@ -427,7 +428,9 @@ export function verifyTablesDetailedLocal(rom: Uint8Array, maps: MapDef[]): Deta
       ? 0
       : totalAxesChecked >= 4
         ? 0.6 * smooth_fraction + 0.3 * axis_valid_fraction + 0.1 * in_rom_fraction
-        : 0.85 * smooth_fraction + 0.15 * in_rom_fraction;
+        : totalAxesChecked > 0
+          ? 0.65 * smooth_fraction + 0.25 * axis_valid_fraction + 0.1 * in_rom_fraction
+          : 0.85 * smooth_fraction + 0.15 * in_rom_fraction;
   const confidence_score = Math.min(1, Math.max(0, rawConf));
 
   let match_level: MatchLevel;
@@ -437,15 +440,17 @@ export function verifyTablesDetailedLocal(rom: Uint8Array, maps: MapDef[]): Deta
     match_level = 'inconclusive';
   } else if (in_rom_fraction < 0.35 || tables_smooth === 0) {
     match_level = 'mismatch';
+  } else if (totalAxesChecked > 0 && axis_valid_fraction < 0.45) {
+    match_level = 'mismatch';
   } else if (
     smooth_fraction >= 0.65 &&
-    (totalAxesChecked < 4 || axis_valid_fraction >= 0.7) &&
+    (totalAxesChecked === 0 || axis_valid_fraction >= 0.7) &&
     in_rom_fraction >= 0.7
   ) {
     match_level = 'verified';
   } else if (
     smooth_fraction >= 0.4 &&
-    (totalAxesChecked < 4 || axis_valid_fraction >= 0.45)
+    (totalAxesChecked === 0 || axis_valid_fraction >= 0.45)
   ) {
     match_level = 'warning';
   } else {

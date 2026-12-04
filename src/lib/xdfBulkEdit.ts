@@ -57,7 +57,7 @@ export function bulkEditMapsTs(
       const nextEndian: Endian = op.set_little_endian ? 'little' : 'big';
       copy.endian = nextEndian;
     } else if ('set_visibility_level' in op) {
-      copy.vis_level = Math.max(0, Math.min(255, Math.trunc(op.set_visibility_level)));
+      copy.vis_level = Math.max(0, Math.min(10, Math.trunc(op.set_visibility_level)));
     } else if ('set_category' in op) {
       copy.category = op.set_category.trim() || copy.category;
     }

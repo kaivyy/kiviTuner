@@ -411,6 +411,7 @@ fn try_push_2d_struct_layouts(
     local: &mut Vec<BlindV2Candidate>,
 ) -> bool {
     let layouts = [(d2, d1, ax2, ax1), (d1, d2, ax1, ax2)];
+    let mut matches: Vec<(f64, BlindV2Candidate)> = Vec::new();
     for &(rows, cols, y_ax, x_ax) in &layouts {
         for &(eb, is_signed) in tries {
             let Some(span) = rows.checked_mul(cols).and_then(|c| c.checked_mul(eb)) else {
@@ -446,28 +447,45 @@ fn try_push_2d_struct_layouts(
                     axes_contiguous: true,
                     first_row_is_flat: false,
                 }) + 0.04;
-                local.push(BlindV2Candidate {
-                    address: z_off,
-                    rows,
-                    cols,
-                    elem_bytes: eb,
-                    little_endian: le && eb > 1,
-                    dtype_label: label.to_string(),
-                    is_curve: false,
-                    is_flat: false,
-                    x_axis: Some(x_ax.clone()),
-                    y_axis: Some(y_ax.clone()),
-                    smoothness: mdsd,
-                    p23: None,
-                    quality_score: score,
-                    status: DiscoveryStatus::StructurallySupported,
-                    detection_source: format!("{source_prefix}({label})"),
-                });
-                return true;
+                let obj = ac - 0.65 * mdsd;
+                matches.push((
+                    obj,
+                    BlindV2Candidate {
+                        address: z_off,
+                        rows,
+                        cols,
+                        elem_bytes: eb,
+                        little_endian: le && eb > 1,
+                        dtype_label: label.to_string(),
+                        is_curve: false,
+                        is_flat: false,
+                        x_axis: Some(x_ax.clone()),
+                        y_axis: Some(y_ax.clone()),
+                        smoothness: mdsd,
+                        p23: None,
+                        quality_score: score,
+                        status: DiscoveryStatus::StructurallySupported,
+                        detection_source: format!("{source_prefix}({label})"),
+                        diagnostics: Default::default(),
+                    },
+                ));
             }
         }
     }
-    false
+    if matches.is_empty() {
+        return false;
+    }
+    matches.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let alt_layout_ambiguous = matches
+        .iter()
+        .skip(1)
+        .any(|(o, c)| c.rows != matches[0].1.rows && *o >= matches[0].0 - 0.08);
+    let (_, mut best) = matches.into_iter().next().unwrap();
+    if alt_layout_ambiguous {
+        best.diagnostics.layout_ambiguous = true;
+    }
+    local.push(best);
+    true
 }
 
 #[inline]
@@ -854,6 +872,7 @@ pub(super) fn scan_bosch_siemens_structs(
                                                         quality_score: score,
                                                         status: DiscoveryStatus::StructurallySupported,
                                                         detection_source: "motronic_8bit_struct".to_string(),
+                                                        diagnostics: Default::default(),
                                                     });
                                                     accepted = true;
                                                 }

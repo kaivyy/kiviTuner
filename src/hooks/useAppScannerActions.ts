@@ -47,6 +47,7 @@ export interface UseAppScannerActionsParams {
   setRightPanel: (next: RightDockPanel | null) => void;
   closeOverlayDrawersIfCompact: () => void;
   handleOpenDiff: () => void;
+  handleOpenMultiRomCompare?: () => void;
   openTab: WorkspaceTabsState['openTab'];
   syncMapTab: WorkspaceTabsState['syncMapTab'];
   selectMap: MapStoreState['selectMap'];
@@ -78,6 +79,7 @@ export function useAppScannerActions({
   setRightPanel,
   closeOverlayDrawersIfCompact,
   handleOpenDiff,
+  handleOpenMultiRomCompare,
   openTab,
   syncMapTab,
   selectMap,
@@ -250,7 +252,7 @@ export function useAppScannerActions({
   const handleVbfLoadRom = useCallback(
     async (bytes: Uint8Array, baseAddress: number) => {
       await loadRomBuffer(bytes, undefined, { label: 'VBF Segment' });
-      useMapStore.getState().setRomBaseAddress(baseAddress);
+      await useMapStore.getState().setRomBaseAddress(baseAddress);
     },
     [loadRomBuffer]
   );
@@ -316,9 +318,16 @@ export function useAppScannerActions({
     [addMaps, selectMap, setLayoutPreset, syncMapTab]
   );
 
-  const handleQuickDiff = useCallback(async () => {
-    handleOpenDiff();
-  }, [handleOpenDiff]);
+  const handleQuickDiff = useCallback(
+    async (target: 'base' | 'stage1' = 'base') => {
+      if (target === 'stage1' && handleOpenMultiRomCompare) {
+        handleOpenMultiRomCompare();
+        return;
+      }
+      handleOpenDiff();
+    },
+    [handleOpenDiff, handleOpenMultiRomCompare]
+  );
 
   return {
     handleJumpToHex,

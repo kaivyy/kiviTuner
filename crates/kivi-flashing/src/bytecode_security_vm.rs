@@ -6,7 +6,7 @@
 //! Verified by unit tests with hand-derived expectations. **Not** validated
 //! against a physical ECU; no such claim is made.
 
-use std::collections::VecDeque;
+use crate::sa2_seed_key::{Sa2Error, Sa2SeedKey};
 
 /// VAG SA2 Bytecode Virtual Machine State & Interpreter.
 #[derive(Debug, Clone)]
@@ -24,128 +24,40 @@ impl VagSa2BytecodeVm {
     }
 
     /// Execute the VAG SA2 bytecode program on a 32-bit Seed to compute the 32-bit Security Key.
-    /// Canonical instruction set matching `crate::sa2_seed_key::Sa2SeedKey`:
-    /// - `0x81`: RSL (Rotate Shift Left 1 bit, MSB -> carry)
-    /// - `0x82`: RSR (Rotate Shift Right 1 bit, LSB -> carry)
-    /// - `0x93 <b0..b3>`: ADD 32-bit big-endian immediate (sets carry on overflow)
-    /// - `0x84 <b0..b3>`: SUB 32-bit big-endian immediate (sets carry on borrow)
-    /// - `0x87 <b0..b3>`: EOR 32-bit big-endian immediate
-    /// - `0x68 <count>`: FOR loop start (`count` iterations)
-    /// - `0x49`: NEXT loop end
-    /// - `0x4A <off>`: BCC skip `off + 2` bytes when carry is clear
-    /// - `0x6B <off>`: BRA skip `off + 2` bytes unconditionally
-    /// - `0x4C`: FINISH / RET
+    ///
+    /// Delegates execution to the canonical [`crate::sa2_seed_key::Sa2SeedKey`] engine using
+    /// `self.max_steps` (empty scripts and invalid tapes are rejected consistently with `Sa2SeedKey`).
     pub fn execute(&self, seed: u32) -> Result<u32, &'static str> {
-        let code = &self.script;
-        if code.is_empty() {
-            return Ok(seed);
-        }
-
-        let mut reg: u32 = seed;
-        let mut carry = false;
-        let mut ip: usize = 0;
-        let mut loop_counters: VecDeque<u8> = VecDeque::with_capacity(8);
-        let mut loop_starts: VecDeque<usize> = VecDeque::with_capacity(8);
-        let mut steps: usize = 0;
-
-        while ip < code.len() {
-            steps += 1;
-            if steps > self.max_steps {
-                return Err("SA2 VM execution exceeded maximum step limit (infinite loop guard)");
-            }
-
-            let op = code[ip];
-            match op {
-                0x81 => {
-                    carry = (reg & 0x8000_0000) != 0;
-                    reg = reg.rotate_left(1);
-                    ip += 1;
+        Sa2SeedKey::new(&self.script, seed)
+            .with_step_limit(self.max_steps)
+            .execute()
+            .map_err(|err| match err {
+                Sa2Error::EmptyTape => "SA2 VM instruction script is empty",
+                Sa2Error::UnknownOpcode { .. } => "Unknown SA2 bytecode instruction encountered",
+                Sa2Error::TruncatedOperand { opcode: 0x93, .. } => {
+                    "SA2 VM truncated 0x93 ADD instruction"
                 }
-                0x82 => {
-                    carry = (reg & 1) != 0;
-                    reg = reg.rotate_right(1);
-                    ip += 1;
+                Sa2Error::TruncatedOperand { opcode: 0x84, .. } => {
+                    "SA2 VM truncated 0x84 SUB instruction"
                 }
-                0x93 => {
-                    if ip + 4 >= code.len() {
-                        return Err("SA2 VM truncated 0x93 ADD instruction");
-                    }
-                    let imm = u32::from_be_bytes([code[ip + 1], code[ip + 2], code[ip + 3], code[ip + 4]]);
-                    let (value, overflow) = reg.overflowing_add(imm);
-                    carry = overflow;
-                    reg = value;
-                    ip += 5;
+                Sa2Error::TruncatedOperand { opcode: 0x87, .. } => {
+                    "SA2 VM truncated 0x87 EOR instruction"
                 }
-                0x84 => {
-                    if ip + 4 >= code.len() {
-                        return Err("SA2 VM truncated 0x84 SUB instruction");
-                    }
-                    let imm = u32::from_be_bytes([code[ip + 1], code[ip + 2], code[ip + 3], code[ip + 4]]);
-                    let (value, borrow) = reg.overflowing_sub(imm);
-                    carry = borrow;
-                    reg = value;
-                    ip += 5;
+                Sa2Error::TruncatedOperand { opcode: 0x68, .. } => {
+                    "SA2 VM truncated 0x68 FOR instruction"
                 }
-                0x87 => {
-                    if ip + 4 >= code.len() {
-                        return Err("SA2 VM truncated 0x87 EOR instruction");
-                    }
-                    let imm = u32::from_be_bytes([code[ip + 1], code[ip + 2], code[ip + 3], code[ip + 4]]);
-                    reg ^= imm;
-                    ip += 5;
+                Sa2Error::TruncatedOperand { opcode: 0x4A, .. } => {
+                    "SA2 VM truncated 0x4A BCC instruction"
                 }
-                0x68 => {
-                    if ip + 1 >= code.len() {
-                        return Err("SA2 VM truncated 0x68 FOR instruction");
-                    }
-                    let iterations = code[ip + 1];
-                    loop_counters.push_front(iterations.saturating_sub(1));
-                    ip += 2;
-                    loop_starts.push_front(ip);
+                Sa2Error::TruncatedOperand { opcode: 0x6B, .. } => {
+                    "SA2 VM truncated 0x6B BRA instruction"
                 }
-                0x49 => {
-                    let Some(counter) = loop_counters.front_mut() else {
-                        return Err("SA2 VM 0x49 NEXT without matching 0x68 FOR");
-                    };
-                    if *counter > 0 {
-                        *counter -= 1;
-                        ip = *loop_starts
-                            .front()
-                            .ok_or("SA2 VM 0x49 NEXT without matching 0x68 FOR")?;
-                    } else {
-                        loop_counters.pop_front();
-                        loop_starts.pop_front();
-                        ip += 1;
-                    }
+                Sa2Error::TruncatedOperand { .. } => "SA2 VM truncated instruction operand",
+                Sa2Error::UnmatchedNext => "SA2 VM 0x49 NEXT without matching 0x68 FOR",
+                Sa2Error::StepLimitExceeded => {
+                    "SA2 VM execution exceeded maximum step limit (infinite loop guard)"
                 }
-                0x4A => {
-                    if ip + 1 >= code.len() {
-                        return Err("SA2 VM truncated 0x4A BCC instruction");
-                    }
-                    let skip = code[ip + 1] as usize + 2;
-                    if carry {
-                        ip += 2;
-                    } else {
-                        ip += skip;
-                    }
-                }
-                0x6B => {
-                    if ip + 1 >= code.len() {
-                        return Err("SA2 VM truncated 0x6B BRA instruction");
-                    }
-                    let skip = code[ip + 1] as usize + 2;
-                    ip += skip;
-                }
-                0x4C => {
-                    break;
-                }
-                _ => {
-                    return Err("Unknown SA2 bytecode instruction encountered");
-                }
-            }
-        }
-
-        Ok(reg)
+            })
     }
 
     /// Scan a CBOOT or Flash binary for an embedded VAG SA2 bytecode script.

@@ -92,6 +92,7 @@ async fn smart_import_registers_adx_driver_and_exposes_adx_links() {
 }
 
 struct BlockingConnectDriver {
+    entered: Arc<Notify>,
     release: Arc<Notify>,
     tx: broadcast::Sender<TelemetryFrame>,
 }
@@ -107,6 +108,7 @@ impl EcuDriver for BlockingConnectDriver {
     }
 
     async fn connect(&self) -> Result<EcuIdentity, ProtocolError> {
+        self.entered.notify_one();
         self.release.notified().await;
         Ok(EcuIdentity {
             ecu_id: "MOCK".to_string(),
@@ -136,9 +138,11 @@ impl TelemetrySource for BlockingConnectDriver {
 #[tokio::test]
 async fn telemetry_manager_status_subscribe_and_disconnect_do_not_deadlock_while_connecting() {
     let mgr = Arc::new(TelemetryManager::new());
+    let entered = Arc::new(Notify::new());
     let release = Arc::new(Notify::new());
     let (tx, _) = broadcast::channel(8);
     let drv = Arc::new(BlockingConnectDriver {
+        entered: entered.clone(),
         release: release.clone(),
         tx,
     });
@@ -146,8 +150,10 @@ async fn telemetry_manager_status_subscribe_and_disconnect_do_not_deadlock_while
     let mgr_c = mgr.clone();
     let connect_task = tokio::spawn(async move { mgr_c.connect_driver(drv, None).await });
 
-    // Wait briefly so connect_driver enters driver.connect().await
-    tokio::time::sleep(Duration::from_millis(20)).await;
+    // Await explicit signal confirming connect_driver has transitioned to Connecting and entered driver.connect()
+    tokio::time::timeout(Duration::from_secs(2), entered.notified())
+        .await
+        .expect("timed out waiting for BlockingConnectDriver::connect entry");
 
     let status = tokio::time::timeout(Duration::from_millis(100), mgr.get_status())
         .await

@@ -320,3 +320,17 @@ fn dump_and_flash_with_progress_emit_monotonic_updates() {
         ]
     );
 }
+
+#[test]
+fn dump_ecu_rejects_oversized_and_u32_overflow_reads() {
+    let (mut dev, mut sess) = bench(0x1000);
+    let too_large = kivi_core::ingest::MAX_BINARY_SIZE + 1;
+    let err = dump_ecu(&mut dev, &mut sess, 0x0000, too_large, 0x100)
+        .expect_err("dump above MAX_BINARY_SIZE must fail before allocation");
+    assert_eq!(err, FlashError::AddressOverflow);
+
+    let err_wrap = dump_ecu(&mut dev, &mut sess, u32::MAX - 4, 16, 0x100)
+        .expect_err("dump wrapping 32-bit address space must fail");
+    assert_eq!(err_wrap, FlashError::AddressOverflow);
+    assert_eq!(sess.cleanup_count(), 0);
+}

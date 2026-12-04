@@ -7,6 +7,13 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isDesktopApp } from './tauriBridge.ts';
+import { isMissingTauriHandlerError } from './bridge/romBridge.ts';
+import {
+  type ClassificationStatus,
+  type MapClassifierDb,
+  type SpecificityTier,
+  validateClassifierDbLocal,
+} from './ruleMatchingContract.ts';
 import type { ScanProgressEvent, UndoStatus } from './bridge/windowBridge.ts';
 import type {
   ConstantDef,
@@ -91,6 +98,10 @@ export interface MapClassification {
   max_region: string;
   is_proposal: boolean;
   rationale: string;
+  status?: ClassificationStatus;
+  specificity_tier?: SpecificityTier;
+  conflicts?: string[];
+  competing_rule_ids?: string[];
 }
 
 export interface A2lMapSummary {
@@ -344,6 +355,30 @@ export async function bridgeClassifyBlindTables(
   rom?: Uint8Array | null,
   rulesJson?: string | null
 ): Promise<(MapClassification | null)[] | null> {
+  if (rulesJson !== undefined && rulesJson !== null) {
+    let parsed: MapClassifierDb;
+    try {
+      parsed = JSON.parse(rulesJson) as MapClassifierDb;
+    } catch (err) {
+      throw new Error(
+        `Invalid map classifier rules JSON: ${err instanceof Error ? err.message : String(err)}`
+      );
+    }
+    const validation = validateClassifierDbLocal(parsed);
+    if (!validation.is_valid) {
+      const details = validation.issues
+        .slice(0, 5)
+        .map((issue) =>
+          issue.rule_id
+            ? `${issue.group_name}/${issue.rule_id}: ${issue.message}`
+            : `${issue.group_name}: ${issue.message}`
+        )
+        .join('; ');
+      throw new Error(
+        `Invalid map classifier rulepack (duplicates: [${validation.duplicate_rule_ids.join(', ')}]): ${details}`
+      );
+    }
+  }
   if (!isDesktopApp()) return null;
   if (!rom || rom.length === 0) {
     return await invoke<(MapClassification | null)[]>('classify_blind_tables_workspace', {
@@ -509,7 +544,10 @@ export async function bridgeInterpolateMapRegion(
         options,
       });
     } catch (err) {
-      console.warn('Tauri interpolate_map_region IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri interpolate_map_region handler unavailable, falling back:', err);
     }
   }
   return interpolateMatrixRegionTs(matrix, selection, options);

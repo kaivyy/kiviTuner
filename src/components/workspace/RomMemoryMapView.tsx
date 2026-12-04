@@ -606,7 +606,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
         </div>
 
         {xrefError ? (
-          <p className="text-[11px] text-kiviDanger">{xrefError}</p>
+          <p className="text-[11px] text-kiviRed">{xrefError}</p>
         ) : !xrefReport ? (
           <p className="text-[11px] text-kiviMuted">
             Native disassembly cross-references are available in desktop workspace sessions.

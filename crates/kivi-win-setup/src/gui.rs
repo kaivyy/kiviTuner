@@ -17,7 +17,7 @@ use wry::http::Request;
 use wry::WebViewBuilder;
 
 use crate::cli::CliArgs;
-use crate::plan::{ExistingEnvironment, InstallMode, InstallPlan};
+use crate::plan::{resolve_initial_install_target, ExistingEnvironment, InstallMode, InstallPlan};
 use crate::ui_html::render_installer_html;
 use crate::win_sys::{
     detect_windows_env, execute_install, execute_uninstall, launch_installed_app,
@@ -35,6 +35,7 @@ pub struct BootstrapState {
     pub mime_default: bool,
     pub verify_default: bool,
     pub uninstall_mode: bool,
+    pub update_mode: bool,
     pub env: ExistingEnvironment,
     pub preview_state: Option<serde_json::Value>,
 }
@@ -134,24 +135,13 @@ fn parse_resize_dir(edge: &str) -> Option<ResizeDirection> {
 
 pub fn run_gui_installer(args: CliArgs) -> i32 {
     let env = detect_windows_env(args.payload_file.as_deref());
-    let initial_mode = args.mode.unwrap_or(InstallMode::CurrentUser);
-    let initial_dir = args
-        .install_dir
-        .clone()
-        .or_else(|| {
-            if args.uninstall {
-                env.existing_binary
-                    .as_ref()
-                    .and_then(|p| p.parent())
-                    .map(|p| p.to_path_buf())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| match initial_mode {
-            InstallMode::AllUsers => env.default_system_dir.clone(),
-            InstallMode::CurrentUser => env.default_user_dir.clone(),
-        });
+    let (initial_mode, initial_dir) = resolve_initial_install_target(
+        &env,
+        args.mode,
+        args.install_dir.as_deref(),
+        args.update_mode,
+        args.uninstall,
+    );
 
     let bootstrap = BootstrapState {
         initial_mode,
@@ -160,6 +150,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
         mime_default: !args.no_mime,
         verify_default: !args.skip_sha256,
         uninstall_mode: args.uninstall,
+        update_mode: args.update_mode,
         env: env.clone(),
         preview_state: None,
     };
@@ -195,6 +186,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
     let proxy = event_loop.create_proxy();
     let env_ipc = env.clone();
     let dry_run = args.dry_run;
+    let wait_pid = args.wait_pid;
     let override_payload = args.payload_file.clone();
 
     let ipc_handler = move |req: Request<String>| {
@@ -269,10 +261,16 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
                     &fallback_plan,
                     &env,
                     override_payload.as_deref(),
+                    wait_pid,
                     dry_run,
                     |_| {},
                 );
                 if res.ok {
+                    if args.update_mode && !dry_run {
+                        if let Some(ref exe) = res.installed_exe {
+                            let _ = launch_installed_app(std::path::Path::new(exe));
+                        }
+                    }
                     return 0;
                 }
                 show_error_box(&res.message);
@@ -284,6 +282,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
 
     let mut webview = Some(webview);
     let active_install = Arc::new(Mutex::new(false));
+    let mut last_installed_exe: Option<PathBuf> = None;
     let loop_proxy = event_loop.create_proxy();
 
     event_loop.run(move |event, _, control_flow| {
@@ -358,6 +357,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
                             &plan,
                             &env_bg,
                             override_bg.as_deref(),
+                            wait_pid,
                             dry_run,
                             |prog| {
                                 let _ = proxy_bg.send_event(SetupUiEvent::Progress(prog));
@@ -380,7 +380,7 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
                     let env_bg = env.clone();
                     let active_bg = Arc::clone(&active_install);
                     std::thread::spawn(move || {
-                        let fin = execute_uninstall(&dir, &env_bg, dry_run, |prog| {
+                        let fin = execute_uninstall(&dir, &env_bg, wait_pid, dry_run, |prog| {
                             let _ = proxy_bg.send_event(SetupUiEvent::Progress(prog));
                         });
                         if let Ok(mut g) = active_bg.lock() {
@@ -395,12 +395,28 @@ pub fn run_gui_installer(args: CliArgs) -> i32 {
                     }
                 }
                 SetupUiEvent::Finished(fin) => {
+                    if fin.ok && !fin.location.is_empty() {
+                        last_installed_exe = fin.installed_exe.as_ref().map(PathBuf::from);
+                    } else {
+                        last_installed_exe = None;
+                    }
                     if let (Some(wv), Ok(arg)) = (webview.as_ref(), serde_json::to_string(&fin)) {
                         let _ = wv.evaluate_script(&format!("window.__kiviFinish({arg});"));
                     }
                 }
-                SetupUiEvent::LaunchExe(exe) => {
-                    if let Err(e) = launch_installed_app(&exe) {
+                SetupUiEvent::LaunchExe(requested_exe) => {
+                    let verified_exe = match last_installed_exe.as_ref() {
+                        Some(verified) if *verified == requested_exe || requested_exe.as_os_str().is_empty() => {
+                            Some(verified.as_path())
+                        }
+                        Some(verified) => Some(verified.as_path()),
+                        None => None,
+                    };
+                    let Some(exe) = verified_exe else {
+                        show_error_box("No verified installed executable is ready to launch.");
+                        return;
+                    };
+                    if let Err(e) = launch_installed_app(exe) {
                         show_error_box(&e);
                     } else {
                         let _ = webview.take();

@@ -4,7 +4,9 @@
 //! tables, hex `storageaddress`, decimal `sizex`/`sizey`, `storagetype` + `endian`,
 //! `X Axis` / `Y Axis` / `Static X|Y Axis`, and `<scaling expression=... units=... format=...>`.
 
-use crate::model::{AxisDef, ConstantDef, Definitions, FlagDef, MapDef, Scaling};
+use crate::model::{
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, Scaling,
+};
 use kivi_core::types::{DType, Endian};
 use quick_xml::events::Event;
 use quick_xml::Reader;
@@ -176,13 +178,120 @@ fn collect_roms(node: &XmlNode, out: &mut Vec<XmlNode>) {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+struct RomNodeMeta {
+    xmlid: String,
+    internal_id_str: String,
+    internal_id_addr: Option<usize>,
+    filesize_bytes: Option<usize>,
+    has_concrete_storage: bool,
+}
+
+fn parse_filesize_bytes(s: Option<&str>) -> Option<usize> {
+    let raw = s?.trim().to_ascii_lowercase();
+    if raw.is_empty() {
+        return None;
+    }
+    if let Some(num) = raw.strip_suffix("kb") {
+        num.trim().parse::<usize>().ok().map(|n| n.saturating_mul(1024))
+    } else if let Some(num) = raw.strip_suffix("mb") {
+        num.trim()
+            .parse::<usize>()
+            .ok()
+            .map(|n| n.saturating_mul(1024 * 1024))
+    } else if let Some(num) = raw.strip_suffix('b') {
+        num.trim().parse::<usize>().ok()
+    } else {
+        raw.parse::<usize>().ok()
+    }
+}
+
+fn rom_meta_of(rom: &XmlNode) -> RomNodeMeta {
+    let mut meta = RomNodeMeta {
+        has_concrete_storage: rom
+            .children
+            .iter()
+            .any(|c| c.name == "table" && c.attrs.contains_key("storageaddress")),
+        ..Default::default()
+    };
+    if let Some(rid) = rom.children.iter().find(|c| c.name == "romid") {
+        for ch in &rid.children {
+            match ch.name.as_str() {
+                "xmlid" => meta.xmlid = ch.text.trim().to_string(),
+                "internalidstring" => meta.internal_id_str = ch.text.trim().to_string(),
+                "internalidaddress" => meta.internal_id_addr = parse_hex_addr(Some(ch.text.as_str())),
+                "filesize" => meta.filesize_bytes = parse_filesize_bytes(Some(ch.text.as_str())),
+                _ => {}
+            }
+        }
+    }
+    meta
+}
+
 fn rom_id_of(rom: &XmlNode) -> String {
-    rom.children
+    rom_meta_of(rom).xmlid
+}
+
+fn select_target_rom(rom_nodes: &[XmlNode], rom_bytes: Option<&[u8]>) -> (XmlNode, Option<String>) {
+    if rom_nodes.len() == 1 {
+        return (rom_nodes[0].clone(), None);
+    }
+
+    if let Some(bytes) = rom_bytes {
+        let mut best_idx = None;
+        let mut best_score = (0u8, false, false, 0usize);
+        let mut candidates_with_id = 0usize;
+
+        for (idx, node) in rom_nodes.iter().enumerate() {
+            let meta = rom_meta_of(node);
+            if !meta.internal_id_str.is_empty() {
+                candidates_with_id += 1;
+            }
+            let id_bytes = meta.internal_id_str.as_bytes();
+            let exact_addr_match = id_bytes.len() >= 3
+                && meta.internal_id_addr.is_some_and(|addr| {
+                    addr.checked_add(id_bytes.len())
+                        .is_some_and(|end| end <= bytes.len() && &bytes[addr..end] == id_bytes)
+                });
+            let anywhere_match = !exact_addr_match
+                && id_bytes.len() >= 4
+                && bytes.windows(id_bytes.len()).any(|w| w == id_bytes);
+            let match_tier = if exact_addr_match {
+                2u8
+            } else if anywhere_match {
+                1u8
+            } else {
+                0u8
+            };
+            let filesize_match = meta.filesize_bytes == Some(bytes.len());
+            let score = (match_tier, filesize_match, meta.has_concrete_storage, idx);
+            if best_idx.is_none() || score > best_score {
+                best_idx = Some(idx);
+                best_score = score;
+            }
+        }
+
+        let idx = best_idx.unwrap_or(rom_nodes.len() - 1);
+        let chosen = rom_nodes[idx].clone();
+        let warn = if best_score.0 == 0 && candidates_with_id > 0 {
+            let chosen_id = rom_id_of(&chosen);
+            Some(format!(
+                "No <internalidstring> in ECU XML matched loaded ROM ({candidates_with_id} candidate(s) checked); fell back to '{}'",
+                if chosen_id.is_empty() { "ROM" } else { chosen_id.as_str() }
+            ))
+        } else {
+            None
+        };
+        return (chosen, warn);
+    }
+
+    let chosen = rom_nodes
         .iter()
-        .find(|c| c.name == "romid")
-        .and_then(|r| r.children.iter().find(|c| c.name == "xmlid"))
-        .map(|x| x.text.trim().to_string())
-        .unwrap_or_default()
+        .rev()
+        .find(|n| rom_meta_of(n).has_concrete_storage)
+        .cloned()
+        .unwrap_or_else(|| rom_nodes[rom_nodes.len() - 1].clone());
+    (chosen, None)
 }
 
 fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
@@ -193,11 +302,14 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
     for ov_ch in &over.children {
         if ov_ch.name == "table" {
             let ov_type = ov_ch.attrs.get("type");
-            if let Some(pos) = merged
-                .children
-                .iter()
-                .position(|c| c.name == "table" && c.attrs.get("type") == ov_type)
-            {
+            if let Some(pos) = merged.children.iter().position(|c| {
+                c.name == "table"
+                    && match (c.attrs.get("type"), ov_type) {
+                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                        (None, None) => true,
+                        _ => false,
+                    }
+            }) {
                 let m = merge_table_nodes(&merged.children[pos], ov_ch);
                 merged.children[pos] = m;
             } else {
@@ -214,10 +326,10 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
     merged
 }
 
-/// Parses a `<roms>/<rom>` XML string into unified [`Definitions`].
-///
-/// Automatically merges `<rom base="...">` inheritance chains from root to leaf.
-pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
+/// Parses a `<roms>/<rom>` XML string into unified [`Definitions`], selecting
+/// the best matching `<rom>` for the given optional ROM image and resolving
+/// case-insensitive `<rom base="...">` inheritance chains from root to leaf.
+pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImportResult, String> {
     let roots = parse_xml_tree(xml)?;
     let mut rom_nodes = Vec::new();
     for r in &roots {
@@ -231,30 +343,27 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
     for r in &rom_nodes {
         let id = rom_id_of(r);
         if !id.is_empty() {
-            by_id.insert(id, r.clone());
+            by_id.insert(id.to_ascii_lowercase(), r.clone());
         }
     }
 
-    // Select target leaf rom (prefer last non-base or last rom in document)
-    let target = rom_nodes
-        .last()
-        .ok_or_else(|| "No <rom> elements found in ECU XML".to_string())?
-        .clone();
+    let (target, selection_warning) = select_target_rom(&rom_nodes, rom);
     let rom_id = {
         let id = rom_id_of(&target);
         if id.is_empty() { "ROM".to_string() } else { id }
     };
 
-    // Walk base inheritance chain (cycle-guarded)
+    // Walk base inheritance chain (cycle-guarded, case-insensitive XML ID matching)
     let mut chain = vec![target.clone()];
     let mut cur = target;
-    let mut visited = vec![rom_id_of(&cur)];
+    let mut visited = vec![rom_id_of(&cur).to_ascii_lowercase()];
     while let Some(base_id) = cur.attrs.get("base").cloned() {
-        if visited.contains(&base_id) {
+        let base_key = base_id.trim().to_ascii_lowercase();
+        if base_key.is_empty() || visited.contains(&base_key) {
             break;
         }
-        visited.push(base_id.clone());
-        if let Some(parent) = by_id.get(&base_id) {
+        visited.push(base_key.clone());
+        if let Some(parent) = by_id.get(&base_key) {
             chain.push(parent.clone());
             cur = parent.clone();
         } else {
@@ -286,6 +395,9 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
 
     let mut defs = Definitions::default();
     let mut warnings = Vec::new();
+    if let Some(w) = selection_warning {
+        warnings.push(w);
+    }
 
     for tname in order {
         let el = &tables_by_name[&tname];
@@ -376,6 +488,11 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                     .filter(|c| c.name == "data")
                     .filter_map(|c| c.text.trim().parse::<f64>().ok())
                     .collect();
+                let provenance = if vals.is_empty() {
+                    AxisProvenance::Missing
+                } else {
+                    AxisProvenance::Fixed
+                };
                 AxisDef {
                     address: 0,
                     length: if vals.is_empty() { ax_len } else { vals.len() },
@@ -383,6 +500,8 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                     endian,
                     scaling: ax_scaling,
                     values: vals,
+                    source: AxisSource::External,
+                    provenance,
                     ..Default::default()
                 }
             } else if let Some(ax_addr) =
@@ -396,6 +515,16 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
                     endian: aend,
                     scaling: ax_scaling,
                     values: Vec::new(),
+                    source: if ax_addr > 0 {
+                        AxisSource::InternalPure
+                    } else {
+                        AxisSource::External
+                    },
+                    provenance: if ax_addr > 0 {
+                        AxisProvenance::RomBacked
+                    } else {
+                        AxisProvenance::Missing
+                    },
                     ..Default::default()
                 }
             } else {
@@ -432,6 +561,13 @@ pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
         definitions: defs,
         warnings,
     })
+}
+
+/// Parses a `<roms>/<rom>` XML string into unified [`Definitions`].
+///
+/// Automatically resolves case-insensitive `<rom base="...">` inheritance chains from root to leaf.
+pub fn parse_ecu_xml(xml: &str) -> Result<EcuXmlImportResult, String> {
+    parse_ecu_xml_for_rom(xml, None)
 }
 
 fn dtype_to_ecu_xml(d: DType) -> &'static str {

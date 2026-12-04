@@ -137,6 +137,7 @@ fn eval_f32_window(
             DiscoveryStatus::Discovered
         },
         detection_source: "scan_32bit_tables".to_string(),
+        diagnostics: Default::default(),
     })
 }
 
@@ -282,6 +283,7 @@ fn eval_u32_window(
             DiscoveryStatus::Discovered
         },
         detection_source: "scan_32bit_tables".to_string(),
+        diagnostics: Default::default(),
     })
 }
 

@@ -79,6 +79,29 @@ pub fn write_file_atomic(path: &str, bytes: &[u8]) -> Result<(), String> {
         tmp.write_all(bytes)?;
         tmp.sync_all()?;
         drop(tmp);
+        #[cfg(windows)]
+        {
+            let mut last_err: Option<std::io::Error> = None;
+            for attempt in 0..4 {
+                match std::fs::rename(&tmp_path, target) {
+                    Ok(()) => {
+                        last_err = None;
+                        break;
+                    }
+                    Err(e)
+                        if e.kind() == std::io::ErrorKind::PermissionDenied && attempt < 3 =>
+                    {
+                        last_err = Some(e);
+                        std::thread::sleep(std::time::Duration::from_millis(25));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if let Some(e) = last_err {
+                return Err(e);
+            }
+        }
+        #[cfg(not(windows))]
         std::fs::rename(&tmp_path, target)?;
         Ok(())
     })();
@@ -106,6 +129,11 @@ pub struct AppState {
     pub project_commits: Mutex<Vec<kivi_project::delta::Commit>>,
     pub savepoints: Mutex<kivi_project::savepoints::SavepointManager>,
     pub documents: Mutex<window_io::RomDocumentStore>,
+    pub ui_session_cache: Mutex<crate::workspace_session::WorkspaceUiSessionSnapshot>,
+    pub session_disk_lock: Mutex<()>,
+    pub session_save_seq: std::sync::atomic::AtomicU64,
+    pub session_written_seq: std::sync::atomic::AtomicU64,
+    pub session_hydrated: std::sync::atomic::AtomicBool,
     pub telemetry: TelemetryManager,
     pub datalog: DatalogManager,
     pub workspace_revision: std::sync::atomic::AtomicU64,
@@ -192,6 +220,11 @@ impl Default for AppState {
             project_commits: Mutex::new(Vec::new()),
             savepoints: Mutex::new(kivi_project::savepoints::SavepointManager::default()),
             documents: Mutex::new(window_io::RomDocumentStore::default()),
+            ui_session_cache: Mutex::new(crate::workspace_session::WorkspaceUiSessionSnapshot::default()),
+            session_disk_lock: Mutex::new(()),
+            session_save_seq: std::sync::atomic::AtomicU64::new(0),
+            session_written_seq: std::sync::atomic::AtomicU64::new(0),
+            session_hydrated: std::sync::atomic::AtomicBool::new(false),
             telemetry: TelemetryManager::default(),
             datalog: DatalogManager::default(),
             workspace_revision: std::sync::atomic::AtomicU64::new(0),

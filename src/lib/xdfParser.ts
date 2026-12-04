@@ -15,7 +15,7 @@ import {
   decodeHexBytes,
   decodeXmlEntities,
   MAX_AXIS_POINTS,
-  normalizeChecksumBits,
+  normalizeChecksumByteOrBitSizeStrict,
   normalizeChecksumExactBits,
   normalizeUniqueId,
   parseAttributes,
@@ -23,6 +23,7 @@ import {
   parseIntXdf,
   parsePatchOp,
   parseUsizeXdf,
+  recordAxisKiviMeta,
   type AxisDraft,
   type XdfWorkspacePayload,
 } from './xdf/xdfHelpers.ts';
@@ -44,6 +45,10 @@ import {
   type SyncGroupDraft,
   type TableDraft,
 } from './xdf/xdfFinalizers.ts';
+import {
+  isLegacyXdfV111,
+  parseLegacyXdfV111,
+} from './xdf/xdfLegacyV111.ts';
 import {
   definitionsToWorkspaceMaps,
   findSyncGroupPeersTs,
@@ -99,13 +104,34 @@ export function parseXdfBytesFull(bytes: Uint8Array): Definitions {
   return parseXdfFull(text);
 }
 
+function findXmlTagEnd(src: string, fromIdx: number): number {
+  let quote: '"' | "'" | null = null;
+  for (let j = fromIdx; j < src.length; j++) {
+    const ch = src[j];
+    if (quote !== null) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '>') {
+      return j;
+    }
+  }
+  return -1;
+}
+
 export function parseXdfFull(xmlContent: string): Definitions {
   const clean = xmlContent.replace(/^\uFEFF/, '');
-  const firstCode = clean.trimStart().charCodeAt(0);
+  const trimmedClean = clean.trimStart();
+  const firstCode = trimmedClean.charCodeAt(0);
   if (clean.charCodeAt(0) === 0x05 || firstCode === 0x05) {
     throw new Error(
       'Encrypted XDF file: this XDF uses protected binary encoding (header 05 22 97 00) and cannot be imported without decryption'
     );
+  }
+  if (isLegacyXdfV111(trimmedClean)) {
+    return parseLegacyXdfV111(clean);
   }
 
   const headerCategories = new Map<number, string>();
@@ -133,6 +159,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
   let baseOffset = 0;
   let baseSubtract = 0;
   let inXdfHeader = false;
+  let defaultBits = 8;
 
   let currentTable: TableDraft | null = null;
   let currentFunc: FuncDraft | null = null;
@@ -147,6 +174,22 @@ export function parseXdfFull(xmlContent: string): Definitions {
   let currentLabel: { idx: number; val: string } | null = null;
   let inTableMath = false;
   let textTarget: string | null = null;
+  const openTags: string[] = [];
+
+  const clearAxisScopedState = () => {
+    currentAxis = null;
+    currentLabel = null;
+    inTableMath = false;
+    textTarget = null;
+  };
+
+  const hasOpenItem = () =>
+    currentTable !== null ||
+    currentFunc !== null ||
+    currentConst !== null ||
+    currentFlag !== null ||
+    currentPatch !== null ||
+    currentChecksum !== null;
 
   const pushCategoryMem = (isMem: boolean, attrs: Record<string, string>) => {
     const level = isMem ? (parseUsizeXdf(attrs.INDEX ?? '0') ?? 0) : 0;
@@ -171,14 +214,19 @@ export function parseXdfFull(xmlContent: string): Definitions {
   };
 
   const handleEmbedded = (attrs: Record<string, string>) => {
-    const addressExplicit = attrs.MMEDADDRESS !== undefined;
-    const address = parseUsizeXdf(attrs.MMEDADDRESS ?? '0') ?? 0;
-    const rowsExplicit = attrs.MMEDROWCOUNT !== undefined;
-    const colsExplicit = attrs.MMEDCOLCOUNT !== undefined;
-    const rows = parseUsizeXdf(attrs.MMEDROWCOUNT ?? '1') ?? 1;
-    const cols = parseUsizeXdf(attrs.MMEDCOLCOUNT ?? '1') ?? 1;
-    const bits = parseUsizeXdf(attrs.MMEDELEMENTSIZEBITS ?? '8') ?? 8;
-    const flags = parseUsizeXdf(attrs.MMEDTYPEFLAGS ?? '0') ?? 0;
+    const rawAddr = attrs.MMEDADDRESS ?? attrs.ADDRESS;
+    const addressExplicit = rawAddr !== undefined;
+    const address = parseUsizeXdf(rawAddr ?? '0') ?? 0;
+    const rawRows = attrs.MMEDROWCOUNT ?? attrs.ROWCOUNT;
+    const rawCols = attrs.MMEDCOLCOUNT ?? attrs.COLCOUNT;
+    const rowsExplicit = rawRows !== undefined;
+    const colsExplicit = rawCols !== undefined;
+    const rows = parseUsizeXdf(rawRows ?? '1') ?? 1;
+    const cols = parseUsizeXdf(rawCols ?? '1') ?? 1;
+    const rawBits = attrs.MMEDELEMENTSIZEBITS ?? attrs.DATASIZEINBITS ?? attrs.SIZEBITS;
+    const bits = rawBits !== undefined ? (parseUsizeXdf(rawBits) ?? defaultBits) : defaultBits;
+    const flags =
+      parseUsizeXdf(attrs.MMEDTYPEFLAGS ?? attrs.TYPEFLAGS ?? attrs.FLAGS ?? '0') ?? 0;
     const majorStrideBits = parseIntXdf(attrs.MMEDMAJORSTRIDEBITS ?? '0') ?? 0;
     const minorStrideBits = parseIntXdf(attrs.MMEDMINORSTRIDEBITS ?? '0') ?? 0;
 
@@ -392,25 +440,47 @@ export function parseXdfFull(xmlContent: string): Definitions {
         break;
       case 'DATASIZE':
         if (currentChecksum?.activeRegion) {
-          currentChecksum.activeRegion.dataBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 8);
+          const parsed = parseUsizeXdf(text);
+          const bits = parsed !== null ? normalizeChecksumByteOrBitSizeStrict(parsed) : null;
+          if (bits !== null) {
+            currentChecksum.activeRegion.dataBits = bits;
+          } else if (!currentChecksum.activeRegion.invalidWidth) {
+            currentChecksum.activeRegion.invalidWidth = `unsupported datasize '${text}'`;
+          }
         }
         break;
       case 'DATASIZEBITS': {
-        const b = normalizeChecksumExactBits(parseUsizeXdf(text) ?? 0);
-        if (currentChecksum?.activeRegion && b !== null) {
-          currentChecksum.activeRegion.dataBits = b;
+        if (currentChecksum?.activeRegion) {
+          const parsed = parseUsizeXdf(text);
+          const b = parsed !== null ? normalizeChecksumExactBits(parsed) : null;
+          if (b !== null) {
+            currentChecksum.activeRegion.dataBits = b;
+          } else if (!currentChecksum.activeRegion.invalidWidth) {
+            currentChecksum.activeRegion.invalidWidth = `unsupported datasizebits '${text}'`;
+          }
         }
         break;
       }
       case 'SUMSIZE':
         if (currentChecksum?.activeRegion) {
-          currentChecksum.activeRegion.sumBits = normalizeChecksumBits(parseUsizeXdf(text) ?? 16);
+          const parsed = parseUsizeXdf(text);
+          const bits = parsed !== null ? normalizeChecksumByteOrBitSizeStrict(parsed) : null;
+          if (bits !== null) {
+            currentChecksum.activeRegion.sumBits = bits;
+          } else if (!currentChecksum.activeRegion.invalidWidth) {
+            currentChecksum.activeRegion.invalidWidth = `unsupported sumsize '${text}'`;
+          }
         }
         break;
       case 'STORESIZEBITS': {
-        const b = normalizeChecksumExactBits(parseUsizeXdf(text) ?? 0);
-        if (currentChecksum?.activeRegion && b !== null) {
-          currentChecksum.activeRegion.sumBits = b;
+        if (currentChecksum?.activeRegion) {
+          const parsed = parseUsizeXdf(text);
+          const b = parsed !== null ? normalizeChecksumExactBits(parsed) : null;
+          if (b !== null) {
+            currentChecksum.activeRegion.sumBits = b;
+          } else if (!currentChecksum.activeRegion.invalidWidth) {
+            currentChecksum.activeRegion.invalidWidth = `unsupported storesizebits '${text}'`;
+          }
         }
         break;
       }
@@ -452,24 +522,35 @@ export function parseXdfFull(xmlContent: string): Definitions {
     }
     if (clean.startsWith('<!--', lt)) {
       const end = clean.indexOf('-->', lt + 4);
-      i = end < 0 ? n : end + 3;
+      if (end < 0) {
+        throw new Error('XML parsing error: unterminated XML comment');
+      }
+      i = end + 3;
       continue;
     }
     if (clean.startsWith('<![CDATA[', lt)) {
       const end = clean.indexOf(']]>', lt + 9);
-      const body = end < 0 ? clean.slice(lt + 9) : clean.slice(lt + 9, end);
+      if (end < 0) {
+        throw new Error('XML parsing error: unterminated CDATA section');
+      }
+      const body = clean.slice(lt + 9, end);
       handleText(body);
-      i = end < 0 ? n : end + 3;
+      i = end + 3;
       continue;
     }
     if (clean.startsWith('<?', lt) || clean.startsWith('<!', lt)) {
-      const gt = clean.indexOf('>', lt + 2);
-      i = gt < 0 ? n : gt + 1;
+      const gt = findXmlTagEnd(clean, lt + 2);
+      if (gt < 0) {
+        throw new Error('XML parsing error: unterminated XML declaration or directive');
+      }
+      i = gt + 1;
       continue;
     }
 
-    const gt = clean.indexOf('>', lt + 1);
-    if (gt < 0) break;
+    const gt = findXmlTagEnd(clean, lt + 1);
+    if (gt < 0) {
+      throw new Error('XML parsing error: unterminated XML tag or unclosed attribute quote');
+    }
     const rawTag = clean.slice(lt + 1, gt).trim();
     i = gt + 1;
     if (!rawTag) continue;
@@ -479,7 +560,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
     const body = (isEnd ? rawTag.slice(1) : selfClosing ? rawTag.slice(0, -1) : rawTag).trim();
     const spaceIdx = body.search(/\s/);
     const tag = (spaceIdx < 0 ? body : body.slice(0, spaceIdx)).toUpperCase();
-    const attrs = spaceIdx < 0 || isEnd ? {} : parseAttributes(body.slice(spaceIdx + 1));
+    const rawAttrText = spaceIdx < 0 || isEnd ? '' : body.slice(spaceIdx + 1);
+    const attrs = rawAttrText ? parseAttributes(rawAttrText) : {};
 
     const processStart = () => {
       switch (tag) {
@@ -491,6 +573,15 @@ export function parseXdfFull(xmlContent: string): Definitions {
             if (attrs.CODEPAGE) defs.header.code_page = parseUsizeXdf(attrs.CODEPAGE);
             if (attrs.OPENPASSWORD) defs.header.has_open_password = true;
             if (attrs.MODIFYPASSWORD || attrs.EDITPASSWORD) defs.header.has_modify_password = true;
+          }
+          break;
+        case 'DEFAULTS':
+          if (inXdfHeader) {
+            const rawDefault = attrs.DATASIZEINBITS ?? attrs.SIZEBITS ?? attrs.MMEDELEMENTSIZEBITS;
+            const parsedDefault = rawDefault !== undefined ? parseUsizeXdf(rawDefault) : null;
+            if (parsedDefault === 8 || parsedDefault === 16 || parsedDefault === 32) {
+              defaultBits = parsedDefault;
+            }
           }
           break;
         case 'BASEOFFSET': {
@@ -595,6 +686,15 @@ export function parseXdfFull(xmlContent: string): Definitions {
           pushCategoryMem(tag === 'CATEGORYMEM', attrs);
           break;
         case 'XDFTABLE':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFTABLE>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFTABLE>');
+          }
+          clearAxisScopedState();
           currentTable = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
             flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
@@ -615,6 +715,15 @@ export function parseXdfFull(xmlContent: string): Definitions {
           };
           break;
         case 'XDFFUNCTION':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFFUNCTION>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFFUNCTION>');
+          }
+          clearAxisScopedState();
           currentFunc = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
             baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
@@ -627,7 +736,17 @@ export function parseXdfFull(xmlContent: string): Definitions {
           };
           break;
         case 'XDFAXIS':
-          currentAxis = createAxisDraft((attrs.ID ?? '').trim().toLowerCase());
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: malformed nested or unclosed <XDFAXIS>');
+          }
+          if (!currentTable && !currentFunc && !currentConst) {
+            clearAxisScopedState();
+            throw new Error(
+              'XML parsing error: <XDFAXIS> outside <XDFTABLE>, <XDFFUNCTION>, or <XDFCONSTANT>'
+            );
+          }
+          currentAxis = createAxisDraft((attrs.ID ?? '').trim().toLowerCase(), defaultBits);
           currentAxis.baseFlags = parseUsizeXdf(attrs.BASEFLAGS ?? '0') ?? 0;
           currentAxis.visLevel = Math.min(255, parseUsizeXdf(attrs.VISLEVEL ?? '0') ?? 0);
           break;
@@ -636,6 +755,11 @@ export function parseXdfFull(xmlContent: string): Definitions {
             const rawType = attrs.TYPE ?? attrs._TYPE;
             if (rawType !== undefined) currentAxis.embedType = parseUsizeXdf(rawType);
             if (attrs.LINKOBJID !== undefined) currentAxis.linkObjId = normalizeUniqueId(attrs.LINKOBJID);
+          }
+          break;
+        case 'KIVIMETA':
+          if (currentAxis) {
+            recordAxisKiviMeta(currentAxis, attrs, rawAttrText);
           }
           break;
         case 'DALINK': {
@@ -672,6 +796,15 @@ export function parseXdfFull(xmlContent: string): Definitions {
           handleVar(attrs);
           break;
         case 'XDFCONSTANT':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFCONSTANT>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFCONSTANT>');
+          }
+          clearAxisScopedState();
           currentConst = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
             itemFlags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
@@ -682,7 +815,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
             category: '',
             catMems: [],
             address: 0,
-            bits: 8,
+            bits: defaultBits,
             flags: 0,
             equation: 'X',
             unit: '',
@@ -702,6 +835,14 @@ export function parseXdfFull(xmlContent: string): Definitions {
           };
           break;
         case 'XDFFLAG':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFFLAG>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFFLAG>');
+          }
           currentFlag = {
             uniqueId: normalizeUniqueId(attrs.UNIQUEID ?? ''),
             baseFlags: parseUsizeXdf(attrs.BASEFLAGS ?? attrs.FLAGS ?? '0') ?? 0,
@@ -710,12 +851,20 @@ export function parseXdfFull(xmlContent: string): Definitions {
             category: '',
             catMems: [],
             address: 0,
-            bits: 8,
+            bits: defaultBits,
             flags: 0,
             mask: 1,
           };
           break;
         case 'XDFPATCH':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFPATCH>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFPATCH>');
+          }
           currentPatch = {
             id: attrs.UNIQUEID ?? '',
             flags: parseUsizeXdf(attrs.FLAGS ?? '0') ?? 0,
@@ -745,6 +894,14 @@ export function parseXdfFull(xmlContent: string): Definitions {
           }
           break;
         case 'XDFCHECKSUM':
+          if (currentAxis !== null) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: unclosed <XDFAXIS> before <XDFCHECKSUM>');
+          }
+          if (hasOpenItem()) {
+            clearAxisScopedState();
+            throw new Error('XML parsing error: nested or unclosed item container before <XDFCHECKSUM>');
+          }
           currentChecksum = {
             id: attrs.UNIQUEID ?? '',
             title: '',
@@ -757,26 +914,42 @@ export function parseXdfFull(xmlContent: string): Definitions {
         case 'REGION':
           if (currentChecksum) {
             const fAttr = attrs.MMEDTYPEFLAGS ?? attrs.FLAGS;
-            const exactDataBits =
-              attrs.DATASIZEBITS !== undefined
-                ? normalizeChecksumExactBits(parseUsizeXdf(attrs.DATASIZEBITS) ?? 0)
-                : null;
-            const exactSumBits =
-              (attrs.STORESIZEBITS ?? attrs.SUMSIZEBITS) !== undefined
-                ? normalizeChecksumExactBits(parseUsizeXdf(attrs.STORESIZEBITS ?? attrs.SUMSIZEBITS ?? '0') ?? 0)
-                : null;
+            let invalidWidth: string | null = null;
+            let dataBits = 8;
+            let sumBits = 16;
+
+            if (attrs.DATASIZEBITS !== undefined) {
+              const b = normalizeChecksumExactBits(parseUsizeXdf(attrs.DATASIZEBITS) ?? 0);
+              if (b !== null) dataBits = b;
+              else invalidWidth = `unsupported datasizebits '${attrs.DATASIZEBITS}'`;
+            } else if (attrs.DATASIZE !== undefined) {
+              const parsed = parseUsizeXdf(attrs.DATASIZE);
+              const b = parsed !== null ? normalizeChecksumByteOrBitSizeStrict(parsed) : null;
+              if (b !== null) dataBits = b;
+              else invalidWidth = `unsupported datasize '${attrs.DATASIZE}'`;
+            }
+
+            const rawStoreBits = attrs.STORESIZEBITS ?? attrs.SUMSIZEBITS;
+            if (rawStoreBits !== undefined) {
+              const b = normalizeChecksumExactBits(parseUsizeXdf(rawStoreBits) ?? 0);
+              if (b !== null) sumBits = b;
+              else invalidWidth = invalidWidth ?? `unsupported storesizebits '${rawStoreBits}'`;
+            } else if (attrs.SUMSIZE !== undefined) {
+              const parsed = parseUsizeXdf(attrs.SUMSIZE);
+              const b = parsed !== null ? normalizeChecksumByteOrBitSizeStrict(parsed) : null;
+              if (b !== null) sumBits = b;
+              else invalidWidth = invalidWidth ?? `unsupported sumsize '${attrs.SUMSIZE}'`;
+            }
+
             const reg: ChecksumRegionDraft = {
               startAddress: parseUsizeXdf(attrs.DATASTART ?? attrs.STARTADDRESS ?? '0') ?? 0,
               endAddress: parseUsizeXdf(attrs.DATAEND ?? attrs.ENDADDRESS ?? '0') ?? 0,
               storeAddress: parseUsizeXdf(attrs.STOREADDRESS ?? '0') ?? 0,
-              dataBits:
-                exactDataBits ??
-                (attrs.DATASIZE !== undefined ? normalizeChecksumBits(parseUsizeXdf(attrs.DATASIZE) ?? 8) : 8),
-              sumBits:
-                exactSumBits ??
-                (attrs.SUMSIZE !== undefined ? normalizeChecksumBits(parseUsizeXdf(attrs.SUMSIZE) ?? 16) : 16),
+              dataBits,
+              sumBits,
               littleEndian: fAttr !== undefined && ((parseUsizeXdf(fAttr) ?? 0) & 0x02) !== 0,
               calculationMethod: (attrs.CALCULATIONMETHOD ?? '').trim(),
+              invalidWidth,
             };
             if (selfClosing) {
               currentChecksum.regions.push(reg);
@@ -889,17 +1062,87 @@ export function parseXdfFull(xmlContent: string): Definitions {
         if (currentAxis) {
           if (currentTable) currentTable.axes[currentAxis.id] = currentAxis;
           else if (currentFunc) currentFunc.axes[currentAxis.id] = currentAxis;
+          else if (currentConst && (currentAxis.id === '' || currentAxis.id === 'z')) {
+            if (currentAxis.hasEmbeddedData) {
+              if (currentAxis.addressExplicit || currentConst.address === 0) {
+                currentConst.address = currentAxis.address;
+              }
+              currentConst.bits = currentAxis.bits;
+              currentConst.flags = currentAxis.flags;
+            } else if (currentConst.bits === 8 && currentAxis.bits !== 8) {
+              currentConst.bits = currentAxis.bits;
+            }
+            if (currentAxis.equation && (currentAxis.equation !== 'X' || currentConst.equation === 'X')) {
+              currentConst.equation = currentAxis.equation;
+            }
+            if (currentAxis.unit && !currentConst.unit) {
+              currentConst.unit = currentAxis.unit;
+            }
+            if (currentAxis.decimals !== 2 && currentConst.decimals === 2) {
+              currentConst.decimals = currentAxis.decimals;
+            }
+            if (currentAxis.outputType !== 1 && currentConst.outputType === 1) {
+              currentConst.outputType = currentAxis.outputType;
+            }
+            if (currentAxis.minVal !== null && currentConst.minVal === null) {
+              currentConst.minVal = currentAxis.minVal;
+            }
+            if (currentAxis.maxVal !== null && currentConst.maxVal === null) {
+              currentConst.maxVal = currentAxis.maxVal;
+            }
+            if (currentAxis.fineStep !== null && currentConst.fineStep === null) {
+              currentConst.fineStep = currentAxis.fineStep;
+            }
+            if (currentAxis.coarseStep !== null && currentConst.coarseStep === null) {
+              currentConst.coarseStep = currentAxis.coarseStep;
+            }
+            if (currentAxis.dataType !== null && currentConst.dataType === null) {
+              currentConst.dataType = currentAxis.dataType;
+            }
+            if (currentAxis.unitType !== null && currentConst.unitType === null) {
+              currentConst.unitType = currentAxis.unitType;
+            }
+            for (const mv of currentAxis.mathVars) {
+              if (!currentConst.mathVars.some((existing) => existing.id === mv.id)) {
+                currentConst.mathVars.push(mv);
+              }
+            }
+            if (currentAxis.daLinkId && !currentConst.daLinkId) {
+              currentConst.daLinkId = currentAxis.daLinkId;
+            }
+            if (currentAxis.baseFlags !== 0) {
+              currentConst.baseFlags |= currentAxis.baseFlags;
+            }
+            if (currentAxis.visLevel !== 0 && currentConst.visLevel === 0) {
+              currentConst.visLevel = currentAxis.visLevel;
+            }
+          }
         }
-        currentAxis = null;
+        clearAxisScopedState();
       } else if (tag === 'XDFFUNCTION' && currentFunc) {
+        if (currentAxis !== null) {
+          clearAxisScopedState();
+          throw new Error('XML parsing error: unclosed <XDFAXIS> before </XDFFUNCTION>');
+        }
         pushFinalizedFunction(defs, currentFunc, baseOffset, baseSubtract);
         currentFunc = null;
+        clearAxisScopedState();
       } else if (tag === 'XDFTABLE' && currentTable) {
+        if (currentAxis !== null) {
+          clearAxisScopedState();
+          throw new Error('XML parsing error: unclosed <XDFAXIS> before </XDFTABLE>');
+        }
         pushFinalizedTable(defs, currentTable, baseOffset, baseSubtract);
         currentTable = null;
+        clearAxisScopedState();
       } else if (tag === 'XDFCONSTANT' && currentConst) {
+        if (currentAxis !== null) {
+          clearAxisScopedState();
+          throw new Error('XML parsing error: unclosed <XDFAXIS> before </XDFCONSTANT>');
+        }
         pushFinalizedConst(defs, currentConst, baseOffset, baseSubtract);
         currentConst = null;
+        clearAxisScopedState();
       } else if (tag === 'XDFFLAG' && currentFlag) {
         pushFinalizedFlag(defs, currentFlag, baseOffset, baseSubtract);
         currentFlag = null;
@@ -917,8 +1160,33 @@ export function parseXdfFull(xmlContent: string): Definitions {
       }
     };
 
-    if (!isEnd) processStart();
+    if (!isEnd) {
+      if (!selfClosing) {
+        openTags.push(tag);
+      }
+      processStart();
+    }
+    if (isEnd) {
+      const expected = openTags.pop();
+      if (expected !== tag) {
+        clearAxisScopedState();
+        throw new Error(
+          `XML parsing error: mismatched closing tag </${tag}> (expected ${expected ? `</${expected}>` : 'none'})`
+        );
+      }
+    }
     if (isEnd || selfClosing) processEnd();
+  }
+
+  if (openTags.length > 0) {
+    clearAxisScopedState();
+    throw new Error(
+      `XML parsing error: unclosed <${openTags[openTags.length - 1]}> tag at end of document`
+    );
+  }
+  if (currentAxis !== null || hasOpenItem()) {
+    clearAxisScopedState();
+    throw new Error('XML parsing error: unclosed XDF container or axis at end of document');
   }
 
   resolveLinkedAxes(defs);

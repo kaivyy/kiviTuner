@@ -1,8 +1,6 @@
-use std::path::Path;
-
 use kivi_core::types::{DType, Endian};
 use kivi_defs::model::{
-    AxisDef, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, Scaling,
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, Scaling,
 };
 use kivi_defs::xdf::parse_xdf_full;
 use kivi_scanner::auto_port::{auto_port_definitions, AutoPortOptions};
@@ -10,7 +8,14 @@ use kivi_scanner::code_xref::CpuArch;
 use kivi_scanner::pair_verify::MatchLevel;
 use kivi_scanner::rom_memory_map::{analyze_rom_memory_map, RomRegionKind};
 
-const DB: &str = "/root/ecu_master_database";
+fn optional_ecu_master_db() -> Option<std::path::PathBuf> {
+    std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+}
 
 #[test]
 fn synthetic_rom_memory_map_classifies_regions_and_coverage() {
@@ -44,15 +49,18 @@ fn synthetic_rom_memory_map_classifies_regions_and_coverage() {
 
 #[test]
 fn real_suzuki_rh850_memory_map_highlights_encrypted_and_unmapped_regions() {
-    let bin_p = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCXSJ10.bin");
+    let Some(db_root) = optional_ecu_master_db() else {
+        return;
+    };
+    let bin_p = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCXSJ10.bin");
     if bin_p.exists() {
         let rom = std::fs::read(&bin_p).unwrap();
         let mm = analyze_rom_memory_map(&rom, &[]);
         assert!(mm.encrypted_bytes > 0x10_000, "5JCXSJ10 encrypted region must appear: {mm:?}");
     }
 
-    let eu_bin = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin");
-    let eu_xdf = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf");
+    let eu_bin = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin");
+    let eu_xdf = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf");
     if eu_bin.exists() && eu_xdf.exists() {
         let rom = std::fs::read(&eu_bin).unwrap();
         let xml = String::from_utf8_lossy(&std::fs::read(&eu_xdf).unwrap()).into_owned();
@@ -122,6 +130,7 @@ fn auto_port_across_shifted_synthetic_and_real_suzuki_roms() {
                     dtype: DType::U16,
                     endian: Endian::Little,
                     source: AxisSource::InternalPure,
+                    provenance: AxisProvenance::RomBacked,
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -175,9 +184,12 @@ fn auto_port_across_shifted_synthetic_and_real_suzuki_roms() {
     assert!(rep.exported_xdf_xml.contains("<XDFFORMAT"));
 
     // 2. Real Suzuki Hayabusa 48L20-EU -> 48L00 live porting check
-    let b_eu = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin");
-    let x_eu = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf");
-    let b_00 = Path::new(DB).join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L00.bin");
+    let Some(db_root) = optional_ecu_master_db() else {
+        return;
+    };
+    let b_eu = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin");
+    let x_eu = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf");
+    let b_00 = db_root.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L00.bin");
     if b_eu.exists() && x_eu.exists() && b_00.exists() {
         let rom_src = std::fs::read(&b_eu).unwrap();
         let rom_tgt = std::fs::read(&b_00).unwrap();

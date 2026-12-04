@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { GitMerge, FolderTree, Upload } from 'lucide-react';
 import type { MapDef } from '../../../types/kivi';
 import type { XdfFullDefinitions } from '../../../lib/workbenchBridge';
+import { isDesktopApp } from '../../../lib/tauriBridge';
 import { parseXdfFull, hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
 import {
   bridgeApplyXdfMerge,
@@ -60,7 +61,8 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
     include_overrides?: NonNullable<typeof parsedXdf>['include_overrides'];
     merges?: NonNullable<typeof parsedXdf>['merges'];
   }) => {
-    const finalMaps = rom ? hydrateMapsAxesFromRom(payload.maps, rom) : payload.maps;
+    const finalMaps =
+      !isDesktopApp() && rom ? hydrateMapsAxesFromRom(payload.maps, rom) : payload.maps;
     useMapStore.getState().setXdfMetadata(
       payload.patches ?? xdfSummary.patches,
       payload.checksums ?? xdfSummary.checksums,
@@ -73,7 +75,15 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
         xdfMerges: payload.merges ?? parsedXdf?.merges ?? [],
       }
     );
-    onAddMaps(finalMaps, true);
+    if (isDesktopApp()) {
+      useMapStore.getState().setMaps(finalMaps, false);
+      if (finalMaps.length > 0) {
+        useMapStore.getState().selectMap(finalMaps[0].id);
+      }
+      void useMapStore.getState().refreshSafetyOverview();
+    } else {
+      onAddMaps(finalMaps, true);
+    }
   };
 
   const handleResolveIncludes = async (extraFiles?: Record<string, string>) => {

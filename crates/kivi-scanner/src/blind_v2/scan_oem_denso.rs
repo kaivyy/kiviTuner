@@ -102,6 +102,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                             quality_score: score,
                                             status: DiscoveryStatus::StructurallySupported,
                                             detection_source: format!("denso_sh_descriptor({label})"),
+                                            diagnostics: Default::default(),
                                         });
                                         matched_u16 = true;
                                         break;
@@ -218,6 +219,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                                         quality_score: score,
                                                         status: DiscoveryStatus::StructurallySupported,
                                                         detection_source: format!("denso_sh_descriptor({label})"),
+                                                        diagnostics: Default::default(),
                                                     });
                                                 }
                                             }
@@ -270,6 +272,7 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                                                 quality_score: score,
                                                 status: DiscoveryStatus::StructurallySupported,
                                                 detection_source: format!("denso_sh_descriptor({label})"),
+                                                diagnostics: Default::default(),
                                             });
                                         }
                                     }
@@ -409,6 +412,7 @@ pub(super) fn scan_denso_sh_curves_v2(
                                             },
                                             status: DiscoveryStatus::StructurallySupported,
                                             detection_source: format!("denso_sh_curve_descriptor({label})"),
+                                            diagnostics: Default::default(),
                                         });
                                         matched_f32_ax = true;
                                     }
@@ -468,6 +472,7 @@ pub(super) fn scan_denso_sh_curves_v2(
                                             quality_score: (pts as f64).sqrt() / (smooth + 0.05) + 10.0,
                                             status: DiscoveryStatus::StructurallySupported,
                                             detection_source: format!("denso_sh_curve_descriptor({label})"),
+                                            diagnostics: Default::default(),
                                         });
                                         break;
                                     }
@@ -627,6 +632,7 @@ pub(super) fn scan_f32_curves_in_ranges(
                         quality_score: (best_pts as f64) / (best_smooth + 0.05),
                         status: DiscoveryStatus::Discovered,
                         detection_source: format!("curve_scan_f32_v2({label})"),
+                        diagnostics: Default::default(),
                     });
                     c += best_pts;
                 } else {

@@ -1,13 +1,30 @@
 # Local third-party research references (never distributed)
 reposample/
 
-# Internal planning, research, and local knowledge graph (not distributed)
+# Internal planning, research, local corpus indices, and local knowledge graph (not distributed)
 PRD.md
 ROADMAP.md
 docs/OPEN_SOURCE_REFERENCE_INTEGRATION.md
 docs/migration/
+docs/reports/
+docs/report/README.md
+docs/report/report-migration-manifest.md
+docs/report/archive/
+docs/report/architecture/
+docs/report/ecu-master-database/
+docs/report/hardware/
+docs/report/migration/
+docs/report/phase1d/
+docs/report/phase2/
+docs/report/release/final_release_audit/
+docs/report/release/CONSOLIDATED_REMAINING_GAPS_AND_RELEASE_GATE_REPORT.md
+docs/report/release/test-suite-report-2026-11-26.md
+docs/security/ecu-master-database/
+docs/security/seed-key-audit/remediation/BASELINE.md
+reports/
 docs/superpowers/
 docs/guides/test-suite-report-*.md
+tests/fixtures/ecu_master_database/
 .superpowers/
 research/
 graphify-out/
@@ -47,3 +64,19 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 *.log
+
+# Signing keys, local databases, and built desktop bundles (never distributed)
+*.key
+*.pem
+*.p12
+*.pfx
+*.p8
+*.db
+*.sqlite
+*.sqlite3
+*.kivipkg
+*.exe
+*.deb
+*.rpm
+*.AppImage
+*.dmg

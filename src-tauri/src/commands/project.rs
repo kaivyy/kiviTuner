@@ -403,6 +403,7 @@ pub fn import_kiviproj_bundle_inner(
     let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
+    let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
 
     docs_guard.park_active_into_slot(
         &mut mem_guard,
@@ -411,6 +412,7 @@ pub fn import_kiviproj_bundle_inner(
         &mut xdf_defs_guard,
         &mut undo_guard,
         &mut commits_guard,
+        &mut savepoints_guard,
     );
 
     let new_id = docs_guard.alloc_doc_id();
@@ -430,6 +432,7 @@ pub fn import_kiviproj_bundle_inner(
         xdf_definitions: None,
         undo: UndoHistory::default(),
         project_commits: Vec::new(),
+        savepoints: Default::default(),
     });
     *orig_guard = Some(orig_mem);
     *mem_guard = Some(cur_mem);
@@ -437,6 +440,7 @@ pub fn import_kiviproj_bundle_inner(
     *xdf_defs_guard = restored_xdf;
     undo_guard.clear();
     *commits_guard = manifest.commits;
+    savepoints_guard.clear_all();
     docs_guard.active_id = Some(new_id);
     let rev = state.bump_both();
 
@@ -505,10 +509,9 @@ pub struct RestoreSavepointOutcome {
     pub byte_len: usize,
 }
 
-#[tauri::command]
-pub fn create_savepoint_cmd(
-    label: Option<String>,
-    state: State<'_, AppState>,
+pub fn create_savepoint_inner(
+    label: Option<&str>,
+    state: &AppState,
 ) -> Result<kivi_project::savepoints::SavepointMeta, String> {
     let rom_bytes = {
         let mem_guard = lock_or_err(&state.memory, "memory")?;
@@ -520,18 +523,62 @@ pub fn create_savepoint_cmd(
     };
     let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
     Ok(sp.create_savepoint(
-        label.as_deref().unwrap_or("Savepoint"),
+        label.unwrap_or("Savepoint"),
         &rom_bytes,
         now_epoch_ms(),
     ))
 }
 
 #[tauri::command]
-pub fn list_savepoints_cmd(
+pub fn create_savepoint_cmd(
+    label: Option<String>,
     state: State<'_, AppState>,
+) -> Result<kivi_project::savepoints::SavepointMeta, String> {
+    create_savepoint_inner(label.as_deref(), &state)
+}
+
+pub fn list_savepoints_inner(
+    state: &AppState,
 ) -> Result<Vec<kivi_project::savepoints::SavepointMeta>, String> {
     let sp = lock_or_err(&state.savepoints, "savepoints")?;
     Ok(sp.list_savepoints())
+}
+
+#[tauri::command]
+pub fn list_savepoints_cmd(
+    state: State<'_, AppState>,
+) -> Result<Vec<kivi_project::savepoints::SavepointMeta>, String> {
+    list_savepoints_inner(&state)
+}
+
+pub fn restore_savepoint_inner(
+    id: &str,
+    state: &AppState,
+) -> Result<RestoreSavepointOutcome, String> {
+    let bytes = {
+        let sp = lock_or_err(&state.savepoints, "savepoints")?;
+        sp.restore_savepoint(id)?
+    };
+    let hashes = kivi_core::hash::compute_hashes(&bytes);
+    let mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
+    {
+        let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+        let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
+        if let Some(ref mut defs) = *xdf_defs_guard {
+            kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+        }
+        *mem_guard = Some(mem);
+        undo_guard.clear();
+    }
+    state.bump_both();
+    Ok(RestoreSavepointOutcome {
+        id: id.to_string(),
+        hashes,
+        byte_len: bytes.len(),
+    })
 }
 
 #[tauri::command]
@@ -539,24 +586,23 @@ pub fn restore_savepoint_cmd(
     id: String,
     state: State<'_, AppState>,
 ) -> Result<RestoreSavepointOutcome, String> {
-    let bytes = {
-        let sp = lock_or_err(&state.savepoints, "savepoints")?;
-        sp.restore_savepoint(&id)?
-    };
-    let hashes = kivi_core::hash::compute_hashes(&bytes);
-    let mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
-    {
-        let mut mem_guard = lock_or_err(&state.memory, "memory")?;
-        let mut undo_guard = lock_or_err(&state.undo, "undo")?;
-        *mem_guard = Some(mem);
-        undo_guard.clear();
-    }
-    state.bump_rom();
-    Ok(RestoreSavepointOutcome {
-        id,
-        hashes,
-        byte_len: bytes.len(),
-    })
+    restore_savepoint_inner(&id, &state)
+}
+
+pub fn set_map_annotation_inner(
+    map_id: &str,
+    author: Option<&str>,
+    note: &str,
+    state: &AppState,
+) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
+    let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
+    sp.set_annotation(
+        map_id,
+        author.unwrap_or("tuner"),
+        note,
+        now_epoch_ms(),
+    );
+    Ok(sp.list_annotations())
 }
 
 #[tauri::command]
@@ -566,13 +612,13 @@ pub fn set_map_annotation_cmd(
     note: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
-    let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
-    sp.set_annotation(
-        &map_id,
-        author.as_deref().unwrap_or("tuner"),
-        &note,
-        now_epoch_ms(),
-    );
+    set_map_annotation_inner(&map_id, author.as_deref(), &note, &state)
+}
+
+pub fn list_map_annotations_inner(
+    state: &AppState,
+) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
+    let sp = lock_or_err(&state.savepoints, "savepoints")?;
     Ok(sp.list_annotations())
 }
 
@@ -580,6 +626,5 @@ pub fn set_map_annotation_cmd(
 pub fn list_map_annotations_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
-    let sp = lock_or_err(&state.savepoints, "savepoints")?;
-    Ok(sp.list_annotations())
+    list_map_annotations_inner(&state)
 }

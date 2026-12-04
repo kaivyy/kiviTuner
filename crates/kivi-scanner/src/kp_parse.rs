@@ -3,7 +3,7 @@
 //! Binary codec layout ported from `xdfkit/kp` (`kp.go`, `codec.go`, `map.go`, `enums.go`).
 
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{AxisDef, ConstantDef, Definitions, MapDef, Scaling};
+use kivi_defs::model::{AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, MapDef, Scaling};
 use std::collections::HashMap;
 
 // ===========================================================================
@@ -166,7 +166,7 @@ fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option
                     let raw = &data[body_start..body_start + comp];
                     return match method {
                         0 => Some(raw.to_vec()),
-                        8 => miniz_oxide::inflate::decompress_to_vec(raw)
+                        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 * 1024 * 1024)
                             .ok()
                             .filter(|v| uncomp == 0 || v.len() == uncomp),
                         _ => None,
@@ -188,7 +188,7 @@ fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option
     let raw = data.get(body_start..body_start + comp)?;
     match method {
         0 => Some(raw.to_vec()),
-        8 => miniz_oxide::inflate::decompress_to_vec(raw)
+        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 * 1024 * 1024)
             .ok()
             .filter(|v| uncomp == 0 || v.len() == uncomp),
         _ => None,
@@ -602,17 +602,27 @@ impl KpBinaryFile {
                         }
                     }
                 }
+                let addr = if matches!(ax.data_source, 1..=3 | 5) {
+                    ax.addr as usize
+                } else {
+                    0
+                };
+                let (source, provenance) = if addr > 0 {
+                    (AxisSource::InternalPure, AxisProvenance::RomBacked)
+                } else if !values.is_empty() {
+                    (AxisSource::External, AxisProvenance::Fixed)
+                } else {
+                    (AxisSource::External, AxisProvenance::Missing)
+                };
                 Some(AxisDef {
-                    address: if matches!(ax.data_source, 1..=3 | 5) {
-                        ax.addr as usize
-                    } else {
-                        0
-                    },
+                    address: addr,
                     length: len,
                     dtype: adt,
                     endian: aend,
                     scaling: kp_scaling(&ax.value, ax.precision),
                     values,
+                    source,
+                    provenance,
                     ..Default::default()
                 })
             };
@@ -712,7 +722,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
 
     let maps = if layout == KpLayout::V1 {
         let n = c.count()?;
-        let mut ms = Vec::with_capacity(n);
+        let mut ms = Vec::with_capacity(n.min(65_536));
         for i in 0..n {
             ms.push(read_map(&mut c, i)?);
         }
@@ -729,7 +739,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
         };
         let _intern_flag = ic.u8()?;
         let n = ic.count()?;
-        let mut ms = Vec::with_capacity(n);
+        let mut ms = Vec::with_capacity(n.min(65_536));
         for i in 0..n {
             ms.push(read_map(&mut ic, i)?);
         }
@@ -738,7 +748,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
 
     let _maps_tag = c.take(12)?;
     let nfolders = c.count()?;
-    let mut folders = Vec::with_capacity(nfolders);
+    let mut folders = Vec::with_capacity(nfolders.min(16_384));
     for _ in 0..nfolders {
         let id = c.i32()?;
         let built_in = c.i32()?;
@@ -1057,5 +1067,16 @@ mod export_tests {
         assert_eq!(parsed.maps[0].name, "KFZW_Ignition");
         assert_eq!(parsed.maps[0].address, 0x1A400);
         assert_eq!(parsed.maps[0].unit, "deg");
+    }
+
+    #[test]
+    fn extract_inner_zip_rejects_corrupt_inflate_without_panic() {
+        let mut fake = Vec::from(&b"PK\x03\x04"[..]);
+        fake.extend_from_slice(&[0u8; 26]);
+        fake[8] = 8; // deflate
+        fake[18..22].copy_from_slice(&4u32.to_le_bytes()); // compressed len
+        fake[22..26].copy_from_slice(&(u32::MAX).to_le_bytes()); // bogus uncompressed claim
+        fake.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF]);
+        assert!(extract_inner_zip(&fake).is_none());
     }
 }

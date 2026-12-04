@@ -93,7 +93,7 @@ pub(super) fn build_axis_pool_v2_in_ranges(
     include_f32: bool,
 ) -> Vec<BlindV2Axis> {
     const MIN_LEN: usize = 4;
-    const MAX_LEN: usize = 48;
+    const MAX_LEN: usize = 64;
 
     let mut configs: Vec<(usize, bool, bool, AxisDirection)> = vec![
         (2, true, false, AxisDirection::Increasing),
@@ -232,12 +232,32 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                         continue;
                     }
                     let span = hi - lo;
-                    let (lin, mean_step) = axis_linearity(values);
+                    let raw_span = &rom[off..off + len * elem_bytes];
+                    if elem_bytes <= 2
+                        && crate::structural_diagnostics::is_ascii_banner_bytes(raw_span)
+                    {
+                        off += elem_bytes;
+                        continue;
+                    }
+                    let spacing = crate::structural_diagnostics::analyze_axis_spacing(
+                        values, elem_bytes, is_signed,
+                    );
+                    if spacing.is_coincidental_counter
+                        || spacing.spacing_kind
+                            == crate::structural_diagnostics::AxisSpacingKind::PiecewiseStepAnomaly
+                    {
+                        off += elem_bytes;
+                        continue;
+                    }
+                    let lin = spacing.linearity;
+                    let mean_step = spacing.mean_step;
+                    let is_progressive = spacing.spacing_kind
+                        == crate::structural_diagnostics::AxisSpacingKind::ProgressiveNonUniform;
 
                     let (valid_mag, kind) = if elem_bytes == 4 {
                         let is_rpm = (0.0..=3000.0).contains(&lo) && (2000.0..=20000.0).contains(&hi);
                         let is_load = lo >= -50.0 && hi <= 1000.0 && span >= 5.0;
-                        let ok = lin >= 0.35 && (is_rpm || is_load);
+                        let ok = (lin >= 0.35 || is_progressive) && (is_rpm || is_load);
                         (ok, if is_rpm { AxisKind::Rpm } else { AxisKind::Load })
                     } else if elem_bytes == 2 {
                         let is_rpm = (200.0..=3000.0).contains(&lo) && (4000.0..=20000.0).contains(&hi);
@@ -247,17 +267,22 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                             && span >= 20.0
                             && (is_signed || hi < 65535.0)
                             && rel_span > 0.0
-                            && lin >= 0.50
+                            && (lin >= 0.50 || (is_progressive && mean_step >= 4.0))
                             && mean_step >= 2.0
                             && !(lo == 0.0 && mean_step <= 1.01);
                         (
-                            ((is_rpm || is_load) && lin > 0.0 && rel_span > 0.0) || is_general_16,
+                            ((is_rpm || is_load) && (lin > 0.0 || is_progressive) && rel_span > 0.0)
+                                || is_general_16,
                             if is_rpm { AxisKind::Rpm } else { AxisKind::Load },
                         )
                     } else {
                         // Guard against sequential 0,1,2,3.. byte index tables.
                         let not_counter = mean_step >= 2.0 || (lo >= 8.0 && span >= 12.0);
-                        let ok = lo <= 160.0 && hi >= 32.0 && span >= 15.0 && lin >= 0.65 && not_counter;
+                        let ok = lo <= 160.0
+                            && hi >= 32.0
+                            && span >= 15.0
+                            && (lin >= 0.65 || (is_progressive && mean_step >= 3.0))
+                            && not_counter;
                         let kind = if hi >= 120.0 && mean_step >= 4.0 {
                             AxisKind::Rpm
                         } else {

@@ -308,31 +308,26 @@ impl Ds2SerialProtocol {
 
 
 /// Trionic 8 CAN SecurityAccess Seed-Key Engine (GM / Opel / Saab).
+///
+/// Delegates to [`crate::oem_checksum_crypto::SaabTrionicSecurityAndChecksum`] so there is a
+/// single canonical Trionic 8 implementation in `kivi-flashing`.
 pub struct Trionic8SecurityAccess;
 
 impl Trionic8SecurityAccess {
-    /// Calculate Trionic 8 access key from 2-byte seed for access levels (0xFB or 0xFD).
+    /// Strictly calculates Trionic 8 access key for levels `0x01`, `0xFB`, or `0xFD`,
+    /// rejecting unsupported levels instead of falling through silently.
+    pub fn try_calculate_access_key(seed: [u8; 2], level: u8) -> Result<[u8; 2], String> {
+        crate::oem_checksum_crypto::SaabTrionicSecurityAndChecksum::try_calculate_trionic8_access_key(
+            seed, level,
+        )
+    }
+
+    /// Calculate Trionic 8 access key from 2-byte seed for access levels (`0x01`, `0xFB`, or `0xFD`).
+    /// Compatibility wrapper over [`Self::try_calculate_access_key`]; returns `[0, 0]` on unsupported levels.
     pub fn calculate_access_key(seed: [u8; 2], level: u8) -> [u8; 2] {
-        let val = ((seed[0] as u32) << 8) | (seed[1] as u32);
-
-        let mut key = (((val >> 5) | (val << 11)) + 0xB988) & 0xFFFF;
-
-        match level {
-            0xFB => {
-                key ^= 0x8749;
-                key = (key + 0x06D3) & 0xFFFF;
-                key ^= 0xCFDF;
-            }
-            0xFD => {
-                key /= 3;
-                key ^= 0x8749;
-                key = (key + 0x0ACF) & 0xFFFF;
-                key ^= 0x81BF;
-            }
-            _ => {}
-        }
-
-        [((key >> 8) & 0xFF) as u8, (key & 0xFF) as u8]
+        crate::oem_checksum_crypto::SaabTrionicSecurityAndChecksum::calculate_trionic8_access_key(
+            seed, level,
+        )
     }
 }
 
@@ -412,8 +407,12 @@ impl KawasakiKdsProtocol {
         Self::KNOWN_ZX25R_PART_NUMBERS.contains(&part_num)
     }
 
-    /// Simulated/bench-only Kawasaki Denso SecurityAccess key routine (unverified against live KDS hardware).
-    /// Uses non-linear bitwise permutation and rolling XOR key schedule.
+    /// Explicitly marks [`Self::calculate_kds_key`] as a synthetic/simulated placeholder.
+    pub const KDS_KEY_IS_SIMULATED_PLACEHOLDER: bool = true;
+
+    /// Simulated/bench-only Kawasaki Denso SecurityAccess placeholder routine
+    /// (`'Kawa'/'saki'/'ZX25'` synthetic transform; **never** validated against live KDS ECUs
+    /// and **must not** be enabled for physical ECU unlock without OEM capture).
     pub fn calculate_kds_key(seed: [u8; 4]) -> [u8; 4] {
         let s32 = u32::from_be_bytes(seed);
         // Kawasaki non-linear bit rotation & mask constant

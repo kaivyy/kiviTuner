@@ -30,12 +30,14 @@ import {
 import { HorizontalScrollStrip } from '../../layout/HorizontalScrollStrip';
 import { useMapStore } from '../../../stores/useMapStore';
 
-interface HeatmapToolbarProps {
+export interface HeatmapToolbarProps {
   title: string;
+  tableId?: string;
   unit: string;
   numRows: number;
   numCols: number;
   readOnly?: boolean;
+  conversionError?: string | null;
   coupledCount?: number;
   syncPeerCount?: number;
   lookupTitle?: string | null;
@@ -89,10 +91,12 @@ interface HeatmapToolbarProps {
 
 export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
   title,
+  tableId,
   unit,
   numRows,
   numCols,
   readOnly = false,
+  conversionError = null,
   coupledCount = 0,
   syncPeerCount = 0,
   lookupTitle = null,
@@ -145,8 +149,9 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
 }) => {
   const verificationVerdict = useMapStore((s) => s.verificationVerdict);
   const selectedMapId = useMapStore((s) => s.selectedMapId);
-  const tableVerifyDiag = selectedMapId
-    ? verificationVerdict?.per_table.find((d) => d.id === selectedMapId) ?? null
+  const effectiveTableId = tableId ?? selectedMapId;
+  const tableVerifyDiag = effectiveTableId
+    ? verificationVerdict?.per_table.find((d) => d.id === effectiveTableId) ?? null
     : null;
   const verifyPill = tableVerifyDiag
     ? tableVerifyDiag.status === 'smooth'
@@ -169,6 +174,8 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
               tone: 'border-kiviRed/40 bg-kiviRed/10 text-kiviRed',
             }
     : null;
+  const engDisabled = Boolean(readOnly || conversionError);
+  const stepDisabled = Boolean(readOnly || (conversionError && !(stepMode === 'lsb' && canUseLsbStep)));
   const activePresets = stepMode === 'lsb' ? lsbStepPresets : engStepPresets;
   const presetsWithCurrent = activePresets.includes(stepSize)
     ? activePresets
@@ -244,7 +251,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
     <HorizontalScrollStrip
       ariaLabel="Table editing tools"
       stripTestId="heatmap-toolbar-strip"
-      depKey={`${displayMode}:${palette}:${hitTraceEnabled}:${hitTotalCount}:${showSliceChart}:${is1D}:${stepSize}:${stepMode}:${viewTransposed}:${canEditAxes}:${coupledCount}:${syncPeerCount}:${readOnly}:${histogramMode}:${histogramChannel}:${histogramTotalSamples}`}
+      depKey={`${displayMode}:${palette}:${hitTraceEnabled}:${hitTotalCount}:${showSliceChart}:${is1D}:${stepSize}:${stepMode}:${viewTransposed}:${canEditAxes}:${coupledCount}:${syncPeerCount}:${readOnly}:${Boolean(conversionError)}:${histogramMode}:${histogramChannel}:${histogramTotalSamples}`}
       className="min-h-[44px] border-t border-kiviBorder/40 px-2.5 py-1.5"
       stripClassName="gap-1.5 text-xs"
       arrowSize="xs"
@@ -255,7 +262,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         <button
           type="button"
           data-testid="btn-step-inc"
-          disabled={readOnly}
+          disabled={stepDisabled}
           onClick={() => onStepAdjust(1, 1)}
           title="Increment selection (+ / =, PageUp for 10x)"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -266,7 +273,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         <button
           type="button"
           data-testid="btn-step-dec"
-          disabled={readOnly}
+          disabled={stepDisabled}
           onClick={() => onStepAdjust(-1, 1)}
           title="Decrement selection (-, PageDown for 10x)"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -316,7 +323,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
       <div className="flex h-7 shrink-0 items-center rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onInterpolate2D}
           title="2D Bilinear Interpolate selection corners [I]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -326,7 +333,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         </button>
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onInterpolateHorizontal}
           title="Horizontal Interpolate row endpoints [H]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -336,7 +343,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         </button>
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onInterpolateVertical}
           title="Vertical Interpolate column endpoints [V]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -348,7 +355,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <>
             <button
               type="button"
-              disabled={readOnly}
+              disabled={engDisabled}
               data-testid="btn-interp-outer"
               onClick={() => onInterpolateOuter('Linear')}
               title="Interpolate from surrounding outer border neighbors [O]"
@@ -358,7 +365,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
             </button>
             <button
               type="button"
-              disabled={readOnly}
+              disabled={engDisabled}
               data-testid="btn-interp-cubic"
               onClick={() => onInterpolateOuter('CubicCatmullRom')}
               title="Cubic Catmull-Rom spline from surrounding border neighbors [C]"
@@ -371,7 +378,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         )}
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onSmooth3x3}
           title="Smooth 3x3 Gaussian filter [S]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-2 text-kiviWarn hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -386,7 +393,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           {onFlipH && (
             <button
               type="button"
-              disabled={readOnly}
+              disabled={engDisabled}
               data-testid="btn-flip-h"
               onClick={onFlipH}
               title="Flip selection horizontally"
@@ -399,7 +406,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           {onFlipV && (
             <button
               type="button"
-              disabled={readOnly}
+              disabled={engDisabled}
               data-testid="btn-flip-v"
               onClick={onFlipV}
               title="Flip selection vertically"
@@ -412,7 +419,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           {onMirrorLR && (
             <button
               type="button"
-              disabled={readOnly}
+              disabled={engDisabled}
               data-testid="btn-mirror-lr"
               onClick={onMirrorLR}
               title="Mirror left half of selection onto right half"
@@ -425,7 +432,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
             <button
               type="button"
               data-testid="btn-transpose-sel"
-              disabled={readOnly || !canTransposeSelection}
+              disabled={engDisabled || !canTransposeSelection}
               onClick={onTransposeSelection}
               title="Transpose square sub-selection in place"
               className="flex h-6 shrink-0 items-center whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -469,7 +476,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
 
       <button
         type="button"
-        disabled={readOnly}
+        disabled={engDisabled}
         onClick={onOpenPercentModal}
         title="Adjust selection by percentage [P or %]"
         className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-kiviBorder/60 bg-kiviSurface px-2.5 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40 transition-colors"
@@ -489,7 +496,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         </button>
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onPasteTSV}
           title="Paste TSV [Ctrl+V]"
           className="flex h-6 shrink-0 items-center rounded-md px-1.5 text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
@@ -498,7 +505,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         </button>
         <button
           type="button"
-          disabled={readOnly}
+          disabled={engDisabled}
           onClick={onOpenPasteSpecial}
           title="Paste Special (Add / Multiply) [Ctrl+Shift+V]"
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviAccent transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
@@ -532,7 +539,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
                 title="Toggle live cell hit-trace dwell overlay"
                 className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] transition-colors ${
                   hitTraceEnabled
-                    ? 'bg-kiviAccent/20 text-kiviAccent'
+                    ? 'bg-kiviAccent/10 text-kiviAccent dark:bg-kiviAccent/20'
                     : 'text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
                 }`}
               >

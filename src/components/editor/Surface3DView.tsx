@@ -30,6 +30,10 @@ import { useMapStore } from '../../stores/useMapStore';
 import { useThemeStore } from '../../stores/useThemeStore';
 import { resolveCorrelatedCell, type CellCoordinate } from '../../lib/crosshairModel';
 import { HeatmapSyncConfirmBanner } from './heatmap/HeatmapTableExtras';
+import { observeWriteOutcome, type HeatmapWriteOutcome } from './heatmap/useHeatmapActions';
+import { formatWriteErrorMessage } from './scalarFlagModel';
+
+const DEFAULT_SURFACE3D_WRITE_ERROR = 'Operation was rejected and did not modify the ROM';
 
 interface CachedSurfaceCamera {
   camera: CameraState;
@@ -55,7 +59,9 @@ export interface Surface3DViewProps {
   tableUniqueId?: string | null;
   correlatedCell?: CellCoordinate | null;
   matrix: number[][];
+  engineeringMatrix?: Array<Array<number | null>> | null;
   baseMatrix?: number[][];
+  rawMatrix?: number[][] | null;
   xLabels?: (string | number)[];
   yLabels?: (string | number)[];
   xAxisName?: string;
@@ -64,10 +70,14 @@ export interface Surface3DViewProps {
   decimals?: number;
   selectedRange?: SelectionRange | null;
   onSelectCell?: (r: number, c: number) => void;
-  onChangeMatrix?: (newMatrix: number[][]) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
+  onChangeMatrix?: (newMatrix: number[][]) => Promise<boolean | void> | boolean | void;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
   palette?: 'classic' | 'thermal' | 'spectrum' | 'monochrome';
   readOnly?: boolean;
+  conversionError?: string | null;
   diagnosticNotice?: string | null;
   headerActions?: React.ReactNode;
 }
@@ -78,11 +88,13 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   tableUniqueId = null,
   correlatedCell: propCorrelatedCell,
   matrix,
+  engineeringMatrix = null,
   baseMatrix,
+  rawMatrix: _rawMatrix = null,
   xLabels,
   yLabels,
-  xAxisName = 'TPS / Load',
-  yAxisName = 'RPM',
+  xAxisName = 'X',
+  yAxisName = 'Y',
   unit = 'Raw',
   decimals = 1,
   selectedRange,
@@ -91,9 +103,11 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   onPatchCells,
   palette: initialPalette = 'classic',
   readOnly = false,
+  conversionError = null,
   diagnosticNotice = null,
   headerActions,
 }) => {
+  const effectiveReadOnly = Boolean(readOnly || conversionError);
   const cacheKey = tableId ?? '__default__';
   const initialCached = surfaceCameraCache.get(cacheKey);
   const canvasHostRef = useRef<HTMLDivElement>(null);
@@ -157,24 +171,68 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       ),
     [xdfSyncGroups, workspaceMaps, tableId, tableUniqueId, origRows, origCols]
   );
+  const isMountedRef = useRef(true);
+  const writeOpSeqRef = useRef(0);
   const [syncConfirmed, setSyncConfirmed] = useState(false);
   const [pendingSyncAction, setPendingSyncAction] = useState<(() => void) | null>(null);
+  const [writeError, setWriteError] = useState<string | null>(null);
 
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      writeOpSeqRef.current += 1;
+    };
+  }, []);
+
+  useEffect(() => {
+    writeOpSeqRef.current += 1;
     setSyncConfirmed(false);
     setPendingSyncAction(null);
+    setWriteError(null);
   }, [tableId]);
+
+  const runObservedSurfaceWrite = useCallback((fn: () => HeatmapWriteOutcome) => {
+    const seq = ++writeOpSeqRef.current;
+    setWriteError(null);
+    let outcome: HeatmapWriteOutcome;
+    try {
+      outcome = fn();
+    } catch (err) {
+      console.error('Surface3D operation failed:', err);
+      if (isMountedRef.current && seq === writeOpSeqRef.current) {
+        setWriteError(formatWriteErrorMessage(err, DEFAULT_SURFACE3D_WRITE_ERROR));
+      }
+      return;
+    }
+    observeWriteOutcome(
+      outcome,
+      () => {
+        if (!isMountedRef.current || seq !== writeOpSeqRef.current) return;
+        setWriteError(null);
+      },
+      (msg, rawErr) => {
+        if (!isMountedRef.current || seq !== writeOpSeqRef.current) return;
+        console.error('Surface3D operation failed:', rawErr ?? msg);
+        setWriteError(
+          rawErr !== undefined
+            ? formatWriteErrorMessage(rawErr, DEFAULT_SURFACE3D_WRITE_ERROR)
+            : msg
+        );
+      }
+    );
+  }, []);
 
   const runWithSyncConfirmation = useCallback(
     (fn: () => void) => {
-      if (readOnly) return;
+      if (effectiveReadOnly) return;
       if (syncPeerInfo.count > 0 && promptBeforeSyncGroup && !syncConfirmed) {
         setPendingSyncAction(() => fn);
         return;
       }
       fn();
     },
-    [readOnly, syncPeerInfo.count, promptBeforeSyncGroup, syncConfirmed]
+    [effectiveReadOnly, syncPeerInfo.count, promptBeforeSyncGroup, syncConfirmed]
   );
 
   // Map axis labels cleanly when 1D column curves are transposed into 2xN ribbons.
@@ -576,7 +634,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       const cr = canvasRef.current.getBoundingClientRect();
       canvasRectRef.current = { left: cr.left, top: cr.top, width: cr.width, height: cr.height };
     }
-    const wantsVertexDrag = (vertexDragMode || (e.altKey && e.button === 0)) && !readOnly && e.button === 0;
+    const wantsVertexDrag = (vertexDragMode || (e.altKey && e.button === 0)) && !effectiveReadOnly && e.button === 0;
     if (wantsVertexDrag) {
       const pt = readCachedCanvasCoords(e.clientX, e.clientY);
       if (pt) {
@@ -720,27 +778,35 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       } catch {
         // Ignore if capture already released.
       }
-      if (!readOnly && Math.abs(activeVDrag.currentDelta) > 1e-6) {
+      if (!effectiveReadOnly && Math.abs(activeVDrag.currentDelta) > 1e-6) {
         const { targets, currentDelta } = activeVDrag;
         runWithSyncConfirmation(() => {
-          if (onPatchCells) {
-            const edits = targets.map((t) => ({
-              row: t.r,
-              col: t.c,
-              value: Number((t.origVal + currentDelta).toFixed(decimals)),
-            }));
-            if (edits.length > 0) {
-              onPatchCells(edits, `3D Drag Z (${currentDelta >= 0 ? '+' : ''}${currentDelta.toFixed(decimals)})`);
-            }
-          } else if (onChangeMatrix) {
-            const next = matrix.map((r) => [...r]);
-            for (const t of targets) {
-              if (next[t.r]?.[t.c] !== undefined) {
-                next[t.r][t.c] = Number((t.origVal + currentDelta).toFixed(decimals));
+          runObservedSurfaceWrite(() => {
+            if (onPatchCells) {
+              const edits = targets.map((t) => ({
+                row: t.r,
+                col: t.c,
+                value: Number((t.origVal + currentDelta).toFixed(decimals)),
+              }));
+              if (edits.length > 0) {
+                return onPatchCells(
+                  edits,
+                  `3D Drag Z (${currentDelta >= 0 ? '+' : ''}${currentDelta.toFixed(decimals)})`
+                );
               }
+              return;
             }
-            onChangeMatrix(next);
-          }
+            if (onChangeMatrix) {
+              const next = matrix.map((r) => [...r]);
+              for (const t of targets) {
+                if (next[t.r]?.[t.c] !== undefined) {
+                  next[t.r][t.c] = Number((t.origVal + currentDelta).toFixed(decimals));
+                }
+              }
+              return onChangeMatrix(next);
+            }
+            return;
+          });
         });
       }
       return;
@@ -783,30 +849,37 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       setDragPreview(null);
       return;
     }
-    if (readOnly || (!onChangeMatrix && !onPatchCells) || !selectedRange) return;
+    if (effectiveReadOnly || (!onChangeMatrix && !onPatchCells) || !selectedRange) return;
     const { minR, maxR, minC, maxC } = selectedRange;
     const baseStep = decimals > 0 ? 0.1 : 1;
 
     const commitSelectionMatrix = (next: number[][], label: string) => {
       runWithSyncConfirmation(() => {
-        if (onPatchCells) {
-          const edits: Array<{ row: number; col: number; value: number }> = [];
-          const r0 = Math.max(0, minR);
-          const r1 = Math.min(origRows - 1, maxR);
-          const c0 = Math.max(0, minC);
-          const c1 = Math.min(origCols - 1, maxC);
-          for (let r = r0; r <= r1; r++) {
-            for (let c = c0; c <= c1; c++) {
-              const v = next[r]?.[c];
-              if (v !== undefined && v !== matrix[r]?.[c]) {
-                edits.push({ row: r, col: c, value: v });
+        runObservedSurfaceWrite(() => {
+          if (onPatchCells) {
+            const edits: Array<{ row: number; col: number; value: number }> = [];
+            const r0 = Math.max(0, minR);
+            const r1 = Math.min(origRows - 1, maxR);
+            const c0 = Math.max(0, minC);
+            const c1 = Math.min(origCols - 1, maxC);
+            for (let r = r0; r <= r1; r++) {
+              for (let c = c0; c <= c1; c++) {
+                const v = next[r]?.[c];
+                if (v !== undefined && v !== matrix[r]?.[c]) {
+                  edits.push({ row: r, col: c, value: v });
+                }
               }
             }
+            if (edits.length > 0) {
+              return onPatchCells(edits, label);
+            }
+            return;
           }
-          if (edits.length > 0) onPatchCells(edits, label);
-        } else {
-          onChangeMatrix?.(next);
-        }
+          if (onChangeMatrix) {
+            return onChangeMatrix(next);
+          }
+          return;
+        });
       });
     };
 
@@ -854,16 +927,29 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     return null;
   }, [dragPreview, hoveredCell, selectedRange]);
 
-  const activeCellValue = activeCellCoord
+  const rawCellCandidate = activeCellCoord
     ? displayMatrix[activeCellCoord.r]?.[activeCellCoord.c]
     : null;
+  const engCellCandidate =
+    activeCellCoord && engineeringMatrix
+      ? engineeringMatrix[activeCellCoord.r]?.[activeCellCoord.c]
+      : undefined;
+  const cellFailed =
+    activeCellCoord !== null &&
+    (engCellCandidate === null ||
+      (engCellCandidate === undefined && Boolean(conversionError)) ||
+      (typeof rawCellCandidate === 'number' && !Number.isFinite(rawCellCandidate)));
+  const activeCellValue: number | string | null | undefined =
+    activeCellCoord === null ? null : cellFailed ? '--' : rawCellCandidate;
   const activeBaseValue =
     activeCellCoord && baseMatrix ? baseMatrix[activeCellCoord.r]?.[activeCellCoord.c] : null;
   const activeDelta =
-    activeCellValue !== null &&
-    activeCellValue !== undefined &&
+    !cellFailed &&
+    typeof activeCellValue === 'number' &&
+    Number.isFinite(activeCellValue) &&
     activeBaseValue !== null &&
-    activeBaseValue !== undefined
+    activeBaseValue !== undefined &&
+    Number.isFinite(activeBaseValue)
       ? activeCellValue - activeBaseValue
       : null;
 
@@ -913,6 +999,16 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
         </div>
       )}
 
+      {writeError && (
+        <div
+          data-testid="surface3d-write-error"
+          role="alert"
+          className="mx-2 mt-1.5 rounded border border-kiviRed/50 bg-kiviRed/10 px-2.5 py-1 text-[11px] font-medium text-kiviRed"
+        >
+          {writeError}
+        </div>
+      )}
+
       {/* Dedicated Fixed-Bounds Canvas Host with Craftlab + Map Overlay HUD */}
       <div
         ref={canvasHostRef}
@@ -951,7 +1047,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           unit={unit}
           xLabels={xLabels}
           yLabels={yLabels}
-          readOnly={readOnly}
+          readOnly={effectiveReadOnly}
           panMode={panMode}
           onTogglePanMode={() => {
             setPanMode((v) => {

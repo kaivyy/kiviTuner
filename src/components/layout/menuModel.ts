@@ -202,15 +202,15 @@ export function buildDefaultMenuTree(
           children: [
             {
               id: 'file-ref-1',
-              label: 'Slot 1: Stock Base ROM',
+              label: 'Compare Against ROM File...',
               type: 'action',
               onSelect: () => cb.onReferenceSlot?.(1),
             },
             {
               id: 'file-ref-2',
-              label: 'Slot 2: (Empty)',
+              label: 'Compare Open ROM Tabs...',
               type: 'action',
-              disabled: true,
+              disabled: !romLoaded,
               onSelect: () => cb.onReferenceSlot?.(2),
             },
             {
@@ -803,14 +803,15 @@ export function buildDefaultMenuTree(
             },
             {
               id: 'rev-diff-base',
-              label: 'Quick Diff vs Base ROM',
+              label: 'Compare Against Reference ROM...',
               type: 'action',
               onSelect: () => cb.onQuickDiff?.('base'),
             },
             {
               id: 'rev-diff-stage1',
-              label: 'Quick Diff vs Stage-1',
+              label: 'Compare Open ROM Tabs (Multi-ROM)...',
               type: 'action',
+              disabled: !romLoaded,
               onSelect: () => cb.onQuickDiff?.('stage1'),
             },
             {

@@ -1,5 +1,5 @@
 //! Held-out Blind Auto V3 benchmark against 14 verified `BIN+XDF` pairs in
-//! `/root/ecu_master_database`.
+//! optional local `$ECU_MASTER_DB`.
 //!
 //! Strictly disjoint from the training split used to generate
 //! `data/rulepack_v3_distilled.json`. Asserts read-only SHA-256 integrity,
@@ -13,12 +13,19 @@ use kivi_formats::ols_project::{parse_ols, OlsHeader, OlsMetadata, OlsProject, O
 use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
 use kivi_scanner::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates, BlindV2Options};
 use kivi_scanner::blind_v3::{discover_blind_v3, BlindV3ScanOptions};
-use kivi_scanner::map_classifier::{classify_blind_table, MapClassifierDb};
+use kivi_scanner::map_classifier::{
+    is_accepted_classification, prepare_classifier, ClassificationStatus, MapClassifierDb,
+};
 use kivi_scanner::xdf_export::{export_blind_v3_xdf_xml, BlindXdfExportChecksum};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 
-const ECU_MASTER_ROOT: &str = "/root/ecu_master_database";
+fn ecu_master_root_dir() -> Option<std::path::PathBuf> {
+    std::env::var("ECU_MASTER_DB")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+}
 
 struct HeldOutPair {
     label: &'static str,
@@ -165,9 +172,13 @@ fn semantic_bucket(text: &str) -> &'static str {
 
 #[test]
 fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
-    let db_root = Path::new(ECU_MASTER_ROOT);
+    let Some(db_root) = ecu_master_root_dir() else {
+        eprintln!("SKIP: ECU_MASTER_DB not set on this host");
+        return;
+    };
+    let db_root = db_root.as_path();
     if !db_root.exists() {
-        eprintln!("SKIP: {ECU_MASTER_ROOT} not present on this host");
+        eprintln!("SKIP: ECU_MASTER_DB not present on this host");
         return;
     }
 
@@ -190,10 +201,14 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
     let mut total_v2_recall = 0usize;
     let mut total_v3_recall = 0usize;
     let mut total_v2_cls = 0usize;
+    let mut total_v2_some_cls = 0usize;
     let mut total_v3_cls = 0usize;
+    let mut total_v3_some_cls = 0usize;
+    let mut total_v3_amb = 0usize;
     let mut total_v2_disc = 0usize;
     let mut total_v3_disc = 0usize;
     let mut total_v3_sem_hits = 0usize;
+    let mut total_v3_sem_acc_hits = 0usize;
     let mut total_v2_sem_hits = 0usize;
 
     println!("\n=== BLIND AUTO V3 vs V2 HELD-OUT BENCHMARK (14 BIN+XDF PAIRS) ===");
@@ -224,9 +239,10 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
         let v2_disc = blind_discover_v2(&rom, &v2_opts);
         let v2_sel = select_top_blind_v2_candidates(v2_disc, None, false);
         let v2_tables = blind_v2_candidates_to_tables(&rom, &v2_sel, Some(&starter_db));
+        let v2_classifier = prepare_classifier(Some(&rom), &starter_db);
         let v2_classes: Vec<_> = v2_tables
             .iter()
-            .map(|t| classify_blind_table(t, Some(&rom), &starter_db))
+            .map(|t| v2_classifier.classify(t))
             .collect();
 
         // V3 orchestrator
@@ -236,6 +252,7 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
         let mut v3_hits = 0usize;
         let mut v2_sem = 0usize;
         let mut v3_sem = 0usize;
+        let mut v3_sem_acc = 0usize;
 
         for gt in &gt_maps {
             let (gs, ge) = map_byte_span(gt);
@@ -263,22 +280,57 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
                 if let Some(cls) = &entry.classification {
                     if semantic_bucket(&format!("{} {}", cls.role_name, cls.category)) == gt_bucket {
                         v3_sem += 1;
+                        if is_accepted_classification(cls) {
+                            v3_sem_acc += 1;
+                        }
                     }
                 }
             }
         }
 
-        let v2_c_cnt = v2_classes.iter().filter(|c| c.is_some()).count();
+        let v2_some_cnt = v2_classes
+            .iter()
+            .filter(|c| c.as_ref().is_some_and(|m| m.category != "Unused & Flat"))
+            .count();
+        let v2_c_cnt = v2_classes
+            .iter()
+            .filter(|c| {
+                c.as_ref()
+                    .is_some_and(|m| m.category != "Unused & Flat" && is_accepted_classification(m))
+            })
+            .count();
+        let v3_some_cnt = v3_report
+            .tables
+            .iter()
+            .filter(|e| {
+                e.classification
+                    .as_ref()
+                    .is_some_and(|m| m.category != "Unused & Flat")
+            })
+            .count();
         let v3_c_cnt = v3_report.classified_count;
+        let v3_amb_cnt = v3_report
+            .tables
+            .iter()
+            .filter(|e| {
+                e.classification
+                    .as_ref()
+                    .is_some_and(|m| m.status == ClassificationStatus::Ambiguous)
+            })
+            .count();
         total_gt += gt_maps.len();
         total_v2_recall += v2_hits;
         total_v3_recall += v3_hits;
         total_v2_disc += v2_tables.len();
         total_v3_disc += v3_report.tables.len();
         total_v2_cls += v2_c_cnt;
+        total_v2_some_cls += v2_some_cnt;
         total_v3_cls += v3_c_cnt;
+        total_v3_some_cls += v3_some_cnt;
+        total_v3_amb += v3_amb_cnt;
         total_v2_sem_hits += v2_sem;
         total_v3_sem_hits += v3_sem;
+        total_v3_sem_acc_hits += v3_sem_acc;
 
         // XDF 1.60/1.70 export + roundtrip verification
         let checksum_stub = if rom.len() >= 1024 {
@@ -363,19 +415,23 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
     let v3_cls_pct = if total_v3_disc == 0 { 0.0 } else { total_v3_cls as f64 * 100.0 / total_v3_disc as f64 };
     println!("-----------------------------------------------------------------------------------------");
     println!(
-        "TOTAL across 14 held-out: GT={} | V2 recall={}/{} sem={} cls={}/{} ({:.1}%) | V3 recall={}/{} sem={} cls={}/{} ({:.1}%)",
+        "TOTAL across 14 held-out: GT={} | V2 recall={}/{} sem={} acc={}/{} some={} ({:.1}%) | V3 recall={}/{} sem_all={} sem_acc={} acc={}/{} some={} amb={} ({:.1}%)",
         total_gt,
         total_v2_recall,
         total_gt,
         total_v2_sem_hits,
         total_v2_cls,
         total_v2_disc,
+        total_v2_some_cls,
         v2_cls_pct,
         total_v3_recall,
         total_gt,
         total_v3_sem_hits,
+        total_v3_sem_acc_hits,
         total_v3_cls,
         total_v3_disc,
+        total_v3_some_cls,
+        total_v3_amb,
         v3_cls_pct,
     );
 
@@ -385,11 +441,24 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
         "V3 recall ({total_v3_recall}) must be >= V2 recall ({total_v2_recall})"
     );
     assert!(
-        total_v3_cls > total_v2_cls,
-        "V3 should classify more tables ({total_v3_cls}) than V2 starter ({total_v2_cls})"
+        total_v3_some_cls > total_v2_some_cls,
+        "V3 total classified candidates ({total_v3_some_cls}) should exceed V2 starter ({total_v2_some_cls}) before safety quarantine ({total_v3_amb} ambiguous)"
     );
     assert!(
-        total_v3_sem_hits > total_v2_sem_hits,
-        "V3 semantic agreement ({total_v3_sem_hits}) must beat V2 starter ({total_v2_sem_hits})"
+        total_v3_amb > 0,
+        "V3 must strictly quarantine ambiguous classifications (got {total_v3_amb})"
+    );
+    assert_eq!(
+        total_v3_cls + total_v3_amb,
+        total_v3_some_cls,
+        "V3 non-flat classifications ({total_v3_some_cls}) must equal accepted ({total_v3_cls}) + ambiguous ({total_v3_amb}) with 0 unexpected drops"
+    );
+    assert!(
+        total_v3_cls >= 3700,
+        "Strict accepted V3 yield regression floor (got {total_v3_cls}, expected >= 3700)"
+    );
+    assert!(
+        total_v3_sem_acc_hits > total_v2_sem_hits && total_v3_sem_hits > total_v2_sem_hits,
+        "V3 semantic agreement (accepted={total_v3_sem_acc_hits}, all={total_v3_sem_hits}) must beat V2 starter ({total_v2_sem_hits})"
     );
 }

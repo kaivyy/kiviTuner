@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { isDesktopApp } from './romBridge.ts';
+import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
 export interface ChecksumResult {
   algorithm: string;
@@ -84,7 +84,12 @@ export async function bridgeComputeChecksum(
         data: Array.from(data),
       });
     } catch (err) {
-      console.warn('Tauri compute_checksum IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/unsupported/i.test(msg)) return null;
+        throw err instanceof Error ? err : new Error(msg);
+      }
+      console.warn('Tauri compute_checksum handler unavailable, falling back:', err);
     }
   }
 
@@ -118,12 +123,23 @@ export interface MapInterpolationResult {
   y_clamped: boolean;
 }
 
-/** Locates `target` in `axis`, clamping outside the range (source semantics). */
+/** Returns true when `axis` contains at least two finite, strictly ascending breakpoints. */
+export function isStrictlyAscendingAxis(axis: number[]): boolean {
+  if (axis.length < 2) return false;
+  for (let i = 0; i < axis.length; i++) {
+    const v = axis[i];
+    if (typeof v !== 'number' || !Number.isFinite(v)) return false;
+    if (i > 0 && !(v > axis[i - 1])) return false;
+  }
+  return true;
+}
+
+/** Locates `target` in a strictly ascending `axis`, clamping outside the range (source semantics). */
 function searchInterval(
   axis: number[],
   target: number
 ): { low: number; high: number; t: number } | null {
-  if (axis.length < 2) return null;
+  if (!isStrictlyAscendingAxis(axis)) return null;
   const last = axis.length - 1;
 
   if (target <= axis[0]) return { low: 0, high: 1, t: 0 };
@@ -142,15 +158,14 @@ function searchInterval(
 }
 
 /**
- * Interpolates a 2D map at `(x, y)` using bilinear interpolation.
+ * Interpolates a 2D map at physical operating point `(x, y)` using bilinear interpolation.
  *
- * On desktop the call goes through Tauri using `mapId` (the map must already be
- * loaded). Otherwise the supplied `map`/`xAxis`/`yAxis` are interpolated
- * in-process with the same semantics as `kivi_defs::interp::lookup_2d_map`:
- * out-of-range coordinates clamp to the boundary, and axes shorter than two
- * points are rejected.
+ * On desktop the call goes strictly through Tauri (`interpolate_map_at`) using `mapId`
+ * without silently falling back to JS when the backend rejects invalid axes or conversions.
+ * In browser mode the supplied `map`/`xAxis`/`yAxis` are interpolated in-process using strict
+ * ascending validation with `kivi_defs::interp::lookup_2d_map` semantics.
  *
- * Pure calculation. Returns `null` for malformed input.
+ * Pure calculation. Returns `null` for malformed browser-mode input.
  */
 export async function bridgeInterpolateMapAt(
   mapId: string,
@@ -161,20 +176,56 @@ export async function bridgeInterpolateMapAt(
   y: number
 ): Promise<MapInterpolationResult | null> {
   if (isDesktopApp()) {
-    try {
-      return await invoke<MapInterpolationResult>('interpolate_map_at', {
-        mapId,
-        x,
-        y,
-      });
-    } catch (err) {
-      console.warn('Tauri interpolate_map_at IPC error, falling back:', err);
-    }
+    return await invoke<MapInterpolationResult>('interpolate_map_at', {
+      mapId,
+      x,
+      y,
+    });
   }
 
+  return interpolateMatrixWithAxes(map, xAxis, yAxis, x, y);
+}
+
+/**
+ * Explicitly interpolates a 2D map in 0-based matrix cell index coordinates `(colIndex, rowIndex)`.
+ * Kept strictly separate from physical axis interpolation.
+ */
+export async function bridgeInterpolateMapAtIndex(
+  mapId: string,
+  map: number[][] | null,
+  colIndex: number,
+  rowIndex: number
+): Promise<MapInterpolationResult | null> {
+  if (isDesktopApp()) {
+    return await invoke<MapInterpolationResult>('interpolate_map_at_index', {
+      mapId,
+      colIndex,
+      rowIndex,
+    });
+  }
+  if (!map || map.length < 2 || (map[0]?.length ?? 0) < 2) return null;
+  const cols = map[0].length;
+  if (map.some((row) => row.length !== cols || row.some((v) => !Number.isFinite(v)))) {
+    return null;
+  }
+  const xAxis = Array.from({ length: cols }, (_, i) => i);
+  const yAxis = Array.from({ length: map.length }, (_, i) => i);
+  return interpolateMatrixWithAxes(map, xAxis, yAxis, colIndex, rowIndex);
+}
+
+function interpolateMatrixWithAxes(
+  map: number[][] | null,
+  xAxis: number[] | null,
+  yAxis: number[] | null,
+  x: number,
+  y: number
+): MapInterpolationResult | null {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
   if (!map || !xAxis || !yAxis) return null;
-  if (map.length !== yAxis.length) return null;
-  if (map.length === 0 || map[0].length !== xAxis.length) return null;
+  if (map.length !== yAxis.length || map.length === 0) return null;
+  if (map.some((row) => row.length !== xAxis.length || row.some((v) => !Number.isFinite(v)))) {
+    return null;
+  }
 
   const xi = searchInterval(xAxis, x);
   const yi = searchInterval(yAxis, y);
@@ -184,6 +235,9 @@ export async function bridgeInterpolateMapAt(
   const q10 = map[yi.low][xi.high];
   const q01 = map[yi.high][xi.low];
   const q11 = map[yi.high][xi.high];
+  if (!Number.isFinite(q00) || !Number.isFinite(q10) || !Number.isFinite(q01) || !Number.isFinite(q11)) {
+    return null;
+  }
 
   const value =
     (1 - xi.t) * (1 - yi.t) * q00 +
@@ -285,7 +339,10 @@ export async function bridgeAnalyzeMapSmoothing(
         matrix: map ?? null,
       });
     } catch (err) {
-      console.warn('Tauri analyze_map_smoothing IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        throw err instanceof Error ? err : new Error(String(err));
+      }
+      console.warn('Tauri analyze_map_smoothing handler unavailable, falling back:', err);
     }
   }
 
@@ -387,7 +444,12 @@ export async function bridgeIngestFirmware(
         data: Array.from(data),
       });
     } catch (err) {
-      console.warn('Tauri ingest_firmware_data IPC error, falling back:', err);
+      if (!isMissingTauriHandlerError(err)) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/hex|s-?rec|checksum|record/i.test(msg)) return null;
+        throw err instanceof Error ? err : new Error(msg);
+      }
+      console.warn('Tauri ingest_firmware_data handler unavailable, falling back:', err);
     }
   }
 

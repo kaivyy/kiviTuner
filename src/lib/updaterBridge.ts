@@ -4,7 +4,7 @@ import { check as checkSignedUpdater } from '@tauri-apps/plugin-updater';
 import { exit as exitProcess, relaunch as relaunchProcess } from '@tauri-apps/plugin-process';
 import { isDesktopApp } from './tauriBridge.ts';
 
-export const APP_VERSION = '0.1.6';
+export const APP_VERSION = '0.1.7';
 export const GITHUB_RELEASE_PAGE = 'https://github.com/kaivyy/kiviTuner/releases/latest';
 const GITHUB_API_LATEST = 'https://api.github.com/repos/kaivyy/kiviTuner/releases/latest';
 const UPDATE_PROGRESS_EVENT = 'kivituner:update-progress';
@@ -255,11 +255,18 @@ export async function bridgeRestartApp(): Promise<void> {
   }
 }
 
-export async function bridgeExitForInstaller(): Promise<void> {
-  if (!isDesktopApp()) return;
+export async function bridgeExitForInstaller(deps?: {
+  desktop?: boolean;
+  invokeFn?: (cmd: string) => Promise<unknown>;
+  exitFn?: (code: number) => Promise<void>;
+}): Promise<void> {
+  const desktop = deps?.desktop ?? isDesktopApp();
+  if (!desktop) return;
+  const invokeFn = deps?.invokeFn ?? invoke;
+  const exitFn = deps?.exitFn ?? exitProcess;
   try {
-    await exitProcess(0);
+    await invokeFn('exit_for_installer');
   } catch {
-    await invoke('restart_app');
+    await exitFn(0);
   }
 }

@@ -19,6 +19,22 @@ use kivi_protocol::obd::driver::{Obd2Driver, Obd2DriverConfig};
 use kivi_protocol::obd::mock::MockObdTransport;
 use std::time::Duration;
 
+async fn poll_until<F>(timeout: Duration, step: Duration, desc: &str, mut cond: F)
+where
+    F: FnMut() -> bool,
+{
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        if cond() {
+            return;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            panic!("Timed out after {timeout:?} waiting for {desc}");
+        }
+        tokio::time::sleep(step).await;
+    }
+}
+
 fn script_handshake_and_supported_pids(transport: &MockObdTransport) {
     transport.script_standard_handshake();
 
@@ -303,8 +319,19 @@ async fn test_obd2_driver_fault_containment_and_disconnect() {
     let driver = Obd2Driver::new(transport, config);
     driver.connect().await.expect("connect failed");
 
-    // Wait for the polling loop to encounter the timeout fault
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Poll deterministically until the polling loop observes the timeout fault
+    poll_until(
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        "Obd2Driver fault or disconnect state",
+        || {
+            matches!(
+                driver.connection_state(),
+                ConnectionState::Faulted { .. } | ConnectionState::Disconnected
+            )
+        },
+    )
+    .await;
 
     // Driver must transition to Faulted or Disconnected state and halt background polling
     let state = driver.connection_state();
@@ -384,8 +411,14 @@ async fn test_obd2_driver_malformed_and_truncated_pid_response_does_not_fabricat
 
     driver.connect().await.expect("connect failed");
 
-    // Wait for the background loop to process the malformed response
-    tokio::time::sleep(Duration::from_millis(80)).await;
+    // Poll deterministically until the background loop observes the malformed payload fault
+    poll_until(
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        "Obd2Driver Faulted state on truncated PID payload",
+        || matches!(driver.connection_state(), ConnectionState::Faulted { .. }),
+    )
+    .await;
 
     // Driver must not broadcast a fabricated valid reading or zero reading
     // Any frame received before fault would not exist, and no frame is broadcast with truncated data
@@ -426,8 +459,14 @@ async fn test_obd2_driver_no_commands_sent_after_session_fault() {
     let driver = Obd2Driver::new(transport.clone(), config);
     driver.connect().await.expect("connect failed");
 
-    // Allow multiple poll intervals to elapse
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    // Poll deterministically until the IoError fault halts the background polling task
+    poll_until(
+        Duration::from_secs(2),
+        Duration::from_millis(10),
+        "Obd2Driver Faulted state after EngineRpm IoError",
+        || matches!(driver.connection_state(), ConnectionState::Faulted { .. }),
+    )
+    .await;
 
     // Count how many Mode 01 diagnostic requests were written after handshake
     let commands = transport.written_commands();
@@ -471,13 +510,26 @@ async fn test_obd2_driver_channel_backpressure_and_lagged_receiver() {
         baud_rate: Default::default(),
     };
 
-    let driver = Obd2Driver::new(transport, config);
+    let driver = Obd2Driver::new(transport.clone(), config);
     let mut lagging_rx = driver.subscribe_telemetry();
 
     driver.connect().await.expect("connect failed");
 
-    // Sleep long enough for the driver to generate > 64 frames (exceeding channel capacity)
-    tokio::time::sleep(Duration::from_millis(800)).await;
+    // Poll until > 70 EngineRpm cycles complete so the 64-slot broadcast channel overflows deterministically
+    poll_until(
+        Duration::from_secs(3),
+        Duration::from_millis(10),
+        "driver broadcast overflow (> 70 EngineRpm polls)",
+        || {
+            transport
+                .written_commands()
+                .iter()
+                .filter(|cmd| matches!(cmd, ObdCommand::Mode01(Mode01Pid::EngineRpm)))
+                .count()
+                > 70
+        },
+    )
+    .await;
 
     // The driver background loop must NOT deadlock or hang due to unread frames!
     // Instead, Tokio broadcast semantics report RecvError::Lagged

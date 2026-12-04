@@ -36,6 +36,7 @@
   --kivi-window-shadow: 0 14px 34px -10px rgba(0, 0, 0, 0.34), 0 4px 12px -4px rgba(0, 0, 0, 0.20), 0 0 0 1px rgba(148, 163, 184, 0.10);
   --kivi-panel-shadow: 0 8px 22px -10px rgba(0, 0, 0, 0.28), 0 2px 6px -2px rgba(0, 0, 0, 0.14), 0 0 0 1px rgba(148, 163, 184, 0.08);
   --kivi-menu-shadow: 0 14px 30px -8px rgba(0, 0, 0, 0.44), 0 4px 12px -4px rgba(0, 0, 0, 0.24);
+  --kivi-scroll-track: #0B111C;
   --kivi-scroll-thumb: rgba(148, 163, 184, 0.24);
   --kivi-scroll-thumb-hover: rgba(148, 163, 184, 0.48);
   --kivi-scroll-thumb-active: rgba(56, 189, 248, 0.72);
@@ -72,6 +73,7 @@
   --kivi-window-shadow: 0 14px 30px -10px rgba(15, 23, 42, 0.09), 0 4px 10px -4px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --kivi-panel-shadow: 0 6px 18px -8px rgba(15, 23, 42, 0.07), 0 2px 6px -2px rgba(15, 23, 42, 0.04), 0 0 0 1px rgba(15, 23, 42, 0.06);
   --kivi-menu-shadow: 0 12px 26px -8px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.07);
+  --kivi-scroll-track: #EDF2F7;
   --kivi-scroll-thumb: rgba(71, 85, 105, 0.24);
   --kivi-scroll-thumb-hover: rgba(71, 85, 105, 0.46);
   --kivi-scroll-thumb-active: rgba(3, 105, 161, 0.72);
@@ -183,9 +185,11 @@ html[data-kivi-desktop='true'] body {
   display: none;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--kivi-scroll-thumb) transparent;
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--kivi-scroll-thumb) var(--kivi-scroll-track);
+  }
 }
 
 *::-webkit-scrollbar {
@@ -195,14 +199,20 @@ html[data-kivi-desktop='true'] body {
 
 *::-webkit-scrollbar-track,
 *::-webkit-scrollbar-corner {
-  background: transparent;
+  background: var(--kivi-scroll-track);
+}
+
+*::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
 }
 
 *::-webkit-scrollbar-thumb {
   background-color: var(--kivi-scroll-thumb);
   border-radius: 9999px;
-  border: 2px solid transparent;
-  background-clip: content-box;
+  border: 2px solid var(--kivi-scroll-track);
+  background-clip: padding-box;
   transition: background-color 150ms ease;
 }
 

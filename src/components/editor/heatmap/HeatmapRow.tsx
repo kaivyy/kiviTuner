@@ -14,6 +14,7 @@ import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
 
 export interface HeatmapRowProps {
   row: number[];
+  engRow?: Array<number | null>;
   baseRow?: number[];
   rawRow?: number[];
   previewRow?: number[];
@@ -57,6 +58,7 @@ const ROW_HEIGHT_PX = 28;
 
 const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   row,
+  engRow,
   baseRow,
   rawRow,
   previewRow,
@@ -185,7 +187,8 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           decimals,
           baseRow ? ({ [rIdx]: baseRow } as unknown as number[][]) : undefined,
           rawRow?.[cIdx],
-          dtype
+          dtype,
+          engRow?.[cIdx]
         );
         const previewVal = previewRow?.[cIdx];
         const hitVisual =
@@ -305,6 +308,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
 export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
   return (
     prev.row === next.row &&
+    prev.engRow === next.engRow &&
     prev.baseRow === next.baseRow &&
     prev.rawRow === next.rawRow &&
     prev.previewRow === next.previewRow &&

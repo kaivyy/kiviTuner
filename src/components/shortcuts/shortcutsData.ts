@@ -5,6 +5,7 @@ export interface ShortcutItem {
     | '2D Heatmap Matrix'
     | '3D Surface View'
     | '2D Waveform'
+    | 'Hex Viewer'
     | 'Acquisition';
   keys: string[];
   action: string;
@@ -17,10 +18,46 @@ export type CategoryFilter =
   | '2D Heatmap Matrix'
   | '3D Surface View'
   | '2D Waveform'
+  | 'Hex Viewer'
   | 'Acquisition';
 
 export const SHORTCUTS_REGISTRY: ShortcutItem[] = [
   // 1. Navigation & Workspace
+  {
+    id: 'nav-smart-import',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Shift', 'O'],
+    action: 'Smart Open / Import',
+    description: 'Auto-detect and load BIN, HEX, S19, VBF, XDF, A2L, DAMOS, OLS, or CSV files',
+  },
+  {
+    id: 'nav-command-palette',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'K'],
+    action: 'Command Palette',
+    description: 'Search workspace commands and jump directly to calibrated maps',
+  },
+  {
+    id: 'nav-close-tab',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'W'],
+    action: 'Close Active Tab',
+    description: 'Close the active editor or tool workspace tab',
+  },
+  {
+    id: 'nav-open-workbench',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Shift', 'W'],
+    action: 'Calibration Workbench',
+    description: 'Open 6-tab Calibration Workbench (Blind V3, Defs, Similarity, Checksums, Solver, Tools)',
+  },
+  {
+    id: 'nav-undo',
+    category: 'Navigation & Workspace',
+    keys: ['Ctrl', 'Z'],
+    action: 'Undo Calibration Edit',
+    description: 'Revert the most recent calibration byte or table change',
+  },
   {
     id: 'nav-open-rom',
     category: 'Navigation & Workspace',
@@ -198,6 +235,55 @@ export const SHORTCUTS_REGISTRY: ShortcutItem[] = [
     action: 'Extend Selection',
     description: 'Expand or contract rectangular multi-cell selection block',
   },
+  {
+    id: 'mat-coarse-inc',
+    category: '2D Heatmap Matrix',
+    keys: ['PageUp'],
+    action: 'Coarse Step Increment',
+    description: 'Increase selected cells by configured Coarse Step multiplier',
+  },
+  {
+    id: 'mat-coarse-dec',
+    category: '2D Heatmap Matrix',
+    keys: ['PageDown'],
+    action: 'Coarse Step Decrement',
+    description: 'Decrease selected cells by configured Coarse Step multiplier',
+  },
+  {
+    id: 'mat-interp-outer',
+    category: '2D Heatmap Matrix',
+    keys: ['O'],
+    action: 'Outer Linear Interpolation',
+    description: 'Interpolate selection interior linearly from outer boundary values',
+  },
+  {
+    id: 'mat-interp-cubic',
+    category: '2D Heatmap Matrix',
+    keys: ['C'],
+    action: 'Cubic Catmull-Rom Interpolation',
+    description: 'Smoothly fit selected cells using Catmull-Rom cubic splines',
+  },
+  {
+    id: 'mat-paste-special',
+    category: '2D Heatmap Matrix',
+    keys: ['Ctrl', 'Shift', 'V'],
+    action: 'Paste Special',
+    description: 'Open Paste Special modal (Add, Multiply, or Raw Hex)',
+  },
+  {
+    id: 'mat-edit-cell',
+    category: '2D Heatmap Matrix',
+    keys: ['Enter'],
+    action: 'Edit Active Cell',
+    description: 'Start inline numeric editing at the active cursor cell',
+  },
+  {
+    id: 'mat-revert-sel',
+    category: '2D Heatmap Matrix',
+    keys: ['Delete'],
+    action: 'Revert Selection to Stock',
+    description: 'Restore selected cells back to original baseline values (Backspace also supported)',
+  },
 
   // 3. 3D Surface View
   {
@@ -249,6 +335,20 @@ export const SHORTCUTS_REGISTRY: ShortcutItem[] = [
     action: 'Front Profile Preset',
     description: 'View calibration surface curvature along the load/TPS axis',
   },
+  {
+    id: 'sur-vertex-drag',
+    category: '3D Surface View',
+    keys: ['Alt', 'Drag'],
+    action: 'Drag Z Vertex',
+    description: 'Pull selected surface mesh vertices up or down along the Z axis',
+  },
+  {
+    id: 'sur-step-z',
+    category: '3D Surface View',
+    keys: ['+'],
+    action: 'Adjust Selected Z Up/Down',
+    description: 'Use + / - keys (with Shift/Alt modifiers) to step selected Z cell values',
+  },
 
   // 4. 2D Waveform
   {
@@ -286,8 +386,52 @@ export const SHORTCUTS_REGISTRY: ShortcutItem[] = [
     action: 'Inspect Address',
     description: 'Pin binary offset and inspect hex/dec values in status bar',
   },
+  {
+    id: 'wav-bitwidth',
+    category: '2D Waveform',
+    keys: ['B'],
+    action: 'Toggle 8-Bit / 16-Bit',
+    description: 'Switch waveform byte decoding between 8-bit and 16-bit words',
+  },
+  {
+    id: 'wav-endian',
+    category: '2D Waveform',
+    keys: ['E'],
+    action: 'Toggle Endianness (LE/BE)',
+    description: 'Switch 16-bit waveform decoding between Little and Big Endian',
+  },
 
-  // 5. Acquisition & ECU
+  // 5. Hex Viewer
+  {
+    id: 'hex-cols-dec',
+    category: 'Hex Viewer',
+    keys: ['W'],
+    action: 'Decrease Hex Columns',
+    description: 'Narrow bytes per row in Hexdump Pro for structural pattern alignment',
+  },
+  {
+    id: 'hex-cols-inc',
+    category: 'Hex Viewer',
+    keys: ['M'],
+    action: 'Increase Hex Columns',
+    description: 'Widen bytes per row in Hexdump Pro',
+  },
+  {
+    id: 'hex-mark-next',
+    category: 'Hex Viewer',
+    keys: ['F'],
+    action: 'Next Candidate Mark',
+    description: 'Jump to the next Auto-Scan / Potential Map block in Hex viewer (Shift+F for previous)',
+  },
+  {
+    id: 'hex-create-map',
+    category: 'Hex Viewer',
+    keys: ['K'],
+    action: 'Create Map from Selection',
+    description: 'Promote selected byte range in Hex viewer directly into a new Map definition',
+  },
+
+  // 6. Acquisition & ECU
   {
     id: 'acq-toggle-record',
     category: 'Acquisition',

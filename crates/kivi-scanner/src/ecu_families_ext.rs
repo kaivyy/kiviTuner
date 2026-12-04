@@ -5,7 +5,7 @@
 //! licensed under the MIT License (Copyright (c) 2026 v-arapidis).
 //! Implemented as pure read-only byte-slice pattern scanners with bounds safety.
 
-use crate::ecu_fingerprint::EcuFingerprint;
+use crate::ecu_fingerprint::{EcuFingerprint, EcuIdentityStatus};
 
 #[derive(Debug, Clone, Copy)]
 struct FamilyPatternRule {
@@ -29,7 +29,7 @@ const EXTENDED_RULES: &[FamilyPatternRule] = &[
         manufacturer: "Bosch",
         family: "EDC17 / MED17",
         variant: "Infineon TriCore TC17xx",
-        markers: &["EDC17", "MED17", "ME17", "0281016", "0281017", "0281018", "0261S06", "0261S07"],
+        markers: &["EDC17", "MED17", "MEVD17", "ME17", "0281016", "0281017", "0281018", "0261S06", "0261S07"],
         confidence: 0.92,
     },
     FamilyPatternRule {
@@ -244,6 +244,7 @@ fn classify_extracted_token(
             sw.push(up);
         }
     } else if (up.starts_with("036")
+        || up.starts_with("03G906")
         || up.starts_with("06A")
         || up.starts_with("03L")
         || up.starts_with("23710")
@@ -254,6 +255,26 @@ fn classify_extracted_token(
     {
         pn.push(up);
     }
+}
+
+fn matches_extended_marker(run_upper: &str, marker_upper: &str) -> bool {
+    if marker_upper.is_empty() || run_upper.len() < marker_upper.len() {
+        return false;
+    }
+    let bytes = run_upper.as_bytes();
+    let enforce_end = marker_upper.len() <= 5 || marker_upper.contains('.');
+    let mut from = 0usize;
+    while let Some(rel) = run_upper[from..].find(marker_upper) {
+        let start = from + rel;
+        let end = start + marker_upper.len();
+        let start_ok = start == 0 || !bytes[start - 1].is_ascii_alphanumeric();
+        let end_ok = !enforce_end || end == bytes.len() || !bytes[end].is_ascii_alphanumeric();
+        if start_ok && end_ok {
+            return true;
+        }
+        from = start + 1;
+    }
+    false
 }
 
 /// Identifies extended ECU families reusing pre-extracted ASCII runs from [`crate::ecu_fingerprint`]
@@ -267,7 +288,7 @@ pub fn identify_extended_ecu_from_runs(rom: &[u8], runs: &[String]) -> Option<Ec
     for rule in EXTENDED_RULES {
         for &marker in rule.markers {
             let needle_up = marker.to_ascii_uppercase();
-            if upper_runs.iter().any(|u| u.contains(&needle_up)) {
+            if upper_runs.iter().any(|u| matches_extended_marker(u, &needle_up)) {
                 let (hw, sw, pn) = collect_ascii_part_numbers_from_runs(runs);
                 return Some(EcuFingerprint {
                     manufacturer: rule.manufacturer.to_string(),
@@ -279,6 +300,9 @@ pub fn identify_extended_ecu_from_runs(rom: &[u8], runs: &[String]) -> Option<Ec
                     part_numbers: pn,
                     confidence: rule.confidence,
                     evidence: vec![format!("Matched extended ASCII signature '{marker}'")],
+                    identity_status: EcuIdentityStatus::Confirmed,
+                    secondary_part_numbers: Vec::new(),
+                    conflicts: Vec::new(),
                 });
             }
         }
@@ -286,13 +310,13 @@ pub fn identify_extended_ecu_from_runs(rom: &[u8], runs: &[String]) -> Option<Ec
 
     // Special single-pass check: M68K 16-bit byte-swapped Marelli IAW 4LV / 4MV binaries (<= 1 MiB).
     if rom.len() <= 1024 * 1024 {
-        let swapped_runs = collect_u16_swapped_ascii_runs(rom, 6, 1024);
+        let swapped_runs = collect_u16_swapped_ascii_runs(rom, 6, 262_144);
         let swapped_upper: Vec<String> = swapped_runs
             .iter()
             .map(|r| r.to_ascii_uppercase())
             .collect();
         for swapped_marker in ["IAW4LV", "IAW 4LV", "IAW4MV", "036906034"] {
-            if swapped_upper.iter().any(|u| u.contains(swapped_marker)) {
+            if swapped_upper.iter().any(|u| matches_extended_marker(u, swapped_marker)) {
                 let (hw, sw, pn) = collect_ascii_part_numbers_from_runs(&swapped_runs);
                 return Some(EcuFingerprint {
                     manufacturer: "Magneti Marelli".to_string(),
@@ -306,6 +330,9 @@ pub fn identify_extended_ecu_from_runs(rom: &[u8], runs: &[String]) -> Option<Ec
                     evidence: vec![format!(
                         "Matched byte-swapped M68K signature '{swapped_marker}'"
                     )],
+                    identity_status: EcuIdentityStatus::Confirmed,
+                    secondary_part_numbers: Vec::new(),
+                    conflicts: Vec::new(),
                 });
             }
         }
@@ -328,14 +355,14 @@ pub fn identify_extended_ecu_family(rom: &[u8]) -> Option<EcuFingerprint> {
         } else {
             if cur.len() >= 4 {
                 runs.push(String::from_utf8_lossy(&cur).into_owned());
-                if runs.len() >= 4096 {
+                if runs.len() >= 262_144 {
                     break;
                 }
             }
             cur.clear();
         }
     }
-    if cur.len() >= 4 && runs.len() < 4096 {
+    if cur.len() >= 4 && runs.len() < 262_144 {
         runs.push(String::from_utf8_lossy(&cur).into_owned());
     }
     identify_extended_ecu_from_runs(rom, &runs)

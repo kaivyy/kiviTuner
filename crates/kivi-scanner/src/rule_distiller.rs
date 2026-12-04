@@ -4,10 +4,13 @@
 //! anchor classification rules from verified definition files (`XDF`, `A2L`, `DAMOS`,
 //! `KP`, `INI`, `OLS`) plus ROM bytes, without copying proprietary titles or descriptions.
 
+use crate::ecu_fingerprint::{identify_ecu_rom, EcuIdentityStatus};
 use crate::map_classifier::{
-    classify_extrema_regions, AxisSelector, ClassificationProposal, ConditionGroup, ExtremaRegion,
-    MapClassifierDb, MapCondition, MapRule, RuleGroup,
+    classify_extrema_regions, validate_classifier_db, AxisDirectionKind, AxisSelector,
+    ClassificationProposal, ConditionGroup, ExtremaRegion, IdentityRequirement, MapClassifierDb,
+    MapCondition, MapRule, RuleGroup, SignatureMatchMode, SignatureSpec, SpecificityTier,
 };
+use crate::mcu_arch::{detect_mcu_arch, McuArch as HardwareMcuArch};
 use crate::rule_distiller_taxonomy::{classify_map_semantic, sanitize_unit, RoleSpec};
 pub use crate::rule_distiller_taxonomy::{
     a2l_to_definitions, damos_to_definitions, extract_linear_factor_offset, kp_to_definitions,
@@ -67,6 +70,8 @@ pub struct RulepackSummary {
     pub custom_rules: usize,
     pub starter_rules: usize,
     pub group_names: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_rules_error: Option<String>,
 }
 
 fn rom_contains_ascii_ci(rom: &[u8], needle: &str) -> bool {
@@ -77,8 +82,264 @@ fn rom_contains_ascii_ci(rom: &[u8], needle: &str) -> bool {
     rom.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
+#[derive(Debug, Clone)]
+struct AnchorProfile {
+    tag: &'static str,
+    families: Vec<String>,
+    exclusions: Vec<ConditionGroup>,
+    expected_arch: Option<HardwareMcuArch>,
+    rom_sizes: Vec<usize>,
+    signature: Option<SignatureSpec>,
+}
+
+fn family_profile_for_name(fam: &str) -> Option<AnchorProfile> {
+    let fam = fam.trim();
+    if fam.is_empty() || fam.eq_ignore_ascii_case("Unclassified Binary") {
+        return None;
+    }
+    let excl_fams = |list: &[&str]| -> Vec<ConditionGroup> {
+        vec![ConditionGroup {
+            any_of: vec![MapCondition::EcuFamily(
+                list.iter().map(|s| (*s).to_string()).collect(),
+            )],
+        }]
+    };
+    let sig_prefix = |pat: &str| {
+        Some(SignatureSpec {
+            mode: SignatureMatchMode::AnchoredPrefix,
+            pattern: pat.to_string(),
+            ..Default::default()
+        })
+    };
+    let sig_prefix_len = |pat: &str, len: usize| {
+        Some(SignatureSpec {
+            mode: SignatureMatchMode::AnchoredPrefix,
+            pattern: pat.to_string(),
+            min_len: Some(len),
+            max_len: Some(len),
+            ..Default::default()
+        })
+    };
+    let sig_exact = |pat: &str| {
+        Some(SignatureSpec {
+            mode: SignatureMatchMode::ExactToken,
+            pattern: pat.to_string(),
+            ..Default::default()
+        })
+    };
+
+    match fam {
+        "Suzuki Denso RH850" => Some(AnchorProfile {
+            tag: "32990-",
+            families: vec!["Suzuki Denso RH850".to_string()],
+            exclusions: excl_fams(&["Suzuki Denso SuperH"]),
+            expected_arch: Some(HardwareMcuArch::Rh850),
+            rom_sizes: Vec::new(),
+            signature: sig_prefix("32990-"),
+        }),
+        "Suzuki Denso SuperH" => {
+            let mut ex = excl_fams(&["Suzuki Denso RH850"]);
+            ex.push(ConditionGroup {
+                any_of: vec![MapCondition::Signature(SignatureSpec {
+                    mode: SignatureMatchMode::AnchoredPrefix,
+                    pattern: "32990-".to_string(),
+                    ..Default::default()
+                })],
+            });
+            Some(AnchorProfile {
+                tag: "32920-",
+                families: vec!["Suzuki Denso SuperH".to_string()],
+                exclusions: ex,
+                expected_arch: Some(HardwareMcuArch::SuperH),
+                rom_sizes: Vec::new(),
+                signature: sig_prefix("32920-"),
+            })
+        }
+        "Honda PGM-FI / Keihin" => Some(AnchorProfile {
+            tag: "keihin_38770",
+            families: vec!["Honda PGM-FI / Keihin".to_string()],
+            exclusions: excl_fams(&[
+                "Honda PGM-FI / Shindengen RH850",
+                "Honda PGM-FI / Shindengen V850",
+                "Suzuki Denso RH850",
+                "Suzuki Denso SuperH",
+            ]),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: None,
+        }),
+        "BMW MS41" => Some(AnchorProfile {
+            tag: "ms41",
+            families: vec!["BMW MS41".to_string()],
+            exclusions: excl_fams(&["BMW MS42", "BMW MS43", "BMW MSS54", "Bosch ME7", "Bosch EDC17"]),
+            expected_arch: Some(HardwareMcuArch::C166),
+            rom_sizes: vec![0x4_0000, 0x6000],
+            signature: None,
+        }),
+        "BMW MS42" => Some(AnchorProfile {
+            tag: "ms42",
+            families: vec!["BMW MS42".to_string()],
+            exclusions: excl_fams(&["BMW MS41", "BMW MS43", "BMW MSS54", "Bosch ME7", "Bosch EDC17"]),
+            expected_arch: Some(HardwareMcuArch::C166),
+            rom_sizes: vec![0x8_0000, 0x8000],
+            signature: None,
+        }),
+        "BMW MS43" => Some(AnchorProfile {
+            tag: "MS43",
+            families: vec!["BMW MS43".to_string()],
+            exclusions: excl_fams(&["BMW MS41", "BMW MS42", "BMW MSS54", "Bosch ME7", "Bosch EDC17"]),
+            expected_arch: Some(HardwareMcuArch::C166),
+            rom_sizes: Vec::new(),
+            signature: sig_exact("MS43"),
+        }),
+        "BMW MSS54" => Some(AnchorProfile {
+            tag: "mss54",
+            families: vec!["BMW MSS54".to_string()],
+            exclusions: excl_fams(&["BMW MS41", "BMW MS42", "BMW MS43", "Bosch ME7", "Bosch EDC17"]),
+            expected_arch: None,
+            rom_sizes: vec![0x8_0000, 0x4_0000, 0x1_0000],
+            signature: None,
+        }),
+        "BMW MEVD17" | "Bosch MED17" => Some(AnchorProfile {
+            tag: "mevd17",
+            families: vec!["BMW MEVD17".to_string(), "Bosch MED17".to_string()],
+            exclusions: excl_fams(&["Bosch EDC17", "Bosch ME7", "BMW MS43"]),
+            expected_arch: Some(HardwareMcuArch::TriCore),
+            rom_sizes: Vec::new(),
+            signature: sig_prefix("MEVD17"),
+        }),
+        "Bosch EDC17" | "EDC17 / MED17" => Some(AnchorProfile {
+            tag: "EDC17",
+            families: vec![
+                "Bosch EDC17".to_string(),
+                "Bosch MED17".to_string(),
+                "EDC17 / MED17".to_string(),
+            ],
+            exclusions: excl_fams(&["Bosch EDC15P", "Bosch EDC15VM+", "Bosch EDC16U31", "Bosch EDC16U34", "Bosch ME7"]),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: sig_prefix("EDC17"),
+        }),
+        "Bosch EDC16U34" | "Bosch EDC16U31" | "Bosch EDC16U1" | "EDC16 / MED9 / ME9" => Some(AnchorProfile {
+            tag: "edc16",
+            families: vec![
+                "Bosch EDC16U34".to_string(),
+                "Bosch EDC16U31".to_string(),
+                "Bosch EDC16U1".to_string(),
+                "EDC16 / MED9 / ME9".to_string(),
+            ],
+            exclusions: excl_fams(&["Bosch EDC15P", "Bosch EDC15VM+", "Bosch EDC17", "Bosch MED17", "Bosch ME7"]),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: None,
+        }),
+        "Bosch EDC15P" | "Bosch EDC15VM+" | "EDC15 / MSA15 / EDC3.x" => Some(AnchorProfile {
+            tag: "edc15",
+            families: vec![
+                "Bosch EDC15P".to_string(),
+                "Bosch EDC15VM+".to_string(),
+                "EDC15 / MSA15 / EDC3.x".to_string(),
+            ],
+            exclusions: excl_fams(&["Bosch EDC16U31", "Bosch EDC16U34", "Bosch EDC16U1", "Bosch EDC17", "Bosch ME7"]),
+            expected_arch: Some(HardwareMcuArch::C166),
+            rom_sizes: Vec::new(),
+            signature: None,
+        }),
+        "Bosch ME7" | "ME7.9.10 / ME7.9" => Some(AnchorProfile {
+            tag: "ME7.",
+            families: vec!["Bosch ME7".to_string(), "ME7.9.10 / ME7.9".to_string()],
+            exclusions: excl_fams(&["Bosch EDC15P", "Bosch EDC16U31", "Bosch EDC16U34", "Bosch EDC17", "BMW MS43"]),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: sig_prefix("ME7."),
+        }),
+        "Bosch MED9" => Some(AnchorProfile {
+            tag: "MED9",
+            families: vec!["Bosch MED9".to_string(), "EDC16 / MED9 / ME9".to_string()],
+            exclusions: Vec::new(),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: sig_prefix("MED9"),
+        }),
+        "Bosch Motronic Petrol" => Some(AnchorProfile {
+            tag: "0261",
+            families: vec![
+                "Bosch Motronic Petrol".to_string(),
+                "Bosch ME7".to_string(),
+                "Bosch MED9".to_string(),
+                "Bosch MED17".to_string(),
+                "Bosch EDC17".to_string(),
+            ],
+            exclusions: Vec::new(),
+            expected_arch: None,
+            rom_sizes: Vec::new(),
+            signature: sig_prefix_len("0261", 10),
+        }),
+        "GM P01 (512K)" => Some(AnchorProfile {
+            tag: "gm_p01",
+            families: vec!["GM P01 (512K)".to_string()],
+            exclusions: excl_fams(&["GM P59 (1M)", "GM E38 (2M)", "GM E39 (3M)", "GM E92 (4M)"]),
+            expected_arch: None,
+            rom_sizes: vec![0x8_0000],
+            signature: None,
+        }),
+        "GM P59 (1M)" => Some(AnchorProfile {
+            tag: "gm_p59",
+            families: vec!["GM P59 (1M)".to_string()],
+            exclusions: excl_fams(&["GM P01 (512K)", "GM E38 (2M)", "GM E39 (3M)", "GM E92 (4M)"]),
+            expected_arch: None,
+            rom_sizes: vec![0x10_0000],
+            signature: None,
+        }),
+        _ => None,
+    }
+}
+
+fn family_profile_from_fingerprint(bytes: &[u8]) -> Option<AnchorProfile> {
+    let fp = identify_ecu_rom(bytes);
+    if fp.identity_status == EcuIdentityStatus::Conflict {
+        return None;
+    }
+    let fam = fp.family.trim();
+    if fam.is_empty() || fam.eq_ignore_ascii_case("Unclassified Binary") {
+        return None;
+    }
+    if let Some(p) = family_profile_for_name(fam) {
+        return Some(p);
+    }
+    let m = ["BBP-", "EDC16", "EDC15", "MS41", "38770", "0261", "0281"]
+        .into_iter()
+        .find(|&needle| rom_contains_ascii_ci(bytes, needle))?;
+    let sig = if m == "0261" || m == "0281" {
+        SignatureSpec {
+            mode: SignatureMatchMode::AnchoredPrefix,
+            pattern: m.to_string(),
+            min_len: Some(10),
+            max_len: Some(10),
+            ..Default::default()
+        }
+    } else {
+        SignatureSpec {
+            mode: SignatureMatchMode::AnchoredPrefix,
+            pattern: m.to_string(),
+            ..Default::default()
+        }
+    };
+    Some(AnchorProfile {
+        tag: m,
+        families: vec![fam.to_string()],
+        exclusions: Vec::new(),
+        expected_arch: None,
+        rom_sizes: Vec::new(),
+        signature: Some(sig),
+    })
+}
+
 fn detect_family_anchor(rom: Option<&[u8]>) -> Option<&'static str> {
     let bytes = rom?;
+    if let Some(profile) = family_profile_from_fingerprint(bytes) {
+        return Some(profile.tag);
+    }
     const FAMILY_MARKERS: &[&str] = &[
         "32990-",
         "32920-",
@@ -91,8 +352,6 @@ fn detect_family_anchor(rom: Option<&[u8]>) -> Option<&'static str> {
         "ME7.",
         "MS43",
         "MS41",
-        "0261",
-        "0281",
     ];
     FAMILY_MARKERS
         .iter()
@@ -126,7 +385,7 @@ fn decode_axis_endpoints(rom: &[u8], ax: &AxisDef) -> Option<(f64, f64)> {
     let first = decode_rom_raw_scalar(rom, off0, ax.dtype, ax.endian).ok()?;
     let last = decode_rom_raw_scalar(rom, off1, ax.dtype, ax.endian).ok()?;
     if first.is_finite() && last.is_finite() && (last - first).abs() > 1e-6 {
-        Some((first.min(last), first.max(last)))
+        Some((first, last))
     } else {
         None
     }
@@ -136,6 +395,11 @@ fn decode_axis_endpoints(rom: &[u8], ax: &AxisDef) -> Option<(f64, f64)> {
 struct MapObservation {
     source_idx: usize,
     anchor: Option<&'static str>,
+    anchor_families: Vec<String>,
+    anchor_exclusions: Vec<ConditionGroup>,
+    anchor_arch: Option<HardwareMcuArch>,
+    anchor_rom_sizes: Vec<usize>,
+    anchor_signature: Option<SignatureSpec>,
     role: RoleSpec,
     is_curve: bool,
     cell_bits: u8,
@@ -211,6 +475,17 @@ fn build_cluster_rule(key: &ClusterKey, obs: &[&MapObservation], opts: &DistillO
     let min_c = obs.iter().map(|o| o.cols).min().unwrap_or(4);
     let max_c = obs.iter().map(|o| o.cols).max().unwrap_or(4);
 
+    let is_wide_fuel = key.role_key.contains("fuel_") && min_c >= 24;
+    let dim_min_cols = if is_wide_fuel {
+        min_c.saturating_sub(2)
+    } else {
+        min_c.saturating_sub((min_c / 5).max(1)).max(4)
+    };
+    let dim_max_cols = if is_wide_fuel {
+        max_c + 2
+    } else {
+        max_c + (max_c / 4).max(3)
+    };
     let mut condition_groups = vec![
         ConditionGroup { any_of: vec![MapCondition::IsCurve(key.is_curve)] },
         ConditionGroup { any_of: vec![MapCondition::CellBits(vec![u16::from(key.cell_bits)])] },
@@ -218,8 +493,8 @@ fn build_cluster_rule(key: &ClusterKey, obs: &[&MapObservation], opts: &DistillO
             any_of: vec![MapCondition::Dimensions {
                 min_rows: if key.is_curve { None } else { Some(min_r.saturating_sub((min_r / 5).max(1)).max(2)) },
                 max_rows: if key.is_curve { None } else { Some(max_r + (max_r / 5).max(2)) },
-                min_cols: Some(min_c.saturating_sub((min_c / 5).max(1)).max(4)),
-                max_cols: Some(max_c + (max_c / 4).max(3)),
+                min_cols: Some(dim_min_cols),
+                max_cols: Some(dim_max_cols),
             }],
         },
     ];
@@ -230,12 +505,14 @@ fn build_cluster_rule(key: &ClusterKey, obs: &[&MapObservation], opts: &DistillO
     ) {
         let (wl_min, wh_min) = widen_range(min_lo, min_hi, 0.20, 4.0);
         let (wl_max, wh_max) = widen_range(max_lo, max_hi, 0.25, 8.0);
+        let max_lo_v = if min_lo < 0.0 { wl_max } else { wl_max.max(0.0) };
+        let max_hi_v = wh_max.max(max_lo_v + 2.0);
         condition_groups.push(ConditionGroup {
             any_of: vec![MapCondition::RawRange {
                 min_lo: Some(wl_min),
                 min_hi: Some(wh_min.max(wl_min + 1.0)),
-                max_lo: Some(wl_max.max(0.0)),
-                max_hi: Some(wh_max.max(wl_max + 2.0)),
+                max_lo: Some(max_lo_v),
+                max_hi: Some(max_hi_v),
             }],
         });
     }
@@ -257,35 +534,48 @@ fn build_cluster_rule(key: &ClusterKey, obs: &[&MapObservation], opts: &DistillO
 
     let x_bounds: Vec<(f64, f64)> = obs.iter().filter_map(|o| o.x_bounds).collect();
     let y_bounds: Vec<(f64, f64)> = obs.iter().filter_map(|o| o.y_bounds).collect();
-    if x_bounds.len() * 2 >= obs.len() && (!x_bounds.is_empty() || !y_bounds.is_empty()) {
-        let mut axis_conds = Vec::new();
-        if !x_bounds.is_empty() {
-            let l_lo = x_bounds.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
-            let l_hi = x_bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
-            let (last_min, last_max) = widen_range(l_lo, l_hi, 0.25, 20.0);
-            axis_conds.push(MapCondition::AxisBounds {
-                axis: AxisSelector::X,
-                first_min: None,
-                first_max: None,
+    let emit_axis_group = |bounds: &[(f64, f64)], axis: AxisSelector, out: &mut Vec<ConditionGroup>| {
+        if bounds.is_empty() {
+            return;
+        }
+        let f_lo = bounds.iter().map(|b| b.0).fold(f64::INFINITY, f64::min);
+        let f_hi = bounds.iter().map(|b| b.0).fold(f64::NEG_INFINITY, f64::max);
+        let l_lo = bounds.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
+        let l_hi = bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
+        let (first_min, first_max) = widen_range(f_lo, f_hi, 0.25, 20.0);
+        let (last_min, last_max) = widen_range(l_lo, l_hi, 0.25, 20.0);
+        out.push(ConditionGroup {
+            any_of: vec![MapCondition::AxisBounds {
+                axis,
+                first_min: Some(first_min.max(0.0)),
+                first_max: Some(first_max.max(first_min.max(0.0) + 10.0)),
                 last_min: Some(last_min.max(0.0)),
-                last_max: Some(last_max.max(last_min + 10.0)),
+                last_max: Some(last_max.max(last_min.max(0.0) + 10.0)),
+            }],
+        });
+        let all_asc = bounds.iter().all(|&(f, l)| l > f + 1e-6);
+        let all_desc = bounds.iter().all(|&(f, l)| f > l + 1e-6);
+        if all_asc {
+            out.push(ConditionGroup {
+                any_of: vec![MapCondition::AxisDirection {
+                    axis,
+                    direction: AxisDirectionKind::Ascending,
+                }],
+            });
+        } else if all_desc {
+            out.push(ConditionGroup {
+                any_of: vec![MapCondition::AxisDirection {
+                    axis,
+                    direction: AxisDirectionKind::Descending,
+                }],
             });
         }
-        if !y_bounds.is_empty() {
-            let l_lo = y_bounds.iter().map(|b| b.1).fold(f64::INFINITY, f64::min);
-            let l_hi = y_bounds.iter().map(|b| b.1).fold(f64::NEG_INFINITY, f64::max);
-            let (last_min, last_max) = widen_range(l_lo, l_hi, 0.25, 20.0);
-            axis_conds.push(MapCondition::AxisBounds {
-                axis: AxisSelector::Y,
-                first_min: None,
-                first_max: None,
-                last_min: Some(last_min.max(0.0)),
-                last_max: Some(last_max.max(last_min + 10.0)),
-            });
-        }
-        if !axis_conds.is_empty() {
-            condition_groups.push(ConditionGroup { any_of: axis_conds });
-        }
+    };
+    if x_bounds.len() * 2 >= obs.len() && !x_bounds.is_empty() {
+        emit_axis_group(&x_bounds, AxisSelector::X, &mut condition_groups);
+    }
+    if y_bounds.len() * 2 >= obs.len() && !y_bounds.is_empty() {
+        emit_axis_group(&y_bounds, AxisSelector::Y, &mut condition_groups);
     }
 
     let non_id: Vec<&MapObservation> = obs
@@ -323,11 +613,31 @@ fn build_cluster_rule(key: &ClusterKey, obs: &[&MapObservation], opts: &DistillO
             decimals,
             priority,
         },
+        ..Default::default()
     }
 }
 
 pub fn distill_rules_from_definitions(
     sources: &[(&Definitions, Option<&[u8]>)],
+    opts: &DistillOptions,
+) -> (MapClassifierDb, DistillReport) {
+    distill_rules_from_sources(
+        &sources.iter().map(|&(d, r)| (d, r, None)).collect::<Vec<_>>(),
+        opts,
+    )
+}
+
+/// Distills clean-room statistical rules using an explicit verified ECU family label
+/// per source when a partial or stock binary omits literal ASCII markers.
+pub fn distill_rules_with_explicit_families(
+    sources: &[(&Definitions, Option<&[u8]>, Option<&str>)],
+    opts: &DistillOptions,
+) -> (MapClassifierDb, DistillReport) {
+    distill_rules_from_sources(sources, opts)
+}
+
+fn distill_rules_from_sources(
+    sources: &[(&Definitions, Option<&[u8]>, Option<&str>)],
     opts: &DistillOptions,
 ) -> (MapClassifierDb, DistillReport) {
     let mut obs = Vec::new();
@@ -339,8 +649,35 @@ pub fn distill_rules_from_definitions(
         skipped_unmapped_role: 0,
     };
 
-    for (src_idx, &(defs, rom_opt)) in sources.iter().enumerate() {
-        let anchor = detect_family_anchor(rom_opt);
+    for (src_idx, &(defs, rom_opt, explicit_fam)) in sources.iter().enumerate() {
+        let anchor_profile = explicit_fam
+            .and_then(family_profile_for_name)
+            .or_else(|| rom_opt.and_then(family_profile_from_fingerprint));
+        let anchor = anchor_profile
+            .as_ref()
+            .map(|p| p.tag)
+            .or_else(|| detect_family_anchor(rom_opt));
+        let anchor_families = anchor_profile
+            .as_ref()
+            .map(|p| p.families.clone())
+            .unwrap_or_default();
+        let anchor_exclusions = anchor_profile
+            .as_ref()
+            .map(|p| p.exclusions.clone())
+            .unwrap_or_default();
+        let anchor_rom_sizes = anchor_profile
+            .as_ref()
+            .map(|p| p.rom_sizes.clone())
+            .unwrap_or_default();
+        let anchor_signature = anchor_profile
+            .as_ref()
+            .and_then(|p| p.signature.clone());
+        let anchor_arch = match &anchor_profile {
+            Some(p) => p.expected_arch,
+            None => rom_opt
+                .map(|r| detect_mcu_arch(r).arch)
+                .filter(|&a| a != HardwareMcuArch::Unknown),
+        };
         for m in &defs.maps {
             if m.rows * m.cols < 4 || m.rows > 128 || m.cols > 128 {
                 continue;
@@ -398,6 +735,11 @@ pub fn distill_rules_from_definitions(
             obs.push(MapObservation {
                 source_idx: src_idx,
                 anchor,
+                anchor_families: anchor_families.clone(),
+                anchor_exclusions: anchor_exclusions.clone(),
+                anchor_arch,
+                anchor_rom_sizes: anchor_rom_sizes.clone(),
+                anchor_signature: anchor_signature.clone(),
                 role,
                 is_curve,
                 cell_bits: bits,
@@ -444,38 +786,147 @@ pub fn distill_rules_from_definitions(
     }
 
     let min_sup = opts.min_support.max(1);
-    let mut by_anchor: BTreeMap<Option<&'static str>, Vec<MapRule>> = BTreeMap::new();
+    #[allow(clippy::type_complexity)]
+    let mut by_anchor: BTreeMap<
+        Option<&'static str>,
+        Vec<(
+            MapRule,
+            Vec<String>,
+            Vec<ConditionGroup>,
+            Option<HardwareMcuArch>,
+            Vec<usize>,
+            Option<SignatureSpec>,
+        )>,
+    > = BTreeMap::new();
+    let mut emitted_ids = BTreeSet::new();
+    let mut alloc_unique = |mut rule: MapRule| -> MapRule {
+        if !emitted_ids.insert(rule.id.clone()) {
+            let base = rule.id.clone();
+            let mut n = 2usize;
+            while !emitted_ids.insert(format!("{base}_{n}")) {
+                n += 1;
+            }
+            rule.id = format!("{base}_{n}");
+        }
+        rule
+    };
     for (k, items) in anchored_clusters {
         if items.len() >= min_sup {
-            by_anchor.entry(k.anchor).or_default().push(build_cluster_rule(&k, &items, opts));
+            let fams = items[0].anchor_families.clone();
+            let ex = items[0].anchor_exclusions.clone();
+            let arch = items[0].anchor_arch;
+            let rom_sizes = items[0].anchor_rom_sizes.clone();
+            let sig = items[0].anchor_signature.clone();
+            let rule = alloc_unique(build_cluster_rule(&k, &items, opts));
+            by_anchor
+                .entry(k.anchor)
+                .or_default()
+                .push((rule, fams, ex, arch, rom_sizes, sig));
         }
     }
     for (k, items) in generic_clusters {
         let src_count: BTreeSet<usize> = items.iter().map(|o| o.source_idx).collect();
         if items.len() >= min_sup.max(2) && (sources.len() == 1 || src_count.len() >= 2) {
-            by_anchor.entry(None).or_default().push(build_cluster_rule(&k, &items, opts));
+            let rule = alloc_unique(build_cluster_rule(&k, &items, opts));
+            by_anchor
+                .entry(None)
+                .or_default()
+                .push((rule, Vec::new(), Vec::new(), None, Vec::new(), None));
         }
     }
 
     let mut groups = Vec::new();
-    for (anchor_opt, mut rules) in by_anchor {
-        if rules.is_empty() {
+    for (anchor_opt, mut items) in by_anchor {
+        if items.is_empty() {
             continue;
         }
-        rules.sort_by(|a, b| b.proposal.priority.cmp(&a.proposal.priority).then(a.id.cmp(&b.id)));
+        items.sort_by(|a, b| {
+            b.0.proposal
+                .priority
+                .cmp(&a.0.proposal.priority)
+                .then(a.0.id.cmp(&b.0.id))
+        });
         if let Some(cap) = opts.max_rules_per_group {
             let limit = if anchor_opt.is_none() { cap.saturating_mul(2) } else { cap };
-            rules.truncate(limit);
+            items.truncate(limit);
         }
+        let sample_fams = items[0].1.clone();
+        let sample_ex = items[0].2.clone();
+        let sample_arch = items[0].3;
+        let sample_sizes = items[0].4.clone();
+        let sample_sig = items[0].5.clone();
+        let rules: Vec<MapRule> = items.into_iter().map(|(r, _, _, _, _, _)| r).collect();
         report.rules_generated += rules.len();
-        let (name, preconditions) = match anchor_opt {
-            Some(a) => (
-                format!("{} ({a})", opts.group_name),
-                vec![ConditionGroup { any_of: vec![MapCondition::RomAsciiContains(a.to_string())] }],
+        let (name, preconditions, exclusions, identity_requirement, specificity_tier) = match anchor_opt {
+            Some(a) => {
+                let mut pre = Vec::new();
+                if let Some(sig_spec) = sample_sig {
+                    pre.push(ConditionGroup {
+                        any_of: vec![MapCondition::Signature(sig_spec)],
+                    });
+                } else if sample_fams.is_empty() {
+                    let sig_spec = if a == "0261" || a == "0281" {
+                        SignatureSpec {
+                            mode: SignatureMatchMode::AnchoredPrefix,
+                            pattern: a.to_string(),
+                            min_len: Some(10),
+                            max_len: Some(10),
+                            ..Default::default()
+                        }
+                    } else {
+                        SignatureSpec {
+                            mode: SignatureMatchMode::AnchoredPrefix,
+                            pattern: a.to_string(),
+                            ..Default::default()
+                        }
+                    };
+                    pre.push(ConditionGroup {
+                        any_of: vec![MapCondition::Signature(sig_spec)],
+                    });
+                }
+                if !sample_fams.is_empty() {
+                    pre.push(ConditionGroup {
+                        any_of: vec![MapCondition::EcuFamily(sample_fams)],
+                    });
+                }
+                if let Some(arch) = sample_arch {
+                    pre.push(ConditionGroup {
+                        any_of: vec![MapCondition::McuArch(vec![arch])],
+                    });
+                }
+                if !sample_sizes.is_empty() {
+                    pre.push(ConditionGroup {
+                        any_of: vec![MapCondition::RomSize {
+                            min_bytes: None,
+                            max_bytes: None,
+                            exact_bytes: sample_sizes,
+                        }],
+                    });
+                }
+                (
+                    format!("{} ({a})", opts.group_name),
+                    pre,
+                    sample_ex,
+                    IdentityRequirement::FamilyLevel,
+                    Some(SpecificityTier::EcuFamily),
+                )
+            }
+            None => (
+                opts.group_name.clone(),
+                Vec::new(),
+                Vec::new(),
+                IdentityRequirement::StructuralOnly,
+                Some(SpecificityTier::GenericFallback),
             ),
-            None => (opts.group_name.clone(), Vec::new()),
         };
-        groups.push(RuleGroup { name, preconditions, rules });
+        groups.push(RuleGroup {
+            name,
+            preconditions,
+            exclusions,
+            identity_requirement,
+            specificity_tier,
+            rules,
+        });
     }
 
     (MapClassifierDb { schema_version: 1, groups }, report)
@@ -490,11 +941,9 @@ fn push_dedup_groups(dst: &mut Vec<RuleGroup>, src: &MapClassifierDb, seen: &mut
             .cloned()
             .collect();
         if !rules.is_empty() {
-            dst.push(RuleGroup {
-                name: grp.name.clone(),
-                preconditions: grp.preconditions.clone(),
-                rules,
-            });
+            let mut next = grp.clone();
+            next.rules = rules;
+            dst.push(next);
         }
     }
 }
@@ -516,14 +965,54 @@ pub fn merge_classifier_dbs(
     MapClassifierDb { schema_version: 1, groups }
 }
 
-pub fn load_merged_v3_db(custom_rules_json: Option<&str>) -> MapClassifierDb {
+pub fn load_merged_v3_db_with_diagnostics(
+    custom_rules_json: Option<&str>,
+) -> (MapClassifierDb, Option<String>) {
     let starter = MapClassifierDb::builtin_starter_db();
     let bundled = MapClassifierDb::builtin_v3_distilled_db();
-    let custom = custom_rules_json
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .and_then(|s| MapClassifierDb::from_json_str(s).ok());
-    merge_classifier_dbs(&starter, Some(&bundled), custom.as_ref())
+    let mut custom_err: Option<String> = None;
+    let custom = match custom_rules_json.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => match MapClassifierDb::from_json_str(raw) {
+            Ok(parsed) => {
+                let report = validate_classifier_db(&parsed);
+                if report.is_valid {
+                    Some(parsed)
+                } else {
+                    let details: Vec<String> = report
+                        .issues
+                        .iter()
+                        .take(3)
+                        .map(|i| match i.rule_id.as_deref() {
+                            Some(id) => format!("{}/{}: {}", i.group_name, id, i.message),
+                            None if !i.group_name.is_empty() => {
+                                format!("{}: {}", i.group_name, i.message)
+                            }
+                            None => i.message.clone(),
+                        })
+                        .collect();
+                    custom_err = Some(format!(
+                        "Ignored invalid custom rulepack (duplicates: {:?}): {}",
+                        report.duplicate_rule_ids,
+                        details.join("; ")
+                    ));
+                    None
+                }
+            }
+            Err(e) => {
+                custom_err = Some(format!("Ignored malformed custom rulepack JSON: {e}"));
+                None
+            }
+        },
+        None => None,
+    };
+    (
+        merge_classifier_dbs(&starter, Some(&bundled), custom.as_ref()),
+        custom_err,
+    )
+}
+
+pub fn load_merged_v3_db(custom_rules_json: Option<&str>) -> MapClassifierDb {
+    load_merged_v3_db_with_diagnostics(custom_rules_json).0
 }
 
 pub fn summarize_classifier_db(db: &MapClassifierDb) -> RulepackSummary {
@@ -552,6 +1041,7 @@ pub fn summarize_classifier_db(db: &MapClassifierDb) -> RulepackSummary {
         custom_rules,
         starter_rules,
         group_names,
+        custom_rules_error: None,
     }
 }
 
@@ -646,7 +1136,14 @@ mod tests {
             dtype: DType::U16,
             endian: Endian::Little,
             scaling: Scaling { equation: "X * 0.5 - 10".to_string(), unit: "deg".to_string(), decimals: 1 },
-            x_axis: Some(AxisDef { address: 0x400, length: 8, dtype: DType::U16, endian: Endian::Little, ..Default::default() }),
+            x_axis: Some(AxisDef {
+                address: 0x400,
+                length: 8,
+                dtype: DType::U16,
+                endian: Endian::Little,
+                provenance: kivi_defs::model::AxisProvenance::RomBacked,
+                ..Default::default()
+            }),
             kind: MapKind::Table,
             ..Default::default()
         }
@@ -722,7 +1219,9 @@ mod tests {
                         decimals: 0,
                         priority: 150,
                     },
+                    ..Default::default()
                 }],
+                ..Default::default()
             }],
         };
         let custom = MapClassifierDb {
@@ -743,7 +1242,9 @@ mod tests {
                         decimals: 1,
                         priority: 240,
                     },
+                    ..Default::default()
                 }],
+                ..Default::default()
             }],
         };
         let merged = merge_classifier_dbs(&starter, Some(&bundled), Some(&custom));
@@ -777,8 +1278,190 @@ mod tests {
             }
         }
         let default_db = MapClassifierDb::default_v3_db();
+        let starter = MapClassifierDb::builtin_starter_db();
+        assert!(
+            validate_classifier_db(&starter).is_valid,
+            "starter db validation issues: {:?}",
+            validate_classifier_db(&starter).issues
+        );
+        assert!(
+            validate_classifier_db(&bundled).is_valid,
+            "bundled V3 validation issues: {:?}",
+            validate_classifier_db(&bundled).issues
+        );
+        assert!(
+            validate_classifier_db(&default_db).is_valid,
+            "merged default V3 validation issues: {:?}",
+            validate_classifier_db(&default_db).issues
+        );
         let summary = summarize_classifier_db(&default_db);
         assert!(summary.bundled_v3_rules >= 50);
         assert!(summary.starter_rules >= 10);
+        assert!(summary.custom_rules_error.is_none());
+    }
+
+    #[test]
+    fn enforces_schema_version_and_surfaces_malformed_custom_rulepack_diagnostics() {
+        // 1. Supported schema_version == 1 passes validation and loads cleanly
+        let valid_custom_json = r#"{
+          "schema_version": 1,
+          "groups": [{
+            "name": "Custom Test",
+            "preconditions": [],
+            "rules": [{
+              "id": "custom_schema1_ok",
+              "description": "Valid v1 rule",
+              "condition_groups": [{ "any_of": [{ "kind": "IsCurve", "value": false }] }],
+              "proposal": { "role_name": "Suspected Fuel Custom", "category": "Fuel", "unit": "ms", "factor": 1.0, "offset": 0.0, "decimals": 1, "priority": 240 }
+            }]
+          }]
+        }"#;
+        let (db_ok, err_ok) = load_merged_v3_db_with_diagnostics(Some(valid_custom_json));
+        assert!(err_ok.is_none(), "expected no error for schema_version=1, got {err_ok:?}");
+        assert!(db_ok.groups.iter().any(|g| g.name == "Custom Test"));
+
+        // 2. Missing schema_version fails closed safely while preserving valid built-ins
+        let missing_version = r#"{ "groups": [] }"#;
+        let (db_missing, err_missing) = load_merged_v3_db_with_diagnostics(Some(missing_version));
+        assert!(err_missing.as_deref().is_some_and(|m| m.contains("schema_version")));
+        assert!(db_missing.groups.iter().any(|g| g.name.contains("V3")));
+
+        // 3. Unsupported schema_version (0 and 2) fail validator and surface diagnostic
+        for bad_ver in [0u32, 2u32] {
+            let unsupported = format!(r#"{{ "schema_version": {bad_ver}, "groups": [] }}"#);
+            let parsed = MapClassifierDb::from_json_str(&unsupported).unwrap();
+            let rep = validate_classifier_db(&parsed);
+            assert!(!rep.is_valid);
+            assert!(rep.issues.iter().any(|i| i.message.contains("Unsupported rulepack schema_version")));
+
+            let (db_bad, err_bad) = load_merged_v3_db_with_diagnostics(Some(&unsupported));
+            assert!(err_bad.as_deref().is_some_and(|m| m.contains("schema_version")));
+            assert!(db_bad.groups.iter().any(|g| g.name.contains("V3")));
+        }
+
+        // 4. Malformed persisted JSON preserves built-ins and surfaces parse diagnostic
+        let (db_malformed, err_malformed) = load_merged_v3_db_with_diagnostics(Some("{corrupt json"));
+        assert!(err_malformed.as_deref().is_some_and(|m| m.contains("malformed custom rulepack JSON")));
+        assert!(db_malformed.groups.iter().any(|g| g.name == "Builtin Generic ECU Heuristics"));
+    }
+
+    #[test]
+    #[ignore = "Requires read-only local ECU_MASTER_DB corpus for rulepack verification"]
+    fn verify_and_inspect_phase2_corpus_distilled_groups() {
+        let ecu_db = std::env::var("ECU_MASTER_DB")
+            .expect("Set ECU_MASTER_DB to run ignored rulepack verification");
+        let ecu_root = std::path::Path::new(&ecu_db);
+        let pairs: Vec<(&str, &str, &str, &str)> = vec![
+            (
+                "Honda PGM-FI / Keihin",
+                "01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MGZ-A03.bin",
+                "01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MGZ.xdf",
+                "xdf",
+            ),
+            (
+                "Honda PGM-FI / Keihin",
+                "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL-D01.bin",
+                "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL.xdf",
+                "xdf",
+            ),
+            (
+                "Honda PGM-FI / Keihin",
+                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
+                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+                "xdf",
+            ),
+            (
+                "BMW MS42",
+                "02_CARS/BMW/SIEMENS_MS42/Siemens_MS42_0110C6_E36Z3_M52TUB20_EU3.bin",
+                "02_CARS/BMW/SIEMENS_MS42/Siemens_MS42_0110C6_ENG_512K_v1.3.xdf",
+                "xdf",
+            ),
+            (
+                "BMW MSS54",
+                "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211323002501J469 (US 6MT heated DMTL).bin",
+                "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/hw2801_V4_Complete.xdf",
+                "xdf",
+            ),
+            (
+                "BMW MEVD17",
+                "02_CARS/BMW/BMW_F_SERIES_N55_S55_N13_MEVD17/00000D07596401_original.bin",
+                "02_CARS/BMW/BMW_F_SERIES_N55_S55_N13_MEVD17/00000D07596401.xdf",
+                "xdf",
+            ),
+            (
+                "Bosch EDC16U34",
+                "02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Octavia 2.0TDI 140HP 03G906021AN  03G906021TC 393521.ori",
+                "02_CARS/VAG_AUDI_VOLKSWAGEN/PASSAT_1_9TDI_EDC16U34_WINOLS/PassatMaps.kp",
+                "kp",
+            ),
+            (
+                "Bosch EDC16U31",
+                "02_CARS/BMW/EDC16_320D_330XD/BMW EDC16.hex",
+                "02_CARS/BMW/EDC16_320D_330XD/BMW EDC16.A2L",
+                "a2l_hex",
+            ),
+            (
+                "GM P01 (512K)",
+                "02_CARS/MULTI_BRAND_COMMUNITY_TUNES/12212156_1G1YY22G6X5111143.bin",
+                "02_CARS/MULTI_BRAND_COMMUNITY_TUNES/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
+                "xdf",
+            ),
+            (
+                "GM P59 (1M)",
+                "02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/2004 5.3L L59 DBW 4L60E 4x4 Flex Fuel 12587603 OS STOCK.bin",
+                "02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/No Password - 12587603_release.xdf",
+                "xdf",
+            ),
+        ];
+        let mut loaded: Vec<(Definitions, Vec<u8>, &'static str)> = Vec::new();
+        for &(fam, bp_rel, dp_rel, kind) in &pairs {
+            let bp = ecu_root.join(bp_rel);
+            let dp = ecu_root.join(dp_rel);
+            let def_bytes = std::fs::read(&dp).expect("corpus def readable");
+            let (rom, defs) = if kind == "a2l_hex" {
+                let hex_str = std::fs::read_to_string(&bp).expect("corpus hex readable");
+                let ingested = kivi_core::hex_ingest::ingest_hex_text(&hex_str, 0xFF).expect("hex ingest");
+                let a2l_str = String::from_utf8_lossy(&def_bytes);
+                let doc = crate::a2l_parse::parse_a2l(&a2l_str).expect("a2l parse");
+                let d = a2l_to_definitions(&doc, Some(ingested.bytes.len()));
+                (ingested.bytes, d)
+            } else {
+                let r = std::fs::read(&bp).expect("corpus bin readable");
+                let d = if kind == "kp" {
+                    kp_to_definitions(&def_bytes).expect("kp parse")
+                } else {
+                    kivi_defs::parse_xdf_full_bytes(&def_bytes).expect("xdf parse")
+                };
+                (r, d)
+            };
+            eprintln!("LOADED {fam}: tables={} rom_bytes={}", defs.maps.len(), rom.len());
+            loaded.push((defs, rom, fam));
+        }
+        let src_refs: Vec<(&Definitions, Option<&[u8]>, Option<&str>)> = loaded
+            .iter()
+            .map(|(d, r, f)| (d, Some(r.as_slice()), Some(*f)))
+            .collect();
+        let opts = DistillOptions {
+            group_name: "Distilled ECU Rulepack V3".to_string(),
+            min_support: 1,
+            base_priority: 155,
+            include_curves: true,
+            include_generic_cross_family: false,
+            max_rules_per_group: Some(16),
+        };
+        let (db, report) = distill_rules_with_explicit_families(&src_refs, &opts);
+        let val = validate_classifier_db(&db);
+        assert!(val.is_valid, "validation failed: {:?}", val.issues);
+        eprintln!("DISTILL REPORT: {:?} groups={}", report, db.groups.len());
+        for g in &db.groups {
+            eprintln!("  GROUP {} rules={}", g.name, g.rules.len());
+        }
+        if let Ok(out_path) = std::env::var("KIVI_DUMP_PHASE2_RULES_PATH") {
+            let out_json = serde_json::to_string_pretty(&db.groups).unwrap();
+            if let Some(parent) = std::path::Path::new(&out_path).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&out_path, out_json).unwrap();
+        }
     }
 }

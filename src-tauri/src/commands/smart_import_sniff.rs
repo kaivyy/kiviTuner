@@ -1,5 +1,5 @@
 use super::{SmartFileCategory, SmartFileKind};
-use kivi_core::hex_ingest::{sniff_valid_hex_or_srec, FirmwareFormat};
+use kivi_core::hex_ingest::{detect_format, sniff_valid_hex_or_srec, FirmwareFormat};
 use kivi_formats::ols_project::parse_ols;
 use kivi_formats::phf::looks_like_ford_phf;
 use kivi_scanner::kp_parse::parse_kp_any;
@@ -129,6 +129,13 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             SmartFileKind::OlsProject,
             0.99,
             "Matched OLS binary project signature".to_string(),
+        );
+    }
+    if bytes.starts_with(b"PK\x03\x04") {
+        return (
+            SmartFileKind::Unknown,
+            0.99,
+            "Compressed ZIP archive — extract contents before loading as an ECU ROM".to_string(),
         );
     }
     if looks_like_ford_phf(bytes) {
@@ -350,11 +357,24 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             0.85,
             "Identified kiviTuner project file by extension".to_string(),
         ),
-        "hex" | "s19" | "s28" | "s37" | "srec" | "mot" => (
-            SmartFileKind::HexSrec,
-            0.78,
-            "Identified text firmware container by extension".to_string(),
-        ),
+        "hex" | "s19" | "s28" | "s37" | "srec" | "mot" => {
+            if matches!(detect_format(bytes), FirmwareFormat::RawBinary) {
+                (
+                    SmartFileKind::RawBinary,
+                    0.90,
+                    format!(
+                        "Raw ROM binary payload inside .{ext} file ({} bytes)",
+                        bytes.len()
+                    ),
+                )
+            } else {
+                (
+                    SmartFileKind::HexSrec,
+                    0.78,
+                    "Identified text firmware container by extension".to_string(),
+                )
+            }
+        }
         "ini" => (
             SmartFileKind::EcuIni,
             0.75,

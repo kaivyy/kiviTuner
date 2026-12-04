@@ -460,6 +460,16 @@ impl EcuIdentificationParser {
 
 /// Security Access Attempt Counter & Anti-Lockout Penalty Timer Watchdog.
 /// Prevents bricking or permanent lockout of ECU bootloader when wrong seed-keys are tried.
+///
+/// ## Integration Status & OEM Variance Audit
+///
+/// Standalone host-side model only (not auto-wired into `UdsHardwareKernelSession` yet):
+/// - Default thresholds (`max_allowed_attempts = 3`, `lockout_penalty_ms = 600_000`) reflect
+///   one common UDS baseline, whereas real ECUs vary by OEM/variant (2..5 attempts, 10s..15min
+///   timers, or ignition-cycle resets), and `current_time_ms: u32` assumes monotonic elapsed millis.
+/// - Meanwhile `UdsHardwareKernelSession` aborts immediately on any `0x35`/`0x36`/`0x37` NRC
+///   without automatic key retry loops. Before wiring host cooldown persistence into live sessions,
+///   per-profile attempt limits and monotonic timing must be calibrated cleanly.
 pub struct SecurityLockoutWatchdog {
     pub failed_attempts: usize,
     pub max_allowed_attempts: usize,

@@ -840,7 +840,9 @@ impl DamosDocument {
         fallback_endian: Option<kivi_core::types::Endian>,
     ) -> kivi_defs::model::Definitions {
         use kivi_core::types::Endian;
-        use kivi_defs::model::{AxisDef, AxisSource, Definitions, MapDef, MapKind, Scaling};
+        use kivi_defs::model::{
+            AxisDef, AxisProvenance, AxisSource, Definitions, MapDef, MapKind, Scaling,
+        };
         use std::collections::HashMap;
 
         let resolved_endian = self
@@ -909,7 +911,16 @@ impl DamosDocument {
                 endian: resolved_endian,
                 scaling: scaling_from_idx(conv_idx.or(sst.z_conv_idx)),
                 values: Vec::new(),
-                source: AxisSource::InternalPure,
+                source: if bp_addr > 0 {
+                    AxisSource::InternalPure
+                } else {
+                    AxisSource::External
+                },
+                provenance: if bp_addr > 0 {
+                    AxisProvenance::RomBacked
+                } else {
+                    AxisProvenance::Missing
+                },
                 ..Default::default()
             })
         };
@@ -927,7 +938,16 @@ impl DamosDocument {
                 endian: resolved_endian,
                 scaling: scaling_from_idx(conv_idx),
                 values: Vec::new(),
-                source: AxisSource::InternalPure,
+                source: if addr > 0 {
+                    AxisSource::InternalPure
+                } else {
+                    AxisSource::External
+                },
+                provenance: if addr > 0 {
+                    AxisProvenance::RomBacked
+                } else {
+                    AxisProvenance::Missing
+                },
                 ..Default::default()
             }
         };

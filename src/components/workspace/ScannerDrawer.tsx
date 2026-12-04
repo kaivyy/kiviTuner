@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus, Radar, Search, X } from 'lucide-react';
 import type {
   DetectedMapCandidate,
@@ -25,10 +25,17 @@ import {
 } from '../../lib/bridge/scannerV3Bridge';
 import { bridgeGetWorkspaceMaps } from '../../lib/bridge/windowBridge';
 import { downloadBlob, downloadTextFile } from '../../lib/exportHelpers';
+import type { MapConfirmationReport } from '../../lib/confidenceProvenanceContract.ts';
+import {
+  isAcceptedClassification,
+  isConflictOrAmbiguousClassification,
+} from '../../lib/ruleMatchingContract';
 import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
 import { BlindV3SummaryBar } from './BlindV3SummaryBar';
+import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../common/EvidenceProvenanceDrawer';
+import { filterBlindScanResults } from './scannerBlindFilter.ts';
 import { useMapStore } from '../../stores/useMapStore';
 
 type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
@@ -36,6 +43,7 @@ type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
 interface ClassifiedBlindResult {
   table: BlindTable;
   classification: MapClassification | null;
+  confirmation?: MapConfirmationReport | null;
 }
 
 interface ScannerDrawerProps {
@@ -94,11 +102,16 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const activeDocId = useMapStore((s) => s.activeDocId);
   const romSize = useMapStore((s) => s.romSize);
   const romRevision = useMapStore((s) => s.romRevision);
+  const executionMode = useMapStore((s) => s.executionMode);
   const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
   const [isBlindRunning, setIsBlindRunning] = useState(false);
   const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
   const [blindResults, setBlindResults] = useState<ClassifiedBlindResult[]>([]);
   const [blindV3Report, setBlindV3Report] = useState<BlindAutoWorkspaceReport | null>(null);
+  const [scanSnapshotRev, setScanSnapshotRev] = useState<{
+    docId: string | null;
+    romRevision: number;
+  } | null>(null);
   const [rulepackSummary, setRulepackSummary] = useState<RulepackSummaryDto | null>(null);
   const [blindNotice, setBlindNotice] = useState<string | null>(null);
   const [blindError, setBlindError] = useState<string | null>(null);
@@ -106,6 +119,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
   const [blindSearchQuery, setBlindSearchQuery] = useState('');
   const [visibleBlindCount, setVisibleBlindCount] = useState(150);
+  const [expandedBlindKey, setExpandedBlindKey] = useState<string | null>(null);
   const blindSeqRef = useRef(0);
   const blindRomRef = useRef({ activeDocId, romSize, romRevision });
   blindRomRef.current = { activeDocId, romSize, romRevision };
@@ -117,25 +131,46 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     setBlindProgress(null);
     setBlindResults([]);
     setBlindV3Report(null);
+    setScanSnapshotRev(null);
     setBlindNotice(null);
     setBlindError(null);
     setVisibleBlindCount(150);
-  }, [activeDocId, romSize, hasRomData]);
+    setExpandedBlindKey(null);
+  }, [activeDocId, romSize, romRevision, hasRomData]);
 
   useEffect(() => {
     setVisibleBlindCount(150);
   }, [blindDimFilter, blindSearchQuery]);
 
   const isReportRevisionStale =
-    blindV3Report !== null && blindV3Report.rom_revision !== romRevision;
+    blindV3Report !== null &&
+    (blindV3Report.is_stale ||
+      (scanSnapshotRev !== null
+        ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
+        : blindV3Report.rom_revision !== romRevision));
+
+  const filteredBlindResults = useMemo(
+    () => filterBlindScanResults(blindResults, blindDimFilter, blindSearchQuery),
+    [blindResults, blindDimFilter, blindSearchQuery]
+  );
 
   useEffect(() => {
     if (!isDesktop || !isOpen) return;
+    let cancelled = false;
     void bridgeGetBlindRulepackSummary()
       .then((res) => {
-        if (res) setRulepackSummary(res);
+        if (!cancelled && res) setRulepackSummary(res);
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (!cancelled) {
+          const msg = err instanceof Error ? err.message : String(err);
+          console.warn('Failed to load Blind V3 rulepack summary:', msg);
+          setBlindNotice(`Rulepack metadata unavailable: ${msg}`);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [isDesktop, isOpen]);
 
   useEffect(() => {
@@ -207,6 +242,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
         setBlindError('ROM changed while Blind V3 was running; results belong to the previous ROM.');
       }
       setBlindV3Report(report);
+      setScanSnapshotRev({ docId: expectedDoc, romRevision: expectedRevision });
       setBlindResults(report.core.tables);
       setBlindProgress({
         stage: 'complete',
@@ -236,10 +272,14 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       setBlindError('ROM changed after this scan completed. Run Blind V3 again before loading into Map Explorer.');
       return;
     }
+    const seq = blindSeqRef.current;
+    const expectedDoc = activeDocId;
     setBlindError(null);
     try {
       const added = await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
+      if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
       const wsMaps = added !== null ? await bridgeGetWorkspaceMaps() : null;
+      if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
       if (wsMaps && wsMaps.length > 0) {
         if (onSyncBackendMaps) {
           onSyncBackendMaps(wsMaps, true);
@@ -248,6 +288,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
           useMapStore.getState().selectMap(wsMaps[0].id);
         }
         await useMapStore.getState().refreshSafetyOverview();
+        void useMapStore.getState().verifyChecksum();
+        if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
         setBlindNotice(
           `Synced ${added ?? wsMaps.length} Blind V3 item(s) (${wsMaps.length} total in Map Explorer, incl. limiters/DTCs).`
         );
@@ -257,7 +299,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
       onAddMaps(mapped, true);
       setBlindNotice(`Loaded ${mapped.length} Blind V3 map(s) into Map Explorer.`);
     } catch (err) {
-      setBlindError(err instanceof Error ? err.message : String(err));
+      if (seq === blindSeqRef.current) {
+        setBlindError(err instanceof Error ? err.message : String(err));
+      }
     }
   };
 
@@ -526,30 +570,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                     <button
                       type="button"
                       data-testid="btn-import-visible-blind"
+                      disabled={isReportRevisionStale || filteredBlindResults.length === 0}
                       onClick={() => {
-                        const q = blindSearchQuery.trim().toLowerCase();
-                        const visible = blindResults.filter((r) => {
-                          const dimOk =
-                            blindDimFilter === 'all'
-                              ? true
-                              : blindDimFilter === '1d'
-                                ? Boolean(r.table.is_curve || r.table.rows <= 1)
-                                : !r.table.is_curve && r.table.rows > 1;
-                          if (!dimOk) return false;
-                          if (!q) return true;
-                          const hex = `0x${r.table.address.toString(16).toLowerCase()}`;
-                          const role = r.classification?.role_name.toLowerCase() ?? '';
-                          const cat = r.classification?.category.toLowerCase() ?? '';
-                          const lbl = r.table.label.toLowerCase();
-                          return hex.includes(q) || role.includes(q) || cat.includes(q) || lbl.includes(q);
-                        });
-                        const mapped = visible.map((r, i) => blindTableToMapDef(r, i));
+                        if (isReportRevisionStale) {
+                          setBlindError('ROM changed after this scan completed. Run Blind V3 again before importing maps.');
+                          return;
+                        }
+                        const mapped = filteredBlindResults.map((r, i) => blindTableToMapDef(r, i));
                         onAddMaps(mapped, true);
                       }}
-                      className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                      className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Plus className="h-3 w-3 shrink-0" />
-                      <span>Import Visible Tables to Explorer</span>
+                      <span>Import Filtered Tables to Explorer ({filteredBlindResults.length})</span>
                     </button>
                   )}
                 </>
@@ -612,23 +645,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               <p>Run Multi-Brand Auto-Scan to discover 2D maps and 1D curves without an XDF.</p>
             </div>
           ) : (() => {
-            const q = blindSearchQuery.trim().toLowerCase();
-            const filtered = blindResults.filter((entry) => {
-              const dimOk =
-                blindDimFilter === 'all'
-                  ? true
-                  : blindDimFilter === '1d'
-                    ? Boolean(entry.table.is_curve || entry.table.rows <= 1)
-                    : !entry.table.is_curve && entry.table.rows > 1;
-              if (!dimOk) return false;
-              if (!q) return true;
-              const hex = `0x${entry.table.address.toString(16).toLowerCase()}`;
-              const role = entry.classification?.role_name.toLowerCase() ?? '';
-              const cat = entry.classification?.category.toLowerCase() ?? '';
-              const lbl = entry.table.label.toLowerCase();
-              return hex.includes(q) || role.includes(q) || cat.includes(q) || lbl.includes(q);
-            });
-            const displayed = filtered.slice(0, visibleBlindCount);
+            const displayed = filteredBlindResults.slice(0, visibleBlindCount);
             return (
               <>
                 {displayed.map((entry, idx) => {
@@ -637,8 +654,20 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 ? 'f32'
                 : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
               const addrHex = t.address.toString(16).toUpperCase();
+              const acceptedCls = isAcceptedClassification(entry.classification) ? entry.classification : null;
+              const isConflictOrAmbig = isConflictOrAmbiguousClassification(entry.classification);
+              const conflictStatus = entry.classification?.status;
+              const competingIds = entry.classification?.competing_rule_ids ?? [];
+              const conflictTip = entry.classification
+                ? [
+                    entry.classification.rationale,
+                    competingIds.length > 0 ? `Competing rules: ${competingIds.join(', ')}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' | ')
+                : undefined;
               const label =
-                entry.classification?.role_name ??
+                acceptedCls?.role_name ??
                 (t.is_curve || t.rows <= 1
                   ? `${t.cols}-pt ${dtypeBadge.toUpperCase()} Curve (0x${addrHex})`
                   : `${t.rows}x${t.cols} ${dtypeBadge.toUpperCase()} Map (0x${addrHex})`);
@@ -665,16 +694,31 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                   className="rounded-md border border-kiviBorder bg-kiviBg p-2.5 text-xs hover:border-kiviAccent/50"
                 >
                   <div className="mb-1 flex items-start justify-between gap-1">
-                    <span className="truncate text-[11px] font-semibold text-kiviInk" title={entry.classification?.rationale}>
+                    <span className="truncate text-[11px] font-semibold text-kiviInk" title={conflictTip ?? acceptedCls?.rationale}>
                       {label}
                     </span>
                     <div className="flex shrink-0 items-center gap-1">
-                      {entry.classification?.unit && (
+                      {isConflictOrAmbig && (
+                        <span
+                          className={
+                            conflictStatus === 'conflict'
+                              ? 'rounded border border-red-500/50 bg-red-500/15 px-1 py-0.5 text-[9px] font-semibold text-red-400'
+                              : 'rounded border border-amber-500/50 bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-400'
+                          }
+                          title={conflictTip}
+                        >
+                          {conflictStatus === 'conflict' ? 'Conflict' : 'Ambiguous'}
+                        </span>
+                      )}
+                      {entry.confirmation && (
+                        <MapConfirmationBadge outcome={entry.confirmation.outcome} compact />
+                      )}
+                      {acceptedCls?.unit && (
                         <span
                           className="rounded border border-kiviAccent/30 bg-kiviAccent/10 px-1 py-0.5 text-[9px] text-kiviAccent tabular-nums"
-                          title={entry.classification.rationale || `Category: ${entry.classification.category}`}
+                          title={acceptedCls.rationale || `Category: ${acceptedCls.category}`}
                         >
-                          {entry.classification.unit}
+                          {acceptedCls.unit}
                         </span>
                       )}
                       <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
@@ -688,15 +732,26 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                   <div className="mb-2 text-[10px] text-kiviMuted tabular-nums">
                     0x{t.address.toString(16).toUpperCase()} | {t.rows}x{t.cols} | {dtypeBadge}{' '}
                     {t.little_endian ? 'LE' : 'BE'} | [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
-                    {entry.classification ? ` | ${entry.classification.category}` : ''}
+                    {acceptedCls
+                      ? ` | ${acceptedCls.category}`
+                      : isConflictOrAmbig && entry.classification
+                        ? ` | ${entry.classification.category}`
+                        : ''}
                     {axisHint ? ` | ${axisHint}` : ''}
                   </div>
                   <div className="flex gap-1.5">
                     {onAddMaps && (
                       <button
                         type="button"
-                        onClick={() => onAddMaps([blindTableToMapDef(entry, idx)], true)}
-                        className="flex-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+                        disabled={isReportRevisionStale}
+                        onClick={() => {
+                          if (isReportRevisionStale) {
+                            setBlindError('ROM changed after this scan completed. Run Blind V3 again before adding maps.');
+                            return;
+                          }
+                          onAddMaps([blindTableToMapDef(entry, idx)], true);
+                        }}
+                        className="flex-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         Add Map
                       </button>
@@ -709,18 +764,43 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                           t.address + t.rows * t.cols * Math.max(1, Math.floor(t.cell_bits / 8))
                         )
                       }
-                      className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk"
+                      className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
                     >
                       Waveform
                     </button>
+                    {entry.confirmation && (
+                      <button
+                        type="button"
+                        data-testid={`btn-blind-provenance-${idx}`}
+                        aria-expanded={expandedBlindKey === `blind-${t.address}-${idx}`}
+                        onClick={() =>
+                          setExpandedBlindKey((prev) =>
+                            prev === `blind-${t.address}-${idx}` ? null : `blind-${t.address}-${idx}`
+                          )
+                        }
+                        className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviInk hover:border-kiviAccent/60 hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                      >
+                        {expandedBlindKey === `blind-${t.address}-${idx}` ? 'Hide' : 'Provenance'}
+                      </button>
+                    )}
                   </div>
+                  {entry.confirmation && expandedBlindKey === `blind-${t.address}-${idx}` && (
+                    <div className="mt-2">
+                      <EvidenceProvenanceDrawer
+                        title={label}
+                        subtitle={`0x${addrHex} (${t.rows}x${t.cols})`}
+                        mapReport={entry.confirmation}
+                        executionMode={executionMode}
+                      />
+                    </div>
+                  )}
                 </div>
               );
                 })}
-                {filtered.length > displayed.length && (
+                {filteredBlindResults.length > displayed.length && (
                   <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[10px] text-kiviSecondary">
                     <span className="tabular-nums">
-                      Showing {displayed.length} of {filtered.length}
+                      Showing {displayed.length} of {filteredBlindResults.length}
                     </span>
                     <div className="flex gap-1.5">
                       <button
@@ -732,7 +812,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                       </button>
                       <button
                         type="button"
-                        onClick={() => setVisibleBlindCount(filtered.length)}
+                        onClick={() => setVisibleBlindCount(filteredBlindResults.length)}
                         className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/25"
                       >
                         Show All

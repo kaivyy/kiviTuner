@@ -1,0 +1,5158 @@
+{
+  "schema_version": 1,
+  "wildcard_vectors": [
+    {
+      "pattern": "",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32990 48L*",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32990$48*",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32990-**",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32*",
+      "expected_valid": false
+    },
+    {
+      "pattern": "A*????????",
+      "expected_valid": false
+    },
+    {
+      "pattern": "329*-48L20",
+      "expected_valid": false
+    },
+    {
+      "pattern": "*32990-48L",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32?90-48L20",
+      "expected_valid": false
+    },
+    {
+      "pattern": "32990-48L*",
+      "expected_valid": true
+    },
+    {
+      "pattern": "32990-48L??",
+      "expected_valid": true
+    },
+    {
+      "pattern": "32990-48L??-EU",
+      "expected_valid": true
+    },
+    {
+      "pattern": "EDC17CP*",
+      "expected_valid": true
+    },
+    {
+      "pattern": "ABC*DEF",
+      "expected_valid": true
+    },
+    {
+      "pattern": "K64*208",
+      "expected_valid": true
+    }
+  ],
+  "signature_vectors": [
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": ""
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "MS43"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "A\tB",
+        "normalize_whitespace": false
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "   ",
+        "normalize_whitespace": true
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "anchored_prefix",
+        "pattern": "32990-"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "anchored_suffix",
+        "pattern": "-N01"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "explicit_wildcard",
+        "pattern": "32990-48L*"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "explicit_wildcard",
+        "pattern": "*32990*"
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "binary_pattern",
+        "pattern": "48 89 ?? 24"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "binary_pattern",
+        "pattern": "A B ?? C"
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "binary_pattern",
+        "pattern": "48 ??"
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "binary_pattern",
+        "pattern": "ZZ 12"
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "contextual",
+        "pattern": "32990-",
+        "primary_mode": "anchored_prefix",
+        "context_patterns": []
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "contextual",
+        "pattern": "32990-",
+        "primary_mode": "contextual",
+        "context_patterns": [
+          {
+            "mode": "exact_token",
+            "pattern": "DENSO"
+          }
+        ]
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "contextual",
+        "pattern": "32990-",
+        "primary_mode": "anchored_prefix",
+        "context_patterns": [
+          {
+            "mode": "exact_token",
+            "pattern": "DENSO"
+          }
+        ],
+        "context_window_bytes": 64
+      },
+      "expected_valid": true
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "ABC",
+        "min_occurrences": 0
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "ABC",
+        "min_len": 10,
+        "max_len": 4
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "ABC",
+        "addr_min": 512,
+        "addr_max": 256
+      },
+      "expected_valid": false
+    },
+    {
+      "spec": {
+        "mode": "exact_token",
+        "pattern": "A"
+      },
+      "expected_valid": false
+    }
+  ],
+  "validation_vectors": [
+    {
+      "name": "schema_v1_valid",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r1",
+                "description": "r1",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [],
+        "issue_count": 0
+      }
+    },
+    {
+      "name": "schema_v0_rejected",
+      "db": {
+        "schema_version": 0,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r1",
+                "description": "r1",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r1"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "schema_v2_rejected",
+      "db": {
+        "schema_version": 2,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r1",
+                "description": "r1",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r1"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "schema_v99_rejected",
+      "db": {
+        "schema_version": 99,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r1",
+                "description": "r1",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r1"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "duplicate_rule_ids",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "dup",
+                "description": "dup",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "dup",
+                "description": "dup",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": true
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [
+          "dup"
+        ],
+        "rejected_rule_ids": [
+          "dup"
+        ],
+        "issue_count": 2
+      }
+    },
+    {
+      "name": "empty_any_of_in_rule",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_empty",
+                "description": "r_empty",
+                "condition_groups": [
+                  {
+                    "any_of": []
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r_empty"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "empty_any_of_paths",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_path",
+                "description": "r_path",
+                "condition_groups": [],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "any_of_paths": [
+                  []
+                ]
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r_path"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "empty_group_rules_list",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "EmptyGrp",
+            "preconditions": [],
+            "rules": [],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": true,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [],
+        "issue_count": 0
+      }
+    },
+    {
+      "name": "contradictory_is_curve",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_curve",
+                "description": "bad_curve",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": true
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_curve"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "contradictory_float_16bit",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_float",
+                "description": "bad_float",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "FloatData",
+                        "value": {
+                          "is_float": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_float"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "excluded_required_family",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_fam",
+                "description": "bad_fam",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuFamily",
+                        "value": [
+                          "Bosch ME7"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "exclusions": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuFamily",
+                        "value": [
+                          "Bosch ME7"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "identity_requirement": "family_level"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_fam"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "incoherent_tier_exact_variant",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_tier",
+                "description": "bad_tier",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "identity_requirement": "structural_only",
+                "specificity_tier": "exact_variant"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_tier"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "unknown_mcu_arch_rejected",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_arch",
+                "description": "bad_arch",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "McuArch",
+                        "value": [
+                          "unknown"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_arch"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "inverted_axis_and_addr_and_rom_size",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "bad_axis",
+                "description": "bad_axis",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisBounds",
+                        "value": {
+                          "axis": "X",
+                          "first_min": 500.0,
+                          "first_max": 100.0
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "bad_addr",
+                "description": "bad_addr",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AddressRange",
+                        "value": {
+                          "min_addr": 512,
+                          "max_addr": 256
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "bad_rom",
+                "description": "bad_rom",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomSize",
+                        "value": {
+                          "min_bytes": 1024,
+                          "max_bytes": 512,
+                          "exact_bytes": []
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "bad_addr",
+          "bad_axis",
+          "bad_rom"
+        ],
+        "issue_count": 3
+      }
+    },
+    {
+      "name": "empty_group_precondition_any_of",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "BadGrp",
+            "preconditions": [
+              {
+                "any_of": []
+              }
+            ],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "r_in_bad_grp",
+                "description": "r",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r_in_bad_grp"
+        ],
+        "issue_count": 2
+      }
+    },
+    {
+      "name": "incoherent_ecu_family_tier_without_family_req",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "BadFamTier",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "r_bad_fam_tier",
+                "description": "r",
+                "specificity_tier": "ecu_family",
+                "identity_requirement": "structural_only",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r_bad_fam_tier"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "rule_without_conditions_or_paths",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "NoCondGrp",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "r_no_conds",
+                "description": "empty",
+                "condition_groups": [],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [
+          "r_no_conds"
+        ],
+        "issue_count": 1
+      }
+    },
+    {
+      "name": "empty_rule_id_rejected",
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "EmptyIdGrp",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "  ",
+                "description": "blank",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "is_valid": false,
+        "duplicate_rule_ids": [],
+        "rejected_rule_ids": [],
+        "issue_count": 1
+      }
+    }
+  ],
+  "evaluation_vectors": [
+    {
+      "name": "flat_table_identity_conflict",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "conflict",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": [
+          "Honda vs Suzuki conflict"
+        ]
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Builtin Generic ECU Heuristics",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "generic_fallback",
+                "description": "generic_fallback",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 100.0,
+        "matrix": [
+          [
+            100.0,
+            100.0
+          ],
+          [
+            100.0,
+            100.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": true,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "conflict",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "conflict",
+        "rule_id": "ecu_identity_conflict",
+        "specificity_tier": "exact_ecu_identity",
+        "is_proposal": false,
+        "is_accepted": false,
+        "conflicts": [
+          "Honda vs Suzuki conflict"
+        ],
+        "competing_rule_ids": []
+      }
+    },
+    {
+      "name": "flat_table_builtin_confirmed",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Builtin Generic ECU Heuristics",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "generic_fallback",
+                "description": "generic_fallback",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 255.0,
+        "raw_max": 255.0,
+        "matrix": [
+          [
+            255.0,
+            255.0
+          ],
+          [
+            255.0,
+            255.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": true,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "flat_unused_table",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "flat_table_builtin_unknown",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Builtin Generic ECU Heuristics",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "generic_fallback",
+                "description": "generic_fallback",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 0.0,
+        "raw_max": 0.0,
+        "matrix": [
+          [
+            0.0,
+            0.0
+          ],
+          [
+            0.0,
+            0.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": true,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "flat_unused_table",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "flat_table_non_builtin_db",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Custom Group",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "custom_flat_ok",
+                "description": "custom_flat_ok",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Custom",
+                  "category": "Cat",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 110
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 42.0,
+        "raw_max": 42.0,
+        "matrix": [
+          [
+            42.0,
+            42.0
+          ],
+          [
+            42.0,
+            42.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": true,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "custom_flat_ok",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "normal_table_identity_conflict",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "conflict",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": [
+          "Dual OEM markers"
+        ]
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "G",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_any",
+                "description": "r_any",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "conflict",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "conflict",
+        "rule_id": "ecu_identity_conflict",
+        "specificity_tier": "exact_ecu_identity",
+        "is_proposal": false,
+        "is_accepted": false,
+        "conflicts": [
+          "Dual OEM markers"
+        ],
+        "competing_rule_ids": []
+      }
+    },
+    {
+      "name": "all_structural_predicates_match",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Struct",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_struct",
+                "description": "r_struct",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Dimensions",
+                        "value": {
+                          "min_rows": 16,
+                          "max_rows": 16,
+                          "min_cols": 16,
+                          "max_cols": 16
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RawRange",
+                        "value": {
+                          "min_lo": 50.0,
+                          "min_hi": 150.0,
+                          "max_lo": 400.0,
+                          "max_hi": 500.0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisBounds",
+                        "value": {
+                          "axis": "X",
+                          "first_min": 900.0,
+                          "first_max": 1100.0,
+                          "last_min": 7500.0,
+                          "last_max": 8500.0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisBounds",
+                        "value": {
+                          "axis": "Y",
+                          "first_min": 90.0,
+                          "first_max": 110.0,
+                          "last_min": 5.0,
+                          "last_max": 15.0
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "MaxPositionMask",
+                        "value": [
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          true
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "MinPositionMask",
+                        "value": [
+                          true,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AddressRange",
+                        "value": {
+                          "min_addr": 16384,
+                          "max_addr": 16896
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Endianness",
+                        "value": {
+                          "little_endian": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signedness",
+                        "value": {
+                          "is_signed": false
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "FloatData",
+                        "value": {
+                          "is_float": false
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisDirection",
+                        "value": {
+                          "axis": "X",
+                          "direction": "ascending"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisDirection",
+                        "value": {
+                          "axis": "Y",
+                          "direction": "descending"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "StructMap",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 0.5,
+                  "offset": -10.0,
+                  "decimals": 1,
+                  "priority": 120
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_struct",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "float_signed_be_curve_match",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 256,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "FloatGrp",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_f32_curve",
+                "description": "r_f32_curve",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Dimensions",
+                        "value": {
+                          "min_rows": 1,
+                          "max_rows": 1,
+                          "min_cols": 8,
+                          "max_cols": 16
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          32
+                        ]
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Endianness",
+                        "value": {
+                          "little_endian": false
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signedness",
+                        "value": {
+                          "is_signed": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "FloatData",
+                        "value": {
+                          "is_float": true
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": true
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AddressRange",
+                        "value": {
+                          "min_addr": 4096,
+                          "max_addr": 4127
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 4096,
+        "rows": 1,
+        "cols": 8,
+        "cell_bits": 32,
+        "little_endian": false,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": true,
+        "is_float": true,
+        "is_curve": true,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_f32_curve",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "axis_direction_non_monotonic_and_addr_span_overflow_miss",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 256,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "BoundsFail",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_bad_dir",
+                "description": "r_bad_dir",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisDirection",
+                        "value": {
+                          "axis": "X",
+                          "direction": "ascending"
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "r_bad_span",
+                "description": "r_bad_span",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AddressRange",
+                        "value": {
+                          "min_addr": 16384,
+                          "max_addr": 16894
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            1500.0,
+            3000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": []
+      }
+    },
+    {
+      "name": "rom_pattern_ascii_and_all_6_signature_modes_hit",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "SigAll6",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_all6",
+                "description": "r_all6",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomPatternPresent",
+                        "value": "5A A5 ?? 5A"
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomAsciiContains",
+                        "value": "ME7."
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "exact_token",
+                          "pattern": "DENSO",
+                          "addr_min": 32,
+                          "addr_max": 32
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "anchored_prefix",
+                          "pattern": "32990-"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "anchored_suffix",
+                          "pattern": "-EU"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "explicit_wildcard",
+                          "pattern": "32990-48L??-EU"
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "binary_pattern",
+                          "pattern": "DE AD ?? EF",
+                          "addr_min": 96,
+                          "addr_max": 104
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "contextual",
+                          "primary_mode": "anchored_prefix",
+                          "pattern": "32990-",
+                          "context_patterns": [
+                            {
+                              "mode": "exact_token",
+                              "pattern": "DENSO"
+                            }
+                          ],
+                          "context_window_bytes": 16
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "exact_token",
+                          "pattern": "BOSCH ME7",
+                          "normalize_whitespace": true,
+                          "addr_min": 184,
+                          "addr_max": 188
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "identity_requirement": "exact_identity",
+                "specificity_tier": "exact_ecu_identity"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_all6",
+        "specificity_tier": "exact_ecu_identity",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "rom_signature_and_pattern_negative_misses",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "SigMiss",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_pat_miss",
+                "description": "r_pat_miss",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomPatternPresent",
+                        "value": "AA BB CC"
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "r_case_miss",
+                "description": "r_case_miss",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "exact_token",
+                          "pattern": "denso",
+                          "case_sensitive": true
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "r_ctx_miss",
+                "description": "r_ctx_miss",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signature",
+                        "value": {
+                          "mode": "contextual",
+                          "primary_mode": "anchored_prefix",
+                          "pattern": "32990-",
+                          "context_patterns": [
+                            {
+                              "mode": "exact_token",
+                              "pattern": "DENSO"
+                            }
+                          ],
+                          "context_window_bytes": 15
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": []
+      }
+    },
+    {
+      "name": "secondary_part_number_blocked_primary_wildcard_allowed",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L99"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "VarGate",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_sec_only",
+                "description": "r_sec_only",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuVariant",
+                        "value": [
+                          "32920-*"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "r_pri_wc",
+                "description": "r_pri_wc",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuVariant",
+                        "value": [
+                          "32990-48L*"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "specificity_tier": "exact_variant"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_pri_wc",
+        "specificity_tier": "exact_variant",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "identity_verification_confirmed_unknown_fp_unlocks_exact_variant",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": {
+        "status": "confirmed",
+        "reason": "Exact XDF match",
+        "matched_token": "32990-48L20",
+        "conflict_detail": null,
+        "rom_tokens": [],
+        "definition_tokens": []
+      },
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "IdvExact",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_idv_exact",
+                "description": "r_idv_exact",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuVariant",
+                        "value": [
+                          "32990-48L20"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "identity_requirement": "exact_identity",
+                "specificity_tier": "exact_variant"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_idv_exact",
+        "specificity_tier": "exact_variant",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "identity_verification_family_unverified_downgrades_confirmed_fp",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": {
+        "status": "family_match_unverified",
+        "reason": "Family match without exact token",
+        "matched_token": null,
+        "conflict_detail": null,
+        "rom_tokens": [],
+        "definition_tokens": []
+      },
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "ExactOnly",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_exact_blocked",
+                "description": "r_exact_blocked",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuVariant",
+                        "value": [
+                          "32990-48L20"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "identity_requirement": "exact_identity",
+                "specificity_tier": "exact_variant"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "family_match_unverified",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": [
+          "r_exact_blocked: blocked: rule requires confirmed exact ECU identity (current state: family_match_unverified)"
+        ]
+      }
+    },
+    {
+      "name": "mcu_arch_keihin_tricore_contradicts_family_contained",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Honda PGM-FI / Keihin",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "K61A601"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [],
+        "conflicts": []
+      },
+      "mcu_arch": "tri_core",
+      "rom_len": 262144,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "TriCoreOnly",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_tri",
+                "description": "r_tri",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "McuArch",
+                        "value": [
+                          "tri_core"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "specificity_tier": "mcu_architecture"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "contradicts_family",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": []
+      }
+    },
+    {
+      "name": "mcu_arch_unverified_raw_allows_structural_blocks_family",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "rh850",
+      "rom_len": 2097152,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "FamBlocked",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_fam_req",
+                "description": "r_fam_req",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "McuArch",
+                        "value": [
+                          "rh850"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "identity_requirement": "family_level",
+                "specificity_tier": "ecu_family"
+              }
+            ],
+            "identity_requirement": "family_level"
+          },
+          {
+            "name": "McuStruct",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_mcu_struct",
+                "description": "r_mcu_struct",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "McuArch",
+                        "value": [
+                          "rh850"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "specificity_tier": "mcu_architecture"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unverified_raw",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_mcu_struct",
+        "specificity_tier": "mcu_architecture",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "not_nested_and_any_of_paths_second_branch_matches",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Bosch ME7",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "c166",
+      "rom_len": 1048576,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Logic",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_logic",
+                "description": "r_logic",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Not",
+                        "value": {
+                          "kind": "EcuFamily",
+                          "value": [
+                            "BMW MS43"
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Not",
+                        "value": {
+                          "kind": "Not",
+                          "value": {
+                            "kind": "RomSize",
+                            "value": {
+                              "exact_bytes": [
+                                1048576
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "any_of_paths": [
+                  [
+                    {
+                      "any_of": [
+                        {
+                          "kind": "IsCurve",
+                          "value": true
+                        }
+                      ]
+                    }
+                  ],
+                  [
+                    {
+                      "any_of": [
+                        {
+                          "kind": "IsCurve",
+                          "value": false
+                        }
+                      ]
+                    },
+                    {
+                      "any_of": [
+                        {
+                          "kind": "CellBits",
+                          "value": [
+                            16
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                ]
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "independently_corroborated",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_logic",
+        "specificity_tier": "ecu_family",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "rule_exclusion_blocks_and_sorts_blocked_reasons",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "GrpExclFail",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_never",
+                "description": "r_never",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only",
+            "exclusions": [
+              {
+                "any_of": [
+                  {
+                    "kind": "RomSize",
+                    "value": {
+                      "exact_bytes": [
+                        512
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "GrpPrecondAndExcl",
+            "preconditions": [
+              {
+                "any_of": [
+                  {
+                    "kind": "RomSize",
+                    "value": {
+                      "exact_bytes": [
+                        9999
+                      ]
+                    }
+                  }
+                ]
+              }
+            ],
+            "rules": [
+              {
+                "id": "r_b",
+                "description": "r_b",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only",
+            "exclusions": [
+              {
+                "any_of": [
+                  {
+                    "kind": "IsCurve",
+                    "value": false
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "RuleExcl",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_rule_excl",
+                "description": "r_rule_excl",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "exclusions": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": [
+          "GrpExclFail: excluded by group exclusion condition",
+          "r_rule_excl: excluded by rule exclusion condition"
+        ]
+      }
+    },
+    {
+      "name": "supporting_conditions_appends_rationale_evidence",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "SupportEvidence",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_with_sup",
+                "description": "r_with_sup",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "supporting_conditions": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomPatternPresent",
+                        "value": "5A A5 ?? 5A"
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Ignition",
+                  "category": "Ignition",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_with_sup",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true,
+        "rationale": "r_with_sup (matched rule 'r_with_sup' in 'SupportEvidence' at rom_structural; 1 supporting evidence group(s) satisfied)"
+      }
+    },
+    {
+      "name": "mutually_exclusive_same_tier_conflict",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Mutex",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_tps",
+                "description": "r_tps",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "TPS",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 200
+                },
+                "mutually_exclusive_with": [
+                  "r_iap"
+                ]
+              },
+              {
+                "id": "r_iap",
+                "description": "r_iap",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "IAP",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 150
+                }
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "conflict",
+        "rule_id": "rule_mutual_exclusion_conflict",
+        "specificity_tier": "rom_structural",
+        "is_proposal": false,
+        "is_accepted": false,
+        "conflicts": [
+          "Mutually exclusive rules matched: r_iap vs r_tps"
+        ],
+        "competing_rule_ids": [
+          "r_iap",
+          "r_tps"
+        ]
+      }
+    },
+    {
+      "name": "mutex_self_ref_ignored_and_cross_tier_higher_wins",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "MutexCrossTier",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_low",
+                "description": "r_low",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Generic",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 999
+                },
+                "specificity_tier": "generic_fallback",
+                "mutually_exclusive_with": [
+                  "r_high"
+                ]
+              },
+              {
+                "id": "r_high",
+                "description": "r_high",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "EcuFamily",
+                        "value": [
+                          "Suzuki Denso RH850"
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Family",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 50
+                },
+                "specificity_tier": "ecu_family",
+                "mutually_exclusive_with": [
+                  "r_high"
+                ]
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "confirmed",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_high",
+        "specificity_tier": "ecu_family",
+        "is_proposal": true,
+        "is_accepted": true
+      }
+    },
+    {
+      "name": "ambiguous_tie_with_tier_label_normalization",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "AmbStruct",
+            "preconditions": [],
+            "rules": [
+              {
+                "id": "r_a",
+                "description": "r_a",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "specificity_tier": "rom_structural"
+              },
+              {
+                "id": "r_b",
+                "description": "r_b",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Ignition",
+                  "category": "Ignition",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                },
+                "specificity_tier": "rom_structural"
+              }
+            ],
+            "identity_requirement": "structural_only"
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "ambiguous",
+        "rule_id": "ambiguous_rule_tie",
+        "specificity_tier": "rom_structural",
+        "is_proposal": false,
+        "is_accepted": false,
+        "conflicts": [
+          "r_a -> Fuel [Fuel]",
+          "r_b -> Ignition [Ignition]"
+        ],
+        "competing_rule_ids": [
+          "r_a",
+          "r_b"
+        ],
+        "rationale": "Ambiguous tie at tier rom_structural, priority 100: r_a -> Fuel [Fuel]; r_b -> Ignition [Ignition]"
+      }
+    },
+    {
+      "name": "same_semantic_tie_deterministic_alphabetical_winner",
+      "rom_hex": null,
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": null,
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "SameSemTie",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "r_beta",
+                "description": "beta",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "r_alpha",
+                "description": "alpha",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          16
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "matched",
+        "rule_id": "r_alpha",
+        "specificity_tier": "rom_structural",
+        "is_proposal": true,
+        "is_accepted": true,
+        "competing_rule_ids": [
+          "r_alpha",
+          "r_beta"
+        ]
+      }
+    },
+    {
+      "name": "identity_verification_conflict_overrides_confirmed_fp",
+      "rom_hex": null,
+      "fingerprint": {
+        "manufacturer": "TestOEM",
+        "family": "Suzuki Denso RH850",
+        "variant": "TestVar",
+        "cal_ids": [],
+        "hw_numbers": [],
+        "sw_numbers": [],
+        "part_numbers": [
+          "32990-48L20"
+        ],
+        "confidence": 0.95,
+        "evidence": [
+          "test"
+        ],
+        "identity_status": "confirmed",
+        "secondary_part_numbers": [
+          "32920-48L20"
+        ],
+        "conflicts": []
+      },
+      "mcu_arch": "rh850",
+      "rom_len": 512,
+      "identity_verification": {
+        "status": "conflict",
+        "reason": "Part number mismatch",
+        "matched_token": null,
+        "rom_tokens": [
+          "32990-48L20"
+        ],
+        "definition_tokens": [
+          "0281016000"
+        ],
+        "conflict_detail": "ROM 32990 vs XDF 0281"
+      },
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "Builtin Generic ECU Heuristics",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "r_gen",
+                "description": "gen",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "IsCurve",
+                        "value": false
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": {
+          "address": 16128,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            100.0,
+            70.0,
+            40.0,
+            10.0
+          ]
+        },
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "conflict",
+        "mcu_arch_verified": "derived_from_same_signal",
+        "validation_is_valid": true,
+        "outcome": "conflict",
+        "rule_id": "ecu_identity_conflict",
+        "specificity_tier": "exact_ecu_identity",
+        "is_proposal": false,
+        "is_accepted": false,
+        "conflicts": [
+          "ROM 32990 vs XDF 0281"
+        ],
+        "competing_rule_ids": []
+      }
+    },
+    {
+      "name": "structural_negative_misses_and_missing_axis_bounds",
+      "rom_hex": "000000000000000000000000000000000000000000000000000000000000000044454e534f000000000000000000000033323939302d34384c32302d4555000000000000000000000000000000000000000000000000000000000000000000005aa5a55adead42ef000000000000000000000000000000000000000000000000000000000000000000000000000000006d65372e35000000000000000000000000000000000000000000000000000000414141202020424242202020424f5343482020204d45370000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004354585f464152000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "fingerprint": null,
+      "mcu_arch": "unknown",
+      "rom_len": 512,
+      "identity_verification": {
+        "status": "unknown",
+        "reason": "No tokens",
+        "matched_token": null,
+        "rom_tokens": [],
+        "definition_tokens": [],
+        "conflict_detail": null
+      },
+      "db": {
+        "schema_version": 1,
+        "groups": [
+          {
+            "name": "StructNeg",
+            "preconditions": [],
+            "identity_requirement": "structural_only",
+            "rules": [
+              {
+                "id": "miss_dims",
+                "description": "dims",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Dimensions",
+                        "value": {
+                          "min_rows": 32
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_bits",
+                "description": "bits",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "CellBits",
+                        "value": [
+                          8
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_raw",
+                "description": "raw",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RawRange",
+                        "value": {
+                          "min_lo": 200.0
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_ax_absent",
+                "description": "ax",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "AxisBounds",
+                        "value": {
+                          "axis": "Y",
+                          "first_min": 0.0
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_max_pos",
+                "description": "maxp",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "MaxPositionMask",
+                        "value": [
+                          true,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_min_pos",
+                "description": "minp",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "MinPositionMask",
+                        "value": [
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          false,
+                          true
+                        ]
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_ascii",
+                "description": "ascii",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomAsciiContains",
+                        "value": "MISSING_OEM"
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_rom_sz",
+                "description": "sz",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "RomSize",
+                        "value": {
+                          "exact_bytes": [
+                            4096
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_end",
+                "description": "end",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Endianness",
+                        "value": {
+                          "little_endian": false
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_sgn",
+                "description": "sgn",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Signedness",
+                        "value": {
+                          "is_signed": true
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_flt",
+                "description": "flt",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "FloatData",
+                        "value": {
+                          "is_float": true
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              },
+              {
+                "id": "miss_not",
+                "description": "not",
+                "condition_groups": [
+                  {
+                    "any_of": [
+                      {
+                        "kind": "Not",
+                        "value": {
+                          "kind": "IsCurve",
+                          "value": false
+                        }
+                      }
+                    ]
+                  }
+                ],
+                "proposal": {
+                  "role_name": "Fuel Base",
+                  "category": "Fuel",
+                  "unit": "u",
+                  "factor": 1.0,
+                  "offset": 0.0,
+                  "decimals": 1,
+                  "priority": 100
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "table": {
+        "address": 16384,
+        "rows": 16,
+        "cols": 16,
+        "cell_bits": 16,
+        "little_endian": true,
+        "major_stride_bits": 0,
+        "minor_stride_bits": 0,
+        "raw_min": 100.0,
+        "raw_max": 450.0,
+        "matrix": [
+          [
+            100.0,
+            200.0
+          ],
+          [
+            300.0,
+            450.0
+          ]
+        ],
+        "x_axis": {
+          "address": 15872,
+          "points": 4,
+          "is_16bit": true,
+          "little_endian": true,
+          "values": [
+            1000.0,
+            2000.0,
+            3000.0,
+            8000.0
+          ]
+        },
+        "y_axis": null,
+        "suggested_scaling": {
+          "equation": "X",
+          "unit": "",
+          "decimals": 0,
+          "rationale": "raw"
+        },
+        "label": "16x16 U16 Map (0x4000)",
+        "is_signed": false,
+        "is_float": false,
+        "is_curve": false,
+        "detector_source": "window_v2",
+        "is_flat": false,
+        "quality_score": 0.9
+      },
+      "expected": {
+        "identity_state": "unknown",
+        "mcu_arch_verified": "unknown",
+        "validation_is_valid": true,
+        "outcome": "unmatched",
+        "blocked_reasons": []
+      }
+    }
+  ]
+}

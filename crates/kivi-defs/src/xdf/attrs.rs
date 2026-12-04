@@ -1,13 +1,14 @@
 use super::types::{
     apply_base_offset, decode_hex_bytes, normalize_unique_id, parse_int, parse_usize, AxisState,
-    ChecksumRegionState, ConstantState, FlagState, FunctionState, PatchState, TableState,
+    ChecksumRegionState, ConstantState, FlagState, FunctionState, ParsedProvenanceMeta,
+    PatchState, TableState,
 };
 use kivi_core::xdf_primitives::{
     normalize_checksum_byte_or_bit_size, normalize_checksum_exact_bits,
 };
 use crate::model::{
-    Definitions, MathVarDef, PatchEntryDef, PatchEntryOp, ScopedEquation, ValueLookupEntry,
-    XdfIncludeDef, XdfIncludeOverrideDef, XdfMergeMapDef,
+    AxisProvenance, Definitions, MathVarDef, PatchEntryDef, PatchEntryOp, ScopedEquation,
+    ValueLookupEntry, XdfIncludeDef, XdfIncludeOverrideDef, XdfMergeMapDef,
 };
 use std::collections::HashMap;
 
@@ -19,7 +20,10 @@ pub(super) fn read_label_attrs(e: &quick_xml::events::BytesStart) -> (usize, Str
         if key.as_slice() == b"INDEX" {
             idx = parse_usize(&String::from_utf8_lossy(&attr.value)).unwrap_or(0);
         } else if key.as_slice() == b"VALUE" {
-            val = String::from_utf8_lossy(&attr.value).to_string();
+            val = attr
+                .unescape_value()
+                .map(|v| v.into_owned())
+                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
         }
     }
     (idx, val)
@@ -109,6 +113,101 @@ pub(super) fn handle_embedinfo(e: &quick_xml::events::BytesStart, current_axis: 
     }
 }
 
+pub(super) fn handle_kivi_meta(e: &quick_xml::events::BytesStart, current_axis: &mut Option<AxisState>) {
+    let Some(ref mut axis) = current_axis else {
+        return;
+    };
+    if axis.id == "z" {
+        return;
+    }
+
+    let mut seen_keys = std::collections::HashSet::<String>::new();
+    let mut raw_prov: Option<String> = None;
+    let mut raw_verified: Option<String> = None;
+    let mut attr_error: Option<String> = None;
+    for attr_res in e.attributes() {
+        let attr = match attr_res {
+            Ok(a) => a,
+            Err(err) => {
+                attr_error = Some(format!(
+                    "malformed kiviTuner provenance metadata attributes: {err}"
+                ));
+                break;
+            }
+        };
+        let key_lower = String::from_utf8_lossy(attr.key.into_inner()).to_ascii_lowercase();
+        if !seen_keys.insert(key_lower.clone()) {
+            attr_error = Some(if key_lower == "provenance" {
+                "duplicate provenance attribute in kiviTuner metadata element".to_string()
+            } else {
+                format!("duplicate attribute '{key_lower}' in kiviTuner metadata element")
+            });
+            break;
+        }
+        let val = match attr.unescape_value() {
+            Ok(v) => v.trim().to_string(),
+            Err(err) => {
+                attr_error = Some(format!(
+                    "malformed kiviTuner provenance metadata attribute entity: {err}"
+                ));
+                break;
+            }
+        };
+        if key_lower == "provenance" {
+            raw_prov = Some(val);
+        } else if key_lower == "verified" {
+            raw_verified = Some(val);
+        }
+    }
+
+    let parsed: Result<(AxisProvenance, bool), String> = if let Some(err_msg) = attr_error {
+        Err(err_msg)
+    } else {
+        let prov_res = match raw_prov {
+            Some(ref raw) if !raw.is_empty() => match raw.to_ascii_lowercase().as_str() {
+                "rom_backed" => Ok(AxisProvenance::RomBacked),
+                "fixed" => Ok(AxisProvenance::Fixed),
+                "virtual" => Ok(AxisProvenance::Virtual),
+                "inferred" => Ok(AxisProvenance::Inferred),
+                "missing" => Ok(AxisProvenance::Missing),
+                "unsupported" => Ok(AxisProvenance::Unsupported),
+                _ => Err(format!("unknown kiviTuner axis provenance '{raw}'")),
+            },
+            _ => Err(
+                "malformed kiviTuner provenance metadata: missing provenance attribute".to_string(),
+            ),
+        };
+        let verified_res = match raw_verified {
+            None => Ok(false),
+            Some(ref raw) if raw.eq_ignore_ascii_case("true") => Ok(false),
+            Some(ref raw) if raw.eq_ignore_ascii_case("false") => Ok(true),
+            Some(ref raw) => Err(format!("unknown kiviTuner axis verified flag '{raw}'")),
+        };
+        match (prov_res, verified_res) {
+            (Ok(prov), Ok(unverified)) => Ok((prov, unverified)),
+            (Err(msg), _) | (_, Err(msg)) => Err(msg),
+        }
+    };
+
+    axis.kivi_provenance = match (&axis.kivi_provenance, parsed) {
+        (ParsedProvenanceMeta::Invalid(prev), _) => ParsedProvenanceMeta::Invalid(prev.clone()),
+        (ParsedProvenanceMeta::Absent, Ok((p, unverified))) => ParsedProvenanceMeta::Valid {
+            provenance: p,
+            unverified,
+        },
+        (ParsedProvenanceMeta::Absent, Err(msg)) => ParsedProvenanceMeta::Invalid(msg),
+        (ParsedProvenanceMeta::Valid { .. }, Err(msg)) => ParsedProvenanceMeta::Invalid(msg),
+        (ParsedProvenanceMeta::Valid { provenance: prev, .. }, Ok((next, _))) if *prev != next => {
+            ParsedProvenanceMeta::Invalid(format!(
+                "conflicting duplicate kiviTuner axis provenance metadata ({prev:?} vs {next:?})"
+            ))
+        }
+        (ParsedProvenanceMeta::Valid { provenance: prev, .. }, Ok(_)) => ParsedProvenanceMeta::Invalid(format!(
+            "duplicate kiviTuner axis provenance metadata ({prev:?})"
+        )),
+    };
+}
+
 pub(super) fn read_flags_attr(e: &quick_xml::events::BytesStart) -> u32 {
     for attr in e.attributes().flatten() {
         if attr.key.into_inner().eq_ignore_ascii_case(b"flags") {
@@ -131,6 +230,52 @@ pub(super) fn read_base_vis_attrs(e: &quick_xml::events::BytesStart) -> (u32, u8
         }
     }
     (base_flags, vis_level)
+}
+
+pub(super) fn read_header_region_attrs(
+    e: &quick_xml::events::BytesStart,
+    header: &mut crate::model::XdfHeaderMeta,
+) {
+    let mut reg_type = String::new();
+    let mut name = String::new();
+    let mut size_raw: Option<String> = None;
+    let mut size_val: Option<usize> = None;
+    let mut start_addr: Option<usize> = None;
+
+    for attr in e.attributes().flatten() {
+        let key = attr.key.into_inner().to_ascii_uppercase();
+        let val = String::from_utf8_lossy(&attr.value).trim().to_string();
+        if val.is_empty() {
+            continue;
+        }
+        match key.as_slice() {
+            b"TYPE" => reg_type = val,
+            b"NAME" => name = val,
+            b"SIZE" => {
+                size_val = parse_usize(&val);
+                size_raw = Some(val);
+            }
+            b"STARTADDRESS" => {
+                start_addr = parse_usize(&val);
+            }
+            _ => {}
+        }
+    }
+
+    let is_primary_bin_region = reg_type.eq_ignore_ascii_case("0xFFFFFFFF")
+        || name.eq_ignore_ascii_case("Binary File")
+        || header.region_size.is_none();
+    if is_primary_bin_region {
+        if let Some(sz) = size_val {
+            header.region_size = Some(sz);
+        }
+        if let Some(raw) = size_raw {
+            header.region_size_raw = Some(raw);
+        }
+        if let Some(st) = start_addr {
+            header.region_start_address = Some(st);
+        }
+    }
 }
 
 pub(super) fn read_header_attrs(e: &quick_xml::events::BytesStart, definitions: &mut Definitions) {
@@ -188,7 +333,10 @@ pub(super) fn read_lookup_entry_attrs(e: &quick_xml::events::BytesStart) -> Valu
     let mut entry = ValueLookupEntry::default();
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value).trim().to_string();
+        let val = attr
+            .unescape_value()
+            .map(|v| v.trim().to_string())
+            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).trim().to_string());
         match key.as_slice() {
             b"INPUT" | b"VAL" | b"VALUE" => entry.input = val,
             b"OUTPUT" | b"TEXT" | b"LABEL" => entry.output = val,
@@ -419,7 +567,10 @@ pub(super) fn handle_math(
 
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
+        let val = attr
+            .unescape_value()
+            .map(|v| v.into_owned())
+            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
         match key.as_slice() {
             b"EQUATION" => equation = val.trim().to_string(),
             b"ROW" => {
@@ -543,10 +694,6 @@ pub(super) fn read_uniqueid(e: &quick_xml::events::BytesStart) -> String {
     String::new()
 }
 
-pub(super) fn normalize_checksum_bits(raw: usize) -> u8 {
-    normalize_checksum_byte_or_bit_size(raw).unwrap_or(8)
-}
-
 pub(super) fn handle_checksum_region(
     e: &quick_xml::events::BytesStart,
     reg: &mut ChecksumRegionState,
@@ -572,19 +719,31 @@ pub(super) fn handle_checksum_region(
             }
             b"DATASIZEBITS" => match parse_usize(&val_str).and_then(normalize_checksum_exact_bits) {
                 Some(bits) => reg.data_bits = bits,
-                None => reg.invalid_width = Some(format!("unsupported datasizebits '{val_str}'")),
+                None if reg.invalid_width.is_none() => {
+                    reg.invalid_width = Some(format!("unsupported datasizebits '{val_str}'"));
+                }
+                None => {}
             },
             b"STORESIZEBITS" => match parse_usize(&val_str).and_then(normalize_checksum_exact_bits) {
                 Some(bits) => reg.sum_bits = bits,
-                None => reg.invalid_width = Some(format!("unsupported storesizebits '{val_str}'")),
+                None if reg.invalid_width.is_none() => {
+                    reg.invalid_width = Some(format!("unsupported storesizebits '{val_str}'"));
+                }
+                None => {}
             },
             b"DATASIZE" => match parse_usize(&val_str).and_then(normalize_checksum_byte_or_bit_size) {
                 Some(bits) => reg.data_bits = bits,
-                None => reg.invalid_width = Some(format!("unsupported datasize '{val_str}'")),
+                None if reg.invalid_width.is_none() => {
+                    reg.invalid_width = Some(format!("unsupported datasize '{val_str}'"));
+                }
+                None => {}
             },
             b"SUMSIZE" => match parse_usize(&val_str).and_then(normalize_checksum_byte_or_bit_size) {
                 Some(bits) => reg.sum_bits = bits,
-                None => reg.invalid_width = Some(format!("unsupported sumsize '{val_str}'")),
+                None if reg.invalid_width.is_none() => {
+                    reg.invalid_width = Some(format!("unsupported sumsize '{val_str}'"));
+                }
+                None => {}
             },
             b"CALCULATIONMETHOD" => {
                 reg.calculation_method = val_str.trim().to_string();

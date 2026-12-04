@@ -44,7 +44,23 @@ import {
   type SimilarMapSpec,
   type XdfFullDefinitions,
 } from '../../lib/workbenchBridge.ts';
+import type { MapConfirmationReport } from '../../lib/confidenceProvenanceContract.ts';
+import { bridgeBlindV3ScanWorkspaceStream } from '../../lib/bridge/scannerV3Bridge.ts';
 import type { DType, Endian, MapDef } from '../../types/kivi.ts';
+import {
+  type ClassificationEpoch,
+  isAcceptedClassification,
+  isClassificationEpochCurrent,
+} from '../../lib/ruleMatchingContract.ts';
+
+export type BlindClassificationEpoch = ClassificationEpoch;
+
+export function isBlindEpochCurrent(
+  expected: BlindClassificationEpoch,
+  current: BlindClassificationEpoch
+): boolean {
+  return isClassificationEpochCurrent(expected, current);
+}
 
 export type WorkbenchState<T> =
   | { kind: 'ok'; data: T }
@@ -56,9 +72,13 @@ export const NO_BACKEND_MSG =
 
 export const NO_ROM_MSG = 'Load a binary ROM image first.';
 
+export const STALE_BLIND_SCAN_MSG =
+  'ROM changed while Blind V2 scan was running; stale results discarded.';
+
 export interface ClassifiedBlindEntry {
   table: BlindTable;
   classification: MapClassification | null;
+  confirmation?: MapConfirmationReport | null;
 }
 
 export interface BlindV2RunOptions {
@@ -88,7 +108,8 @@ export async function runBlindV2WithClassification(
   options: BlindV2RunOptions,
   blindFn: typeof bridgeBlindAutomapV2 = bridgeBlindAutomapV2,
   classifyFn: typeof bridgeClassifyBlindTables = bridgeClassifyBlindTables,
-  workspaceLoaded = false
+  workspaceLoaded = false,
+  isEpochStillCurrent?: () => boolean
 ): Promise<WorkbenchState<ClassifiedBlindEntry[]>> {
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
@@ -108,10 +129,16 @@ export async function runBlindV2WithClassification(
       options.maxTables,
       options.includeFlat
     );
+    if (isEpochStillCurrent && !isEpochStillCurrent()) {
+      return { kind: 'error', message: STALE_BLIND_SCAN_MSG };
+    }
     if (tables === null) return { kind: 'no-backend', message: NO_BACKEND_MSG };
     if (tables.length === 0) return { kind: 'ok', data: [] };
 
     const classifications = await classifyFn(tables, rom, null);
+    if (isEpochStillCurrent && !isEpochStillCurrent()) {
+      return { kind: 'error', message: STALE_BLIND_SCAN_MSG };
+    }
     const paired: ClassifiedBlindEntry[] = tables.map((table, idx) => ({
       table,
       classification: classifications ? classifications[idx] ?? null : null,
@@ -122,11 +149,73 @@ export async function runBlindV2WithClassification(
   }
 }
 
+/**
+ * Runs workspace Blind Auto V3 (including per-map Phase 1D.3 confirmation & provenance)
+ * when available, falling back to V2 discovery + classification when running outside
+ * a loaded desktop workspace or offline test harnesses.
+ */
+export async function runBlindAutoScanWithV3AndConfirmation(
+  rom: Uint8Array | null,
+  options: BlindV2RunOptions,
+  v3ScanFn: typeof bridgeBlindV3ScanWorkspaceStream = bridgeBlindV3ScanWorkspaceStream,
+  blindFn: typeof bridgeBlindAutomapV2 = bridgeBlindAutomapV2,
+  classifyFn: typeof bridgeClassifyBlindTables = bridgeClassifyBlindTables,
+  workspaceLoaded = false,
+  isEpochStillCurrent?: () => boolean
+): Promise<WorkbenchState<ClassifiedBlindEntry[]>> {
+  if ((!rom || rom.length === 0) && !workspaceLoaded) {
+    return { kind: 'error', message: NO_ROM_MSG };
+  }
+  if (
+    options.maxTables !== undefined &&
+    (!Number.isFinite(options.maxTables) || options.maxTables < 1)
+  ) {
+    return { kind: 'error', message: 'Max tables limit must be at least 1 when set.' };
+  }
+  if (workspaceLoaded) {
+    try {
+      const report = await v3ScanFn(
+        {
+          include_curves: options.includeCurves,
+          include_8bit: options.include8bit,
+          include_32bit: options.include32bit,
+          include_flat: options.includeFlat ?? false,
+          max_tables: options.maxTables,
+          run_checksum_sweep: false,
+        },
+        () => {}
+      );
+      if ((isEpochStillCurrent && !isEpochStillCurrent()) || report?.is_stale) {
+        return { kind: 'error', message: STALE_BLIND_SCAN_MSG };
+      }
+      if (report !== null) {
+        const mapped: ClassifiedBlindEntry[] = report.core.tables.map((entry) => ({
+          table: entry.table,
+          classification: entry.classification ?? null,
+          confirmation: entry.confirmation ?? null,
+        }));
+        return { kind: 'ok', data: mapped };
+      }
+    } catch (err) {
+      return { kind: 'error', message: String(err) };
+    }
+  }
+  return runBlindV2WithClassification(
+    rom,
+    options,
+    blindFn,
+    classifyFn,
+    workspaceLoaded,
+    isEpochStillCurrent
+  );
+}
+
 export function blindTableToMapDef(
   entry: ClassifiedBlindEntry,
   _index: number
 ): MapDef {
   const { table, classification } = entry;
+  const accepted = isAcceptedClassification(classification) ? classification : null;
   const isFloat32 = Boolean(table.is_float && table.cell_bits === 32);
   const dtype: DType = isFloat32
     ? 'f32'
@@ -135,8 +224,8 @@ export function blindTableToMapDef(
   const addrHex = table.address.toString(16).toUpperCase();
   const isCurve = Boolean(table.is_curve || table.rows <= 1);
   const dtypeUpper = dtype.toUpperCase();
-  const name = classification
-    ? `${classification.role_name} (0x${addrHex})`
+  const name = accepted
+    ? `${accepted.role_name} (0x${addrHex})`
     : isCurve
       ? `${table.cols}-pt ${dtypeUpper} Curve (0x${addrHex})`
       : `${table.rows}x${table.cols} ${dtypeUpper} Map (0x${addrHex})`;
@@ -147,18 +236,18 @@ export function blindTableToMapDef(
       : `${table.cell_bits}-bit`;
   const category = table.is_flat
     ? 'Auto-Detected / Unused & Flat'
-    : classification
-      ? classification.category.startsWith('Auto-Detected')
-        ? classification.category
-        : `Auto-Detected / ${classification.category}`
+    : accepted
+      ? accepted.category.startsWith('Auto-Detected')
+        ? accepted.category
+        : `Auto-Detected / ${accepted.category}`
       : isCurve
         ? `Auto-Detected / 1D Curves (${widthLabel})`
         : `Auto-Detected / 2D Tables (${widthLabel})`;
-  const scaling = classification
+  const scaling = accepted
     ? {
-        equation: classification.equation,
-        unit: classification.unit,
-        decimals: classification.decimals,
+        equation: accepted.equation,
+        unit: accepted.unit,
+        decimals: accepted.decimals,
       }
     : {
         equation: table.suggested_scaling.equation || 'X',
@@ -188,6 +277,10 @@ export function blindTableToMapDef(
             unit: table.x_axis.suggested_unit || '',
             decimals: table.x_axis.suggested_decimals ?? 0,
           },
+          source: 'external',
+          provenance: 'inferred',
+          raw_values: [...table.x_axis.values],
+          state_reason: 'Heuristically inferred axis from blind scan; verify against ECU definition',
           values:
             table.x_axis.suggested_values &&
             table.x_axis.suggested_values.length === table.x_axis.points
@@ -206,6 +299,10 @@ export function blindTableToMapDef(
             unit: table.y_axis.suggested_unit || '',
             decimals: table.y_axis.suggested_decimals ?? 0,
           },
+          source: 'external',
+          provenance: 'inferred',
+          raw_values: [...table.y_axis.values],
+          state_reason: 'Heuristically inferred axis from blind scan; verify against ECU definition',
           values:
             table.y_axis.suggested_values &&
             table.y_axis.suggested_values.length === table.y_axis.points

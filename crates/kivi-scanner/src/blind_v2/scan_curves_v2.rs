@@ -215,8 +215,22 @@ fn scan_axis_anchored_1d_v2(
             {
                 return None;
             }
+            let spacing = crate::structural_diagnostics::analyze_axis_spacing(
+                &ax.values,
+                ax.elem_bytes,
+                false,
+            );
+            if spacing.is_coincidental_counter
+                || spacing.spacing_kind
+                    == crate::structural_diagnostics::AxisSpacingKind::PiecewiseStepAnomaly
+            {
+                return None;
+            }
             let min_lin = if ax.elem_bytes == 1 { 0.70 } else { 0.45 };
-            if axis_linearity(&ax.values).0 < min_lin {
+            let prog_ok = spacing.spacing_kind
+                == crate::structural_diagnostics::AxisSpacingKind::ProgressiveNonUniform
+                && (ax.elem_bytes >= 2 || spacing.mean_step >= 3.0);
+            if spacing.linearity < min_lin && !prog_ok {
                 return None;
             }
 
@@ -290,6 +304,7 @@ fn scan_axis_anchored_1d_v2(
                                     quality_score: score,
                                     status: DiscoveryStatus::StructurallySupported,
                                     detection_source: format!("axis_anchored_1d({label})"),
+                                    diagnostics: Default::default(),
                                 },
                             },
                         ));
@@ -381,6 +396,7 @@ fn rescue_seam_split_curves(
                         quality_score: (seg_len as f64).sqrt() / (smooth + 0.05),
                         status: DiscoveryStatus::Discovered,
                         detection_source: "curve_scan_v2_seam".to_string(),
+                        diagnostics: Default::default(),
                     });
                     pieces += 1;
                 }
@@ -521,6 +537,7 @@ fn scan_signed_i16_curves_v2(
                             quality_score: (pts as f64).sqrt() / (smooth + 0.05),
                             status: DiscoveryStatus::Discovered,
                             detection_source: format!("curve_scan_i16_v2({})", kind.label()),
+                            diagnostics: Default::default(),
                         });
                         i += pts;
                         continue;
@@ -542,9 +559,37 @@ pub(super) fn attach_curves_v2_in_ranges(
     include_f32: bool,
 ) -> Vec<BlindV2Candidate> {
     let mut occupied = vec![false; rom.len()];
+    let mut deferred_narrow_tier1 = Vec::new();
     let mut occupied_axes = vec![false; rom.len()];
     for t in accepted_2d {
-        mark_range_occupied(&mut occupied, t.address, t.address.saturating_add(t.rows * t.cols * t.elem_bytes));
+        let is_narrow_tier1 = !t.is_curve
+            && super::detector_tier(&t.detection_source) == 1
+            && t.x_axis.is_none()
+            && t.y_axis.is_none()
+            && (t.rows > t.cols.saturating_mul(4) || t.cols <= 4);
+        let t_end = crate::structural_diagnostics::surface_bounding_end_offset(
+            t.address,
+            t.rows,
+            t.cols,
+            t.elem_bytes,
+            t.diagnostics.is_column_major,
+            t.diagnostics.major_stride_bits,
+            t.diagnostics.minor_stride_bits,
+        );
+        if is_narrow_tier1 {
+            deferred_narrow_tier1.push((t.address, t_end));
+        } else {
+            crate::structural_diagnostics::mark_surface_occupied(
+                &mut occupied,
+                t.address,
+                t.rows,
+                t.cols,
+                t.elem_bytes,
+                t.diagnostics.is_column_major,
+                t.diagnostics.major_stride_bits,
+                t.diagnostics.minor_stride_bits,
+            );
+        }
         if let Some(ax) = &t.x_axis {
             mark_range_occupied(&mut occupied_axes, ax.offset, ax.offset.saturating_add(ax.length * ax.elem_bytes));
         }
@@ -568,6 +613,7 @@ pub(super) fn attach_curves_v2_in_ranges(
         rom,
         kept_ranges,
         include_8bit,
+        axis_pool,
         &mut occupied,
     ));
 
@@ -580,7 +626,10 @@ pub(super) fn attach_curves_v2_in_ranges(
         &mut occupied,
     ));
 
-    // Layer 3 (Tier 1): Standalone blind 1-D curves (never overlapping 2-D tables or 2-D axes)
+    // Layer 3 (Tier 1): Standalone blind 1-D curves (also blocked by narrow Tier-1 2D maps)
+    for (s, e) in deferred_narrow_tier1 {
+        mark_range_occupied(&mut occupied, s, e);
+    }
     for (o, &ax_b) in occupied.iter_mut().zip(occupied_axes.iter()) {
         *o |= ax_b;
     }
@@ -596,7 +645,7 @@ pub(super) fn attach_curves_v2_in_ranges(
             Some(&occupied),
             &CurveScanOptions {
                 min_points: 8,
-                max_points: 40,
+                max_points: 64,
                 endian,
                 include_8bit,
                 allow_monotonic: true,
@@ -612,7 +661,7 @@ pub(super) fn attach_curves_v2_in_ranges(
                     Some(&occupied),
                     &CurveScanOptions {
                         min_points: 8,
-                        max_points: 40,
+                        max_points: 64,
                         endian: CurveEndian::Big,
                         include_8bit,
                         allow_monotonic: true,
@@ -627,7 +676,7 @@ pub(super) fn attach_curves_v2_in_ranges(
                     Some(&occupied),
                     &CurveScanOptions {
                         min_points: 8,
-                        max_points: 40,
+                        max_points: 64,
                         endian: CurveEndian::Little,
                         include_8bit: false,
                         allow_monotonic: true,
@@ -645,6 +694,11 @@ pub(super) fn attach_curves_v2_in_ranges(
         let c_start = c.address;
         let c_end = c_start.saturating_add(c.points * c.cell_bytes);
         if c_start >= c_end || c_end > occupied.len() || occupied[c_start..c_end].iter().any(|&b| b) {
+            continue;
+        }
+        if crate::structural_diagnostics::is_ascii_banner_bytes(&rom[c_start..c_end])
+            || crate::structural_diagnostics::is_seq_byte_counter(&rom[c_start..c_end])
+        {
             continue;
         }
         if passes_statistical_curve_gates(&c.values, c.cell_bytes, c.turning_points) {
@@ -668,9 +722,22 @@ pub(super) fn attach_curves_v2_in_ranges(
                 quality_score: (c.points as f64).sqrt() / (c.smoothness + 0.05),
                 status: DiscoveryStatus::Discovered,
                 detection_source: "curve_scan_v2".to_string(),
+                diagnostics: Default::default(),
             });
         } else if c.points >= 14 {
+            let before_len = layer3_raw.len();
             rescue_seam_split_curves(c, &mut layer3_raw);
+            layer3_raw[before_len..].iter_mut().for_each(|sc| {
+                let s0 = sc.address;
+                let e0 = s0.saturating_add(sc.cols * sc.elem_bytes).min(rom.len());
+                if s0 < e0
+                    && (crate::structural_diagnostics::is_ascii_banner_bytes(&rom[s0..e0])
+                        || crate::structural_diagnostics::is_seq_byte_counter(&rom[s0..e0]))
+                {
+                    sc.cols = 0;
+                }
+            });
+            layer3_raw.retain(|sc| sc.cols > 0);
         }
     }
 
@@ -781,6 +848,7 @@ pub(super) fn scan_xref_seeded_short_curves(
                         quality_score: (pts as f64).sqrt() / (smooth + 0.05) + 6.0,
                         status: DiscoveryStatus::StructurallySupported,
                         detection_source: format!("xref_seeded_1d_curve({label})"),
+                        diagnostics: Default::default(),
                     });
                     found = true;
                     break;

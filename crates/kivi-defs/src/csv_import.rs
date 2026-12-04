@@ -4,7 +4,8 @@
 //! `6` = Flag, `7` = Table, `8` = Function) and `X*`/`Y*`/`Z*`/`Bit*` columns.
 
 use crate::model::{
-    AxisDef, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef, MapKind, Scaling,
+    AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef,
+    MapKind, Scaling,
 };
 use kivi_core::types::{DType, Endian};
 use std::collections::HashMap;
@@ -192,6 +193,16 @@ fn parse_axis_from_row(cols: &[String], col_map: &HashMap<String, usize>, prefix
             equation: eq,
             unit,
             decimals,
+        },
+        source: if address > 0 {
+            AxisSource::InternalPure
+        } else {
+            AxisSource::External
+        },
+        provenance: if address > 0 {
+            AxisProvenance::RomBacked
+        } else {
+            AxisProvenance::Missing
         },
         output_type,
         min_val,

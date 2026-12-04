@@ -16,6 +16,7 @@ export interface UseAppDocumentActionsBridgeParams {
   activeTab: WorkspaceTab | undefined;
   mapStore: MapStoreState;
   tabsStore: WorkspaceTabsState;
+  syncMapTab?: WorkspaceTabsState['syncMapTab'];
   exportDatalogCsv: TelemetryState['exportDatalogCsv'];
   smartImportSeqRef: React.MutableRefObject<number>;
   scannerOpSeqRef: React.MutableRefObject<number>;
@@ -33,6 +34,7 @@ export function useAppDocumentActionsBridge({
   activeTab,
   mapStore,
   tabsStore,
+  syncMapTab,
   exportDatalogCsv,
   smartImportSeqRef,
   scannerOpSeqRef,
@@ -100,11 +102,15 @@ export function useAppDocumentActionsBridge({
     handleOpenWaveformTab: nav.handleOpenWaveformTab,
     handleOpenMemoryMapTab: nav.handleOpenMemoryMapTab,
     handleOpenDiff: nav.handleOpenDiff,
+    handleOpenMultiRomCompare: () => {
+      nav.closeOverlayDrawersIfCompact();
+      modals.setIsMultiRomCompareOpen(true);
+    },
     openTab: tabsStore.openTab,
     activateTab: tabsStore.activateTab,
     closeTab: tabsStore.closeTab,
     setTabKind: tabsStore.setTabKind,
-    syncMapTab: tabsStore.syncMapTab,
+    syncMapTab: syncMapTab ?? tabsStore.syncMapTab,
     toggleSplitView: tabsStore.toggleSplitView,
     selectMap: mapStore.selectMap,
     addMaps: mapStore.addMaps,

@@ -1,8 +1,9 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, WAIT_TIMEOUT};
@@ -11,7 +12,11 @@ use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, IPersistFile,
     CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
 };
-use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
+use windows::Win32::System::Threading::{
+    GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+    WaitForSingleObject, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
 use windows::Win32::UI::Shell::{
     FOLDERID_CommonPrograms, FOLDERID_Desktop, FOLDERID_Programs, FOS_FORCEFILESYSTEM,
     FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, IShellItem, IShellLinkW,
@@ -22,7 +27,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     MessageBoxW, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MB_YESNO, SW_HIDE,
 };
-use windows::core::{GUID, HSTRING, Interface, PCWSTR};
+use windows::core::{GUID, HSTRING, Interface, PCWSTR, PWSTR};
 use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
 
 use crate::payload::{
@@ -72,6 +77,105 @@ pub struct WorkerPlanPayload {
     pub register_file_associations: bool,
     pub verify_integrity: bool,
     pub uninstall: bool,
+    #[serde(default)]
+    pub wait_pid: Option<u32>,
+}
+
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+fn system32_exe(exe_name: &str) -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32").join(exe_name)
+}
+
+fn is_safe_regular_file(path: &Path, allow_missing: bool) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(meta) => !meta.file_type().is_symlink() && meta.is_file(),
+        Err(e) if allow_missing && e.kind() == std::io::ErrorKind::NotFound => true,
+        Err(_) => false,
+    }
+}
+
+fn wait_for_and_close_running_app<F>(
+    wait_pid: Option<u32>,
+    target_install_dir: &Path,
+    started: Instant,
+    on_event: &mut F,
+) where
+    F: FnMut(ProgressEvent),
+{
+    let has_existing_target = target_install_dir.join("kiviTuner.exe").is_file()
+        || target_install_dir.join("kivituner.exe").is_file();
+    if wait_pid.is_none() && !has_existing_target {
+        return;
+    }
+
+    on_event(ProgressEvent {
+        pct: 23,
+        stage: Some("Waiting for Previous Instance".into()),
+        op: Some("Ensuring previous kiviTuner instance has flushed session and closed...".into()),
+        elapsed_sec: started.elapsed().as_secs_f64(),
+        log: Some("Checking for running kiviTuner processes before replacing files...".into()),
+    });
+
+    if let Some(pid) = wait_pid.filter(|&p| p != 0 && p != std::process::id()) {
+        if let Ok(handle) = unsafe {
+            OpenProcess(
+                PROCESS_SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                false,
+                pid,
+            )
+        } {
+            let mut buf = [0u16; 1024];
+            let mut len = buf.len() as u32;
+            let is_kivi = unsafe {
+                QueryFullProcessImageNameW(
+                    handle,
+                    PROCESS_NAME_WIN32,
+                    PWSTR(buf.as_mut_ptr()),
+                    &mut len,
+                )
+            }
+            .is_ok()
+                && String::from_utf16_lossy(&buf[..len as usize])
+                    .to_ascii_lowercase()
+                    .ends_with(r"\kivituner.exe");
+
+            if is_kivi {
+                let mut exited = false;
+                for _ in 0..40 {
+                    let wait = unsafe { WaitForSingleObject(handle, 200) };
+                    if wait != WAIT_TIMEOUT {
+                        exited = true;
+                        break;
+                    }
+                }
+                if !exited {
+                    on_event(ProgressEvent {
+                        pct: 24,
+                        stage: Some("Closing Previous Instance".into()),
+                        op: Some("Stopping running kiviTuner process so files can be updated...".into()),
+                        elapsed_sec: started.elapsed().as_secs_f64(),
+                        log: Some(format!(
+                            "Process PID {pid} stayed active after 8s; requesting termination."
+                        )),
+                    });
+                    let _ = unsafe { TerminateProcess(handle, 0) };
+                    let _ = unsafe { WaitForSingleObject(handle, 2000) };
+                }
+            }
+            let _ = unsafe { CloseHandle(handle) };
+        }
+    }
+
+    let _ = Command::new(system32_exe("taskkill.exe"))
+        .args(["/IM", "kiviTuner.exe", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+    std::thread::sleep(Duration::from_millis(350));
 }
 
 pub fn load_archive_bytes(override_path: Option<&Path>) -> Result<Vec<u8>, String> {
@@ -225,6 +329,7 @@ pub fn execute_install<F>(
     plan: &InstallPlan,
     env: &ExistingEnvironment,
     override_payload: Option<&Path>,
+    wait_pid: Option<u32>,
     dry_run: bool,
     mut on_event: F,
 ) -> FinishResult
@@ -244,7 +349,9 @@ where
                     register_file_associations: plan.register_file_associations,
                     verify_integrity: plan.verify_integrity,
                     uninstall: false,
+                    wait_pid,
                 },
+                override_payload,
                 started,
                 &mut on_event,
             );
@@ -320,6 +427,8 @@ where
             log: Some("SHA-256 verification passed cleanly.".into()),
         });
     }
+
+    wait_for_and_close_running_app(wait_pid, &plan.install_dir, started, &mut on_event);
 
     on_event(ProgressEvent {
         pct: 25,
@@ -491,6 +600,7 @@ where
 pub fn execute_uninstall<F>(
     install_dir: &Path,
     env: &ExistingEnvironment,
+    wait_pid: Option<u32>,
     dry_run: bool,
     mut on_event: F,
 ) -> FinishResult
@@ -509,7 +619,9 @@ where
                 register_file_associations: false,
                 verify_integrity: false,
                 uninstall: true,
+                wait_pid,
             },
+            None,
             started,
             &mut on_event,
         );
@@ -552,6 +664,7 @@ where
     });
 
     if !dry_run {
+        wait_for_and_close_running_app(wait_pid, install_dir, started, &mut on_event);
         for rel in ["kiviTuner.exe", "kivituner.exe", "LICENSE", "binaries/kivi-j2534-bridge-x86.exe"] {
             let target = install_dir.join(rel);
             if target.is_file() {
@@ -604,18 +717,38 @@ fn abort_result(env: &ExistingEnvironment, plan: &InstallPlan, elapsed_sec: f64,
 
 fn run_elevated_action<F>(
     payload: &WorkerPlanPayload,
+    override_payload: Option<&Path>,
     started: Instant,
     on_event: &mut F,
 ) -> FinishResult
 where
     F: FnMut(ProgressEvent),
 {
-    let tmp_dir = std::env::temp_dir();
-    let tag = format!("kivi_worker_{}", std::process::id());
-    let plan_path = tmp_dir.join(format!("{tag}.json"));
-    let progress_path = tmp_dir.join(format!("{tag}.jsonl"));
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let tag = format!("kivi_worker_{}_{:x}", std::process::id(), nanos);
+    let work_dir = std::env::temp_dir().join(&tag);
+    if let Err(e) = fs::create_dir(&work_dir) {
+        return FinishResult {
+            ok: false,
+            version: FALLBACK_VERSION.into(),
+            mode_label: payload.mode.display_name().into(),
+            location: payload.install_dir.display().to_string(),
+            integrity: "-".into(),
+            integration: "-".into(),
+            userdata: "-".into(),
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            installed_exe: None,
+            message: format!("Failed creating isolated elevation work dir: {e}"),
+        };
+    }
+    let plan_path = work_dir.join("plan.json");
+    let progress_path = work_dir.join("progress.jsonl");
 
     let Ok(plan_json) = serde_json::to_vec(payload) else {
+        let _ = fs::remove_dir_all(&work_dir);
         return FinishResult {
             ok: false,
             version: FALLBACK_VERSION.into(),
@@ -629,7 +762,13 @@ where
             message: "Failed serializing elevation plan.".into(),
         };
     };
-    if let Err(e) = fs::write(&plan_path, plan_json) {
+    let write_res = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&plan_path)
+        .and_then(|mut f| f.write_all(&plan_json));
+    if let Err(e) = write_res {
+        let _ = fs::remove_dir_all(&work_dir);
         return FinishResult {
             ok: false,
             version: FALLBACK_VERSION.into(),
@@ -643,7 +782,25 @@ where
             message: format!("Failed preparing elevation plan file: {e}"),
         };
     }
-    let _ = fs::write(&progress_path, b"");
+    if let Err(e) = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&progress_path)
+    {
+        let _ = fs::remove_dir_all(&work_dir);
+        return FinishResult {
+            ok: false,
+            version: FALLBACK_VERSION.into(),
+            mode_label: payload.mode.display_name().into(),
+            location: payload.install_dir.display().to_string(),
+            integrity: "-".into(),
+            integration: "-".into(),
+            userdata: "-".into(),
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            installed_exe: None,
+            message: format!("Failed preparing elevation progress file: {e}"),
+        };
+    }
 
     on_event(ProgressEvent {
         pct: 8,
@@ -654,8 +811,7 @@ where
     });
 
     let Ok(cur_exe) = std::env::current_exe() else {
-        let _ = fs::remove_file(&plan_path);
-        let _ = fs::remove_file(&progress_path);
+        let _ = fs::remove_dir_all(&work_dir);
         return FinishResult {
             ok: false,
             version: FALLBACK_VERSION.into(),
@@ -672,11 +828,15 @@ where
 
     let verb = HSTRING::from("runas");
     let file = HSTRING::from(cur_exe.as_os_str());
-    let params = HSTRING::from(format!(
+    let mut params_str = format!(
         "--worker-plan \"{}\" --progress-file \"{}\"",
         plan_path.display(),
         progress_path.display()
-    ));
+    );
+    if let Some(payload_p) = override_payload {
+        params_str.push_str(&format!(" --payload \"{}\"", payload_p.display()));
+    }
+    let params = HSTRING::from(params_str);
 
     let mut sei = SHELLEXECUTEINFOW {
         cbSize: std::mem::size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -690,8 +850,7 @@ where
 
     let launch_res = unsafe { ShellExecuteExW(&mut sei) };
     if let Err(e) = launch_res {
-        let _ = fs::remove_file(&plan_path);
-        let _ = fs::remove_file(&progress_path);
+        let _ = fs::remove_dir_all(&work_dir);
         return FinishResult {
             ok: false,
             version: FALLBACK_VERSION.into(),
@@ -707,6 +866,22 @@ where
     }
 
     let proc_handle: HANDLE = sei.hProcess;
+    if proc_handle.is_invalid() {
+        let _ = fs::remove_dir_all(&work_dir);
+        return FinishResult {
+            ok: false,
+            version: FALLBACK_VERSION.into(),
+            mode_label: payload.mode.display_name().into(),
+            location: payload.install_dir.display().to_string(),
+            integrity: "Aborted".into(),
+            integration: "Failed".into(),
+            userdata: "Preserved".into(),
+            elapsed_sec: started.elapsed().as_secs_f64(),
+            installed_exe: None,
+            message: "Administrator elevation failed to return a valid worker process handle.".into(),
+        };
+    }
+
     let mut lines_read = 0usize;
     let mut finish_result: Option<FinishResult> = None;
 
@@ -726,8 +901,7 @@ where
 
     drain_worker_progress(&progress_path, &mut lines_read, &mut finish_result, on_event);
 
-    let _ = fs::remove_file(&plan_path);
-    let _ = fs::remove_file(&progress_path);
+    let _ = fs::remove_dir_all(&work_dir);
 
     finish_result.unwrap_or_else(|| FinishResult {
         ok: exit_code == 0,
@@ -774,20 +948,25 @@ fn drain_worker_progress<F>(
 }
 
 pub fn run_elevated_worker(plan_path: &Path, progress_path: Option<&Path>, override_payload: Option<&Path>) -> i32 {
+    if !is_safe_regular_file(plan_path, false) {
+        return 1;
+    }
     let Ok(bytes) = fs::read(plan_path) else { return 1; };
     let Ok(worker_plan) = serde_json::from_slice::<WorkerPlanPayload>(&bytes) else { return 1; };
     let env = detect_windows_env(override_payload);
 
     let emit_line = |prefix: &str, json: String| {
         if let Some(pp) = progress_path {
-            if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(pp) {
-                let _ = writeln!(f, "{prefix}{json}");
+            if is_safe_regular_file(pp, true) {
+                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(pp) {
+                    let _ = writeln!(f, "{prefix}{json}");
+                }
             }
         }
     };
 
     let finish = if worker_plan.uninstall {
-        execute_uninstall(&worker_plan.install_dir, &env, false, |ev| {
+        execute_uninstall(&worker_plan.install_dir, &env, worker_plan.wait_pid, false, |ev| {
             if let Ok(j) = serde_json::to_string(&ev) {
                 emit_line("EVENT:", j);
             }
@@ -800,7 +979,7 @@ pub fn run_elevated_worker(plan_path: &Path, progress_path: Option<&Path>, overr
             register_file_associations: worker_plan.register_file_associations,
             verify_integrity: worker_plan.verify_integrity,
         };
-        execute_install(&plan, &env, override_payload, false, |ev| {
+        execute_install(&plan, &env, override_payload, worker_plan.wait_pid, false, |ev| {
             if let Ok(j) = serde_json::to_string(&ev) {
                 emit_line("EVENT:", j);
             }
@@ -966,11 +1145,15 @@ fn remove_registry_entries() {
         let _ = root.remove_tree(UNINSTALL_REG_SUBKEY);
         let _ = root.remove_tree(r"Software\Classes\kiviTuner.Project");
         let _ = root.remove_tree(r"Software\Classes\kiviTuner.Definition");
-        if let Ok(k) = root.open(r"Software\Classes\.kiviproj") {
+        if let Ok(k) = root.options().write().open(r"Software\Classes\.kiviproj") {
             let _ = k.remove_value("");
         }
         for ext in [".xdf", ".ols", ".a2l"] {
-            if let Ok(k) = root.open(format!(r"Software\Classes\{ext}\OpenWithProgids")) {
+            if let Ok(k) = root
+                .options()
+                .write()
+                .open(format!(r"Software\Classes\{ext}\OpenWithProgids"))
+            {
                 let _ = k.remove_value("kiviTuner.Definition");
                 let _ = k.remove_value("kiviTuner.Project");
             }
@@ -987,15 +1170,14 @@ fn schedule_self_cleanup_if_inside(install_dir: &Path) {
             .parent()
             .is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&install_dir.to_string_lossy()));
         if same_dir {
-            let _ = Command::new("cmd.exe")
+            let _ = Command::new(system32_exe("cmd.exe"))
+                .env("KIVI_SELF", &cur_exe)
+                .env("KIVI_DIR", install_dir)
                 .args([
                     "/C",
-                    &format!(
-                        "ping -n 2 127.0.0.1 >nul & del /f /q \"{}\" & rmdir \"{}\"",
-                        cur_exe.display(),
-                        install_dir.display()
-                    ),
+                    r#"ping -n 2 127.0.0.1 >nul & del /f /q "%KIVI_SELF%" & rmdir "%KIVI_DIR%""#,
                 ])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn();
         }
     }

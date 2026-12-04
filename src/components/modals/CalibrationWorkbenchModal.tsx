@@ -33,12 +33,16 @@ import {
   bridgeFindMigratedMapsWorkspaceRaw,
   bridgeRepairChecksumWorkspace,
 } from '../../lib/workbenchBridge';
-import { useMapStore } from '../../stores/useMapStore';
-import { recommendedBlindV3MaxTables } from '../../lib/bridge/scannerV3Bridge';
 import {
+  bridgeBlindV3ScanWorkspaceStream,
+  recommendedBlindV3MaxTables,
+} from '../../lib/bridge/scannerV3Bridge';
+import { useMapStore } from '../../stores/useMapStore';
+import {
+  isBlindEpochCurrent,
   parseAddressInput,
   runAutoDetectChecksums,
-  runBlindV2WithClassification,
+  runBlindAutoScanWithV3AndConfirmation,
   runFactorOffsetSolve,
   runImportA2l,
   runImportDamos,
@@ -136,8 +140,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const effectiveRomSize = propRomSize ?? storeRomSize ?? rom?.length ?? 0;
   const hasRom = romLoaded || Boolean(rom && rom.length > 0);
   const opSeqRef = React.useRef(0);
-  const romEpochRef = React.useRef({ activeDocId, romRevision, effectiveRomSize });
-  romEpochRef.current = { activeDocId, romRevision, effectiveRomSize };
+  const romEpochRef = React.useRef({ activeDocId, romRevision, effectiveRomSize, hasRom });
+  romEpochRef.current = { activeDocId, romRevision, effectiveRomSize, hasRom };
   const [tab, setTab] = useState<WorkbenchTab>('blind');
   const [busy, setBusy] = useState(false);
   const [bannerState, setBannerState] = useState<WorkbenchState<unknown> | null>(null);
@@ -155,6 +159,13 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   useEffect(() => {
     setMaxTables(recommendedBlindV3MaxTables(effectiveRomSize, 'balanced'));
   }, [activeDocId, effectiveRomSize]);
+
+  useEffect(() => {
+    opSeqRef.current += 1;
+    setBlindResults([]);
+    setBannerState(null);
+    setInfoMessage(null);
+  }, [activeDocId, romRevision, effectiveRomSize, hasRom]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
   const [defText, setDefText] = useState('');
@@ -237,11 +248,12 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
 
   const handleRunBlindV2 = async () => {
     const seq = ++opSeqRef.current;
+    const expectedEpoch = { activeDocId, romRevision, effectiveRomSize, hasRom };
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
-      const res = await runBlindV2WithClassification(
+      const res = await runBlindAutoScanWithV3AndConfirmation(
         rom,
         {
           includeCurves,
@@ -250,15 +262,20 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
           maxTables,
           includeFlat,
         },
+        bridgeBlindV3ScanWorkspaceStream,
         bridgeBlindAutomapV2,
         bridgeClassifyBlindTables,
-        hasRom
+        hasRom,
+        () => seq === opSeqRef.current && isBlindEpochCurrent(expectedEpoch, romEpochRef.current)
       );
-      if (seq !== opSeqRef.current) return;
+      if (seq !== opSeqRef.current || !isBlindEpochCurrent(expectedEpoch, romEpochRef.current)) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         setBlindResults(res.data);
-        setInfoMessage(`Blind V2 scan completed: ${res.data.length} non-overlapping candidates found.`);
+        const hasV3 = res.data.some((entry) => entry.confirmation != null);
+        setInfoMessage(
+          `Blind ${hasV3 ? 'V3' : 'V2'} scan completed: ${res.data.length} non-overlapping candidates found.`
+        );
       }
     } finally {
       if (seq === opSeqRef.current) setBusy(false);

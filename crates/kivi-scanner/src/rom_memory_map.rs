@@ -236,6 +236,29 @@ pub fn analyze_rom_memory_map_with_xref(
     precomputed_xref: Option<&CodeXrefReport>,
 ) -> RomMemoryMap {
     if rom.is_empty() {
+        return analyze_rom_memory_map_from_stats_and_xref(rom, &[], mapped_spans, &CodeXrefReport::empty());
+    }
+    let raw_stats = classify_rom_blocks_v2(rom, 512);
+    let owned_xref;
+    let code_xref = match precomputed_xref {
+        Some(x) => x,
+        None => {
+            let cal_ranges = crate::blind_v2::prefilter::coalesce_calibration_ranges(&raw_stats, rom.len());
+            owned_xref = analyze_code_xrefs(rom, &cal_ranges);
+            &owned_xref
+        }
+    };
+    analyze_rom_memory_map_from_stats_and_xref(rom, &raw_stats, mapped_spans, code_xref)
+}
+
+/// Builds a [`RomMemoryMap`] reusing both precomputed 512 B stats and [`CodeXrefReport`].
+pub fn analyze_rom_memory_map_from_stats_and_xref(
+    rom: &[u8],
+    raw_stats: &[RomBlockStats],
+    mapped_spans: &[(usize, usize)],
+    code_xref: &CodeXrefReport,
+) -> RomMemoryMap {
+    if rom.is_empty() {
         return RomMemoryMap {
             rom_size: 0,
             block_size: 512,
@@ -257,21 +280,6 @@ pub fn analyze_rom_memory_map_with_xref(
     sorted_spans.sort_unstable();
 
     let raw_block_size = 512usize;
-    let raw_stats = classify_rom_blocks_v2(rom, raw_block_size);
-    let owned_xref;
-    let code_xref = match precomputed_xref {
-        Some(x) => x,
-        None => {
-            let cal_ranges: Vec<(usize, usize)> = raw_stats
-                .iter()
-                .filter(|b| !b.should_prune)
-                .map(|b| (b.offset, b.offset + b.size))
-                .collect();
-            owned_xref = analyze_code_xrefs(rom, &cal_ranges);
-            &owned_xref
-        }
-    };
-
     let mut raw_cells = Vec::with_capacity(raw_stats.len());
     let mut code_bytes = 0usize;
     let mut calibration_bytes = 0usize;
@@ -280,7 +288,7 @@ pub fn analyze_rom_memory_map_with_xref(
     let mut descriptor_bytes = 0usize;
     let mut unmapped_calibration_bytes = 0usize;
 
-    for stat in &raw_stats {
+    for stat in raw_stats {
         let (kind, mapped) = classify_single_block(rom, stat, &sorted_spans, code_xref);
         match kind {
             RomRegionKind::Code | RomRegionKind::BootVectors => code_bytes += stat.size,

@@ -101,9 +101,9 @@ fn write_u32_be(bytes: &mut [u8], off: usize, v: u32) {
 
 const KEIHIN_PART_MARKERS: &[&[u8]] = &[
     b"MKH", b"MKF", b"MKN", b"MJE", b"MGZ", b"MJW", b"MGP", b"MJC", b"N1A",
-    b"MEL", b"MEE", b"MFL", b"MFN", b"MGJ", b"MFJ", b"MGM", b"K64", b"K26",
-    b"KYK", b"KPP", b"KWW", b"K16", b"KZL", b"KVB", b"KZV", b"KYZ", b"K03",
-    b"38770", b"KEIHIN",
+    b"MEL", b"MEE", b"MFL", b"MFN", b"MGJ", b"MFJ", b"MGM", b"K64", b"K61",
+    b"K26", b"KYJ", b"KYK", b"KPP", b"KWW", b"K16", b"KZL", b"KVB", b"KZV",
+    b"KYZ", b"K03", b"38770", b"KEIHIN",
 ];
 
 fn has_honda_keihin_cal_id(rom: &[u8]) -> bool {

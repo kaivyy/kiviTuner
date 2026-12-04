@@ -26,11 +26,13 @@ use kivi_flashing::moto_ecu_db::{
     check_moto_write_boundaries, list_moto_ecu_profiles, MotoEcuProfile,
 };
 use kivi_flashing::seed_key_registry::{
-    compute_oem_seed_key, list_seed_key_algorithms, SeedKeyEngineInfo, SeedKeyResult,
+    algorithm_requires_rom, compute_oem_seed_key, list_seed_key_algorithms, SeedKeyEngineInfo,
+    SeedKeyResult,
 };
 use kivi_protocol::ostrich::{
-    OstrichClient, OstrichTransferSummary, OstrichVerifyReport, OstrichVersion,
-    SerialOstrichTransport, OSTRICH_DEFAULT_BAUD,
+    validate_ostrich_baud, validate_ostrich_port, OstrichClient, OstrichError,
+    OstrichTransferSummary, OstrichTransport, OstrichVerifyReport, OstrichVersion,
+    SerialOstrichTransport, OSTRICH_DEFAULT_BAUD, OSTRICH_MAX_BANK,
 };
 use kivi_scanner::denso_descriptor_maps::{
     scan_denso_sh_descriptor_maps, DensoDescriptorMapHit,
@@ -473,19 +475,72 @@ pub fn list_seed_key_algorithms_cmd() -> Vec<SeedKeyEngineInfo> {
     list_seed_key_algorithms()
 }
 
+/// Solves a Seed/Key challenge on the Rust backend, reading active workspace ROM bytes
+/// directly when `algorithm_id` requires ROM signatures (never raw bytes from the UI).
+pub fn compute_oem_seed_key_inner(
+    algorithm_id: &str,
+    seed_hex: &str,
+    algo_index: u16,
+    extra_hex: Option<&str>,
+    expected_doc_id: Option<&str>,
+    expected_rom_revision: Option<u64>,
+    state: &AppState,
+) -> Result<SeedKeyResult, String> {
+    let algo_id = algorithm_id.trim();
+    if !algorithm_requires_rom(algo_id) {
+        return compute_oem_seed_key(algo_id, seed_hex, algo_index, extra_hex, None);
+    }
+
+    // Acquire documents before memory to match canonical workspace lock order.
+    let docs_guard = super::lock_or_err(&state.documents, "documents")?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+
+    if let Some(expected_doc) = expected_doc_id.map(str::trim).filter(|s| !s.is_empty()) {
+        if docs_guard.active_id.as_deref() != Some(expected_doc) {
+            return Err(format!(
+                "Active ROM document changed (expected '{expected_doc}', current {:?}); retry against the active ROM",
+                docs_guard.active_id
+            ));
+        }
+    }
+    if let Some(expected_rev) = expected_rom_revision {
+        let current_rev = state.revisions().rom_revision;
+        if current_rev != expected_rev {
+            return Err(format!(
+                "Loaded ROM revision changed (expected {expected_rev}, current {current_rev}); retry against the current ROM"
+            ));
+        }
+    }
+
+    let mem = mem_guard
+        .as_ref()
+        .ok_or_else(|| format!("Algorithm '{algo_id}' requires a loaded workspace ROM binary"))?;
+    let rom = mem.as_slice();
+    if rom.is_empty() {
+        return Err(format!("Loaded workspace ROM binary is empty for '{algo_id}'"));
+    }
+
+    compute_oem_seed_key(algo_id, seed_hex, algo_index, extra_hex, Some(rom))
+}
+
 #[tauri::command]
 pub fn compute_oem_seed_key_cmd(
     algorithm_id: String,
     seed_hex: String,
     algo_index: u16,
     extra_hex: Option<String>,
+    expected_doc_id: Option<String>,
+    expected_rom_revision: Option<u64>,
+    state: State<'_, AppState>,
 ) -> Result<SeedKeyResult, String> {
-    compute_oem_seed_key(
+    compute_oem_seed_key_inner(
         &algorithm_id,
         &seed_hex,
         algo_index,
         extra_hex.as_deref(),
-        None,
+        expected_doc_id.as_deref(),
+        expected_rom_revision,
+        &state,
     )
 }
 
@@ -594,16 +649,85 @@ pub fn repair_custom_checksum_plugin_workspace_cmd(
 // Ostrich 2.0 Real-Time EPROM Emulator
 // ---------------------------------------------------------------------------
 
+pub fn validate_ostrich_connection_params(
+    port: &str,
+    baud_rate: Option<u32>,
+) -> Result<(&str, u32), String> {
+    let valid_port = validate_ostrich_port(port).map_err(|e| e.to_string())?;
+    let valid_baud =
+        validate_ostrich_baud(baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD)).map_err(|e| e.to_string())?;
+    Ok((valid_port, valid_baud))
+}
+
+fn validate_ostrich_sram_window(bank: u8, start_addr: u16, len: usize) -> Result<(), String> {
+    if len == 0 {
+        return Err(OstrichError::EmptyPayload.to_string());
+    }
+    if bank > OSTRICH_MAX_BANK {
+        return Err(OstrichError::InvalidBank(bank).to_string());
+    }
+    let end = (start_addr as usize)
+        .checked_add(len)
+        .ok_or_else(|| OstrichError::AddressOverflow {
+            start: start_addr,
+            len,
+        }.to_string())?;
+    if end > 0x1_0000 {
+        return Err(
+            OstrichError::AddressOverflow {
+                start: start_addr,
+                len,
+            }
+            .to_string(),
+        );
+    }
+    Ok(())
+}
+
+pub async fn ostrich_probe_with_transport<T: OstrichTransport>(
+    transport: T,
+) -> Result<OstrichVersion, String> {
+    let mut client = OstrichClient::new(transport);
+    client.probe().await.map_err(|e| e.to_string())
+}
+
+pub async fn ostrich_write_range_with_transport<T: OstrichTransport>(
+    transport: T,
+    bank: u8,
+    start_addr: u16,
+    bytes: &[u8],
+) -> Result<OstrichTransferSummary, String> {
+    validate_ostrich_sram_window(bank, start_addr, bytes.len())?;
+    let mut client = OstrichClient::new(transport);
+    client
+        .write_range(bank, start_addr, bytes)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn ostrich_verify_range_with_transport<T: OstrichTransport>(
+    transport: T,
+    bank: u8,
+    start_addr: u16,
+    expected: &[u8],
+) -> Result<OstrichVerifyReport, String> {
+    validate_ostrich_sram_window(bank, start_addr, expected.len())?;
+    let mut client = OstrichClient::new(transport);
+    client
+        .verify_range(bank, start_addr, expected)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 pub async fn ostrich_probe_cmd(
     port: String,
     baud_rate: Option<u32>,
 ) -> Result<OstrichVersion, String> {
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
-    let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
-    let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
-    let mut client = OstrichClient::new(transport);
-    client.probe().await.map_err(|e| e.to_string())
+    let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
+    let transport = SerialOstrichTransport::open(valid_port, valid_baud).map_err(|e| e.to_string())?;
+    ostrich_probe_with_transport(transport).await
 }
 
 #[tauri::command]
@@ -615,13 +739,10 @@ pub async fn ostrich_write_range_cmd(
     baud_rate: Option<u32>,
 ) -> Result<OstrichTransferSummary, String> {
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
-    let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
-    let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
-    let mut client = OstrichClient::new(transport);
-    client
-        .write_range(bank, start_addr, &bytes)
-        .await
-        .map_err(|e| e.to_string())
+    let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
+    validate_ostrich_sram_window(bank, start_addr, bytes.len())?;
+    let transport = SerialOstrichTransport::open(valid_port, valid_baud).map_err(|e| e.to_string())?;
+    ostrich_write_range_with_transport(transport, bank, start_addr, &bytes).await
 }
 
 #[tauri::command]
@@ -633,14 +754,12 @@ pub async fn ostrich_upload_active_rom_cmd(
     state: State<'_, AppState>,
 ) -> Result<OstrichTransferSummary, String> {
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
+    let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
+    let start_addr = base_addr.unwrap_or(0);
     let (rom_bytes, pre_rev, pre_sha) = snapshot_active_rom_with_rev(&state)?;
-    let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
-    let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
-    let mut client = OstrichClient::new(transport);
-    let summary = client
-        .write_range(bank, base_addr.unwrap_or(0), &rom_bytes)
-        .await
-        .map_err(|e| e.to_string())?;
+    validate_ostrich_sram_window(bank, start_addr, rom_bytes.len())?;
+    let transport = SerialOstrichTransport::open(valid_port, valid_baud).map_err(|e| e.to_string())?;
+    let summary = ostrich_write_range_with_transport(transport, bank, start_addr, &rom_bytes).await?;
     let (_, post_rev, post_sha) = snapshot_active_rom_with_rev(&state)?;
     if post_rev != pre_rev || post_sha != pre_sha {
         return Err(format!(
@@ -659,14 +778,12 @@ pub async fn ostrich_verify_active_rom_cmd(
     state: State<'_, AppState>,
 ) -> Result<OstrichVerifyReport, String> {
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
+    let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
+    let start_addr = base_addr.unwrap_or(0);
     let (rom_bytes, pre_rev, pre_sha) = snapshot_active_rom_with_rev(&state)?;
-    let baud = baud_rate.unwrap_or(OSTRICH_DEFAULT_BAUD);
-    let transport = SerialOstrichTransport::open(&port, baud).map_err(|e| e.to_string())?;
-    let mut client = OstrichClient::new(transport);
-    let report = client
-        .verify_range(bank, base_addr.unwrap_or(0), &rom_bytes)
-        .await
-        .map_err(|e| e.to_string())?;
+    validate_ostrich_sram_window(bank, start_addr, rom_bytes.len())?;
+    let transport = SerialOstrichTransport::open(valid_port, valid_baud).map_err(|e| e.to_string())?;
+    let report = ostrich_verify_range_with_transport(transport, bank, start_addr, &rom_bytes).await?;
     let (_, post_rev, post_sha) = snapshot_active_rom_with_rev(&state)?;
     if post_rev != pre_rev || post_sha != pre_sha {
         return Err(format!(
@@ -700,6 +817,7 @@ pub fn check_ecu_coherence_inner(
     with_workspace_rom(data, state, |bytes| {
         let identity = kivi_scanner::ecu_fingerprint::identify_ecu_rom(bytes);
         let arch = kivi_scanner::mcu_arch::detect_mcu_arch(bytes);
+        let xref = kivi_scanner::code_xref::analyze_code_xrefs(bytes, &[]);
         let checksum_obs: Vec<kivi_scanner::coherence::CoherenceChecksumObservation> =
             auto_detect_oem_checksums(bytes)
                 .into_iter()
@@ -709,10 +827,11 @@ pub fn check_ecu_coherence_inner(
                     verified: r.all_ok,
                 })
                 .collect();
-        Ok(kivi_scanner::coherence::evaluate_coherence(
+        Ok(kivi_scanner::coherence::evaluate_coherence_with_xref(
             &identity,
             &arch,
             &checksum_obs,
+            Some(&xref),
         ))
     })
 }

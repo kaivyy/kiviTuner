@@ -10,6 +10,7 @@ pub mod telemetry_manager;
 pub mod toolkit;
 pub mod updater;
 pub mod window_manager;
+pub mod workspace_session;
 
 use tauri::Manager;
 
@@ -58,9 +59,23 @@ pub fn run() {
                 let _ = app.emit(native_menu::NATIVE_MENU_EVENT, id.to_string());
             }
         })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { .. } = event {
+                if window.label() == "main" {
+                    let app = window.app_handle();
+                    workspace_session::save_workspace_session_best_effort(app);
+                    for (label, w) in app.webview_windows() {
+                        if label != "main" {
+                            let _ = w.destroy();
+                        }
+                    }
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::parse_xdf_content,
             commands::extract_map_matrix,
+            commands::extract_map_matrix_with_status,
             commands::extract_original_map_matrix,
             commands::update_map_matrix,
             commands::verify_checksum_keihin,
@@ -72,6 +87,7 @@ pub fn run() {
             commands::describe_flash_target,
             commands::compute_checksum,
             commands::interpolate_map_at,
+            commands::interpolate_map_at_index,
             commands::analyze_map_smoothing,
             commands::ingest_firmware_data,
             commands::compare_rom_binaries_with_address,
@@ -340,6 +356,9 @@ pub fn run() {
             commands::export_kp_ar_cmd,
             commands::parse_bsl_layout_cmd,
             commands::stack_bins_with_bsl_cmd,
+            commands::swap_16bit_words_cmd,
+            commands::split_odd_even_eprom_cmd,
+            commands::merge_odd_even_eprom_cmd,
             commands::get_workspace_revisions_cmd,
             commands::inspect_file_smart_cmd,
             commands::import_file_smart_cmd,
@@ -355,7 +374,11 @@ pub fn run() {
             window_manager::broadcast_workspace_event,
             updater::check_app_update,
             updater::download_and_install_update,
+            updater::exit_for_installer,
             updater::restart_app,
+            workspace_session::save_workspace_session_cmd,
+            workspace_session::restore_workspace_session_cmd,
+            workspace_session::clear_workspace_recent_roms_cmd,
         ])
         .run(context)
         .expect("error while running tauri application");

@@ -311,8 +311,19 @@ async fn test_async_cancellation_during_read_invalidates_session() {
         guard.query_pid(Mode01Pid::EngineRpm).await
     });
 
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    handle.abort(); // Cancel the transaction future
+    // Poll deterministically until query_pid has sent EngineRpm and entered the 500ms delayed read
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while !transport
+        .written_commands()
+        .contains(&ObdCommand::Mode01(Mode01Pid::EngineRpm))
+    {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "Timed out waiting for query_pid to transmit Mode01(EngineRpm) before abort"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    handle.abort(); // Cancel the transaction future mid-read
 
     // Let abort propagate
     let _ = handle.await;

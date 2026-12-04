@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef } from 'react';
+import { formatScalarWriteErrorMessage } from '../components/editor';
 import type { MenuBarCallbacks } from '../components/layout';
 import { resolveActiveRailItem } from '../components/workspace/activityRailModel';
 import type { CommandPaletteAction } from '../components/workspace/CommandPalette';
@@ -9,7 +10,7 @@ import {
 import { buildAppMenuCallbacks, buildAppPaletteActions } from '../lib/appMenuCallbacks';
 import { subscribeNativeMenuEvents } from '../lib/nativeMenuBridge';
 import type { MapStoreState } from '../stores/useMapStore';
-import type { TelemetryState } from '../stores/useTelemetryStore';
+import { useTelemetryStore, type TelemetryState } from '../stores/useTelemetryStore';
 import type { UpdateStoreState } from '../stores/useUpdateStore';
 import type { LayoutPreset } from '../App';
 import { useGlobalShortcuts } from './useGlobalShortcuts';
@@ -144,12 +145,34 @@ export function useAppCommandAndMenu({
       );
     },
     onRollbackProject: () => {
-      void docActions.handleRevertToOriginal(null);
+      void docActions.handleRevertToOriginal(null).catch((err: unknown) => {
+        console.error('Revert failed:', err);
+        sync.notify(formatScalarWriteErrorMessage(err), 'warning');
+      });
     },
     onCloseActiveTab: () => {
       if (activeTabId) nav.handleCloseWorkspaceTab(activeTabId);
     },
     onSmartImport: () => smartImportFileInputRef.current?.click(),
+    onToggleDatalog: () => {
+      const telemetry = useTelemetryStore.getState();
+      if (telemetry.isRecording) {
+        void telemetry.stopRecording().catch((err: unknown) => {
+          sync.notify(err instanceof Error ? err.message : String(err), 'warning');
+        });
+        return;
+      }
+      if (telemetry.connectionState.state !== 'Connected') {
+        sync.notify(
+          'Connect an ECU first before starting datalog recording (Acquisition & ECU).',
+          'warning'
+        );
+        return;
+      }
+      void telemetry.startRecording().catch((err: unknown) => {
+        sync.notify(err instanceof Error ? err.message : String(err), 'warning');
+      });
+    },
   });
 
   const paletteActions = useMemo<CommandPaletteAction[]>(
@@ -238,6 +261,10 @@ export function useAppCommandAndMenu({
     handleOpenRecentRom: docActions.handleOpenRecentRom,
     clearRecentRoms,
     handleOpenDiff: nav.handleOpenDiff,
+    handleOpenMultiRomCompare: () => {
+      nav.closeOverlayDrawersIfCompact();
+      modals.setIsMultiRomCompareOpen(true);
+    },
     setDiffRegions: sync.setDiffRegions,
     handleSaveRom: docActions.handleSaveRom,
     handleExportCsv: docActions.handleExportCsv,
@@ -290,6 +317,7 @@ export function useAppCommandAndMenu({
     stopRecording,
     handleExportLogCsv: docActions.handleExportLogCsv,
     setIsFlashPanelOpen: modals.setIsFlashPanelOpen,
+    setFlashPanelTab: modals.setFlashPanelTab,
     setIsCatalogueOpen: modals.setIsCatalogueOpen,
   });
 

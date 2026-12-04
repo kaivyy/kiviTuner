@@ -451,7 +451,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         }
         className={
           standalone
-            ? `kivi-anim-fade-in fixed inset-0 flex h-screen w-screen flex-col overflow-hidden bg-kiviSurface font-sans text-kiviInk ${getDesktopWindowCornerClass(
+            ? `kivi-anim-fade-in fixed inset-0 flex h-dvh w-screen flex-col overflow-hidden bg-kiviSurface font-sans text-kiviInk ${getDesktopWindowCornerClass(
                 isStandaloneRounded
               )}`
             : `kivi-floating-window fixed flex flex-col overflow-hidden rounded-2xl bg-kiviSurface font-sans text-kiviInk ${

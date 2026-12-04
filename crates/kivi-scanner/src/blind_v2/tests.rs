@@ -276,6 +276,7 @@
                 quality_score: 0.72,
                 status: DiscoveryStatus::StructurallySupported,
                 detection_source: "bosch_siemens_struct(u16_le)".to_string(),
+                diagnostics: Default::default(),
             });
         }
         // Inject weak unanchored Tier-1 micro-table noise that must be pruned dynamically.
@@ -295,6 +296,7 @@
             quality_score: 0.31,
             status: DiscoveryStatus::Discovered,
             detection_source: "prefiltered_v2(u8)".to_string(),
+            diagnostics: Default::default(),
         });
 
         let selected = select_top_blind_v2_candidates(candidates, None, false);

@@ -149,6 +149,12 @@ pub async fn dump_ecu_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<DumpStreamPayload, String> {
+    if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(format!(
+            "invalid dump options: length must be 1..={} bytes and block size positive",
+            kivi_core::ingest::MAX_BINARY_SIZE
+        ));
+    }
     let mut throttler = FlashProgressThrottler::new(on_progress.clone());
     throttler.emit(
         ProgressSample {
@@ -230,6 +236,12 @@ pub async fn dump_ecu_uds23_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<UdsDumpStreamPayload, String> {
+    if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
+        return Err(format!(
+            "invalid dump options: length must be 1..={} bytes and block size positive",
+            kivi_core::ingest::MAX_BINARY_SIZE
+        ));
+    }
     let mut throttler = FlashProgressThrottler::new(on_progress.clone());
     throttler.emit(
         ProgressSample {

@@ -1,7 +1,12 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CellDisplayMode, SelectionRange, TablePalette } from '../components/editor';
 import type { DetailedContentVerdict } from '../lib/pairVerifyLocal';
+import type { IdentityVerification } from '../lib/romIdentityLocal';
 import type { SmartImportFileInput } from '../lib/smartImport';
+import type {
+  AnalysisExecutionMode,
+  DefinitionCompatibilityReport,
+} from '../lib/confidenceProvenanceContract';
 import type { MapDef, SignatureMatchResult } from '../types/kivi';
 
 export function useAppModalState() {
@@ -16,6 +21,13 @@ export function useAppModalState() {
   const [isMultiRomCompareOpen, setIsMultiRomCompareOpen] = useState<boolean>(false);
   const [isToolkitOpen, setIsToolkitOpen] = useState<boolean>(false);
   const [isFlashPanelOpen, setIsFlashPanelOpen] = useState<boolean>(false);
+  const [flashPanelTab, setFlashPanelTab] = useState<'flash' | 'diagnostics'>('flash');
+
+  useEffect(() => {
+    if (!isFlashPanelOpen && flashPanelTab !== 'flash') {
+      setFlashPanelTab('flash');
+    }
+  }, [isFlashPanelOpen, flashPanelTab]);
   const [isCatalogueOpen, setIsCatalogueOpen] = useState<boolean>(false);
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
@@ -38,6 +50,9 @@ export function useAppModalState() {
     verdict: DetailedContentVerdict | null;
     signatureMatch?: SignatureMatchResult | null;
     passwordRequiredFileName?: string | null;
+    identityVerification?: IdentityVerification | null;
+    compatibilityReport?: DefinitionCompatibilityReport | null;
+    analysisMode?: AnalysisExecutionMode;
   } | null>(null);
   const [smartConfirmBusy, setSmartConfirmBusy] = useState<boolean>(false);
   const [isWindowDragActive, setIsWindowDragActive] = useState<boolean>(false);
@@ -63,6 +78,8 @@ export function useAppModalState() {
     setIsToolkitOpen,
     isFlashPanelOpen,
     setIsFlashPanelOpen,
+    flashPanelTab,
+    setFlashPanelTab,
     isCatalogueOpen,
     setIsCatalogueOpen,
     isWorkbenchOpen,

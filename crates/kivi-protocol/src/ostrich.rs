@@ -25,6 +25,18 @@ pub const OSTRICH_ACK_BYTE: u8 = b'O';
 
 #[derive(Error, Debug, Clone, PartialEq, Eq)]
 pub enum OstrichError {
+    #[error("Ostrich serial port path cannot be empty")]
+    EmptyPort,
+    #[error("Unsupported Ostrich baud rate {0} (hardware requires 921600 baud 8N1)")]
+    UnsupportedBaudRate(u32),
+    #[error("Serial target did not identify as Moates Ostrich EPROM emulator (HW {hardware_type}.{firmware_major}, ID {hardware_id})")]
+    UnsupportedTarget {
+        hardware_type: u8,
+        firmware_major: u8,
+        hardware_id: String,
+    },
+    #[error("Ostrich SRAM write payload cannot be empty")]
+    EmptyPayload,
     #[error("Invalid bank index {0} (valid 0..=7)")]
     InvalidBank(u8),
     #[error("Invalid page payload length {0} (must be 1..=256)")]
@@ -87,6 +99,23 @@ pub fn encode_version_cmd() -> [u8; 1] {
     *b"V"
 }
 
+/// Validates that the supplied serial port path is non-empty and free of control characters.
+pub fn validate_ostrich_port(port: &str) -> Result<&str, OstrichError> {
+    let trimmed = port.trim();
+    if trimmed.is_empty() || trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return Err(OstrichError::EmptyPort);
+    }
+    Ok(trimmed)
+}
+
+/// Validates that the requested baud rate matches the Moates Ostrich 2.0 8N1 specification.
+pub fn validate_ostrich_baud(baud_rate: u32) -> Result<u32, OstrichError> {
+    if baud_rate != OSTRICH_DEFAULT_BAUD {
+        return Err(OstrichError::UnsupportedBaudRate(baud_rate));
+    }
+    Ok(baud_rate)
+}
+
 pub fn parse_version_reply(reply: &[u8; 3]) -> OstrichVersion {
     let id_ch = if reply[2].is_ascii_graphic() {
         (reply[2] as char).to_string()
@@ -100,6 +129,19 @@ pub fn parse_version_reply(reply: &[u8; 3]) -> OstrichVersion {
         hardware_id_char: id_ch.clone(),
         display: format!("HW {}.{} ({})", reply[0], reply[1], id_ch),
     }
+}
+
+/// Validates a 3-byte `'V'` probe reply against Moates Ostrich 1/2 hardware signatures (`HW 10|20`, `'O'`).
+pub fn validate_ostrich_version_reply(reply: &[u8; 3]) -> Result<OstrichVersion, OstrichError> {
+    let parsed = parse_version_reply(reply);
+    if !matches!(reply[0], 10 | 20) || reply[1] == 0 || reply[2] != b'O' {
+        return Err(OstrichError::UnsupportedTarget {
+            hardware_type: parsed.hardware_type,
+            firmware_major: parsed.firmware_major,
+            hardware_id: parsed.hardware_id_char,
+        });
+    }
+    Ok(parsed)
 }
 
 pub fn encode_bank_select_cmd(bank: u8) -> Result<[u8; 3], OstrichError> {
@@ -175,6 +217,8 @@ impl fmt::Debug for SerialOstrichTransport {
 
 impl SerialOstrichTransport {
     pub fn open(port: &str, baud_rate: u32) -> Result<Self, OstrichError> {
+        let port = validate_ostrich_port(port)?;
+        let baud_rate = validate_ostrich_baud(baud_rate)?;
         let stream = tokio_serial::new(port, baud_rate)
             .data_bits(DataBits::Eight)
             .parity(Parity::None)
@@ -217,11 +261,19 @@ impl OstrichTransport for SerialOstrichTransport {
 /// Async high-level client for the Ostrich 2.0 real-time EPROM emulator.
 pub struct OstrichClient<T: OstrichTransport> {
     transport: T,
+    verified_target: Option<OstrichVersion>,
 }
 
 impl<T: OstrichTransport> OstrichClient<T> {
     pub fn new(transport: T) -> Self {
-        Self { transport }
+        Self {
+            transport,
+            verified_target: None,
+        }
+    }
+
+    pub fn verified_target(&self) -> Option<&OstrichVersion> {
+        self.verified_target.as_ref()
     }
 
     pub fn into_inner(self) -> T {
@@ -230,25 +282,48 @@ impl<T: OstrichTransport> OstrichClient<T> {
 
     async fn read_ack(&mut self) -> Result<(), OstrichError> {
         let mut ack = [0u8; 1];
-        self.transport.read_exact(&mut ack).await?;
+        if let Err(err) = self.transport.read_exact(&mut ack).await {
+            self.verified_target = None;
+            return Err(err);
+        }
         if ack[0] != OSTRICH_ACK_BYTE {
+            self.verified_target = None;
             return Err(OstrichError::NegativeAck(ack[0]));
         }
         Ok(())
     }
 
+    /// Probes the target via `'V'` and requires an authentic Moates Ostrich signature.
     pub async fn probe(&mut self) -> Result<OstrichVersion, OstrichError> {
+        self.verified_target = None;
         self.transport.write_all(&encode_version_cmd()).await?;
         self.transport.flush().await?;
         let mut reply = [0u8; 3];
         self.transport.read_exact(&mut reply).await?;
-        Ok(parse_version_reply(&reply))
+        let version = validate_ostrich_version_reply(&reply)?;
+        self.verified_target = Some(version.clone());
+        Ok(version)
+    }
+
+    /// Ensures the attached serial target has positively identified as a Moates Ostrich emulator.
+    pub async fn ensure_verified_target(&mut self) -> Result<OstrichVersion, OstrichError> {
+        if let Some(ver) = &self.verified_target {
+            return Ok(ver.clone());
+        }
+        self.probe().await
     }
 
     pub async fn select_bank(&mut self, bank: u8) -> Result<(), OstrichError> {
         let cmd = encode_bank_select_cmd(bank)?;
-        self.transport.write_all(&cmd).await?;
-        self.transport.flush().await?;
+        self.ensure_verified_target().await?;
+        if let Err(err) = self.transport.write_all(&cmd).await {
+            self.verified_target = None;
+            return Err(err);
+        }
+        if let Err(err) = self.transport.flush().await {
+            self.verified_target = None;
+            return Err(err);
+        }
         self.read_ack().await
     }
 
@@ -259,6 +334,9 @@ impl<T: OstrichTransport> OstrichClient<T> {
         start_addr: u16,
         data: &[u8],
     ) -> Result<OstrichTransferSummary, OstrichError> {
+        if data.is_empty() {
+            return Err(OstrichError::EmptyPayload);
+        }
         if bank > OSTRICH_MAX_BANK {
             return Err(OstrichError::InvalidBank(bank));
         }
@@ -282,8 +360,14 @@ impl<T: OstrichTransport> OstrichClient<T> {
             let addr = (start_addr as usize + offset) as u16;
             let [addr_hi, addr_lo] = addr.to_be_bytes();
             let pkt = encode_write_page_cmd(addr_hi, addr_lo, &data[offset..offset + chunk_len])?;
-            self.transport.write_all(&pkt).await?;
-            self.transport.flush().await?;
+            if let Err(err) = self.transport.write_all(&pkt).await {
+                self.verified_target = None;
+                return Err(err);
+            }
+            if let Err(err) = self.transport.flush().await {
+                self.verified_target = None;
+                return Err(err);
+            }
             self.read_ack().await?;
             offset += chunk_len;
             chunks += 1;
@@ -303,6 +387,9 @@ impl<T: OstrichTransport> OstrichClient<T> {
         start_addr: u16,
         len: usize,
     ) -> Result<Vec<u8>, OstrichError> {
+        if len == 0 {
+            return Err(OstrichError::InvalidPageLength(0));
+        }
         if bank > OSTRICH_MAX_BANK {
             return Err(OstrichError::InvalidBank(bank));
         }
@@ -326,11 +413,26 @@ impl<T: OstrichTransport> OstrichClient<T> {
             let addr = (start_addr as usize + offset) as u16;
             let [addr_hi, addr_lo] = addr.to_be_bytes();
             let cmd = encode_read_page_cmd(addr_hi, addr_lo, chunk_len)?;
-            self.transport.write_all(&cmd).await?;
-            self.transport.flush().await?;
+            if let Err(err) = self.transport.write_all(&cmd).await {
+                self.verified_target = None;
+                return Err(err);
+            }
+            if let Err(err) = self.transport.flush().await {
+                self.verified_target = None;
+                return Err(err);
+            }
             let mut reply = vec![0u8; chunk_len + 1];
-            self.transport.read_exact(&mut reply).await?;
-            let verified = verify_read_reply(chunk_len, &reply)?;
+            if let Err(err) = self.transport.read_exact(&mut reply).await {
+                self.verified_target = None;
+                return Err(err);
+            }
+            let verified = match verify_read_reply(chunk_len, &reply) {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    self.verified_target = None;
+                    return Err(err);
+                }
+            };
             out.extend_from_slice(&verified);
             offset += chunk_len;
         }
@@ -531,5 +633,90 @@ mod tests {
         let mut client2 = OstrichClient::new(inner);
         let err_ck = client2.read_range(0, 0x0100, 3).await.expect_err("bad checksum");
         assert!(matches!(err_ck, OstrichError::ChecksumMismatch { .. }));
+        assert!(client2.verified_target().is_none());
+    }
+
+    struct RecordingWrongTargetTransport {
+        probe_reply: [u8; 3],
+        tx_log: Vec<Vec<u8>>,
+        rx_offset: usize,
+        disconnect_after_writes: Option<usize>,
+    }
+
+    impl RecordingWrongTargetTransport {
+        fn new(probe_reply: [u8; 3]) -> Self {
+            Self {
+                probe_reply,
+                tx_log: Vec::new(),
+                rx_offset: 0,
+                disconnect_after_writes: None,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl OstrichTransport for RecordingWrongTargetTransport {
+        async fn write_all(&mut self, data: &[u8]) -> Result<(), OstrichError> {
+            if let Some(limit) = self.disconnect_after_writes {
+                if self.tx_log.len() >= limit {
+                    return Err(OstrichError::Transport("Disconnected mid-transfer".into()));
+                }
+            }
+            self.tx_log.push(data.to_vec());
+            Ok(())
+        }
+
+        async fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), OstrichError> {
+            if self.tx_log.last().map(|p| p.as_slice()) == Some(b"V") {
+                for (i, slot) in buf.iter_mut().enumerate() {
+                    *slot = self.probe_reply.get(self.rx_offset + i).copied().unwrap_or(0);
+                }
+                self.rx_offset += buf.len();
+                return Ok(());
+            }
+            buf.fill(OSTRICH_ACK_BYTE);
+            Ok(())
+        }
+
+        async fn flush(&mut self) -> Result<(), OstrichError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn ostrich_rejects_unsupported_targets_and_invalid_bounds_without_writing() {
+        // Elm327 / generic serial banner must fail probe & prevent any bank select / page write
+        for bad_reply in [[b'E', b'L', b'M'], [0u8, 0u8, 0u8], [99u8, 4u8, b'O'], [20u8, 0u8, b'O'], [20u8, 4u8, b'X']] {
+            let mut client = OstrichClient::new(RecordingWrongTargetTransport::new(bad_reply));
+            let err = client.write_range(0, 0x0000, &[0xAA, 0xBB]).await.expect_err("must reject wrong target");
+            assert!(matches!(err, OstrichError::UnsupportedTarget { .. }));
+            assert_eq!(client.into_inner().tx_log, vec![b"V".to_vec()], "must not transmit Z or W after failed probe");
+        }
+
+        // Empty payload, zero read length, overflow, and invalid bank must fail BEFORE even probing 'V'
+        let mut client = OstrichClient::new(RecordingWrongTargetTransport::new([20, 4, b'O']));
+        assert_eq!(client.write_range(0, 0x0000, &[]).await.expect_err("empty"), OstrichError::EmptyPayload);
+        assert_eq!(client.read_range(0, 0x0000, 0).await.expect_err("zero read"), OstrichError::InvalidPageLength(0));
+        assert!(matches!(client.write_range(0, 0xFF00, &[0u8; 257]).await.expect_err("overflow"), OstrichError::AddressOverflow { .. }));
+        assert_eq!(client.write_range(9, 0x0000, &[1]).await.expect_err("bad bank"), OstrichError::InvalidBank(9));
+        assert!(client.into_inner().tx_log.is_empty(), "pre-checks must transmit zero serial bytes");
+
+        // Port & baud validation must reject non-Ostrich serial setup
+        assert_eq!(validate_ostrich_port("   ").expect_err("empty port"), OstrichError::EmptyPort);
+        assert_eq!(validate_ostrich_baud(115_200).expect_err("wrong baud"), OstrichError::UnsupportedBaudRate(115_200));
+        assert_eq!(validate_ostrich_baud(OSTRICH_DEFAULT_BAUD).unwrap(), 921_600);
+    }
+
+    #[tokio::test]
+    async fn ostrich_disconnect_mid_transfer_invalidates_verified_target() {
+        let mut transport = RecordingWrongTargetTransport::new([20, 4, b'O']);
+        // Allow 'V' probe (0) and 'Z' select_bank (1), then fail on first 'W' write (2)
+        transport.disconnect_after_writes = Some(2);
+        let mut client = OstrichClient::new(transport);
+        client.probe().await.expect("initial probe succeeds");
+        assert!(client.verified_target().is_some());
+        let err = client.write_range(0, 0x0000, &[0x11, 0x22]).await.expect_err("mid-write disconnect fails closed");
+        assert!(matches!(err, OstrichError::Transport(_)));
+        assert!(client.verified_target().is_none(), "disconnect must invalidate cached verified target");
     }
 }

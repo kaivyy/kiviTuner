@@ -3,10 +3,11 @@ import type { HitTracerState } from '../../../lib/hitTracerModel';
 import type { HistogramOverlayMode, ZHistogramState } from '../../../lib/telemetryHistogram';
 import type { DType, ValueLookupTableDef } from '../../../types/kivi';
 import type { CellDisplayMode, SelectionRange, TablePalette } from '../HeatmapTable';
-import { parseFlexibleNumericInput } from '../scalarFlagModel';
+import { formatWriteErrorMessage, parseFlexibleNumericInput } from '../scalarFlagModel';
 import { CurveProfileChart } from './CurveProfileChart';
 import { HeatmapRow, rowSelectionProps } from './HeatmapRow';
 import { HeatmapColumnHeaders } from './HeatmapTableExtras';
+import { observeWriteOutcome } from './useHeatmapActions';
 
 export interface HeatmapTableBodyProps {
   title: string;
@@ -26,12 +27,18 @@ export interface HeatmapTableBodyProps {
   unit: string;
   decimals: number;
   readOnly: boolean;
+  conversionError?: string | null;
+  onGuardEngineeringAction?: () => boolean;
+  showToast?: (msg: string) => void;
   lookupTable: ValueLookupTableDef | null;
   disableLookupArbitrary: boolean;
   activeSelection: SelectionRange;
   runWithSyncConfirmation: (fn: () => void) => void;
-  onPatchCells?: (edits: Array<{ row: number; col: number; value: number }>, label?: string) => void;
-  onChangeMatrix: (newMatrix: number[][]) => void;
+  onPatchCells?: (
+    edits: Array<{ row: number; col: number; value: number }>,
+    label?: string
+  ) => Promise<boolean | void> | boolean | void;
+  onChangeMatrix: (newMatrix: number[][]) => Promise<boolean | void> | boolean | void;
   tableScrollRef: React.RefObject<HTMLDivElement>;
   virtualizeRows: boolean;
   setTableScrollTop: React.Dispatch<React.SetStateAction<number>>;
@@ -56,6 +63,7 @@ export interface HeatmapTableBodyProps {
   virtualStartRow: number;
   virtualEndRow: number;
   dispMatrix: number[][];
+  dispEngineeringMatrix?: Array<Array<number | null>> | null;
   dispBaseMatrix?: number[][];
   dispRawMatrix?: number[][];
   dispPreviewMatrix: number[][] | null;
@@ -97,6 +105,9 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
   unit,
   decimals,
   readOnly,
+  conversionError = null,
+  onGuardEngineeringAction,
+  showToast,
   lookupTable,
   disableLookupArbitrary,
   activeSelection,
@@ -125,6 +136,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
   virtualStartRow,
   virtualEndRow,
   dispMatrix,
+  dispEngineeringMatrix,
   dispBaseMatrix,
   dispRawMatrix,
   dispPreviewMatrix,
@@ -165,22 +177,30 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
           xAxisName={numCols === 1 && numRows > 1 ? yAxisName : xAxisName}
           unit={unit}
           decimals={decimals}
-          readOnly={readOnly}
+          readOnly={readOnly || Boolean(conversionError)}
           onPatchPoint={(idx, nextVal) => {
             const targetR = numCols === 1 && numRows > 1 ? idx : activeSliceRowIdx;
             const targetC = numCols === 1 && numRows > 1 ? 0 : idx;
             runWithSyncConfirmation(() => {
-              if (onPatchCells) {
-                onPatchCells(
-                  [{ row: targetR, col: targetC, value: nextVal }],
-                  `Curve point [${targetR},${targetC}]`
-                );
-              } else {
-                const next = matrix.map((r) => [...r]);
-                if (next[targetR]?.[targetC] !== undefined) {
-                  next[targetR][targetC] = nextVal;
-                  onChangeMatrix(next);
+              try {
+                if (onPatchCells) {
+                  observeWriteOutcome(
+                    onPatchCells(
+                      [{ row: targetR, col: targetC, value: nextVal }],
+                      `Curve point [${targetR},${targetC}]`
+                    ),
+                    () => {},
+                    (msg) => showToast?.(msg)
+                  );
+                } else {
+                  const next = matrix.map((r) => [...r]);
+                  if (next[targetR]?.[targetC] !== undefined) {
+                    next[targetR][targetC] = nextVal;
+                    observeWriteOutcome(onChangeMatrix(next), () => {}, (msg) => showToast?.(msg));
+                  }
                 }
+              } catch (err) {
+                showToast?.(formatWriteErrorMessage(err, 'Table edit failed. ROM was not modified.'));
               }
             });
           }}
@@ -199,7 +219,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
         <select
           aria-label="Apply lookup entry to selection"
           data-testid="table-lookup-select"
-          disabled={readOnly}
+          disabled={readOnly || Boolean(conversionError)}
           value=""
           onChange={(e) => {
             const num = parseFlexibleNumericInput(e.target.value);
@@ -213,14 +233,22 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
                 }
               }
               if (edits.length === 0) return;
-              if (onPatchCells) {
-                onPatchCells(edits, `Lookup ${title}`);
-              } else {
-                const next = matrix.map((row) => [...row]);
-                for (const ed of edits) {
-                  if (next[ed.row]?.[ed.col] !== undefined) next[ed.row][ed.col] = ed.value;
+              try {
+                if (onPatchCells) {
+                  observeWriteOutcome(
+                    onPatchCells(edits, `Lookup ${title}`),
+                    () => {},
+                    (msg) => showToast?.(msg)
+                  );
+                } else {
+                  const next = matrix.map((row) => [...row]);
+                  for (const ed of edits) {
+                    if (next[ed.row]?.[ed.col] !== undefined) next[ed.row][ed.col] = ed.value;
+                  }
+                  observeWriteOutcome(onChangeMatrix(next), () => {}, (msg) => showToast?.(msg));
                 }
-                onChangeMatrix(next);
+              } catch (err) {
+                showToast?.(formatWriteErrorMessage(err, 'Table edit failed. ROM was not modified.'));
               }
             });
           }}
@@ -288,6 +316,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
               <HeatmapRow
                 key={rIdx}
                 row={row}
+                engRow={dispEngineeringMatrix?.[rIdx]}
                 baseRow={dispBaseMatrix?.[rIdx]}
                 rawRow={dispRawMatrix?.[rIdx]}
                 previewRow={dispPreviewMatrix?.[rIdx]}
@@ -316,6 +345,14 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
                 onCellMouseDown={handleCellMouseDown}
                 onCellMouseEnter={handleCellMouseEnter}
                 onStartEdit={(dr, dc, v) => {
+                  if (
+                    conversionError &&
+                    displayMode !== 'raw_hex' &&
+                    displayMode !== 'raw_dec'
+                  ) {
+                    onGuardEngineeringAction?.();
+                    return;
+                  }
                   const canon = toCanon(dr, dc);
                   setEditingCell({
                     r: canon.r,

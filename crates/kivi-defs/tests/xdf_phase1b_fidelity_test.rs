@@ -314,7 +314,8 @@ fn strided_column_major_and_all_dtypes_decode_with_serde_roundtrip() {
 
     let legacy_json = r#"{"address":32,"length":2,"dtype":"u8","endian":"little"}"#;
     let leg_ax: AxisDef = serde_json::from_str(legacy_json).unwrap();
-    assert_eq!(leg_ax.effective_provenance(), AxisProvenance::RomBacked);
+    assert_eq!(leg_ax.effective_provenance(), AxisProvenance::Missing);
+    assert!(!leg_ax.is_rom_editable());
     assert!(leg_ax.raw_values.is_empty());
 
     let ws = definitions_to_workspace_maps(&Definitions {
@@ -322,4 +323,45 @@ fn strided_column_major_and_all_dtypes_decode_with_serde_roundtrip() {
         ..Default::default()
     });
     assert_eq!(ws.len(), 1);
+}
+
+#[test]
+fn wave3_xdf_rejects_invalid_text_checksum_widths_and_bounds_legacy_v111_cells() {
+    use kivi_defs::xdf::parse_xdf_full_bytes;
+
+    let bad_datasize = r#"
+    <XDFFORMAT version="1.70">
+      <XDFCHECKSUM uniqueid="0x1">
+        <title>BadSize</title>
+        <REGION>
+          <datastart>0x0</datastart>
+          <dataend>0x0F</dataend>
+          <storeaddress>0x0E</storeaddress>
+          <datasize>12</datasize>
+          <sumsize>16</sumsize>
+        </REGION>
+      </XDFCHECKSUM>
+    </XDFFORMAT>
+    "#;
+    assert!(
+        parse_xdf_full(bad_datasize).is_err(),
+        "unsupported text <datasize> must error rather than falling back to 8-bit"
+    );
+
+    let legacy_huge = "XDF\n1.110000\n\n%%TABLE%%\n\t040005 Title=\"Huge\"\n\t040100 Address=0x100\n\t040300 Rows=5000\n\t040305 Cols=5000\n%%END%%\n";
+    let parsed_legacy = parse_xdf_full(legacy_huge).expect("legacy table should clamp cleanly");
+    assert_eq!(parsed_legacy.maps.len(), 1);
+    assert!(
+        parsed_legacy.maps[0].rows.saturating_mul(parsed_legacy.maps[0].cols)
+            <= kivi_defs::xdf::MAX_TABLE_CELLS
+    );
+
+    // Odd trailing byte on UTF-16LE BOM must decode safely without panic
+    let mut utf16_odd = vec![0xFFu8, 0xFE];
+    for ch in "<XDFFORMAT/>".encode_utf16() {
+        utf16_odd.extend_from_slice(&ch.to_le_bytes());
+    }
+    utf16_odd.push(0x41);
+    let defs_odd = parse_xdf_full_bytes(&utf16_odd).expect("UTF-16 with trailing odd byte");
+    assert!(defs_odd.maps.is_empty());
 }

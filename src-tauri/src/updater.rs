@@ -10,8 +10,19 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
+
+static DOWNLOAD_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+struct DownloadInFlightGuard;
+impl Drop for DownloadInFlightGuard {
+    fn drop(&mut self) {
+        DOWNLOAD_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
 
 pub const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/kaivyy/kiviTuner/releases/latest";
@@ -458,6 +469,11 @@ pub async fn download_and_install_update(
     sha256_url: Option<String>,
     app: AppHandle,
 ) -> Result<UpdateInstallResult, String> {
+    if DOWNLOAD_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        return Err("An update download is already in progress.".to_string());
+    }
+    let _in_flight_guard = DownloadInFlightGuard;
+
     if !is_allowed_release_url_strict(&asset_url) {
         return Err("Refusing update download from unverified host".to_string());
     }
@@ -565,9 +581,21 @@ pub async fn download_and_install_update(
         .map_err(|e| format!("failed to finalize update package: {e}"))?;
     part_guard.disarm();
 
+    crate::workspace_session::save_workspace_session_best_effort(&app);
     emit_progress(&app, downloaded, total.or(Some(downloaded)), "Applying update...");
 
-    apply_downloaded_package(&dest_path, &clean_name)
+    apply_downloaded_package(&app, &dest_path, &clean_name)
+}
+
+fn shutdown_all_windows_and_exit(app: &AppHandle) {
+    if SHUTTING_DOWN.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    crate::workspace_session::save_workspace_session_best_effort(app);
+    for (_, window) in app.webview_windows() {
+        let _ = window.destroy();
+    }
+    app.exit(0);
 }
 
 #[cfg(any(target_os = "linux", test))]
@@ -608,7 +636,11 @@ fn replace_appimage_atomic(new_pkg: &std::path::Path, target: &std::path::Path) 
     Ok(())
 }
 
-fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<UpdateInstallResult, String> {
+fn apply_downloaded_package(
+    #[cfg_attr(not(target_os = "windows"), allow(unused_variables))] app: &AppHandle,
+    dest_path: &PathBuf,
+    clean_name: &str,
+) -> Result<UpdateInstallResult, String> {
     let path_str = dest_path.to_string_lossy().to_string();
     #[cfg_attr(
         not(any(target_os = "linux", target_os = "windows")),
@@ -675,15 +707,23 @@ fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<Upd
                 c.args(["/i", &path_str]);
                 c
             } else {
-                Command::new(&path_str)
+                let mut c = Command::new(&path_str);
+                let pid = std::process::id().to_string();
+                c.args(["--update", "--wait-pid", &pid]);
+                c
             };
             cmd.spawn()
                 .map_err(|e| format!("failed to launch installer: {e}"))?;
+            let app_exit = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(900));
+                shutdown_all_windows_and_exit(&app_exit);
+            });
             return Ok(UpdateInstallResult {
                 mode: "installer_launched".to_string(),
                 should_exit: true,
                 downloaded_path: path_str,
-                message: "Installer launched. Exit or restart kiviTuner to finish updating."
+                message: "Installer launched. kiviTuner will close automatically and relaunch the updated version after installation."
                     .to_string(),
             });
         }
@@ -718,7 +758,14 @@ fn apply_downloaded_package(dest_path: &PathBuf, clean_name: &str) -> Result<Upd
 }
 
 #[tauri::command]
+pub fn exit_for_installer(app: AppHandle) -> Result<(), String> {
+    shutdown_all_windows_and_exit(&app);
+    Ok(())
+}
+
+#[tauri::command]
 pub fn restart_app(app: AppHandle) -> Result<(), String> {
+    crate::workspace_session::save_workspace_session_best_effort(&app);
     app.restart();
 }
 

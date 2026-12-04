@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Keyboard, Search, Sliders, Box, Activity, Command, Gauge, X } from 'lucide-react';
+import { Keyboard, Search, Sliders, Box, Activity, Binary, Command, Gauge, X } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
@@ -58,7 +58,13 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
 
   // Group by category when 'All' is selected
   const categoriesList: Array<{
-    name: 'Navigation & Workspace' | '2D Heatmap Matrix' | '3D Surface View' | '2D Waveform' | 'Acquisition';
+    name:
+      | 'Navigation & Workspace'
+      | '2D Heatmap Matrix'
+      | '3D Surface View'
+      | '2D Waveform'
+      | 'Hex Viewer'
+      | 'Acquisition';
     icon: React.ReactNode;
   }> = [
     {
@@ -76,6 +82,10 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     {
       name: '2D Waveform',
       icon: <Activity className="h-4 w-4 text-indigo-400" />,
+    },
+    {
+      name: 'Hex Viewer',
+      icon: <Binary className="h-4 w-4 text-emerald-400" />,
     },
     {
       name: 'Acquisition',

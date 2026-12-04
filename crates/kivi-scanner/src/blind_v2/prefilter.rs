@@ -139,35 +139,49 @@ pub fn classify_rom_block_stats(offset: usize, chunk: &[u8]) -> RomBlockStats {
 
 /// Classifies all fixed-size blocks across `rom` using the 16-bit-aware structural analyzer.
 pub fn classify_rom_blocks_v2(rom: &[u8], block_size: usize) -> Vec<RomBlockStats> {
+    use rayon::prelude::*;
+
     let step = block_size.max(64);
-    let mut out = Vec::with_capacity(rom.len().div_ceil(step));
-    let mut s = 0usize;
-    while s < rom.len() {
-        let e = (s + step).min(rom.len());
-        out.push(classify_rom_block_stats(s, &rom[s..e]));
-        s = e;
+    if rom.len() >= 128 * 1024 {
+        rom.par_chunks(step)
+            .enumerate()
+            .map(|(i, chunk)| classify_rom_block_stats(i * step, chunk))
+            .collect()
+    } else {
+        rom.chunks(step)
+            .enumerate()
+            .map(|(i, chunk)| classify_rom_block_stats(i * step, chunk))
+            .collect()
     }
-    out
 }
 
-fn should_prune_v2(chunk: &[u8]) -> bool {
-    let n = chunk.len();
-    if n == 0 {
-        return true;
+/// Coalesces non-pruned blocks from precomputed [`RomBlockStats`] into `[start, end)` ranges.
+pub fn coalesce_calibration_ranges(raw_stats: &[RomBlockStats], rom_len: usize) -> Vec<(usize, usize)> {
+    if rom_len < 1024 {
+        return if rom_len == 0 {
+            Vec::new()
+        } else {
+            vec![(0, rom_len)]
+        };
     }
-    let mut counts = [0u16; 256];
-    let mut max_c = 0u16;
-    for &b in chunk {
-        let idx = b as usize;
-        counts[idx] += 1;
-        if counts[idx] > max_c {
-            max_c = counts[idx];
+    let mut kept = Vec::new();
+    let mut in_run = false;
+    let mut run_start = 0usize;
+    for b in raw_stats {
+        if b.should_prune {
+            if in_run {
+                in_run = false;
+                kept.push((run_start, b.offset));
+            }
+        } else if !in_run {
+            in_run = true;
+            run_start = b.offset;
         }
     }
-    if (max_c as usize) * 100 > n * 92 {
-        return true;
+    if in_run {
+        kept.push((run_start, rom_len));
     }
-    classify_rom_block_stats(0, chunk).should_prune
+    kept
 }
 
 /// Returns coalesced non-pruned calibration byte ranges `[start, end)` using 512 B 16-bit-aware blocks.
@@ -177,8 +191,6 @@ pub(super) fn calibration_ranges_v2(rom: &[u8]) -> Vec<(usize, usize)> {
 
 /// Public 512 B 16-bit-aware calibration range detector shared with `code_xref` and `rom_memory_map`.
 pub fn calibration_ranges_v2_public(rom: &[u8]) -> Vec<(usize, usize)> {
-    use rayon::prelude::*;
-
     if rom.len() < 1024 {
         return if rom.is_empty() {
             Vec::new()
@@ -186,31 +198,6 @@ pub fn calibration_ranges_v2_public(rom: &[u8]) -> Vec<(usize, usize)> {
             vec![(0, rom.len())]
         };
     }
-
-    let pruned: Vec<bool> = if rom.len() >= 128 * 1024 {
-        rom.par_chunks(BLOCK_SIZE).map(should_prune_v2).collect()
-    } else {
-        rom.chunks(BLOCK_SIZE).map(should_prune_v2).collect()
-    };
-
-    let mut kept = Vec::new();
-    let mut in_run = false;
-    let mut run_start = 0usize;
-
-    for (i, &prune) in pruned.iter().enumerate() {
-        let s = i * BLOCK_SIZE;
-        if prune {
-            if in_run {
-                in_run = false;
-                kept.push((run_start, s));
-            }
-        } else if !in_run {
-            in_run = true;
-            run_start = s;
-        }
-    }
-    if in_run {
-        kept.push((run_start, rom.len()));
-    }
-    kept
+    let raw_stats = classify_rom_blocks_v2(rom, BLOCK_SIZE);
+    coalesce_calibration_ranges(&raw_stats, rom.len())
 }

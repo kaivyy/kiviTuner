@@ -36,6 +36,7 @@ export interface HeatmapModalStackProps {
   handlePasteSpecial: (mode: 'add' | 'multiply', val?: string) => Promise<void>;
   setIsPasteSpecialOpen: React.Dispatch<React.SetStateAction<boolean>>;
   isAxisRescaleOpen: boolean;
+  romSize?: number;
   xAxisDef: AxisDef | null;
   yAxisDef: AxisDef | null;
   xLabels?: (string | number)[];
@@ -78,6 +79,7 @@ export const HeatmapModalStack: React.FC<HeatmapModalStackProps> = ({
   handlePasteSpecial,
   setIsPasteSpecialOpen,
   isAxisRescaleOpen,
+  romSize,
   xAxisDef,
   yAxisDef,
   xLabels,
@@ -125,12 +127,13 @@ export const HeatmapModalStack: React.FC<HeatmapModalStackProps> = ({
     <AxisRescaleDialog
       open={isAxisRescaleOpen}
       mapTitle={title}
+      romSize={romSize}
       xAxisDef={xAxisDef}
       yAxisDef={yAxisDef}
       xLabels={xLabels}
       yLabels={yLabels}
       onApply={async (axisKind, newBreakpoints, resampleZ) => {
-        if (!onPatchAxis) return;
+        if (!onPatchAxis) return false;
         const ok = await onPatchAxis(
           axisKind,
           newBreakpoints,
@@ -139,13 +142,15 @@ export const HeatmapModalStack: React.FC<HeatmapModalStackProps> = ({
             ? `Rescale ${title} ${axisKind.toUpperCase()} + Resample Z`
             : `Edit ${title} ${axisKind.toUpperCase()} Axis`
         );
-        if (ok !== false) {
-          showToast(
-            resampleZ
-              ? `Rescaled ${axisKind.toUpperCase()} axis & resampled Z`
-              : `Updated ${axisKind.toUpperCase()} axis breakpoints`
-          );
+        if (ok === false) {
+          return false;
         }
+        showToast(
+          resampleZ
+            ? `Rescaled ${axisKind.toUpperCase()} axis & resampled Z`
+            : `Updated ${axisKind.toUpperCase()} axis breakpoints`
+        );
+        return true;
       }}
       onClose={() => setIsAxisRescaleOpen(false)}
     />

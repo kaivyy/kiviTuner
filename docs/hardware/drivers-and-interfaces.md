@@ -114,8 +114,8 @@ On Windows, [passthru_discovery.rs](../../crates/kivi-flashing/src/passthru_disc
 
 1. **Default Live-Hardware Write Lock:**
    Real hardware transports refuse `flash_ecu*` commands until **Bench / Expert Write Unlock** is explicitly toggled on for the session (`allow_experimental_write`), while still requiring a stock read/backup (`has_stock_backup`), checksum verification/repair, and safe battery voltage (`12.00 V ..= 15.00 V` when adapter VBATT reporting is supported).
-2. **Verified-Only Live Seed-Key Algorithms:**
-   [seed_key_registry.rs](../../crates/kivi-flashing/src/seed_key_registry.rs) tracks `verified_for_live_hardware`. Any algorithm flagged as simulated or unverified is blocked when attempting a live-hardware session.
+2. **Verified-Only Live Seed-Key Algorithms (`0 / 12` Currently Live-Verified):**
+   [`seed_key_registry.rs`](../../crates/kivi-flashing/src/seed_key_registry.rs) tracks `verified_for_live_hardware`. **Currently `0 / 12` registered Seed-Key engines are verified on physical ECU hardware (`verified_for_live_hardware: false`)** — none have been tested against real target silicon (`bosch_edc16` and `KawasakiKdsProtocol::calculate_kds_key` are simulated placeholders), and live `KernelSession` paths fail closed before transmitting unverified write sequences.
 3. **ELM327 Read-Only Policy:**
    `ElmDevice::supports_flashing()` is hardcoded to `false`. Due to the ~1020 ms AT firmware timeout ceiling and text bridge framing, ELM327/STN interfaces are restricted to telemetry, diagnostics, and read-only UDS (`0x23`/`0x22`) operations.
 4. **Bus Flight Recorder:**
@@ -132,7 +132,7 @@ On Windows, [passthru_discovery.rs](../../crates/kivi-flashing/src/passthru_disc
 | J2534 `ERR_NO_FLOW_CONTROL` (`0x17`) on ISO 15765 | Missing/mismatched `TxFlags` or `FLOW_CONTROL_FILTER` CAN IDs | Verify TX (`0x7E0`) and RX (`0x7E8`) IDs match your ECU and `ISO15765_FRAME_PAD` matches channel expectations. |
 | SocketCAN `Iso15765` single/multi-frame timeout | Bitrate mismatch or ECU uses non-standard TX/RX IDs | Verify `ip link` CAN bitrate (`500000` vs `250000`) and use Active Transport Protocol Override for custom CAN IDs. |
 | Cheap ELM327 v2.1 clone returns `?` on `ATSH` / `ATCAF0` / `ATTP5` | Cut-down clone firmware lacks KWP2000 or custom CAN framing | Run **Probe Clone** in UI; works for standard CAN OBD-II cars/Euro 5 bikes, while older K-Line bikes need `PIC18F25K80` v1.5 ELM, `Raw K-Line` KKL FTDI, or OpenPort 2.0. |
-| `Ostrich 2.0` fails version probe (`'V'`) | Incorrect port or baud rate mismatch | Verify FTDI COM port / `/dev/ttyUSB*` and select `921600` baud (`8N1`). |
+| `Ostrich 2.0` fails version probe (`'V'`) or upload rejects with `UnsupportedTarget` | Wrong port/device (e.g., ELM327 or K-Line cable selected), empty port, overflow `> 64 KB`, or baud rate mismatch | Verify FTDI COM port / `/dev/ttyUSB*`, `921600` baud (`8N1`), and bank offset `0x0000..0xFFFF`. Note: pre-write `'V'` verification blocks writes to non-Ostrich serial devices fail-closed, and Ostrich targets external EPROM SRAM sockets only (never ECU OBD/flash paths). |
 | Speeduino INI serial shows zero/garbled TPS or Advance | ECU running older firmware with non-standard `[OutputChannels]` layout | Confirm firmware aligns with standard 139-byte `speeduino.ini` offsets (Advance @ `24`, TPS @ `25`, RPM @ `14..15`). |
 
 ---

@@ -10,7 +10,17 @@ import {
   type UpdateInstallOutcome,
 } from '../lib/updaterBridge';
 import { isDesktopApp } from '../lib/tauriBridge';
+import { flushWorkspaceSessionNow } from '../lib/bridge/sessionHistoryBridge';
 import { getStandaloneWindowId } from '../lib/windowControlsBridge';
+import { emitWorkspaceSyncEvent } from '../lib/workspaceSyncBridge';
+
+async function flushSessionAcrossWindows(): Promise<void> {
+  if (isDesktopApp() && getStandaloneWindowId() !== null) {
+    await emitWorkspaceSyncEvent({ type: 'flush-session' }).catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  await flushWorkspaceSessionNow();
+}
 import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 
 export type UpdateStatus =
@@ -133,11 +143,20 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
       progress: { downloaded: 0, total: info.assetSize, percent: 0, phase: 'Starting download...' },
     });
     try {
+      await flushSessionAcrossWindows();
       const outcome = await bridgeDownloadAndInstallUpdate(info, (prog) => {
         if (get().activeOpSeq !== seq) return;
         set({ progress: prog });
       });
       if (get().activeOpSeq !== seq) return;
+      if (outcome.mode === 'up_to_date') {
+        set({
+          installOutcome: outcome,
+          status: 'up-to-date',
+          progress: null,
+        });
+        return;
+      }
       set({
         installOutcome: outcome,
         status: 'ready-to-restart',
@@ -159,6 +178,7 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
   },
 
   restartToApply: async () => {
+    await flushSessionAcrossWindows();
     const outcome = get().installOutcome;
     if (outcome?.shouldExit) {
       await bridgeExitForInstaller();

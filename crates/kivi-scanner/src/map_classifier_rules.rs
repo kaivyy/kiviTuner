@@ -1,4 +1,8 @@
-use super::{AxisSelector, ClassificationProposal, ConditionGroup, MapClassifierDb, MapCondition, MapRule, RuleGroup};
+use super::{
+    AxisSelector, ClassificationProposal, ConditionGroup, IdentityRequirement, MapClassifierDb,
+    MapCondition, MapRule, RuleGroup, SignatureMatchMode, SignatureSpec, SpecificityTier,
+};
+use crate::mcu_arch::McuArch as HardwareMcuArch;
 
 impl MapClassifierDb {
     /// Returns a curated starter set of transparent `"Suspected ..."` heuristic rules.
@@ -9,6 +13,9 @@ impl MapClassifierDb {
             groups: vec![RuleGroup {
                 name: "Builtin Generic ECU Heuristics".to_string(),
                 preconditions: Vec::new(),
+                identity_requirement: IdentityRequirement::StructuralOnly,
+                specificity_tier: Some(SpecificityTier::GenericFallback),
+                exclusions: Vec::new(),
                 rules: vec![
                     MapRule {
                         id: "fuel_pulse_16bit".to_string(),
@@ -42,6 +49,7 @@ impl MapClassifierDb {
                             decimals: 3,
                             priority: 90,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "throttle_or_high_range_16bit".to_string(),
@@ -75,6 +83,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 80,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "ignition_timing_8bit".to_string(),
@@ -111,6 +120,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 85,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "rpm_indexed_2d_map".to_string(),
@@ -145,6 +155,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 75,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "ve_or_load_surface_16bit".to_string(),
@@ -178,6 +189,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 65,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "compact_limiter_or_correction_2d".to_string(),
@@ -202,6 +214,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 55,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "calibration_curve_1d".to_string(),
@@ -226,6 +239,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 50,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "calibration_curve_short_1d".to_string(),
@@ -250,6 +264,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 45,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "boost_torque_target_16bit".to_string(),
@@ -283,6 +298,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 82,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "signed_timing_correction".to_string(),
@@ -307,17 +323,43 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 88,
                         },
+                        ..Default::default()
                     },
                 ],
             },
             RuleGroup {
                 name: "Suzuki Denso RH850 Heuristics".to_string(),
-                preconditions: vec![ConditionGroup {
-                    any_of: vec![
-                        MapCondition::RomAsciiContains("32990-".to_string()),
-                        MapCondition::RomAsciiContains("ECM-010L0".to_string()),
-                    ],
+                preconditions: vec![
+                    ConditionGroup {
+                        any_of: vec![MapCondition::EcuFamily(vec![
+                            "Suzuki Denso RH850".to_string(),
+                        ])],
+                    },
+                    ConditionGroup {
+                        any_of: vec![MapCondition::McuArch(vec![HardwareMcuArch::Rh850])],
+                    },
+                    ConditionGroup {
+                        any_of: vec![
+                            MapCondition::Signature(SignatureSpec {
+                                mode: SignatureMatchMode::AnchoredPrefix,
+                                pattern: "32990-".to_string(),
+                                ..Default::default()
+                            }),
+                            MapCondition::Signature(SignatureSpec {
+                                mode: SignatureMatchMode::ExactToken,
+                                pattern: "ECM-010L0".to_string(),
+                                ..Default::default()
+                            }),
+                        ],
+                    },
+                ],
+                exclusions: vec![ConditionGroup {
+                    any_of: vec![MapCondition::EcuFamily(vec![
+                        "Suzuki Denso SuperH".to_string(),
+                    ])],
                 }],
+                identity_requirement: IdentityRequirement::FamilyLevel,
+                specificity_tier: Some(SpecificityTier::EcuFamily),
                 rules: vec![
                     MapRule {
                         id: "suzuki_rh850_iap_fuel".to_string(),
@@ -351,6 +393,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 115,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_tps_fuel".to_string(),
@@ -384,6 +427,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 114,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_air_charge".to_string(),
@@ -417,6 +461,7 @@ impl MapClassifierDb {
                             decimals: 4,
                             priority: 113,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_etv_tbw".to_string(),
@@ -450,6 +495,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 112,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_ign_advance".to_string(),
@@ -483,6 +529,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 112,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_ign_trim".to_string(),
@@ -516,6 +563,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 108,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_ign_dwell".to_string(),
@@ -549,6 +597,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 110,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_inj_angle".to_string(),
@@ -582,6 +631,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 106,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_ho2_zone".to_string(),
@@ -615,6 +665,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 105,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_quickshifter".to_string(),
@@ -640,6 +691,7 @@ impl MapClassifierDb {
                             decimals: 0,
                             priority: 104,
                         },
+                        ..Default::default()
                     },
                     MapRule {
                         id: "suzuki_rh850_tc_retard".to_string(),
@@ -673,6 +725,7 @@ impl MapClassifierDb {
                             decimals: 1,
                             priority: 103,
                         },
+                        ..Default::default()
                     },
                 ],
             }],
