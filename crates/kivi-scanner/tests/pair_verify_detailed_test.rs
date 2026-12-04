@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use kivi_defs::xdf::parse_xdf_full;
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::damos_parse::parse_damos;
@@ -9,7 +7,12 @@ use kivi_scanner::pair_verify::{
 };
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 
-const DB: &str = "/root/ecu_master_database";
+fn external_db_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("ECU_MASTER_DB")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+}
 
 fn make_synthetic_pair_rom() -> (Vec<u8>, Vec<VerifyTableSpec>) {
     let mut rom: Vec<u8> = (0..0x8000).map(|i| ((i * 37) % 251) as u8).collect();
@@ -214,107 +217,105 @@ fn real_factory_pairs_pass_and_cross_rom_mismatches_fail() {
     ];
 
     // Single-table XDFs (< 4 tables) must honestly report Inconclusive rather than overclaiming.
-    for (bin_rel, xdf_rel) in [
-        (
-            "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin",
-            "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf",
-        ),
-        (
-            "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin",
-            "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf",
-        ),
-    ] {
-        let b_p = Path::new(DB).join(bin_rel);
-        let x_p = Path::new(DB).join(xdf_rel);
-        if b_p.exists() && x_p.exists() {
-            let rom = std::fs::read(&b_p).unwrap();
-            let xml = String::from_utf8_lossy(&std::fs::read(&x_p).unwrap()).into_owned();
+    if let Some(db) = external_db_dir() {
+        for (bin_rel, xdf_rel) in [
+            (
+                "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin",
+                "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf",
+            ),
+            (
+                "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin",
+                "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf",
+            ),
+        ] {
+            let b_p = db.join(bin_rel);
+            let x_p = db.join(xdf_rel);
+            if b_p.exists() && x_p.exists() {
+                let rom = std::fs::read(&b_p).unwrap();
+                let xml = String::from_utf8_lossy(&std::fs::read(&x_p).unwrap()).into_owned();
+                let defs = parse_xdf_full(&xml).unwrap();
+                let specs = specs_from_map_defs(&defs.maps);
+                let v = verify_tables_detailed(&rom, &specs);
+                assert_eq!(v.match_level, MatchLevel::Inconclusive, "{v:?}");
+            }
+        }
+
+        for &(label, rel_bin, rel_xdf) in pairs {
+            let bin_p = db.join(rel_bin);
+            let xdf_p = db.join(rel_xdf);
+            if !bin_p.exists() || !xdf_p.exists() {
+                continue;
+            }
+            let rom = std::fs::read(&bin_p).unwrap();
+            let raw_xdf = std::fs::read(&xdf_p).unwrap();
+            let xml = String::from_utf8_lossy(&raw_xdf);
+            let defs = parse_xdf_full(&xml).expect("parse_xdf_full");
+            let specs = specs_from_map_defs(&defs.maps);
+            let v = verify_tables_detailed(&rom, &specs);
+            eprintln!(
+                "FACTORY {label}: {:?} score={:.2} {}",
+                v.match_level, v.confidence_score, v.summary
+            );
+            assert!(
+                matches!(v.match_level, MatchLevel::Verified),
+                "expected Verified on factory pair {label}, got {:?}: {}",
+                v.match_level,
+                v.summary
+            );
+
+            let parsed = parse_xdf_xml(&xml).expect("parse_xdf_xml");
+            let p_specs = specs_from_parsed_xdf(&parsed);
+            let pv = verify_tables_detailed(&rom, &p_specs);
+            assert!(
+                matches!(pv.match_level, MatchLevel::Verified | MatchLevel::Warning),
+                "expected Verified/Warning via ParsedXdf on {label}, got {:?}: {}",
+                pv.match_level,
+                pv.summary
+            );
+        }
+
+        // Wrong-ROM swap tests (including hard same-brand MG1 S58 XDF on S63 BIN!)
+        let mismatches: &[(&str, &str, &str)] = &[
+            (
+                "BMW_S58_XDF_on_S63_BIN",
+                "02_CARS/BMW/N63_S63_TWIN_TURBO_V8_A2L_XDF/00004ACF287806_original.bin",
+                "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606.xdf",
+            ),
+            (
+                "Suzuki_48L20_XDF_on_5JCZSJB0_BIN",
+                "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin",
+                "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf",
+            ),
+            (
+                "Honda_CBR250RR_XDF_on_BMW_S58_BIN",
+                "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
+                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+            ),
+        ];
+
+        for &(label, rel_bin, rel_xdf) in mismatches {
+            let bin_p = db.join(rel_bin);
+            let xdf_p = db.join(rel_xdf);
+            if !bin_p.exists() || !xdf_p.exists() {
+                continue;
+            }
+            let rom = std::fs::read(&bin_p).unwrap();
+            let raw_xdf = std::fs::read(&xdf_p).unwrap();
+            let xml = String::from_utf8_lossy(&raw_xdf);
             let defs = parse_xdf_full(&xml).unwrap();
             let specs = specs_from_map_defs(&defs.maps);
             let v = verify_tables_detailed(&rom, &specs);
-            assert_eq!(v.match_level, MatchLevel::Inconclusive, "{v:?}");
+            eprintln!(
+                "MISMATCH {label}: {:?} score={:.2} {}",
+                v.match_level, v.confidence_score, v.summary
+            );
+            assert!(
+                matches!(v.match_level, MatchLevel::Mismatch | MatchLevel::Warning),
+                "mismatched pair {label} must NOT verify as Verified: {:?} ({})",
+                v.match_level,
+                v.summary
+            );
         }
-    }
-
-    if !Path::new(DB).exists() {
-        return;
-    }
-
-    for &(label, rel_bin, rel_xdf) in pairs {
-        let bin_p = Path::new(DB).join(rel_bin);
-        let xdf_p = Path::new(DB).join(rel_xdf);
-        if !bin_p.exists() || !xdf_p.exists() {
-            continue;
-        }
-        let rom = std::fs::read(&bin_p).unwrap();
-        let raw_xdf = std::fs::read(&xdf_p).unwrap();
-        let xml = String::from_utf8_lossy(&raw_xdf);
-        let defs = parse_xdf_full(&xml).expect("parse_xdf_full");
-        let specs = specs_from_map_defs(&defs.maps);
-        let v = verify_tables_detailed(&rom, &specs);
-        eprintln!(
-            "FACTORY {label}: {:?} score={:.2} {}",
-            v.match_level, v.confidence_score, v.summary
-        );
-        assert!(
-            matches!(v.match_level, MatchLevel::Verified),
-            "expected Verified on factory pair {label}, got {:?}: {}",
-            v.match_level,
-            v.summary
-        );
-
-        let parsed = parse_xdf_xml(&xml).expect("parse_xdf_xml");
-        let p_specs = specs_from_parsed_xdf(&parsed);
-        let pv = verify_tables_detailed(&rom, &p_specs);
-        assert!(
-            matches!(pv.match_level, MatchLevel::Verified | MatchLevel::Warning),
-            "expected Verified/Warning via ParsedXdf on {label}, got {:?}: {}",
-            pv.match_level,
-            pv.summary
-        );
-    }
-
-    // Wrong-ROM swap tests (including hard same-brand MG1 S58 XDF on S63 BIN!)
-    let mismatches: &[(&str, &str, &str)] = &[
-        (
-            "BMW_S58_XDF_on_S63_BIN",
-            "02_CARS/BMW/N63_S63_TWIN_TURBO_V8_A2L_XDF/00004ACF287806_original.bin",
-            "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606.xdf",
-        ),
-        (
-            "Suzuki_48L20_XDF_on_5JCZSJB0_BIN",
-            "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin",
-            "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf",
-        ),
-        (
-            "Honda_CBR250RR_XDF_on_BMW_S58_BIN",
-            "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
-        ),
-    ];
-
-    for &(label, rel_bin, rel_xdf) in mismatches {
-        let bin_p = Path::new(DB).join(rel_bin);
-        let xdf_p = Path::new(DB).join(rel_xdf);
-        if !bin_p.exists() || !xdf_p.exists() {
-            continue;
-        }
-        let rom = std::fs::read(&bin_p).unwrap();
-        let raw_xdf = std::fs::read(&xdf_p).unwrap();
-        let xml = String::from_utf8_lossy(&raw_xdf);
-        let defs = parse_xdf_full(&xml).unwrap();
-        let specs = specs_from_map_defs(&defs.maps);
-        let v = verify_tables_detailed(&rom, &specs);
-        eprintln!(
-            "MISMATCH {label}: {:?} score={:.2} {}",
-            v.match_level, v.confidence_score, v.summary
-        );
-        assert!(
-            matches!(v.match_level, MatchLevel::Mismatch | MatchLevel::Warning),
-            "mismatched pair {label} must NOT verify as Verified: {:?} ({})",
-            v.match_level,
-            v.summary
-        );
     }
 
     // Smoke test A2L and DAMOS spec builders on synthetic documents

@@ -12,7 +12,12 @@ use kivituner::commands::{
     parse_damos_file_inner, solve_factor_offset_inner, AppState,
 };
 
-const DB: &str = "/root/ecu_master_database";
+fn external_db_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("ECU_MASTER_DB")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.exists())
+}
 
 #[test]
 fn chip_catalogue_commands_report_6742_and_cap_results() {
@@ -51,11 +56,13 @@ fn a2l_and_damos_commands_parse_synthetic_and_real_ecu_definitions() {
     assert_eq!(a2l.entries[0].cols, 12);
     assert_eq!(a2l.entries[0].unit, "rpm");
 
-    let real_a2l = format!("{DB}/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");
-    if std::path::Path::new(&real_a2l).exists() {
-        let sum = parse_a2l_file_inner(&real_a2l).expect("real golf a2l");
-        assert!(sum.map_count > 100);
-        assert!(sum.curve_count > 100);
+    if let Some(db) = external_db_dir() {
+        let real_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");
+        if real_a2l.exists() {
+            let sum = parse_a2l_file_inner(&real_a2l.to_string_lossy()).expect("real golf a2l");
+            assert!(sum.map_count > 100);
+            assert!(sum.curve_count > 100);
+        }
     }
 
     let sample_dam = "/EPR,{TEST_ECU}\n/UMP, {}, test_ump, {Test UMP}, $381000, 529, 0, fak, 0, $FF, K;\n1, /SPZ, KFZW_FLASH, {Spark Map}, 5, $812000, $812000\n/SPW, 0, 2, 0\n/FKX, 16, 0\n/FKY, 12, 0;\n";
@@ -64,12 +71,14 @@ fn a2l_and_damos_commands_parse_synthetic_and_real_ecu_definitions() {
     assert_eq!(dam.ump_count, 1);
     assert_eq!(dam.spz_2d_map_count, 1);
 
-    let real_dam = format!("{DB}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
-    if std::path::Path::new(&real_dam).exists() {
-        let sum = parse_damos_file_inner(&real_dam).expect("real audi s4 damos");
-        assert!(sum.spz_2d_map_count > 200);
-        assert!(sum.spz_1d_curve_count > 500);
-        assert!(sum.ump_count > 1000);
+    if let Some(db) = external_db_dir() {
+        let real_dam = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
+        if real_dam.exists() {
+            let sum = parse_damos_file_inner(&real_dam.to_string_lossy()).expect("real audi s4 damos");
+            assert!(sum.spz_2d_map_count > 200);
+            assert!(sum.spz_1d_curve_count > 500);
+            assert!(sum.ump_count > 1000);
+        }
     }
 }
 

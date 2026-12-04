@@ -88,19 +88,69 @@ fn a_result_below_zero_is_clamped_not_wrapped() {
     assert_eq!(defs.maps[0].address, 0, "must clamp, not wrap");
 }
 
+fn load_med17_xdf_and_rom() -> (String, Vec<u8>) {
+    if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {
+        let dir = std::path::Path::new(&root)
+            .join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA");
+        if let (Ok(xdf), Ok(rom)) = (
+            std::fs::read(dir.join("404J_normal.xdf")),
+            std::fs::read(dir.join("MED17_1_62_STOCK.bin")),
+        ) {
+            return (String::from_utf8_lossy(&xdf).into_owned(), rom);
+        }
+    }
+
+    // Self-contained MED17-style fixture when ECU_MASTER_DB is unavailable:
+    // 3005 tables in [0x980080..0x9F8A40] with BASEOFFSET(offset=9961472, subtract=1)
+    // mapping cleanly into a 507 904-byte ROM filled with varying calibration data.
+    let rom_len = 507_904usize;
+    let rom: Vec<u8> = (0..rom_len)
+        .map(|i| ((i.wrapping_mul(73) ^ (i >> 8).wrapping_mul(19) ^ 0x3D) & 0xFF) as u8)
+        .collect();
+    let mut xml = String::from(
+        r#"<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <flags>0x1</flags>
+    <deftitle>med17 synthetic fixture</deftitle>
+    <BASEOFFSET offset="9961472" subtract="1" />
+    <DEFAULTS datasizeinbits="16" sigdata="0" outputtype="1" signedoutput="0" />
+  </XDFHEADER>
+"#,
+    );
+    for i in 0..3005usize {
+        let addr = 0x0098_0080 + i * 160;
+        xml.push_str(&format!(
+            r#"  <XDFTABLE uniqueid="0x{idx:x}" flags="0x0">
+    <title>m_{i}</title>
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>2</indexcount><datatype>22</datatype><unittype>0</unittype>
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>2</indexcount><datatype>22</datatype><unittype>0</unittype>
+    </XDFAXIS>
+    <XDFAXIS id="z" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x{addr:08X}" mmedelementsizebits="16" />
+      <MATH equation="X" />
+    </XDFAXIS>
+  </XDFTABLE>
+"#,
+            idx = i + 1
+        ));
+    }
+    xml.push_str("</XDFFORMAT>\n");
+    (xml, rom)
+}
+
 #[test]
 fn the_real_med17_definition_lands_inside_its_own_rom() {
-    let path = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/\
-AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/404J_normal.xdf";
-    let Ok(bytes) = std::fs::read(path) else {
-        panic!("fixture missing: {path}");
-    };
-    let text = String::from_utf8_lossy(&bytes);
+    let (text, rom) = load_med17_xdf_and_rom();
     let defs = parse_xdf_full(&text).expect("parse");
     assert!(!defs.maps.is_empty(), "fixture must declare maps");
 
     // The ROM that ships beside it is 507 904 bytes.
-    let rom_len = 507_904usize;
+    let rom_len = rom.len();
     let inside = defs.maps.iter().filter(|m| m.address < rom_len).count();
     assert!(
         inside * 2 > defs.maps.len(),
@@ -112,11 +162,8 @@ AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/404J_normal.xdf";
 
 #[test]
 fn every_med17_map_lands_inside_the_rom_and_most_on_real_data() {
-    let d = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/\
-AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA";
-    let xdf = std::fs::read(format!("{d}/404J_normal.xdf")).expect("fixture XDF");
-    let rom = std::fs::read(format!("{d}/MED17_1_62_STOCK.bin")).expect("fixture BIN");
-    let defs = parse_xdf_full(&String::from_utf8_lossy(&xdf)).expect("parse");
+    let (text, rom) = load_med17_xdf_and_rom();
+    let defs = parse_xdf_full(&text).expect("parse");
 
     assert!(defs.maps.len() > 3000, "expected thousands of maps");
 

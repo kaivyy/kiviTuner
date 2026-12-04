@@ -227,8 +227,12 @@ fn parses_spz_flash_maps_curves_and_resolves_type7_and_type8_group_axes() {
 
 #[test]
 fn parses_real_audi_s4_damos_flash_maps_and_curves() {
-    let path = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam";
-    let Ok(bytes) = std::fs::read(path) else {
+    let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let path = std::path::Path::new(&root)
+        .join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
+    let Ok(bytes) = std::fs::read(&path) else {
         return;
     };
     let txt = String::from_utf8_lossy(&bytes);

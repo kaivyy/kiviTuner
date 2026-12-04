@@ -450,15 +450,21 @@ fn local_corpus_a2l_vs_xdf_and_kp_v3_vs_ols_fidelity() {
     use kivi_defs::xdf::parse_xdf_full_bytes;
     use kivi_formats::ols_project::parse_ols;
 
+    let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) else {
+        eprintln!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB unset");
+        return;
+    };
+    let db_dir = Path::new(&root).join("02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF");
+
     // 1. BMW MG1CS201 shared maps between A2L and XDF must agree on (rows, cols) and X/Y axes!
-    let bin_p = "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin";
-    let a2l_p = "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R4C9L8N5B_5d55-080_060_005_v7.2.3.a2l";
-    let xdf_p = "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R4C9L8P7B_5d55-080_072_007_v7.3.xdf";
-    if Path::new(bin_p).exists() && Path::new(a2l_p).exists() && Path::new(xdf_p).exists() {
-        let rom = std::fs::read(bin_p).unwrap();
-        let a2l_doc = parse_a2l(&String::from_utf8_lossy(&std::fs::read(a2l_p).unwrap())).unwrap();
+    let bin_p = db_dir.join("00005D55508C05_b58o1_original.bin");
+    let a2l_p = db_dir.join("R4C9L8N5B_5d55-080_060_005_v7.2.3.a2l");
+    let xdf_p = db_dir.join("R4C9L8P7B_5d55-080_072_007_v7.3.xdf");
+    if bin_p.exists() && a2l_p.exists() && xdf_p.exists() {
+        let rom = std::fs::read(&bin_p).unwrap();
+        let a2l_doc = parse_a2l(&String::from_utf8_lossy(&std::fs::read(&a2l_p).unwrap())).unwrap();
         let a2l_defs = a2l_to_definitions(&a2l_doc, Some(rom.len()));
-        let xdf_defs = parse_xdf_full_bytes(&std::fs::read(xdf_p).unwrap()).unwrap();
+        let xdf_defs = parse_xdf_full_bytes(&std::fs::read(&xdf_p).unwrap()).unwrap();
 
         let shared_addrs = [0x7c000eusize, 0x7c00aa, 0x7c030a, 0x7c0590];
         for &addr in &shared_addrs {
@@ -497,13 +503,13 @@ fn local_corpus_a2l_vs_xdf_and_kp_v3_vs_ols_fidelity() {
     }
 
     // 2. BMW R1C9J8B3B WinOLS KP V3 vs matching .ols ground truth: zero mismatches on sign/endian/dtype!
-    let kp_p = "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_MultiMap_full.ols_CCv6.9_ver1.1.kp";
-    let ols_p = "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_MultiMap_full_stock_data_Winols_project_CCv6.9_ver1.1.ols";
-    if Path::new(kp_p).exists() && Path::new(ols_p).exists() {
-        let KpParsedAny::Binary(kf) = parse_kp_any(&std::fs::read(kp_p).unwrap()).unwrap() else {
+    let kp_p = db_dir.join("R1C9J8B3B_MultiMap_full.ols_CCv6.9_ver1.1.kp");
+    let ols_p = db_dir.join("R1C9J8B3B_MultiMap_full_stock_data_Winols_project_CCv6.9_ver1.1.ols");
+    if kp_p.exists() && ols_p.exists() {
+        let KpParsedAny::Binary(kf) = parse_kp_any(&std::fs::read(&kp_p).unwrap()).unwrap() else {
             panic!()
         };
-        let ols = parse_ols(&std::fs::read(ols_p).unwrap()).unwrap();
+        let ols = parse_ols(&std::fs::read(&ols_p).unwrap()).unwrap();
         let mut compared = 0usize;
         for om in &ols.maps {
             if let Some(km) = kf.maps.iter().find(|k| k.start == om.raw_address) {

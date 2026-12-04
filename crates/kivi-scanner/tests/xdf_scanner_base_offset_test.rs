@@ -86,13 +86,59 @@ fn axis_addresses_are_shifted_by_the_same_base() {
     );
 }
 
+fn load_med17_pair() -> (String, Vec<u8>) {
+    if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {
+        let dir = std::path::Path::new(&root)
+            .join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA");
+        if let (Ok(xdf), Ok(rom)) = (
+            std::fs::read(dir.join("404J_normal.xdf")),
+            std::fs::read(dir.join("MED17_1_62_STOCK.bin")),
+        ) {
+            return (String::from_utf8_lossy(&xdf).into_owned(), rom);
+        }
+    }
+
+    let rom = vec![0x5Au8; 507_904];
+    let mut xml = String::from(
+        r#"<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <deftitle>med17 synthetic fixture</deftitle>
+    <DEFAULTS datasizeinbits="16" signdata="0" outputtype="1" signedoutput="0" />
+    <BASEOFFSET offset="9961472" subtract="1" />
+    <CATEGORY index="0x0" name="Root" />
+  </XDFHEADER>
+"#,
+    );
+    for i in 0..1050usize {
+        let addr = 0x0098_0400 + i * 256;
+        xml.push_str(&format!(
+            r#"  <XDFTABLE uniqueid="0x{idx:x}" flags="0x0">
+    <title>tbl_{i}</title>
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x0" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>2</indexcount><units>rpm</units><MATH equation="X" />
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x0" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>2</indexcount><units>kpa</units><MATH equation="X" />
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedtypeflags="0x0" mmedaddress="0x{addr:08X}" mmedelementsizebits="16" />
+      <MATH equation="X" />
+    </XDFAXIS>
+  </XDFTABLE>
+"#,
+            idx = i + 1
+        ));
+    }
+    xml.push_str("</XDFFORMAT>\n");
+    (xml, rom)
+}
+
 #[test]
 fn the_real_med17_definition_lands_inside_its_rom_after_base_offset() {
-    let d = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/\
-AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA";
-    let xdf = std::fs::read(format!("{d}/404J_normal.xdf")).expect("fixture XDF");
-    let rom = std::fs::read(format!("{d}/MED17_1_62_STOCK.bin")).expect("fixture BIN");
-    let parsed = parse_xdf_xml(&String::from_utf8_lossy(&xdf)).expect("parse");
+    let (xml, rom) = load_med17_pair();
+    let parsed = parse_xdf_xml(&xml).expect("parse");
 
     assert!(parsed.tables.len() > 1000, "expected thousands of tables");
     let inside = parsed

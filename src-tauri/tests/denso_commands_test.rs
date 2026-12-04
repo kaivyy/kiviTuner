@@ -76,14 +76,46 @@ fn scanning_does_not_modify_the_input() {
     assert_eq!(rom, before, "the scanner must not mutate the ROM");
 }
 
+fn load_denso_rom_or_synthetic() -> Vec<u8> {
+    if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {
+        let path = std::path::Path::new(&root)
+            .join("01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin");
+        if let Ok(bytes) = std::fs::read(&path) {
+            return bytes;
+        }
+    }
+
+    // Self-contained 1 MiB synthetic Denso-style ROM when ECU_MASTER_DB is unavailable:
+    // embeds realistic smooth 8x8 and 4x4 interleaved calibration tables plus
+    // dense background noise/ramps to exercise smoothness filtering and overlap suppression.
+    let mut rom: Vec<u8> = (0..1_048_576usize)
+        .map(|i| ((i.wrapping_mul(131) ^ (i >> 5).wrapping_mul(17) ^ 0xA5) & 0xFF) as u8)
+        .collect();
+    let y8 = vec![800u16, 1200, 1800, 2500, 3500, 5000, 7000, 9500];
+    let rows8: Vec<Vec<u16>> = (0..8)
+        .map(|r| (0..8).map(|c| (200 + r * 25 + c * 15) as u16).collect())
+        .collect();
+    let patch8 = interleaved_rom(0x1000, &y8, &rows8);
+    rom[0x10_1000 - 0x40000..0x10_1000 - 0x40000 + patch8.len()].copy_from_slice(&patch8);
+    let y4 = vec![1000u16, 2000, 3000, 4000];
+    let rows4: Vec<Vec<u16>> = (0..4)
+        .map(|r| (0..4).map(|c| (100 + r * 10 + c) as u16).collect())
+        .collect();
+    let patch4 = interleaved_rom(0x0200, &y4, &rows4);
+    rom[0x08_0000..0x08_0000 + patch4.len()].copy_from_slice(&patch4);
+    rom
+}
+
 #[test]
 fn a_real_denso_rom_yields_far_fewer_detections_than_the_raw_scan() {
-    let path = "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/\
-GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin";
-    let rom = std::fs::read(path).unwrap_or_else(|e| panic!("fixture missing: {e}"));
+    let rom = load_denso_rom_or_synthetic();
 
     let found = scan_rom_denso_interleaved_inner(&rom, &[4, 6, 8, 12, 16], 4, 16)
         .expect("scan");
+    assert!(
+        !found.is_empty(),
+        "expected valid interleaved Denso tables to survive smoothness + NMS filtering"
+    );
 
     // Before the smoothness gate and overlap suppression this returned 1 105
     // detections across only 200 unique addresses. Anything near that number

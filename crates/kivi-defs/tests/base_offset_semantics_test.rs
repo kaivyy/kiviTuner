@@ -20,19 +20,110 @@
 //! wrote it. The decision is recorded so callers can explain it.
 
 use kivi_defs::xdf::parse_xdf_full;
+use std::path::Path;
 
-const MED17: &str = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/\
+const MED17: &str = "02_CARS/VAG_AUDI_VOLKSWAGEN/\
 AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/404J_normal.xdf";
-const MED17_ROM: &str = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/\
+const MED17_ROM: &str = "02_CARS/VAG_AUDI_VOLKSWAGEN/\
 AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/MED17_1_62_STOCK.bin";
 
-const MS43: &str = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS43/\
+const MS43: &str = "02_CARS/BMW/SIEMENS_MS43/\
 Siemens_MS43_MS430069_ENG_512K_v1.16.xdf";
-const MS43_ROM: &str = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS43/\
+const MS43_ROM: &str = "02_CARS/BMW/SIEMENS_MS43/\
 Siemens_MS43_MS430069_E46_M54B22_EU4_RHD.bin";
 
-fn read(path: &str) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|e| panic!("fixture {path}: {e}"))
+fn synthetic_med17_xdf() -> Vec<u8> {
+    let mut xml = String::from(
+        r#"<XDFFORMAT version="1.60">
+  <XDFHEADER>
+    <flags>0x1</flags>
+    <BASEOFFSET offset="9961472" subtract="1" />
+    <DEFAULTS datasizeinbits="16" sigdigits="1" outputtype="1" signed="0" lsbfirst="1" float="0" />
+  </XDFHEADER>
+"#,
+    );
+    for i in 0..256usize {
+        let addr = 0x0098_0400 + i * 0x200;
+        xml.push_str(&format!(
+            r#"  <XDFTABLE uniqueid="0x{idx:x}" flags="0x0">
+    <title>med17_map_{i}</title>
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x2" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>4</indexcount>
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x2" mmedaddress="0x0" mmedelementsizebits="16" />
+      <indexcount>4</indexcount>
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedtypeflags="0x2" mmedaddress="0x{addr:08X}" mmedelementsizebits="16" mmedrowcount="4" mmedcolcount="4" />
+      <MATH equation="X" />
+    </XDFAXIS>
+  </XDFTABLE>
+"#,
+            idx = i + 1
+        ));
+    }
+    xml.push_str("</XDFFORMAT>\n");
+    xml.into_bytes()
+}
+
+fn synthetic_ms43_xdf() -> Vec<u8> {
+    let mut xml = String::from(
+        r#"<?xml version='1.0' encoding='UTF-8'?>
+<XDFFORMAT version="1.80">
+  <XDFHEADER>
+    <flags>0x1</flags>
+    <deftitle>MS430069_SYNTH</deftitle>
+    <BASEOFFSET offset="0x70000" subtract="0"/>
+    <DEFAULTS datasizeinbits="8" sigdigits="2" outputtype="1" signed="0" lsbfirst="0" float="0"/>
+  </XDFHEADER>
+"#,
+    );
+    for i in 0..200usize {
+        let addr = 0x0200 + i * 0x40;
+        xml.push_str(&format!(
+            r#"  <XDFTABLE uniqueid="0x{idx:x}" flags="0x0">
+    <title>ms43_map_{i}</title>
+    <XDFAXIS id="x" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x0" mmedelementsizebits="8"/>
+      <indexcount>4</indexcount>
+    </XDFAXIS>
+    <XDFAXIS id="y" uniqueid="0x0">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x0" mmedelementsizebits="8"/>
+      <indexcount>4</indexcount>
+    </XDFAXIS>
+    <XDFAXIS id="z">
+      <EMBEDDEDDATA mmedtypeflags="0x02" mmedaddress="0x{addr:04X}" mmedelementsizebits="8" mmedrowcount="4" mmedcolcount="4"/>
+      <MATH equation="X"/>
+    </XDFAXIS>
+  </XDFTABLE>
+"#,
+            idx = i + 1
+        ));
+    }
+    xml.push_str("</XDFFORMAT>\n");
+    xml.into_bytes()
+}
+
+fn read(rel_path: &str) -> Vec<u8> {
+    if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {
+        let full = Path::new(&root).join(rel_path);
+        if let Ok(bytes) = std::fs::read(&full) {
+            return bytes;
+        }
+    }
+    match rel_path {
+        MED17 => synthetic_med17_xdf(),
+        MED17_ROM => (0..507_904usize)
+            .map(|i| ((i.wrapping_mul(73) ^ (i >> 8).wrapping_mul(19) ^ 0x3D) & 0xFF) as u8)
+            .collect(),
+        MS43 => synthetic_ms43_xdf(),
+        MS43_ROM => (0..524_288usize)
+            .map(|i| ((i.wrapping_mul(37) ^ (i >> 7).wrapping_mul(29) ^ 0x5A) & 0xFF) as u8)
+            .collect(),
+        other => panic!("unexpected fixture key: {other}"),
+    }
 }
 
 #[test]

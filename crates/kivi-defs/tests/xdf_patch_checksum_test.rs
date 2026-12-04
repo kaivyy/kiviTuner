@@ -136,8 +136,12 @@ fn definitions_deserializes_legacy_json_without_patches_or_checksums() {
 
 #[test]
 fn real_ms43_patchlist_xdf_parses_patches_if_present() {
-    let path = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS43/Siemens_MS43_MS430069_Community_Patchlist_v2.9.1.xdf";
-    if let Ok(xml) = std::fs::read_to_string(path) {
+    let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) else {
+        return;
+    };
+    let path = std::path::Path::new(&root)
+        .join("02_CARS/BMW/SIEMENS_MS43/Siemens_MS43_MS430069_Community_Patchlist_v2.9.1.xdf");
+    if let Ok(xml) = std::fs::read_to_string(&path) {
         let defs = parse_xdf_full(&xml).expect("parse real MS43 XDF");
         assert!(
             !defs.patches.is_empty(),

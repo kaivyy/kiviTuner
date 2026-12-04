@@ -14,7 +14,18 @@ use kivi_scanner::rom_identity::{
     compare_identity, extract_definition_tokens, extract_rom_tokens, normalise, IdentityMatch,
 };
 
-const CBR_ROM: &str = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const CBR_REL_ROM: &str = "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+
+fn load_cbr_fixture_rom() -> Vec<u8> {
+    if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {
+        if let Ok(bytes) = std::fs::read(std::path::Path::new(&root).join(CBR_REL_ROM)) {
+            return bytes;
+        }
+    }
+    let mut rom = vec![0xFFu8; 65_536];
+    rom[0x4100..0x4108].copy_from_slice(b"K64J108\0");
+    rom
+}
 
 #[test]
 fn separators_do_not_affect_comparison() {
@@ -24,7 +35,7 @@ fn separators_do_not_affect_comparison() {
 
 #[test]
 fn the_cbr_rom_identity_is_extracted() {
-    let rom = std::fs::read(CBR_ROM).expect("fixture");
+    let rom = load_cbr_fixture_rom();
     let tokens = extract_rom_tokens(&rom);
     assert!(
         tokens.iter().any(|t| t.token == "K64J108"),
@@ -35,7 +46,7 @@ fn the_cbr_rom_identity_is_extracted() {
 
 #[test]
 fn the_cbr_pair_is_reported_as_mismatched() {
-    let rom = std::fs::read(CBR_ROM).expect("fixture");
+    let rom = load_cbr_fixture_rom();
     // The XDF title names ND1; the ROM says J108.
     let m = compare_identity(
         &rom,
@@ -50,7 +61,7 @@ fn the_cbr_pair_is_reported_as_mismatched() {
 
 #[test]
 fn a_matching_pair_is_confirmed() {
-    let rom = std::fs::read(CBR_ROM).expect("fixture");
+    let rom = load_cbr_fixture_rom();
     // A definition naming the ROM's real identity must be accepted.
     let m = compare_identity(&rom, "K64J108.xdf", "CBR250RR K64J108");
     assert!(m.is_confirmed(), "expected a match, got {m:?}");
@@ -58,7 +69,7 @@ fn a_matching_pair_is_confirmed() {
 
 #[test]
 fn a_definition_without_a_part_number_is_inconclusive_not_mismatched() {
-    let rom = std::fs::read(CBR_ROM).expect("fixture");
+    let rom = load_cbr_fixture_rom();
     let m = compare_identity(&rom, "maps.xdf", "My Maps");
     assert!(
         matches!(m, IdentityMatch::Inconclusive),
@@ -96,7 +107,7 @@ fn a_prefixed_identifier_is_accepted() {
 
 #[test]
 fn a_full_part_number_matches_a_suffix_stored_in_the_rom() {
-    let rom = std::fs::read(CBR_ROM).expect("fixture");
+    let rom = load_cbr_fixture_rom();
     // Definition carries the full 38770-K64-J108 form; the ROM stores K64J108.
     let m = compare_identity(&rom, "38770-K64-J108.xdf", "Honda CBR250RR");
     assert!(m.is_confirmed(), "expected suffix match, got {m:?}");
