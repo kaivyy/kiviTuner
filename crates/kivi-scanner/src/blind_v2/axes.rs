@@ -191,21 +191,32 @@ pub(super) fn build_axis_pool_v2_in_ranges(
                     if diff == 0.0 {
                         flat_steps += 1;
                     }
-                    // Prevent merging an immediately adjacent [X | Y] axis pair into one run
-                    // when step regime shifts abruptly (e.g. X step ~800 followed by Y step ~30).
+                    // Prevent merging an immediately adjacent [X | Y] axis pair or trailing
+                    // unrelated high/low words into one run when the step regime breaks abruptly.
                     if len >= MIN_LEN {
                         let prev_mean = (buf[len - 1] - buf[0]).abs() / (len - 1) as f64;
-                        if prev_mean > 0.0 && (diff >= prev_mean * 2.5 || (diff > 0.0 && diff * 4.0 <= prev_mean)) {
-                            if let Some(next_val) = read_axis_val(rom, pos + elem_bytes, elem_bytes, le, is_signed) {
-                                let next_diff = match dir {
+                        if prev_mean > 0.0 {
+                            let next_diff = read_axis_val(rom, pos + elem_bytes, elem_bytes, le, is_signed)
+                                .map(|next_val| match dir {
                                     AxisDirection::Increasing => next_val - cur,
                                     AxisDirection::Decreasing => cur - next_val,
-                                };
-                                if (min_step..=max_step).contains(&next_diff)
-                                    && (next_diff * 4.0 <= diff || next_diff >= diff * 4.0)
-                                {
+                                });
+                            if diff >= prev_mean * 8.0 {
+                                let sustained_growth = next_diff.is_some_and(|nd| {
+                                    (min_step..=max_step).contains(&nd)
+                                        && nd >= diff * 0.45
+                                        && nd <= diff * 3.0
+                                });
+                                if !sustained_growth {
                                     break;
                                 }
+                            } else if (diff >= prev_mean * 2.5 || (diff > 0.0 && diff * 4.0 <= prev_mean))
+                                && next_diff.is_some_and(|nd| {
+                                    (min_step..=max_step).contains(&nd)
+                                        && (nd * 4.0 <= diff || nd >= diff * 4.0)
+                                })
+                            {
+                                break;
                             }
                         }
                     }

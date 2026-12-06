@@ -15,12 +15,16 @@
 //! tolerance would hide an address off-by-one, which is the failure that
 //! silently corrupts a tune.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_scanner::limiter_scan::DiscoveredLimiter;
 use kivi_scanner::xdf_export::export_xdf_xml;
 use kivi_scanner::xdf_parse::{extract_table_matrix_from_bin, parse_xdf_xml};
 use kivi_scanner::zero_xdf_scan::{DiscoveredAxis, DiscoveredFullTable, Endianness, MapDataBits};
 
-const ROM: &str = "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin";
+const ROM_REL: &str = "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin";
 
 fn axis(_id: char, address: usize, count: usize) -> DiscoveredAxis {
     DiscoveredAxis {
@@ -109,10 +113,28 @@ fn the_exported_dimensions_match() {
 
 #[test]
 fn an_exported_xdf_extracts_the_same_matrix_from_a_real_rom() {
-    let Ok(rom) = std::fs::read(ROM) else {
-        eprintln!("SKIP: test ROM not present");
-        return;
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: 1,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("xdf_roundtrip_extract")
+            );
+            return;
+        }
     };
+    let rom = std::fs::read(require_corpus_file(&root, ROM_REL)).expect("read test ROM");
 
     // Build a table over a region that is safely inside the ROM.
     let z = 0x8000usize;
@@ -167,18 +189,33 @@ fn an_exported_xdf_with_limiters_round_trips_them_as_constants() {
 fn the_full_cycle_on_a_real_rom_is_bit_exact() {
     use kivi_scanner::zero_xdf_scan::scan_16bit_tables_auto_endian;
 
-    let Ok(rom) = std::fs::read(ROM) else {
-        eprintln!("SKIP: ROM not present");
-        return;
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: 1,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("xdf_roundtrip_full_cycle")
+            );
+            return;
+        }
     };
+    let rom = std::fs::read(require_corpus_file(&root, ROM_REL)).expect("read test ROM");
 
     // 1. Blind scan.
     let dims = vec![(16usize, 16usize), (20, 12), (8, 8)];
     let found = scan_16bit_tables_auto_endian(&rom, &dims, 0, rom.len());
-    if found.is_empty() {
-        eprintln!("SKIP: scanner found no tables in this ROM");
-        return;
-    }
+    assert!(!found.is_empty(), "scanner must find tables in 32920-41G00 ROM");
     let sample: Vec<_> = found.into_iter().take(5).collect();
 
     // 2. Export.
@@ -245,7 +282,28 @@ fn the_full_cycle_on_a_real_rom_is_bit_exact() {
 /// the data stayed packed, every row after the first would shift.
 #[test]
 fn exported_tables_are_packed_and_round_trip_through_the_stride_reader() {
-    let rom = std::fs::read(ROM).expect("fixture ROM");
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: 1,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("xdf_roundtrip_stride")
+            );
+            return;
+        }
+    };
+    let rom = std::fs::read(require_corpus_file(&root, ROM_REL)).expect("fixture ROM");
     let tables = vec![table(0x8000, 16, 16), table(0x9000, 20, 12)];
     let xml = export_xdf_xml("stride invariant", &tables, &[]);
 

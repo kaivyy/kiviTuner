@@ -68,16 +68,31 @@ fn damos_reg_rep_and_type6_sst_axes_hydrate_16000_rpm() {
 
 #[test]
 fn real_audi_s4_damos_conversions_and_kfzw_hydrate_cleanly() {
-    let Ok(root) = std::env::var("ECU_MASTER_DB") else {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB unset");
-        return;
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_strict() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                kivi_core::corpus_test_support::CorpusRunSummary {
+                    state: kivi_core::corpus_test_support::CorpusTestState::NotRunExternalCorpus,
+                    expected: 1,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("damos_wave2_parity")
+            );
+            return;
+        }
     };
-    let path = std::path::PathBuf::from(root)
-        .join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
-    if !path.is_file() {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: DAMOS fixture unavailable");
-        return;
-    }
+    let path = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam",
+    );
     let bytes = std::fs::read(&path).expect("read external DAMOS fixture");
     let doc = parse_damos(&String::from_utf8_lossy(&bytes)).expect("parse real S4 damos");
     assert!(doc.conversions.len() >= 100);

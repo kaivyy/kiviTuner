@@ -15,6 +15,8 @@
   WriteRegStr HKCU "Software\Classes\kiviTuner.Project\shell\open\command" "" '"$INSTDIR\kiviTuner.exe" "%1"'
 
   WriteRegStr HKCU "Software\Classes\.xdf\OpenWithProgids" "kiviTuner.Definition" ""
+  WriteRegStr HKCU "Software\Classes\.a2l\OpenWithProgids" "kiviTuner.Definition" ""
+  WriteRegStr HKCU "Software\Classes\.kividef\OpenWithProgids" "kiviTuner.Definition" ""
   WriteRegStr HKCU "Software\Classes\.ols\OpenWithProgids" "kiviTuner.Project" ""
   WriteRegStr HKCU "Software\Classes\kiviTuner.Definition" "" "kiviTuner Calibration Definition"
   WriteRegStr HKCU "Software\Classes\kiviTuner.Definition\shell\open\command" "" '"$INSTDIR\kiviTuner.exe" "%1"'
@@ -37,6 +39,8 @@
     DeleteRegKey HKCU "Software\Classes\kiviTuner.Definition"
     DeleteRegValue HKCU "Software\Classes\.kiviproj" ""
     DeleteRegValue HKCU "Software\Classes\.xdf\OpenWithProgids" "kiviTuner.Definition"
+    DeleteRegValue HKCU "Software\Classes\.a2l\OpenWithProgids" "kiviTuner.Definition"
+    DeleteRegValue HKCU "Software\Classes\.kividef\OpenWithProgids" "kiviTuner.Definition"
     DeleteRegValue HKCU "Software\Classes\.ols\OpenWithProgids" "kiviTuner.Project"
   ${EndIf}
 !macroend

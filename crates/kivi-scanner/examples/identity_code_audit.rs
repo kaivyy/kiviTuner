@@ -10,8 +10,9 @@ use std::collections::HashMap;
 
 use kivi_scanner::rom_identity::{compare_identity, extract_definition_tokens, extract_rom_tokens, IdentityMatch};
 
-const DB: &str = "/root/ecu_master_database";
-const CATALOGUE: &str = "/root/ecu_master_database/DAFTAR_PASANGAN_BIN_XDF_TERVERIFIKASI.md";
+fn db_root() -> String {
+    std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root")
+}
 
 struct Row {
     bin: String,
@@ -19,8 +20,9 @@ struct Row {
     folder: String,
 }
 
-fn load_catalogue() -> Vec<Row> {
-    let text = std::fs::read_to_string(CATALOGUE).expect("catalogue");
+fn load_catalogue(db: &str) -> Vec<Row> {
+    let catalogue = std::path::Path::new(db).join("DAFTAR_PASANGAN_BIN_XDF_TERVERIFIKASI.md");
+    let text = std::fs::read_to_string(&catalogue).expect("catalogue");
     let mut out = Vec::new();
     for line in text.lines() {
         if !line.starts_with('|') {
@@ -49,7 +51,8 @@ fn load_catalogue() -> Vec<Row> {
 }
 
 fn main() {
-    let rows = load_catalogue();
+    let db = db_root();
+    let rows = load_catalogue(&db);
     println!("catalogue rows: {}", rows.len());
 
     let mut cache: HashMap<String, Vec<u8>> = HashMap::new();
@@ -57,8 +60,8 @@ fn main() {
     let mut details = Vec::new();
 
     for r in &rows {
-        let bin_path = format!("{DB}/{}/{r}", r.folder, r = r.bin);
-        let def_path = format!("{DB}/{}/{}", r.folder, r.def);
+        let bin_path = format!("{db}/{}/{r}", r.folder, r = r.bin);
+        let def_path = format!("{db}/{}/{}", r.folder, r.def);
         let Ok(rom) = std::fs::read(&bin_path) else {
             *counts.entry("MISSING_BIN").or_default() += 1;
             continue;
@@ -110,7 +113,9 @@ fn main() {
         rows.len(),
         serde_json::to_string(&counts).unwrap_or_else(|_| "{}".into()),
         details.join(",\n"));
-    let out = "/root/kiviTuner/docs/migration/identity_code_audit_2026-10-30.json";
-    std::fs::write(out, json).expect("write");
+    let out_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/migration/identity_code_audit_2026-10-30.json");
+    let out = out_path.display();
+    std::fs::write(&out_path, json).expect("write");
     println!("\nwrote {out}");
 }

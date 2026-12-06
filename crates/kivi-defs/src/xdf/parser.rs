@@ -26,6 +26,13 @@ pub fn parse_xdf(xml_content: &str) -> Result<Vec<MapDef>, XdfError> {
     parse_xdf_full(xml_content).map(|defs| defs.maps)
 }
 
+/// Parsed XDF result pairing extracted definitions with deterministic recovery warnings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct XdfParseOutcome {
+    pub definitions: Definitions,
+    pub warnings: Vec<String>,
+}
+
 /// Parses raw `.xdf` bytes, rejecting encrypted binary XDF headers (`05 22 97 00`) explicitly.
 pub fn parse_xdf_full_bytes(bytes: &[u8]) -> Result<Definitions, XdfError> {
     parse_xdf_full_with_password(bytes, None)
@@ -70,11 +77,11 @@ pub(crate) fn decode_xdf_bytes(bytes: &[u8]) -> String {
     }
 }
 
-/// Parses raw `.xdf` bytes, optionally decrypting a user-owned protected container via MD5+RC4.
-pub fn parse_xdf_full_with_password(
+/// Parses raw `.xdf` bytes with optional password, returning definitions plus any recovery warnings.
+pub fn parse_xdf_full_with_warnings(
     bytes: &[u8],
     password: Option<&str>,
-) -> Result<Definitions, XdfError> {
+) -> Result<XdfParseOutcome, XdfError> {
     let owned_plain;
     let effective_bytes = if bytes.starts_with(&super::types::ENCRYPTED_XDF_MAGIC) {
         if let Some(pw) = password.filter(|p| !p.is_empty()) {
@@ -92,10 +99,232 @@ pub fn parse_xdf_full_with_password(
     };
     let text = decode_xdf_bytes(effective_bytes);
     let stripped = text.trim_start_matches('\u{feff}');
-    parse_xdf_full(stripped)
+    parse_xdf_full_str_with_warnings(stripped)
+}
+
+/// Parses raw `.xdf` bytes, optionally decrypting a user-owned protected container via MD5+RC4.
+pub fn parse_xdf_full_with_password(
+    bytes: &[u8],
+    password: Option<&str>,
+) -> Result<Definitions, XdfError> {
+    parse_xdf_full_with_warnings(bytes, password).map(|o| o.definitions)
 }
 
 pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
+    parse_xdf_full_str_with_warnings(xml_content).map(|o| o.definitions)
+}
+
+fn byte_pos_to_line_col(text: &str, byte_pos: usize) -> (usize, usize) {
+    let clamped = byte_pos.min(text.len());
+    let mut line = 1usize;
+    let mut col = 1usize;
+    for &b in &text.as_bytes()[..clamped] {
+        if b == b'\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    (line, col)
+}
+
+fn recover_xdf_xml(input: &str) -> (String, Vec<String>) {
+    let mut warnings = Vec::new();
+    let mut out_lines = Vec::new();
+
+    for (idx, line_raw) in input.split_inclusive('\n').enumerate() {
+        let line_no = idx + 1;
+        let has_nl = line_raw.ends_with('\n');
+        let line = line_raw.strip_suffix('\n').unwrap_or(line_raw);
+        let has_cr = line.ends_with('\r');
+        let mut cur = line.strip_suffix('\r').unwrap_or(line).to_string();
+
+        // 1. Strip XML 1.0 invalid control character numeric references (e.g., &#001;).
+        if cur.contains("&#") {
+            let mut cleaned = String::with_capacity(cur.len());
+            let mut rest = cur.as_str();
+            let mut changed = false;
+            while let Some(pos) = rest.find("&#") {
+                cleaned.push_str(&rest[..pos]);
+                let after = &rest[pos + 2..];
+                if let Some(semi) = after.find(';') {
+                    let body = &after[..semi];
+                    let code_opt = if let Some(hex) = body.strip_prefix('x').or_else(|| body.strip_prefix('X')) {
+                        u32::from_str_radix(hex, 16).ok()
+                    } else {
+                        body.parse::<u32>().ok()
+                    };
+                    if let Some(code) = code_opt {
+                        let invalid_ctrl = code < 0x20 && !matches!(code, 0x09 | 0x0A | 0x0D);
+                        if invalid_ctrl {
+                            changed = true;
+                            rest = &after[semi + 1..];
+                            continue;
+                        }
+                    }
+                }
+                cleaned.push_str("&#");
+                rest = after;
+            }
+            if changed {
+                cleaned.push_str(rest);
+                cur = cleaned;
+                warnings.push(format!(
+                    "Removed invalid XML control character reference near line {line_no}"
+                ));
+            }
+        }
+
+        // 2. Fix single-line missing '<' before closing tag: <tag ...>val/tag>
+        let trimmed = cur.trim();
+        if trimmed.starts_with('<') && !trimmed.starts_with("<!") && !trimmed.starts_with("<?") {
+            if let Some(gt) = cur.find('>') {
+                let open_slice = &cur[cur.find('<').unwrap_or(0) + 1..gt];
+                let tag_name = open_slice
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_end_matches('/')
+                    .to_string();
+                let is_empty_tag = open_slice.trim_end().ends_with('/');
+                if !tag_name.is_empty() && !is_empty_tag {
+                    let after_open = &cur[gt + 1..];
+                    let bad_close = format!("/{tag_name}>");
+                    let good_close = format!("</{tag_name}>");
+                    if let Some(rel_bad) = after_open.find(&bad_close) {
+                        let preceding = &after_open[..rel_bad];
+                        if !preceding.ends_with('<') && !preceding.contains('<') && !preceding.contains('>') {
+                            let abs_bad = gt + 1 + rel_bad;
+                            let fixed = format!(
+                                "{}{good_close}{}",
+                                &cur[..abs_bad],
+                                &cur[abs_bad + bad_close.len()..]
+                            );
+                            cur = fixed;
+                            warnings.push(format!(
+                                "Recovered missing '<' in closing tag '<{tag_name}>.../{tag_name}>' at line {line_no}"
+                            ));
+                        }
+                    } else if tag_name.eq_ignore_ascii_case("min")
+                        && after_open.contains("</max>")
+                        && !after_open.split("</max>").next().unwrap_or("").contains('<')
+                    {
+                        cur = cur.replacen("</max>", "</min>", 1);
+                        warnings.push(format!(
+                            "Recovered mismatched scalar closing tag '<min>...</max>' at line {line_no}"
+                        ));
+                    } else if tag_name.eq_ignore_ascii_case("max")
+                        && after_open.contains("</min>")
+                        && !after_open.split("</min>").next().unwrap_or("").contains('<')
+                    {
+                        cur = cur.replacen("</min>", "</max>", 1);
+                        warnings.push(format!(
+                            "Recovered mismatched scalar closing tag '<max>...</min>' at line {line_no}"
+                        ));
+                    }
+                }
+            }
+        }
+
+        // 3. Deduplicate repeated attributes on a single opening/empty XML tag line.
+        if let (Some(lt), Some(gt)) = (cur.find('<'), cur.rfind('>')) {
+            let tag_inner = &cur[lt + 1..gt];
+            if !tag_inner.starts_with('/') && !tag_inner.starts_with('!') && !tag_inner.starts_with('?') {
+                if let Some((deduped, dup_names)) = dedup_xml_tag_attrs(tag_inner) {
+                    cur = format!("{}<{deduped}>{}", &cur[..lt], &cur[gt + 1..]);
+                    for name in dup_names {
+                        warnings.push(format!(
+                            "Deduplicated repeated attribute '{name}' in XDF tag at line {line_no}"
+                        ));
+                    }
+                }
+            }
+        }
+
+        out_lines.push(cur);
+        if has_cr {
+            out_lines.push("\r".to_string());
+        }
+        if has_nl {
+            out_lines.push("\n".to_string());
+        }
+    }
+
+    (out_lines.concat(), warnings)
+}
+
+fn dedup_xml_tag_attrs(tag_inner: &str) -> Option<(String, Vec<String>)> {
+    let self_close = tag_inner.trim_end().ends_with('/');
+    let core = tag_inner.trim_end().trim_end_matches('/').trim_end();
+    let bytes = core.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let tag_name = &core[..i];
+    if tag_name.is_empty() || i >= bytes.len() {
+        return None;
+    }
+    let mut seen: Vec<String> = Vec::new();
+    let mut kept: Vec<String> = Vec::new();
+    let mut dups: Vec<String> = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let k_start = i;
+        while i < bytes.len() && bytes[i] != b'=' && !bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let key = &core[k_start..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            return None;
+        }
+        i += 1;
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || !matches!(bytes[i], b'"' | b'\'') {
+            return None;
+        }
+        let quote = bytes[i];
+        i += 1;
+        let v_start = i;
+        while i < bytes.len() && bytes[i] != quote {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let val = &core[v_start..i];
+        i += 1;
+        let key_lc = key.to_ascii_lowercase();
+        if seen.contains(&key_lc) {
+            dups.push(key.to_string());
+        } else {
+            seen.push(key_lc);
+            kept.push(format!(r#"{key}="{val}""#));
+        }
+    }
+    if dups.is_empty() {
+        return None;
+    }
+    let rebuilt = if self_close {
+        format!("{tag_name} {} /", kept.join(" "))
+    } else {
+        format!("{tag_name} {}", kept.join(" "))
+    };
+    Some((rebuilt, dups))
+}
+
+fn parse_xdf_full_str_with_warnings(xml_content: &str) -> Result<XdfParseOutcome, XdfError> {
     check_encrypted_header(xml_content.as_bytes())?;
     let trimmed = xml_content.trim_start_matches('\u{feff}').trim_start();
     if let Some(first) = trimmed.as_bytes().first() {
@@ -107,9 +336,36 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
     }
 
     if super::legacy_v111::is_legacy_xdf_v111(trimmed) {
-        return super::legacy_v111::parse_legacy_xdf_v111(trimmed);
+        return super::legacy_v111::parse_legacy_xdf_v111(trimmed).map(|definitions| {
+            XdfParseOutcome {
+                definitions,
+                warnings: Vec::new(),
+            }
+        });
     }
 
+    match parse_xdf_xml_strict(trimmed) {
+        Ok(definitions) => Ok(XdfParseOutcome {
+            definitions,
+            warnings: Vec::new(),
+        }),
+        Err(first_err) => {
+            let (recovered, warnings) = recover_xdf_xml(trimmed);
+            if warnings.is_empty() {
+                return Err(first_err);
+            }
+            match parse_xdf_xml_strict(&recovered) {
+                Ok(definitions) => Ok(XdfParseOutcome {
+                    definitions,
+                    warnings,
+                }),
+                Err(second_err) => Err(second_err),
+            }
+        }
+    }
+}
+
+fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
     let mut reader = Reader::from_str(trimmed);
     reader.config_mut().trim_text(true);
 
@@ -118,6 +374,8 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
     let mut base_offset: i64 = 0;
     let mut base_subtract: i64 = 0;
     let mut default_bits: usize = 8;
+    let mut saw_element = false;
+    let mut open_xdf_format = false;
 
     let mut current_table: Option<TableState> = None;
     let mut current_function: Option<FunctionState> = None;
@@ -137,11 +395,23 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
     let mut buf = Vec::new();
 
     loop {
-        match reader.read_event_into(&mut buf)? {
+        let ev = match reader.read_event_into(&mut buf) {
+            Ok(ev) => ev,
+            Err(e) => {
+                let pos = reader.error_position() as usize;
+                let (line, col) = byte_pos_to_line_col(trimmed, pos);
+                return Err(XdfError::Validation(format!(
+                    "Malformed XDF XML at line {line}, column {col}: {e}"
+                )));
+            }
+        };
+        match ev {
             Event::Start(ref e) => {
+                saw_element = true;
                 let tag_bytes = e.name().into_inner().to_ascii_uppercase();
                 match tag_bytes.as_slice() {
                     b"XDFFORMAT" => {
+                        open_xdf_format = true;
                         read_header_attrs(e, &mut definitions);
                     }
                     b"XDFHEADER" => {
@@ -600,6 +870,7 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
                 }
             }
             Event::Empty(ref e) => {
+                saw_element = true;
                 let tag_bytes = e.name().into_inner().to_ascii_uppercase();
                 match tag_bytes.as_slice() {
                     b"BASEOFFSET" => {
@@ -1084,6 +1355,9 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
             }
             Event::End(ref e) => {
                 let tag_bytes = e.name().into_inner().to_ascii_uppercase();
+                if tag_bytes.as_slice() == b"XDFFORMAT" {
+                    open_xdf_format = false;
+                }
                 super::parser_end::handle_end_tag(
                     tag_bytes.as_slice(),
                     super::parser_end::EndTagContext {
@@ -1113,6 +1387,24 @@ pub fn parse_xdf_full(xml_content: &str) -> Result<Definitions, XdfError> {
         buf.clear();
     }
 
+    if !saw_element {
+        return Err(XdfError::Validation(
+            "Empty XDF XML document: no root or definition elements found".to_string(),
+        ));
+    }
+    if open_xdf_format
+        && definitions.maps.is_empty()
+        && definitions.constants.is_empty()
+        && definitions.flags.is_empty()
+        && definitions.patches.is_empty()
+        && definitions.checksums.is_empty()
+        && definitions.functions.is_empty()
+    {
+        return Err(XdfError::Validation(
+            "Truncated XDF XML document: unclosed <XDFFORMAT> root element with 0 definitions"
+                .to_string(),
+        ));
+    }
     if current_axis.is_some()
         || current_table.is_some()
         || current_function.is_some()

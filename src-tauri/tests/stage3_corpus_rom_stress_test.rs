@@ -7,7 +7,9 @@
 //! and return `NOT_RUN_EXTERNAL_CORPUS` (when skipped or marked `#[ignore]`)
 //! when the external database is absent.
 
-use kivi_core::hex_ingest::{ingest_firmware, sniff_valid_hex_or_srec, FirmwareFormat};
+use kivi_core::hex_ingest::{
+    ingest_firmware, ingest_firmware_sparse, sniff_valid_hex_or_srec, FirmwareFormat,
+};
 use kivi_core::ingest::{ingest_binary, IngestError, MAX_BINARY_SIZE};
 use kivi_core::memory_map::MemoryError;
 use kivi_core::types::{DType, Endian, TypeError};
@@ -43,17 +45,15 @@ struct CorpusEntry {
     extension: String,
 }
 
+use kivi_core::corpus_test_support::{
+    require_repo_fixture_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
+
 fn corpus_root() -> Option<PathBuf> {
-    let raw = std::env::var("ECU_MASTER_DB").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(trimmed);
-    if path.exists() {
-        Some(path)
-    } else {
-        None
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
     }
 }
 
@@ -193,10 +193,8 @@ fn external_corpus_stage3_rom_parse_and_size_stress() {
 
     let sample_path = fixtures_dir().join("sample_deep.json");
     let manifest_path = fixtures_dir().join("manifest.json");
-    if !sample_path.is_file() || !manifest_path.is_file() {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: corpus manifest fixtures missing");
-        return;
-    }
+    require_repo_fixture_file(&sample_path);
+    require_repo_fixture_file(&manifest_path);
     let sample: SampleDoc = serde_json::from_str(
         &std::fs::read_to_string(&sample_path).expect("read sample_deep.json"),
     )
@@ -302,13 +300,18 @@ fn external_corpus_stage3_rom_parse_and_size_stress() {
                         format!("{fmt:?}/{sniffed:?}"),
                     ));
                 }
-                match ingest_firmware(&bytes, 0xFF) {
+                match ingest_firmware_sparse(&bytes, 0xFF) {
                     Ok(ing) => {
+                        assert!(
+                            !ing.segments.is_empty(),
+                            "expected non-empty segments for {}",
+                            entry.relative_path
+                        );
                         if let Err(err) = exercise_memory_map_bounds(&ing.bytes) {
                             parse_failures.push(format!("{} reconstructed bounds: {err}", entry.relative_path));
                         }
                     }
-                    Err(e) => parse_failures.push(format!("{} ingest_firmware: {e}", entry.relative_path)),
+                    Err(e) => parse_failures.push(format!("{} ingest_firmware_sparse: {e}", entry.relative_path)),
                 }
                 let state = AppState::default();
                 if let Err(e) = open_rom_document_bytes_inner(
@@ -375,4 +378,20 @@ fn external_corpus_stage3_rom_parse_and_size_stress() {
     assert_eq!(sha_mismatches, 0, "corpus SHA-256 mismatch detected");
     assert!(parse_failures.is_empty(), "parse failures: {parse_failures:?}");
     assert!(tauri_open_failures.is_empty(), "tauri open failures: {tauri_open_failures:?}");
+    assert!(!selected.is_empty(), "INVALID_FIXTURE: Stage 3 selected zero corpus targets");
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: selected.len(),
+            discovered: selected.len(),
+            valid: selected.len(),
+            executed: selected.len(),
+            skipped: 0,
+            failed: parse_failures.len() + tauri_open_failures.len(),
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage3_corpus_rom_stress")
+    );
 }

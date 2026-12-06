@@ -44,17 +44,15 @@ struct CorpusEntry {
     paired_rom_ids: Vec<String>,
 }
 
+use kivi_core::corpus_test_support::{
+    require_repo_fixture_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
+
 fn corpus_root() -> Option<PathBuf> {
-    let raw = std::env::var("ECU_MASTER_DB").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(trimmed);
-    if path.exists() {
-        Some(path)
-    } else {
-        None
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
     }
 }
 
@@ -164,10 +162,8 @@ fn external_corpus_stage4_xdf_and_definitions_validation() {
 
     let manifest_path = fixtures_dir().join("manifest.json");
     let sample_path = fixtures_dir().join("sample_deep.json");
-    if !manifest_path.is_file() || !sample_path.is_file() {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: corpus manifest fixtures missing");
-        return;
-    }
+    require_repo_fixture_file(&manifest_path);
+    require_repo_fixture_file(&sample_path);
 
     let manifest: ManifestDoc = serde_json::from_str(
         &std::fs::read_to_string(&manifest_path).expect("read manifest.json"),
@@ -294,9 +290,12 @@ fn external_corpus_stage4_xdf_and_definitions_validation() {
         };
 
         for rom_id in &def_entry.paired_rom_ids {
-            let Some(rom_entry) = by_id.get(rom_id) else {
-                continue;
-            };
+            let rom_entry = by_id.get(rom_id).unwrap_or_else(|| {
+                panic!(
+                    "INVALID_FIXTURE: paired_rom_id '{rom_id}' referenced by '{}' is missing from manifest.json",
+                    def_entry.relative_path
+                )
+            });
             pairs_checked += 1;
             let rom_bytes = std::fs::read(Path::new(&root).join(&rom_entry.relative_path))
                 .expect("read paired rom");
@@ -447,16 +446,42 @@ fn external_corpus_stage4_xdf_and_definitions_validation() {
         non_xdf_counts,
     );
 
+    let expected_legacy_0522 = xdf_entries
+        .iter()
+        .filter(|e| e.detected_format == "XDF_LEGACY_BINARY_0522")
+        .count();
+    let expected_utf16 = xdf_entries
+        .iter()
+        .filter(|e| e.detected_format == "XDF_XML_UTF16")
+        .count();
+    assert!(expected_legacy_0522 >= 1, "expected encrypted 05 22 97 00 XDFs in manifest");
     assert_eq!(
         *encrypted_rejected_by_fmt
             .get("XDF_LEGACY_BINARY_0522")
             .unwrap_or(&0),
-        165,
-        "all 165 protected 05 22 97 00 XDFs must reject explicitly as Encrypted"
+        expected_legacy_0522,
+        "all {expected_legacy_0522} protected 05 22 97 00 XDFs must reject explicitly as Encrypted"
     );
+    assert!(expected_utf16 >= 1, "expected UTF-16LE XDF(s) in manifest");
     assert_eq!(
         *parsed_ok_by_fmt.get("XDF_XML_UTF16").unwrap_or(&0),
-        2,
-        "both UTF-16LE XDFs must parse cleanly"
+        expected_utf16,
+        "all {expected_utf16} UTF-16LE XDF(s) must parse cleanly"
+    );
+    assert!(pairs_checked > 0, "INVALID_FIXTURE: Stage 4 expected at least one paired BIN+XDF check");
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: xdf_entries.len(),
+            discovered: xdf_entries.len(),
+            valid: xdf_entries.len(),
+            executed: xdf_entries.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage4_xdf_corpus_validation")
     );
 }

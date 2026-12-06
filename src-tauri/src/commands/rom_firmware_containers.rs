@@ -1,4 +1,4 @@
-use kivi_core::hex_ingest::ingest_firmware;
+use kivi_core::hex_ingest::{ingest_firmware_sparse, FirmwareSegment};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -8,30 +8,39 @@ pub struct FirmwareIngestReport {
     /// Lowest record address, or `null` when the input carried no data records
     /// or is a raw binary (which has no inherent address).
     pub base_address: Option<u32>,
-    /// Contiguous reconstruction; gaps filled with 0xFF.
+    /// Contiguous reconstruction (primary segment cluster when sparse span > 64 MiB); gaps filled with 0xFF.
     pub bytes: Vec<u8>,
     /// Number of parsed data records.
     pub record_count: usize,
     /// Entry point when a valid start-address record supplied one.
     pub entry_point: Option<u32>,
+    /// Coalesced sparse segments preserved when multi-region containers exceed flat buffer cap.
+    #[serde(default)]
+    pub segments: Vec<FirmwareSegment>,
+    #[serde(default)]
+    pub sparse_truncated_flat: bool,
+    #[serde(default)]
+    pub omitted_segments: Vec<(u32, usize)>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
-/// Detects and parses a firmware container (Intel HEX, S-Record, or raw BIN).
+/// Detects and parses a firmware container (Intel HEX, S-Record, SP-Daten `.0pa`, or raw BIN).
 ///
 /// **Read-only.** Nothing is written to the ROM, map definitions, or any
 /// calibration state; the caller decides what to do with the bytes.
-///
-/// Raw binary is returned unchanged. Text beginning with `:` or `S` is always
-/// parsed as HEX/SREC and surfaces a parse error rather than being compared as
-/// ASCII.
 pub fn ingest_firmware_inner(data: &[u8]) -> Result<FirmwareIngestReport, String> {
-    let r = ingest_firmware(data, 0xFF).map_err(|e| e.to_string())?;
+    let r = ingest_firmware_sparse(data, 0xFF).map_err(|e| e.to_string())?;
     Ok(FirmwareIngestReport {
         format: format!("{:?}", r.format),
         base_address: r.base_address,
         bytes: r.bytes,
         record_count: r.record_count,
         entry_point: r.entry_point,
+        segments: r.segments,
+        sparse_truncated_flat: r.sparse_truncated_flat,
+        omitted_segments: r.omitted_segments,
+        warnings: r.warnings,
     })
 }
 

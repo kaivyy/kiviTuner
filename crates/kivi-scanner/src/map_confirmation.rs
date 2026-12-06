@@ -38,6 +38,7 @@ pub use blind::{
     build_rule_mcu_index, evaluate_blind_table_confirmation,
     evaluate_blind_table_confirmation_with_diagnostics,
     evaluate_blind_table_confirmation_with_rule_index, RuleMcuConstraintIndex,
+    BLIND_MIN_CODE_REGION_QUALITY, BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR,
 };
 pub use definition::evaluate_definition_map_confirmation;
 pub use types::*;

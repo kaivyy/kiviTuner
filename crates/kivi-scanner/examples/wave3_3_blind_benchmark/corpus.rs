@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
-pub(crate) const DB: &str = "/root/ecu_master_database";
+pub(crate) fn db_root() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root"),
+    )
+}
 
 pub(crate) struct RomSpec {
     pub(crate) id: &'static str,
@@ -38,12 +42,12 @@ pub(crate) const ROMS: &[RomSpec] = &[
     RomSpec {
         id: "VW_GOLF5_VR6_ME711",
         family: "VAG_ME7_1_1_VR6",
-        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf 5 3.2 VR6 260HP 022906032CE 0261208468 377419.ori",
+        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW_Golf_5_3.ori",
     },
     RomSpec {
         id: "BMW_ME9_770115XE",
         family: "BMW_Bosch_ME9",
-        rel_path: "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/770115XE.BIN",
+        rel_path: "02_CARS/BMW/BMW_ME9_VALVETRONIC/770115XE.BIN",
     },
     RomSpec {
         id: "BMW_B58_8M",
@@ -53,12 +57,12 @@ pub(crate) const ROMS: &[RomSpec] = &[
     RomSpec {
         id: "VOLVO_ME7_50GPHJ",
         family: "Volvo_ME7",
-        rel_path: "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50GPHJ-23GPPVD0-MAN-AWD-US - Speed Density.bin",
+        rel_path: "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50GPHJ-23GPPVD0-MAN-AWD-US_-_Speed_Density.bin",
     },
     RomSpec {
         id: "HONDA_CBR250RR",
         family: "Honda_Keihin_SH7058",
-        rel_path: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        rel_path: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
     },
 ];
 
@@ -103,7 +107,7 @@ pub(crate) const REFS: &[RefSpec] = &[
         eval_id: "AUDI_S4_8D0907551M_XDF",
         rom_id: "AUDI_S4_8D0907551M",
         format: RefFormat::Xdf,
-        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-20190711.xdf",
+        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf",
         disclosure: "",
     },
     RefSpec {
@@ -124,14 +128,14 @@ pub(crate) const REFS: &[RefSpec] = &[
         eval_id: "VW_GOLF5_VR6_ME711_A2L",
         rom_id: "VW_GOLF5_VR6_ME711",
         format: RefFormat::A2l,
-        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L",
+        rel_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L",
         disclosure: "A2L MEMORY_SEGMENT translated via build_translator_for_rom",
     },
     RefSpec {
         eval_id: "BMW_ME9_770115XE_A2L",
         rom_id: "BMW_ME9_770115XE",
         format: RefFormat::A2l,
-        rel_path: "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/770115XE.a2l",
+        rel_path: "02_CARS/BMW/BMW_ME9_VALVETRONIC/770115XE.a2l",
         disclosure: "A2L MEMORY_SEGMENT translated via build_translator_for_rom",
     },
     RefSpec {
@@ -159,7 +163,7 @@ pub(crate) const REFS: &[RefSpec] = &[
         eval_id: "HONDA_CBR250RR_XDF",
         rom_id: "HONDA_CBR250RR",
         format: RefFormat::Xdf,
-        rel_path: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+        rel_path: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
         disclosure: "",
     },
 ];

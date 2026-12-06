@@ -1,5 +1,5 @@
 //! Comprehensive audit of OTHER ECUs (`.bin`, `.ori`, `.s19`, `.hex`, `.xdf`,
-//! `.kp`, `.a2l`) across unexplored brands and generations in `/root/ecu_master_database`.
+//! `.kp`, `.a2l`) across unexplored brands and generations in `$ECU_MASTER_DB`.
 //!
 //! Covers: BMW ME9/E30/MS45.S19, VW Mk4 1.8T, Renault Clio 16S, Mercedes KE-Jetronic,
 //! Chevrolet Corvette LS1 & Captiva DCM3.7, Nissan S13 SR20DET & GT-R R35, Porsche 964,
@@ -7,6 +7,10 @@
 //! Mitsubishi Evo X & Xpander/Xforce, Subaru 5EAT TCU, Harley Delphi, Lamborghini, McLaren,
 //! Land Rover, Chery, Ducati V4, KTM Duke, Kawasaki ZX-25RR, and Moto Guzzi.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::hex_ingest::ingest_firmware;
 use kivi_defs::xdf::{parse_xdf_full, parse_xdf_full_bytes};
 use kivi_scanner::a2l_parse::parse_a2l;
@@ -20,8 +24,6 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const DB_ROOT: &str = "/root/ecu_master_database";
-
 struct OtherEcuCase {
     label: &'static str,
     rom_rel: &'static str,
@@ -31,7 +33,7 @@ struct OtherEcuCase {
 const OTHER_CASES: &[OtherEcuCase] = &[
     OtherEcuCase {
         label: "BMW_E60_545i_ME9_128K",
-        rom_rel: "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/WinOLS (BMW E60-E61 (Original) - 7180A560B).bin",
+        rom_rel: "02_CARS/BMW/BMW_ME9_VALVETRONIC/WinOLS_BMW_E60-E61_Original_-_7180A560B.bin",
         xdf_rel: Some("02_CARS/BMW/BMW_ME9_VALVETRONIC/WinOLS (BMW E60-E61 (Original) - 7180A560B).xdf"),
     },
     OtherEcuCase {
@@ -46,8 +48,8 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "VW_Golf4_18T_M383",
-        rom_rel: "02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin",
-        xdf_rel: Some("02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.xdf"),
+        rom_rel: "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin",
+        xdf_rel: Some("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf"),
     },
     OtherEcuCase {
         label: "Renault_Clio_16S_16K",
@@ -66,12 +68,12 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "Corvette_C5_2004_1M",
-        rom_rel: "02_CARS/CHEVROLET/CHEVROLET_CORVETTE_C5_LS1_V8/2004 Corvette M6 Stock.bin",
-        xdf_rel: Some("02_CARS/CHEVROLET/CHEVROLET_CORVETTE_C5_LS1_V8/No Password - Operating System 12593358 - 512Kb PCM - Corvette 2001 to 2003 model years.xdf"),
+        rom_rel: "02_CARS/GM_CHEVROLET/GM_LS_V8_P01_P59_CORVETTE_CAMARO_SILVERADO/2004_Corvette_M6_Stock.bin",
+        xdf_rel: Some("02_CARS/GM_CHEVROLET/GM_LS_V8_P01_P59_CORVETTE_CAMARO_SILVERADO/No Password - Operating System 12593358 - 512Kb PCM - Corvette 2001 to 2003 model years_8158ab.xdf"),
     },
     OtherEcuCase {
         label: "Chevy_Captiva_DCM37_2M",
-        rom_rel: "02_CARS/CHEVROLET/CHEVROLET_CAPTIVA_2_2_AWD/CHEVROLET_CAPTIVA_2013_2.2L_VCDI_AWD_DELPHI_DCM37.ori",
+        rom_rel: "02_CARS/GM_CHEVROLET/CHEVROLET_CAPTIVA_2_2_AWD/CHEVROLET_CAPTIVA_2013_2.2L_VCDI_AWD_DELPHI_DCM37.ori",
         xdf_rel: None,
     },
     OtherEcuCase {
@@ -86,7 +88,7 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "Alfa_166_V6Turbo_256K",
-        rom_rel: "02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/166 V6Turbo 706_349.ori",
+        rom_rel: "02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/166_V6Turbo_706_349.ori",
         xdf_rel: None,
     },
     OtherEcuCase {
@@ -101,7 +103,7 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "Mazda_2_13L_MZR_1M",
-        rom_rel: "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/MAZDA_2_GEN2_2010_1.3L_MZR_86HP_DENSO_ORIGINAL_READ.ori",
+        rom_rel: "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/Mazda_2010_2_1300_MZR_86HP.ori",
         xdf_rel: None,
     },
     OtherEcuCase {
@@ -111,7 +113,7 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "Toyota_Yaris_1NZ_736K",
-        rom_rel: "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/TOYOTA_VIOS_YARIS_GEN3_2014_1.5L_1NZFE_AUTO_89663-52D30.bin",
+        rom_rel: "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/89663-52D30.bin",
         xdf_rel: None,
     },
     OtherEcuCase {
@@ -121,12 +123,12 @@ const OTHER_CASES: &[OtherEcuCase] = &[
     },
     OtherEcuCase {
         label: "Subaru_5EAT_TCU_1M",
-        rom_rel: "02_CARS/SUBARU/SUBARU_5EAT_TCU_DENSO_HITACHI/5AT_3.272_LEGAS_EJDM2008.bin",
+        rom_rel: "02_CARS/SUBARU/SUBARU_5EAT_TRANSMISSION/5AT_3.272_LEGAS_EJDM2008.bin",
         xdf_rel: None,
     },
     OtherEcuCase {
         label: "Harley_Delphi_164K.ori",
-        rom_rel: "01_MOTORCYCLES/HARLEY_DAVIDSON_INDIAN/DELPHI_DYNO_TUNES/1HD1FBM33GB634368_41000057_41000184F   _617_00060C0F01_2233.ori",
+        rom_rel: "01_MOTORCYCLES/HARLEY_DAVIDSON_INDIAN/DELPHI_DYNO_TUNES/1HD1FBM33GB634368_41000057_41000184F_617_00060C0F01_2233.ori",
         xdf_rel: None,
     },
 ];
@@ -166,11 +168,28 @@ fn walk_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
 
 #[test]
 fn audit_other_brand_ecus_bin_ori_s19_hex_xdf_blind_and_mini_ghidra() {
-    let root = Path::new(DB_ROOT);
-    if !root.exists() {
-        eprintln!("SKIP: {DB_ROOT} absent");
-        return;
-    }
+    let root_buf = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: OTHER_CASES.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("other_brand_ecus_xdf_blind")
+            );
+            return;
+        }
+    };
+    let root = root_buf.as_path();
 
     println!("\n=== OTHER ECUs CROSS-FORMAT AUDIT (.bin/.ori/.s19/.hex + .xdf) ===");
     println!(
@@ -182,7 +201,7 @@ fn audit_other_brand_ecus_bin_ori_s19_hex_xdf_blind_and_mini_ghidra() {
     let mut xdf_checked = 0usize;
 
     for c in OTHER_CASES {
-        let p = root.join(c.rom_rel);
+        let p = require_corpus_file(root, c.rom_rel);
         assert!(p.exists(), "missing expected ECU file {}", p.display());
         let raw = std::fs::read(&p).expect("read ecu");
         let sha_before = sha256_bytes(&raw);
@@ -282,11 +301,28 @@ fn audit_other_brand_ecus_bin_ori_s19_hex_xdf_blind_and_mini_ghidra() {
 
 #[test]
 fn audit_all_real_kp_map_packs_and_representative_a2l_and_other_brand_xdfs() {
-    let root = Path::new(DB_ROOT);
-    if !root.exists() {
-        eprintln!("SKIP: {DB_ROOT} absent");
-        return;
-    }
+    let root_buf = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: 0,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("other_brand_kp_a2l_xdf")
+            );
+            return;
+        }
+    };
+    let root = root_buf.as_path();
 
     // 1. All .kp map packs in database
     let mut kp_files = Vec::new();
@@ -336,12 +372,12 @@ fn audit_all_real_kp_map_packs_and_representative_a2l_and_other_brand_xdfs() {
 
     // 2. Multi-brand .a2l ASAP2 definitions
     let a2l_rels = [
-        "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/725D601B.a2l",
-        "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/715c4500.a2l",
+        "02_CARS/BMW/BMW_ME9_VALVETRONIC/725D601B.a2l",
+        "02_CARS/BMW/BMW_ME9_VALVETRONIC/715c4500.a2l",
         "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R0C9J8B2B_3081-080_017_002_v7.0.2.a2l",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/Bosch_MED9_1_TFSI_Factory_Definitions.a2l",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/Bosch_MED9_1_TFSI_Factory_Definitions.a2l",
         "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/4B0906018CM-0008.A2L",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L",
     ];
     for rel in a2l_rels {
         let p = root.join(rel);
@@ -382,7 +418,7 @@ fn audit_all_real_kp_map_packs_and_representative_a2l_and_other_brand_xdfs() {
         "01_MOTORCYCLES/EUROPEAN_KTM/DUKE_790_890/GENERATIONAL_64111010000_KTM_790_Duke___890_Duke_R_Scalpel_2018_2024_105_121PS.xdf",
         "01_MOTORCYCLES/KAWASAKI/NINJA_ZX25R_4CYL/GENERATIONAL_21175-1798_Kawasaki_Ninja_ZX_25RR___SE_Gen_2_TFT_2023_2026.xdf",
         "01_MOTORCYCLES/HONDA/MATIC_STYLO_160/GENERATIONAL_38770-K3V-N01_Honda_All_New_Stylo_160_eSP+_2024_2026.xdf",
-        "01_MOTORCYCLES/MOTO_GUZZI/MOTO_GUZZI_IAW15M_P7/P7_GuzziDiag_16k_V1.26.xdf",
+        "01_MOTORCYCLES/MOTO_GUZZI/MOTO_GUZZI_CALIBRATION_TUNES/P7_GuzziDiag_16k_V1.26.xdf",
     ];
     for rel in other_xdf_rels {
         let p = root.join(rel);
@@ -421,6 +457,24 @@ fn audit_all_real_kp_map_packs_and_representative_a2l_and_other_brand_xdfs() {
         v111_items += cnt;
     }
     println!("\nLEGACY XDF v1.11 SUMMARY: files={v111_total} total_items={v111_items}");
-    assert!(v111_total >= 170);
+    assert!(
+        v111_total >= 150,
+        "Expected >= 150 unique legacy v1.11 XDF files after global SHA-256 dedup, got {v111_total}"
+    );
     assert!(v111_items > 10_000);
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: kp_files.len() + xdf_files.len(),
+            discovered: kp_files.len() + xdf_files.len(),
+            valid: seen_kp.len() + v111_total,
+            executed: kp_bin + kp_plain + kp_opaque + v111_total,
+            skipped: kp_files.len().saturating_sub(seen_kp.len()),
+            failed: kp_other_err.len(),
+            missing: 0,
+            duplicate_rows_skipped: kp_files.len().saturating_sub(seen_kp.len()),
+        }
+        .format_line("other_brand_kp_a2l_xdf")
+    );
 }

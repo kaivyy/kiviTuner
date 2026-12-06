@@ -1,6 +1,6 @@
 # kiviTuner Remaining Gaps, Defect Register, Maturity Scorecard & Priorities — v0.1.7
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
 - **Includes:** Section 3 Historical Verification, **Deliverable D (10-Field Active Defect Register)**, **Deliverable E (Area A–O Maturity Scorecard)**, and **Deliverable F (6-Bucket Prioritized Next Roadmap with 8-Field Milestones)**.
 
 ---

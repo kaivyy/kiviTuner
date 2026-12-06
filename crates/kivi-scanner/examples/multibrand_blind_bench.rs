@@ -31,95 +31,95 @@ struct Case {
 const CASES: &[Case] = &[
     Case {
         label: "ALFA_155_M17_32K",
-        bin_path: "/root/ecu_master_database/02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/Alfa 155 1.8TS 144HP 0261200536 357963.ori",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/ALFA_ROMEO/ALFA_COMMUNITY_TUNES_SNOMAN/155_1.8_TS_0261200536_1267357963.xdf"),
+        bin_path: "02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/Alfa_155_1.ori",
+        def: DefSource::Xdf("02_CARS/ALFA_ROMEO/ALFA_ROMEO_BOSCH_MOTRONIC/155_1.8_TS_0261200536_1267357963.xdf"),
         sig_ascii: "6350021620",
     },
     Case {
         label: "BMW_E46_MSS54_32K",
-        bin_path: "/root/ecu_master_database/02_CARS/BMW/BMW_E46_M3_S54B32_MSS54_CSL_SUITE/211322001501J4E9.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/BMW/BMW_E46_M3_S54B32_MSS54_CSL_SUITE/hw1501_V4_Complete.xdf"),
+        bin_path: "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211322001501J4E9.bin",
+        def: DefSource::Xdf("02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/hw1501_V4_Complete.xdf"),
         sig_ascii: "211322001501J4E9",
     },
     Case {
         label: "VW_ABA_OBD1_64K",
-        bin_path: "/root/ecu_database/honda/hondabase_archive/cobrartp/xdf&bin (2)/bins/Volkswagen/0261203219_soft109.bin",
-        def: DefSource::Xdf("/root/ecu_database/honda/hondabase_archive/cobrartp/xdf&bin (2)/bindefs/Volkswagen/VW_OBD1_ABA.xdf"),
+        bin_path: "$KIVI_ECU_DB/honda/hondabase_archive/cobrartp/xdf&bin (2)/bins/Volkswagen/0261203219_soft109.bin",
+        def: DefSource::Xdf("$KIVI_ECU_DB/honda/hondabase_archive/cobrartp/xdf&bin (2)/bindefs/Volkswagen/VW_OBD1_ABA.xdf"),
         sig_ascii: "203219",
     },
     Case {
         label: "DUCATI_900SS_128K",
-        bin_path: "/root/ecu_master_database/01_MOTORCYCLES/DUCATI/DUCATI_900SS_MARELLI_M153/AM28F010_DUCATI_900_SS_EU.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/01_MOTORCYCLES/DUCATI/DUCATI_900SS_MARELLI_M153/Ducati_M15_3.xdf"),
+        bin_path: "01_MOTORCYCLES/DUCATI/DUCATI_900SS_MARELLI_M153/AM28F010_DUCATI_900_SS_EU.bin",
+        def: DefSource::Xdf("01_MOTORCYCLES/DUCATI/DUCATI_900SS_MARELLI_M153/Ducati_M15_3.xdf"),
         sig_ascii: "DUCATI",
     },
     Case {
         label: "FORD_BARRA_256K",
-        bin_path: "/root/ecu_master_database/02_CARS/FORD/FALCON_BARRA_INTECH_6CYL/12AF_NGIC9A5.256k.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/FORD/FALCON_BARRA_INTECH_6CYL/NGIC9 Extended v1.3.xdf"),
+        bin_path: "02_CARS/FORD/FALCON_BARRA_INTECH_6CYL/12AF_NGIC9A5.256k.bin",
+        def: DefSource::Xdf("02_CARS/FORD/FALCON_BARRA_INTECH_6CYL/NGIC9 Extended v1.3.xdf"),
         sig_ascii: "NGIC9",
     },
     Case {
         label: "HONDA_CBR1000RR_256K",
-        bin_path: "/root/ecu_master_database/01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL-613.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL.xdf"),
+        bin_path: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL-613.bin",
+        def: DefSource::Xdf("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR1000RR_FIREBLADE/38770-MEL.xdf"),
         sig_ascii: "",
     },
     Case {
         label: "HONDA_CBR250RR_1M",
-        bin_path: "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf"),
+        bin_path: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        def: DefSource::Xdf("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf"),
         sig_ascii: "",
     },
     Case {
         label: "MAZDA_RX8_XML_512K",
-        bin_path: "/root/ecu_master_database/02_CARS/MAZDA/MAZDA_RX8_RENESIS_13B/N3ZHEC00013H6060_V2.bin",
+        bin_path: "02_CARS/MAZDA/MAZDA_RX8_RENESIS_13B/N3ZHEC00013H6060_V2.bin",
         def: DefSource::MazdaRx8Xml {
-            path: "/root/ecu_master_database/02_CARS/MAZDA/MAZDA_RX8_RENESIS_13B/rx8_defs_N3ZHEC_fixed.xml",
+            path: "02_CARS/MAZDA/MAZDA_RX8_RENESIS_13B/rx8_defs_N3ZHEC_fixed.xml",
             target_id: "60E0G500",
         },
         sig_ascii: "60E0G500",
     },
     Case {
         label: "GM_LS1_P01_512K",
-        bin_path: "/root/ecu_master_database/02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12212156_1G1YY22G6X5111143.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/No Password - OS12212156 - 2002 512kB PCM - v5_old.xdf"),
+        bin_path: "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12212156_1G1YY22G6X5111143.bin",
+        def: DefSource::Xdf("02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/No Password - OS12212156 - 2002 512kB PCM - v5_old.xdf"),
         sig_ascii: "12212156",
     },
     Case {
         label: "GM_LQ4_P59_1M",
-        bin_path: "/root/ecu_master_database/02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/04_hummer_lq4.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/12587603_RC1.xdf"),
+        bin_path: "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/04_hummer_lq4.bin",
+        def: DefSource::Xdf("02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12587603_RC1.xdf"),
         sig_ascii: "12587603",
     },
     Case {
         label: "AUDI_S4_ME7_1M",
-        bin_path: "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/audi-s4-b5-27t-8d0907551m-stock.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf"),
+        bin_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin",
+        def: DefSource::Xdf("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf"),
         sig_ascii: "8D0907551M",
     },
     Case {
         label: "VOLVO_V70_ME7_1M",
-        bin_path: "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/20FWHJ-81FWOVD0-MAN-FWD-EU.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/20FWHJ.xdf"),
+        bin_path: "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/20FWHJ-81FWOVD0-MAN-FWD-EU.bin",
+        def: DefSource::Xdf("02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/20FWHJ.xdf"),
         sig_ascii: "20FWHJ",
     },
     Case {
         label: "SUZUKI_GSXR_2M",
-        bin_path: "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-10L1x - 5JCZSJ10.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
+        bin_path: "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-10L1x_-_5JCZSJ10.bin",
+        def: DefSource::Xdf("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
         sig_ascii: "5JCZSJ10",
     },
     Case {
         label: "HYUNDAI_SIM2K_2.5M",
-        bin_path: "/root/ecu_master_database/02_CARS/HYUNDAI_KIA/SIM2K_250_HYUNDAI_N_SERIES/Original [CPQWDGMCXXXSDU50D].bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/HYUNDAI_KIA/SIM2K_250_HYUNDAI_N_SERIES/CPQWDGMCXXXSDU50D.xdf"),
+        bin_path: "02_CARS/HYUNDAI_KIA/SIM2K_250_260_HYUNDAI_KIA_N_PERFORMANCE/Original_CPQWDGMCXXXSDU50D.bin",
+        def: DefSource::Xdf("02_CARS/HYUNDAI_KIA/SIM2K_250_260_HYUNDAI_KIA_N_PERFORMANCE/CPQWDGMCXXXSDU50D.xdf"),
         sig_ascii: "CPQWDGMC",
     },
     Case {
         label: "BMW_B58_MG1_7.5M",
-        bin_path: "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8I2B_original+stock_multimap_data_CC6.9.bin",
-        def: DefSource::Xdf("/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8I2B_3076-080_029_002_v7.2.2.xdf"),
+        bin_path: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8I2B_original+stock_multimap_data_CC6.9.bin",
+        def: DefSource::Xdf("02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8I2B_3076-080_029_002_v7.2.2.xdf"),
         sig_ascii: "R1C9J8I2B",
     },
 ];
@@ -308,16 +308,43 @@ fn load_subaru_xml(base_path: &str, leaf_path: &str, rom_len: usize) -> Vec<Orac
     out
 }
 
-fn load_oracle(def: &DefSource, rom_len: usize) -> Vec<OracleTable> {
+fn resolve_case_path(db_root: Option<&std::path::Path>, spec: &str) -> Option<std::path::PathBuf> {
+    if let Some(rel) = spec.strip_prefix("$KIVI_ECU_DB/") {
+        let base = std::env::var_os("KIVI_ECU_DB")?;
+        let trimmed = base.to_string_lossy();
+        let trimmed = trimmed.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        return Some(std::path::Path::new(trimmed).join(rel));
+    }
+    db_root.map(|root| root.join(spec))
+}
+
+fn load_oracle(def: &DefSource, rom_len: usize, db_root: Option<&std::path::Path>) -> Vec<OracleTable> {
     match def {
-        DefSource::Xdf(path) => {
-            let bytes = std::fs::read(path).expect("read xdf");
+        DefSource::Xdf(spec) => {
+            let Some(path) = resolve_case_path(db_root, spec) else {
+                return Vec::new();
+            };
+            let bytes = std::fs::read(&path).expect("read xdf");
             let text = String::from_utf8_lossy(&bytes);
             from_mapdefs(parse_xdf(&text).unwrap_or_default(), rom_len)
         }
-        DefSource::SubaruXml { base, leaf } => load_subaru_xml(base, leaf, rom_len),
-        DefSource::MazdaRx8Xml { path, target_id } => {
-            let raw = std::fs::read_to_string(path).unwrap_or_default();
+        DefSource::SubaruXml { base, leaf } => {
+            let (Some(base_p), Some(leaf_p)) = (
+                resolve_case_path(db_root, base),
+                resolve_case_path(db_root, leaf),
+            ) else {
+                return Vec::new();
+            };
+            load_subaru_xml(&base_p.to_string_lossy(), &leaf_p.to_string_lossy(), rom_len)
+        }
+        DefSource::MazdaRx8Xml { path: spec, target_id } => {
+            let Some(path) = resolve_case_path(db_root, spec) else {
+                return Vec::new();
+            };
+            let raw = std::fs::read_to_string(&path).unwrap_or_default();
             let base_blk = extract_rom_block(&raw, "<xmlid>RX8Base</xmlid>").unwrap_or_default();
             let tgt_needle = format!("<xmlid>{target_id}</xmlid>");
             let tgt_blk = extract_rom_block(&raw, &tgt_needle)
@@ -332,8 +359,11 @@ fn load_oracle(def: &DefSource, rom_len: usize) -> Vec<OracleTable> {
                 }
             }
         }
-        DefSource::KpPack(path) => {
-            let data = std::fs::read(path).expect("read kp");
+        DefSource::KpPack(spec) => {
+            let Some(path) = resolve_case_path(db_root, spec) else {
+                return Vec::new();
+            };
+            let data = std::fs::read(&path).expect("read kp");
             match parse_kp_any(&data) {
                 Ok(KpParsedAny::Binary(f)) => f
                     .maps
@@ -370,6 +400,10 @@ fn find_sig(rom: &[u8], sig: &str) -> bool {
 }
 
 fn main() {
+    let db_root = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
     let filter = std::env::args().nth(1);
     let opts = BlindV2Options {
         include_curves: true,
@@ -396,15 +430,15 @@ fn main() {
                 continue;
             }
         }
-        let rom = match std::fs::read(case.bin_path) {
-            Ok(r) => r,
-            Err(_) => {
+        let rom = match resolve_case_path(db_root.as_deref(), case.bin_path).and_then(|p| std::fs::read(&p).ok()) {
+            Some(r) => r,
+            None => {
                 println!("{:<22} MISSING", case.label);
                 continue;
             }
         };
         let sig_ok = find_sig(&rom, case.sig_ascii);
-        let oracle = load_oracle(&case.def, rom.len());
+        let oracle = load_oracle(&case.def, rom.len(), db_root.as_deref());
         let o2d: Vec<&OracleTable> = oracle.iter().filter(|t| t.rows >= 2 && t.cols >= 2).collect();
         let o1d: Vec<&OracleTable> = oracle
             .iter()

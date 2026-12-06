@@ -17,6 +17,7 @@ import type {
 } from '../../lib/bridge/scannerV3Bridge';
 import { useMapStore } from '../../stores/useMapStore';
 import { EvidenceProvenanceDrawer } from '../common/EvidenceProvenanceDrawer';
+import { formatEcuIdentityDisplay } from '../common/provenanceDisplayModel';
 
 interface BlindV3SummaryBarProps {
   report: BlindAutoWorkspaceReport | null;
@@ -44,6 +45,9 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
   const storeExecutionMode = useMapStore((s) => s.executionMode);
   const effectiveExecutionMode = executionMode ?? storeExecutionMode;
   const confSummary = report?.core.confirmation_summary ?? null;
+  const ecuIdDisplay = report
+    ? formatEcuIdentityDisplay(report.core.priors.fingerprint, null)
+    : null;
   const mcuAssessment = report?.core.mcu_assessment ?? null;
   const summary = report?.core.rulepack ?? rulepackSummary?.summary ?? null;
   const customCount = summary?.custom_rules ?? 0;
@@ -61,7 +65,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
           <span className="truncate font-semibold text-kiviInk">
             Blind Auto V3 Rulepack
           </span>
-          <span className="shrink-0 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-1.5 py-0.5 text-[9px] font-semibold text-kiviAccent tabular-nums">
+          <span className="shrink-0 rounded border border-kiviAccent/30 bg-kiviAccent/10 px-1.5 py-0.5 text-[10px] font-semibold text-kiviAccent tabular-nums">
             V3:{bundledCount}
             {customCount > 0 ? ` + Custom:${customCount}` : ''}
           </span>
@@ -78,11 +82,26 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
         </div>
       )}
 
-      {report && (
+      {report && ecuIdDisplay && (
         <>
           <div className="grid grid-cols-2 gap-1 text-[9px] text-kiviMuted tabular-nums">
-            <span className="truncate" title={report.core.priors.fingerprint.family}>
-              ECU: {report.core.priors.fingerprint.family}
+            <span
+              data-testid="blind-v3-ecu-identity"
+              className={`truncate ${
+                ecuIdDisplay.state === 'contradicted'
+                  ? 'font-semibold text-kiviRed'
+                  : ecuIdDisplay.state === 'unknown'
+                    ? 'text-kiviMuted'
+                    : 'text-kiviInk'
+              }`}
+              title={
+                ecuIdDisplay.rawCandidateLabel && ecuIdDisplay.state === 'contradicted'
+                  ? `${ecuIdDisplay.reconciledLabel} (raw: ${ecuIdDisplay.rawCandidateLabel})`
+                  : ecuIdDisplay.reconciledLabel
+              }
+            >
+              ECU: {ecuIdDisplay.reconciledLabel}
+              {ecuIdDisplay.state !== 'confirmed' ? ` [${ecuIdDisplay.badgeLabel}]` : ''}
             </span>
             <span className="truncate text-right">
               Arch: {report.core.priors.arch}
@@ -136,7 +155,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
               {showProvenance && mcuAssessment && (
                 <EvidenceProvenanceDrawer
                   title="Blind Auto V3 MCU Provenance"
-                  subtitle={`${report.core.priors.fingerprint.family} (${report.core.priors.arch})`}
+                  subtitle={`${formatEcuIdentityDisplay(report.core.priors.fingerprint, null).reconciledLabel} (${report.core.priors.arch})`}
                   mcuAssessment={mcuAssessment}
                   executionMode={effectiveExecutionMode}
                 />
@@ -166,7 +185,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
                 type="button"
                 disabled={isBusy}
                 onClick={onLoadFullProject}
-                className="flex items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 px-1.5 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-50"
+                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 px-1.5 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
               >
                 <FolderPlus className="h-3 w-3 shrink-0" />
                 <span className="truncate">Load All</span>
@@ -176,20 +195,20 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
                 disabled={isBusy}
                 onClick={() => onExport('xdf')}
                 title="Export discovered Blind V3 tables to a new .xdf definition file (does not import definitions)"
-                className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviAccent/50 disabled:opacity-50"
+                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span>Save .xdf</span>
+                <span className="truncate">Save .xdf</span>
               </button>
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onExport('ols')}
                 title="Export discovered Blind V3 tables to a WinOLS .ols project file"
-                className="flex items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviAccent/50 disabled:opacity-50"
+                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span>Save .ols</span>
+                <span className="truncate">Save .ols</span>
               </button>
             </div>
           )}
@@ -216,7 +235,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
             disabled={isBusy}
             onClick={() => fileInputRef.current?.click()}
             title="Distill recurring table & axis signatures from verified .xdf/.a2l/.damos/.kp/.ini/.ols files into AppData kivi_custom_rules.json for future Auto-Scan V3 runs"
-            className="flex flex-1 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:border-kiviAccent/50 hover:text-kiviInk disabled:opacity-50"
+            className="flex flex-1 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-50"
           >
             <BookOpen className="h-3 w-3 shrink-0" />
             <span>Learn Rules from Defs</span>
@@ -228,7 +247,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
               onClick={onClearCustomRules}
               title="Clear custom distilled rules"
               aria-label="Clear custom rules"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-kiviBorder bg-kiviSurface text-kiviMuted hover:border-kiviRed/50 hover:text-kiviRed disabled:opacity-50"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded border border-kiviBorder bg-kiviSurface text-kiviMuted hover:border-kiviRed/35 hover:text-kiviRed disabled:opacity-50"
             >
               <Trash2 className="h-3 w-3" />
             </button>

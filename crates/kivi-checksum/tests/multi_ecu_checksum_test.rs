@@ -223,7 +223,7 @@ fn real_honda_xadv_38770_mkh_d42_auto_detects_and_verifies_valid_checksum() {
         return;
     };
     let path = std::path::Path::new(&ecu_db)
-        .join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin");
+        .join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin");
     if !path.exists() {
         return;
     }

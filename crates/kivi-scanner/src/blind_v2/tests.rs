@@ -303,3 +303,139 @@
         assert_eq!(selected.len(), 320);
         assert!(selected.iter().all(|c| c.address != 0x90000));
     }
+
+    #[test]
+    fn denso_sh_byte_header_descriptors_recover_1d_and_2d_and_reject_corrupt_prefix() {
+        let mut rom = vec![0xFFu8; 0x32000];
+
+        // 1D descriptor @0x2C010: [00000000][tb=0x09 (u16_be ax, u8 z)][pts=15][00 00][px=0x2D000][pz=0x2D01E]
+        let px1 = 0x2D000usize;
+        let pz1 = 0x2D01Eusize;
+        rom[0x2C010..0x2C014].copy_from_slice(&[0, 0, 0, 0]);
+        rom[0x2C014..0x2C018].copy_from_slice(&[0x09, 15, 0, 0]);
+        rom[0x2C018..0x2C01C].copy_from_slice(&(px1 as u32).to_be_bytes());
+        rom[0x2C01C..0x2C020].copy_from_slice(&(pz1 as u32).to_be_bytes());
+        for i in 0..15usize {
+            let xv = (2048 + i * 2048) as u16;
+            rom[px1 + i * 2..px1 + i * 2 + 2].copy_from_slice(&xv.to_be_bytes());
+            rom[pz1 + i] = (10 + i * 8) as u8;
+        }
+
+        // Negative control: same layout with non-zero prefix @0x2C030 must NOT produce a descriptor hit.
+        let px_bad = 0x2D100usize;
+        let pz_bad = 0x2D11Eusize;
+        rom[0x2C030..0x2C034].copy_from_slice(&[0, 0, 0, 1]);
+        rom[0x2C034..0x2C038].copy_from_slice(&[0x09, 15, 0, 0]);
+        rom[0x2C038..0x2C03C].copy_from_slice(&(px_bad as u32).to_be_bytes());
+        rom[0x2C03C..0x2C040].copy_from_slice(&(pz_bad as u32).to_be_bytes());
+        for i in 0..15usize {
+            let xv = (2048 + i * 2048) as u16;
+            rom[px_bad + i * 2..px_bad + i * 2 + 2].copy_from_slice(&xv.to_be_bytes());
+            rom[pz_bad + i] = (12 + i * 7) as u8;
+        }
+
+        // 2D descriptor @0x2C100: [00000000][tb=0x29 (u16_be x, u16_be y, u8 z)][cols=6][rows=5][00]
+        let px2 = 0x2E000usize;
+        let py2 = 0x2E00Cusize;
+        let pz2 = 0x2E016usize;
+        rom[0x2C100..0x2C104].copy_from_slice(&[0, 0, 0, 0]);
+        rom[0x2C104..0x2C108].copy_from_slice(&[0x29, 6, 5, 0]);
+        rom[0x2C108..0x2C10C].copy_from_slice(&(px2 as u32).to_be_bytes());
+        rom[0x2C10C..0x2C110].copy_from_slice(&(py2 as u32).to_be_bytes());
+        rom[0x2C110..0x2C114].copy_from_slice(&(pz2 as u32).to_be_bytes());
+        for c in 0..6usize {
+            rom[px2 + c * 2..px2 + c * 2 + 2].copy_from_slice(&((1000 + c * 1000) as u16).to_be_bytes());
+        }
+        for r in 0..5usize {
+            rom[py2 + r * 2..py2 + r * 2 + 2].copy_from_slice(&((100 + r * 50) as u16).to_be_bytes());
+        }
+        for r in 0..5usize {
+            for c in 0..6usize {
+                rom[pz2 + r * 6 + c] = (40 + r * 12 + c * 8) as u8;
+            }
+        }
+
+        let found = blind_discover_v2(
+            &rom,
+            &BlindV2Options {
+                include_curves: true,
+                ..BlindV2Options::default()
+            },
+        );
+        assert!(
+            found.iter().any(|c| c.address == pz1 && c.is_curve && c.cols == 15 && c.detection_source == "denso_sh_curve_descriptor(u8)"),
+            "expected Denso SH 1D descriptor hit @0x{pz1:X}; got {:?}",
+            found.iter().map(|c| (c.address, c.rows, c.cols, &c.detection_source)).collect::<Vec<_>>()
+        );
+        assert!(
+            found.iter().any(|c| c.address == pz2 && c.rows == 5 && c.cols == 6 && c.detection_source == "denso_sh_descriptor(u8)"),
+            "expected Denso SH 2D descriptor hit @0x{pz2:X}"
+        );
+        assert!(
+            !found.iter().any(|c| c.address == pz_bad && c.detection_source.starts_with("denso_sh")),
+            "corrupted zero-prefix descriptor must not trigger denso_sh_curve_descriptor"
+        );
+    }
+
+    #[test]
+    fn narrow_tier1_strips_and_zero_gap_bridges_do_not_suppress_7x12_or_1d_curves() {
+        let pattern = [0x55u8, 0xAA, 0x11];
+        let mut rom: Vec<u8> = (0..16384).map(|i| pattern[i % 3]).collect();
+
+        // Fill + 28-byte zero gap immediately preceding a clean 7x12 u16_le table at 0x1040.
+        for o in (0x1018..0x1024).step_by(2) {
+            rom[o..o + 2].copy_from_slice(&(-32_640i16).to_le_bytes());
+        }
+        rom[0x1024..0x1040].fill(0);
+        // Table with steep vertical gradient & gentle ridge so vertical ac_v beats shifted diagonal wrap.
+        let t_addr = 0x1040usize;
+        for r in 0..7usize {
+            for c in 0..12usize {
+                let dc = (c as isize - 5).unsigned_abs();
+                let v = (1200 - r * 20 - dc * 40) as u16;
+                let off = t_addr + (r * 12 + c) * 2;
+                rom[off..off + 2].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+
+        // Back-to-back 16-pt smooth curve flanked by non-zero values (narrow strips must not block 1D).
+        let c_addr = 0x2400usize;
+        for i in 0..16usize {
+            let dv = (i as isize - 7).abs();
+            let v = (2400 - dv * dv * 35) as u16;
+            rom[c_addr + i * 2..c_addr + i * 2 + 2].copy_from_slice(&v.to_le_bytes());
+        }
+
+        let found = blind_discover_v2(
+            &rom,
+            &BlindV2Options {
+                include_curves: true,
+                ..BlindV2Options::default()
+            },
+        );
+        let kr = super::prefilter::calibration_ranges_v2(&rom);
+        let pre = super::scan_prefiltered::scan_prefiltered_8_and_16_v2(
+            &rom,
+            &kr,
+            &[(7, 12), (8, 10)],
+            &BlindV2Options {
+                include_curves: true,
+                ..BlindV2Options::default()
+            },
+        );
+        let pre_dbg: Vec<_> = pre
+            .iter()
+            .filter(|c| (0x1000..=0x1100).contains(&c.address))
+            .map(|c| (c.address, c.rows, c.cols, &c.dtype_label, c.quality_score, c.smoothness))
+            .collect();
+        assert!(
+            found.iter().any(|c| c.address == t_addr && c.rows == 7 && c.cols == 12),
+            "expected 7x12 @0x{t_addr:X}; pre={pre_dbg:?}; got {:?}",
+            found.iter().map(|c| (c.address, c.rows, c.cols, &c.dtype_label, &c.detection_source)).collect::<Vec<_>>()
+        );
+        assert!(
+            found.iter().any(|c| c.address.abs_diff(c_addr) <= 2 && c.is_curve && c.cols >= 12),
+            "expected 1D curve near @0x{c_addr:X}; got {:?}",
+            found.iter().map(|c| (c.address, c.rows, c.cols, c.is_curve)).collect::<Vec<_>>()
+        );
+    }

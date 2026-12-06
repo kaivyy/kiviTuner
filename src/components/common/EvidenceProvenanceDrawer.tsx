@@ -56,7 +56,7 @@ export const DimensionConfidenceBadge: React.FC<{
   return (
     <span
       className={`inline-flex items-center gap-1 rounded border font-semibold ${
-        compact ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-2 py-0.5 text-[10.5px]'
+        compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
       } ${meta.toneClasses}`}
     >
       {renderToneIcon(meta)}
@@ -72,7 +72,7 @@ export const CompatibilityGradeBadge: React.FC<{
   return (
     <span
       data-testid="compat-grade-badge"
-      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10.5px] font-semibold ${meta.toneClasses}`}
+      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-semibold ${meta.toneClasses}`}
     >
       {renderToneIcon(meta)}
       <span>{meta.label}</span>
@@ -89,7 +89,7 @@ export const MapConfirmationBadge: React.FC<{
     <span
       data-testid={`map-confirm-badge-${outcome}`}
       className={`inline-flex items-center gap-1 rounded border font-semibold ${
-        compact ? 'px-1.5 py-0.5 text-[9.5px]' : 'px-2 py-0.5 text-[10.5px]'
+        compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
       } ${meta.toneClasses}`}
     >
       {renderToneIcon(meta)}
@@ -118,13 +118,13 @@ export const McuAssessmentPanel: React.FC<{
         <DimensionConfidenceBadge confidence={act.state} compact />
       </div>
 
-      <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-1.5">
         <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
-          <div className="text-[10px] text-kiviMuted">Actual MCU Architecture</div>
+          <div className="text-[11px] text-kiviMuted">Actual MCU Architecture</div>
           <div className="font-semibold text-kiviInk">
             {act.inferred_arch ? act.inferred_arch : 'Unknown (Unconfirmed)'}
           </div>
-          <div className="text-[10px] text-kiviSecondary">
+          <div className="text-[11px] text-kiviSecondary">
             Direct ISA sources: {act.direct_isa_source_count}
             {act.derived_only ? ' / Derived prior only' : ''}
             {' / '}
@@ -133,16 +133,16 @@ export const McuAssessmentPanel: React.FC<{
         </div>
 
         <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
-          <div className="text-[10px] text-kiviMuted">Physical Silicon / PCB Marking</div>
+          <div className="text-[11px] text-kiviMuted">Physical Silicon / PCB Marking</div>
           <div className="font-semibold text-kiviInk">
             {silicon.inspected ? `Inspected: ${silicon.chip_marking ?? 'Recorded'}` : 'Not Inspected'}
           </div>
-          <div className="text-[10px] text-kiviSecondary">{silicon.note}</div>
+          <div className="text-[11px] text-kiviSecondary">{silicon.note}</div>
         </div>
       </div>
 
       {assessment.expected_family_arches.length > 0 && (
-        <div className="text-[10px] text-kiviSecondary">
+        <div className="text-[11px] text-kiviSecondary">
           Expected family architectures:{' '}
           <span className="font-semibold text-kiviInk">
             {assessment.expected_family_arches.join(', ')}
@@ -152,7 +152,7 @@ export const McuAssessmentPanel: React.FC<{
 
       {assessment.hypotheses.length > 0 && (
         <div className="space-y-1">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-kiviMuted">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
             Detector &amp; Family Hypotheses ({assessment.hypotheses.length})
           </div>
           {assessment.hypotheses.map((hyp, i) => {
@@ -166,16 +166,16 @@ export const McuAssessmentPanel: React.FC<{
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-semibold text-kiviInk">{hyp.hypothesis_arch}</span>
                     {hyp.raw_detector_confidence != null && (
-                      <span className="text-[10px] text-kiviMuted tabular-nums">
+                      <span className="text-[11px] text-kiviMuted tabular-nums">
                         (raw {hyp.raw_detector_confidence.toFixed(2)})
                       </span>
                     )}
-                    <span className="text-[10px] text-kiviMuted">[{hyp.producer_id}]</span>
+                    <span className="text-[11px] text-kiviMuted">[{hyp.producer_id}]</span>
                   </div>
-                  <p className="text-[10px] text-kiviSecondary">{hyp.rationale}</p>
+                  <p className="text-[11px] text-kiviSecondary">{hyp.rationale}</p>
                 </div>
                 <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold ${hMeta.toneClasses}`}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${hMeta.toneClasses}`}
                 >
                   {renderToneIcon(hMeta)}
                   <span>{hMeta.label}</span>
@@ -319,12 +319,12 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
             <span className="font-semibold text-kiviSecondary">
               Precedence Rule {compatibilityReport.winning_rule_id}
             </span>
-            <span className="text-[10px] text-kiviMuted">
+            <span className="text-[11px] text-kiviMuted">
               Auto-Tune Apply: Blocked (Phase 1D.3)
             </span>
           </div>
           <p className="text-kiviInk">{compatibilityReport.winning_reason}</p>
-          <div className="grid grid-cols-1 gap-1 pt-1 text-[10px] text-kiviSecondary sm:grid-cols-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-1 pt-1 text-[11px] text-kiviSecondary">
             <div>
               Flash in ROM: {compatibilityReport.metrics.tables_in_rom}/
               {compatibilityReport.metrics.n_flash_expected} (excluded non-flash:{' '}
@@ -348,14 +348,14 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
             <span className="font-semibold text-kiviSecondary">
               Map Rule {mapReport.decision_rule_id}
             </span>
-            <span className="text-[10px] text-kiviMuted">
+            <span className="text-[11px] text-kiviMuted">
               {formatSourceTierLabel(mapReport.source_tier)} / Direct ROM Addr Sources:{' '}
               {mapReport.direct_rom_address_sources}
             </span>
           </div>
           <p className="text-kiviInk">{mapReport.rationale}</p>
           {mapReport.xref_evidence?.xref_class && (
-            <div className="text-[10px] text-kiviSecondary">
+            <div className="text-[11px] text-kiviSecondary">
               XREF Class: <strong className="text-kiviInk">{mapReport.xref_evidence.xref_class}</strong>{' '}
               ({mapReport.xref_evidence.rationale})
             </div>
@@ -368,14 +368,14 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       {effectiveProfile ? (
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               12-Dimension Confidence Profile ({effectiveProfile.target_key})
             </span>
-            <span className="text-[10px] text-kiviMuted">
+            <span className="text-[11px] text-kiviMuted">
               Independent counts per dimension
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-1">
             {ALL_CONFIDENCE_DIMENSIONS.map((dim) => {
               const entry = effectiveProfile.dimensions[dim];
               if (!entry) return null;
@@ -388,7 +388,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                     <div className="truncate font-medium text-kiviInk">
                       {formatDimensionLabel(dim)}
                     </div>
-                    <div className="text-[9.5px] text-kiviMuted">
+                    <div className="text-[11px] text-kiviMuted">
                       Direct sources: {entry.direct_independent_source_count}
                       {entry.corroborating_disjoint_priors > 0
                         ? ` (+${entry.corroborating_disjoint_priors} prior)`
@@ -417,7 +417,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       {mergedRecords.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Evidence Records ({filteredRecords.length}/{mergedRecords.length})
             </span>
             <div className="flex gap-1">
@@ -426,7 +426,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                   key={mode}
                   type="button"
                   onClick={() => setFilterMode(mode)}
-                  className={`cursor-pointer rounded border px-1.5 py-0.5 text-[9.5px] font-medium capitalize focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+                  className={`cursor-pointer rounded border px-1.5 py-0.5 text-[11px] font-medium capitalize focus-visible:outline-2 focus-visible:outline-kiviAccent ${
                     filterMode === mode
                       ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
                       : 'border-kiviBorder bg-kiviBg text-kiviSecondary hover:text-kiviInk'
@@ -441,7 +441,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
             {filteredRecords.map((rec) => (
               <div
                 key={rec.evidence_id}
-                className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 text-[10px]"
+                className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 text-[11px]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1">
                   <span className="font-semibold text-kiviInk">
@@ -451,7 +451,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                     {rec.origin === 'manual_reviewed' && (
                       <span
                         data-testid="evidence-origin-manual-reviewed"
-                        className="rounded border border-kiviGreen/50 bg-kiviGreen/15 px-1.5 py-0.5 text-[9px] font-semibold text-kiviGreen"
+                        className="rounded border border-kiviGreen/50 bg-kiviGreen/15 px-1.5 py-0.5 text-[11px] font-semibold text-kiviGreen"
                       >
                         ManualReviewed
                       </span>
@@ -463,7 +463,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                   </div>
                 </div>
                 <div className="mt-0.5 text-kiviSecondary">{rec.summary}</div>
-                <div className="mt-0.5 text-[9.5px] text-kiviMuted">
+                <div className="mt-0.5 text-[11px] text-kiviMuted">
                   Source: {rec.source_ref} | Roots: {(rec.signal_roots ?? []).map((r) => r.kind).join(', ')}
                   {rec.relations && rec.relations.length > 0
                     ? ` | Relations: ${rec.relations.map((rel) => rel.kind).join(', ')}`
@@ -483,7 +483,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="kivi-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label={title}

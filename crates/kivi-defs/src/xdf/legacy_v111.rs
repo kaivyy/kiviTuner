@@ -200,14 +200,16 @@ pub(super) fn parse_legacy_xdf_v111(content: &str) -> Result<Definitions, XdfErr
                             if let Some(mut m) =
                                 finalize_legacy_table(t, &categories, base_offset, base_subtract)
                             {
+                                let base_id = m.id.clone();
                                 if defs.maps.iter().any(|existing| existing.id == m.id) {
-                                    let suffix = m
-                                        .unique_id
-                                        .as_deref()
-                                        .filter(|s| !s.is_empty())
-                                        .map(ToString::to_string)
-                                        .unwrap_or_else(|| (defs.maps.len() + 1).to_string());
-                                    m.id = format!("{}_{}", m.id, suffix);
+                                    if let Some(uid) = m.unique_id.as_deref().filter(|s| !s.is_empty()) {
+                                        m.id = format!("{base_id}_{uid}");
+                                    }
+                                    let mut seq = defs.maps.len() + 1;
+                                    while defs.maps.iter().any(|existing| existing.id == m.id) {
+                                        m.id = format!("{base_id}_{seq}");
+                                        seq += 1;
+                                    }
                                 }
                                 defs.maps.push(m);
                             }
@@ -243,8 +245,15 @@ pub(super) fn parse_legacy_xdf_v111(content: &str) -> Result<Definitions, XdfErr
                                 &flag.title,
                                 || format!("Flag_0x{:X}", addr),
                             );
+                            let base_flag_id = format!("flag_{:x}_{:x}", addr, flag.mask);
+                            let mut flag_id = base_flag_id.clone();
+                            let mut fseq = defs.flags.len() + 1;
+                            while defs.flags.iter().any(|existing| existing.id == flag_id) {
+                                flag_id = format!("{base_flag_id}_{fseq}");
+                                fseq += 1;
+                            }
                             defs.flags.push(FlagDef {
-                                id: format!("flag_{:x}_{:x}", addr, flag.mask),
+                                id: flag_id,
                                 name,
                                 category: resolve_joined_category(&flag.cat_mems, &flag.category),
                                 address: addr,
@@ -255,6 +264,7 @@ pub(super) fn parse_legacy_xdf_v111(content: &str) -> Result<Definitions, XdfErr
                                 base_flags: flag.base_flags,
                                 read_only: (flag.base_flags & 0x02) != 0,
                                 vis_level: flag.vis_level,
+                                origin: None,
                             });
                         }
                     }

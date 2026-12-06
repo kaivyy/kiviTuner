@@ -207,6 +207,103 @@ export async function bridgeUnloadWorkspaceDefinitions(): Promise<MapDef[] | nul
 }
 
 /**
+ * Resolves a workspace multi-source map conflict on the active ROM document.
+ */
+export async function bridgeResolveMapConflict(
+  targetMapId: string,
+  chosenSourceId: string,
+  keepAlternate: boolean,
+  fallbackMaps?: MapDef[]
+): Promise<MapDef[]> {
+  if (isDesktopApp()) {
+    return await invoke<MapDef[]>('resolve_map_conflict_cmd', {
+      targetMapId,
+      chosenSourceId,
+      keepAlternate,
+    });
+  }
+  const maps: MapDef[] = (fallbackMaps ?? []).map((m) => ({
+    ...m,
+    source_records: (m.source_records ?? []).map((s) => ({ ...s })),
+    conflict_records: (m.conflict_records ?? []).map((c) => ({ ...c })),
+    verification_stamp: m.verification_stamp ? { ...m.verification_stamp } : m.verification_stamp,
+  }));
+  const targetIdx = maps.findIndex((m) => m.id === targetMapId);
+  if (targetIdx < 0) return maps;
+  const target = maps[targetIdx];
+  const otherIds = new Set((target.conflict_records ?? []).map((c) => c.other_map_id));
+  const altIdx = maps.findIndex(
+    (m, idx) =>
+      idx !== targetIdx &&
+      otherIds.has(m.id) &&
+      (m.source_records ?? []).some((s) => s.source_id === chosenSourceId)
+  );
+
+  if (altIdx >= 0) {
+    const chosen = maps[altIdx];
+    const combinedSources = [...(target.source_records ?? [])].map((s) => ({
+      ...s,
+      is_active: false,
+    }));
+    for (const src of chosen.source_records ?? []) {
+      const next = { ...src, is_active: src.source_id === chosenSourceId };
+      const existingIdx = combinedSources.findIndex((x) => x.source_id === src.source_id);
+      if (existingIdx >= 0) combinedSources[existingIdx] = next;
+      else combinedSources.push(next);
+    }
+    const updated: MapDef = {
+      ...chosen,
+      id: target.id,
+      source_records: combinedSources,
+      conflict_records: (target.conflict_records ?? []).map((c) =>
+        c.other_map_id === chosen.id
+          ? { ...c, resolved: true, resolved_source_id: chosenSourceId }
+          : c
+      ),
+      verification_stamp: target.verification_stamp
+        ? {
+            ...target.verification_stamp,
+            stale: true,
+            status: 'stale',
+            stale_reasons: [
+              ...(target.verification_stamp.stale_reasons ?? []),
+              'conflict_resolved',
+            ],
+          }
+        : target.verification_stamp,
+    };
+    maps[targetIdx] = updated;
+    if (!keepAlternate) {
+      maps.splice(altIdx, 1);
+    } else {
+      maps[altIdx] = {
+        ...maps[altIdx],
+        conflict_records: (maps[altIdx].conflict_records ?? []).map((c) =>
+          c.other_map_id === target.id
+            ? { ...c, resolved: true, resolved_source_id: chosenSourceId }
+            : c
+        ),
+      };
+    }
+    return maps;
+  }
+
+  target.source_records = (target.source_records ?? []).map((s) => ({
+    ...s,
+    is_active: s.source_id === chosenSourceId,
+  }));
+  target.conflict_records = (target.conflict_records ?? []).map((c) => ({
+    ...c,
+    resolved: true,
+    resolved_source_id: chosenSourceId,
+  }));
+  if (!keepAlternate && otherIds.size > 0) {
+    return maps.filter((m) => m.id === targetMapId || !otherIds.has(m.id));
+  }
+  return maps;
+}
+
+/**
  * Hydrates ROM-embedded and linked X/Y axis values & labels from the active ROM buffer.
  */
 export async function bridgeHydrateWorkspaceAxes(
@@ -247,6 +344,32 @@ export async function bridgeExtractMapRawMatrix(
 }
 
 /**
+ * Decodes `[rows:u32_le][cols:u32_le][rows*cols f64_le]` binary matrix IPC buffer.
+ */
+export function decodeBinaryF64Matrix(payload: ArrayBuffer | Uint8Array): number[][] | null {
+  const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+  if (bytes.byteLength < 8) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const rows = view.getUint32(0, true);
+  const cols = view.getUint32(4, true);
+  const expected = 8 + rows * cols * 8;
+  if (rows > 4096 || cols > 4096 || bytes.byteLength !== expected) {
+    return null;
+  }
+  const out: number[][] = new Array(rows);
+  let offset = 8;
+  for (let r = 0; r < rows; r++) {
+    const row = new Array<number>(cols);
+    for (let c = 0; c < cols; c++) {
+      row[c] = view.getFloat64(offset, true);
+      offset += 8;
+    }
+    out[r] = row;
+  }
+  return out;
+}
+
+/**
  * Extracts 2D matrix for a given map definition from active ROM.
  */
 export async function bridgeExtractMapMatrix(
@@ -254,6 +377,19 @@ export async function bridgeExtractMapMatrix(
   romData: Uint8Array | null
 ): Promise<number[][]> {
   if (isDesktopApp()) {
+    if (mapDef.rows * mapDef.cols >= 64) {
+      try {
+        const raw = await invoke<unknown>('extract_map_matrix_f64_raw', { mapDef });
+        if (raw instanceof ArrayBuffer || raw instanceof Uint8Array) {
+          const decoded = decodeBinaryF64Matrix(raw);
+          if (decoded) return decoded;
+        }
+      } catch (binErr) {
+        if (!isMissingTauriHandlerError(binErr)) {
+          throw binErr instanceof Error ? binErr : new Error(String(binErr));
+        }
+      }
+    }
     try {
       return await invoke<number[][]>('extract_map_matrix', { mapDef });
     } catch (err) {

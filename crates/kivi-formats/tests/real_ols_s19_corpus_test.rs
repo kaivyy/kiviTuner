@@ -1,5 +1,5 @@
 //! Real WinOLS (`.ols`) and Motorola S-Record (`.s19`) multi-ECU audit across
-//! `/root/ecu_master_database`.
+//! `$ECU_MASTER_DB`.
 //!
 //! Tests `parse_ols`, re-export round-trip (`export_ols_project`), embedded ROM
 //! extraction, `auto_detect_oem_checksums` (with safe mutation/repair roundtrips
@@ -7,14 +7,15 @@
 
 use kivi_checksum::oem::registry::{auto_detect_oem_checksums, repair_oem_by_id, verify_oem_by_id};
 use kivi_checksum::primitives::compute_crc32;
+use kivi_core::corpus_test_support::{
+    resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary, CorpusTestState,
+};
 use kivi_core::hex_ingest::ingest_firmware;
 use kivi_formats::bmw_spdaten::parse_hex_or_srec;
 use kivi_formats::ols_export::export_ols_project;
 use kivi_formats::ols_project::parse_ols;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-const DB_ROOT: &str = "/root/ecu_master_database";
 
 fn walk_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -36,15 +37,36 @@ fn walk_ext(dir: &Path, exts: &[&str], out: &mut Vec<PathBuf>) {
 
 #[test]
 fn audit_all_real_ols_and_s19_ecu_projects_in_database() {
-    let root = Path::new(DB_ROOT);
-    if !root.exists() {
-        eprintln!("SKIP: {DB_ROOT} absent");
-        return;
-    }
+    let root_buf = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: 0,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("real_ols_s19_corpus")
+            );
+            return;
+        }
+    };
+    let root = root_buf.as_path();
 
     let mut ols_files = Vec::new();
     walk_ext(root, &["ols"], &mut ols_files);
-    assert!(!ols_files.is_empty(), "expected .ols files in {DB_ROOT}");
+    assert!(
+        !ols_files.is_empty(),
+        "INVALID_FIXTURE: expected .ols files in {}",
+        root.display()
+    );
 
     println!("\n=== REAL WINOLS (.ols) MULTI-ECU AUDIT ({} files) ===", ols_files.len());
     println!(
@@ -196,4 +218,19 @@ fn audit_all_real_ols_and_s19_ecu_projects_in_database() {
         s19_ok += 1;
     }
     assert!(s19_ok >= 2, "expected >=2 .s19 ECU images tested");
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: ols_files.len() + s19_files.len(),
+            discovered: ols_files.len() + s19_files.len(),
+            valid: ols_files.len() + s19_files.len(),
+            executed: parsed_ok + s19_ok,
+            skipped: ols_files.len().saturating_sub(seen_hashes.len()),
+            failed: failures.len(),
+            missing: 0,
+            duplicate_rows_skipped: ols_files.len().saturating_sub(seen_hashes.len()),
+        }
+        .format_line("real_ols_s19_corpus")
+    );
 }

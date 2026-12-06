@@ -79,6 +79,28 @@ export interface ClassifiedBlindEntry {
   table: BlindTable;
   classification: MapClassification | null;
   confirmation?: MapConfirmationReport | null;
+  structure_diagnostics?: { is_column_major?: boolean } | null;
+  canonical_identity?: { canonical_key?: string; is_column_major?: boolean } | null;
+  normalized_label?: { folder_group?: string; semantic_category?: string; normalized_display_name?: string } | null;
+}
+
+export function canonicalWorkspaceMapId(
+  address: number,
+  rows: number,
+  cols: number,
+  dtype: DType,
+  endian: Endian,
+  columnMajor = false,
+  majorStrideBits = 0,
+  minorStrideBits = 0
+): string {
+  const addrHex = Math.max(0, Math.trunc(address)).toString(16).padStart(6, '0');
+  const endianTag = endian === 'little' ? 'le' : 'be';
+  let id = `blind_v3_${addrHex}_${Math.max(1, rows)}x${Math.max(1, cols)}_${dtype}_${endianTag}`;
+  if (columnMajor) id += '_cm';
+  if (majorStrideBits !== 0) id += `_ms${majorStrideBits}`;
+  if (minorStrideBits !== 0) id += `_ns${minorStrideBits}`;
+  return id;
 }
 
 export interface BlindV2RunOptions {
@@ -193,6 +215,9 @@ export async function runBlindAutoScanWithV3AndConfirmation(
           table: entry.table,
           classification: entry.classification ?? null,
           confirmation: entry.confirmation ?? null,
+          structure_diagnostics: entry.structure_diagnostics ?? null,
+          canonical_identity: entry.canonical_identity ?? null,
+          normalized_label: entry.normalized_label ?? null,
         }));
         return { kind: 'ok', data: mapped };
       }
@@ -255,8 +280,23 @@ export function blindTableToMapDef(
         decimals: table.suggested_scaling.decimals ?? 2,
       };
 
+  const columnMajor = Boolean(
+    entry.canonical_identity?.is_column_major ?? entry.structure_diagnostics?.is_column_major
+  );
+  const majorStrideBits = table.major_stride_bits ?? 0;
+  const minorStrideBits = table.minor_stride_bits ?? 0;
+
   return {
-    id: `blind_v2_${table.address.toString(16)}_${table.rows}x${table.cols}`,
+    id: canonicalWorkspaceMapId(
+      table.address,
+      table.rows,
+      table.cols,
+      dtype,
+      endian,
+      columnMajor,
+      majorStrideBits,
+      minorStrideBits
+    ),
     name,
     category,
     origin: 'blind_scan',
@@ -265,6 +305,9 @@ export function blindTableToMapDef(
     cols: table.cols,
     dtype,
     endian,
+    column_major: columnMajor,
+    major_stride_bits: majorStrideBits,
+    minor_stride_bits: minorStrideBits,
     scaling,
     x_axis: table.x_axis
       ? {

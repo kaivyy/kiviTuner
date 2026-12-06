@@ -995,7 +995,7 @@ fn local_corpus_damos_and_ols_differential_gates() {
     // 1. Audi S4 ME7.1: 8D0907551M XDF (gt) vs DAMOS (cand) against real BIN
     let s4_bin_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin");
     let s4_dam_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.dam");
-    let s4_xdf_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-20190711.xdf");
+    let s4_xdf_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf");
     if Path::new(&s4_bin_p).exists() {
         let rom = std::fs::read(&s4_bin_p).unwrap();
         let dam_b = std::fs::read(&s4_dam_p).unwrap();
@@ -1015,7 +1015,7 @@ fn local_corpus_damos_and_ols_differential_gates() {
     // 2. BMW E46 330d EDC15C (4ZB1379): A2L (-0x80000) vs DAMOS (+0x70000) on 512 KiB BMW-330D.OLS ROM
     let dam_4z_p = format!("{db}/02_CARS/BMW/EDC16_320D_330XD/4ZB1379.DAM");
     let a2l_4z_p = format!("{db}/02_CARS/BMW/EDC16_320D_330XD/4ZB1379.A2L");
-    let ols_330d_p = format!("{db}/02_CARS/BMW/EDC16_320D_330XD/BMW-330D-0 090799 14-0281010314-788016-DAMOS.OLS");
+    let ols_330d_p = format!("{db}/02_CARS/BMW/EDC16_320D_330XD/BMW530d.ols");
     if Path::new(&dam_4z_p).exists() && Path::new(&a2l_4z_p).exists() && Path::new(&ols_330d_p).exists() {
         let dam_b = std::fs::read(&dam_4z_p).unwrap();
         let dam_s: String = dam_b.iter().map(|&c| c as char).collect();
@@ -1044,8 +1044,8 @@ fn local_corpus_damos_and_ols_differential_gates() {
     }
 
     // 3. BMW ME7.2 X5: e18_000.dam vs X5dam.ols
-    let x5_p = format!("{db}/02_CARS/BMW/BOSCH_ME72_V8_M62TU_X5_E39/X5dam.ols");
-    let e18_p = format!("{db}/02_CARS/BMW/BOSCH_ME72_V8_M62TU_X5_E39/e18_000.dam");
+    let x5_p = format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/X5dam.ols");
+    let e18_p = format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/e18_000.dam");
     if Path::new(&x5_p).exists() && Path::new(&e18_p).exists() {
         let x5_ols = parse_ols(&std::fs::read(&x5_p).unwrap()).unwrap();
         let rom_x5 = &x5_ols.versions[0].rom_data;
@@ -1079,8 +1079,8 @@ fn local_corpus_damos_and_ols_differential_gates() {
     }
 
     // 5. BMW R1C9J8B3B MG1 (schema=597): KP vs OLS (legacy M1 base_address=0, row-major)
-    let r1_ols_p = format!("{db}/02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/Deprecated/v6.9/R1C9J8B3B/R1C9J8B3B_MultiMap_full_stock_data_Winols_project_CCv6.9_ver1.1.ols");
-    let r1_kp_p = format!("{db}/02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/Deprecated/v6.9/R1C9J8B3B/R1C9J8B3B_MultiMap_full.ols_CCv6.9_ver1.1.kp");
+    let r1_ols_p = format!("{db}/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_MultiMap_full_stock_data_Winols_project_CCv6.9_ver1.1.ols");
+    let r1_kp_p = format!("{db}/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_MultiMap_full.ols_CCv6.9_ver1.1.kp");
     if Path::new(&r1_ols_p).exists() && Path::new(&r1_kp_p).exists() {
         let r1_ols = parse_ols(&std::fs::read(&r1_ols_p).unwrap()).unwrap();
         let rom = &r1_ols.versions[0].rom_data;
@@ -1094,13 +1094,13 @@ fn local_corpus_damos_and_ols_differential_gates() {
     }
 
     // 6. BMW EDC17CP09 (schema=269) full 2 MiB ROM + F32 LE & 167_3000.DAM parse check
-    let edc17_p = format!("{db}/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/BMW EDC17CP09 530D.ols");
+    let edc17_p = format!("{db}/02_CARS/BMW/EDC16_320D_330XD/BMW EDC17CP09 530D.ols");
     if Path::new(&edc17_p).exists() {
         let proj = parse_ols(&std::fs::read(&edc17_p).unwrap()).unwrap();
         assert_eq!(proj.versions[0].rom_data.len(), 2_097_152);
         assert!(proj.maps.iter().any(|m| m.cell_data_type == 7 && m.data_size == 4));
     }
-    let m5_dam_p = format!("{db}/02_CARS/BMW/BMW_E39_M5_S62_MSS52/167_3000.DAM");
+    let m5_dam_p = format!("{db}/02_CARS/BMW/BMW_E39_M5_MSS52/167_3000.DAM");
     if Path::new(&m5_dam_p).exists() {
         let b = std::fs::read(&m5_dam_p).unwrap();
         let s: String = b.iter().map(|&c| c as char).collect();

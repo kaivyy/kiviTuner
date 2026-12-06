@@ -354,6 +354,29 @@ export function applyBlindReviewToConfirmation(
     ? `Manual review confirmed${review.note ? ` (${review.note})` : ''}`
     : `Manual review rejected${review.note ? ` (${review.note})` : ''}`;
 
+  const hasStructuralContradiction =
+    confirmation?.outcome === 'contradicted' ||
+    confirmation?.layer2_structural_gate_ok === false ||
+    Array.from(conflictingDims).some(
+      (d) =>
+        d === 'rom_address' ||
+        d === 'data_dimensions' ||
+        d === 'data_layout' ||
+        d === 'ecu_identity' ||
+        d === 'ecu_variant'
+    );
+
+  const effectiveOutcome = isConfirmed
+    ? hasStructuralContradiction
+      ? 'contradicted'
+      : 'confirmed_match'
+    : 'contradicted';
+  const effectiveRuleId = isConfirmed
+    ? hasStructuralContradiction
+      ? 'manual_reviewed_confirmed_with_structural_conflict'
+      : 'manual_reviewed_confirmed'
+    : 'manual_reviewed_rejected';
+
   return {
     map_id: confirmation?.map_id ?? `blind_${addrHex}_${table.rows}x${table.cols}`,
     map_name: confirmation?.map_name ?? table.label ?? `Blind Table 0x${addrHex}`,
@@ -361,13 +384,21 @@ export function applyBlindReviewToConfirmation(
     address: table.address,
     rows: table.rows,
     cols: table.cols,
-    outcome: isConfirmed ? 'confirmed_match' : 'contradicted',
-    decision_rule_id: isConfirmed ? 'manual_reviewed_confirmed' : 'manual_reviewed_rejected',
+    outcome: effectiveOutcome,
+    decision_rule_id: effectiveRuleId,
     rationale: `${baseRationale} | ${reviewSuffix}`,
     source_tier: 'tier_a',
-    layer1_workspace_gate_ok: isConfirmed ? true : (confirmation?.layer1_workspace_gate_ok ?? false),
-    layer2_structural_gate_ok: isConfirmed ? true : (confirmation?.layer2_structural_gate_ok ?? false),
-    layer3_semantic_gate_ok: isConfirmed ? true : false,
+    layer1_workspace_gate_ok: isConfirmed
+      ? hasStructuralContradiction
+        ? (confirmation?.layer1_workspace_gate_ok ?? true)
+        : true
+      : (confirmation?.layer1_workspace_gate_ok ?? false),
+    layer2_structural_gate_ok: isConfirmed
+      ? hasStructuralContradiction
+        ? (confirmation?.layer2_structural_gate_ok ?? false)
+        : true
+      : (confirmation?.layer2_structural_gate_ok ?? false),
+    layer3_semantic_gate_ok: isConfirmed ? !hasStructuralContradiction : false,
     direct_rom_address_sources: Math.max(1, confirmation?.direct_rom_address_sources ?? 0),
     conflicting_dimensions: Array.from(conflictingDims),
     xref_evidence: confirmation?.xref_evidence ?? null,
@@ -385,11 +416,41 @@ export function applyBlindReviewToConfirmation(
 export function resolveStoreRomShaCandidates(
   originalRomData: Uint8Array | null,
   romData: Uint8Array | null,
-  currentSha: string | null | undefined
+  currentSha: string | null | undefined,
+  baselineSha?: string | null
 ): string[] | undefined {
-  const baselineBytes = originalRomData ?? romData;
-  if (!baselineBytes) return undefined;
-  return [computeSha256Hex(baselineBytes), currentSha ?? ''];
+  const candidates: string[] = [];
+  if (originalRomData) {
+    candidates.push(computeSha256Hex(originalRomData));
+  } else if (baselineSha && baselineSha.trim().length > 0) {
+    candidates.push(baselineSha.trim().toLowerCase());
+  } else if (romData) {
+    candidates.push(computeSha256Hex(romData));
+  }
+  if (currentSha && currentSha.trim().length > 0) {
+    const norm = currentSha.trim().toLowerCase();
+    if (!candidates.includes(norm)) candidates.push(norm);
+  }
+  return candidates.length > 0 ? candidates : undefined;
+}
+
+export function blindCandidateRowKey(
+  table: BlindTableGeometry & {
+    detector_id?: string | null;
+    is_column_major?: boolean | null;
+    major_stride_bits?: number | null;
+    minor_stride_bits?: number | null;
+  },
+  seenCounts: Map<string, number>,
+  canonicalKey?: string | null
+): string {
+  const base =
+    canonicalKey && canonicalKey.trim().length > 0
+      ? canonicalKey.trim()
+      : `${blindCandidateIdentityKey(table, table.detector_id ?? 'blind')}:${table.is_column_major ? 'col' : 'row'}:${table.major_stride_bits ?? 0}:${table.minor_stride_bits ?? 0}`;
+  const seq = (seenCounts.get(base) ?? 0) + 1;
+  seenCounts.set(base, seq);
+  return seq === 1 ? base : `${base}#${seq}`;
 }
 
 export function countBlindReviews(reviews: readonly BlindCandidateReviewRecord[]): {

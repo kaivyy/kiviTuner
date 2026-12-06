@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { TelemetryFrame } from '../../lib/tauriBridge';
+import { evaluateSpring, prefersReducedMotion } from '../../lib/motion';
 import { useFloatingWindowContext } from '../layout/FloatingWindow';
 import {
   CLUSTER_MAX_RPM,
@@ -63,7 +64,40 @@ export const SupercarCluster: React.FC<SupercarClusterProps> = ({ latestFrame, h
   const isWideCockpit = width >= 820;
   const isCompact = width < 440;
 
-  const rpm = latestFrame?.rpm ?? 0;
+  const targetRpm = latestFrame?.rpm ?? 0;
+  const [smoothedRpm, setSmoothedRpm] = useState<number>(targetRpm);
+  const smoothedRpmRef = useRef<number>(targetRpm);
+
+  useEffect(() => {
+    if (
+      prefersReducedMotion() ||
+      typeof requestAnimationFrame !== 'function' ||
+      Math.abs(targetRpm - smoothedRpmRef.current) < 4
+    ) {
+      smoothedRpmRef.current = targetRpm;
+      setSmoothedRpm(targetRpm);
+      return;
+    }
+    const startVal = smoothedRpmRef.current;
+    const startTime = performance.now();
+    let rafId: number | null = null;
+    const spec = { stiffness: 360, damping: 32, mass: 1, restEpsilon: 1.5 };
+
+    const tick = (now: number) => {
+      const res = evaluateSpring(now - startTime, startVal, targetRpm, 0, spec);
+      smoothedRpmRef.current = res.value;
+      setSmoothedRpm(res.value);
+      if (!res.settled) {
+        rafId = requestAnimationFrame(tick);
+      }
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+    };
+  }, [targetRpm]);
+
+  const rpm = latestFrame ? smoothedRpm : 0;
   const speed = latestFrame?.speed_kph ?? 0;
   const tps = latestFrame?.tps ?? 0;
   const afr = latestFrame?.afr ?? 14.7;

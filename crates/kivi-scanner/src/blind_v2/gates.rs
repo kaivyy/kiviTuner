@@ -1,5 +1,3 @@
-use std::collections::HashSet;
-
 pub(super) fn passes_hard_filters_f64(values: &[f64], elem_bytes: usize) -> bool {
     let n = values.len();
     if n < 8 {
@@ -10,7 +8,8 @@ pub(super) fn passes_hard_filters_f64(values: &[f64], elem_bytes: usize) -> bool
     let mut erasures_zero_hi = 0usize;
     let mut neg_ones = 0usize;
     let mut has_neg = false;
-    let mut distinct: HashSet<u64> = HashSet::new();
+    let mut seen = [0u64; 6];
+    let mut d = 0usize;
     let (mut lo, mut hi) = (values[0], values[0]);
     for &v in values {
         if v < 0.0 {
@@ -27,13 +26,18 @@ pub(super) fn passes_hard_filters_f64(values: &[f64], elem_bytes: usize) -> bool
         } else if v > hi {
             hi = v;
         }
-        distinct.insert(v.to_bits());
+        if d < 6 {
+            let bits = v.to_bits();
+            if !seen[..d].contains(&bits) {
+                seen[d] = bits;
+                d += 1;
+            }
+        }
     }
     let erasures = erasures_zero_hi + if has_neg && elem_bytes <= 2 { neg_ones } else { 0 };
     if erasures > erasure_cap || lo == hi {
         return false;
     }
-    let d = distinct.len();
     if (d as f64 / n as f64) < 0.18 && d < 6 {
         return false;
     }
@@ -81,55 +85,46 @@ pub(super) fn stripe_penalty_u64(values: &[u64], cols: usize) -> f64 {
     1.0
 }
 
-pub(super) fn mean_delta_over_sd(grid: &[Vec<f64>]) -> f64 {
-    let rows = grid.len();
-    if rows < 2 {
-        return f64::INFINITY;
-    }
-    let cols = grid[0].len();
-    let flat: Vec<f64> = grid.iter().flatten().copied().collect();
-    let n = flat.len() as f64;
-    let mean = flat.iter().sum::<f64>() / n;
-    let var = flat.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / n;
-    let sd = var.sqrt();
-    if sd < 1e-9 {
+/// Zero-allocation normalized mean 4-neighbor gradient using a precomputed flat grid & SD.
+pub(super) fn mean_delta_over_sd_flat(flat: &[f64], rows: usize, cols: usize, sd: f64) -> f64 {
+    if rows < 2 || cols == 0 || sd < 1e-9 || flat.len() < rows * cols {
         return f64::INFINITY;
     }
     let mut total = 0.0;
     let mut count = 0.0;
     for r in 0..rows {
+        let base = r * cols;
         for c in 0..cols {
+            let v = flat[base + c];
             if c + 1 < cols {
-                total += (grid[r][c + 1] - grid[r][c]).abs();
+                total += (flat[base + c + 1] - v).abs();
                 count += 1.0;
             }
             if r + 1 < rows {
-                total += (grid[r + 1][c] - grid[r][c]).abs();
+                total += (flat[base + cols + c] - v).abs();
                 count += 1.0;
             }
         }
     }
     if count == 0.0 {
-        return f64::INFINITY;
+        f64::INFINITY
+    } else {
+        (total / count) / sd
     }
-    (total / count) / sd
 }
 
-/// Ratio of maximum 4-neighbor cell jump to total grid range `(max - min)`.
-/// Returns `0.0` for flat grids. Used to reject boundary/filler contamination spikes
-/// that inflate `sd` enough to artificially lower `mean_delta_over_sd`.
-pub(super) fn max_adj_diff_over_range(grid: &[Vec<f64>]) -> f64 {
-    let rows = grid.len();
-    if rows == 0 {
+/// Zero-allocation maximum 4-neighbor jump normalized by `(max - min)` over a row-major slice.
+pub(super) fn max_adj_diff_over_range_flat(flat: &[f64], rows: usize, cols: usize) -> f64 {
+    if rows == 0 || cols == 0 || flat.len() < rows * cols {
         return 0.0;
     }
-    let cols = grid[0].len();
     let mut lo = f64::INFINITY;
     let mut hi = f64::NEG_INFINITY;
     let mut max_d = 0.0f64;
     for r in 0..rows {
+        let base = r * cols;
         for c in 0..cols {
-            let v = grid[r][c];
+            let v = flat[base + c];
             if v < lo {
                 lo = v;
             }
@@ -137,10 +132,10 @@ pub(super) fn max_adj_diff_over_range(grid: &[Vec<f64>]) -> f64 {
                 hi = v;
             }
             if c + 1 < cols {
-                max_d = max_d.max((grid[r][c + 1] - v).abs());
+                max_d = max_d.max((flat[base + c + 1] - v).abs());
             }
             if r + 1 < rows {
-                max_d = max_d.max((grid[r + 1][c] - v).abs());
+                max_d = max_d.max((flat[base + cols + c] - v).abs());
             }
         }
     }

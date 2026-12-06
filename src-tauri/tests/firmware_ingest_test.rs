@@ -138,3 +138,60 @@ fn parsed_hex_feeds_the_diff_path() {
     let diffs = kivi_diff::engine::compare_binaries(&base, &r.bytes, 4);
     assert!(!diffs.is_empty(), "expected at least one diff region");
 }
+
+#[test]
+fn sparse_hex_exceeding_64mib_returns_primary_cluster_and_warnings() {
+    let text = format!(
+        "{}{}{}{}{}",
+        hex_line(&[0x02, 0x00, 0x00, 0x04, 0x00, 0x60]),
+        hex_line(&[0x04, 0xC0, 0x00, 0x00, 0xAA, 0xBB, 0xCC, 0xDD]),
+        hex_line(&[0x02, 0x00, 0x00, 0x04, 0x08, 0xFC]),
+        hex_line(&[0x08, 0x00, 0x00, 0x00, 1, 2, 3, 4, 5, 6, 7, 8]),
+        ":00000001FF\n"
+    );
+    let r = ingest_firmware_inner(text.as_bytes()).expect("sparse hex ingest failed");
+    assert_eq!(r.format, "IntelHex");
+    assert!(r.sparse_truncated_flat);
+    assert_eq!(r.base_address, Some(0x08FC_0000));
+    assert_eq!(r.bytes, vec![1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(r.segments.len(), 2);
+    assert_eq!(r.omitted_segments, vec![(0x0060_C000, 4)]);
+    assert!(
+        r.warnings.iter().any(|w| w.contains("0x0060C000") || w.contains("sparse")),
+        "expected sparse cluster warning, got: {:?}",
+        r.warnings
+    );
+}
+
+#[test]
+fn bmw_spdaten_0pa_comments_and_type_10_record_ingest_cleanly() {
+    let spa = format!(
+        "; BMW SP-Daten header comment\n$REFERENZ 0049QK0MI20S 2\n{}{}{}:00000001FF\n",
+        hex_line(&[0x02, 0x00, 0x00, 0x04, 0x00, 0x10]),
+        hex_line(&[0x04, 0x00, 0x00, 0x00, 0xDE, 0xAD, 0xBE, 0xEF]),
+        hex_line(&[0x04, 0x00, 0x04, 0x10, 0xCA, 0xFE, 0xBA, 0xBE])
+    );
+    let r = ingest_firmware_inner(spa.as_bytes()).expect("spdaten ingest failed");
+    assert_eq!(r.format, "IntelHex");
+    assert_eq!(r.base_address, Some(0x0010_0000));
+    assert_eq!(r.bytes, vec![0xDE, 0xAD, 0xBE, 0xEF, 0xCA, 0xFE, 0xBA, 0xBE]);
+}
+
+#[test]
+fn honda_rwd_tlv_surfaces_honest_encrypted_diagnostic_in_smart_sniff() {
+    use kivituner::commands::{sniff_file_kind, SmartFileKind};
+    let mut rwd = vec![0x5A, 0x0D, 0x0A, 0x01, 0x01, 0x00, 0x01, 0x04];
+    rwd.push(0x10);
+    rwd.extend_from_slice(b"37805-RBB-J520");
+    rwd.extend_from_slice(&[0x00, 0x00]);
+    rwd.extend_from_slice(&[0xFF; 64]);
+
+    let (kind, _conf, reason) = sniff_file_kind("test_ecu.rwd", &rwd);
+    assert_eq!(kind, SmartFileKind::Unknown);
+    assert!(
+        reason.contains("Honda HDS .rwd container")
+            && reason.contains("37805-RBB-J520")
+            && reason.contains("K.RWD"),
+        "unexpected .rwd reason: {reason}"
+    );
+}

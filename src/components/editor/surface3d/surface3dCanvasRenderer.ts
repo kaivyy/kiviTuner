@@ -5,6 +5,7 @@ import {
   computeQuadShade,
   getPaletteColor,
   getShadedPaletteColor,
+  projectMatrixVerticesFlat,
   projectPoint,
   sortQuadsByDepth,
   type CameraState,
@@ -13,6 +14,69 @@ import {
 } from '../../../lib/surface3d';
 import { get3DSurfaceCrosshairGeometry, type CellCoordinate } from '../../../lib/crosshairModel';
 import type { SelectionRange } from '../HeatmapTable';
+
+let nextSceneObjId = 1;
+const sceneObjIds = new WeakMap<object, number>();
+function getSceneObjId(obj: unknown): number {
+  if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return 0;
+  const rec = obj as object;
+  let id = sceneObjIds.get(rec);
+  if (id === undefined) {
+    id = nextSceneObjId++;
+    sceneObjIds.set(rec, id);
+  }
+  return id;
+}
+
+interface Surface3DBaseLayerCache {
+  offscreen: HTMLCanvasElement;
+  baseKey: string;
+}
+
+const surface3DBaseCache = new WeakMap<HTMLCanvasElement, Surface3DBaseLayerCache>();
+
+export function buildSurface3DBaseCacheKey(params: RenderSurface3DCanvasParams, dpr: number): string {
+  const { camera, center, dimensions, selectedRange } = params;
+  const selKey = selectedRange
+    ? `${selectedRange.minR}:${selectedRange.maxR}:${selectedRange.minC}:${selectedRange.maxC}`
+    : 'none';
+  return [
+    dimensions.width,
+    dimensions.height,
+    dpr,
+    params.theme,
+    params.renderMode,
+    params.activePalette,
+    params.showCage ? 1 : 0,
+    params.showGhost ? 1 : 0,
+    params.is1DRibbon ? 1 : 0,
+    params.decimals,
+    params.minVal,
+    params.maxVal,
+    params.effectiveYScaling,
+    params.numRows,
+    params.numCols,
+    params.origRows,
+    params.origCols,
+    camera.yaw.toFixed(6),
+    camera.pitch.toFixed(6),
+    camera.scale.toFixed(4),
+    camera.panX.toFixed(2),
+    camera.panY.toFixed(2),
+    center.x,
+    center.y,
+    center.z,
+    params.effectiveXAxisName,
+    params.effectiveYAxisName,
+    selKey,
+    getSceneObjId(params.displayMatrix),
+    getSceneObjId(params.renderMatrix),
+    getSceneObjId(params.renderBaseMatrix),
+    getSceneObjId(params.quads),
+    getSceneObjId(params.effectiveXLabels),
+    getSceneObjId(params.effectiveYLabels),
+  ].join('|');
+}
 
 export type SurfaceRenderMode = 'shaded' | 'smooth' | 'wireframe';
 export type CameraPresetKey = keyof typeof CAMERA_PRESETS;
@@ -76,6 +140,140 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     dimensions,
     displayMatrix,
     renderMatrix,
+    camera,
+    center,
+    minVal,
+    effectiveYScaling,
+    hoveredCell,
+    activeCorrelatedCell,
+    theme,
+    mapOrigToRenderCoord,
+  } = params;
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const { width, height } = dimensions;
+
+  const pixelW = Math.max(1, Math.floor(width * dpr));
+  const pixelH = Math.max(1, Math.floor(height * dpr));
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+  }
+
+  const isLight = theme === 'light';
+  const accentColor = isLight ? '#0369A1' : '#38BDF8';
+  const warnColor = isLight ? '#B45309' : '#FBBF24';
+
+  const proj = (x: number, y: number, z: number) =>
+    projectPoint({ x, y, z }, center, camera, width, height, effectiveYScaling);
+
+  const canUseOffscreen =
+    typeof document !== 'undefined' && typeof ctx.drawImage === 'function';
+  const baseKey = canUseOffscreen ? buildSurface3DBaseCacheKey(params, dpr) : '';
+  let cached = canUseOffscreen ? surface3DBaseCache.get(canvas) : undefined;
+  let baseReady = Boolean(cached && cached.baseKey === baseKey);
+
+  if (!baseReady) {
+    let baseCanvas = canvas;
+    let baseCtx = ctx;
+    if (canUseOffscreen) {
+      if (!cached) {
+        cached = { offscreen: document.createElement('canvas'), baseKey: '' };
+        surface3DBaseCache.set(canvas, cached);
+      }
+      baseCanvas = cached.offscreen;
+      if (baseCanvas.width !== pixelW || baseCanvas.height !== pixelH) {
+        baseCanvas.width = pixelW;
+        baseCanvas.height = pixelH;
+      }
+      const candidateCtx = baseCanvas.getContext('2d');
+      if (candidateCtx && typeof candidateCtx.fillRect === 'function') {
+        baseCtx = candidateCtx;
+      }
+    }
+
+    drawSurface3DBaseScene(baseCtx, dpr, params, proj);
+    if (cached && baseCtx !== ctx) {
+      cached.baseKey = baseKey;
+      baseReady = true;
+    }
+  }
+
+  if (baseReady && cached) {
+    ctx.drawImage(cached.offscreen, 0, 0, canvas.width, canvas.height);
+  }
+
+  ctx.save();
+  ctx.scale(dpr, dpr);
+
+  // 6. Live Telemetry Crosshair Needle
+  if (activeCorrelatedCell) {
+    const mapped = mapOrigToRenderCoord(activeCorrelatedCell.r, activeCorrelatedCell.c);
+    const crosshairGeom = get3DSurfaceCrosshairGeometry({
+      r: mapped.r,
+      c: mapped.c,
+      matrix: renderMatrix,
+      minVal,
+      center,
+      camera,
+      width,
+      height,
+      effectiveYScaling,
+    });
+
+    if (crosshairGeom && crosshairGeom.isValid) {
+      const { topProj, baseProj } = crosshairGeom;
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([3, 3]);
+      ctx.strokeStyle = warnColor;
+      ctx.lineWidth = 1.6;
+      ctx.moveTo(baseProj.x, baseProj.y);
+      ctx.lineTo(topProj.x, topProj.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.beginPath();
+      ctx.arc(topProj.x, topProj.y, 6, 0, Math.PI * 2);
+      ctx.strokeStyle = warnColor;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(topProj.x, topProj.y, 2.2, 0, Math.PI * 2);
+      ctx.fillStyle = warnColor;
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // 7. Hover Target Pin
+  if (hoveredCell) {
+    const hVal = displayMatrix[hoveredCell.r]?.[hoveredCell.c];
+    if (hVal !== undefined) {
+      const mapped = mapOrigToRenderCoord(hoveredCell.r, hoveredCell.c);
+      const hProj = proj(mapped.c, hVal, mapped.r);
+      ctx.beginPath();
+      ctx.arc(hProj.x, hProj.y, 5.5, 0, Math.PI * 2);
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
+}
+
+function drawSurface3DBaseScene(
+  ctx: CanvasRenderingContext2D,
+  dpr: number,
+  params: RenderSurface3DCanvasParams,
+  proj: (x: number, y: number, z: number) => ReturnType<typeof projectPoint>
+): void {
+  const {
+    dimensions,
+    displayMatrix,
+    renderMatrix,
     renderBaseMatrix,
     quads,
     camera,
@@ -88,8 +286,6 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     showCage,
     showGhost,
     selectedRange,
-    hoveredCell,
-    activeCorrelatedCell,
     numRows,
     numCols,
     origRows,
@@ -104,16 +300,7 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     mapRenderToOrigCoord,
     mapOrigToRenderCoord,
   } = params;
-
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const { width, height } = dimensions;
-
-  const pixelW = Math.floor(width * dpr);
-  const pixelH = Math.floor(height * dpr);
-  if (canvas.width !== pixelW || canvas.height !== pixelH) {
-    canvas.width = pixelW;
-    canvas.height = pixelH;
-  }
 
   ctx.save();
   ctx.scale(dpr, dpr);
@@ -126,7 +313,6 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
   const gridMajor = isLight ? 'rgba(148, 163, 184, 0.45)' : 'rgba(51, 65, 85, 0.55)';
   const labelColor = isLight ? '#334155' : '#94A3B8';
   const accentColor = isLight ? '#0369A1' : '#38BDF8';
-  const warnColor = isLight ? '#B45309' : '#FBBF24';
 
   ctx.fillStyle = bgColor;
   ctx.fillRect(0, 0, width, height);
@@ -137,9 +323,6 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
   const midZ = maxR / 2;
   const spanY = Math.max(maxVal - minVal, 1e-6);
   const topBoxVal = minVal + spanY * 1.05;
-
-  const proj = (x: number, y: number, z: number) =>
-    projectPoint({ x, y, z }, center, camera, width, height, effectiveYScaling);
 
   const maxTicks = width < 480 ? 4 : width < 560 ? 5 : 7;
   const xTicks = computeAxisTickIndices(numCols, Math.min(maxTicks, numCols));
@@ -382,17 +565,38 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     ctx.restore();
   }
 
-  // 4. Depth-Sorted Sculpted Surface Quads (Painter's Algorithm + Directional Lighting)
+  // 4. Depth-Sorted Sculpted Surface Quads using pre-projected grid buffer (zero per-vertex object churn)
+  const projectedGrid = projectMatrixVerticesFlat(
+    renderMatrix,
+    center,
+    camera,
+    width,
+    height,
+    effectiveYScaling
+  );
   const sortedQuads = sortQuadsByDepth(quads, center, camera, effectiveYScaling);
+  const vRows = projectedGrid.rows;
+  const vCols = projectedGrid.cols;
+  const vx = projectedGrid.x;
+  const vy = projectedGrid.y;
+
   for (const quad of sortedQuads) {
-    const p0 = projectPoint(quad.p0, center, camera, width, height, effectiveYScaling);
-    const p1 = projectPoint(quad.p1, center, camera, width, height, effectiveYScaling);
-    const p2 = projectPoint(quad.p2, center, camera, width, height, effectiveYScaling);
-    const p3 = projectPoint(quad.p3, center, camera, width, height, effectiveYScaling);
+    const qr = quad.r;
+    const qc = quad.c;
+    if (qr + 1 >= vRows || qc + 1 >= vCols) continue;
+    const i0 = qr * vCols + qc;
+    const i1 = i0 + 1;
+    const i2 = i0 + vCols + 1;
+    const i3 = i0 + vCols;
 
-    drawPolygon(ctx, [p0, p1, p2, p3]);
+    ctx.beginPath();
+    ctx.moveTo(vx[i0], vy[i0]);
+    ctx.lineTo(vx[i1], vy[i1]);
+    ctx.lineTo(vx[i2], vy[i2]);
+    ctx.lineTo(vx[i3], vy[i3]);
+    ctx.closePath();
 
-    const origCorner = mapRenderToOrigCoord(quad.r, quad.c);
+    const origCorner = mapRenderToOrigCoord(qr, qc);
     const isSelected = Boolean(
       selectedRange &&
         origCorner.r >= selectedRange.minR &&
@@ -473,61 +677,6 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
         ctx.lineWidth = 1.8;
         ctx.stroke();
       }
-    }
-  }
-
-  // 6. Live Telemetry Crosshair Needle
-  if (activeCorrelatedCell) {
-    const mapped = mapOrigToRenderCoord(activeCorrelatedCell.r, activeCorrelatedCell.c);
-    const crosshairGeom = get3DSurfaceCrosshairGeometry({
-      r: mapped.r,
-      c: mapped.c,
-      matrix: renderMatrix,
-      minVal,
-      center,
-      camera,
-      width,
-      height,
-      effectiveYScaling,
-    });
-
-    if (crosshairGeom && crosshairGeom.isValid) {
-      const { topProj, baseProj } = crosshairGeom;
-      ctx.save();
-      ctx.beginPath();
-      ctx.setLineDash([3, 3]);
-      ctx.strokeStyle = warnColor;
-      ctx.lineWidth = 1.6;
-      ctx.moveTo(baseProj.x, baseProj.y);
-      ctx.lineTo(topProj.x, topProj.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.beginPath();
-      ctx.arc(topProj.x, topProj.y, 6, 0, Math.PI * 2);
-      ctx.strokeStyle = warnColor;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-
-      ctx.beginPath();
-      ctx.arc(topProj.x, topProj.y, 2.2, 0, Math.PI * 2);
-      ctx.fillStyle = warnColor;
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // 7. Hover Target Pin
-  if (hoveredCell) {
-    const hVal = displayMatrix[hoveredCell.r]?.[hoveredCell.c];
-    if (hVal !== undefined) {
-      const mapped = mapOrigToRenderCoord(hoveredCell.r, hoveredCell.c);
-      const hProj = proj(mapped.c, hVal, mapped.r);
-      ctx.beginPath();
-      ctx.arc(hProj.x, hProj.y, 5.5, 0, Math.PI * 2);
-      ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
     }
   }
 

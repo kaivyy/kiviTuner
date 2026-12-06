@@ -28,13 +28,13 @@ struct Rom {
 const ROMS: &[Rom] = &[
     Rom {
         name: "CBR250RR",
-        bin: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-        xdf: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+        bin: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        xdf: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
     },
     Rom {
         name: "BMW_B58",
-        bin: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05_b58o1_original.bin",
-        xdf: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05.xdf",
+        bin: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin",
+        xdf: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05.xdf",
     },
 ];
 
@@ -227,7 +227,7 @@ fn print_rec(label: &str, b: &Rec, a: &Rec) {
 }
 
 fn main() {
-    let db = "/root/ecu_master_database";
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     for rom_meta in ROMS {
         let rom = std::fs::read(format!("{db}/{}", rom_meta.bin)).expect("rom");
         let xml = String::from_utf8_lossy(&std::fs::read(format!("{db}/{}", rom_meta.xdf)).expect("xdf"))

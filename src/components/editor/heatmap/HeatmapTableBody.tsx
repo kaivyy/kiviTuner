@@ -214,7 +214,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
         className="flex flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviBg/60 px-2.5 py-1.5 text-[11px]"
       >
         <span className="font-sans text-kiviSecondary">
-          Lookup Enum ({lookupTable.title || lookupTable.id}) — arbitrary entry disabled:
+          Lookup Enum ({lookupTable.title || lookupTable.id}) - arbitrary entry disabled:
         </span>
         <select
           aria-label="Apply lookup entry to selection"

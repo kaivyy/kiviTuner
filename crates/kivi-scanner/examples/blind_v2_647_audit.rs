@@ -258,8 +258,9 @@ fn print_summary_row(label: &str, s: &BucketStats) {
 }
 
 fn main() {
-    let manifest_path = Path::new("/root/kiviTuner/docs/migration/verified_corpus_2026-10-30.json");
-    let raw = std::fs::read_to_string(manifest_path).expect("read verified_corpus_2026-10-30.json");
+    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/migration/verified_corpus_2026-10-30.json");
+    let raw = std::fs::read_to_string(&manifest_path).expect("read verified_corpus_2026-10-30.json");
     let manifest: VerifiedManifest = serde_json::from_str(&raw).expect("parse manifest json");
     let root = PathBuf::from(&manifest.corpus_root);
 

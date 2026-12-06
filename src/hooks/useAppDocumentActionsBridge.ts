@@ -90,6 +90,8 @@ export function useAppDocumentActionsBridge({
     setMapPropsModal: modals.setMapPropsModal,
     setIsScanning: sync.setIsScanning,
     setScanProgress: sync.setScanProgress,
+    setScanError: sync.setScanError,
+    setHasScannedRom: sync.setHasScannedRom,
     setDetectedCandidates: sync.setDetectedCandidates,
     setIsWindowScanning: sync.setIsWindowScanning,
     setWindowScanError: sync.setWindowScanError,

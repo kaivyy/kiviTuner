@@ -7,6 +7,10 @@
 //! Offline cell patch -> Undo/Redo & Diff -> OEM Checksum inspect -> EPROM
 //! Split/Merge & Word Swap -> Export `.bin` to `/tmp` -> Reopen exported `.bin`.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::hash::compute_hashes;
 use kivi_diff::engine::compare_binaries;
 use kivi_scanner::blind_v3::{discover_blind_v3, BlindV3ScanOptions};
@@ -18,19 +22,12 @@ use kivituner::commands::{
     undo_rom_edit_inner, CellWriteInput,
 };
 use kivituner::AppState;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn corpus_root() -> Option<PathBuf> {
-    let raw = std::env::var("ECU_MASTER_DB").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = PathBuf::from(trimmed);
-    if p.exists() {
-        Some(p)
-    } else {
-        None
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
     }
 }
 
@@ -38,26 +35,40 @@ fn corpus_root() -> Option<PathBuf> {
 #[ignore = "Requires external ECU_MASTER_DB corpus (run via Profile B)"]
 fn external_corpus_stage8_full_desktop_workflow_e2e() {
     let Some(root) = corpus_root() else {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB not mounted");
+        println!(
+            "{}",
+            CorpusRunSummary {
+                state: CorpusTestState::NotRunExternalCorpus,
+                expected: 2,
+                discovered: 0,
+                valid: 0,
+                executed: 0,
+                skipped: 0,
+                failed: 0,
+                missing: 0,
+                duplicate_rows_skipped: 0,
+            }
+            .format_line("stage8_real_corpus_workflow_e2e")
+        );
         return;
     };
 
     let fixtures = [
         (
             "Honda_CBR250RR_K64_N04",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+            "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin",
+            "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
         ),
         (
             "GM_P01_Silverado_12212156",
-            "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/2002 Chevrolet Silverado Truck Manual LM7 5.3 Litre (12212156).bin",
-            "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
+            "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2002_Chevrolet_Silverado_Truck_Manual_LM7_5.bin",
+            "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
         ),
     ];
 
     for (label, bin_rel, xdf_rel) in fixtures {
-        let bin_path = Path::new(&root).join(bin_rel);
-        let xdf_path = Path::new(&root).join(xdf_rel);
+        let bin_path = require_corpus_file(&root, bin_rel);
+        let xdf_path = require_corpus_file(&root, xdf_rel);
         let orig_bytes = std::fs::read(&bin_path).expect("read corpus bin");
         let orig_sha = compute_hashes(&orig_bytes).sha256;
         let xdf_text = std::fs::read_to_string(&xdf_path).expect("read corpus xdf");
@@ -170,4 +181,19 @@ fn external_corpus_stage8_full_desktop_workflow_e2e() {
             diff_regions.len()
         );
     }
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: fixtures.len(),
+            discovered: fixtures.len(),
+            valid: fixtures.len(),
+            executed: fixtures.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage8_real_corpus_workflow_e2e")
+    );
 }

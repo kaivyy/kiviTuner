@@ -214,7 +214,7 @@ fn verify_e38(rom: &[u8]) -> Option<OemChecksumReport> {
     if blocks.iter().any(|b| b.label.ends_with("CVN") && !b.ok) {
         notes.push("At least one E38 CVN differs from factory calibration.".to_string());
     }
-    let all_ok = blocks.iter().all(|b| b.ok);
+    let all_ok = !blocks.is_empty() && blocks.iter().all(|b| b.ok);
     Some(OemChecksumReport {
         algorithm_id: "gm_e38".to_string(),
         algorithm_name: GmPcmFamily::E38.label().to_string(),
@@ -229,14 +229,15 @@ fn verify_e38(rom: &[u8]) -> Option<OemChecksumReport> {
 }
 
 fn read_be_block_pairs(rom: &[u8], ptr: usize, count: usize) -> Result<Vec<(usize, usize)>, ()> {
-    if ptr + count * 8 > rom.len() {
+    if count == 0 || ptr + count * 8 > rom.len() {
         return Err(());
     }
     let mut blocks = Vec::with_capacity(count);
     for i in 0..count {
         let s = u32_be(rom, ptr + i * 8) as usize;
         let e = u32_be(rom, ptr + i * 8 + 4) as usize;
-        if s > e || e >= rom.len() {
+        // Require a non-degenerate, non-zero-based inclusive span within bounds.
+        if s >= e || e >= rom.len() {
             return Err(());
         }
         blocks.push((s, e));
@@ -259,11 +260,13 @@ fn collect_e39_segments(rom: &[u8]) -> Result<(SegmentRangeList, SegmentRangeLis
     ];
     let mut sums = vec![("OS".to_string(), 0xCB000usize, read_be_block_pairs(rom, 0xCB046, 2)?)];
     let mut cvns = vec![("OS CVN".to_string(), 0xCB020usize, read_be_block_pairs(rom, 0xCB02E, 3)?)];
+    let mut seen_starts = Vec::with_capacity(CAL.len());
     for (name, addr_ptr, s_ptr, c_ptr) in CAL {
         let start = u32_be(rom, addr_ptr) as usize;
-        if start + 0x22 > rom.len() {
+        if start == 0 || (start & 1) != 0 || start + 0x22 > rom.len() || seen_starts.contains(&start) {
             return Err(());
         }
+        seen_starts.push(start);
         sums.push((name.to_string(), start, read_be_block_pairs(rom, s_ptr, 1)?));
         cvns.push((format!("{name} CVN"), start + 0x20, read_be_block_pairs(rom, c_ptr, 2)?));
     }
@@ -285,13 +288,18 @@ fn collect_e92_sums(rom: &[u8]) -> Result<(SegmentRangeList, SegmentRangeList), 
     ];
     let mut sums = Vec::new();
     let mut cvns = Vec::new();
+    let mut seen_starts = Vec::with_capacity(E92.len());
     for (name, ap, cvn_o, c_ptr, c_cnt, sum_o, s_ptr, s_cnt) in E92 {
         let start = u32_be(rom, ap) as usize;
-        if start + cvn_o + 2 > rom.len() {
+        // Reject zeroed pointer tables (e.g. non-GM 4 MiB TriCore/MED17 dumps with zeroed 0xC0126..).
+        if start == 0 || (start & 1) != 0 || start + cvn_o + 2 > rom.len() || seen_starts.contains(&start) {
             return Err(());
         }
-        sums.push((name.to_string(), start + sum_o, read_be_block_pairs(rom, s_ptr, s_cnt)?));
-        cvns.push((format!("{name} CVN"), start + cvn_o, read_be_block_pairs(rom, c_ptr, c_cnt)?));
+        seen_starts.push(start);
+        let s_ranges = read_be_block_pairs(rom, s_ptr, s_cnt)?;
+        let c_ranges = read_be_block_pairs(rom, c_ptr, c_cnt)?;
+        sums.push((name.to_string(), start + sum_o, s_ranges));
+        cvns.push((format!("{name} CVN"), start + cvn_o, c_ranges));
     }
     Ok((sums, cvns))
 }
@@ -349,7 +357,7 @@ fn build_multi_block_report(
             status: if stored == calc { "ok" } else { "cvn_mismatch" }.to_string(),
         });
     }
-    let all_ok = blocks.iter().all(|b| b.ok);
+    let all_ok = !blocks.is_empty() && blocks.iter().all(|b| b.ok);
     OemChecksumReport {
         algorithm_id: id.to_string(),
         algorithm_name: name.to_string(),

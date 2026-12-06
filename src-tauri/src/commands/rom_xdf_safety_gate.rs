@@ -141,9 +141,15 @@ pub(crate) fn compute_workspace_map_confirmations(
 ) -> kivi_scanner::map_confirmation::WorkspaceMapConfirmationSummary {
     let rom_sha = kivi_scanner::confidence_provenance::sha256_hex(rom_bytes);
     let def_sha = kivi_scanner::confidence_provenance::normalized_text_sha256(def_raw_bytes);
-    let fp = kivi_scanner::ecu_fingerprint::identify_ecu_rom(rom_bytes);
+    let raw_fp = kivi_scanner::ecu_fingerprint::identify_ecu_rom(rom_bytes);
     let mcu_report = kivi_scanner::mcu_arch::detect_mcu_arch(rom_bytes);
     let xref_report = kivi_scanner::rom_memory_map::analyze_code_xrefs_for_rom(rom_bytes);
+    let fp = kivi_scanner::map_classifier::reconcile_fingerprint_with_isa(
+        raw_fp,
+        mcu_report.arch,
+        Some(&xref_report),
+        Some(rom_bytes.len()),
+    );
     let rom_mem_map = kivi_scanner::rom_memory_map::analyze_rom_memory_map_with_xref(
         rom_bytes,
         &[],

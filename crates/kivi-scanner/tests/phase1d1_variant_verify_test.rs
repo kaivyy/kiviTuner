@@ -69,12 +69,12 @@ fn honda_k64_n04_xdf_on_n01_bin_never_returns_verified_while_matching_n04_verifi
     let Some(db_root) = optional_ecu_master_db() else {
         return;
     };
-    let k64_dir = db_root.join("01_MOTORCYCLES/HONDA/SPORT_CBR250RR");
+    let k64_dir = db_root.join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR");
     if !k64_dir.exists() {
-        return;
+        panic!("missing expected corpus dir {}", k64_dir.display());
     }
     let rom_n01 = std::fs::read(k64_dir.join("38770-K64-N01.bin")).unwrap();
-    let rom_n04 = std::fs::read(k64_dir.join("CBR250RR-38770-K64-N04_BIN.bin")).unwrap();
+    let rom_n04 = std::fs::read(db_root.join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin")).unwrap();
     let xdf_n04_raw = String::from_utf8_lossy(
         &std::fs::read(k64_dir.join("CBR250RR_38770-K64-N04_PUBLIC_v1.xdf")).unwrap(),
     )

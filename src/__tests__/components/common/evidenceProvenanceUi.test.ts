@@ -15,6 +15,7 @@ import {
 import {
   buildProvenanceSummarySnapshot,
   formatAxisSummaryDisclosure,
+  formatEcuIdentityDisplay,
   lookupMapConfirmation,
 } from '../../../components/common/provenanceDisplayModel.ts';
 import {
@@ -667,4 +668,118 @@ test('BlindV3SummaryBar, BlindScanTab, and MapPropertiesModal expose confirmatio
     propsBtn.click();
   });
   assert.ok(propsMount.container.querySelector('[data-testid="evidence-provenance-drawer"]'));
+});
+
+test('ECU identity UI formatting & BlindV3SummaryBar never promote Conflict or Unknown raw matches', async () => {
+  const conflictDisplay = formatEcuIdentityDisplay(
+    {
+      manufacturer: 'Bosch',
+      family: 'EDC16 / MED9 / ME9',
+      cal_ids: [],
+      hw_numbers: [],
+      sw_numbers: [],
+      part_numbers: [],
+      identity_status: 'conflict',
+      conflicts: ['ISA/size contradiction'],
+    },
+    { status: 'conflict', conflict: true }
+  );
+  assert.equal(conflictDisplay.state, 'contradicted');
+  assert.equal(conflictDisplay.badgeLabel, 'Conflict (Contradicted)');
+  assert.ok(conflictDisplay.reconciledLabel.includes('Conflict'));
+  assert.ok(!conflictDisplay.reconciledLabel.includes('ME9'));
+  assert.equal(conflictDisplay.rawCandidateLabel, 'Bosch EDC16 / MED9 / ME9');
+
+  const unknownDisplay = formatEcuIdentityDisplay({
+    manufacturer: 'Unknown',
+    family: 'Unclassified Binary',
+    cal_ids: [],
+    hw_numbers: [],
+    sw_numbers: [],
+    part_numbers: [],
+    identity_status: 'unknown',
+    conflicts: [],
+  });
+  assert.equal(unknownDisplay.state, 'unknown');
+  assert.equal(unknownDisplay.badgeLabel, 'Unknown');
+
+  const probDisplay = formatEcuIdentityDisplay({
+    manufacturer: 'Toyota',
+    family: 'Toyota Denso',
+    cal_ids: [],
+    hw_numbers: [],
+    sw_numbers: [],
+    part_numbers: [],
+    identity_status: 'tentative',
+    conflicts: [],
+  });
+  assert.equal(probDisplay.state, 'probable');
+  assert.equal(probDisplay.badgeLabel, 'Probable (Tentative)');
+
+  const mcu = buildK61McuAssessment();
+  const conflictBlind = await mountTracked(
+    ReactMod.createElement(BlindV3SummaryBar, {
+      report: {
+        rom_revision: 1,
+        is_stale: false,
+        checksum_summary: {
+          oem_reports: [],
+          sweep_matches: [],
+          rsa_tprot_warning: false,
+          tprot_zones: [],
+          status_label: 'Unsupported family',
+        },
+        core: {
+          priors: {
+            arch: 'tri_core',
+            fingerprint: {
+              manufacturer: 'Bosch',
+              family: 'EDC16 / MED9 / ME9',
+              variant: null,
+              cal_ids: [],
+              hw_numbers: [],
+              sw_numbers: [],
+              part_numbers: [],
+              confidence: 0.35,
+              evidence: [],
+              identity_status: 'conflict',
+              conflicts: ['ISA contradiction'],
+            },
+          },
+          tables: [],
+          classified_count: 0,
+          limiters: [],
+          dtc_tables: [],
+          rulepack: {
+            total_groups: 1,
+            total_rules: 1,
+            bundled_v3_rules: 1,
+            custom_rules: 0,
+            starter_rules: 0,
+            group_names: ['test'],
+          },
+          mcu_assessment: mcu,
+          confirmation_summary: {
+            total_maps: 0,
+            confirmed_count: 0,
+            probable_count: 0,
+            ambiguous_count: 0,
+            unknown_count: 0,
+            contradicted_count: 0,
+          },
+        },
+      },
+      rulepackSummary: null,
+      executionMode: 'desktop_ipc',
+      isBusy: false,
+      onLoadFullProject: () => {},
+      onExport: () => {},
+      onTrainFiles: () => {},
+      onClearCustomRules: () => {},
+    })
+  );
+  const ecuText =
+    conflictBlind.container.querySelector('[data-testid="blind-v3-ecu-identity"]')?.textContent ?? '';
+  assert.ok(ecuText.includes('Conflict'));
+  assert.ok(!ecuText.includes('ME9'));
 });

@@ -146,24 +146,36 @@ def run_audit(dist_dir: Path, screenshot_dir: Path | None) -> int:
         page.keyboard.press("Escape")
         page.wait_for_timeout(200)
 
-        # DEF-04: How to Use modal copy
+        # DEF-04 & Wave 4: Bilingual How to Use modal copy + EN/ID SVG flag switcher + state preservation
         page.get_by_role("menuitem", name="Help").click()
         page.wait_for_timeout(150)
         page.get_by_text("How to Use", exact=True).click()
         page.wait_for_timeout(400)
         how_dialog = page.locator("[role='dialog']").last
+        how_dialog.get_by_test_id("howto-lang-en").click()
+        page.wait_for_timeout(150)
         how_dialog.get_by_text("Hex, Wave & MemMap").first.click()
         page.wait_for_timeout(200)
         ch5_text = how_dialog.inner_text()
         how_dialog.get_by_text("Diff & Checksum").first.click()
         page.wait_for_timeout(200)
-        ch6_text = how_dialog.inner_text()
-        combined_how = ch5_text + "\n" + ch6_text
+        ch6_en = how_dialog.inner_text()
+        how_dialog.get_by_test_id("howto-lang-id").click()
+        page.wait_for_timeout(150)
+        ch6_id = how_dialog.inner_text()
+        id_persisted = page.evaluate("localStorage.getItem('kivituner-howto-lang')")
+        how_dialog.get_by_test_id("howto-lang-en").click()
+        page.wait_for_timeout(120)
+        combined_how_lower = (ch5_text + "\n" + ch6_en).lower()
         results["def04_howtouse_clean"] = (
-            "55 Engine" in combined_how
-            and "51 engine" not in combined_how
-            and "Tahoe" not in combined_how
-            and "Quick Savepoints" in combined_how
+            "55 engine" in combined_how_lower
+            and "51 engine" not in combined_how_lower
+            and "tahoe" not in combined_how_lower
+            and "quick savepoints" in combined_how_lower
+            and "workflow steps" in ch6_en.lower()
+            and "urutan penggunaan" in ch6_id.lower()
+            and "diff & checksum" in ch6_id.lower()
+            and id_persisted == "id"
         )
         page.keyboard.press("Escape")
         page.wait_for_timeout(200)
@@ -420,8 +432,73 @@ def run_audit(dist_dir: Path, screenshot_dir: Path | None) -> int:
         results["aud_p3_01_long_name_7viewports_ok"] = long_title_ok
         page3.close()
 
-        page.set_viewport_size({"width": 640, "height": 480})
-        page.wait_for_timeout(250)
+        # Wave 4 Final Hardening: 6-viewport Workbench (ECU Tools / Checksums / Scanner) & Long ECU Filename Overflow Guard
+        page4 = browser.new_context(viewport={"width": 1920, "height": 1080}).new_page()
+        page4.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+        page4.on("pageerror", lambda err: page_errors.append(str(err)))
+        page4.goto(base_url, wait_until="networkidle")
+        page4.wait_for_selector("text=kiviTuner", timeout=10000)
+        long_ecu_rom_path = os.path.join(
+            tmpdir,
+            "BOSCH_MG1CS201_BMW_B58B30O1_G20_M340i_10SW067890_LONG_CALIBRATION_VARIANT_TEST_ECU_IMAGE_SAMPLE.bin",
+        )
+        with open(long_ecu_rom_path, "wb") as f:
+            f.write(b"\x20" * 4096)
+        f4 = page4.locator("input[type='file']")
+        in4 = f4.first
+        for i in range(f4.count()):
+            acc = f4.nth(i).get_attribute("accept") or ""
+            if ".kiviproj" in acc or ".a2l" in acc:
+                in4 = f4.nth(i)
+                break
+        in4.set_input_files([long_ecu_rom_path])
+        page4.wait_for_timeout(600)
+
+        page4.get_by_role("menuitem", name="Reverse Engineer").click()
+        page4.wait_for_timeout(150)
+        page4.get_by_text("Calibration Workbench").last.click()
+        page4.wait_for_timeout(400)
+
+        workbench_6vp_ok = True
+        for vw, vh in [(1920, 1080), (1440, 900), (1280, 720), (1024, 768), (900, 560), (640, 480)]:
+            page4.set_viewport_size({"width": vw, "height": vh})
+            page4.wait_for_timeout(160)
+            for tab_name in ("ECU Tools", "Auto Checksums", "Blind Scan", "A2L / DAMOS / XDF"):
+                tab = page4.get_by_role("tab", name=tab_name)
+                if tab.count() > 0:
+                    tab.first.click()
+                    page4.wait_for_timeout(120)
+                if page4.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2"):
+                    workbench_6vp_ok = False
+        results["wave4_workbench_6viewports_long_ecu_no_overflow"] = workbench_6vp_ok
+        page4.keyboard.press("Escape")
+        page4.wait_for_timeout(150)
+        page4.close()
+
+        ten_vps = [
+            (1920, 1080),
+            (1600, 900),
+            (1440, 900),
+            (1366, 768),
+            (1280, 720),
+            (1152, 864),
+            (1024, 768),
+            (900, 560),
+            (800, 600),
+            (640, 480),
+        ]
+        all_10_dark_light_ok = True
+        for theme_target in ("light", "dark"):
+            page.evaluate(
+                "(t) => { document.documentElement.dataset.theme = t; localStorage.setItem('kivituner-theme', t); }",
+                theme_target,
+            )
+            for vw, vh in ten_vps:
+                page.set_viewport_size({"width": vw, "height": vh})
+                page.wait_for_timeout(110)
+                if page.evaluate("document.documentElement.scrollWidth > window.innerWidth + 2"):
+                    all_10_dark_light_ok = False
+        results["wave7_10_viewports_dark_light_no_horiz_overflow"] = all_10_dark_light_ok
         results["def03_640x480_no_horiz_overflow"] = page.evaluate(
             "document.documentElement.scrollWidth <= window.innerWidth + 2"
         )

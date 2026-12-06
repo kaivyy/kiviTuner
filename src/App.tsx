@@ -97,6 +97,8 @@ export const App: React.FC = () => {
     unloadDefinitions,
     verifyWorkspaceDefinitions,
     refreshSafetyOverview,
+    mapFilter,
+    setMapFilter,
     xdfChecksums,
     xdfPatches,
   } = useMapStore();
@@ -104,7 +106,7 @@ export const App: React.FC = () => {
   const theme = useThemeStore((s) => s.theme);
   const toggleTheme = useThemeStore((s) => s.toggleTheme);
   const isDesktopRounded = useDesktopWindowFrame(isDesktop);
-  useWorkspacePersistence();
+  const { isRestoringSession } = useWorkspacePersistence();
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -198,8 +200,6 @@ export const App: React.FC = () => {
     setIsAboutOpen,
     isCommandPaletteOpen,
     setIsCommandPaletteOpen,
-    mapFilter,
-    setMapFilter,
     isAutoTuneReviewOpen,
     setIsAutoTuneReviewOpen,
     mapPropsModal,
@@ -310,6 +310,8 @@ export const App: React.FC = () => {
     notify,
     isScanning,
     scanProgress,
+    scanError,
+    hasScannedRom,
     scannerSensitivity,
     setScannerSensitivity,
     detectedCandidates,
@@ -457,6 +459,7 @@ export const App: React.FC = () => {
     handleLoadCandidate,
     handleLayoutChange,
     handleRevertToOriginal,
+    isLoadingDefinitions,
   } = docActions;
 
   const {
@@ -681,6 +684,15 @@ export const App: React.FC = () => {
           mapTree={mapTree}
           selectedMapId={selectedMapId}
           detectedCandidates={detectedCandidates}
+          isRestoringSession={isRestoringSession}
+          isLoadingDefinitions={isLoadingDefinitions}
+          isScanning={isScanning}
+          scanProgress={scanProgress}
+          scanError={scanError}
+          hasScannedRom={hasScannedRom}
+          onSmartImport={() => smartImportFileInputRef.current?.click()}
+          onImportDefinition={() => importDefInputRef.current?.click()}
+          onRunScanner={() => void handleRunScanner()}
           EXPLORER_MIN_W={EXPLORER_MIN_W}
           EXPLORER_DEFAULT_W={EXPLORER_DEFAULT_W}
           EXPLORER_COLLAPSE_THRESHOLD={EXPLORER_COLLAPSE_THRESHOLD}

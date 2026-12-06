@@ -53,9 +53,9 @@ pub struct BlindTable {
     /// Cell width and byte order.
     pub cell_bits: u16,
     pub little_endian: bool,
-    /// Row stride in bits, `0` meaning packed. Always `0` here: the blind
-    /// detectors only find contiguous tables. Present so the value round-trips
-    /// through the same XDF writer the definition path uses.
+    /// Row stride in bits, `0` meaning contiguous / packed, or non-zero when
+    /// compound/interleaved splits emit strided views. Present so values
+    /// round-trip through the unified XDF and native definition paths.
     pub major_stride_bits: i32,
     pub minor_stride_bits: i32,
     /// Smallest and largest raw cell value.
@@ -84,6 +84,9 @@ pub struct BlindTable {
     pub detector_source: String,
     #[serde(default)]
     pub is_flat: bool,
+    /// Unbounded composite ranking score in [0.0, +inf) used to order Blind V3
+    /// table candidates (not normalized to [0, 1]; threshold checks use
+    /// explicit viability floors rather than treating this field as a probability).
     #[serde(default)]
     pub quality_score: f64,
 }

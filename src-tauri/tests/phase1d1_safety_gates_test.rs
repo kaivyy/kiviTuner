@@ -213,10 +213,10 @@ async fn real_corpus_k64_and_suzuki_variant_gates_block_mismatches_and_allow_exa
     let Some(db_root) = optional_ecu_master_db() else {
         return;
     };
-    let k64_dir = db_root.join("01_MOTORCYCLES/HONDA/SPORT_CBR250RR");
+    let k64_dir = db_root.join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR");
     if k64_dir.exists() {
         let n01_bin = std::fs::read(k64_dir.join("38770-K64-N01.bin")).unwrap();
-        let n04_bin = std::fs::read(k64_dir.join("CBR250RR-38770-K64-N04_BIN.bin")).unwrap();
+        let n04_bin = std::fs::read(db_root.join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin")).unwrap();
         let n04_xdf = String::from_utf8_lossy(
             &std::fs::read(k64_dir.join("CBR250RR_38770-K64-N04_PUBLIC_v1.xdf")).unwrap(),
         )

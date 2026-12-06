@@ -166,18 +166,18 @@ impl SgoContainer {
         if idx_ident + 281 > data.len() {
             return Err("SGO idx_ident out of bounds".to_string());
         }
-        let part_number: String = data[idx_ident..idx_ident + 260]
-            .iter()
-            .map(|&b| b ^ 0xFF)
-            .take_while(|&b| b != 0)
-            .map(|b| b as char)
-            .collect();
-        let sw_version: String = data[idx_ident + 260..idx_ident + 265]
-            .iter()
-            .map(|&b| b ^ 0xFF)
-            .take_while(|&b| b != 0)
-            .map(|b| b as char)
-            .collect();
+        let decode_sgo_ascii = |slice: &[u8]| -> String {
+            slice
+                .iter()
+                .map(|&b| b ^ 0xFF)
+                .take_while(|&b| b != 0 && b != 0xFF)
+                .map(|b| b as char)
+                .collect::<String>()
+                .trim()
+                .to_string()
+        };
+        let part_number = decode_sgo_ascii(&data[idx_ident..idx_ident + 260]);
+        let sw_version = decode_sgo_ascii(&data[idx_ident + 260..idx_ident + 265]);
         let baud_rate = u32::from_le_bytes([
             data[idx_ident + 265],
             data[idx_ident + 266],
@@ -203,8 +203,42 @@ impl SgoContainer {
             data[idx_ident + 280],
         ]) as usize;
 
+        // Detect real ODIS v2 tail block-offset directory pointed to by 0x2D (`end_of_blocks`):
+        // `[n_blocks: u32_le, off_0: u32_le, ..., off_{n-1}: u32_le]`.
+        let odis_block_offsets: Option<Vec<usize>> = if end_of_blocks > 0x39
+            && end_of_blocks + 4 <= data.len()
+        {
+            let tbl_cnt = u32::from_le_bytes([
+                data[end_of_blocks],
+                data[end_of_blocks + 1],
+                data[end_of_blocks + 2],
+                data[end_of_blocks + 3],
+            ]) as usize;
+            if (1..=4096).contains(&tbl_cnt) && end_of_blocks + 4 + tbl_cnt * 4 <= data.len() {
+                let offs: Vec<usize> = (0..tbl_cnt)
+                    .map(|i| {
+                        let p = end_of_blocks + 4 + i * 4;
+                        u32::from_le_bytes([data[p], data[p + 1], data[p + 2], data[p + 3]]) as usize
+                    })
+                    .collect();
+                let valid_seq = offs
+                    .iter()
+                    .all(|&o| o >= 0x39 && o + 0x19 <= end_of_blocks)
+                    && offs.windows(2).all(|w| w[0] < w[1]);
+                if valid_seq {
+                    Some(offs)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
         let mut sa2_bytecode = Vec::new();
-        if meta_start + 4 <= data.len() {
+        if odis_block_offsets.is_none() && meta_start + 4 <= data.len() {
             let meta_len = u32::from_le_bytes([
                 data[meta_start],
                 data[meta_start + 1],
@@ -220,14 +254,12 @@ impl SgoContainer {
             ((slice[0] as u32) << 16) | ((slice[1] as u32) << 8) | (slice[2] as u32)
         };
 
-        let mut blocks = Vec::with_capacity(n_data);
-        let mut b_idx = 0x39usize;
-        for _ in 0..n_data {
-            if b_idx >= end_of_blocks || b_idx + 0x19 > data.len() {
-                break;
+        let decode_sgo_block = |b_idx: usize| -> Result<(SgoExtractedBlock, usize), String> {
+            if b_idx + 0x19 > data.len() {
+                return Err("SGO truncated inside block header".to_string());
             }
             let hdr = &data[b_idx..b_idx + 0x19];
-            let block_address = read_u24_be(&hdr[0..3]);
+            let mut block_address = read_u24_be(&hdr[0..3]);
             let crypt_mode = hdr[3];
             let expected_decompressed_len = read_u24_be(&hdr[4..7]);
             let erase_start = read_u24_be(&hdr[9..12]);
@@ -244,6 +276,46 @@ impl SgoContainer {
             let xff: Vec<u8> = blob.iter().map(|&b| b ^ 0xFF).collect();
             let decoded = if xff.starts_with(b"\x1A\x01") {
                 crate::bcb::bcb_decompress(&xff).map_err(|e| e.to_string())?
+            } else if let Some(bcb_pos) = xff
+                .get(..xff.len().min(1024))
+                .filter(|head| {
+                    head.starts_with(b"[SOURCE]") || head.windows(8).any(|w| w == b"[FORMAT]")
+                })
+                .and_then(|head| head.windows(2).position(|w| w == [0x1A, 0x01]))
+            {
+                if let Ok(ini) = std::str::from_utf8(&xff[..bcb_pos]) {
+                    let mut lines = ini.lines();
+                    while let Some(ln) = lines.next() {
+                        if ln.trim() == "[START_ADDRESS]" {
+                            if let Some(hex_ln) = lines.next() {
+                                if let Ok(full_start) = u32::from_str_radix(
+                                    hex_ln.trim().trim_start_matches("0x"),
+                                    16,
+                                ) {
+                                    if (full_start & 0x00FF_FFFF) == block_address
+                                        || block_address == 0
+                                    {
+                                        block_address = full_start;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                crate::bcb::bcb_decompress(&xff[bcb_pos..]).or_else(|plain_err| {
+                    let bcb_slice = &xff[bcb_pos..];
+                    for key in KNOWN_SGO_KEYS {
+                        let mut cand = Vec::with_capacity(bcb_slice.len());
+                        cand.extend_from_slice(&bcb_slice[..2]);
+                        for (i, &b) in bcb_slice[2..].iter().enumerate() {
+                            cand.push(b ^ key[i % key.len()]);
+                        }
+                        if let Ok(decompressed) = crate::bcb::bcb_decompress(&cand) {
+                            return Ok(decompressed);
+                        }
+                    }
+                    Err(plain_err)
+                }).map_err(|e| e.to_string())?
             } else if let Some(key) = KNOWN_SGO_KEYS.iter().find(|k| {
                 blob.len() >= 2 && (blob[0] ^ k[0]) == 0x1A && (blob[1] ^ k[1 % k.len()]) == 0x01
             }) {
@@ -264,18 +336,39 @@ impl SgoContainer {
                 xff
             };
 
-            blocks.push(SgoExtractedBlock {
-                block_address,
-                crypt_mode,
-                expected_decompressed_len,
-                erase_start,
-                erase_end,
-                prog_start,
-                prog_end,
-                data: decoded,
-            });
+            Ok((
+                SgoExtractedBlock {
+                    block_address,
+                    crypt_mode,
+                    expected_decompressed_len,
+                    erase_start,
+                    erase_end,
+                    prog_start,
+                    prog_end,
+                    data: decoded,
+                },
+                b_idx + 0x19 + blob_len,
+            ))
+        };
 
-            b_idx += 0x19 + blob_len;
+        let mut blocks = Vec::new();
+        if let Some(offs) = odis_block_offsets {
+            blocks.reserve(offs.len());
+            for off in offs {
+                let (blk, _) = decode_sgo_block(off)?;
+                blocks.push(blk);
+            }
+        } else {
+            blocks.reserve(n_data);
+            let mut b_idx = 0x39usize;
+            for _ in 0..n_data {
+                if b_idx >= end_of_blocks || b_idx + 0x19 > data.len() {
+                    break;
+                }
+                let (blk, next_idx) = decode_sgo_block(b_idx)?;
+                blocks.push(blk);
+                b_idx = next_idx;
+            }
         }
 
         Ok(SgoContainer {

@@ -195,12 +195,8 @@ fn is_blank_512(chunk: &[u8]) -> bool {
         return true;
     }
     let first = chunk[0];
-    if (first == 0xFF || first == 0x00 || first == 0xC3)
+    (first == 0xFF || first == 0x00 || first == 0xC3)
         && chunk.iter().all(|&b| b == first)
-    {
-        return true;
-    }
-    false
 }
 
 /// Computes contiguous non-blank executable-code search windows across the image.

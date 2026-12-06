@@ -3,9 +3,12 @@
 //! compact micro-table filtering, and Suzuki RH850 axis/semantic enrichment.
 
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 use std::time::Instant;
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::types::{DType, Endian};
 use kivi_scanner::blind_automap::{
     blind_v2_candidates_to_tables, enrich_blind_axis_scaling, BlindAxis, BlindTable,
@@ -23,26 +26,34 @@ use kivi_scanner::scorer::score_and_pair_with_min_confidence;
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 
 fn ecu_master_path(rel: &str) -> Option<std::path::PathBuf> {
-    std::env::var("ECU_MASTER_DB")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(|root| Path::new(&root).join(rel))
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(root) => Some(require_corpus_file(&root, rel)),
+        CorpusResolution::NotConfigured => None,
+    }
 }
 
 #[test]
 fn real_suzuki_32990_48l20_eu_full_blind_accuracy_ranking_and_classification() {
     let Some(rom_48l20) = ecu_master_path("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin") else {
-        eprintln!("SKIP: ECU_MASTER_DB not set");
+        println!(
+            "{}",
+            CorpusRunSummary {
+                state: CorpusTestState::NotRunExternalCorpus,
+                expected: 1,
+                discovered: 0,
+                valid: 0,
+                executed: 0,
+                skipped: 0,
+                failed: 0,
+                missing: 0,
+                duplicate_rows_skipped: 0,
+            }
+            .format_line("blind_32990_48l20_eu")
+        );
         return;
     };
-    let Some(xdf_48l20) = ecu_master_path("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf") else {
-        return;
-    };
-    if !rom_48l20.exists() || !xdf_48l20.exists() {
-        eprintln!("SKIP: 32990-48L20-EU pair not found on disk");
-        return;
-    }
+    let xdf_48l20 = ecu_master_path("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf")
+        .expect("INVALID_FIXTURE: xdf path missing after confirmed ECU_MASTER_DB");
 
     let rom = std::fs::read(&rom_48l20).expect("read 32990-48L20-EU.bin");
     let xdf_xml = std::fs::read_to_string(&xdf_48l20).expect("read 32990-48L20-EU.xdf");

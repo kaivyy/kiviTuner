@@ -62,11 +62,33 @@ export const SplitResizeHandle: React.FC<SplitResizeHandleProps> = ({
       setDragging(true);
       callbacksRef.current.onDragStart?.();
 
+      let pendingMove: { x: number; y: number } | null = null;
+      let moveRafId: number | null = null;
+      const flushMove = () => {
+        moveRafId = null;
+        if (!pendingMove) return;
+        const { x, y } = pendingMove;
+        pendingMove = null;
+        callbacksRef.current.onDragMove(x, y);
+      };
+
       const onMove = (ev: PointerEvent) => {
-        callbacksRef.current.onDragMove(ev.clientX, ev.clientY);
+        pendingMove = { x: ev.clientX, y: ev.clientY };
+        if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+          if (moveRafId === null) {
+            moveRafId = window.requestAnimationFrame(flushMove);
+          }
+        } else {
+          flushMove();
+        }
       };
 
       const finish = () => {
+        if (moveRafId !== null && typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+          window.cancelAnimationFrame(moveRafId);
+        }
+        moveRafId = null;
+        flushMove();
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', finish);
         window.removeEventListener('pointercancel', finish);

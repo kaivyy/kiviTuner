@@ -499,7 +499,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
         await useMapStore.getState().verifyChecksum();
         setLastScannedRev(useMapStore.getState().romRevision);
       }
-      onInfo(`${plugin.file_name} (${action}): ${res.status.toUpperCase()} — ${res.message}`);
+      onInfo(`${plugin.file_name} (${action}): ${res.status.toUpperCase()}: ${res.message}`);
     });
 
   const isBusy = busy || localBusy;
@@ -849,7 +849,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
                         </div>
                       </div>
                       <div className="text-kiviMuted">
-                        {pl.description_hint ? `${pl.description_hint} — ` : ''}
+                        {pl.description_hint ? `${pl.description_hint}: ` : ''}
                         {pl.compat_reason}
                       </div>
                     </div>

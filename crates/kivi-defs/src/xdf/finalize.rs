@@ -490,6 +490,7 @@ pub(super) fn finalize_table(
         },
         inline_lookup: table.inline_lookup,
         disable_arbitrary_input: table.disable_arbitrary_input,
+        ..Default::default()
     })
 }
 
@@ -1049,7 +1050,7 @@ pub fn definitions_to_workspace_maps(defs: &Definitions) -> Vec<MapDef> {
             use_low_range: c.use_low_range,
             use_high_range: c.use_high_range,
             da_link_id: c.da_link_id.clone(),
-            origin: Some("definition".to_string()),
+            origin: c.origin.clone().or_else(|| Some("definition".to_string())),
             base_flags: c.base_flags,
             read_only: c.read_only,
             vis_level: c.vis_level,
@@ -1078,7 +1079,7 @@ pub fn definitions_to_workspace_maps(defs: &Definitions) -> Vec<MapDef> {
             unique_id: f.unique_id.clone(),
             kind: MapKind::Flag,
             bit_mask: Some(f.mask),
-            origin: Some("definition".to_string()),
+            origin: f.origin.clone().or_else(|| Some("definition".to_string())),
             base_flags: f.base_flags,
             read_only: f.read_only,
             vis_level: f.vis_level,
@@ -1120,6 +1121,7 @@ pub fn maps_to_definitions(maps: Vec<MapDef>) -> Definitions {
                 use_low_range: m.use_low_range,
                 use_high_range: m.use_high_range,
                 math_vars: m.math_vars,
+                origin: m.origin,
             }),
             MapKind::Flag => defs.flags.push(FlagDef {
                 id: m.id,
@@ -1133,6 +1135,7 @@ pub fn maps_to_definitions(maps: Vec<MapDef>) -> Definitions {
                 base_flags: m.base_flags,
                 read_only: m.read_only,
                 vis_level: m.vis_level,
+                origin: m.origin,
             }),
             MapKind::Table | MapKind::Function => defs.maps.push(m),
         }

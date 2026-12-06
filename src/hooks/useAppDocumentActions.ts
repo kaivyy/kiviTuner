@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   CellDisplayMode,
   HeatmapTableHandle,
@@ -18,12 +18,17 @@ import {
   buildCalibrationReportMarkdown,
   downloadTextFile,
   exportDefinitions,
+  extractKiviJsonMaps,
   saveRomBytesToDisk,
   serializeMapToCsv,
 } from '../lib/exportHelpers';
 import type { DetailedContentVerdict } from '../lib/pairVerifyLocal';
 import type { IdentityVerification } from '../lib/romIdentityLocal';
-import type { SmartBatchImportOutcome, SmartImportFileInput } from '../lib/smartImport';
+import {
+  extractOutcomeCompatibilityReport,
+  type SmartBatchImportOutcome,
+  type SmartImportFileInput,
+} from '../lib/smartImport';
 import {
   bridgeExportEcuIni,
   bridgeExportKpAr,
@@ -114,6 +119,8 @@ export interface UseAppDocumentActionsParams {
   >;
   setIsScanning: React.Dispatch<React.SetStateAction<boolean>>;
   setScanProgress: React.Dispatch<React.SetStateAction<ScanProgressEvent | null>>;
+  setScanError?: React.Dispatch<React.SetStateAction<string | null>>;
+  setHasScannedRom?: React.Dispatch<React.SetStateAction<boolean>>;
   setDetectedCandidates: React.Dispatch<React.SetStateAction<DetectedMapCandidate[]>>;
   setIsWindowScanning: React.Dispatch<React.SetStateAction<boolean>>;
   setWindowScanError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -198,6 +205,8 @@ export function useAppDocumentActions({
   setMapPropsModal,
   setIsScanning,
   setScanProgress,
+  setScanError,
+  setHasScannedRom,
   setDetectedCandidates,
   setIsWindowScanning,
   setWindowScanError,
@@ -236,6 +245,8 @@ export function useAppDocumentActions({
   revertMapToOriginal,
   exportDatalogCsv,
 }: UseAppDocumentActionsParams) {
+  const [isLoadingDefinitions, setIsLoadingDefinitions] = useState(false);
+
   const handleApplySmartImportOutcome = useCallback(
     async (outcome: SmartBatchImportOutcome, inputs: SmartImportFileInput[]) => {
       if (outcome.loaded_datalog && outcome.localDatalogCsv) {
@@ -243,11 +254,7 @@ export function useAppDocumentActions({
       }
 
       if (outcome.awaiting_confirmation) {
-        const compatReport =
-          outcome.compatibility_report ??
-          outcome.xdf_details?.compatibility_report ??
-          outcome.inspections.find((insp) => insp.compatibility_report)?.compatibility_report ??
-          null;
+        const compatReport = extractOutcomeCompatibilityReport(outcome);
         setPendingSmartConfirm({
           inputs,
           fileName: outcome.password_required_file_name ?? outcome.mismatch_file_name,
@@ -282,10 +289,13 @@ export function useAppDocumentActions({
         setLayoutPreset('memory_map');
       }
 
+      const uniqueWarnings = Array.from(
+        new Set(outcome.warnings.map((w) => w.trim()).filter((w) => w.length > 0))
+      );
       if (outcome.errors.length > 0) {
-        notify(outcome.errors.join(' | '), 'warning');
-      } else if (outcome.warnings.length > 0) {
-        notify(outcome.warnings[0], 'warning');
+        notify([...outcome.errors, ...uniqueWarnings].join(' | '), 'warning');
+      } else if (uniqueWarnings.length > 0) {
+        notify(uniqueWarnings.join(' | '), 'warning');
       } else {
         const parts: string[] = [];
         if (outcome.loaded_rom) parts.push('ROM');
@@ -307,6 +317,7 @@ export function useAppDocumentActions({
     async (inputs: SmartImportFileInput[]) => {
       if (inputs.length === 0) return;
       const seq = ++smartImportSeqRef.current;
+      setIsLoadingDefinitions(true);
       try {
         const outcome = await importSmartFiles(inputs);
         if (seq !== smartImportSeqRef.current) return;
@@ -317,6 +328,8 @@ export function useAppDocumentActions({
           `Smart Import failed: ${err instanceof Error ? err.message : String(err)}`,
           'warning'
         );
+      } finally {
+        if (seq === smartImportSeqRef.current) setIsLoadingDefinitions(false);
       }
     },
     [importSmartFiles, handleApplySmartImportOutcome, notify]
@@ -512,6 +525,7 @@ export function useAppDocumentActions({
     const file = e.target.files?.[0];
     if (!file) return;
     const revBefore = useMapStore.getState().romRevision;
+    setIsLoadingDefinitions(true);
     try {
       const text = await file.text();
       const ok = await importKiviProject(text);
@@ -526,6 +540,7 @@ export function useAppDocumentActions({
     } catch (err) {
       notify(`Failed to load .kiviproj: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      setIsLoadingDefinitions(false);
       e.target.value = '';
     }
   };
@@ -533,6 +548,7 @@ export function useAppDocumentActions({
   const handleImportDefFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setIsLoadingDefinitions(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
       if (file.name.toLowerCase().endsWith('.xdf')) {
@@ -543,8 +559,8 @@ export function useAppDocumentActions({
       if (file.name.toLowerCase().endsWith('.xml')) {
         await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
       } else {
-        const parsed = JSON.parse(text) as MapDef[] | { maps?: MapDef[] };
-        const incoming = Array.isArray(parsed) ? parsed : Array.isArray(parsed.maps) ? parsed.maps : [];
+        const parsed = JSON.parse(text) as unknown;
+        const incoming = extractKiviJsonMaps(parsed);
         if (incoming.length === 0) {
           notify('No map definitions found in JSON file.');
           return;
@@ -556,6 +572,7 @@ export function useAppDocumentActions({
     } catch (err) {
       notify(`Definition import failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
+      setIsLoadingDefinitions(false);
       e.target.value = '';
     }
   };
@@ -806,6 +823,8 @@ export function useAppDocumentActions({
     setMapPropsModal,
     setIsScanning,
     setScanProgress,
+    setScanError,
+    setHasScannedRom,
     setDetectedCandidates,
     setIsWindowScanning,
     setWindowScanError,
@@ -1008,5 +1027,6 @@ export function useAppDocumentActions({
     handleRevertToOriginal,
     handleOpenRecentRom,
     runTableAction,
+    isLoadingDefinitions,
   };
 }

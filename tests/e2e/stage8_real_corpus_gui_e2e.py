@@ -58,18 +58,21 @@ def sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def run_stage8(dist_dir: Path, corpus_root: Path) -> int:
-    if not corpus_root.exists():
-        print(f"NOT_RUN_EXTERNAL_CORPUS: {corpus_root} absent")
+def run_stage8(dist_dir: Path, corpus_root: Path | None) -> int:
+    if corpus_root is None:
+        print("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB not configured")
         return 0
+    if not corpus_root.exists():
+        print(f"BLOCKED_ENVIRONMENT: configured ECU_MASTER_DB missing at {corpus_root}", file=sys.stderr)
+        return 2
     if not dist_dir.is_dir():
         print(f"ERROR: dist directory not found: {dist_dir}", file=sys.stderr)
         return 2
 
-    k64_bin = corpus_root / "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin"
-    k64_xdf = corpus_root / "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf"
-    gm_bin = corpus_root / "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/2002 Chevrolet Silverado Truck Manual LM7 5.3 Litre (12212156).bin"
-    gm_xdf = corpus_root / "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/OS12212156 - 2002 512kB PCM - v6 - no password.xdf"
+    k64_bin = corpus_root / "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin"
+    k64_xdf = corpus_root / "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf"
+    gm_bin = corpus_root / "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2002_Chevrolet_Silverado_Truck_Manual_LM7_5.bin"
+    gm_xdf = corpus_root / "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/OS12212156 - 2002 512kB PCM - v6 - no password.xdf"
 
     for p in (k64_bin, k64_xdf, gm_bin, gm_xdf):
         if not p.is_file():

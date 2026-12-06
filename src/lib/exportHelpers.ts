@@ -167,6 +167,33 @@ function escapeXml(value: string): string {
     .replace(/"/g, '&quot;');
 }
 
+export function extractKiviJsonMaps(parsed: unknown): MapDef[] {
+  if (Array.isArray(parsed)) {
+    return parsed as MapDef[];
+  }
+  if (!parsed || typeof parsed !== 'object') {
+    return [];
+  }
+  const obj = parsed as { workspace_maps?: unknown; maps?: unknown };
+  if (Array.isArray(obj.workspace_maps) && obj.workspace_maps.length > 0) {
+    return obj.workspace_maps as MapDef[];
+  }
+  if (Array.isArray(obj.maps)) {
+    const first = obj.maps[0] as { map_def?: unknown } | undefined;
+    if (first && typeof first === 'object' && 'map_def' in first && first.map_def) {
+      return obj.maps
+        .map((entry) =>
+          entry && typeof entry === 'object' && 'map_def' in entry
+            ? ((entry as { map_def?: MapDef }).map_def ?? null)
+            : null
+        )
+        .filter((m): m is MapDef => m !== null);
+    }
+    return obj.maps as MapDef[];
+  }
+  return [];
+}
+
 export function exportDefinitions(
   maps: MapDef[],
   format: 'xdf' | 'json' | 'ini' | 'kp' | 'xml',
@@ -179,7 +206,16 @@ export function exportDefinitions(
 ): { content: string; filename: string; mime: string } {
   if (format === 'json') {
     return {
-      content: JSON.stringify({ version: 1, maps }, null, 2),
+      content: JSON.stringify(
+        {
+          format_id: 'kivi_native_definition',
+          schemaVersion: 2,
+          version: 2,
+          maps,
+        },
+        null,
+        2
+      ),
       filename: 'definitions.kivi.json',
       mime: 'application/json',
     };
@@ -371,10 +407,9 @@ export function exportDefinitions(
       const bits = xdfBitSize(m.dtype);
       const flags = xdfTypeFlags(m.dtype, m.endian, Boolean(m.column_major));
       const baseFlags = (m.base_flags ?? 0) | (m.read_only ? 0x02 : 0);
-      const metaAttrs = [
-        baseFlags ? ` baseflags="0x${baseFlags.toString(16)}"` : '',
-        m.vis_level ? ` vislevel="${m.vis_level}"` : '',
-      ].join('');
+      const extendedMetaTags: string[] = [];
+      if (baseFlags) extendedMetaTags.push(`    <baseflags>0x${baseFlags.toString(16)}</baseflags>`);
+      if (m.vis_level) extendedMetaTags.push(`    <vislevel>${m.vis_level}</vislevel>`);
       const metaTags: string[] = [];
       if (m.fine_step !== null && m.fine_step !== undefined) metaTags.push(`      <finestep>${m.fine_step}</finestep>`);
       if (m.coarse_step !== null && m.coarse_step !== undefined) metaTags.push(`      <coarsestep>${m.coarse_step}</coarsestep>`);
@@ -382,8 +417,9 @@ export function exportDefinitions(
       if (m.unit_type !== null && m.unit_type !== undefined) metaTags.push(`      <unittype>${m.unit_type}</unittype>`);
       if (m.kind === 'flag') {
         return [
-          `  <XDFFLAG uniqueid="${escapeXml(m.unique_id || `0x${(0x800 + idx).toString(16)}`)}"${metaAttrs}>`,
+          `  <XDFFLAG uniqueid="${escapeXml(m.unique_id || `0x${(0x800 + idx).toString(16)}`)}">`,
           `    <title>${escapeXml(m.name)}</title>`,
+          ...extendedMetaTags,
           `    <CATEGORYMEM index="0" category="${catMem}" />`,
           `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
           `    <mask>0x${(m.bit_mask ?? 1).toString(16)}</mask>`,
@@ -395,8 +431,9 @@ export function exportDefinitions(
           ? [`    <VALUELOOKUPREF id="${escapeXml(m.lookup_ref_id)}" flags="0x${(0x01 | (m.disable_arbitrary_input ? 0x04 : 0)).toString(16)}" />`]
           : [];
         return [
-          `  <XDFCONSTANT uniqueid="${escapeXml(m.unique_id || `0x${(0x100 + idx).toString(16)}`)}"${metaAttrs}>`,
+          `  <XDFCONSTANT uniqueid="${escapeXml(m.unique_id || `0x${(0x100 + idx).toString(16)}`)}">`,
           `    <title>${escapeXml(m.name)}</title>`,
+          ...extendedMetaTags,
           ...(m.description ? [`    <description>${escapeXml(m.description)}</description>`] : []),
           `    <CATEGORYMEM index="0" category="${catMem}" />`,
           `    <EMBEDDEDDATA mmedtypeflags="0x${flags.toString(16)}" mmedaddress="0x${m.address.toString(16)}" mmedelementsizebits="${bits}" />`,
@@ -413,8 +450,9 @@ export function exportDefinitions(
         m.minor_stride_bits ? ` mmedminorstridebits="${m.minor_stride_bits}"` : '',
       ].join('');
       const parts = [
-        `  <XDFTABLE uniqueid="${escapeXml(m.unique_id || `0x${m.address.toString(16)}`)}" flags="0x0"${metaAttrs}>`,
+        `  <XDFTABLE uniqueid="${escapeXml(m.unique_id || `0x${m.address.toString(16)}`)}" flags="0x0">`,
         `    <title>${escapeXml(m.name)}</title>`,
+        ...extendedMetaTags,
         ...(m.description ? [`    <description>${escapeXml(m.description)}</description>`] : []),
         `    <CATEGORYMEM index="0" category="${catMem}" />`,
         ...(m.da_link_id && m.da_link_id.trim()
@@ -470,7 +508,7 @@ export function exportDefinitions(
 
   const xdf = [
     `<!-- Written by kiviTuner -->`,
-    `<XDFFORMAT version="1.80">`,
+    `<XDFFORMAT version="1.70">`,
     `  <XDFHEADER${hdrAttrs}>`,
     `    <deftitle>${escapeXml(xdfMeta?.header?.title || 'kiviTuner Export')}</deftitle>`,
     ...(xdfMeta?.header?.author ? [`    <author>${escapeXml(xdfMeta.header.author)}</author>`] : []),

@@ -15,6 +15,9 @@ use kivi_defs::xdf::{
 use kivi_formats::ols_export::export_ols_project;
 use kivi_formats::ols_project::{parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage};
 use kivi_scanner::a2l_parse::parse_a2l;
+use kivi_scanner::a2l_export::{
+    build_ols_snapshot_loss_report, export_draft_to_xdf, export_limited_a2l_draft,
+};
 use kivi_scanner::blind_v3::{
     blind_candidate_identity_key, discover_blind_v3, validate_blind_review_record,
     BlindAutoCoreReport, BlindCandidateReviewDecision, BlindCandidateReviewRecord,
@@ -22,14 +25,25 @@ use kivi_scanner::blind_v3::{
 };
 use kivi_scanner::confidence_provenance::EvidenceOrigin;
 use kivi_scanner::damos_parse::parse_damos;
+use kivi_scanner::definition_generator::{
+    generate_definition_draft_from_blind_v3, sync_document_workspace_maps,
+    validate_maturity_transition, DefinitionMaturityState, ExportLossReport,
+    KiviNativeDefinitionDocument, MaturityTransitionBasis,
+};
+use kivi_scanner::definition_verifier::{
+    apply_offline_verification, verify_definition_document_offline, DefinitionVerificationReport,
+};
+use kivi_scanner::map_confirmation::MapConfirmationOutcome;
+use kivi_scanner::telemetry_corroboration::{
+    corroborate_definition_with_recorded_telemetry, TelemetryCorroborationInput,
+    TelemetryCorroborationReport,
+};
 use kivi_scanner::rule_distiller::{
     a2l_to_definitions, damos_to_definitions, distill_rules_from_definitions, kp_to_definitions,
     load_merged_v3_db_with_diagnostics, merge_classifier_dbs, summarize_classifier_db,
     DistillOptions, DistillReport, RulepackSummary,
 };
-use kivi_scanner::xdf_export::{
-    blind_v3_to_definitions, export_blind_v3_xdf_xml, BlindXdfExportChecksum,
-};
+use kivi_scanner::xdf_export::{blind_v3_to_definitions, BlindXdfExportChecksum};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -70,6 +84,8 @@ pub struct BlindAutoWorkspaceReport {
 pub enum BlindExportFormat {
     Xdf,
     Ols,
+    KiviJson,
+    A2lDraft,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +94,8 @@ pub struct BlindExportOutput {
     pub filename_hint: String,
     pub text_payload: Option<String>,
     pub bytes: Option<Vec<u8>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loss_report: Option<ExportLossReport>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,11 +300,12 @@ fn oem_reports_to_xdf_checksums(reports: &[OemChecksumReport]) -> Vec<BlindXdfEx
     out
 }
 
-pub fn export_blind_v3_definition_inner(
+pub fn export_blind_v3_definition_with_reviews_inner(
     report: &BlindAutoWorkspaceReport,
     format: BlindExportFormat,
     title: Option<&str>,
     rom: &[u8],
+    reviews: &[BlindCandidateReviewRecord],
 ) -> Result<BlindExportOutput, String> {
     let label = title
         .map(str::trim)
@@ -302,24 +321,71 @@ pub fn export_blind_v3_definition_inner(
     match format {
         BlindExportFormat::Xdf => {
             let checksums = oem_reports_to_xdf_checksums(&report.checksum_summary.oem_reports);
-            let xml = export_blind_v3_xdf_xml(
-                &label,
-                &report.core.tables,
-                &report.core.limiters,
-                &report.core.dtc_tables,
-                &checksums,
+            let draft_doc = generate_definition_draft_from_blind_v3(
+                &report.core,
+                rom,
+                reviews,
+                Some(&label),
             );
+            let (xml, loss_report) = export_draft_to_xdf(&draft_doc, &checksums);
             Ok(BlindExportOutput {
                 format,
                 filename_hint: format!("{safe_stem}.xdf"),
                 text_payload: Some(xml),
                 bytes: None,
+                loss_report: Some(loss_report),
+            })
+        }
+        BlindExportFormat::KiviJson => {
+            let draft_doc = generate_definition_draft_from_blind_v3(
+                &report.core,
+                rom,
+                reviews,
+                Some(&label),
+            );
+            let json = serde_json::to_string_pretty(&draft_doc)
+                .map_err(|e| format!("Failed to serialize .kivi.json draft: {e}"))?;
+            let loss_report = ExportLossReport {
+                target_format: "kivi_json".to_string(),
+                exported_map_count: draft_doc.maps.len(),
+                dropped_or_downgraded_count: 0,
+                is_lossless: true,
+                items: Vec::new(),
+            };
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.kivi.json"),
+                text_payload: Some(json),
+                bytes: None,
+                loss_report: Some(loss_report),
+            })
+        }
+        BlindExportFormat::A2lDraft => {
+            let draft_doc = generate_definition_draft_from_blind_v3(
+                &report.core,
+                rom,
+                reviews,
+                Some(&label),
+            );
+            let (a2l, loss_report) = export_limited_a2l_draft(&draft_doc);
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.a2l"),
+                text_payload: Some(a2l),
+                bytes: None,
+                loss_report: Some(loss_report),
             })
         }
         BlindExportFormat::Ols => {
             if rom.is_empty() {
                 return Err("No binary loaded for .ols snapshot export".to_string());
             }
+            let draft_doc = generate_definition_draft_from_blind_v3(
+                &report.core,
+                rom,
+                reviews,
+                Some(&label),
+            );
             let proj = OlsProject {
                 header: OlsHeader {
                     magic: 0x0B,
@@ -349,14 +415,25 @@ pub fn export_blind_v3_definition_inner(
                 warnings: Vec::new(),
             };
             let bytes = export_ols_project(&proj)?;
+            let loss_report = build_ols_snapshot_loss_report(&draft_doc);
             Ok(BlindExportOutput {
                 format,
                 filename_hint: format!("{safe_stem}.ols"),
                 text_payload: None,
                 bytes: Some(bytes),
+                loss_report: Some(loss_report),
             })
         }
     }
+}
+
+pub fn export_blind_v3_definition_inner(
+    report: &BlindAutoWorkspaceReport,
+    format: BlindExportFormat,
+    title: Option<&str>,
+    rom: &[u8],
+) -> Result<BlindExportOutput, String> {
+    export_blind_v3_definition_with_reviews_inner(report, format, title, rom, &[])
 }
 
 pub fn load_blind_v3_into_workspace_inner(
@@ -391,28 +468,40 @@ pub fn load_blind_v3_into_workspace_inner(
     hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     let mut ws_maps = definitions_to_workspace_maps(&defs);
     hydrate_maps_axes_from_rom(&mut ws_maps, mem.as_slice());
+    let rom_sha = mem.hashes().sha256.clone();
+    let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+        format!("blind_v3:{}", &rom_sha[..12.min(rom_sha.len())]),
+        "Blind Auto V3",
+        "blind_v3",
+        Some(rom_sha),
+        false,
+    );
 
     let added = if replace_existing {
-        let count = ws_maps.len();
-        *maps_guard = ws_maps;
+        let reconciled = super::rom::reconcile_maps_with_source(
+            Vec::new(),
+            ws_maps,
+            meta,
+            Some(mem),
+            kivi_scanner::workspace_reconcile::ReconcileMode::ReplaceAll,
+        );
+        let count = reconciled.maps.len();
+        *maps_guard = reconciled.maps;
         *xdf_defs_guard = Some(defs);
         count
     } else {
-        let mut seen: std::collections::BTreeSet<(usize, usize, usize)> = maps_guard
-            .iter()
-            .map(|m| (m.address, m.rows, m.cols))
-            .collect();
-        let mut inserted = 0usize;
-        for m in ws_maps {
-            if seen.insert((m.address, m.rows, m.cols)) {
-                maps_guard.push(m);
-                inserted += 1;
-            }
-        }
+        let reconciled = super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
+            ws_maps,
+            meta,
+            Some(mem),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+        );
+        *maps_guard = reconciled.maps;
         if xdf_defs_guard.is_none() {
             *xdf_defs_guard = Some(defs);
         }
-        inserted
+        reconciled.added_count
     };
     state.bump_maps();
     Ok(added)
@@ -629,15 +718,8 @@ pub async fn blind_v3_scan_workspace_stream(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<BlindAutoWorkspaceReport, String> {
-    let (snapshot, start_rev, scan_gen) = {
-        let g = lock_or_err(&state.memory, "memory")?;
-        let mem = g.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        (
-            mem.as_slice().to_vec(),
-            state.revisions().rom_revision,
-            state.begin_scan_generation(),
-        )
-    };
+    let (snapshot, start_rev) = state.shared_rom_snapshot()?;
+    let scan_gen = state.begin_scan_generation();
     if snapshot.len() < 256 {
         return Err("ROM is too small to contain calibration tables".to_string());
     }
@@ -659,33 +741,48 @@ pub async fn blind_v3_scan_workspace_stream(
     });
     let progress = on_progress.clone();
     let app_for_worker = app.clone();
+    let pool = std::sync::Arc::clone(&state.analysis_pool);
+    let scan_seq_ref = std::sync::Arc::clone(&state.scan_generation);
 
-    let mut report = tauri::async_runtime::spawn_blocking(move || {
-        let opts = build_v3_scan_options(&req, snapshot.len(), custom_json);
-        let core = discover_blind_v3(&snapshot, &opts);
-        let live_state = app_for_worker.state::<AppState>();
-        let still_current = live_state.current_scan_generation() == scan_gen
-            && live_state.revisions().rom_revision == start_rev;
-        if still_current {
-            let _ = progress.send(super::ScanProgressEvent {
-                stage: "checksums".to_string(),
-                percent: 82,
-                message: format!(
-                    "Correlating checksums & TPROT guards ({} tables found)",
-                    core.tables.len()
-                ),
+    let worker_res = pool
+        .run_latest(&scan_seq_ref, scan_gen, None, move || {
+            let opts = build_v3_scan_options(&req, snapshot.len(), custom_json);
+            let core = discover_blind_v3(&snapshot, &opts);
+            let live_state = app_for_worker.state::<AppState>();
+            let still_current = live_state.current_scan_generation() == scan_gen
+                && live_state.revisions().rom_revision == start_rev;
+            if still_current {
+                let _ = progress.send(super::ScanProgressEvent {
+                    stage: "checksums".to_string(),
+                    percent: 82,
+                    message: format!(
+                        "Correlating checksums & TPROT guards ({} tables found)",
+                        core.tables.len()
+                    ),
+                });
+            }
+            let checksum_summary =
+                build_checksum_advisory(&snapshot, req.run_checksum_sweep.unwrap_or(true));
+            BlindAutoWorkspaceReport {
+                rom_revision: start_rev,
+                core,
+                checksum_summary,
+                is_stale: !still_current,
+            }
+        })
+        .await?;
+
+    let mut report = match worker_res {
+        Some(r) => r,
+        None => {
+            let _ = on_progress.send(super::ScanProgressEvent {
+                stage: "stale".to_string(),
+                percent: 100,
+                message: format!("Blind V3 scan superseded before starting (rev {start_rev})"),
             });
+            return Err("Blind V3 scan superseded before starting".to_string());
         }
-        let checksum_summary = build_checksum_advisory(&snapshot, req.run_checksum_sweep.unwrap_or(true));
-        BlindAutoWorkspaceReport {
-            rom_revision: start_rev,
-            core,
-            checksum_summary,
-            is_stale: !still_current,
-        }
-    })
-    .await
-    .map_err(|e| format!("Blind V3 worker failed: {e}"))?;
+    };
 
     let is_stale = report.is_stale
         || state.revisions().rom_revision != start_rev
@@ -720,7 +817,9 @@ pub fn export_blind_v3_definition_cmd(
         return Err("Blind V3 report is marked stale; re-run scan before exporting".to_string());
     }
     match format {
-        BlindExportFormat::Xdf => {
+        BlindExportFormat::Xdf | BlindExportFormat::KiviJson | BlindExportFormat::A2lDraft => {
+            let g = lock_or_err(&state.memory, "memory")?;
+            let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
             if state.revisions().rom_revision != report.rom_revision {
                 return Err(format!(
                     "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before exporting",
@@ -728,10 +827,18 @@ pub fn export_blind_v3_definition_cmd(
                     state.revisions().rom_revision
                 ));
             }
-            export_blind_v3_definition_inner(&report, format, title.as_deref(), &[])
+            let rom_slice = g.as_ref().map(|m| m.as_slice()).unwrap_or(&[]);
+            export_blind_v3_definition_with_reviews_inner(
+                &report,
+                format,
+                title.as_deref(),
+                rom_slice,
+                &reviews_guard,
+            )
         }
         BlindExportFormat::Ols => {
             let g = lock_or_err(&state.memory, "memory")?;
+            let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
             let cur_rev = state.revisions().rom_revision;
             if cur_rev != report.rom_revision {
                 return Err(format!(
@@ -740,7 +847,13 @@ pub fn export_blind_v3_definition_cmd(
                 ));
             }
             let mem = g.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-            export_blind_v3_definition_inner(&report, format, title.as_deref(), mem.as_slice())
+            export_blind_v3_definition_with_reviews_inner(
+                &report,
+                format,
+                title.as_deref(),
+                mem.as_slice(),
+                &reviews_guard,
+            )
         }
     }
 }
@@ -878,6 +991,48 @@ pub fn set_blind_candidate_review_status_inner(
         }
     }
 
+    if let Ok(mut draft_guard) = lock_or_err(
+        &state.generated_definition_draft,
+        "generated_definition_draft",
+    ) {
+        if let Some(ref mut doc) = *draft_guard {
+            if let Some(rev) = reviews_guard.iter().find(|r| r.key == key) {
+                for draft in doc.maps.iter_mut() {
+                    if draft.map_def.address == input.address
+                        && draft.map_def.rows == input.rows
+                        && draft.map_def.cols == input.cols
+                    {
+                        draft.user_notes = rev.note.clone();
+                        match rev.decision {
+                            BlindCandidateReviewDecision::Confirmed => {
+                                draft.user_edited = true;
+                                draft.maturity = validate_maturity_transition(
+                                    draft.maturity,
+                                    DefinitionMaturityState::UserReviewedDraft,
+                                    MaturityTransitionBasis::ManualUserReview,
+                                )
+                                .unwrap_or(DefinitionMaturityState::UserReviewedDraft);
+                            }
+                            BlindCandidateReviewDecision::Rejected => {
+                                draft.maturity = DefinitionMaturityState::RejectedOrConflicting;
+                            }
+                        }
+                    }
+                }
+            } else {
+                for draft in doc.maps.iter_mut() {
+                    if draft.map_def.address == input.address
+                        && draft.map_def.rows == input.rows
+                        && draft.map_def.cols == input.cols
+                    {
+                        draft.user_notes = None;
+                    }
+                }
+            }
+            sync_document_workspace_maps(doc);
+        }
+    }
+
     state.bump_maps();
     Ok(reviews_guard.clone())
 }
@@ -912,6 +1067,299 @@ pub fn get_blind_candidate_reviews_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<BlindCandidateReviewRecord>, String> {
     get_blind_candidate_reviews_inner(&state)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DefinitionDraftVerificationOutcome {
+    pub draft: KiviNativeDefinitionDocument,
+    pub report: DefinitionVerificationReport,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TelemetryCorroborationOutcome {
+    pub draft: KiviNativeDefinitionDocument,
+    pub report: TelemetryCorroborationReport,
+}
+
+/// Generates an editable schema v2 definition draft from a Blind V3 report and persists it on `AppState`.
+pub fn generate_blind_definition_draft_inner(
+    report: &BlindAutoWorkspaceReport,
+    title: Option<&str>,
+    state: &AppState,
+) -> Result<KiviNativeDefinitionDocument, String> {
+    if report.is_stale {
+        return Err("Blind V3 report is marked stale; re-run scan before generating draft".to_string());
+    }
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+
+    let cur_rev = state.revisions().rom_revision;
+    if cur_rev != report.rom_revision {
+        return Err(format!(
+            "ROM changed since Blind V3 scan (scan rev {}, current rev {}); re-run scan before generating draft",
+            report.rom_revision, cur_rev
+        ));
+    }
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+    let baseline_sha = orig_guard.as_ref().unwrap_or(mem).hashes().sha256.clone();
+
+    let mut doc = generate_definition_draft_from_blind_v3(
+        &report.core,
+        mem.as_slice(),
+        &reviews_guard,
+        title,
+    );
+
+    // Reconcile baseline-keyed manual reviews even after in-session ROM byte edits.
+    if baseline_sha != doc.rom_sha256 {
+        for (draft, entry) in doc.maps.iter_mut().zip(report.core.tables.iter()) {
+            let t = &entry.table;
+            let key = blind_candidate_identity_key(
+                t.address,
+                t.rows,
+                t.cols,
+                (t.cell_bits.min(32)) as u8,
+                t.little_endian,
+                t.is_signed,
+                t.is_float,
+                &baseline_sha,
+            );
+            if let Some(rev) = reviews_guard.iter().find(|r| r.key == key) {
+                draft.user_notes = rev.note.clone();
+                let structural_contradiction = entry.confirmation.as_ref().is_some_and(|c| {
+                    !c.layer2_structural_gate_ok || c.outcome == MapConfirmationOutcome::Contradicted
+                });
+                if !structural_contradiction && !draft.semantic_hypothesis.has_conflict {
+                    match rev.decision {
+                        BlindCandidateReviewDecision::Confirmed => {
+                            draft.user_edited = true;
+                            draft.maturity = validate_maturity_transition(
+                                draft.maturity,
+                                DefinitionMaturityState::UserReviewedDraft,
+                                MaturityTransitionBasis::ManualUserReview,
+                            )
+                            .unwrap_or(DefinitionMaturityState::UserReviewedDraft);
+                        }
+                        BlindCandidateReviewDecision::Rejected => {
+                            draft.maturity = DefinitionMaturityState::RejectedOrConflicting;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    sync_document_workspace_maps(&mut doc);
+    *draft_guard = Some(doc.clone());
+    Ok(doc)
+}
+
+/// Runs D1/D3/D4 offline verification on the provided or active generated definition draft.
+pub fn verify_definition_draft_inner(
+    draft: Option<KiviNativeDefinitionDocument>,
+    apply_updates: bool,
+    state: &AppState,
+) -> Result<DefinitionDraftVerificationOutcome, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+
+    let mut doc = match draft {
+        Some(mut d) => {
+            sync_document_workspace_maps(&mut d);
+            d
+        }
+        None => draft_guard
+            .clone()
+            .ok_or_else(|| "No generated definition draft in workspace".to_string())?,
+    };
+
+    let report = if apply_updates {
+        let rep = apply_offline_verification(&mut doc, mem.as_slice());
+        *draft_guard = Some(doc.clone());
+        rep
+    } else {
+        verify_definition_document_offline(&doc, mem.as_slice())
+    };
+    Ok(DefinitionDraftVerificationOutcome { draft: doc, report })
+}
+
+/// Corroborates a generated definition draft strictly read-only from recorded telemetry logs.
+pub fn corroborate_definition_telemetry_inner(
+    inputs: &[TelemetryCorroborationInput],
+    draft: Option<KiviNativeDefinitionDocument>,
+    state: &AppState,
+) -> Result<TelemetryCorroborationOutcome, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+
+    let mut doc = match draft {
+        Some(mut d) => {
+            sync_document_workspace_maps(&mut d);
+            d
+        }
+        None => draft_guard
+            .clone()
+            .ok_or_else(|| "No generated definition draft in workspace".to_string())?,
+    };
+
+    let report = corroborate_definition_with_recorded_telemetry(&mut doc, mem.as_slice(), inputs);
+    *draft_guard = Some(doc.clone());
+    Ok(TelemetryCorroborationOutcome { draft: doc, report })
+}
+
+/// Exports the active or supplied [`KiviNativeDefinitionDocument`] with explicit [`ExportLossReport`].
+pub fn export_definition_draft_inner(
+    format: BlindExportFormat,
+    title: Option<&str>,
+    draft: Option<KiviNativeDefinitionDocument>,
+    state: &AppState,
+) -> Result<BlindExportOutput, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+
+    let mut doc = match draft {
+        Some(d) => d,
+        None => draft_guard
+            .clone()
+            .ok_or_else(|| "No generated definition draft available to export".to_string())?,
+    };
+    if let Some(t) = title.map(str::trim).filter(|s| !s.is_empty()) {
+        doc.title = t.to_string();
+    }
+    sync_document_workspace_maps(&mut doc);
+
+    let safe_stem: String = doc
+        .title
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+        .collect();
+
+    match format {
+        BlindExportFormat::KiviJson => {
+            let json = serde_json::to_string_pretty(&doc)
+                .map_err(|e| format!("Failed to serialize .kivi.json draft: {e}"))?;
+            let loss_report = ExportLossReport {
+                target_format: "kivi_json".to_string(),
+                exported_map_count: doc.maps.len(),
+                dropped_or_downgraded_count: 0,
+                is_lossless: true,
+                items: Vec::new(),
+            };
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.kivi.json"),
+                text_payload: Some(json),
+                bytes: None,
+                loss_report: Some(loss_report),
+            })
+        }
+        BlindExportFormat::A2lDraft => {
+            let (a2l, loss_report) = export_limited_a2l_draft(&doc);
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.a2l"),
+                text_payload: Some(a2l),
+                bytes: None,
+                loss_report: Some(loss_report),
+            })
+        }
+        BlindExportFormat::Xdf => {
+            let checksums = mem_guard
+                .as_ref()
+                .map(|mem| {
+                    let adv = build_checksum_advisory(mem.as_slice(), false);
+                    oem_reports_to_xdf_checksums(&adv.oem_reports)
+                })
+                .unwrap_or_default();
+            let (xml, loss_report) = export_draft_to_xdf(&doc, &checksums);
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.xdf"),
+                text_payload: Some(xml),
+                bytes: None,
+                loss_report: Some(loss_report),
+            })
+        }
+        BlindExportFormat::Ols => {
+            let mem = mem_guard
+                .as_ref()
+                .ok_or_else(|| "No binary loaded for .ols snapshot export".to_string())?;
+            let proj = OlsProject {
+                header: OlsHeader {
+                    magic: 0x0B,
+                    format_version: 200,
+                    declared_size: 0,
+                },
+                metadata: OlsMetadata {
+                    model: doc.title.clone(),
+                    ecu_name: doc.ecu_family.clone(),
+                    notes: format!("Generated draft snapshot ({} maps omitted)", doc.maps.len()),
+                    ..Default::default()
+                },
+                versions: vec![OlsVersionImage {
+                    index: 0,
+                    name: "Draft Snapshot".to_string(),
+                    segments: Vec::new(),
+                    base_address: doc.base_address.unwrap_or(0),
+                    rom_data: mem.as_slice().to_vec(),
+                }],
+                maps: Vec::new(),
+                warnings: Vec::new(),
+            };
+            let bytes = export_ols_project(&proj)?;
+            Ok(BlindExportOutput {
+                format,
+                filename_hint: format!("{safe_stem}.ols"),
+                text_payload: None,
+                bytes: Some(bytes),
+                loss_report: Some(build_ols_snapshot_loss_report(&doc)),
+            })
+        }
+    }
+}
+
+#[tauri::command]
+pub fn generate_blind_definition_draft_cmd(
+    report: BlindAutoWorkspaceReport,
+    title: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<KiviNativeDefinitionDocument, String> {
+    generate_blind_definition_draft_inner(&report, title.as_deref(), &state)
+}
+
+#[tauri::command]
+pub fn verify_definition_draft_cmd(
+    draft: Option<KiviNativeDefinitionDocument>,
+    apply_updates: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<DefinitionDraftVerificationOutcome, String> {
+    verify_definition_draft_inner(draft, apply_updates.unwrap_or(true), &state)
+}
+
+#[tauri::command]
+pub fn export_definition_draft_cmd(
+    format: BlindExportFormat,
+    title: Option<String>,
+    draft: Option<KiviNativeDefinitionDocument>,
+    state: State<'_, AppState>,
+) -> Result<BlindExportOutput, String> {
+    export_definition_draft_inner(format, title.as_deref(), draft, &state)
+}
+
+#[tauri::command]
+pub fn corroborate_definition_telemetry_cmd(
+    inputs: Vec<TelemetryCorroborationInput>,
+    draft: Option<KiviNativeDefinitionDocument>,
+    state: State<'_, AppState>,
+) -> Result<TelemetryCorroborationOutcome, String> {
+    corroborate_definition_telemetry_inner(&inputs, draft, &state)
 }
 
 #[cfg(test)]

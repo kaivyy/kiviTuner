@@ -57,6 +57,7 @@ pub struct DiagnosticSupportBundle {
     pub exported_at_ms: u64,
     pub diagnostics: CrashDiagnosticsSummary,
     pub workspace: Option<DiagnosticWorkspaceMeta>,
+    pub process_health: crate::procwatch::ProcessMemorySnapshot,
 }
 
 fn now_ms() -> u64 {
@@ -318,6 +319,7 @@ pub fn build_diagnostic_bundle_json(crash_dir: &Path, state: &AppState) -> Resul
         exported_at_ms: now_ms(),
         diagnostics: summarize_crash_dir(crash_dir),
         workspace: try_collect_workspace_meta(state),
+        process_health: crate::procwatch::capture_process_memory_snapshot(),
     };
     serde_json::to_string_pretty(&bundle)
         .map_err(|e| format!("Failed to serialize diagnostic bundle: {e}"))
@@ -367,6 +369,11 @@ pub fn export_diagnostic_bundle_cmd(
 ) -> Result<String, String> {
     let crash_dir = resolve_crash_dir(&app)?;
     build_diagnostic_bundle_json(&crash_dir, &state)
+}
+
+#[tauri::command]
+pub fn get_process_health_cmd() -> crate::procwatch::ProcessMemorySnapshot {
+    crate::procwatch::capture_process_memory_snapshot()
 }
 
 #[cfg(test)]
@@ -429,5 +436,6 @@ mod tests {
         let bundle_json = build_diagnostic_bundle_json(tmp.path(), &state).expect("bundle");
         assert!(!bundle_json.contains("tester"));
         assert!(bundle_json.contains("\"schema_version\": 1"));
+        assert!(bundle_json.contains("\"process_health\""));
     }
 }

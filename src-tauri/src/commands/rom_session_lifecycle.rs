@@ -24,15 +24,80 @@ pub(crate) fn load_bin_data_with_meta(
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard = lock_or_err(
+        &state.generated_definition_draft,
+        "generated_definition_draft",
+    )?;
+    let pending_a2l = lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?.take();
+    let had_prev_rom = mem_guard.is_some();
+
     docs_guard.ensure_active_metadata(label, file_path);
+
+    if let Some(pending) = pending_a2l {
+        if let Ok(a2l_doc) = kivi_scanner::a2l_parse::parse_a2l(&pending.source_text) {
+            let translator = match pending.base_offset.filter(|&b| b > 0) {
+                Some(base) => Some(kivi_core::address_translation::MemoryAddressTranslator {
+                    segments: vec![kivi_core::address_translation::MemorySegmentRule {
+                        name: format!("Explicit A2L Base @0x{base:08X}"),
+                        cpu_start_address: base,
+                        cpu_end_address: u32::MAX,
+                        raw_file_offset: 0,
+                    }],
+                }),
+                None => a2l_doc.build_translator_for_rom(mem.len()),
+            };
+            let a2l_defs = a2l_doc.to_definitions(translator.as_ref());
+            let mut a2l_maps = kivi_defs::xdf::definitions_to_workspace_maps(&a2l_defs);
+            hydrate_maps_axes_from_rom(&mut a2l_maps, mem.as_slice());
+            let mut retained: Vec<_> = maps_guard
+                .drain(..)
+                .filter(|m| !m.source_records.iter().any(|r| r.source_id == pending.source_id))
+                .collect();
+            let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+                pending.source_id,
+                pending.source_name,
+                "a2l",
+                pending.source_sha256,
+                true,
+            );
+            let reconciled = super::rom_xdf_workspace::reconcile_maps_with_source(
+                std::mem::take(&mut retained),
+                a2l_maps,
+                meta,
+                Some(&mem),
+                kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+            );
+            *maps_guard = reconciled.maps;
+        }
+    }
+
     if let Some(ref mut defs) = *xdf_defs_guard {
         hydrate_definitions_axes_from_rom(defs, mem.as_slice());
     }
-    if !maps_guard.is_empty() {
+    let rev = if !maps_guard.is_empty() {
         hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        state.bump_both();
+        let base_addr = mem.base_address().unwrap_or(0) as usize;
+        for m in maps_guard.iter_mut() {
+            m.canonical_key = Some(
+                kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
+                    m,
+                    Some(mem.as_slice()),
+                    base_addr,
+                ),
+            );
+        }
+        state.bump_both()
     } else {
-        state.bump_rom();
+        state.bump_rom()
+    };
+    if !maps_guard.is_empty() {
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &[],
+            rev.rom_revision,
+            Some(&hashes.sha256),
+            rev.maps_revision,
+        );
     }
     *orig_guard = Some(mem.clone());
     *mem_guard = Some(mem);
@@ -40,6 +105,9 @@ pub(crate) fn load_bin_data_with_meta(
     commits_guard.clear();
     savepoints_guard.clear_savepoints();
     reviews_guard.clear();
+    if had_prev_rom {
+        *draft_guard = None;
+    }
     Ok(hashes)
 }
 

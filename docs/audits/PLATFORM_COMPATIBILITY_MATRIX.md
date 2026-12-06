@@ -1,6 +1,6 @@
 # kiviTuner Platform Compatibility & Release Matrix — v0.1.7
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, release tag `v0.1.7`)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, release tag `v0.1.7`)
 - **Strict Verification Rule:** Platform runtime status separates **CI-Compiled**, **Offline/Unit Payload Verified**, **Linux Chromium/Host Executed**, and **Native OS Runtime Unexecuted** (Windows 10/11 & macOS native UI/updater flows were built in GitHub Actions, not interactively launched during this Linux host audit).
 
 ---

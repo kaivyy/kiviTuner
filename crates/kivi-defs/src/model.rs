@@ -435,6 +435,106 @@ impl Default for AxisDef {
     }
 }
 
+/// Difference between the active canonical workspace interpretation and an alternate source.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapFieldDiff {
+    pub field: String,
+    pub active_value: String,
+    pub other_value: String,
+}
+
+/// Traceable per-source provenance snapshot attached to a canonical workspace `MapDef`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MapSourceRecord {
+    pub source_id: String,
+    pub source_name: String,
+    pub source_format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_sha256: Option<String>,
+    #[serde(default)]
+    pub imported_at_ms: u64,
+    pub original_id: String,
+    pub original_name: String,
+    #[serde(default)]
+    pub category: String,
+    pub address: usize,
+    pub rows: usize,
+    pub cols: usize,
+    pub dtype: DType,
+    pub endian: Endian,
+    #[serde(default)]
+    pub column_major: bool,
+    #[serde(default)]
+    pub major_stride_bits: i32,
+    #[serde(default)]
+    pub minor_stride_bits: i32,
+    #[serde(default)]
+    pub equation: String,
+    #[serde(default)]
+    pub unit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x_axis_summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_axis_summary: Option<String>,
+    #[serde(default)]
+    pub is_active: bool,
+}
+
+/// Explicit non-silent conflict record linking an incompatible alternate interpretation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapConflictRecord {
+    pub conflict_id: String,
+    pub other_map_id: String,
+    pub other_source_id: String,
+    pub other_source_name: String,
+    pub other_source_format: String,
+    pub relationship_kind: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub field_diffs: Vec<MapFieldDiff>,
+    pub reason: String,
+    #[serde(default)]
+    pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_source_id: Option<String>,
+}
+
+/// Compact verification audit entry preserved across invalidation events.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MapVerificationHistoryEntry {
+    pub rom_revision: u64,
+    pub maps_revision: u64,
+    pub status: String,
+    pub reason: String,
+    pub verified_at_ms: u64,
+}
+
+/// Revision-aware verification metadata attached to a canonical workspace `MapDef`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct MapVerificationStamp {
+    #[serde(default)]
+    pub rom_revision: u64,
+    #[serde(default)]
+    pub maps_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rom_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub map_fingerprint: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub stale: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stale_reasons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub invalidated_dimensions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub verified_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history: Vec<MapVerificationHistoryEntry>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MapDef {
     pub id: String,
@@ -506,6 +606,14 @@ pub struct MapDef {
     pub inline_lookup: Option<ValueLookupTableDef>,
     #[serde(default)]
     pub disable_arbitrary_input: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub source_records: Vec<MapSourceRecord>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conflict_records: Vec<MapConflictRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verification_stamp: Option<MapVerificationStamp>,
 }
 
 impl Default for MapDef {
@@ -548,6 +656,10 @@ impl Default for MapDef {
             lookup_ref_id: None,
             inline_lookup: None,
             disable_arbitrary_input: false,
+            canonical_key: None,
+            source_records: Vec::new(),
+            conflict_records: Vec::new(),
+            verification_stamp: None,
         }
     }
 }
@@ -605,6 +717,8 @@ pub struct ConstantDef {
     pub use_high_range: bool,
     #[serde(default)]
     pub math_vars: Vec<MathVarDef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 impl Default for ConstantDef {
@@ -636,6 +750,7 @@ impl Default for ConstantDef {
             use_low_range: false,
             use_high_range: false,
             math_vars: Vec::new(),
+            origin: None,
         }
     }
 }
@@ -659,6 +774,8 @@ pub struct FlagDef {
     pub read_only: bool,
     #[serde(default)]
     pub vis_level: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
 }
 
 fn default_flag_endian() -> Endian {
@@ -679,6 +796,7 @@ impl Default for FlagDef {
             base_flags: 0,
             read_only: false,
             vis_level: 0,
+            origin: None,
         }
     }
 }

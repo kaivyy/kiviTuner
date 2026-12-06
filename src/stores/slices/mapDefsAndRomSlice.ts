@@ -1,4 +1,5 @@
 import { classifyMapSource } from '../../components/editor/mapTreeModel.ts';
+import { DEFAULT_MAP_EXPLORER_FILTER_STATE } from '../../components/editor/mapExplorerFilterModel.ts';
 import { useWorkspaceTabsStore } from '../useWorkspaceTabsStore.ts';
 import {
   isDesktopApp,
@@ -6,6 +7,7 @@ import {
   bridgeLoadBinData,
   bridgeLoadXdfWorkspace,
   bridgeUnloadWorkspaceDefinitions,
+  bridgeResolveMapConflict,
   bridgeVerifyChecksum,
   bridgeFixChecksum,
   bridgeAutoDetectOemChecksums,
@@ -234,11 +236,67 @@ export function createDefsAndRomSlice(
     }
   },
 
+  setMapFilter: (query) => set({ mapFilter: query }),
+
+  setSourceFilter: (sourceFilter) => set({ sourceFilter }),
+
+  setParamTypeFilter: (paramTypeFilter) => set({ paramTypeFilter }),
+
+  setStatusFilter: (statusFilter) => set({ statusFilter }),
+
+  setModifiedOnly: (modifiedOnly) => set({ modifiedOnly }),
+
+  setExplorerMode: (explorerMode) => set({ explorerMode }),
+
+  resetMapFilters: () =>
+    set((s) => ({
+      mapFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.query,
+      sourceFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.source,
+      paramTypeFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.paramType,
+      statusFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.statusFilter,
+      modifiedOnly: DEFAULT_MAP_EXPLORER_FILTER_STATE.modifiedOnly,
+      visFilterMode: DEFAULT_MAP_EXPLORER_FILTER_STATE.visFilterMode,
+      visLevelFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.visLevelFilter,
+      explorerMode: s.explorerMode,
+    })),
+
   setVisFilter: (mode, level) =>
     set({
       visFilterMode: mode,
       visLevelFilter: Math.max(0, Math.min(10, Math.trunc(level))),
     }),
+
+  resolveMapConflict: async (targetMapId, chosenSourceId, keepAlternate) => {
+    clearMatrixCache();
+    const myDocId = get().activeDocId;
+    const myDocSeq = rt.docOpSeq;
+    const myDefSeq = ++rt.defOpSeq;
+    const nextMaps = await bridgeResolveMapConflict(
+      targetMapId,
+      chosenSourceId,
+      keepAlternate,
+      get().maps
+    );
+    if (rt.docOpSeq !== myDocSeq || rt.defOpSeq !== myDefSeq || get().activeDocId !== myDocId) {
+      return nextMaps;
+    }
+    const activeSlot = getActiveBrowserSlot(myDocId);
+    if (activeSlot) {
+      activeSlot.maps = nextMaps;
+    }
+    set((s) => ({
+      maps: nextMaps,
+      mapsRevision: s.mapsRevision + 1,
+      workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+    }));
+    if (isDesktopApp()) {
+      saveDesktopDocMeta(get());
+    }
+    if (get().romLoaded || get().romData) {
+      void hydrateAndSyncMaps(nextMaps, get().romData, myDocId, myDocSeq, myDefSeq);
+    }
+    return nextMaps;
+  },
 
   setPromptBeforeSyncGroup: (enabled) => set({ promptBeforeSyncGroup: enabled }),
 
@@ -705,7 +763,9 @@ export function createDefsAndRomSlice(
       return payload.maps;
     }
     const defs = payload.maps;
-    const mergedMaps = mergePreservingNonDefinitionMaps(defs, get().maps);
+    const mergedMaps = isDesktopApp()
+      ? defs
+      : mergePreservingNonDefinitionMaps(defs, get().maps);
     const xdfFields = extractXdfPayloadFields(
       payload,
       payload.signature_match ?? checkLocalSignatureMatch(get().romData, payload.patches)

@@ -211,7 +211,7 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                         (4, true, _, true) => "f32_le",
                         _ => "f32_be",
                     };
-                    let mut best: Option<(f64, BlindV2Candidate)> = None;
+                    let mut best_dir: [Option<(f64, BlindV2Candidate)>; 2] = [None, None];
                     for &y_len in &y_lens {
                         let y_end = y.offset + y_len * y.elem_bytes;
                         let cells = y_len * x.length;
@@ -221,204 +221,226 @@ pub(super) fn scan_axis_anchored_v2_with_pool(
                         let byte_count = cells * cell_bytes;
 
                         for &pad in &opts.padding_offsets {
-                            let data_start = y_end + pad;
-                            if is_float && !data_start.is_multiple_of(4) {
-                                continue;
-                            }
-                            if data_start + byte_count > rom.len() {
-                                continue;
-                            }
+                            let probe_starts: [Option<usize>; 2] = [
+                                Some(y_end + pad),
+                                if contiguous_axes
+                                    && y_len == y.length
+                                    && x.elem_bytes == y.elem_bytes
+                                    && x.little_endian == y.little_endian
+                                {
+                                    x.offset.checked_sub(byte_count + pad)
+                                } else {
+                                    None
+                                },
+                            ];
+                            for (dir_idx, opt_start) in probe_starts.into_iter().enumerate() {
+                                let Some(data_start) = opt_start else {
+                                    continue;
+                                };
+                                if is_float && !data_start.is_multiple_of(4) {
+                                    continue;
+                                }
+                                if data_start + byte_count > rom.len() {
+                                    continue;
+                                }
 
-                            let (raw_f, raw_bits): (&mut [f64], &mut [u64]) = if cells <= stack_f.len() {
-                                (&mut stack_f[..cells], &mut stack_b[..cells])
-                            } else {
-                                heap_f.resize(cells, 0.0);
-                                heap_b.resize(cells, 0);
-                                (&mut heap_f[..cells], &mut heap_b[..cells])
-                            };
+                                let (raw_f, raw_bits): (&mut [f64], &mut [u64]) = if cells <= stack_f.len() {
+                                    (&mut stack_f[..cells], &mut stack_b[..cells])
+                                } else {
+                                    heap_f.resize(cells, 0.0);
+                                    heap_b.resize(cells, 0);
+                                    (&mut heap_f[..cells], &mut heap_b[..cells])
+                                };
 
-                            let mut has_neg = false;
-                            let mut valid_cells = true;
+                                let mut has_neg = false;
+                                let mut valid_cells = true;
 
-                            for k in 0..cells {
-                                let o = data_start + k * cell_bytes;
-                                if cell_bytes == 1 {
-                                    let v = if is_signed {
-                                        let sv = rom[o] as i8;
+                                for k in 0..cells {
+                                    let o = data_start + k * cell_bytes;
+                                    if cell_bytes == 1 {
+                                        let v = if is_signed {
+                                            let sv = rom[o] as i8;
+                                            if sv < 0 {
+                                                has_neg = true;
+                                            }
+                                            sv as f64
+                                        } else {
+                                            rom[o] as f64
+                                        };
+                                        raw_f[k] = v;
+                                        raw_bits[k] = v.to_bits();
+                                    } else if is_float {
+                                        let Some(fv) = read_f32(rom, o, cell_le) else {
+                                            valid_cells = false;
+                                            break;
+                                        };
+                                        if !F32PrefixIndex::is_valid_cal_float(fv) {
+                                            valid_cells = false;
+                                            break;
+                                        }
+                                        raw_f[k] = fv as f64;
+                                        raw_bits[k] = fv.to_bits() as u64;
+                                    } else if is_signed {
+                                        let sv = if cell_le {
+                                            i16::from_le_bytes([rom[o], rom[o + 1]])
+                                        } else {
+                                            i16::from_be_bytes([rom[o], rom[o + 1]])
+                                        };
                                         if sv < 0 {
                                             has_neg = true;
                                         }
-                                        sv as f64
+                                        let v = sv as f64;
+                                        raw_f[k] = v;
+                                        raw_bits[k] = v.to_bits();
                                     } else {
-                                        rom[o] as f64
-                                    };
-                                    raw_f[k] = v;
-                                    raw_bits[k] = v.to_bits();
-                                } else if is_float {
-                                    let Some(fv) = read_f32(rom, o, cell_le) else {
-                                        valid_cells = false;
-                                        break;
-                                    };
-                                    if !F32PrefixIndex::is_valid_cal_float(fv) {
-                                        valid_cells = false;
-                                        break;
+                                        let v = read_u16(rom, o, cell_le).unwrap_or(0) as f64;
+                                        raw_f[k] = v;
+                                        raw_bits[k] = v.to_bits();
                                     }
-                                    raw_f[k] = fv as f64;
-                                    raw_bits[k] = fv.to_bits() as u64;
-                                } else if is_signed {
-                                    let sv = if cell_le {
-                                        i16::from_le_bytes([rom[o], rom[o + 1]])
-                                    } else {
-                                        i16::from_be_bytes([rom[o], rom[o + 1]])
-                                    };
-                                    if sv < 0 {
-                                        has_neg = true;
-                                    }
-                                    let v = sv as f64;
-                                    raw_f[k] = v;
-                                    raw_bits[k] = v.to_bits();
-                                } else {
-                                    let v = read_u16(rom, o, cell_le).unwrap_or(0) as f64;
-                                    raw_f[k] = v;
-                                    raw_bits[k] = v.to_bits();
                                 }
-                            }
-                            if !valid_cells || (is_signed && !has_neg) {
-                                continue;
-                            }
-                            if !passes_hard_filters_f64(raw_f, cell_bytes) {
-                                continue;
-                            }
-                            if is_signed {
-                                let signed_er = raw_f
-                                    .iter()
-                                    .filter(|&&v| v == 0.0 || (v + 1.0).abs() <= 1e-9)
-                                    .count();
-                                if signed_er * 2 >= cells {
+                                if !valid_cells || (is_signed && !has_neg) {
                                     continue;
                                 }
-                            }
-
-                            let (min_sd, max_sd) = match cell_bytes {
-                                1 => (4.0, 15000.0),
-                                2 => (10.0, 15000.0),
-                                _ => (0.01, 100_000.0),
-                            };
-                            let max_smooth = if cell_bytes == 1 && cells >= 16 {
-                                0.70
-                            } else {
-                                0.52
-                            };
-
-                            let layout_count = if x.length != y_len { 2 } else { 1 };
-                            for li in 0..layout_count {
-                                let swapped = li == 1;
-                                let (rows, cols) = if swapped {
-                                    (x.length, y_len)
-                                } else {
-                                    (y_len, x.length)
-                                };
-                                if rows >= 3 && cell_bytes <= 2 {
-                                    let last_row = &raw_f[(rows - 1) * cols..rows * cols];
-                                    let erase_hi = if is_signed {
-                                        -1.0
-                                    } else if cell_bytes == 1 {
-                                        255.0
-                                    } else {
-                                        65535.0
-                                    };
-                                    if last_row.iter().all(|&v| (v - erase_hi).abs() <= 1e-9) {
+                                if !passes_hard_filters_f64(raw_f, cell_bytes) {
+                                    continue;
+                                }
+                                if is_signed {
+                                    let signed_er = raw_f
+                                        .iter()
+                                        .filter(|&&v| v == 0.0 || (v + 1.0).abs() <= 1e-9)
+                                        .count();
+                                    if signed_er * 2 >= cells {
                                         continue;
                                     }
                                 }
-                                let Some((_mean, sd, mdsd, spike_ratio)) = flat_metrics(raw_f, rows, cols) else {
-                                    continue;
+
+                                let (min_sd, max_sd) = match cell_bytes {
+                                    1 => (4.0, 15000.0),
+                                    2 => (10.0, 15000.0),
+                                    _ => (0.01, 100_000.0),
                                 };
-                                if sd < min_sd || sd > max_sd {
-                                    continue;
-                                }
-                                if !mdsd.is_finite() || mdsd >= max_smooth {
-                                    continue;
-                                }
-                                if gearys_c_flat(raw_f, rows, cols) >= 0.36 {
-                                    continue;
-                                }
-                                if rows >= 3
-                                    && cols >= 3
-                                    && spike_ratio > 0.70
-                                    && autocorrelation(raw_f, cols) < 0.60
-                                {
-                                    continue;
-                                }
-                                if cell_bytes == 1 && mdsd >= 0.48 && autocorrelation(raw_f, cols) < 0.35 {
-                                    continue;
-                                }
-                                if cell_bytes >= 2 && mdsd >= 0.45 && autocorrelation(raw_f, cols) < 0.25 {
-                                    continue;
-                                }
-                                if stripe_penalty_u64(raw_bits, cols) < 0.5 {
-                                    continue;
-                                }
-                                if cell_bytes == 1
-                                    && data_start.saturating_add(rows * cols) <= rom.len()
-                                    && crate::structural_diagnostics::is_ascii_banner_bytes(
-                                        &rom[data_start..data_start + rows * cols],
-                                    )
-                                {
-                                    continue;
-                                }
-
-                                let score = composite_quality_score(&ScoreInputs {
-                                    rows,
-                                    cols,
-                                    z_address: data_start,
-                                    smoothness: mdsd,
-                                    confidence_score: 0.96,
-                                    has_x_axis: true,
-                                    has_y_axis: true,
-                                    axes_contiguous: pad <= 4 && contiguous_axes,
-                                    first_row_is_flat: false,
-                                });
-
-                                let mut y_trunc = y.clone();
-                                y_trunc.length = y_len;
-                                y_trunc.values.truncate(y_len);
-                                let (x_ax, y_ax) = if swapped {
-                                    (y_trunc, x.clone())
+                                let max_smooth = if cell_bytes == 1 && cells >= 16 {
+                                    0.70
                                 } else {
-                                    (x.clone(), y_trunc)
+                                    0.52
                                 };
 
-                                let rank_score = mdsd + 0.35 * spike_ratio;
-                                let cand = BlindV2Candidate {
-                                    address: data_start,
-                                    rows,
-                                    cols,
-                                    elem_bytes: cell_bytes,
-                                    little_endian: cell_le,
-                                    dtype_label: dtype_label.to_string(),
-                                    is_curve: false,
-                                    is_flat: false,
-                                    x_axis: Some(x_ax),
-                                    y_axis: Some(y_ax),
-                                    smoothness: mdsd,
-                                    p23: None,
-                                    quality_score: score,
-                                    status: DiscoveryStatus::StructurallySupported,
-                                    detection_source: source_tag.clone(),
-                                    diagnostics: Default::default(),
-                                };
-                                let replace = match &best {
-                                    None => true,
-                                    Some((prev_rank, _)) => rank_score < *prev_rank,
-                                };
-                                if replace {
-                                    best = Some((rank_score, cand));
+                                let layout_count = if x.length != y_len { 2 } else { 1 };
+                                for li in 0..layout_count {
+                                    let swapped = li == 1;
+                                    let (rows, cols) = if swapped {
+                                        (x.length, y_len)
+                                    } else {
+                                        (y_len, x.length)
+                                    };
+                                    if rows >= 3 && cell_bytes <= 2 {
+                                        let first_row = &raw_f[..cols];
+                                        let last_row = &raw_f[(rows - 1) * cols..rows * cols];
+                                        let erase_hi = if is_signed {
+                                            -1.0
+                                        } else if cell_bytes == 1 {
+                                            255.0
+                                        } else {
+                                            65535.0
+                                        };
+                                        if last_row.iter().all(|&v| (v - erase_hi).abs() <= 1e-9)
+                                            || first_row.iter().all(|&v| (v - erase_hi).abs() <= 1e-9)
+                                        {
+                                            continue;
+                                        }
+                                    }
+                                    let Some((_mean, sd, mdsd, spike_ratio)) = flat_metrics(raw_f, rows, cols) else {
+                                        continue;
+                                    };
+                                    if sd < min_sd || sd > max_sd {
+                                        continue;
+                                    }
+                                    if !mdsd.is_finite() || mdsd >= max_smooth {
+                                        continue;
+                                    }
+                                    if gearys_c_flat(raw_f, rows, cols) >= 0.36 {
+                                        continue;
+                                    }
+                                    if rows >= 3
+                                        && cols >= 3
+                                        && spike_ratio > 0.70
+                                        && autocorrelation(raw_f, cols) < 0.60
+                                    {
+                                        continue;
+                                    }
+                                    if cell_bytes == 1 && mdsd >= 0.48 && autocorrelation(raw_f, cols) < 0.35 {
+                                        continue;
+                                    }
+                                    if cell_bytes >= 2 && mdsd >= 0.45 && autocorrelation(raw_f, cols) < 0.25 {
+                                        continue;
+                                    }
+                                    if stripe_penalty_u64(raw_bits, cols) < 0.5 {
+                                        continue;
+                                    }
+                                    if cell_bytes == 1
+                                        && data_start.saturating_add(rows * cols) <= rom.len()
+                                        && crate::structural_diagnostics::is_ascii_banner_bytes(
+                                            &rom[data_start..data_start + rows * cols],
+                                        )
+                                    {
+                                        continue;
+                                    }
+
+                                    let score = composite_quality_score(&ScoreInputs {
+                                        rows,
+                                        cols,
+                                        z_address: data_start,
+                                        smoothness: mdsd,
+                                        confidence_score: 0.96,
+                                        has_x_axis: true,
+                                        has_y_axis: true,
+                                        axes_contiguous: pad <= 4 && contiguous_axes,
+                                        first_row_is_flat: false,
+                                    });
+
+                                    let mut y_trunc = y.clone();
+                                    y_trunc.length = y_len;
+                                    y_trunc.values.truncate(y_len);
+                                    let (x_ax, y_ax) = if swapped {
+                                        (y_trunc, x.clone())
+                                    } else {
+                                        (x.clone(), y_trunc)
+                                    };
+
+                                    let rank_score = mdsd + 0.35 * spike_ratio;
+                                    let cand = BlindV2Candidate {
+                                        address: data_start,
+                                        rows,
+                                        cols,
+                                        elem_bytes: cell_bytes,
+                                        little_endian: cell_le,
+                                        dtype_label: dtype_label.to_string(),
+                                        is_curve: false,
+                                        is_flat: false,
+                                        x_axis: Some(x_ax),
+                                        y_axis: Some(y_ax),
+                                        smoothness: mdsd,
+                                        p23: None,
+                                        quality_score: score,
+                                        status: DiscoveryStatus::StructurallySupported,
+                                        detection_source: source_tag.clone(),
+                                        diagnostics: Default::default(),
+                                    };
+                                    let replace = match &best_dir[dir_idx] {
+                                        None => true,
+                                        Some((prev_rank, _)) => rank_score < *prev_rank,
+                                    };
+                                    if replace {
+                                        best_dir[dir_idx] = Some((rank_score, cand));
+                                    }
                                 }
                             }
                         }
                     }
-                    if let Some((_, t)) = best {
+                    if let Some((_, t)) = best_dir[0].take() {
+                        local.push(t);
+                    } else if let Some((_, mut t)) = best_dir[1].take() {
+                        t.quality_score *= 0.90;
                         local.push(t);
                     }
                 }

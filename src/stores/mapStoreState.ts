@@ -1,4 +1,13 @@
-import { classifyMapSource, type MapSourceFilter } from '../components/editor/mapTreeModel.ts';
+import {
+  classifyMapSource,
+  type MapParamTypeFilter,
+  type MapSourceFilter,
+} from '../components/editor/mapTreeModel.ts';
+import type {
+  MapExplorerMode,
+  MapStatusFilter,
+} from '../components/editor/mapExplorerFilterModel.ts';
+import type { KiviNativeDefinitionDocument } from '../lib/bridge/scannerV3Bridge.ts';
 import type {
   AxisDef,
   BinaryHashes,
@@ -195,6 +204,7 @@ export interface BrowserDocSlot extends XdfExtendedDocMeta {
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitRecord[];
   blindReviews: BlindCandidateReviewRecord[];
+  generatedDefinitionDraft: KiviNativeDefinitionDocument | null;
 }
 
 export interface DesktopDocMeta extends XdfExtendedDocMeta {
@@ -216,6 +226,7 @@ export interface DesktopDocMeta extends XdfExtendedDocMeta {
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitSummary[];
   blindReviews?: BlindCandidateReviewRecord[];
+  generatedDefinitionDraft?: KiviNativeDefinitionDocument | null;
 }
 
 export const MAX_BROWSER_UNDO = 128;
@@ -409,6 +420,7 @@ export const EMPTY_ROM_FIELDS = {
   romData: null as Uint8Array | null,
   originalRomData: null as Uint8Array | null,
   hashes: null as BinaryHashes | null,
+  baselineRomSha256: null as string | null,
   activeMatrix: null as number[][] | null,
   engineeringMatrix: null as Array<Array<number | null>> | null,
   baseMatrix: null as number[][] | null,
@@ -441,6 +453,8 @@ export const EMPTY_ROM_FIELDS = {
   coupledLinks: [] as CoupledLink[],
   projectCommits: [] as ProjectCommitSummary[],
   blindReviews: [] as BlindCandidateReviewRecord[],
+  blindReviewSyncError: null as string | null,
+  generatedDefinitionDraft: null as KiviNativeDefinitionDocument | null,
 };
 
 export const desktopDocMeta = new Map<string, DesktopDocMeta>();
@@ -529,6 +543,7 @@ export function saveDesktopDocMeta(state: MapStoreState): void {
     coupledLinks: state.coupledLinks,
     projectCommits: state.projectCommits,
     blindReviews: state.blindReviews,
+    generatedDefinitionDraft: state.generatedDefinitionDraft,
   });
 }
 
@@ -673,6 +688,7 @@ export function syncBrowserDocSlot(
         coupledLinks: [],
         projectCommits: [],
         blindReviews: [],
+        generatedDefinitionDraft: null,
       };
       rt.browserDocs.push(slot);
     } else {
@@ -752,6 +768,7 @@ export function applySessionSummaryState(
     romData: null,
     originalRomData: null,
     hashes: summary.hashes,
+    baselineRomSha256: summary.baseline_sha256 ?? summary.hashes?.sha256 ?? null,
     checksumStatus: null,
     undoStatus: summary.undo,
     romDocuments: summary.documents,
@@ -772,6 +789,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   romData: Uint8Array | null;
   originalRomData: Uint8Array | null;
   hashes: BinaryHashes | null;
+  baselineRomSha256: string | null;
   activeMatrix: number[][] | null;
   engineeringMatrix: Array<Array<number | null>> | null;
   baseMatrix: number[][] | null;
@@ -811,7 +829,15 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   coupledLinks: CoupledLink[];
   projectCommits: ProjectCommitSummary[];
   blindReviews: BlindCandidateReviewRecord[];
+  blindReviewSyncError: string | null;
+  generatedDefinitionDraft: KiviNativeDefinitionDocument | null;
   recentRoms: RecentRomEntry[];
+  mapFilter: string;
+  sourceFilter: MapSourceFilter;
+  paramTypeFilter: MapParamTypeFilter;
+  statusFilter: MapStatusFilter;
+  modifiedOnly: boolean;
+  explorerMode: MapExplorerMode;
   visFilterMode: VisFilterMode;
   visLevelFilter: number;
   promptBeforeSyncGroup: boolean;
@@ -824,7 +850,19 @@ export interface MapStoreState extends XdfExtendedDocMeta {
     functions?: FunctionDef[],
     extMeta?: Partial<XdfExtendedDocMeta>
   ) => void;
+  setMapFilter: (query: string) => void;
+  setSourceFilter: (source: MapSourceFilter) => void;
+  setParamTypeFilter: (paramType: MapParamTypeFilter) => void;
+  setStatusFilter: (statusFilter: MapStatusFilter) => void;
+  setModifiedOnly: (modifiedOnly: boolean) => void;
+  setExplorerMode: (mode: MapExplorerMode) => void;
+  resetMapFilters: () => void;
   setVisFilter: (mode: VisFilterMode, level: number) => void;
+  resolveMapConflict: (
+    targetMapId: string,
+    chosenSourceId: string,
+    keepAlternate: boolean
+  ) => Promise<MapDef[]>;
   setPromptBeforeSyncGroup: (enabled: boolean) => void;
   applyBulkEdit: (
     targetIds: string[] | null,

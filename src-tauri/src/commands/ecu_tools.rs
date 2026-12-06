@@ -110,7 +110,17 @@ pub fn fingerprint_ecu_rom_inner(
     data: Option<Vec<u8>>,
     state: &AppState,
 ) -> Result<EcuFingerprint, String> {
-    with_workspace_rom(data.as_deref(), state, |bytes| Ok(identify_ecu_rom(bytes)))
+    with_workspace_rom(data.as_deref(), state, |bytes| {
+        let fp = identify_ecu_rom(bytes);
+        let mcu = kivi_scanner::mcu_arch::detect_mcu_arch(bytes);
+        let xref = kivi_scanner::code_xref::analyze_code_xrefs(bytes, &[]);
+        Ok(kivi_scanner::map_classifier::reconcile_fingerprint_with_isa(
+            fp,
+            mcu.arch,
+            Some(&xref),
+            Some(bytes.len()),
+        ))
+    })
 }
 
 #[tauri::command]
@@ -289,7 +299,7 @@ pub async fn sweep_blind_checksums_stream(
     on_progress: tauri::ipc::Channel<ScanProgressEvent>,
     state: State<'_, AppState>,
 ) -> Result<Vec<SweepMatch>, String> {
-    let (snapshot, start_rom_rev, _) = snapshot_active_rom_with_rev(&state)?;
+    let (snapshot, start_rom_rev) = state.shared_rom_snapshot()?;
     let _ = on_progress.send(ScanProgressEvent {
         stage: "sweeping".to_string(),
         percent: 25,
@@ -815,9 +825,15 @@ pub fn check_ecu_coherence_inner(
     state: &AppState,
 ) -> Result<kivi_scanner::coherence::CoherenceReport, String> {
     with_workspace_rom(data, state, |bytes| {
-        let identity = kivi_scanner::ecu_fingerprint::identify_ecu_rom(bytes);
+        let raw_identity = kivi_scanner::ecu_fingerprint::identify_ecu_rom(bytes);
         let arch = kivi_scanner::mcu_arch::detect_mcu_arch(bytes);
         let xref = kivi_scanner::code_xref::analyze_code_xrefs(bytes, &[]);
+        let identity = kivi_scanner::map_classifier::reconcile_fingerprint_with_isa(
+            raw_identity,
+            arch.arch,
+            Some(&xref),
+            Some(bytes.len()),
+        );
         let checksum_obs: Vec<kivi_scanner::coherence::CoherenceChecksumObservation> =
             auto_detect_oem_checksums(bytes)
                 .into_iter()
@@ -1061,6 +1077,47 @@ mod vin_cmd_tests {
         assert_eq!(
             report.expected_arch,
             Some(kivi_scanner::mcu_arch::McuArch::SuperH)
+        );
+    }
+
+    #[test]
+    fn stale_project_label_cannot_override_reconciled_conflict_or_unknown_identity() {
+        let mut unknown_rom = vec![0xA5u8; 64 * 1024];
+        let tag = b"NO_KNOWN_ECU!";
+        unknown_rom[0x40..0x40 + tag.len()].copy_from_slice(tag);
+        let state = crate::AppState::default();
+        {
+            let mem = kivi_core::ingest::ingest_binary(&unknown_rom).expect("ingest");
+            let orig = kivi_core::ingest::ingest_binary(&unknown_rom).expect("orig");
+            *state.memory.lock().expect("memory") = Some(mem);
+            *state.original_memory.lock().expect("original_memory") = Some(orig);
+        }
+        let exported = crate::commands::project::export_kiviproj_bundle_inner(
+            Some("fake_ME9_0261207_project.bin"),
+            Vec::new(),
+            &state,
+        )
+        .expect("export .kiviproj");
+
+        let reloaded = crate::AppState::default();
+        let outcome = crate::commands::project::import_kiviproj_bundle_inner(&exported, &reloaded)
+            .expect("import .kiviproj");
+        assert_eq!(
+            outcome.session.documents[0].label,
+            "fake_ME9_0261207_project.bin"
+        );
+
+        let fp = super::fingerprint_ecu_rom_inner(None, &reloaded).expect("fingerprint");
+        assert_eq!(
+            fp.identity_status,
+            kivi_scanner::ecu_fingerprint::EcuIdentityStatus::Unknown,
+            "stale project label must never upgrade unknown ROM bytes to ME9"
+        );
+        let coh = check_ecu_coherence_inner(None, &reloaded).expect("coherence");
+        assert_eq!(
+            coh.status,
+            kivi_scanner::coherence::CoherenceStatus::Gap,
+            "unknown ROM must remain Gap even when project label names ME9"
         );
     }
 }

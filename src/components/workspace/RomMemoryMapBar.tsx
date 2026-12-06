@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Cpu, Layers } from 'lucide-react';
 import {
   regionKindLabel,
@@ -112,14 +112,89 @@ interface MemoryMapSegmentsProps {
 
 const MemoryMapSegments = React.memo<MemoryMapSegmentsProps>(
   ({ segments, totalSize, compact, highlightOffset, onHoverBlock, onJumpToOffset }) => {
+    const stripRef = useRef<HTMLDivElement | null>(null);
+    const lastPointerXRef = useRef<number | null>(null);
+    const lastHoveredOffsetRef = useRef<number | null>(null);
     const showSeparators = segments.length <= 48;
+
+    const bounds = useMemo(() => {
+      const out: Array<{ startRatio: number; endRatio: number; seg: MergedStripBlock }> = [];
+      let acc = 0;
+      for (const seg of segments) {
+        const w = totalSize > 0 ? seg.size / totalSize : 0;
+        out.push({ startRatio: acc, endRatio: acc + w, seg });
+        acc += w;
+      }
+      return out;
+    }, [segments, totalSize]);
+
+    const emitHover = useCallback(
+      (seg: MergedStripBlock | null) => {
+        const nextOffset = seg ? seg.offset : null;
+        if (lastHoveredOffsetRef.current === nextOffset) return;
+        lastHoveredOffsetRef.current = nextOffset;
+        onHoverBlock(seg);
+      },
+      [onHoverBlock]
+    );
+
+    const resolveAtClientX = useCallback(
+      (clientX: number): MergedStripBlock | null => {
+        const el = stripRef.current;
+        if (!el || bounds.length === 0) return null;
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || clientX < rect.left || clientX > rect.right) {
+          return null;
+        }
+        const ratio = Math.min(0.999999, Math.max(0, (clientX - rect.left) / rect.width));
+        for (const entry of bounds) {
+          if (ratio >= entry.startRatio && ratio < entry.endRatio) {
+            return entry.seg;
+          }
+        }
+        return bounds[bounds.length - 1]?.seg ?? null;
+      },
+      [bounds]
+    );
+
+    useEffect(() => {
+      const el = stripRef.current;
+      if (!el || typeof ResizeObserver === 'undefined') return;
+      const observer = new ResizeObserver(() => {
+        if (lastPointerXRef.current === null) return;
+        const hit = resolveAtClientX(lastPointerXRef.current);
+        if (hit) {
+          emitHover(hit);
+        }
+      });
+      observer.observe(el);
+      return () => observer.disconnect();
+    }, [emitHover, resolveAtClientX]);
+
     return (
       <div
+        ref={stripRef}
         className={`relative flex w-full overflow-hidden rounded border border-kiviBorder bg-kiviBg ${
           compact ? 'h-2.5' : 'h-4'
         }`}
         role="group"
         aria-label="Interactive ROM region overview bar"
+        onPointerMove={(e) => {
+          lastPointerXRef.current = e.clientX;
+          const hit = resolveAtClientX(e.clientX);
+          if (hit) emitHover(hit);
+        }}
+        onPointerLeave={() => {
+          lastPointerXRef.current = null;
+          emitHover(null);
+        }}
+        onMouseOut={(e) => {
+          const related = e.relatedTarget as Node | null;
+          if (!related || !e.currentTarget.contains(related)) {
+            lastPointerXRef.current = null;
+            emitHover(null);
+          }
+        }}
       >
         {segments.map((seg) => {
           const widthPct = totalSize > 0 ? (seg.size / totalSize) * 100 : 0;
@@ -131,10 +206,9 @@ const MemoryMapSegments = React.memo<MemoryMapSegmentsProps>(
             <button
               key={seg.offset}
               type="button"
-              onMouseEnter={() => onHoverBlock(seg)}
-              onMouseLeave={() => onHoverBlock(null)}
-              onFocus={() => onHoverBlock(seg)}
-              onBlur={() => onHoverBlock(null)}
+              onMouseEnter={() => emitHover(seg)}
+              onFocus={() => emitHover(seg)}
+              onBlur={() => emitHover(null)}
               onClick={() => onJumpToOffset?.(seg.offset, seg.size)}
               style={{ width: `${widthPct}%` }}
               title={`0x${seg.offset.toString(16).toUpperCase()} - ${
@@ -143,10 +217,10 @@ const MemoryMapSegments = React.memo<MemoryMapSegmentsProps>(
               aria-label={`ROM offset 0x${seg.offset.toString(16).toUpperCase()}, ${
                 seg.mapped ? 'Mapped Table' : regionKindLabel(seg.kind)
               }`}
-              className={`h-full min-w-0 cursor-pointer transition-opacity hover:z-10 hover:ring-1 hover:ring-inset hover:ring-white/80 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-white ${
-                showSeparators ? 'border-r border-black/15 last:border-r-0' : ''
+              className={`h-full min-w-0 cursor-pointer transition-opacity hover:z-10 hover:ring-1 hover:ring-inset hover:ring-kiviInk/80 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-kiviInk ${
+                showSeparators ? 'border-r border-kiviBorder/40 last:border-r-0' : ''
               } ${regionToneClass(seg.kind, seg.mapped)} ${
-                isCursorHere ? 'ring-2 ring-inset ring-white' : ''
+                isCursorHere ? 'ring-2 ring-inset ring-kiviInk' : ''
               }`}
             />
           );
@@ -189,19 +263,19 @@ export const RomMemoryMapBar: React.FC<RomMemoryMapBarProps> = ({
       data-testid="rom-memory-map-bar"
       className="flex min-w-0 flex-col gap-1.5 rounded-md border border-kiviBorder/70 bg-kiviSurface px-2.5 py-2 text-[11px]"
     >
-      <div className="flex min-w-0 items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex h-6 min-w-0 flex-nowrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-nowrap items-center gap-2 overflow-hidden">
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-semibold text-kiviInk">
             <Layers className="h-3.5 w-3.5 text-kiviAccent" />
             <span>ROM Layout</span>
           </span>
           {memoryMap.arch !== 'none' && (
-            <span className="inline-flex max-w-full min-w-0 items-center gap-1 truncate rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] text-kiviSecondary">
+            <span className="inline-flex min-w-0 max-w-[14rem] items-center gap-1 truncate rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] text-kiviSecondary">
               <Cpu className="h-3 w-3 shrink-0 text-kiviAccent" />
               <span className="truncate">{formatCpuArchLabel(memoryMap.arch)}</span>
             </span>
           )}
-          <span className="shrink-0 whitespace-nowrap font-sans text-[10px] tabular-nums text-kiviMuted">
+          <span className="hidden sm:inline shrink-0 whitespace-nowrap font-sans text-[10px] tabular-nums text-kiviMuted">
             Mapped {memoryMap.mapped_table_coverage_pct.toFixed(1)}% of Cal
           </span>
         </div>
@@ -238,22 +312,22 @@ export const RomMemoryMapBar: React.FC<RomMemoryMapBarProps> = ({
       {!compact && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-kiviMuted">
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviGreen" /> Mapped Tables
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviGreen" /> Mapped Tables
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviAccent" /> Unmapped Calibration
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviAccent" /> Unmapped Calibration
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviMuted/70" /> Code
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviMuted/70" /> Code
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviWarn/85" /> Boot / Checksum
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviWarn/85" /> Boot / Checksum
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviRed/80" /> Encrypted / Compressed
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviRed/80" /> Encrypted / Compressed
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-            <span className="h-2 w-2 shrink-0 rounded-xs bg-kiviBorder" /> Blank
+            <span className="h-2 w-2 shrink-0 rounded-sm bg-kiviBorder" /> Blank
           </span>
         </div>
       )}

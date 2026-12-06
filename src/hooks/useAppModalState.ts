@@ -32,7 +32,6 @@ export function useAppModalState() {
   const [isWorkbenchOpen, setIsWorkbenchOpen] = useState<boolean>(false);
   const [isAboutOpen, setIsAboutOpen] = useState<boolean>(false);
   const [isCommandPaletteOpen, setIsCommandPaletteOpen] = useState<boolean>(false);
-  const [mapFilter, setMapFilter] = useState<string>('');
   const [isAutoTuneReviewOpen, setIsAutoTuneReviewOpen] = useState<boolean>(false);
   const [mapPropsModal, setMapPropsModal] = useState<{
     open: boolean;
@@ -88,8 +87,6 @@ export function useAppModalState() {
     setIsAboutOpen,
     isCommandPaletteOpen,
     setIsCommandPaletteOpen,
-    mapFilter,
-    setMapFilter,
     isAutoTuneReviewOpen,
     setIsAutoTuneReviewOpen,
     mapPropsModal,

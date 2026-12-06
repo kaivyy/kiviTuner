@@ -81,11 +81,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     },
     {
       name: '2D Waveform',
-      icon: <Activity className="h-4 w-4 text-indigo-400" />,
+      icon: <Activity className="h-4 w-4 text-kiviAccent" />,
     },
     {
       name: 'Hex Viewer',
-      icon: <Binary className="h-4 w-4 text-emerald-400" />,
+      icon: <Binary className="h-4 w-4 text-kiviGreen" />,
     },
     {
       name: 'Acquisition',
@@ -142,8 +142,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             {searchQuery && (
               <button
                 type="button"
+                aria-label="Clear shortcut search"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-2.5 top-2.5 text-kiviMuted hover:text-kiviInk"
+                className="cursor-pointer absolute right-2.5 top-2.5 text-kiviMuted hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
               >
                 <X className="h-4 w-4" />
               </button>

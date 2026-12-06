@@ -19,8 +19,6 @@ use kivi_scanner::zero_xdf_scan::{
     DiscoveredFullTable, Endianness, MapDataBits, SemanticMapType,
 };
 
-const DB: &str = "/root/ecu_master_database";
-const INDEX: &str = "/root/kiviTuner/docs/migration/PAIRING_INDEX.md";
 const BLOCK: usize = 4096;
 const WIN: usize = 256;
 const STEP: usize = 64;
@@ -239,7 +237,9 @@ struct Pair {
 }
 
 fn load_confirmed() -> Vec<Pair> {
-    let text = std::fs::read_to_string(INDEX).expect("pairing index");
+    let index_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/migration/PAIRING_INDEX.md");
+    let text = std::fs::read_to_string(&index_path).expect("pairing index");
     let mut out = Vec::new();
     let mut inside = false;
     for line in text.lines() {
@@ -291,6 +291,7 @@ fn nearest(sorted: &[usize], a: usize) -> Option<usize> {
 }
 
 fn main() {
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     let shapes = default_shapes();
     let pairs = load_confirmed();
     let mut rows: Vec<(String, String, usize, usize, usize, bool)> = Vec::new();
@@ -301,8 +302,8 @@ fn main() {
     let mut recovered: Vec<(String, usize)> = Vec::new();
 
     for p in &pairs {
-        let Ok(rom) = std::fs::read(format!("{DB}/{}", p.binary)) else { continue };
-        let Ok(xdf) = std::fs::read(format!("{DB}/{}", p.definition)) else { continue };
+        let Ok(rom) = std::fs::read(format!("{db}/{}", p.binary)) else { continue };
+        let Ok(xdf) = std::fs::read(format!("{db}/{}", p.definition)) else { continue };
         let Ok(parsed) = parse_xdf_xml(&String::from_utf8_lossy(&xdf)) else { continue };
 
         let mut o2d: Vec<usize> = Vec::new();

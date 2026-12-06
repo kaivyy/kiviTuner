@@ -361,8 +361,8 @@ fn real_corpus_k61_and_honda_suzuki_bmw_vag_non_circular_mcu_verification() {
         sample_roms.extend([
             ("32990-48L20-EU", ecu_db_dir.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin")),
             ("5JCZSNC0", ecu_db_dir.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin")),
-            ("MS43-430069", ecu_db_dir.join("02_CARS/BMW/BMW_COMMUNITY_BIN_XDF/MS43_WBABW510X0PK46741_430069_512KB.bin")),
-            ("ME7.1-8D0907551M", ecu_db_dir.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_B5_ME7_2_7T/8D0907551M-0002.bin")),
+            ("MS43-430069", ecu_db_dir.join("02_CARS/BMW/SIEMENS_MS43/base/MS43_WBABW510X0PK46741_430069_512KB.bin")),
+            ("ME7.1-8D0907551M", ecu_db_dir.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin")),
         ]);
     }
 

@@ -138,9 +138,19 @@ fn repairs_medc17_fadecafe_crc32_add32_add16_with_carry_and_guards_blank_deadbee
 
 #[test]
 fn real_medc17_repair_and_mg1_simos_non_false_positive_regression() {
-    let immo = "/root/ecu_master_database/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin";
-    if std::path::Path::new(immo).exists() {
-        let rom = std::fs::read(immo).unwrap();
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_or_local() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            println!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB not configured");
+            return;
+        }
+    };
+    let immo = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin",
+    );
+    {
+        let rom = std::fs::read(&immo).unwrap();
         let v = verify_oem_by_id(&rom, "bosch_tricore_med17_auto").unwrap();
         assert!(!v.all_ok);
         let (rep_bytes, rep) =
@@ -150,16 +160,18 @@ fn real_medc17_repair_and_mg1_simos_non_false_positive_regression() {
         assert!(verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap().all_ok);
     }
 
-    for mg1_path in [
-        "/root/ecu_master_database/02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
-        "/root/ecu_master_database/02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
+    for mg1_rel in [
+        "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
+        "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
     ] {
-        if std::path::Path::new(mg1_path).exists() {
-            let rom = std::fs::read(mg1_path).unwrap();
+        let mg1_path = kivi_core::corpus_test_support::require_corpus_file(&root, mg1_rel);
+        {
+            let rom = std::fs::read(&mg1_path).unwrap();
             let det = auto_detect_oem_checksums(&rom);
             assert!(
                 !det.iter().any(|r| r.algorithm_id == "bosch_tricore_med17_auto"),
-                "{mg1_path} must not false-trigger bosch_tricore_med17_auto: {det:?}"
+                "{} must not false-trigger bosch_tricore_med17_auto: {det:?}",
+                mg1_path.display()
             );
             assert!(
                 det.len() == 1
@@ -167,14 +179,18 @@ fn real_medc17_repair_and_mg1_simos_non_false_positive_regression() {
                     && det[0].all_ok
                     && det[0].coverage == ChecksumCoverage::Partial
                     && det[0].flasher_may_be_required,
-                "{mg1_path} expected valid bosch_mg1_auto report: {det:?}"
+                "{} expected valid bosch_mg1_auto report: {det:?}",
+                mg1_path.display()
             );
         }
     }
 
-    let simos18_p = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori";
-    if std::path::Path::new(simos18_p).exists() {
-        let rom = std::fs::read(simos18_p).unwrap();
+    let simos18_p = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/SIMOS_18_EA888_GEN3_GOLF_R_GTI_S3/VW_Golf_VII_GTI_2.0TFSI_Simos18.ori",
+    );
+    {
+        let rom = std::fs::read(&simos18_p).unwrap();
         let det = auto_detect_oem_checksums(&rom);
         assert!(
             !det.iter().any(|r| r.algorithm_id == "bosch_tricore_med17_auto"),
@@ -208,47 +224,60 @@ fn med17_rsa_1024_public_verifier_authenticates_real_edc17_and_detects_modified_
     assert!(parse_med17_public_key_le(140).is_none());
 
     // 2. Real Audi Q5 EDC17CP14 (03L906022NH): 2/2 RSA-1024 signatures VALID under Key #2
-    let q5_p = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2,0 edc17.bin";
-    if std::path::Path::new(q5_p).exists() {
-        let q5 = std::fs::read(q5_p).unwrap();
-        let rsa = verify_med17_rsa_blocks(&q5);
-        assert_eq!(rsa.total_signed_blocks, 2, "expected 2 signed blocks in Q5 EDC17: {rsa:?}");
-        assert_eq!(rsa.valid_blocks, 2);
-        assert_eq!(rsa.invalid_digest_blocks, 0);
-        assert_eq!(rsa.key_indices, vec![2]);
-        let rep = verify_oem_by_id(&q5, "bosch_tricore_med17_auto").unwrap();
-        assert!(
-            rep.notes.iter().any(|n| n.contains("RSA-1024 (e=3) Key #2") && n.contains("2/2 VALID")),
-            "expected RSA note on Q5 report: {rep:?}"
+    if let kivi_core::corpus_test_support::CorpusResolution::Available(root) =
+        kivi_core::corpus_test_support::resolve_ecu_master_db_or_local()
+    {
+        let q5_p = kivi_core::corpus_test_support::require_corpus_file(
+            &root,
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2_0_edc17.bin",
         );
-    }
+        {
+            let q5 = std::fs::read(&q5_p).unwrap();
+            let rsa = verify_med17_rsa_blocks(&q5);
+            assert_eq!(rsa.total_signed_blocks, 2, "expected 2 signed blocks in Q5 EDC17: {rsa:?}");
+            assert_eq!(rsa.valid_blocks, 2);
+            assert_eq!(rsa.invalid_digest_blocks, 0);
+            assert_eq!(rsa.key_indices, vec![2]);
+            let rep = verify_oem_by_id(&q5, "bosch_tricore_med17_auto").unwrap();
+            assert!(
+                rep.notes.iter().any(|n| n.contains("RSA-1024 (e=3) Key #2") && n.contains("2/2 VALID")),
+                "expected RSA note on Q5 report: {rep:?}"
+            );
+        }
 
-    // 3. Real BMW N55 MEVD17 (98G0B): valid OEM RSA signature under Key #25
-    let n55_p = "/root/ecu_master_database/02_CARS/BMW/N55E_335I_135I/98G0B_original.bin";
-    if std::path::Path::new(n55_p).exists() {
-        let n55 = std::fs::read(n55_p).unwrap();
-        let rsa = verify_med17_rsa_blocks(&n55);
-        assert!(rsa.valid_blocks >= 1 && rsa.invalid_digest_blocks == 0, "{rsa:?}");
-        assert!(rsa.key_indices.contains(&25), "expected Key #25 on BMW N55: {rsa:?}");
-    }
-
-    // 4. Real BMW X5d EDC17CP09 ImmoOff: flags 3 modified blocks INVALID_DIGEST under Key #9 even after CRC repair!
-    let immo_p = "/root/ecu_master_database/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin";
-    if std::path::Path::new(immo_p).exists() {
-        let immo = std::fs::read(immo_p).unwrap();
-        let rsa = verify_med17_rsa_blocks(&immo);
-        assert_eq!(rsa.valid_blocks, 3);
-        assert_eq!(rsa.invalid_digest_blocks, 3);
-        assert!(rsa.key_indices.contains(&9));
-        assert!(rsa.blocks.iter().any(|b| b.header_offset == 0x20000 && b.status == Med17RsaBlockStatus::InvalidDigest));
-        let (rep_bytes, _) = kivi_checksum::oem::registry::repair_oem_by_id(&immo, "bosch_tricore_med17_auto").unwrap();
-        let rsa_after_crc_fix = verify_med17_rsa_blocks(&rep_bytes);
-        // CRC repair does not forge RSA signatures; modified blocks still transparently report InvalidDigest.
-        assert_eq!(rsa_after_crc_fix.invalid_digest_blocks, 3);
-        let rep = verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap();
-        assert!(
-            rep.notes.iter().any(|n| n.contains("3 INVALID DIGEST")),
-            "expected honest invalid RSA advisory after CRC-only repair: {rep:?}"
+        // 3. Real BMW N55 MEVD17 (98G0B): valid OEM RSA signature under Key #25
+        let n55_p = kivi_core::corpus_test_support::require_corpus_file(
+            &root,
+            "02_CARS/BMW/BMW_E_SERIES_N55_MEVD17/98G0B_original.bin",
         );
+        {
+            let n55 = std::fs::read(&n55_p).unwrap();
+            let rsa = verify_med17_rsa_blocks(&n55);
+            assert!(rsa.valid_blocks >= 1 && rsa.invalid_digest_blocks == 0, "{rsa:?}");
+            assert!(rsa.key_indices.contains(&25), "expected Key #25 on BMW N55: {rsa:?}");
+        }
+
+        // 4. Real BMW X5d EDC17CP09 ImmoOff: flags 3 modified blocks INVALID_DIGEST under Key #9 even after CRC repair!
+        let immo_p = kivi_core::corpus_test_support::require_corpus_file(
+            &root,
+            "02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X5d_Stock_ImmoOff.bin",
+        );
+        {
+            let immo = std::fs::read(&immo_p).unwrap();
+            let rsa = verify_med17_rsa_blocks(&immo);
+            assert_eq!(rsa.valid_blocks, 3);
+            assert_eq!(rsa.invalid_digest_blocks, 3);
+            assert!(rsa.key_indices.contains(&9));
+            assert!(rsa.blocks.iter().any(|b| b.header_offset == 0x20000 && b.status == Med17RsaBlockStatus::InvalidDigest));
+            let (rep_bytes, _) = kivi_checksum::oem::registry::repair_oem_by_id(&immo, "bosch_tricore_med17_auto").unwrap();
+            let rsa_after_crc_fix = verify_med17_rsa_blocks(&rep_bytes);
+            // CRC repair does not forge RSA signatures; modified blocks still transparently report InvalidDigest.
+            assert_eq!(rsa_after_crc_fix.invalid_digest_blocks, 3);
+            let rep = verify_oem_by_id(&rep_bytes, "bosch_tricore_med17_auto").unwrap();
+            assert!(
+                rep.notes.iter().any(|n| n.contains("3 INVALID DIGEST")),
+                "expected honest invalid RSA advisory after CRC-only repair: {rep:?}"
+            );
+        }
     }
 }

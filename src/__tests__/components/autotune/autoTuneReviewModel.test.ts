@@ -97,13 +97,13 @@ test('autoTuneReviewModel: 2. missing AFR fields display explicit unavailable pl
   });
 
   // Never fabricates missing AFR evidence
-  assert.strictEqual(row.measuredAfrStr, '—');
-  assert.strictEqual(row.targetAfrStr, '—');
+  assert.strictEqual(row.measuredAfrStr, '--');
+  assert.strictEqual(row.targetAfrStr, '--');
 
   // Numeric zero must be preserved distinctly from unavailable (null)
   assert.strictEqual(formatAfrValue(0.0), '0.00:1');
-  assert.strictEqual(formatAfrValue(null), '—');
-  assert.strictEqual(formatAfrValue(undefined), '—');
+  assert.strictEqual(formatAfrValue(null), '--');
+  assert.strictEqual(formatAfrValue(undefined), '--');
 });
 
 // ---------------------------------------------------------------------------

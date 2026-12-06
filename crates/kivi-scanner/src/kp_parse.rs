@@ -206,6 +206,7 @@ fn extract_inner_zip(data: &[u8]) -> Option<Vec<u8>> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KpLayout {
     V1,
+    V1Ext,
     V2,
     V3,
 }
@@ -402,7 +403,7 @@ fn read_axis(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
     let elem_type = c.i32()?;
     let width = c.i32()?;
     let _base = c.i32()?;
-    let mirror = if c.layout == KpLayout::V1 {
+    let mirror = if matches!(c.layout, KpLayout::V1 | KpLayout::V1Ext) {
         c.bool_u8()?
     } else {
         let v = c.i32()?;
@@ -453,7 +454,7 @@ fn read_map(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String> {
     let id = c.str_latin9()?;
     let _id_pad = c.i32()?;
     let _id_flag = c.u8()?;
-    if c.layout == KpLayout::V2 {
+    if matches!(c.layout, KpLayout::V1Ext | KpLayout::V2) {
         let _id_state = c.i32()?;
     }
     let _range = c.take(48)?; // [3][2]i64
@@ -661,6 +662,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     let _header_len = c.i32()?;
     let layout = match header_id {
         0x71 | 0x74 => KpLayout::V1,
+        0x83 => KpLayout::V1Ext,
         0x124 | 0x149 => KpLayout::V2,
         h if h >= 0x200 => KpLayout::V3,
         other => return Err(format!("KP unsupported header ID 0x{other:X}")),
@@ -669,7 +671,11 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
         return parse_kp_binary_v3(data, signature, header_id);
     }
     c.layout = layout;
-    let fixed_end = if layout == KpLayout::V1 { 0x5Cusize } else { 0x60usize };
+    let fixed_end = if matches!(layout, KpLayout::V1 | KpLayout::V1Ext) {
+        0x5Cusize
+    } else {
+        0x60usize
+    };
     if fixed_end < c.pos {
         return Err("KP fixed header size mismatch".to_string());
     }
@@ -684,6 +690,8 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     c.term("2")?;
     if layout == KpLayout::V1 {
         let _ = c.take(7 * 4 + 1)?;
+    } else if layout == KpLayout::V1Ext {
+        let _ = c.take(91)?;
     } else {
         let _ = c.take(1 + 6 * 4)?;
         let _ = c.str_latin9()?;
@@ -697,7 +705,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     let _ = c.take(0x14 * 2 + 0x10 * 2 + 18 * 4)?;
     c.term("3")?;
     let _ = c.take(4)?;
-    if layout == KpLayout::V2 {
+    if matches!(layout, KpLayout::V1Ext | KpLayout::V2) {
         let _ = c.take(8)?;
     }
 
@@ -707,12 +715,12 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
     // Project
     let project_name = c.str_latin9()?;
     let _ = c.take(16)?; // [4]i32
-    if layout == KpLayout::V2 {
+    if matches!(layout, KpLayout::V1Ext | KpLayout::V2) {
         let _ = c.take(4)?;
     }
     let project_version = c.str_latin9()?;
     let _ = c.take(16)?;
-    if layout == KpLayout::V2 {
+    if matches!(layout, KpLayout::V1Ext | KpLayout::V2) {
         let _ = c.take(4)?;
     }
     let _build = c.i32()?;
@@ -720,7 +728,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
         let _ = c.take(1)?;
     }
 
-    let maps = if layout == KpLayout::V1 {
+    let maps = if matches!(layout, KpLayout::V1 | KpLayout::V1Ext) {
         let n = c.count()?;
         let mut ms = Vec::with_capacity(n.min(65_536));
         for i in 0..n {
@@ -755,7 +763,9 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
         let name = c.str_latin9()?;
         let _flags = c.take(2)?;
         let _style = c.i32()?;
-        if layout == KpLayout::V2 {
+        if layout == KpLayout::V1Ext {
+            let _ = c.take(14)?;
+        } else if layout == KpLayout::V2 {
             let _ = c.take(15)?;
         }
         folders.push(KpFolder { id, built_in, name });

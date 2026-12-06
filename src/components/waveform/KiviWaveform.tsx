@@ -18,6 +18,99 @@ import { useMapStore } from '../../stores/useMapStore';
 import { RomMemoryMapBar } from '../workspace/RomMemoryMapBar';
 import { renderWaveformFrame } from './waveformCanvasRender';
 
+export interface WaveformHoverData {
+  sampleIdx: number;
+  byteOffset: number;
+  rawValue: number;
+  x: number;
+  y: number;
+}
+
+interface WaveformHoverOverlayProps {
+  subscribeRef: React.MutableRefObject<((info: WaveformHoverData | null) => void) | null>;
+  isDragging: boolean;
+  canvasWidth: number;
+  is16Bit: boolean;
+  diffRegions?: DiffRegion[];
+  detectedCandidates?: DetectedMapCandidate[];
+}
+
+const WaveformHoverOverlay: React.FC<WaveformHoverOverlayProps> = React.memo(({
+  subscribeRef,
+  isDragging,
+  canvasWidth,
+  is16Bit,
+  diffRegions,
+  detectedCandidates,
+}) => {
+  const [hoverInfo, setHoverInfo] = useState<WaveformHoverData | null>(null);
+
+  useEffect(() => {
+    subscribeRef.current = setHoverInfo;
+    return () => {
+      if (subscribeRef.current === setHoverInfo) {
+        subscribeRef.current = null;
+      }
+    };
+  }, [subscribeRef]);
+
+  if (!hoverInfo) return null;
+
+  const matchingDiff = diffRegions?.find(
+    (r) => hoverInfo.byteOffset >= r.start_addr && hoverInfo.byteOffset < r.end_addr
+  );
+  const matchingCandidate = detectedCandidates?.find(
+    (c) => hoverInfo.byteOffset >= c.start_addr && hoverInfo.byteOffset < c.end_addr
+  );
+  const dockLeft = hoverInfo.x > canvasWidth * 0.55;
+
+  return (
+    <>
+      {!isDragging && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute top-[22px] bottom-[26px] left-0 w-px border-l border-dashed border-kiviMuted/70"
+          style={{ transform: `translateX(${hoverInfo.x}px)` }}
+        />
+      )}
+      <div
+        data-testid="waveform-hover-hud"
+        className={`pointer-events-none absolute bottom-8 ${
+          dockLeft ? 'left-2' : 'right-2'
+        } flex max-w-[calc(100%-16px)] min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg kivi-panel-surface bg-kiviSurface/95 px-2.5 py-1 font-sans text-[10px] text-kiviSecondary tabular-nums`}
+      >
+        <span className="shrink-0 whitespace-nowrap">
+          Addr: <span className="text-kiviAccent">0x{hoverInfo.byteOffset.toString(16).toUpperCase().padStart(6, '0')}</span>
+        </span>
+        <span className="text-kiviBorderStrong">|</span>
+        <span className="shrink-0 whitespace-nowrap">
+          Val:{' '}
+          <span className="text-kiviInk">
+            0x{hoverInfo.rawValue.toString(16).toUpperCase().padStart(is16Bit ? 4 : 2, '0')}
+          </span>{' '}
+          ({hoverInfo.rawValue})
+        </span>
+        {matchingDiff && (
+          <>
+            <span className="text-kiviBorderStrong">|</span>
+            <span className="min-w-0 truncate text-kiviRed font-semibold">
+              Diff: {matchingDiff.byte_len}B (delta {matchingDiff.max_abs_delta})
+            </span>
+          </>
+        )}
+        {matchingCandidate && (
+          <>
+            <span className="text-kiviBorderStrong">|</span>
+            <span className="max-w-[180px] sm:max-w-[260px] truncate text-kiviWarn font-semibold">
+              Candidate: {matchingCandidate.name_hint} ({matchingCandidate.confidence}%)
+            </span>
+          </>
+        )}
+      </div>
+    </>
+  );
+});
+
 export interface KiviWaveformProps {
   data: Uint8Array | null;
   romSize?: number;
@@ -130,14 +223,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     initialOffset: number;
   } | null>(null);
 
-  // Hover coordinate readout
-  const [hoverInfo, setHoverInfo] = useState<{
-    sampleIdx: number;
-    byteOffset: number;
-    rawValue: number;
-    x: number;
-    y: number;
-  } | null>(null);
+  const hoverNotifyRef = useRef<((info: WaveformHoverData | null) => void) | null>(null);
 
   // ResizeObserver to track container dimensions and cache canvas rect for zero-reflow pointer moves
   useEffect(() => {
@@ -430,9 +516,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       if (hoverRafRef.current === null) {
         hoverRafRef.current = requestAnimationFrame(() => {
           hoverRafRef.current = null;
-          if (pendingHoverRef.current) {
-            setHoverInfo(pendingHoverRef.current);
-          }
+          hoverNotifyRef.current?.(pendingHoverRef.current);
         });
       }
     }
@@ -518,7 +602,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       hoverRafRef.current = null;
     }
     pendingHoverRef.current = null;
-    setHoverInfo(null);
+    hoverNotifyRef.current?.(null);
     if (dragState) {
       handleMouseUp();
     }
@@ -711,8 +795,9 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
             </span>
             <button
               type="button"
+              aria-label="Clear selected byte range"
               onClick={() => setSelectedRange(null)}
-              className="ml-1 text-[10px] text-kiviMuted hover:text-kiviInk"
+              className="ml-1 cursor-pointer text-[10px] text-kiviMuted hover:text-kiviInk"
               title="Clear selection"
             >
               &times;
@@ -726,6 +811,8 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           <div className="flex items-center rounded bg-kiviSurface p-0.5 border border-kiviBorder/60">
             <button
               type="button"
+              aria-label="Select range tool"
+              aria-pressed={interactionMode === 'select'}
               onClick={() => setInteractionMode('select')}
               className={`p-1 rounded transition-colors ${
                 interactionMode === 'select'
@@ -738,6 +825,8 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
             </button>
             <button
               type="button"
+              aria-label="Pan ROM navigation tool"
+              aria-pressed={interactionMode === 'pan'}
               onClick={() => setInteractionMode('pan')}
               className={`p-1 rounded transition-colors ${
                 interactionMode === 'pan'
@@ -754,6 +843,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           {/* Zoom Buttons */}
           <button
             type="button"
+            aria-label="Zoom in waveform"
             onClick={handleZoomIn}
             className="p-1 rounded text-kiviSecondary hover:text-kiviInk hover:bg-kiviElevated transition-colors"
             title="Zoom In"
@@ -762,6 +852,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Zoom out waveform"
             onClick={handleZoomOut}
             className="p-1 rounded text-kiviSecondary hover:text-kiviInk hover:bg-kiviElevated transition-colors"
             title="Zoom Out"
@@ -770,6 +861,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           </button>
           <button
             type="button"
+            aria-label="Fit entire file"
             onClick={handleFitAll}
             className="p-1 rounded text-kiviSecondary hover:text-kiviInk hover:bg-kiviElevated transition-colors"
             title="Fit Entire File"
@@ -816,69 +908,44 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           onWheel={handleWheel}
         />
 
-        {/* DOM Hover Crosshair Overlay (prevents canvas redraw on mouse move) */}
-        {hoverInfo && !dragState && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute top-[22px] bottom-[26px] left-0 w-px border-l border-dashed border-kiviMuted/70"
-            style={{ transform: `translateX(${hoverInfo.x}px)` }}
-          />
-        )}
-
-        {/* Real-time Hover HUD clamped cleanly inside viewport */}
-        {hoverInfo && (() => {
-          const matchingDiff = diffRegions?.find(
-            (r) => hoverInfo.byteOffset >= r.start_addr && hoverInfo.byteOffset < r.end_addr
-          );
-          const matchingCandidate = detectedCandidates?.find(
-            (c) => hoverInfo.byteOffset >= c.start_addr && hoverInfo.byteOffset < c.end_addr
-          );
-          const dockLeft = hoverInfo.x > canvasDimensions.width * 0.55;
-
-          return (
-            <div
-              data-testid="waveform-hover-hud"
-              className={`pointer-events-none absolute bottom-8 ${
-                dockLeft ? 'left-2' : 'right-2'
-              } flex max-w-[calc(100%-16px)] min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-lg kivi-panel-surface bg-kiviSurface/95 px-2.5 py-1 font-sans text-[10px] text-kiviSecondary tabular-nums`}
-            >
-              <span className="shrink-0 whitespace-nowrap">
-                Addr: <span className="text-kiviAccent">0x{hoverInfo.byteOffset.toString(16).toUpperCase().padStart(6, '0')}</span>
-              </span>
-              <span className="text-kiviBorderStrong">|</span>
-              <span className="shrink-0 whitespace-nowrap">
-                Val:{' '}
-                <span className="text-kiviInk">
-                  0x{hoverInfo.rawValue.toString(16).toUpperCase().padStart(is16Bit ? 4 : 2, '0')}
-                </span>{' '}
-                ({hoverInfo.rawValue})
-              </span>
-              {matchingDiff && (
-                <>
-                  <span className="text-kiviBorderStrong">|</span>
-                  <span className="min-w-0 truncate text-kiviRed font-semibold">
-                    Diff: {matchingDiff.byte_len}B (delta {matchingDiff.max_abs_delta})
-                  </span>
-                </>
-              )}
-              {matchingCandidate && (
-                <>
-                  <span className="text-kiviBorderStrong">|</span>
-                  <span className="max-w-[180px] sm:max-w-[260px] truncate text-kiviWarn font-semibold">
-                    Candidate: {matchingCandidate.name_hint} ({matchingCandidate.confidence}%)
-                  </span>
-                </>
-              )}
-            </div>
-          );
-        })()}
+        {/* Isolated Hover Crosshair & HUD (never re-renders parent KiviWaveform on mouse move) */}
+        <WaveformHoverOverlay
+          subscribeRef={hoverNotifyRef}
+          isDragging={Boolean(dragState)}
+          canvasWidth={canvasDimensions.width}
+          is16Bit={is16Bit}
+          diffRegions={diffRegions}
+          detectedCandidates={detectedCandidates}
+        />
       </div>
 
       {/* Minimap ROM Navigation Scrub Bar */}
       <div
+        role="slider"
+        tabIndex={0}
+        aria-label="ROM waveform minimap navigation"
+        aria-valuemin={0}
+        aria-valuemax={Math.max(0, totalSamples)}
+        aria-valuenow={viewOffset}
         onClick={handleMinimapClick}
-        className="relative h-4 shrink-0 w-full bg-kiviSurface border-t border-kiviBorder cursor-pointer group flex items-center"
-        title="ROM Minimap: Click to jump viewport"
+        onKeyDown={(e) => {
+          const step = Math.max(1, Math.floor(zoom * 0.25));
+          if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+            e.preventDefault();
+            setViewOffset((v) => Math.min(Math.max(0, totalSamples - zoom), v + step));
+          } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+            e.preventDefault();
+            setViewOffset((v) => Math.max(0, v - step));
+          } else if (e.key === 'Home') {
+            e.preventDefault();
+            setViewOffset(0);
+          } else if (e.key === 'End') {
+            e.preventDefault();
+            setViewOffset(Math.max(0, totalSamples - zoom));
+          }
+        }}
+        className="relative h-4 shrink-0 w-full bg-kiviSurface border-t border-kiviBorder cursor-pointer group flex items-center focus-visible:outline-2 focus-visible:outline-kiviAccent"
+        title="ROM Minimap: Click or use arrow keys to jump viewport"
       >
         {totalSamples > 0 && (
           <div

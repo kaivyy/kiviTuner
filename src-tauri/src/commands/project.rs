@@ -14,6 +14,7 @@ use kivi_defs::patch::match_default_def_signatures;
 use kivi_defs::xdf::hydrate_definitions_axes_from_rom;
 use kivi_project::delta::{Commit, ProjectSession};
 use kivi_scanner::blind_v3::{validate_blind_review_record, BlindCandidateReviewRecord};
+use kivi_scanner::definition_generator::KiviNativeDefinitionDocument;
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
@@ -67,6 +68,8 @@ pub struct KiviProjectManifest {
     pub undo_history: Option<UndoHistory>,
     #[serde(default)]
     pub blind_reviews: Vec<BlindCandidateReviewRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_definition_draft: Option<KiviNativeDefinitionDocument>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,6 +82,8 @@ pub struct ImportedKiviProjectOutcome {
     pub xdf_details: Option<XdfWorkspacePayload>,
     #[serde(default)]
     pub blind_reviews: Vec<BlindCandidateReviewRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_definition_draft: Option<KiviNativeDefinitionDocument>,
 }
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -232,6 +237,8 @@ pub fn project_checkout_snapshot_inner(
 ) -> Result<ProjectCheckoutOutcome, String> {
     let mut mem_guard = lock_or_err(&state.memory, "memory")?;
     let orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
 
@@ -258,6 +265,10 @@ pub fn project_checkout_snapshot_inner(
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        let changed_ranges: Vec<(usize, usize)> = patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect();
         for p in &patches {
             changed_bytes += p.new_bytes.len();
             mem.write_slice_deferred_hash(p.offset, &p.new_bytes)
@@ -269,8 +280,20 @@ pub fn project_checkout_snapshot_inner(
             format!("Checkout Snapshot #{commit_id}")
         };
         undo_guard.push(label, now_epoch_ms(), patches);
-        state.bump_rom();
-        mem.recompute_hashes().clone()
+        let new_hashes = mem.recompute_hashes().clone();
+        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
+        if let Some(ref mut defs) = *xdf_defs_guard {
+            hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+        }
+        let rev = state.bump_rom();
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&new_hashes.sha256),
+            rev.maps_revision,
+        );
+        new_hashes
     };
 
     Ok(ProjectCheckoutOutcome {
@@ -295,6 +318,7 @@ pub fn export_kiviproj_bundle_inner(
     let undo_guard = lock_or_err(&state.undo, "undo")?;
     let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let draft_guard = lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
 
     let mem = mem_guard
         .as_ref()
@@ -345,6 +369,7 @@ pub fn export_kiviproj_bundle_inner(
             UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
         )),
         blind_reviews: reviews_guard.clone(),
+        generated_definition_draft: draft_guard.clone(),
     };
     serde_json::to_string_pretty(&manifest)
         .map_err(|e| format!("Failed to serialize .kiviproj bundle: {e}"))
@@ -430,6 +455,10 @@ pub fn import_kiviproj_bundle_inner(
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+    let mut pending_a2l_guard =
+        lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
 
     docs_guard.park_active_into_slot(super::window_io::types::ActiveDocSlots {
         memory: &mut mem_guard,
@@ -440,6 +469,8 @@ pub fn import_kiviproj_bundle_inner(
         project_commits: &mut commits_guard,
         savepoints: &mut savepoints_guard,
         blind_reviews: &mut reviews_guard,
+        generated_definition_draft: &mut draft_guard,
+        pending_a2l_source: &mut pending_a2l_guard,
     });
 
     let new_id = docs_guard.alloc_doc_id();
@@ -461,6 +492,8 @@ pub fn import_kiviproj_bundle_inner(
         project_commits: Vec::new(),
         savepoints: Default::default(),
         blind_reviews: Vec::new(),
+        generated_definition_draft: None,
+        pending_a2l_source: None,
     });
     *orig_guard = Some(orig_mem);
     *mem_guard = Some(cur_mem);
@@ -470,16 +503,19 @@ pub fn import_kiviproj_bundle_inner(
     *commits_guard = manifest.commits;
     savepoints_guard.clear_all();
     *reviews_guard = valid_reviews.clone();
+    *draft_guard = manifest.generated_definition_draft.clone();
+    *pending_a2l_guard = None;
     docs_guard.active_id = Some(new_id);
     let rev = state.bump_both();
 
-    let session = build_session_summary_locked(
+    let mut session = build_session_summary_locked(
         &docs_guard,
         &mem_guard,
         &maps_guard,
         &undo_guard,
         rev,
     );
+    session.baseline_sha256 = orig_guard.as_ref().map(|m| m.hashes().sha256.clone());
     let commits = summarize_commits(&commits_guard);
 
     Ok(ImportedKiviProjectOutcome {
@@ -489,6 +525,7 @@ pub fn import_kiviproj_bundle_inner(
         coupled_links: manifest.coupled_links,
         xdf_details,
         blind_reviews: valid_reviews,
+        generated_definition_draft: manifest.generated_definition_draft,
     })
 }
 
@@ -596,14 +633,41 @@ pub fn restore_savepoint_inner(
         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+        let changed_ranges: Vec<(usize, usize)> = if let Some(ref old_mem) = *mem_guard {
+            if old_mem.len() == mem.len() {
+                let patches = compute_diff_patches(old_mem.as_slice(), mem.as_slice());
+                let ranges = patches
+                    .iter()
+                    .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+                    .collect();
+                if !patches.is_empty() {
+                    undo_guard.push("Restore savepoint".to_string(), now_epoch_ms(), patches);
+                }
+                ranges
+            } else {
+                undo_guard.clear();
+                vec![(0, mem.len())]
+            }
+        } else {
+            undo_guard.clear();
+            vec![(0, mem.len())]
+        };
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         if let Some(ref mut defs) = *xdf_defs_guard {
             kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
         }
         *mem_guard = Some(mem);
-        undo_guard.clear();
+        let rev = state.bump_both();
+        if !changed_ranges.is_empty() {
+            kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+                &mut maps_guard,
+                &changed_ranges,
+                rev.rom_revision,
+                Some(&hashes.sha256),
+                rev.maps_revision,
+            );
+        }
     }
-    state.bump_both();
     Ok(RestoreSavepointOutcome {
         id: id.to_string(),
         hashes,

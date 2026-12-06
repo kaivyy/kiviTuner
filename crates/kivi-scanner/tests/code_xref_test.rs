@@ -1,9 +1,13 @@
-use std::path::Path;
-
 use kivi_scanner::blind_v2::prefilter::calibration_ranges_v2_public;
 use kivi_scanner::code_xref::{analyze_code_xrefs, CpuArch};
 
-const DB: &str = "/root/ecu_master_database";
+fn db_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+}
 
 fn encode_tricore_movha(reg: u32, hi16: u16) -> [u8; 4] {
     let w = (reg << 28) | ((hi16 as u32) << 12) | 0x091;
@@ -96,18 +100,18 @@ fn synthetic_tricore_ppc_vle_virtual_base_and_pointer_arrays() {
 
 #[test]
 fn real_ecu_corpus_cpu_architecture_classification_and_timing() {
-    if !Path::new(DB).exists() {
+    let Some(db) = db_root() else {
         return;
-    }
+    };
     let cases: &[(&str, &str, CpuArch)] = &[
         (
             "Honda_CBR250RR_SH",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+            "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
             CpuArch::SuperH,
         ),
         (
             "BMW_B58_Gen1_PPC_VLE",
-            "02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
+            "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
             CpuArch::PowerPcVle,
         ),
         (
@@ -117,7 +121,7 @@ fn real_ecu_corpus_cpu_architecture_classification_and_timing() {
         ),
         (
             "Toyota_Yaris_V850",
-            "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/TOYOTA_VIOS_YARIS_GEN3_2014_1.5L_1NZFE_AUTO_89663-52D30.bin",
+            "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/89663-52D30.bin",
             CpuArch::Rh850V850,
         ),
         (
@@ -127,18 +131,18 @@ fn real_ecu_corpus_cpu_architecture_classification_and_timing() {
         ),
         (
             "Audi_RS3_MED17_CalOnly",
-            "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_TTRS_RS3_MED17_1_62/MED17_1_62_8S0907404L__0001_STOCK.bin",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/MED17_1_62_8S0907404L_0001_STOCK.bin",
             CpuArch::None,
         ),
         (
             "Yamaha_MT15_CalOnly",
-            "01_MOTORCYCLES/YAMAHA/SPORT_MT15_R15/YAMAHA_MT_15_VVA_2022-2024_BHM0.bin",
+            "01_MOTORCYCLES/YAMAHA/NAKED_VIXION_MT15/MT_15_BHM0.bin",
             CpuArch::None,
         ),
     ];
 
     for &(label, rel, expected) in cases {
-        let p = Path::new(DB).join(rel);
+        let p = db.join(rel);
         if !p.exists() {
             continue;
         }

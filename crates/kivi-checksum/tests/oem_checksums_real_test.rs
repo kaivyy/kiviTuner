@@ -491,7 +491,9 @@ fn dq250_negative_and_edc15_2002_rotation_and_bosch_multipoint_multipass() {
 
 #[test]
 fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
-    let db = "/root/ecu_master_database";
+    let db = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty());
 
     // MS43 430069 dual SUM32 mutation + repair
     if let Some(ms43_p) = bin_archive_path(
@@ -508,6 +510,10 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
         assert!(verify_oem_by_id(&repaired, "bmw_ms43").unwrap().all_ok);
     }
 
+    let Some(db) = db else {
+        return;
+    };
+
     // Real MS42, Audi S4 ME7.1, Golf5 MED9, Golf4 EDC15 tdi41, and EDC15 2002 (019NT)
     for (id, expected_var, path_s, mut_off) in [
         (
@@ -519,7 +525,7 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
         (
             "bosch_multipoint",
             Some("sum32-words-le"),
-            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002 (stock MAP 5120).bin"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002_stock_MAP_5120.bin"),
             0x18200usize,
         ),
         (
@@ -537,7 +543,7 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
         (
             "bosch_edc15",
             Some("tdi41_2002"),
-            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Seat ibiza cupra 1.9TDI 160HP 038906019NT 0281012668 378813.ori"),
+            format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Seat_ibiza_cupra_1_e5e0c7.ori"),
             0x52000usize,
         ),
     ] {
@@ -560,7 +566,13 @@ fn real_ms42_ms43_sum32_edc15_variants_and_me7_med9_roundtrips() {
 
 #[test]
 fn empirical_fixes_gm_e38_ms43_430055_edc16_simos18_and_mevd17_multipoint() {
-    let db = "/root/ecu_master_database/02_CARS";
+    let Some(db_root) = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let db = format!("{db_root}/02_CARS");
 
     // 1. GM E38 2 MiB must NOT false-trigger hyundai_simk4x (`ca6` false hit)
     let e38_p = format!("{db}/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12624402_6G2EC57Y18L120977.bin");
@@ -606,7 +618,7 @@ fn empirical_fixes_gm_e38_ms43_430055_edc16_simos18_and_mevd17_multipoint() {
     }
 
     // 4. VAG Simos 18.1 full-flash 4.5 MiB CAL descriptor @0x200300 & Simos18 ECM3 64-bit word packing
-    let s18_p = format!("{db}/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori");
+    let s18_p = format!("{db}/VAG_AUDI_VOLKSWAGEN/SIMOS_18_EA888_GEN3_GOLF_R_GTI_S3/VW_Golf_VII_GTI_2.0TFSI_Simos18.ori");
     if Path::new(&s18_p).exists() {
         let mut rom = std::fs::read(&s18_p).unwrap();
         let det = auto_detect_oem_checksums(&rom);
@@ -622,14 +634,14 @@ fn empirical_fixes_gm_e38_ms43_430055_edc16_simos18_and_mevd17_multipoint() {
     }
 
     // 5. Stock BMW MEVD17 N55 (98G0B) verifies both TriCore & multipoint OK; MapSwitchBase flags flanked 0x1C/0x1D tables
-    let n55_p = format!("{db}/BMW/N55E_335I_135I/98G0B_original.bin");
+    let n55_p = format!("{db}/02_CARS/BMW/BMW_E_SERIES_N55_MEVD17/98G0B_original.bin");
     if Path::new(&n55_p).exists() {
         let rom = std::fs::read(&n55_p).unwrap();
         let det = auto_detect_oem_checksums(&rom);
         let mp = det.iter().find(|r| r.algorithm_id == "bosch_multipoint").expect("N55 multipoint");
         assert!(mp.all_ok, "stock N55 MEVD17 multipoint must verify OK: {mp:?}");
     }
-    let msb_p = format!("{db}/BMW/M_POWER_S55_F80_M3_F82_M4/00000D07596401_MapSwitchBase.bin");
+    let msb_p = format!("{db}/02_CARS/BMW/BMW_F_SERIES_N55_S55_N13_MEVD17/00000D07596401_MapSwitchBase.bin");
     if Path::new(&msb_p).exists() {
         let rom = std::fs::read(&msb_p).unwrap();
         let rep = verify_oem_by_id(&rom, "bosch_multipoint").unwrap();
@@ -640,7 +652,10 @@ fn empirical_fixes_gm_e38_ms43_430055_edc16_simos18_and_mevd17_multipoint() {
 
 #[test]
 fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
-    let db = "/root/ecu_master_database/02_CARS";
+    let db_cars = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|r| format!("{r}/02_CARS"));
 
     // A. Synthetic roundtrips for all 4 new engines (MS45, MSD80 partial, SIM2K-250, Motronic 413/715)
     {
@@ -687,6 +702,10 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
         assert!(verify_oem_by_id(&fixed, "bmw_motronic_classic").unwrap().all_ok);
     }
 
+    let Some(db) = db_cars else {
+        return;
+    };
+
     // B. Real BMW MS45 full (1 MiB) & partial (118,784 B)
     for (rel, mut_off) in [
         ("BMW/SIEMENS_MS45/07541335_flash.bin", 0x42000usize),
@@ -726,7 +745,7 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
             assert!(verify_oem_by_id(&fixed, "bmw_msd80").unwrap().all_ok);
         }
     }
-    let msd80_mod_p = format!("{db}/BMW/BMW_N54_335I_135I_MSD80_MSD81/I8A0S_MapSwitchBase.bin");
+    let msd80_mod_p = format!("{db}/02_CARS/BMW/BMW_N54_MSD80_MSD81_335I_135I/I8A0S_MapSwitchBase.bin");
     if Path::new(&msd80_mod_p).exists() {
         let rom = std::fs::read(&msd80_mod_p).unwrap();
         let rep = verify_oem_by_id(&rom, "bmw_msd80").unwrap();
@@ -819,7 +838,7 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
     }
 
     // G. Real BMW ME7.2 64 KiB calibration dumps + VW Golf V MED9 (first, middle & last rows in bosch_multipoint)
-    let me72_e53_p = format!("{db}/BMW/BOSCH_ME72_V8_M62TU_X5_E39/Me7.2_m62tub44_e53.bin");
+    let me72_e53_p = format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/Me7.2_m62tub44_e53.bin");
     if Path::new(&me72_e53_p).exists() {
         let orig = std::fs::read(&me72_e53_p).unwrap();
         let det = auto_detect_oem_checksums(&orig);
@@ -837,7 +856,7 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
             assert!(verify_oem_by_id(&fixed, "bosch_multipoint").unwrap().all_ok);
         }
     }
-    let med9_p = format!("{db}/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/MED9_STOCK.bin");
+    let med9_p = format!("{db}/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/MED9_STOCK.bin");
     if Path::new(&med9_p).exists() {
         let orig = std::fs::read(&med9_p).unwrap();
         for mut_off in [0x11000usize, 0x1D000usize] {
@@ -852,7 +871,7 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
             assert!(verify_oem_by_id(&fixed, "bosch_multipoint").unwrap().all_ok);
         }
     }
-    let me72_540i_p = format!("{db}/BMW/BOSCH_ME72_V8_M62TU_X5_E39/5A01_1999_540i_DME72_64K_DUMP.bin");
+    let me72_540i_p = format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/5A01_1999_540i_DME72_64K_DUMP.bin");
     if Path::new(&me72_540i_p).exists() {
         let rom = std::fs::read(&me72_540i_p).unwrap();
         let rep = verify_oem_by_id(&rom, "bosch_multipoint").unwrap();
@@ -919,12 +938,15 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
 
 #[test]
 fn real_saab_trionic7_s19_verify_and_repair_roundtrip() {
-    let s19_path = Path::new("/root/repos/ecu/TuningSuites/CommonSuiteTest/Resources/t7.s19");
+    let Some(ts_dir) = std::env::var_os("KIVI_TUNING_SUITES_DIR") else {
+        return;
+    };
+    let s19_path = Path::new(&ts_dir).join("CommonSuiteTest/Resources/t7.s19");
     if !s19_path.exists() {
         return;
     }
     let mut rom = vec![0xFFu8; 0x8_0000];
-    for line in std::fs::read_to_string(s19_path).unwrap().lines() {
+    for line in std::fs::read_to_string(&s19_path).unwrap().lines() {
         let line = line.trim();
         let alen = match line.get(..2) {
             Some("S1") => 4,

@@ -258,14 +258,18 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                             if let Some(mut map_def) =
                                 finalize_table(table, base_offset, base_subtract)
                             {
+                                let base_id = map_def.id.clone();
                                 if definitions.maps.iter().any(|m| m.id == map_def.id) {
-                                    let suffix = map_def
-                                        .unique_id
-                                        .as_deref()
-                                        .filter(|s| !s.is_empty())
-                                        .map(ToString::to_string)
-                                        .unwrap_or_else(|| (definitions.maps.len() + 1).to_string());
-                                    map_def.id = format!("{}_{}", map_def.id, suffix);
+                                    if let Some(uid) =
+                                        map_def.unique_id.as_deref().filter(|s| !s.is_empty())
+                                    {
+                                        map_def.id = format!("{base_id}_{uid}");
+                                    }
+                                    let mut seq = definitions.maps.len() + 1;
+                                    while definitions.maps.iter().any(|m| m.id == map_def.id) {
+                                        map_def.id = format!("{base_id}_{seq}");
+                                        seq += 1;
+                                    }
                                 }
                                 definitions.maps.push(map_def);
                             }
@@ -289,7 +293,18 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                                 resolve_joined_category(&constant.cat_mems, &constant.category);
                             let constant_address =
                                 apply_base_offset(constant.address, base_offset, base_subtract);
-                            let id = format!("const_{:x}", constant_address);
+                            let base_id = format!("const_{:x}", constant_address);
+                            let mut id = base_id.clone();
+                            if definitions.constants.iter().any(|c| c.id == id) {
+                                if !constant.unique_id.is_empty() {
+                                    id = format!("{}_{}", base_id, constant.unique_id);
+                                }
+                                let mut seq = definitions.constants.len() + 1;
+                                while definitions.constants.iter().any(|c| c.id == id) {
+                                    id = format!("{}_{}", base_id, seq);
+                                    seq += 1;
+                                }
+                            }
                             definitions.constants.push(ConstantDef {
                                 id,
                                 name,
@@ -324,6 +339,7 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                                 use_low_range: (constant.item_flags & 0x10) != 0,
                                 use_high_range: (constant.item_flags & 0x20) != 0,
                                 math_vars: constant.math_vars,
+                                origin: None,
                             });
                         }
                     }
@@ -338,7 +354,18 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                             let category = resolve_joined_category(&flag.cat_mems, &flag.category);
                             let flag_address =
                                 apply_base_offset(flag.address, base_offset, base_subtract);
-                            let id = format!("flag_{:x}_{:x}", flag_address, flag.mask);
+                            let base_id = format!("flag_{:x}_{:x}", flag_address, flag.mask);
+                            let mut id = base_id.clone();
+                            if definitions.flags.iter().any(|f| f.id == id) {
+                                if !flag.unique_id.is_empty() {
+                                    id = format!("{}_{}", base_id, flag.unique_id);
+                                }
+                                let mut seq = definitions.flags.len() + 1;
+                                while definitions.flags.iter().any(|f| f.id == id) {
+                                    id = format!("{}_{}", base_id, seq);
+                                    seq += 1;
+                                }
+                            }
                             definitions.flags.push(FlagDef {
                                 id,
                                 name,
@@ -351,6 +378,7 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
                                 base_flags: flag.base_flags,
                                 read_only: (flag.base_flags & 0x02) != 0,
                                 vis_level: flag.vis_level,
+                                origin: None,
                             });
                         }
                     }

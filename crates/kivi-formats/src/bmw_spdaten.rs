@@ -123,7 +123,13 @@ pub fn parse_hex_or_srec(text: &str) -> Result<HexImageDocument, String> {
             let rec_type = raw[3];
             let payload = &raw[4..4 + count];
             match rec_type {
-                0x00 => push_segment_bytes(&mut doc.segments, upper_base | addr16, payload),
+                // 0x00 = Data; 0x10 = BMW WinKFP/SP-Daten (.0pa) block-commit data record
+                0x00 | 0x10 => {
+                    push_segment_bytes(&mut doc.segments, upper_base | addr16, payload);
+                    if rec_type == 0x10 {
+                        saw_spdaten = true;
+                    }
+                }
                 0x01 => break,
                 0x02 => {
                     if payload.len() != 2 {

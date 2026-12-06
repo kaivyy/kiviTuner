@@ -67,46 +67,66 @@ fn parse_axis_descr_blocks(body: &str, diag_out: &mut Vec<String>) -> Vec<A2lAxi
                 }
             }
         }
-        // attribute, input_quantity, conversion, max_axis_points, lower_limit, upper_limit
-        if tokens.len() >= 6 {
-            if let (Ok(pts), Ok(lo), Ok(hi)) = (
+        // Standard: attribute, input_quantity, conversion, max_axis_points, lower_limit, upper_limit
+        // RE stub fallback (e.g. PCR21 RAIL_PATH): attribute, input_quantity, conversion, max_axis_points
+        let parsed_axis = if tokens.len() >= 6 {
+            match (
                 tokens[3].parse::<usize>(),
                 tokens[4].parse::<f64>(),
                 tokens[5].parse::<f64>(),
             ) {
-                let axis_pts_ref = tokens
-                    .iter()
-                    .position(|t| t == "AXIS_PTS_REF")
-                    .and_then(|i| tokens.get(i + 1).cloned());
-                let byte_order = find_byte_order(&tokens);
-                axes.push(A2lAxisDescr {
-                    attribute: tokens[0].clone(),
-                    input_quantity: tokens[1].clone(),
-                    conversion: tokens[2].clone(),
-                    max_axis_points: pts,
-                    lower_limit: lo,
-                    upper_limit: hi,
-                    axis_pts_ref,
-                    byte_order,
-                    fix_axis_values,
-                });
+                (Ok(pts), Ok(lo), Ok(hi)) => Some((pts, lo, hi)),
+                _ => None,
             }
+        } else {
+            None
+        }
+        .or_else(|| {
+            if tokens.len() >= 4 {
+                tokens[3].parse::<usize>().ok().map(|pts| (pts, 0.0, 65535.0))
+            } else {
+                None
+            }
+        });
+        if let Some((pts, lo, hi)) = parsed_axis {
+            let axis_pts_ref = tokens
+                .iter()
+                .position(|t| t == "AXIS_PTS_REF")
+                .and_then(|i| tokens.get(i + 1).cloned());
+            let byte_order = find_byte_order(&tokens);
+            axes.push(A2lAxisDescr {
+                attribute: tokens[0].clone(),
+                input_quantity: tokens[1].clone(),
+                conversion: tokens[2].clone(),
+                max_axis_points: pts,
+                lower_limit: lo,
+                upper_limit: hi,
+                axis_pts_ref,
+                byte_order,
+                fix_axis_values,
+            });
         }
         rest = &after[end_pos + "/end AXIS_DESCR".len()..];
     }
     axes
 }
 
+fn is_plain_dim_token(tok: &str, max_dim: usize) -> Option<usize> {
+    if !tok.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    tok.parse::<usize>().ok().filter(|&v| (1..=max_dim).contains(&v))
+}
+
 /// Parse one `CHARACTERISTIC` body.
 pub(super) fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
     let outer = strip_subblocks(body);
     let tokens = tokenize(&outer);
-    if tokens.len() < 9 {
+    if tokens.len() < 8 {
         return None;
     }
     let address = parse_u32_any(&tokens[3])?;
-    let lower_limit = tokens[7].parse::<f64>().ok()?;
-    let upper_limit = tokens[8].parse::<f64>().ok()?;
+    let kind = A2lCharacteristicType::from_token(&tokens[2]);
     let byte_order = find_byte_order(&tokens);
     let address_extension = find_address_extension(&tokens);
     let number = tokens
@@ -125,10 +145,40 @@ pub(super) fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
     }
     let mut _ignored_sub_diag = Vec::new();
     let axes = parse_axis_descr_blocks(body, &mut _ignored_sub_diag);
+
+    let (lower_limit, upper_limit) = if tokens.len() == 8 || tokens[8].parse::<f64>().is_err() {
+        // Stub RE syntax without LowerLimit (EOF or A2L keyword immediately at tokens[8])
+        (0.0, tokens[7].parse::<f64>().ok()?)
+    } else if axes.is_empty()
+        && matrix_dim.is_empty()
+        && matches!(kind, A2lCharacteristicType::Map)
+        && tokens.len() >= 10
+        && is_plain_dim_token(&tokens[8], 256).is_some()
+        && is_plain_dim_token(&tokens[9], 256).is_some()
+        && (tokens.len() == 10 || !tokens[10].bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+    {
+        // Stub RE MAP syntax: ... UpperLimit rows cols
+        matrix_dim.push(tokens[8].parse::<usize>().unwrap_or(1));
+        matrix_dim.push(tokens[9].parse::<usize>().unwrap_or(1));
+        (0.0, tokens[7].parse::<f64>().ok()?)
+    } else if axes.is_empty()
+        && matrix_dim.is_empty()
+        && number.is_none()
+        && matches!(kind, A2lCharacteristicType::Curve)
+        && tokens.len() >= 9
+        && is_plain_dim_token(&tokens[8], 512).is_some()
+        && (tokens.len() == 9 || !tokens[9].bytes().all(|b| b.is_ascii_digit() || b == b'.'))
+    {
+        matrix_dim.push(tokens[8].parse::<usize>().unwrap_or(1));
+        (0.0, tokens[7].parse::<f64>().ok()?)
+    } else {
+        (tokens[7].parse::<f64>().ok()?, tokens[8].parse::<f64>().ok()?)
+    };
+
     Some(A2lCharacteristic {
         name: tokens[0].clone(),
         description: tokens[1].clone(),
-        kind: A2lCharacteristicType::from_token(&tokens[2]),
+        kind,
         address,
         address_extension,
         record_layout: tokens[4].clone(),
@@ -145,31 +195,59 @@ pub(super) fn parse_characteristic(body: &str) -> Option<A2lCharacteristic> {
 pub(super) fn parse_axis_pts(body: &str) -> Option<A2lAxisPts> {
     let outer = strip_subblocks(body);
     let tokens = tokenize(&outer);
-    // name, desc, address, input_qty, deposit_ref, max_diff, conversion, max_pts, lo, hi
-    if tokens.len() < 10 {
-        return None;
-    }
-    let address = parse_u32_any(&tokens[2])?;
-    let max_diff = tokens[5].parse::<f64>().ok()?;
-    let max_axis_points = tokens[7].parse::<usize>().ok()?;
-    let lower_limit = tokens[8].parse::<f64>().ok()?;
-    let upper_limit = tokens[9].parse::<f64>().ok()?;
+    // Standard: name, desc, address, input_qty, deposit_ref, max_diff, conversion, max_pts, lo, hi
     let byte_order = find_byte_order(&tokens);
     let address_extension = find_address_extension(&tokens);
-    Some(A2lAxisPts {
-        name: tokens[0].clone(),
-        description: tokens[1].clone(),
-        address,
-        address_extension,
-        input_quantity: tokens[3].clone(),
-        deposit: tokens[4].clone(),
-        max_diff,
-        conversion: tokens[6].clone(),
-        max_axis_points,
-        lower_limit,
-        upper_limit,
-        byte_order,
-    })
+    if tokens.len() >= 10 {
+        if let (Some(address), Ok(max_diff), Ok(max_axis_points), Ok(lower_limit), Ok(upper_limit)) = (
+            parse_u32_any(&tokens[2]),
+            tokens[5].parse::<f64>(),
+            tokens[7].parse::<usize>(),
+            tokens[8].parse::<f64>(),
+            tokens[9].parse::<f64>(),
+        ) {
+            return Some(A2lAxisPts {
+                name: tokens[0].clone(),
+                description: tokens[1].clone(),
+                address,
+                address_extension,
+                input_quantity: tokens[3].clone(),
+                deposit: tokens[4].clone(),
+                max_diff,
+                conversion: tokens[6].clone(),
+                max_axis_points,
+                lower_limit,
+                upper_limit,
+                byte_order,
+            });
+        }
+    }
+    // RE stub AXIS_PTS (PCR21 REVERSE / RAIL_PATH):
+    // name, desc, address, deposit_ref, max_diff, conversion, upper_limit, max_pts
+    if tokens.len() >= 8 {
+        if let (Some(address), Ok(max_diff), Ok(upper_limit), Ok(max_axis_points)) = (
+            parse_u32_any(&tokens[2]),
+            tokens[4].parse::<f64>(),
+            tokens[6].parse::<f64>(),
+            tokens[7].parse::<usize>(),
+        ) {
+            return Some(A2lAxisPts {
+                name: tokens[0].clone(),
+                description: tokens[1].clone(),
+                address,
+                address_extension,
+                input_quantity: "NO_INPUT_QUANTITY".to_string(),
+                deposit: tokens[3].clone(),
+                max_diff,
+                conversion: tokens[5].clone(),
+                max_axis_points,
+                lower_limit: 0.0,
+                upper_limit,
+                byte_order,
+            });
+        }
+    }
+    None
 }
 
 pub(super) fn parse_memory_segment(body: &str) -> Option<A2lMemorySegment> {

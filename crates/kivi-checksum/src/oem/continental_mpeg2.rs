@@ -278,6 +278,7 @@ fn descs_to_blocks(descs: Vec<Mpeg2Desc>) -> Vec<OemChecksumBlock> {
 
 const MSD80_FULL_SIZE: usize = 2_097_152;
 const MSD80_PARTIAL_SIZE: usize = 255_744;
+const MSD80_BIMMERLABS_PARTIAL_SIZE: usize = 255_952;
 
 fn find_msd80_descriptors(rom: &[u8]) -> Option<(&'static str, usize, Vec<Mpeg2Desc>)> {
     match rom.len() {
@@ -303,19 +304,29 @@ fn find_msd80_descriptors(rom: &[u8]) -> Option<(&'static str, usize, Vec<Mpeg2D
             }
             Some(("2 MiB Full Flash", 0, descs))
         }
-        MSD80_PARTIAL_SIZE => {
+        MSD80_PARTIAL_SIZE | MSD80_BIMMERLABS_PARTIAL_SIZE => {
+            if rom.len() == MSD80_BIMMERLABS_PARTIAL_SIZE
+                && !rom[MSD80_PARTIAL_SIZE..].starts_with(b"BIMMERLABS")
+            {
+                return None;
+            }
             let d = parse_tricore_le_mpeg2_desc(
                 rom,
                 0x300,
                 16,
                 0x000F_FFFF,
                 0x4_0000,
-                "MSD80/81 Partial Calibration @0x300",
+                "MSD80/81/MSV80 Partial Calibration @0x300",
             )?;
-            if d.init != 0xFFFF_FFFF || d.start != 0x700 {
+            if d.init != 0xFFFF_FFFF || d.start != 0x700 || d.end >= MSD80_PARTIAL_SIZE {
                 return None;
             }
-            Some(("250 KiB Partial Calibration", 0x4_0000, vec![d]))
+            let variant = if rom.len() == MSD80_BIMMERLABS_PARTIAL_SIZE {
+                "250 KiB Partial Calibration (+Signature Trailer)"
+            } else {
+                "250 KiB Partial Calibration"
+            };
+            Some((variant, 0x4_0000, vec![d]))
         }
         _ => None,
     }

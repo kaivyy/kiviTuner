@@ -1,34 +1,35 @@
 //! Checksum detection, verification, and mutation -> repair roundtrip audit
-//! across 20 unexplored automotive & motorcycle ECUs from `/root/ecu_master_database`.
+//! across 20 unexplored automotive & motorcycle ECUs from `$ECU_MASTER_DB`.
 
 use kivi_checksum::oem::registry::{auto_detect_oem_checksums, repair_oem_by_id, verify_oem_by_id};
 use kivi_checksum::primitives::{compute_crc32, crc32_castagnoli};
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::hex_ingest::ingest_firmware;
-use std::path::Path;
-
-const DB_ROOT: &str = "/root/ecu_master_database";
 
 const CASES: &[(&str, &str)] = &[
-    ("BMW_E60_545i_ME9_128K", "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/WinOLS (BMW E60-E61 (Original) - 7180A560B).bin"),
+    ("BMW_E60_545i_ME9_128K", "02_CARS/BMW/BMW_ME9_VALVETRONIC/WinOLS_BMW_E60-E61_Original_-_7180A560B.bin"),
     ("BMW_E30_081_8K", "02_CARS/BMW/BOSCH_MOTRONIC_M1_M3/BMW_E30_081.bin"),
     ("BMW_MS45_30600OS2.S19", "02_CARS/BMW/SIEMENS_MS45/30600OS2.S19"),
-    ("VW_Golf4_18T_M383", "02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin"),
+    ("VW_Golf4_18T_M383", "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin"),
     ("Renault_Clio_16S_16K", "02_CARS/EUROPEAN_OTHER/RENAULT_CLIO_R21_BINS/Clio16S_7494.BIN"),
     ("Mercedes_300E_KE256_8K", "02_CARS/MERCEDES_BENZ/BINS/1988MercBenz_256.bin"),
     ("Mercedes_190E_KE446_32K", "02_CARS/MERCEDES_BENZ/BINS/MercBenz_0280800446_soft972.bin"),
-    ("Corvette_C5_2004_1M", "02_CARS/CHEVROLET/CHEVROLET_CORVETTE_C5_LS1_V8/2004 Corvette M6 Stock.bin"),
-    ("Chevy_Captiva_DCM37_2M", "02_CARS/CHEVROLET/CHEVROLET_CAPTIVA_2_2_AWD/CHEVROLET_CAPTIVA_2013_2.2L_VCDI_AWD_DELPHI_DCM37.ori"),
+    ("Corvette_C5_2004_1M", "02_CARS/GM_CHEVROLET/GM_LS_V8_P01_P59_CORVETTE_CAMARO_SILVERADO/2004_Corvette_M6_Stock.bin"),
+    ("Chevy_Captiva_DCM37_2M", "02_CARS/GM_CHEVROLET/CHEVROLET_CAPTIVA_2_2_AWD/CHEVROLET_CAPTIVA_2013_2.2L_VCDI_AWD_DELPHI_DCM37.ori"),
     ("Nissan_S13_SR20DET_32K", "02_CARS/NISSAN_INFINITI/SILVIA_SR20DET_300ZX_VG30DETT/S13_SR20DET_50F00_MT_red_top.bin"),
     ("Porsche_964_C2_32K", "02_CARS/PORSCHE/911_964_928_951_BINS/1992_964C2_181240302612004.bin"),
-    ("Alfa_166_V6Turbo_256K", "02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/166 V6Turbo 706_349.ori"),
+    ("Alfa_166_V6Turbo_256K", "02_CARS/ALFA_ROMEO/BOSCH_EDC15C_EDC16C39_ORIGINAL_DUMPS/166_V6Turbo_706_349.ori"),
     ("Fiat_Coupe_16VT_32K", "02_CARS/EUROPEAN_OTHER/FIAT_COUPE_PUNTO_BINS/FIAT_COUPE_16VT_IMMO.BIN"),
     ("Mazda_MX5_NC_MZR_1M", "02_CARS/MAZDA/MAZDA_MX5_NC_2_0L_MZR/SW-LFG1EK.BIN"),
-    ("Mazda_2_13L_MZR_1M", "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/MAZDA_2_GEN2_2010_1.3L_MZR_86HP_DENSO_ORIGINAL_READ.ori"),
+    ("Mazda_2_13L_MZR_1M", "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/Mazda_2010_2_1300_MZR_86HP.ori"),
     ("Toyota_Prius_1NZ_508K", "02_CARS/TOYOTA_DAIHATSU/PRIUS_HYBRID_1NZ_FXE/89663-47051.bin"),
-    ("Toyota_Yaris_1NZ_736K", "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/TOYOTA_VIOS_YARIS_GEN3_2014_1.5L_1NZFE_AUTO_89663-52D30.bin"),
+    ("Toyota_Yaris_1NZ_736K", "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/89663-52D30.bin"),
     ("Mitsubishi_EvoX_1M.hex", "02_CARS/MITSUBISHI/LANCER_EVOLUTION_TEPHRAMOD/52370024.hex"),
-    ("Subaru_5EAT_TCU_1M", "02_CARS/SUBARU/SUBARU_5EAT_TCU_DENSO_HITACHI/5AT_3.272_LEGAS_EJDM2008.bin"),
-    ("Harley_Delphi_164K.ori", "01_MOTORCYCLES/HARLEY_DAVIDSON_INDIAN/DELPHI_DYNO_TUNES/1HD1FBM33GB634368_41000057_41000184F   _617_00060C0F01_2233.ori"),
+    ("Subaru_5EAT_TCU_1M", "02_CARS/SUBARU/SUBARU_5EAT_TRANSMISSION/5AT_3.272_LEGAS_EJDM2008.bin"),
+    ("Harley_Delphi_164K.ori", "01_MOTORCYCLES/HARLEY_DAVIDSON_INDIAN/DELPHI_DYNO_TUNES/1HD1FBM33GB634368_41000057_41000184F_617_00060C0F01_2233.ori"),
 ];
 
 fn fingerprint(bytes: &[u8]) -> (usize, u32, u32) {
@@ -62,11 +63,28 @@ fn safe_interior_offset(
 
 #[test]
 fn audit_other_ecus_checksums_and_roundtrips() {
-    let root = Path::new(DB_ROOT);
-    if !root.exists() {
-        eprintln!("SKIP: {DB_ROOT} absent");
-        return;
-    }
+    let root_buf = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: CASES.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("other_ecus_checksum_audit")
+            );
+            return;
+        }
+    };
+    let root = root_buf.as_path();
 
     println!("\n=== OTHER ECUs CHECKSUM & ROUNDTRIP AUDIT (20 ECUs) ===");
     println!(
@@ -81,8 +99,7 @@ fn audit_other_ecus_checksums_and_roundtrips() {
     let mut failures = Vec::new();
 
     for &(label, rel) in CASES {
-        let p = root.join(rel);
-        assert!(p.exists(), "missing ECU {}", p.display());
+        let p = require_corpus_file(root, rel);
         present += 1;
         let raw = std::fs::read(&p).expect("read ecu");
         let fp_before = fingerprint(&raw);
@@ -185,4 +202,19 @@ fn audit_other_ecus_checksums_and_roundtrips() {
     assert_eq!(present, CASES.len());
     assert!(failures.is_empty(), "Checksum failures: {failures:#?}");
     assert!(roundtrips_ok >= 1);
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: CASES.len(),
+            discovered: present,
+            valid: present,
+            executed: present,
+            skipped: 0,
+            failed: failures.len(),
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("other_ecus_checksum_audit")
+    );
 }

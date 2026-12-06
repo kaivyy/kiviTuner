@@ -7,27 +7,30 @@ use std::path::Path;
 
 #[test]
 fn a2l_and_binary_kp_real_fixtures() {
-    let a2l_path = Path::new("/root/repos/map/a2lparser/testfiles/A2L/ASAP2_Demo_V161.a2l");
-    if a2l_path.exists() {
-        let text = std::fs::read_to_string(a2l_path).unwrap();
-        let doc = parse_a2l(&text).unwrap();
-        assert!(!doc.characteristics.is_empty());
-        let defs = doc.to_definitions(None);
-        assert!(defs.maps.len() + defs.constants.len() > 0);
-    }
-
-    let kp_path = Path::new("/root/.hermes/workspace/_bin_archive/cloned_mega/Tracqi_MxT/example/me7/8D0907551M-20190711/8D0907551M-20190711.kp");
-    if kp_path.exists() {
-        let raw = std::fs::read(kp_path).unwrap();
-        let parsed = parse_kp_any(&raw).unwrap();
-        if let KpParsedAny::Binary(kp) = parsed {
-            assert!(!kp.maps.is_empty());
-            let defs = kp.to_definitions();
-            assert!(!defs.maps.is_empty() || !defs.constants.is_empty());
-        } else {
-            panic!("Expected 8D0907551M .kp to parse as binary KP");
+    if let Some(a2l_path) = std::env::var_os("KIVI_A2L_DEMO_PATH").map(std::path::PathBuf::from) {
+        if a2l_path.exists() {
+            let text = std::fs::read_to_string(&a2l_path).unwrap();
+            let doc = parse_a2l(&text).unwrap();
+            assert!(!doc.characteristics.is_empty());
+            let defs = doc.to_definitions(None);
+            assert!(defs.maps.len() + defs.constants.len() > 0);
         }
     }
+
+    if let Some(kp_path) = std::env::var_os("KIVI_KP_DEMO_PATH").map(std::path::PathBuf::from) {
+        if kp_path.exists() {
+            let raw = std::fs::read(&kp_path).unwrap();
+            let parsed = parse_kp_any(&raw).unwrap();
+            if let KpParsedAny::Binary(kp) = parsed {
+                assert!(!kp.maps.is_empty());
+                let defs = kp.to_definitions();
+                assert!(!defs.maps.is_empty() || !defs.constants.is_empty());
+            } else {
+                panic!("Expected 8D0907551M .kp to parse as binary KP");
+            }
+        }
+    }
+    let _ = Path::new("");
 }
 
 #[test]

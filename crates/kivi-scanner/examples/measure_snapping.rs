@@ -7,9 +7,8 @@
 use kivi_scanner::boundary_snap::snap_monotonic;
 use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 
-const CBR: &str = "/root/ecu_database/honda/cbr250rr/CBR250RR-38770-K64-ND1_BIN.bin";
-const B58: &str =
-    "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin";
+const CBR_REL: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const B58_REL: &str = "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin";
 
 struct Fixture {
     name: &'static str,
@@ -20,13 +19,23 @@ struct Fixture {
 }
 
 const FIXTURES: &[Fixture] = &[
-    Fixture { name: "CBR_TPS_AXIS", rom: CBR, oracle: 0x04FF80, points: 25, endian: Endian::Big },
-    Fixture { name: "CBR_MAP_AXIS", rom: CBR, oracle: 0x04FFB2, points: 25, endian: Endian::Big },
-    Fixture { name: "CBR_RPM_AXIS", rom: CBR, oracle: 0x04FFE4, points: 35, endian: Endian::Big },
-    Fixture { name: "B58_1_0x700F82", rom: B58, oracle: 0x700F82, points: 6, endian: Endian::Little },
-    Fixture { name: "B58_2_0x700FD4", rom: B58, oracle: 0x700FD4, points: 6, endian: Endian::Little },
-    Fixture { name: "B58_3_0x7010F4", rom: B58, oracle: 0x7010F4, points: 10, endian: Endian::Little },
+    Fixture { name: "CBR_TPS_AXIS", rom: CBR_REL, oracle: 0x04FF80, points: 25, endian: Endian::Big },
+    Fixture { name: "CBR_MAP_AXIS", rom: CBR_REL, oracle: 0x04FFB2, points: 25, endian: Endian::Big },
+    Fixture { name: "CBR_RPM_AXIS", rom: CBR_REL, oracle: 0x04FFE4, points: 35, endian: Endian::Big },
+    Fixture { name: "B58_1_0x700F82", rom: B58_REL, oracle: 0x700F82, points: 6, endian: Endian::Little },
+    Fixture { name: "B58_2_0x700FD4", rom: B58_REL, oracle: 0x700FD4, points: 6, endian: Endian::Little },
+    Fixture { name: "B58_3_0x7010F4", rom: B58_REL, oracle: 0x7010F4, points: 10, endian: Endian::Little },
 ];
+
+fn resolve_cbr_rom(db: &str) -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("KIVI_CBR_ROM") {
+        let s = p.to_string_lossy();
+        if !s.trim().is_empty() {
+            return std::path::PathBuf::from(s.trim());
+        }
+    }
+    std::path::Path::new(db).join(CBR_REL)
+}
 
 fn decode(bytes: &[u8], at: usize, n: usize, endian: Endian) -> Vec<u16> {
     (0..n)
@@ -41,8 +50,9 @@ fn decode(bytes: &[u8], at: usize, n: usize, endian: Endian) -> Vec<u16> {
 }
 
 fn main() {
-    let cbr = std::fs::read(CBR).expect("CBR ROM");
-    let b58 = std::fs::read(B58).expect("B58 ROM");
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
+    let cbr = std::fs::read(resolve_cbr_rom(&db)).expect("CBR ROM");
+    let b58 = std::fs::read(std::path::Path::new(&db).join(B58_REL)).expect("B58 ROM");
 
     let mut exact_before = 0;
     let mut exact_after = 0;
@@ -50,7 +60,7 @@ fn main() {
     let mut any_exact_count = 0;
 
     for f in FIXTURES {
-        let rom: &Vec<u8> = if f.rom == CBR { &cbr } else { &b58 };
+        let rom: &Vec<u8> = if f.rom == CBR_REL { &cbr } else { &b58 };
         let base = f.oracle.saturating_sub(0x100);
         let end = (f.oracle + 0x200).min(rom.len());
         let bytes = &rom[base..end];

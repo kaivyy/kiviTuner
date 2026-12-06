@@ -308,3 +308,99 @@ test('FlashSafetyFlightCard renders locked default state, toggles write lock via
   assert.match(handle.container.textContent ?? '', /Write Unlocked \(Expert\)/);
   assert.ok(logs.some((l) => l.startsWith('warn:')));
 });
+
+test('EcuToolsTab distinguishes Reconciled Conflict and Unknown without displaying raw ME9 as confirmed identity', async () => {
+  let mode: 'conflict' | 'unknown' = 'conflict';
+  ipc = installMockTauriIpc((cmd) => {
+    if (cmd === 'list_seed_key_algorithms_cmd') return [];
+    if (cmd === 'list_moto_ecu_profiles_cmd') return [];
+    if (cmd === 'fingerprint_ecu_rom') {
+      if (mode === 'conflict') {
+        return {
+          manufacturer: 'Bosch',
+          family: 'EDC16 / MED9 / ME9',
+          variant: '8192 KiB',
+          cal_ids: [],
+          hw_numbers: ['0261S19000'],
+          sw_numbers: ['10SW002412'],
+          part_numbers: [],
+          confidence: 0.35,
+          evidence: [],
+          identity_status: 'conflict',
+          conflicts: ["ISA/size contradiction: fingerprint 'EDC16 / MED9 / ME9' is inconsistent with TriCore/8MiB"],
+        };
+      }
+      return {
+        manufacturer: 'Unknown',
+        family: 'Unclassified Binary',
+        variant: '2048 KiB',
+        cal_ids: [],
+        hw_numbers: [],
+        sw_numbers: [],
+        part_numbers: [],
+        confidence: 0.1,
+        evidence: [],
+        identity_status: 'unknown',
+        conflicts: [],
+      };
+    }
+    if (cmd === 'check_ecu_coherence_cmd') {
+      return {
+        status: mode === 'conflict' ? 'conflict' : 'gap',
+        conflict: mode === 'conflict',
+        expected_arch: null,
+        detected_arch: mode === 'conflict' ? 'TriCore' : 'Unknown',
+        checks: [],
+        verification_state: mode === 'conflict' ? 'contradicts_family' : 'unknown',
+        mcu_assessment: null,
+      };
+    }
+    if (cmd === 'discover_workspace_twin_maps_cmd') return [];
+    if (cmd === 'verify_oem_checksum_by_id') return null;
+    return null;
+  });
+
+  useMapStore.setState({ romLoaded: true, activeDocId: 'rom-mg1', romRevision: 1 });
+  const handle = await mountTracked(
+    ReactMod.createElement(EcuToolsTab, {
+      rom: new Uint8Array(64),
+      onInfo: () => {},
+    })
+  );
+  const idBtn = Array.from(handle.container.querySelectorAll('button')).find(
+    (b) => b.textContent?.trim() === 'Identify ROM'
+  ) as HTMLButtonElement;
+  assert.ok(idBtn);
+
+  await flushAct(async () => {
+    idBtn.click();
+    await flushMicrotasks();
+  });
+
+  const badge1 = handle.container.querySelector('[data-testid="ecu-identity-status-badge"]')?.textContent;
+  const label1 = handle.container.querySelector('[data-testid="ecu-reconciled-identity-label"]')?.textContent;
+  const raw1 = handle.container.querySelector('[data-testid="ecu-raw-candidate-line"]')?.textContent;
+  const conflict1 = handle.container.querySelector('[data-testid="ecu-identity-conflict-banner"]')?.textContent;
+  assert.equal(badge1, 'Conflict (Contradicted)');
+  assert.ok(label1?.includes('Conflict'));
+  assert.ok(!label1?.includes('ME9'));
+  assert.ok(raw1?.includes('Raw candidate (contradicted / withheld): Bosch EDC16 / MED9 / ME9'));
+  assert.ok(conflict1?.includes('TriCore/8MiB'));
+
+  mode = 'unknown';
+  await flushAct(async () => {
+    idBtn.click();
+    await flushMicrotasks();
+  });
+  const badge2 = handle.container.querySelector('[data-testid="ecu-identity-status-badge"]')?.textContent;
+  const label2 = handle.container.querySelector('[data-testid="ecu-reconciled-identity-label"]')?.textContent;
+  assert.equal(badge2, 'Unknown');
+  assert.ok(label2?.includes('Unknown'));
+
+  // Switching to another ROM document clears stale identity state immediately.
+  await flushAct(async () => {
+    useMapStore.setState({ activeDocId: 'rom-other', romRevision: 1 });
+    await flushMicrotasks();
+  });
+  assert.equal(handle.container.querySelector('[data-testid="ecu-identity-status-badge"]'), null);
+});

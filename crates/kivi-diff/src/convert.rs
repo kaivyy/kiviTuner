@@ -62,6 +62,7 @@ pub fn diff_region_to_map_def(region: &DiffRegion) -> MapDef {
         scaling,
         x_axis,
         y_axis,
+        origin: Some("custom".to_string()),
         ..Default::default()
     }
 }

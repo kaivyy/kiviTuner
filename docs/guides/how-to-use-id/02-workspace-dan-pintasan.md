@@ -141,6 +141,15 @@ Pada build desktop Tauri, jendela-jendela ini juga dapat diakses langsung lewat 
 | `F` / `Shift+F` | Melompat ke blok **Candidate / Potential Map** berikutnya / sebelumnya |
 | `K` | **Create Map from Selection** — membuat definisi peta baru langsung dari rentang byte yang disorot |
 
+### Navigasi Pohon Map Explorer (`Map Explorer Tree`)
+
+| Tombol | Fungsi |
+| --- | --- |
+| `ArrowDown` / `ArrowUp` | Pindah fokus ke folder atau peta berikutnya / sebelumnya |
+| `ArrowRight` / `ArrowLeft` | Buka / tutup folder aktif atau kembali ke folder induk |
+| `Enter` / `Space` | Buka peta terpilih di editor atau buka-tutup folder |
+| `Double-click Divider` | Reset lebar panel Map Explorer (`264px`, rentang `180-520px`) atau Inspector (`280px`) |
+
 ### Akuisisi & Datalogging (`Acquisition`)
 
 | Tombol | Fungsi |

@@ -15,6 +15,7 @@ import {
 } from './romIdentityLocal.ts';
 import { parseKiviProjectBundleJson } from './kiviProject.ts';
 import { isDesktopApp } from './bridge/romBridge.ts';
+import { assembleSparseChunks } from './bridge/romMathBridge.ts';
 import type { OemChecksumReport } from './bridge/ecuToolsBridge.ts';
 import type { RomSessionSummary } from './bridge/windowBridge.ts';
 import {
@@ -28,6 +29,7 @@ import {
   type DefinitionCompatibilityReport,
 } from './confidenceProvenanceContract.ts';
 import { parseDelimitedXdfTs } from './csvXdfImport.ts';
+import { extractKiviJsonMaps } from './exportHelpers.ts';
 import { matchDefaultDefSignaturesTs } from './xdfChecksumPatch.ts';
 import { parseAdxLocalPreview, type AdxSummary } from './workbenchBridge.ts';
 import type { SignatureMatchResult } from '../types/kivi.ts';
@@ -48,6 +50,7 @@ export type SmartFileKind =
   | 'sgo'
   | 'frf_odx'
   | 'kivi_project'
+  | 'kivi_definition_json'
   | 'datalog_csv'
   | 'adx'
   | 'unknown';
@@ -125,6 +128,21 @@ export interface SmartBatchImportOutcome {
   /** Phase 1D.3 explicit execution path disclosure (`desktop_ipc` vs `browser_local_fallback`). */
   analysis_mode?: AnalysisExecutionMode;
   fallback_limitations?: string[];
+  /** Restored Blind V3 manual reviews when importing a .kiviproj via Smart Import. */
+  blind_reviews?: import('./blindReviewModel.ts').BlindCandidateReviewRecord[];
+  /** Restored Blind V3 generated definition draft when importing a .kiviproj. */
+  generated_definition_draft?: import('./bridge/scannerV3Bridge.ts').KiviNativeDefinitionDocument | null;
+}
+
+export function extractOutcomeCompatibilityReport(
+  outcome: SmartBatchImportOutcome
+): DefinitionCompatibilityReport | null {
+  return (
+    outcome.compatibility_report ??
+    outcome.xdf_details?.compatibility_report ??
+    outcome.inspections.find((insp) => insp.compatibility_report)?.compatibility_report ??
+    null
+  );
 }
 
 export type PortMethod =
@@ -215,6 +233,7 @@ export function categoryForKind(kind: SmartFileKind): SmartFileCategory {
     case 'kp_pack':
     case 'ecu_xml':
     case 'ecu_ini':
+    case 'kivi_definition_json':
       return 'definition';
     case 'ols_project':
     case 'kivi_project':
@@ -261,6 +280,8 @@ export function formatSmartFileKindLabel(kind: SmartFileKind): string {
       return 'FRF / ODX Flash Archive';
     case 'kivi_project':
       return 'kiviTuner Project Bundle';
+    case 'kivi_definition_json':
+      return 'kiviTuner Native JSON Definition';
     case 'datalog_csv':
       return 'Telemetry Datalog CSV';
     case 'unknown':
@@ -353,7 +374,11 @@ function looksLikeValidHexOrSrecText(text: string): 'hex' | 'srec' | null {
 }
 
 /** Local decoder for Intel HEX and Motorola S-Record images (browser fallback). */
-export function decodeHexOrSrecLocal(bytes: Uint8Array): { data: Uint8Array; baseAddress: number } {
+export function decodeHexOrSrecLocal(bytes: Uint8Array): {
+  data: Uint8Array;
+  baseAddress: number;
+  warnings: string[];
+} {
   const text = decodeUtf8OrLatin1(bytes);
   const chunks: Array<{ addr: number; data: number[] }> = [];
   let upperBase = 0;
@@ -395,25 +420,15 @@ export function decodeHexOrSrecLocal(bytes: Uint8Array): { data: Uint8Array; bas
   if (chunks.length === 0) {
     throw new Error('HEX/SREC container contained no valid data records');
   }
-  let minAddr = chunks[0].addr;
-  let maxEnd = chunks[0].addr + chunks[0].data.length;
-  for (const ch of chunks) {
-    if (ch.addr < minAddr) minAddr = ch.addr;
-    if (ch.addr + ch.data.length > maxEnd) maxEnd = ch.addr + ch.data.length;
+  const assembled = assembleSparseChunks(chunks, 0xff);
+  if (assembled.data.length === 0 || assembled.baseAddress == null) {
+    throw new Error('HEX/SREC container contained no valid data records');
   }
-  const span = maxEnd - minAddr;
-  if (span <= 0 || span > 32 * 1024 * 1024) {
-    throw new Error('Decoded HEX/SREC address span exceeds 32 MiB limit');
-  }
-  const out = new Uint8Array(span);
-  out.fill(0xff);
-  for (const ch of chunks) {
-    const baseOff = ch.addr - minAddr;
-    for (let i = 0; i < ch.data.length; i++) {
-      out[baseOff + i] = ch.data[i];
-    }
-  }
-  return { data: out, baseAddress: minAddr >>> 0 };
+  return {
+    data: assembled.data,
+    baseAddress: assembled.baseAddress,
+    warnings: assembled.warnings,
+  };
 }
 
 export function sniffFileKindLocal(
@@ -453,6 +468,23 @@ export function sniffFileKindLocal(
     return { kind: 'kivi_project', confidence: 0.99, reason: 'Matched kiviTuner project bundle' };
   }
   if (
+    (headLower.trimStart().startsWith('{') || headLower.trimStart().startsWith('[')) &&
+    (headLower.includes('"kivi_native_definition"') ||
+      ((headLower.includes('"schemaversion"') ||
+        headLower.includes('"schema_version"') ||
+        headLower.includes('"version"')) &&
+        (headLower.includes('"maps"') || headLower.includes('"workspace_maps"'))) ||
+      (headLower.trimStart().startsWith('[') &&
+        headLower.includes('"address"') &&
+        headLower.includes('"rows"')))
+  ) {
+    return {
+      kind: 'kivi_definition_json',
+      confidence: 0.97,
+      reason: 'Matched kiviTuner native JSON calibration definition',
+    };
+  }
+  if (
     headLower.includes('<xdfformat') ||
     (ext !== 'adx' &&
       bytes.length >= 4 &&
@@ -470,8 +502,9 @@ export function sniffFileKindLocal(
     return { kind: 'adx', confidence: 0.98, reason: 'Matched ADX telemetry acquisition definition' };
   }
   if (
-    (headLower.includes('<rom') || headLower.includes('<ecuxml')) &&
-    (headLower.includes('<table') || headLower.includes('<scaling') || headLower.includes('<romid'))
+    ((headLower.includes('<rom') || headLower.includes('<ecuxml')) &&
+      (headLower.includes('<table') || headLower.includes('<scaling') || headLower.includes('<romid'))) ||
+    (headLower.includes('<ecus') && headLower.includes('<ecu_struct'))
   ) {
     return { kind: 'ecu_xml', confidence: 0.97, reason: 'Matched ECU XML table definition' };
   }
@@ -531,6 +564,8 @@ export function sniffFileKindLocal(
       return { kind: 'ols_project', confidence: 0.82, reason: 'Identified OLS project by extension' };
     case 'kiviproj':
       return { kind: 'kivi_project', confidence: 0.88, reason: 'Identified kiviTuner project by extension' };
+    case 'kividef':
+      return { kind: 'kivi_definition_json', confidence: 0.86, reason: 'Identified kiviTuner native definition by extension' };
     case 'vbf':
       return { kind: 'vbf', confidence: 0.85, reason: 'Identified VBF archive by extension' };
     case 'phf':
@@ -812,6 +847,9 @@ export async function bridgeImportFilesBatchSmart(
           const decoded = decodeHexOrSrecLocal(item.raw);
           activeRom = decoded.data;
           loaded_rom = true;
+          if (decoded.warnings.length > 0) {
+            warnings.push(...decoded.warnings);
+          }
         } catch (err) {
           errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
         }
@@ -945,6 +983,53 @@ export async function bridgeImportFilesBatchSmart(
             verification: verdict,
             detected_tables: parsedMaps.length,
             summary_label: `${parsedMaps.length} CSV definitions`,
+            needs_base_address: false,
+            identity_verification: defIdentity,
+          });
+        } catch (err) {
+          errors.push(`${item.input.file_name}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      } else if (item.kind === 'kivi_definition_json') {
+        try {
+          const text = decodeUtf8OrLatin1(item.raw);
+          const parsedMaps = extractKiviJsonMaps(JSON.parse(text));
+          let verdict: DetailedContentVerdict | null = null;
+          let defIdentity: IdentityVerification | null = null;
+          let gateReason: string | null = null;
+          if (activeRom) {
+            const evalRes = evaluateDefinitionSafetyGateLocal(
+              activeRom,
+              parsedMaps,
+              undefined,
+              item.input.file_name,
+              ''
+            );
+            verdict = evalRes.verification;
+            defIdentity = evalRes.identity;
+            finalVerification = verdict;
+            finalIdentity = defIdentity;
+            gateReason = evalRes.gateReason;
+          }
+          if (gateReason && !item.input.force_apply) {
+            awaiting_confirmation = true;
+            mismatch_file_name = item.input.file_name;
+            warnings.push(
+              `Definition '${item.input.file_name}' requires confirmation before loading: ${gateReason}`
+            );
+          } else {
+            activeMaps = parsedMaps;
+            loaded_definitions = true;
+          }
+          inspections.push({
+            file_name: item.input.file_name,
+            kind: item.kind,
+            category: item.category,
+            confidence: item.confidence,
+            byte_size: item.raw.length,
+            reason: item.reason,
+            verification: verdict,
+            detected_tables: parsedMaps.length,
+            summary_label: `${parsedMaps.length} kivi JSON definitions`,
             needs_base_address: false,
             identity_verification: defIdentity,
           });

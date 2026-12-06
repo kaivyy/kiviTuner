@@ -317,7 +317,7 @@ fn load_real_keihin_or_fixture() -> (Vec<u8>, bool) {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .map(|root| Path::new(&root).join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin"))
+        .map(|root| Path::new(&root).join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin"))
         .filter(|p| p.exists())
     {
         return (std::fs::read(&real).expect("read real MKH ROM"), true);

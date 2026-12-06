@@ -615,7 +615,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-SUZ-32920-41G00",
             group: "Suzuki",
-            path: "ecu_master://01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/SUZUKI_GSXR1000_K5_K6_DENSO_32920_41G00_ORI.bin",
+            path: "ecu_master://01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("Suzuki Denso SuperH"),
             expect_corroborated_mcu: Some(McuArch::SuperH),
@@ -635,7 +635,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-BMW-MS43-430069",
             group: "BMW",
-            path: "ecu_master://02_CARS/BMW/BMW_COMMUNITY_BIN_XDF/MS43_WBABW510X0PK46741_430069_512KB.bin",
+            path: "ecu_master://02_CARS/BMW/SIEMENS_MS43/base/MS43_WBABW510X0PK46741_430069_512KB.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("BMW MS43"),
             expect_corroborated_mcu: Some(McuArch::C166),
@@ -665,7 +665,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-BMW-MSS54HP-211323-PARTIAL",
             group: "BMW",
-            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211323002501J469 (US 6MT heated DMTL).bin",
+            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211323002501J469_US_6MT_heated_DMTL.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("BMW MSS54"),
             expect_corroborated_mcu: None,
@@ -675,7 +675,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-BMW-MSS54HP-211323-FULL",
             group: "BMW",
-            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_S54B32_MSS54_CSL_SUITE/Full 211323002501JD79.bin",
+            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/Full_211323002501JD79.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("BMW MSS54"),
             expect_corroborated_mcu: Some(McuArch::M68k),
@@ -685,7 +685,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-BMW-MSS54CSL-211325",
             group: "BMW",
-            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_S54B32_MSS54_CSL_SUITE/Full 211325000401PD11 Std EOBD (European OBD).bin",
+            path: "ecu_master://02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/Full_211325000401PD11_Std_EOBD_European_OBD.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("BMW MSS54"),
             expect_corroborated_mcu: Some(McuArch::M68k),
@@ -705,7 +705,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-VAG-ME7-8D0907551M",
             group: "VAG",
-            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_B5_ME7_2_7T/8D0907551M-0002.bin",
+            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin",
             expect_status: CorpusExpectation::ContradictsMcu,
             expect_family_substr: Some("Bosch ME7"),
             expect_corroborated_mcu: None,
@@ -735,7 +735,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-VAG-EDC16U34-OBD-03G906021AN",
             group: "VAG",
-            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Octavia 2.0TDI 140HP 03G906021AN  03G906021TC 393521.ori",
+            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Octavia_2.ori",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("EDC16"),
             expect_corroborated_mcu: None,
@@ -745,7 +745,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-VAG-EDC17-Q5",
             group: "VAG",
-            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2,0 edc17.bin",
+            path: "ecu_master://02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2_0_edc17.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("EDC17"),
             expect_corroborated_mcu: None,
@@ -755,7 +755,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-GM-P01-12212156",
             group: "GM",
-            path: "ecu_master://02_CARS/MULTI_BRAND_COMMUNITY_TUNES/12212156_1G1YY22G6X5111143.bin",
+            path: "ecu_master://02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12212156_1G1YY22G6X5111143.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("GM P01"),
             expect_corroborated_mcu: Some(McuArch::M68k),
@@ -765,7 +765,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-GM-P59-12587603",
             group: "GM",
-            path: "ecu_master://02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/2004 5.3L L59 DBW 4L60E 4x4 Flex Fuel 12587603 OS STOCK.bin",
+            path: "ecu_master://02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2004_5.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("GM P59"),
             expect_corroborated_mcu: Some(McuArch::M68k),
@@ -775,7 +775,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-HON-K64-N04",
             group: "Honda",
-            path: "ecu_master://01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
+            path: "ecu_master://01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin",
             expect_status: CorpusExpectation::Confirmed,
             expect_family_substr: Some("Honda PGM-FI / Keihin"),
             expect_corroborated_mcu: Some(McuArch::SuperH),
@@ -815,7 +815,7 @@ fn evaluate_phase2b_corpus(db: &crate::map_classifier::MapClassifierDb) -> Phase
         CorpusTargetSpec {
             sample_id: "CORP2B-YAM-AEROX-ENCRYPTED-CONTROL",
             group: "EncryptedControl",
-            path: "ecu_master://01_MOTORCYCLES/YAMAHA/MATIC_AEROX_CONNECTED/New Aerox  --  BBP-H594A-11.bin",
+            path: "ecu_master://01_MOTORCYCLES/YAMAHA/MATIC_AEROX_CONNECTED/YAMAHA_ALL_NEW_AEROX_CONNECTED_155_VVA_2021-2024_BBP-H594A-11.bin",
             expect_status: CorpusExpectation::NotMeasured("Skipped:EncryptedOrUnmappedControl"),
             expect_family_substr: None,
             expect_corroborated_mcu: None,

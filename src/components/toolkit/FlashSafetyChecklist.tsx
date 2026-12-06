@@ -21,7 +21,7 @@ export const FlashSafetyChecklist: React.FC<FlashSafetyChecklistProps> = ({
         type="checkbox"
         checked={knownEcu}
         onChange={(e) => onUpdate(e.target.checked, stockBackup, checksumEnabled)}
-        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kiviAccent"
+        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent"
       />
       <span>Confirmed ECU identity matches active ROM target</span>
     </label>
@@ -30,7 +30,7 @@ export const FlashSafetyChecklist: React.FC<FlashSafetyChecklistProps> = ({
         type="checkbox"
         checked={stockBackup}
         onChange={(e) => onUpdate(knownEcu, e.target.checked, checksumEnabled)}
-        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kiviAccent"
+        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent"
       />
       <span>Verified stock backup / stock baseline before writing</span>
     </label>
@@ -39,7 +39,7 @@ export const FlashSafetyChecklist: React.FC<FlashSafetyChecklistProps> = ({
         type="checkbox"
         checked={checksumEnabled}
         onChange={(e) => onUpdate(knownEcu, stockBackup, e.target.checked)}
-        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-kiviAccent"
+        className="h-3.5 w-3.5 rounded accent-kiviAccent focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent"
       />
       <span>Require pre-flash checksum verification / repair</span>
     </label>

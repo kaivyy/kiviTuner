@@ -279,6 +279,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
                         {!isCollisionWarning && (
                           <input
                             type="checkbox"
+                            aria-label={`Include ${row.name} (${row.kind}) in XDF merge`}
                             checked={checked}
                             onChange={(e) => {
                               setSelectedIds((prev) => {
@@ -326,7 +327,7 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
               type="button"
               disabled={busy || selectedIds.size === 0}
               onClick={() => void handleApplyMerge()}
-              className="inline-flex items-center gap-1 rounded bg-kiviAccent px-2.5 py-0.5 text-[10px] font-medium text-white disabled:opacity-40"
+              className="inline-flex cursor-pointer items-center gap-1 rounded bg-kiviAccent px-2.5 py-0.5 text-[10px] font-medium text-kiviAccentFg focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-40"
             >
               <Upload className="h-3 w-3" />
               <span>Apply Merge ({selectedIds.size})</span>

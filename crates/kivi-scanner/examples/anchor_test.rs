@@ -9,9 +9,8 @@ use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 use kivi_scanner::zero_xdf_scan::scan_16bit_tables_auto_endian;
 
-const DB: &str = "/root/ecu_master_database";
-const BIN: &str = "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
-const XDF: &str = "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf";
+const BIN: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const XDF: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf";
 
 /// Every 32-bit big-endian word whose value lands inside `[0, len)`.
 fn anchor_set(rom: &[u8]) -> HashSet<u32> {
@@ -32,8 +31,9 @@ struct Oracle {
 }
 
 fn main() {
-    let rom = std::fs::read(format!("{DB}/{BIN}")).expect("rom");
-    let xml = String::from_utf8_lossy(&std::fs::read(format!("{DB}/{XDF}")).expect("xdf")).into_owned();
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
+    let rom = std::fs::read(format!("{db}/{BIN}")).expect("rom");
+    let xml = String::from_utf8_lossy(&std::fs::read(format!("{db}/{XDF}")).expect("xdf")).into_owned();
     let parsed = parse_xdf_xml(&xml).expect("parse");
 
     let mut oracle = Vec::new();

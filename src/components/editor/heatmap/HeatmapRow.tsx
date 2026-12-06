@@ -154,7 +154,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
                 onCancelYHeader?.();
               }
             }}
-            className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-right font-sans text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
+            className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-right font-sans text-xs font-bold text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent ring-2 ring-inset ring-kiviAccent"
           />
         )}
       </th>
@@ -223,9 +223,9 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
               crosshairState.isCorrelated
                 ? `${crosshairState.reticleClass} ${isAnchor ? 'ring-offset-2' : ''}`
                 : isAnchor
-                ? 'ring-2 ring-white z-10'
+                ? 'ring-2 ring-kiviInk z-10'
                 : isSelected
-                ? 'ring-1 ring-white/90 z-10'
+                ? 'ring-1 ring-kiviInk/85 z-10'
                 : 'hover:brightness-110'
             }`}
           >
@@ -295,7 +295,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
                 onMouseDown={(e) => e.stopPropagation()}
                 onDoubleClick={(e) => e.stopPropagation()}
                 onBlur={onCommitEdit}
-                className="absolute inset-0 z-20 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviInk outline-none ring-2 ring-inset ring-kiviAccent"
+                className="absolute inset-0 z-20 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent ring-2 ring-inset ring-kiviAccent"
               />
             )}
           </td>

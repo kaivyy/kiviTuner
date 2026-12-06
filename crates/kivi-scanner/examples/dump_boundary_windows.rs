@@ -6,7 +6,18 @@
 
 use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 
-const ROM: &str = "/root/ecu_database/honda/cbr250rr/CBR250RR-38770-K64-ND1_BIN.bin";
+const CBR_REL: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+
+fn resolve_cbr_rom() -> std::path::PathBuf {
+    if let Some(p) = std::env::var_os("KIVI_CBR_ROM") {
+        let s = p.to_string_lossy();
+        if !s.trim().is_empty() {
+            return std::path::PathBuf::from(s.trim());
+        }
+    }
+    let db = std::env::var("ECU_MASTER_DB").expect("Set KIVI_CBR_ROM or ECU_MASTER_DB");
+    std::path::Path::new(&db).join(CBR_REL)
+}
 
 /// (name, fixture base address, oracle address, points)
 const FIXTURES: &[(&str, usize, usize, usize)] = &[
@@ -16,7 +27,7 @@ const FIXTURES: &[(&str, usize, usize, usize)] = &[
 ];
 
 fn main() {
-    let rom = std::fs::read(ROM).expect("CBR ROM");
+    let rom = std::fs::read(resolve_cbr_rom()).expect("CBR ROM");
     for &(name, base, oracle, points) in FIXTURES {
         let bytes = &rom[base..(base + 320).min(rom.len())];
         let oracle_off = oracle - base;

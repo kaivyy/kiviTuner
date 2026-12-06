@@ -86,6 +86,9 @@ export interface RestoredWorkspaceSession {
   tabs_by_doc_id: Record<string, RustPersistedDocumentTabsSnapshot>;
   doc_meta: Record<string, Record<string, unknown>>;
   blind_reviews?: BlindCandidateReviewRecord[];
+  generated_definition_draft?:
+    | import('./scannerV3Bridge.ts').KiviNativeDefinitionDocument
+    | null;
 }
 
 export function normalizeRecentRomEntries(entries: RecentRomEntry[]): RecentRomEntry[] {
@@ -226,6 +229,7 @@ export function buildUiSessionSnapshot(
   for (const [docId, meta] of desktopDocMeta.entries()) {
     const slim = { ...(meta as unknown as Record<string, unknown>) };
     delete slim.maps;
+    delete slim.blindReviews;
     docMetaRecord[docId] = slim;
   }
   return {
@@ -384,10 +388,11 @@ export function applyRestoredSessionToStores(
     mapConfirmations: savedActiveMeta?.mapConfirmations ?? null,
     memoryMap: savedActiveMeta?.memoryMap ?? null,
     blindReviews: normalizeBlindReviewList(
-      restored.blind_reviews && restored.blind_reviews.length > 0
+      restored.blind_reviews !== undefined && restored.blind_reviews !== null
         ? restored.blind_reviews
         : savedActiveMeta?.blindReviews ?? []
     ),
+    generatedDefinitionDraft: restored.generated_definition_draft ?? null,
     recentRoms: mergedRecent,
     romRevision: Math.max(s.romRevision + 1, restored.session.rom_revision ?? 0),
   }));

@@ -1,16 +1,51 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, ChevronLeft, ChevronRight, Lightbulb, Search, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { BookOpen, ChevronLeft, ChevronRight, Lightbulb, Search, ShieldAlert, X } from 'lucide-react';
 import { FloatingWindow, useFloatingWindowContext } from '../layout/FloatingWindow';
-import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
-  TUTORIAL_CHAPTERS,
   filterTutorialChapters,
+  getTutorialChapters,
   resolveAdjacentChapterId,
   type TutorialChapter,
   type TutorialSceneId,
 } from './howToUseData.ts';
+import {
+  HOW_TO_USE_UI_COPY,
+  persistHowToUseLanguage,
+  resolveInitialHowToUseLanguage,
+  type HowToUseLanguage,
+  type HowToUseUiCopy,
+} from './howToUseI18n.ts';
 import { TutorialCutoutArt } from './TutorialCutoutArt';
+
+const UkFlagIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 16"
+    width={14}
+    height={10}
+    aria-hidden="true"
+    className="shrink-0 rounded-[2px] border border-kiviBorder/60"
+  >
+    <rect width={24} height={16} fill="#012169" />
+    <path d="M0 0 L24 16 M24 0 L0 16" stroke="#FFFFFF" strokeWidth={3} />
+    <path d="M0 0 L24 16 M24 0 L0 16" stroke="#C8102E" strokeWidth={1.5} />
+    <path d="M12 0 V16 M0 8 H24" stroke="#FFFFFF" strokeWidth={4.5} />
+    <path d="M12 0 V16 M0 8 H24" stroke="#C8102E" strokeWidth={2.5} />
+  </svg>
+);
+
+const IdFlagIcon: React.FC = () => (
+  <svg
+    viewBox="0 0 24 16"
+    width={14}
+    height={10}
+    aria-hidden="true"
+    className="shrink-0 rounded-[2px] border border-kiviBorder/60"
+  >
+    <rect width={24} height={8} y={0} fill="#CE1126" />
+    <rect width={24} height={8} y={8} fill="#FFFFFF" />
+  </svg>
+);
 
 export interface HowToUseModalProps {
   isOpen: boolean;
@@ -19,6 +54,9 @@ export interface HowToUseModalProps {
 }
 
 const HowToUseBody: React.FC<{
+  lang: HowToUseLanguage;
+  ui: HowToUseUiCopy;
+  totalChapters: number;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   filteredChapters: TutorialChapter[];
@@ -28,6 +66,9 @@ const HowToUseBody: React.FC<{
   onTogglePin: (pin: number) => void;
   contentRef: React.RefObject<HTMLDivElement>;
 }> = ({
+  lang,
+  ui,
+  totalChapters,
   searchQuery,
   onSearchChange,
   filteredChapters,
@@ -44,7 +85,7 @@ const HowToUseBody: React.FC<{
   const searchBox = (
     <div className="relative">
       <label htmlFor="guide-search" className="sr-only">
-        Cari topik panduan KiviTuner
+        {ui.searchLabel}
       </label>
       <Search className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-kiviMuted" aria-hidden="true" />
       <input
@@ -54,8 +95,8 @@ const HowToUseBody: React.FC<{
         type="text"
         value={searchQuery}
         onChange={(e) => onSearchChange(e.target.value)}
-        placeholder="Cari topik (55 OEM, Toolkit, Katalog, Waveform, ELM327, 1x1)..."
-        className="w-full rounded-md border border-kiviBorder/70 bg-kiviBg py-1.5 pl-8 pr-7 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent"
+        placeholder={ui.searchPlaceholder}
+        className="w-full rounded-md border border-kiviBorder/70 bg-kiviBg py-1.5 pl-8 pr-7 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
       />
       {searchQuery && (
         <button
@@ -64,8 +105,8 @@ const HowToUseBody: React.FC<{
             onSearchChange('');
             searchInputRef.current?.focus();
           }}
-          aria-label="Hapus pencarian panduan"
-          className="absolute right-2 top-2 text-kiviMuted hover:text-kiviInk"
+          aria-label={ui.clearSearchLabel}
+          className="cursor-pointer absolute right-2 top-2 text-kiviMuted hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
         >
           <X className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
@@ -82,10 +123,10 @@ const HowToUseBody: React.FC<{
         data-testid={`guide-chapter-${ch.id}`}
         aria-current={selected ? 'step' : undefined}
         onClick={() => onSelectChapter(ch.id)}
-        className={`flex items-center gap-2 rounded-lg border text-left text-[11px] transition-colors ${
+        className={`flex max-w-full cursor-pointer items-center gap-1.5 rounded-lg border text-left text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-kiviAccent ${
           isWide
             ? 'w-full px-2.5 py-2'
-            : 'h-7 shrink-0 whitespace-nowrap px-2.5'
+            : 'min-h-[28px] px-2 py-1'
         } ${
           selected
             ? 'border-kiviAccent bg-kiviElevated font-semibold text-kiviInk'
@@ -117,31 +158,29 @@ const HowToUseBody: React.FC<{
     >
       {isWide ? (
         <aside className="flex w-[228px] shrink-0 flex-col border-r border-kiviBorder bg-kiviBg">
-          <div className="shrink-0 border-b border-kiviBorder p-3">{searchBox}</div>
-          <nav aria-label="Daftar bab tutorial" className="flex-1 space-y-1 overflow-y-auto p-2.5">
+          <div className="shrink-0 space-y-1.5 border-b border-kiviBorder p-3">
+            {searchBox}
+            <div className="text-[10px] text-kiviMuted tabular-nums">
+              {ui.matchingTopicsCount(filteredChapters.length, totalChapters)}
+            </div>
+          </div>
+          <nav aria-label={ui.chapterListAriaLabel} className="flex-1 space-y-1 overflow-y-auto p-2.5">
             {chapterButtons}
           </nav>
         </aside>
       ) : (
         <div
           data-testid="guide-compact-nav-card"
-          className="flex shrink-0 flex-col gap-1.5 border-b border-kiviBorder bg-kiviSurface px-3 pt-2.5 pb-1.5"
+          className="flex shrink-0 flex-col gap-2 border-b border-kiviBorder bg-kiviSurface px-3 py-2"
         >
           {searchBox}
-          <HorizontalScrollStrip
-            as="nav"
-            ariaLabel="Daftar bab tutorial"
-            stripTestId="guide-chapter-strip"
-            depKey={`${activeChapter?.id ?? ''}:${filteredChapters.length}`}
-            activeSelector='[aria-current="step"]'
-            className="min-h-[44px] py-1"
-            stripClassName="gap-1.5"
-            arrowSize="xs"
-            scrollLeftLabel="Gulir langkah ke kiri"
-            scrollRightLabel="Gulir langkah ke kanan"
+          <nav
+            aria-label={ui.chapterListAriaLabel}
+            data-testid="guide-chapter-strip"
+            className="flex flex-wrap items-center gap-1"
           >
             {chapterButtons}
-          </HorizontalScrollStrip>
+          </nav>
         </div>
       )}
 
@@ -150,18 +189,16 @@ const HowToUseBody: React.FC<{
           <div className="flex h-full flex-col items-center justify-center gap-3 py-10 text-center">
             <BookOpen className="h-7 w-7 text-kiviMuted" aria-hidden="true" />
             <div className="space-y-1">
-              <p className="text-xs font-semibold text-kiviInk">Topik &quot;{searchQuery}&quot; tidak ditemukan</p>
-              <p className="text-[11px] text-kiviMuted">
-                Coba kata kunci lain seperti ROM, Hex, 1x1, Checksum, atau ELM327.
-              </p>
+              <p className="text-xs font-semibold text-kiviInk">{ui.topicNotFoundTitle(searchQuery)}</p>
+              <p className="text-[11px] text-kiviMuted">{ui.topicNotFoundHint}</p>
             </div>
             <button
               type="button"
               data-testid="guide-reset-search"
               onClick={() => onSearchChange('')}
-              className="min-h-[40px] rounded-md border border-kiviBorder/70 bg-kiviElevated px-3 py-1.5 text-[11px] font-semibold text-kiviInk hover:border-kiviAccent sm:min-h-0"
+              className="min-h-[40px] cursor-pointer rounded-md border border-kiviBorder/70 bg-kiviElevated px-3 py-1.5 text-[11px] font-semibold text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent sm:min-h-0"
             >
-              Reset Pencarian
+              {ui.resetSearchButton}
             </button>
           </div>
         ) : (
@@ -169,9 +206,9 @@ const HowToUseBody: React.FC<{
             <header className="space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-kiviMuted">
                 <span className="font-semibold uppercase tracking-wider text-kiviAccent tabular-nums">
-                  Langkah {activeChapter.index} dari {TUTORIAL_CHAPTERS.length}
+                  {ui.stepOfTotal(activeChapter.index, totalChapters)}
                 </span>
-                <span className="truncate rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviSecondary">
+                <span className="max-w-full truncate rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviSecondary">
                   {activeChapter.menuPath}
                 </span>
               </div>
@@ -183,6 +220,7 @@ const HowToUseBody: React.FC<{
               <div className="aspect-[560/270] w-full">
                 <TutorialCutoutArt
                   sceneId={activeChapter.id}
+                  lang={lang}
                   ariaLabel={activeChapter.figureAriaLabel}
                   activePin={activePin}
                   onSelectPin={onTogglePin}
@@ -203,7 +241,7 @@ const HowToUseBody: React.FC<{
                     data-testid={`guide-callout-pin-${c.pin}`}
                     aria-pressed={pressed}
                     onClick={() => onTogglePin(c.pin)}
-                    className={`flex min-h-[44px] flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition-colors ${
+                    className={`flex min-h-[44px] cursor-pointer flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-kiviAccent ${
                       pressed
                         ? 'border-kiviAccent bg-kiviElevated'
                         : 'border-kiviBorder bg-kiviBg hover:border-kiviBorder/70'
@@ -229,7 +267,7 @@ const HowToUseBody: React.FC<{
 
             <section className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg p-3.5">
               <h4 className="text-[11px] font-bold uppercase tracking-wider text-kiviSecondary">
-                Urutan Penggunaan
+                {ui.workflowStepsHeading}
               </h4>
               <ol className="space-y-2">
                 {activeChapter.steps.map((step, i) => (
@@ -245,7 +283,9 @@ const HowToUseBody: React.FC<{
 
             {activeChapter.shortcuts.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 rounded-lg border border-kiviBorder bg-kiviBg px-3 py-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">Pintasan:</span>
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
+                  {ui.shortcutsHeading}
+                </span>
                 {activeChapter.shortcuts.map((sc) => (
                   <div key={sc.action} className="inline-flex items-center gap-1.5 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px]">
                     <span className="inline-flex items-center gap-0.5">
@@ -267,9 +307,24 @@ const HowToUseBody: React.FC<{
             <div className="flex items-start gap-2 rounded-lg border border-kiviBorder bg-kiviElevated/60 px-3 py-2.5 text-[11px] text-kiviSecondary">
               <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-kiviWarn" aria-hidden="true" />
               <p className="leading-relaxed">
-                <span className="font-semibold text-kiviInk">Catatan Praktis: </span>
+                <span className="font-semibold text-kiviInk">{ui.tipHeading} </span>
                 {activeChapter.tip}
               </p>
+            </div>
+
+            <div
+              data-testid="howto-safety-banner"
+              className="flex items-start gap-2 rounded-lg border border-kiviWarn/40 bg-kiviWarn/10 px-3 py-2 text-[10.5px] text-kiviInk"
+            >
+              <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0 text-kiviWarn" aria-hidden="true" />
+              <div className="space-y-0.5">
+                <div className="font-semibold text-kiviWarn">{ui.safetyBannerHeading}</div>
+                <ul className="list-disc pl-4 text-kiviSecondary">
+                  {ui.safetyBannerItems.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
             </div>
           </div>
         )}
@@ -279,21 +334,25 @@ const HowToUseBody: React.FC<{
 };
 
 const HowToUseFooter: React.FC<{
+  ui: HowToUseUiCopy;
+  totalChapters: number;
   activeChapter: TutorialChapter | null;
   prevId: TutorialSceneId | null;
   nextId: TutorialSceneId | null;
   onSelectChapter: (id: TutorialSceneId) => void;
   onClose: () => void;
-}> = ({ activeChapter, prevId, nextId, onSelectChapter, onClose }) => {
+}> = ({ ui, totalChapters, activeChapter, prevId, nextId, onSelectChapter, onClose }) => {
   const { width } = useFloatingWindowContext();
   return (
     <div className="flex shrink-0 items-center justify-between gap-2 border-t border-kiviBorder bg-kiviSurface px-4 py-2 text-[11px] text-kiviMuted">
       <div className="flex items-center gap-3 tabular-nums">
-        <span>Bab {activeChapter ? activeChapter.index : 0} / {TUTORIAL_CHAPTERS.length}</span>
+        <span>{ui.chapterCounter(activeChapter ? activeChapter.index : 0, totalChapters)}</span>
         {width >= 520 && (
           <span className="inline-flex items-center gap-1.5">
-            <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1.5 py-0.5 text-[10px] text-kiviSecondary">Esc</kbd>
-            <span>Tutup</span>
+            <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1.5 py-0.5 text-[10px] text-kiviSecondary">
+              {ui.escLabel}
+            </kbd>
+            <span>{ui.closeKeyLabel}</span>
           </span>
         )}
       </div>
@@ -303,18 +362,18 @@ const HowToUseFooter: React.FC<{
           data-testid="guide-prev-btn"
           disabled={!prevId}
           onClick={() => prevId && onSelectChapter(prevId)}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-kiviBorder/70 bg-kiviElevated px-3 py-1 text-[11px] font-medium text-kiviInk transition-colors hover:border-kiviAccent disabled:opacity-40 sm:min-h-[30px]"
+          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border border-kiviBorder/70 bg-kiviElevated px-3 py-1 text-[11px] font-medium text-kiviInk transition-colors hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-40 sm:min-h-[30px]"
         >
           <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Sebelumnya</span>
+          <span>{ui.prevButton}</span>
         </button>
         <button
           type="button"
           data-testid="guide-next-btn"
           onClick={() => (nextId ? onSelectChapter(nextId) : onClose())}
-          className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-kiviAccent bg-kiviAccent px-3 py-1 text-[11px] font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 sm:min-h-[30px]"
+          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 rounded-md border border-kiviAccent bg-kiviAccent px-3 py-1 text-[11px] font-semibold text-kiviAccentFg transition-opacity hover:opacity-90 focus-visible:outline-2 focus-visible:outline-kiviAccent sm:min-h-[30px]"
         >
-          <span>{nextId ? 'Berikutnya' : 'Selesai'}</span>
+          <span>{nextId ? ui.nextButton : ui.doneButton}</span>
           {nextId && <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />}
         </button>
       </div>
@@ -323,10 +382,13 @@ const HowToUseFooter: React.FC<{
 };
 
 export const HowToUseModal: React.FC<HowToUseModalProps> = ({ isOpen, onClose, standalone = false }) => {
+  const [lang, setLang] = useState<HowToUseLanguage>(() => resolveInitialHowToUseLanguage());
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<TutorialSceneId>('workspace');
   const [activePin, setActivePin] = useState<number | null>(1);
   const contentRef = useRef<HTMLDivElement>(null);
+  const pendingScrollTopRef = useRef<number | null>(null);
+  const lastChapterIdRef = useRef<TutorialSceneId | null>('workspace');
 
   useEffect(() => {
     if (isOpen) {
@@ -336,30 +398,93 @@ export const HowToUseModal: React.FC<HowToUseModalProps> = ({ isOpen, onClose, s
     }
   }, [isOpen]);
 
-  const filteredChapters = useMemo(() => filterTutorialChapters(TUTORIAL_CHAPTERS, searchQuery), [searchQuery]);
+  const chapters = useMemo(() => getTutorialChapters(lang), [lang]);
+  const ui = HOW_TO_USE_UI_COPY[lang];
+  const filteredChapters = useMemo(() => filterTutorialChapters(chapters, searchQuery), [chapters, searchQuery]);
   const activeChapter = useMemo(
     () => (filteredChapters.length === 0 ? null : filteredChapters.find((c) => c.id === selectedId) ?? filteredChapters[0]),
     [filteredChapters, selectedId]
   );
 
   useEffect(() => {
-    contentRef.current?.scrollTo({ top: 0 });
+    const nextChapterId = activeChapter?.id ?? null;
+    if (lastChapterIdRef.current !== nextChapterId) {
+      lastChapterIdRef.current = nextChapterId;
+      contentRef.current?.scrollTo({ top: 0 });
+    }
   }, [activeChapter?.id]);
 
-  const navList = filteredChapters.length > 0 ? filteredChapters : TUTORIAL_CHAPTERS;
+  useLayoutEffect(() => {
+    if (pendingScrollTopRef.current !== null && contentRef.current) {
+      contentRef.current.scrollTop = pendingScrollTopRef.current;
+      pendingScrollTopRef.current = null;
+    }
+  }, [lang]);
+
+  const handleSelectLanguage = (nextLang: HowToUseLanguage) => {
+    if (nextLang === lang) return;
+    pendingScrollTopRef.current = contentRef.current?.scrollTop ?? null;
+    persistHowToUseLanguage(nextLang);
+    setLang(nextLang);
+  };
+
+  const navList = filteredChapters.length > 0 ? filteredChapters : chapters;
   const prevId = activeChapter ? resolveAdjacentChapterId(navList, activeChapter.id, -1) : null;
   const nextId = activeChapter ? resolveAdjacentChapterId(navList, activeChapter.id, 1) : null;
   const spec = TOOL_WINDOW_SPECS.guide;
+
+  const languageSwitcher = (
+    <div
+      data-testid="howto-lang-switcher"
+      role="group"
+      aria-label={ui.switcherGroupLabel}
+      className="mr-1 inline-flex shrink-0 items-center rounded-md border border-kiviBorder bg-kiviBg p-0.5 text-[10px]"
+    >
+      <button
+        type="button"
+        data-testid="howto-lang-en"
+        aria-pressed={lang === 'en'}
+        aria-label={ui.switchToEnAria}
+        onClick={() => handleSelectLanguage('en')}
+        className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+          lang === 'en'
+            ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
+            : 'text-kiviSecondary hover:text-kiviInk'
+        }`}
+      >
+        <UkFlagIcon />
+        <span className="hidden sm:inline">{ui.langNameEn}</span>
+        <span className="sm:hidden">EN</span>
+      </button>
+      <button
+        type="button"
+        data-testid="howto-lang-id"
+        aria-pressed={lang === 'id'}
+        aria-label={ui.switchToIdAria}
+        onClick={() => handleSelectLanguage('id')}
+        className={`inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+          lang === 'id'
+            ? 'bg-kiviAccent font-semibold text-kiviAccentFg'
+            : 'text-kiviSecondary hover:text-kiviInk'
+        }`}
+      >
+        <IdFlagIcon />
+        <span className="hidden sm:inline">{ui.langNameId}</span>
+        <span className="sm:hidden">ID</span>
+      </button>
+    </div>
+  );
 
   return (
     <FloatingWindow
       windowId="guide"
       isOpen={isOpen}
       onClose={onClose}
-      title="How to Use kiviTuner"
+      title={ui.windowTitle}
       titleId="how-to-use-modal-title"
-      badge="Panduan Interaktif"
+      badge={ui.windowBadge}
       icon={<BookOpen className="h-4 w-4" aria-hidden="true" />}
+      headerActions={languageSwitcher}
       titlebarTone="surface"
       defaultWidth={spec.width}
       defaultHeight={spec.height}
@@ -368,9 +493,11 @@ export const HowToUseModal: React.FC<HowToUseModalProps> = ({ isOpen, onClose, s
       dock={spec.dock}
       standalone={standalone}
       popoutToolId="guide"
-      closeLabel="Close How to Use window"
+      closeLabel={ui.closeLabel}
       footer={
         <HowToUseFooter
+          ui={ui}
+          totalChapters={chapters.length}
           activeChapter={activeChapter}
           prevId={prevId}
           nextId={nextId}
@@ -383,6 +510,9 @@ export const HowToUseModal: React.FC<HowToUseModalProps> = ({ isOpen, onClose, s
       }
     >
       <HowToUseBody
+        lang={lang}
+        ui={ui}
+        totalChapters={chapters.length}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         filteredChapters={filteredChapters}

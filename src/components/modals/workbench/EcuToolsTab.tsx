@@ -49,6 +49,7 @@ import {
   EvidenceProvenanceDrawer,
   McuAssessmentPanel,
 } from '../../common/EvidenceProvenanceDrawer';
+import { formatEcuIdentityDisplay } from '../../common/provenanceDisplayModel';
 import { EcuCapabilitiesPanel } from './EcuCapabilitiesPanel';
 import { HexAndBslSection } from './HexAndBslSection';
 
@@ -74,6 +75,14 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
     actionSeqRef.current += 1;
     setBusy(false);
     setError(null);
+    setFingerprint(null);
+    setCoherence(null);
+    setDensoHits([]);
+    setDtcTables([]);
+    setStockReport(null);
+    setTwinGroups([]);
+    setSeedKeyResult(null);
+    setBoundaryStatus(null);
     setTricoreReport(null);
     setShowMcuProvenance(false);
   }, [activeDocId]);
@@ -165,14 +174,21 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       const [coh, twins, tricore] = await Promise.all([
         bridgeCheckEcuCoherence(rom),
         bridgeDiscoverWorkspaceTwinMaps(0.92, 0.15),
-        bridgeVerifyOemChecksum('bosch_tricore_med17_auto', rom).catch(() => null),
+        bridgeVerifyOemChecksum('bosch_tricore_med17_auto', rom).catch((err) => {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/does not match layout signature/i.test(msg)) {
+            console.warn('TriCore MED17 auto-check unavailable:', msg);
+          }
+          return null;
+        }),
       ]);
       if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       if (coh) setCoherence(coh);
       if (twins) setTwinGroups(twins);
       setTricoreReport(tricore);
+      const idDisplay = formatEcuIdentityDisplay(fp, coh);
       onInfo(
-        `Identified ${fp.manufacturer} ${fp.family} (${Math.round(fp.confidence * 100)}%)${
+        `${idDisplay.badgeLabel}: ${idDisplay.reconciledLabel} (${Math.round(fp.confidence * 100)}%)${
           coh ? ` · coherence: ${coh.status}` : ''
         }${twins && twins.length > 0 ? ` · ${twins.length} twin groups` : ''}.`
       );
@@ -412,68 +428,117 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
           </div>
         </div>
 
-        {fingerprint && (
-          <div className="rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary space-y-1">
-            <div>
-              ECU: <span className="text-kiviInk">{fingerprint.manufacturer} {fingerprint.family}</span>{' '}
-              {fingerprint.variant ? `(${fingerprint.variant})` : ''} | confidence{' '}
-              {Math.round(fingerprint.confidence * 100)}%
-            </div>
-            {fingerprint.hw_numbers.length > 0 && <div>HW: {fingerprint.hw_numbers.join(', ')}</div>}
-            {fingerprint.sw_numbers.length > 0 && <div>SW: {fingerprint.sw_numbers.join(', ')}</div>}
-            {fingerprint.cal_ids.length > 0 && <div>CAL: {fingerprint.cal_ids.join(', ')}</div>}
-            {coherence && (
-              <div className="space-y-1.5">
+        {fingerprint &&
+          (() => {
+            const idDisplay = formatEcuIdentityDisplay(fingerprint, coherence);
+            return (
+              <div className="min-w-0 break-words rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary space-y-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    Coherence: <span className="text-kiviInk uppercase">{coherence.status}</span> | CPU:{' '}
-                    {coherence.detected_arch}
-                    {coherence.expected_arch ? ` (expected ${coherence.expected_arch})` : ''}
-                  </div>
-                  {coherence.mcu_assessment && (
-                    <button
-                      type="button"
-                      data-testid="btn-toggle-ecu-mcu-provenance"
-                      aria-expanded={showMcuProvenance}
-                      onClick={() => setShowMcuProvenance((prev) => !prev)}
-                      className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  <div className="min-w-0 flex-1 break-words">
+                    Reconciled ECU:{' '}
+                    <span
+                      data-testid="ecu-reconciled-identity-label"
+                      className={`break-words ${
+                        idDisplay.state === 'contradicted'
+                          ? 'font-semibold text-kiviRed'
+                          : idDisplay.state === 'unknown'
+                            ? 'text-kiviMuted'
+                            : 'font-medium text-kiviInk'
+                      }`}
                     >
-                      <span>{showMcuProvenance ? 'Hide MCU Provenance' : 'Inspect MCU Provenance'}</span>
-                      {showMcuProvenance ? (
-                        <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                      ) : (
-                        <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                      )}
-                    </button>
-                  )}
+                      {idDisplay.reconciledLabel}
+                    </span>{' '}
+                    {idDisplay.state !== 'contradicted' &&
+                    idDisplay.state !== 'unknown' &&
+                    fingerprint.variant
+                      ? `(${fingerprint.variant})`
+                      : ''}{' '}
+                    | confidence {Math.round(fingerprint.confidence * 100)}%
+                  </div>
+                  <span
+                    data-testid="ecu-identity-status-badge"
+                    className={`shrink-0 rounded border px-1.5 py-0.5 text-[9.5px] font-semibold ${idDisplay.toneClasses}`}
+                  >
+                    {idDisplay.badgeLabel}
+                  </span>
                 </div>
-                {coherence.mcu_assessment && !showMcuProvenance && (
-                  <McuAssessmentPanel assessment={coherence.mcu_assessment} />
+                {idDisplay.rawCandidateLabel && idDisplay.state !== 'confirmed' && (
+                  <div data-testid="ecu-raw-candidate-line" className="min-w-0 break-words text-[9.5px] text-kiviMuted">
+                    Raw candidate (
+                    {idDisplay.state === 'contradicted' ? 'contradicted / withheld' : 'unconfirmed'}
+                    ): {idDisplay.rawCandidateLabel}
+                  </div>
                 )}
-                {coherence.mcu_assessment && showMcuProvenance && (
-                  <EvidenceProvenanceDrawer
-                    title="MCU & Coherence Evidence Provenance"
-                    subtitle={`${fingerprint.manufacturer} ${fingerprint.family}${fingerprint.variant ? ` (${fingerprint.variant})` : ''}`}
-                    mcuAssessment={coherence.mcu_assessment}
-                    executionMode={executionMode}
-                  />
+                {idDisplay.conflictReasons.length > 0 && (
+                  <div
+                    data-testid="ecu-identity-conflict-banner"
+                    className="min-w-0 break-words rounded border border-kiviRed/40 bg-kiviRed/10 px-2 py-1 text-[10px] text-kiviRed"
+                  >
+                    {idDisplay.conflictReasons.join('; ')}
+                  </div>
+                )}
+                {fingerprint.hw_numbers.length > 0 && <div>HW: {fingerprint.hw_numbers.join(', ')}</div>}
+                {fingerprint.sw_numbers.length > 0 && <div>SW: {fingerprint.sw_numbers.join(', ')}</div>}
+                {fingerprint.cal_ids.length > 0 && <div>CAL: {fingerprint.cal_ids.join(', ')}</div>}
+                {coherence && (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        Coherence: <span className="text-kiviInk uppercase">{coherence.status}</span> | CPU:{' '}
+                        {coherence.detected_arch}
+                        {coherence.expected_arch ? ` (expected ${coherence.expected_arch})` : ''}
+                      </div>
+                      {coherence.mcu_assessment && (
+                        <button
+                          type="button"
+                          data-testid="btn-toggle-ecu-mcu-provenance"
+                          aria-expanded={showMcuProvenance}
+                          onClick={() => setShowMcuProvenance((prev) => !prev)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                        >
+                          <span>{showMcuProvenance ? 'Hide MCU Provenance' : 'Inspect MCU Provenance'}</span>
+                          {showMcuProvenance ? (
+                            <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                          )}
+                        </button>
+                      )}
+                    </div>
+                    {coherence.mcu_assessment && !showMcuProvenance && (
+                      <McuAssessmentPanel assessment={coherence.mcu_assessment} />
+                    )}
+                    {coherence.mcu_assessment && showMcuProvenance && (
+                      <EvidenceProvenanceDrawer
+                        title="MCU & Coherence Evidence Provenance"
+                        subtitle={`${idDisplay.reconciledLabel}${
+                          idDisplay.state !== 'contradicted' &&
+                          idDisplay.state !== 'unknown' &&
+                          fingerprint.variant
+                            ? ` (${fingerprint.variant})`
+                            : ''
+                        }`}
+                        mcuAssessment={coherence.mcu_assessment}
+                        executionMode={executionMode}
+                      />
+                    )}
+                  </div>
+                )}
+                {twinGroups.length > 0 && (
+                  <div>
+                    Twin map groups ({twinGroups.length}):{' '}
+                    {twinGroups
+                      .slice(0, 4)
+                      .map(
+                        (g) =>
+                          `#${g.group_id} ${g.rows}x${g.cols}@0x${g.anchor_address.toString(16).toUpperCase()} (${g.member_addresses.length}x)`
+                      )
+                      .join(', ')}
+                  </div>
                 )}
               </div>
-            )}
-            {twinGroups.length > 0 && (
-              <div>
-                Twin map groups ({twinGroups.length}):{' '}
-                {twinGroups
-                  .slice(0, 4)
-                  .map(
-                    (g) =>
-                      `#${g.group_id} ${g.rows}x${g.cols}@0x${g.anchor_address.toString(16).toUpperCase()} (${g.member_addresses.length}x)`
-                  )
-                  .join(', ')}
-              </div>
-            )}
-          </div>
-        )}
+            );
+          })()}
 
         {tricoreReport && (
           <div
@@ -757,6 +822,18 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
               </span>
             </div>
             <div className="break-all text-kiviInk">SHA-256: {stockReport.sha256}</div>
+            {stockReport.fingerprint &&
+              (() => {
+                const stockId = formatEcuIdentityDisplay(stockReport.fingerprint, null);
+                return (
+                  <div className={stockId.state === 'contradicted' ? 'text-kiviRed' : 'text-kiviSecondary'}>
+                    ECU Identity: <strong>{stockId.badgeLabel}</strong> - {stockId.reconciledLabel}
+                    {stockId.rawCandidateLabel && stockId.state === 'contradicted'
+                      ? ` (raw '${stockId.rawCandidateLabel}' rejected)`
+                      : ''}
+                  </div>
+                );
+              })()}
             {stockReport.matched_entry && (
               <div className="text-kiviAccent">
                 Entry: {stockReport.matched_entry.label} ({stockReport.matched_entry.sw_version})

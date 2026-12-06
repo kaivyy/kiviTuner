@@ -363,6 +363,10 @@ pub fn patch_map_axis_and_resample_inner(
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        let changed_ranges: Vec<(usize, usize)> = patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect();
         hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
@@ -383,8 +387,16 @@ pub fn patch_map_axis_and_resample_inner(
                 }
             });
         undo_guard.push(tx_label, now_epoch_ms(), patches);
-        state.bump_rom();
-        mem.recompute_hashes().clone()
+        let new_hashes = mem.recompute_hashes().clone();
+        let rev = state.bump_rom();
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&new_hashes.sha256),
+            rev.maps_revision,
+        );
+        new_hashes
     };
 
     Ok(PatchCommitOutcome {
@@ -543,6 +555,10 @@ pub fn patch_coupled_map_cells_inner(
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
     } else {
+        let changed_ranges: Vec<(usize, usize)> = patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect();
         hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
@@ -560,8 +576,16 @@ pub fn patch_coupled_map_cells_inner(
                 }
             });
         undo_guard.push(tx_label, now_epoch_ms(), patches);
-        state.bump_rom();
-        mem.recompute_hashes().clone()
+        let new_hashes = mem.recompute_hashes().clone();
+        let rev = state.bump_rom();
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&new_hashes.sha256),
+            rev.maps_revision,
+        );
+        new_hashes
     };
 
     Ok(PatchCommitOutcome {
@@ -701,6 +725,10 @@ pub fn copy_map_cells_from_document_inner(
     let hashes = if patches.is_empty() {
         target_mem.hashes().clone()
     } else {
+        let changed_ranges: Vec<(usize, usize)> = patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect();
         hydrate_maps_axes_from_rom(&mut maps_guard, target_mem.as_slice());
         let tx_label = label
             .filter(|s| !s.trim().is_empty())
@@ -714,8 +742,16 @@ pub fn copy_map_cells_from_document_inner(
                 )
             });
         undo_guard.push(tx_label, now_epoch_ms(), patches);
-        state.bump_rom();
-        target_mem.recompute_hashes().clone()
+        let new_hashes = target_mem.recompute_hashes().clone();
+        let rev = state.bump_rom();
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&new_hashes.sha256),
+            rev.maps_revision,
+        );
+        new_hashes
     };
 
     Ok(PatchCommitOutcome {

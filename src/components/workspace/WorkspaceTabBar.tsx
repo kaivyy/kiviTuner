@@ -112,10 +112,10 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
   }, [activeTabId, tabs.length, tabStrip.ref, tabStrip.refresh]);
 
   return (
-    <div className="shrink-0 select-none border-b border-kiviBorder/60 bg-kiviSurface">
+    <div className="shrink-0 select-none border-b border-kiviBorderSubtle bg-kiviSurface">
       {/* Multi-ROM Document Project Strip */}
       {romDocuments.length > 0 && (
-        <div className="flex h-[38px] shrink-0 items-center gap-1 overflow-hidden border-b border-kiviBorder/50 bg-kiviBg/85 px-2 text-[11px]">
+        <div className="flex h-[38px] shrink-0 items-center gap-1 overflow-hidden border-b border-kiviBorderSubtle bg-kiviBg/85 px-2 text-[11px]">
           <span className="mr-1 shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
             ROMs
           </span>
@@ -142,7 +142,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                   key={doc.id}
                   className={`kivi-anim-tab-in group flex h-6 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2 transition-colors ${
                     isActive
-                      ? 'border-kiviAccent/50 bg-kiviSurface text-kiviInk'
+                      ? 'border-kiviBorder bg-kiviSurface text-kiviInk shadow-[inset_0_-2px_0_0_var(--kivi-accent)]'
                       : 'border-transparent text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
                   }`}
                 >
@@ -184,7 +184,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
             <button
               type="button"
               onClick={onOpenRomDocument}
-              className="ml-1 flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviBorder/70 px-1.5 text-[10px] text-kiviSecondary hover:border-kiviAccent/50 hover:text-kiviInk"
+              className="ml-1 flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviBorder/70 px-1.5 text-[11px] text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk"
               title="Open another BIN/ROM tab side-by-side"
             >
               <Plus className="h-3 w-3 shrink-0" />
@@ -246,11 +246,11 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                       onCloseTab(tab.id);
                     }
                   }}
-                  className={`kivi-anim-tab-in flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-xs transition-colors ${
+                  className={`kivi-anim-tab-in flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border px-2.5 text-xs transition-colors ${
                     isActive
-                      ? 'border-kiviAccent/50 bg-kiviBg text-kiviInk font-medium'
+                      ? 'border-kiviBorder bg-kiviBg text-kiviInk font-medium shadow-[inset_0_-2px_0_0_var(--kivi-accent)]'
                       : isSplit
-                      ? 'border-kiviWarn/50 bg-kiviElevated text-kiviInk'
+                      ? 'border-kiviBorder bg-kiviElevated text-kiviInk shadow-[inset_0_-2px_0_0_var(--kivi-warn)]'
                       : 'border-transparent text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
                   }`}
                 >
@@ -338,8 +338,8 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
             onClick={onToggleSplitView}
             className={`hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] transition-colors md:flex ${
               splitTabId
-                ? 'border-kiviAccent bg-kiviAccent/15 text-kiviAccent font-medium'
-                : 'border-kiviBorder/70 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+                ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent font-medium'
+                : 'border-kiviBorder/70 text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk'
             }`}
             title="Toggle side-by-side Split Workspace"
           >

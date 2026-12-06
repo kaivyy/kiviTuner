@@ -944,11 +944,19 @@ pub fn verify_bosch_mg1_auto(rom: &[u8]) -> Option<OemChecksumReport> {
     let all_ok = blocks.iter().all(|b| b.ok);
     let has_rsa = find_subslice(rom, &[0xFE, 0xED, 0xAF, 0xFE], 0).is_some()
         || find_subslice(rom, &[0xFE, 0xAF, 0xED, 0xFE], 0).is_some();
+    let has_pki_cert_block = blks.iter().zip(blocks.iter()).any(|(raw, blk)| {
+        !blk.ok
+            && rom.get(raw.start_file) == Some(&0x63)
+            && find_subslice(&rom[raw.start_file..=raw.end_file], b"RBA", 0).is_some()
+    });
     let mut notes = vec![format!(
         "Bosch MG1/MD1 {} IEEE CRC-32 across {} descriptor block(s) (inferred flash base 0x{virt_base:08X}); secondary seeds & OEM RSA signatures are outside CRC repair.",
         if is_le { "TriCore LE" } else { "PowerPC BE" },
         blocks.len()
     )];
+    if has_pki_cert_block {
+        notes.push("Failing block(s) with header tag 0x63 / PKI certificate (RBA*) are OEM HSM/security blocks; CRC repair must not alter PKI-protected regions.".to_string());
+    }
     if has_rsa {
         notes.push("OEM RSA signature trailer (FEEDAFFE/FEAFEDFE) detected — flasher unlock/resign required.".to_string());
     }

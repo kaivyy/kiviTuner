@@ -168,10 +168,49 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
   const safePage = Math.min(Math.max(1, page), totalPages);
   const startIdx = (safePage - 1) * effectivePageSize;
   const endIdx = Math.min(filteredRegions.length, startIdx + effectivePageSize);
+  const segmentsContainerRef = useRef<HTMLDivElement | null>(null);
+  const [compactSegments, setCompactSegments] = useState(false);
+
+  useEffect(() => {
+    const el = segmentsContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const syncWidth = (width: number) => {
+      if (width > 0) {
+        setCompactSegments(width < 740);
+      }
+    };
+    syncWidth(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        syncWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasRom]);
+
   const paginatedRegions = useMemo(
     () => filteredRegions.slice(startIdx, endIdx),
     [filteredRegions, startIdx, endIdx]
   );
+
+  const mapsByRegionKey = useMemo(() => {
+    const out = new Map<string, MapDef[]>();
+    if (paginatedRegions.length === 0 || maps.length === 0) return out;
+    for (const reg of paginatedRegions) {
+      const key = `${reg.start}-${reg.end}-${reg.kind}`;
+      const matched: MapDef[] = [];
+      for (const m of maps) {
+        if (m.address >= reg.start && m.address < reg.end) {
+          matched.push(m);
+        }
+      }
+      if (matched.length > 0) {
+        out.set(key, matched);
+      }
+    }
+    return out;
+  }, [paginatedRegions, maps]);
 
   if (!hasRom) {
     return (
@@ -219,6 +258,13 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
       data-testid="rom-memory-map-view"
       className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto overflow-x-hidden p-2.5 sm:p-3"
     >
+      <div className="shrink-0">
+        <RomMemoryMapBar
+          memoryMap={memoryMap}
+          onJumpToOffset={(off) => onJumpToHex(off)}
+        />
+      </div>
+
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-kiviBorder bg-kiviSurface p-2.5 sm:p-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -261,13 +307,6 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
             <span>Scan Unmapped Calibration</span>
           </button>
         </div>
-      </div>
-
-      <div className="shrink-0">
-        <RomMemoryMapBar
-          memoryMap={memoryMap}
-          onJumpToOffset={(off) => onJumpToHex(off)}
-        />
       </div>
 
       <div className="grid shrink-0 grid-cols-2 gap-2 lg:grid-cols-4">
@@ -355,107 +394,169 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
           </div>
         </div>
 
-        <div className="overflow-x-auto pb-1">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-kiviSurface text-[10px] uppercase tracking-wider text-kiviMuted">
-              <tr>
-                <th className="whitespace-nowrap px-3 py-1.5">Region</th>
-                <th className="whitespace-nowrap px-2 py-1.5">Classification</th>
-                <th className="whitespace-nowrap px-2 py-1.5">Range</th>
-                <th className="whitespace-nowrap px-2 py-1.5">Size</th>
-                <th className="whitespace-nowrap px-2 py-1.5">Entropy</th>
-                <th className="whitespace-nowrap px-2 py-1.5">Maps</th>
-                <th className="whitespace-nowrap px-3 py-1.5 text-right">Inspect</th>
-              </tr>
-            </thead>
-            <tbody>
-              {paginatedRegions.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={7}
-                    className="px-3 py-4 text-center text-xs text-kiviMuted"
-                  >
-                    No structural segments match the active filter.
-                  </td>
-                </tr>
-              ) : (
-                paginatedRegions.map((reg) => {
-                  const mapsInReg = maps.filter(
-                    (m) => m.address >= reg.start && m.address < reg.end
-                  );
-                  return (
-                    <tr
-                      key={`${reg.start}-${reg.end}-${reg.kind}`}
-                      className="border-t border-kiviBorder/60 hover:bg-kiviBg/70"
-                    >
-                      <td className="whitespace-nowrap px-3 py-1.5">
-                        <div className="flex items-center gap-2 font-medium text-kiviInk">
-                          <span
-                            className={`h-2.5 w-2.5 shrink-0 rounded-xs ${regionToneClass(
-                              reg.kind,
-                              reg.mapped_tables_count > 0
-                            )}`}
-                          />
-                          <span className="max-w-[240px] truncate" title={reg.label}>
-                            {reg.label}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 text-kiviSecondary">
+        <div ref={segmentsContainerRef} className="pb-1">
+          {paginatedRegions.length === 0 ? (
+            <div className="px-3 py-4 text-center text-xs text-kiviMuted">
+              No structural segments match the active filter.
+            </div>
+          ) : compactSegments ? (
+            <div data-testid="structural-segments-cards" className="divide-y divide-kiviBorder/60">
+              {paginatedRegions.map((reg) => {
+                const regKey = `${reg.start}-${reg.end}-${reg.kind}`;
+                const mapsInReg = mapsByRegionKey.get(regKey) ?? [];
+                return (
+                  <div key={regKey} className="space-y-1.5 p-2.5 text-xs hover:bg-kiviBg/70">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex min-w-0 items-center gap-2 font-medium text-kiviInk">
+                        <span
+                          className={`h-2.5 w-2.5 shrink-0 rounded-sm ${regionToneClass(
+                            reg.kind,
+                            reg.mapped_tables_count > 0
+                          )}`}
+                        />
+                        <span className="break-words" title={reg.label}>
+                          {reg.label}
+                        </span>
+                      </div>
+                      <span className="shrink-0 rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 text-[10px] text-kiviSecondary">
                         {regionKindLabel(reg.kind)}
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviInk">
-                        0x{reg.start.toString(16).toUpperCase()}..0x
-                        {reg.end.toString(16).toUpperCase()}
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
-                        {formatKiB(reg.size)}
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
-                        {reg.avg_entropy.toFixed(2)} b/B
-                      </td>
-                      <td className="whitespace-nowrap px-2 py-1.5">
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-sans text-[11px] tabular-nums text-kiviSecondary">
+                        <span className="text-kiviInk">
+                          0x{reg.start.toString(16).toUpperCase()}..0x{reg.end.toString(16).toUpperCase()}
+                        </span>
+                        <span>{formatKiB(reg.size)}</span>
+                        <span>{reg.avg_entropy.toFixed(2)} b/B</span>
                         {mapsInReg.length > 0 && onSelectMap ? (
                           <button
                             type="button"
                             onClick={() => onSelectMap(mapsInReg[0].id)}
-                            className="cursor-pointer whitespace-nowrap rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-kiviGreen hover:bg-kiviGreen/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                            className="cursor-pointer rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-kiviGreen hover:bg-kiviGreen/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
                             title={`Jump to ${mapsInReg[0].name}`}
                           >
                             {reg.mapped_tables_count} table(s)
                           </button>
                         ) : (
-                          <span className="whitespace-nowrap font-sans text-[11px] tabular-nums text-kiviMuted">
-                            {reg.mapped_tables_count}
-                          </span>
+                          <span className="text-kiviMuted">{reg.mapped_tables_count} map(s)</span>
                         )}
-                      </td>
-                      <td className="whitespace-nowrap px-3 py-1.5 text-right">
-                        <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => onJumpToHex(reg.start)}
-                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviAccent/60 focus-visible:outline-2 focus-visible:outline-kiviAccent"
-                          >
-                            <Binary className="h-3 w-3 shrink-0" />
-                            <span>Hex</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => onJumpToWaveform(reg.start, reg.end)}
-                            className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviAccent/60 focus-visible:outline-2 focus-visible:outline-kiviAccent"
-                          >
-                            <Activity className="h-3 w-3 shrink-0" />
-                            <span>Wave</span>
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                      </div>
+                      <div className="inline-flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onJumpToHex(reg.start)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                        >
+                          <Binary className="h-3 w-3 shrink-0" />
+                          <span>Hex</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onJumpToWaveform(reg.start, reg.end)}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                        >
+                          <Activity className="h-3 w-3 shrink-0" />
+                          <span>Wave</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-kiviSurface text-[10px] uppercase tracking-wider text-kiviMuted">
+                  <tr>
+                    <th className="whitespace-nowrap px-3 py-1.5">Region</th>
+                    <th className="whitespace-nowrap px-2 py-1.5">Classification</th>
+                    <th className="whitespace-nowrap px-2 py-1.5">Range</th>
+                    <th className="whitespace-nowrap px-2 py-1.5">Size</th>
+                    <th className="whitespace-nowrap px-2 py-1.5">Entropy</th>
+                    <th className="whitespace-nowrap px-2 py-1.5">Maps</th>
+                    <th className="whitespace-nowrap px-3 py-1.5 text-right">Inspect</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paginatedRegions.map((reg) => {
+                    const regKey = `${reg.start}-${reg.end}-${reg.kind}`;
+                    const mapsInReg = mapsByRegionKey.get(regKey) ?? [];
+                    return (
+                      <tr
+                        key={regKey}
+                        className="border-t border-kiviBorder/60 hover:bg-kiviBg/70"
+                      >
+                        <td className="px-3 py-1.5">
+                          <div className="flex items-center gap-2 font-medium text-kiviInk">
+                            <span
+                              className={`h-2.5 w-2.5 shrink-0 rounded-sm ${regionToneClass(
+                                reg.kind,
+                                reg.mapped_tables_count > 0
+                              )}`}
+                            />
+                            <span className="max-w-[200px] truncate" title={reg.label}>
+                              {reg.label}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5 text-kiviSecondary">
+                          {regionKindLabel(reg.kind)}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviInk">
+                          0x{reg.start.toString(16).toUpperCase()}..0x
+                          {reg.end.toString(16).toUpperCase()}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
+                          {formatKiB(reg.size)}
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5 font-sans text-[11px] tabular-nums text-kiviSecondary">
+                          {reg.avg_entropy.toFixed(2)} b/B
+                        </td>
+                        <td className="whitespace-nowrap px-2 py-1.5">
+                          {mapsInReg.length > 0 && onSelectMap ? (
+                            <button
+                              type="button"
+                              onClick={() => onSelectMap(mapsInReg[0].id)}
+                              className="cursor-pointer whitespace-nowrap rounded border border-kiviGreen/40 bg-kiviGreen/10 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-kiviGreen hover:bg-kiviGreen/20 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                              title={`Jump to ${mapsInReg[0].name}`}
+                            >
+                              {reg.mapped_tables_count} table(s)
+                            </button>
+                          ) : (
+                            <span className="whitespace-nowrap font-sans text-[11px] tabular-nums text-kiviMuted">
+                              {reg.mapped_tables_count}
+                            </span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-1.5 text-right">
+                          <div className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onJumpToHex(reg.start)}
+                              className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                            >
+                              <Binary className="h-3 w-3 shrink-0" />
+                              <span>Hex</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onJumpToWaveform(reg.start, reg.end)}
+                              className="inline-flex cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                            >
+                              <Activity className="h-3 w-3 shrink-0" />
+                              <span>Wave</span>
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
 
         <div
@@ -597,7 +698,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
               data-testid="refresh-code-xrefs-btn"
               onClick={() => void refreshCodeXrefs()}
               disabled={xrefLoading}
-              className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviAccent/60 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
             >
               <RefreshCw className={`h-3 w-3 shrink-0 ${xrefLoading ? 'animate-spin' : ''}`} />
               <span>{xrefLoading ? 'Scanning…' : 'Scan Xrefs'}</span>
@@ -631,7 +732,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                     type="button"
                     onClick={() => onJumpToHex(blk.file_start)}
                     title={`${blk.family} (${blk.role}) · VA 0x${blk.virtual_start.toString(16).toUpperCase()}`}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviBorderStrong hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     <span className="font-semibold text-kiviSecondary">{blk.family}</span>
                     <span>
@@ -653,7 +754,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                     key={`${s}-${e}`}
                     type="button"
                     onClick={() => onJumpToHex(s)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviBorderStrong hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     <span className="text-kiviMuted">RSA/Sig</span>
                     <span>
@@ -671,7 +772,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                     key={addr}
                     type="button"
                     onClick={() => onJumpToHex(addr)}
-                    className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviAccent/70 hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-sans text-[10px] tabular-nums text-kiviInk hover:border-kiviBorderStrong hover:text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     0x{addr.toString(16).toUpperCase().padStart(6, '0')}
                   </button>
@@ -685,7 +786,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
                     key={`${target}-${stride}`}
                     type="button"
                     onClick={() => onJumpToHex(target)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviAccent/70 hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 font-sans text-[10px] tabular-nums text-kiviSecondary hover:border-kiviBorderStrong hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   >
                     <span>PtrArray 0x{target.toString(16).toUpperCase()}</span>
                     <span className="text-kiviMuted">+{stride}B ({le ? 'LE' : 'BE'})</span>

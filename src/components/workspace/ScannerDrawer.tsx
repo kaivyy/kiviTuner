@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus, Radar, Search, X } from 'lucide-react';
 import type {
   DetectedMapCandidate,
@@ -20,6 +20,10 @@ import {
   bridgeTrainBlindRulesFromDefs,
   type BlindAutoWorkspaceReport,
   type BlindExportFormat,
+  type BlindStructureDiagnostics,
+  type CanonicalMapIdentity,
+  type MapRelationshipRecord,
+  type NormalizedMapLabel,
   type RulepackSummaryDto,
   type TrainRulesPairInput,
 } from '../../lib/bridge/scannerV3Bridge';
@@ -35,14 +39,18 @@ import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
 import {
   applyBlindReviewToConfirmation,
+  blindCandidateRowKey,
   countBlindReviews,
   findMatchingBlindReview,
   resolveStoreRomShaCandidates,
 } from '../../lib/blindReviewModel';
 import { BlindReviewActionControls } from './BlindReviewActionControls';
 import { BlindV3SummaryBar } from './BlindV3SummaryBar';
+import { BlindCandidateMetaRow } from './BlindCandidateMetaRow';
+import { BlindDefinitionDraftPanel } from './BlindDefinitionDraftPanel';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../common/EvidenceProvenanceDrawer';
 import { filterBlindScanResults } from './scannerBlindFilter.ts';
+import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
 import { useMapStore } from '../../stores/useMapStore';
 
 type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
@@ -51,6 +59,9 @@ interface ClassifiedBlindResult {
   table: BlindTable;
   classification: MapClassification | null;
   confirmation?: MapConfirmationReport | null;
+  structure_diagnostics?: BlindStructureDiagnostics | null;
+  canonical_identity?: CanonicalMapIdentity | null;
+  normalized_label?: NormalizedMapLabel | null;
 }
 
 interface ScannerDrawerProps {
@@ -80,7 +91,401 @@ interface ScannerDrawerProps {
   collapsePreview?: boolean;
 }
 
-export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
+interface ScannerResultsListProps {
+  activeTab: ScannerTab;
+  blindResults: ClassifiedBlindResult[];
+  filteredBlindResults: ClassifiedBlindResult[];
+  visibleBlindCount: number;
+  setVisibleBlindCount: React.Dispatch<React.SetStateAction<number>>;
+  blindReviews: ReturnType<typeof useMapStore.getState>['blindReviews'];
+  romShaCandidates: ReturnType<typeof resolveStoreRomShaCandidates>;
+  isReportRevisionStale: boolean;
+  expandedBlindKey: string | null;
+  relationships?: MapRelationshipRecord[];
+  executionMode: ReturnType<typeof useMapStore.getState>['executionMode'];
+  windowCandidates: DiscoveredWindowMap[];
+  detectedCandidates: DetectedMapCandidate[];
+  visibleHeuristicCount: number;
+  setVisibleHeuristicCount: React.Dispatch<React.SetStateAction<number>>;
+  onAddMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
+  onJumpToWaveform: (startAddr: number, endAddr: number) => void;
+  onLoadCandidate: (candidate: DetectedMapCandidate) => void;
+  onBlindError: (msg: string) => void;
+  onToggleExpandedBlind: (key: string) => void;
+}
+
+const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
+  ({
+    activeTab,
+    blindResults,
+    filteredBlindResults,
+    visibleBlindCount,
+    setVisibleBlindCount,
+    blindReviews,
+    romShaCandidates,
+    isReportRevisionStale,
+    expandedBlindKey,
+    relationships = [],
+    executionMode,
+    windowCandidates,
+    detectedCandidates,
+    visibleHeuristicCount,
+    setVisibleHeuristicCount,
+    onAddMaps,
+    onJumpToWaveform,
+    onLoadCandidate,
+    onBlindError,
+    onToggleExpandedBlind,
+  }) => {
+    if (activeTab === 'blind_v2') {
+      if (blindResults.length === 0) {
+        return (
+          <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
+            <Layers className="mb-2 h-8 w-8 opacity-40" />
+            <p>Run Multi-Brand Auto-Scan to discover 2D maps and 1D curves without an XDF.</p>
+          </div>
+        );
+      }
+      const displayed = filteredBlindResults.slice(0, visibleBlindCount);
+      const seenRowKeys = new Map<string, number>();
+      return (
+        <>
+          {displayed.map((entry, idx) => {
+            const t = entry.table;
+            const manualReview = findMatchingBlindReview(blindReviews, t, romShaCandidates);
+            const effectiveConfirmation = applyBlindReviewToConfirmation(
+              t,
+              entry.confirmation,
+              manualReview
+            );
+            const dtypeBadge = t.is_float
+              ? 'f32'
+              : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
+            const addrHex = t.address.toString(16).toUpperCase();
+            const acceptedCls = isAcceptedClassification(entry.classification)
+              ? entry.classification
+              : null;
+            const isConflictOrAmbig = isConflictOrAmbiguousClassification(entry.classification);
+            const conflictStatus = entry.classification?.status;
+            const competingIds = entry.classification?.competing_rule_ids ?? [];
+            const conflictTip = entry.classification
+              ? [
+                  entry.classification.rationale,
+                  competingIds.length > 0 ? `Competing rules: ${competingIds.join(', ')}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' | ')
+              : undefined;
+            const label =
+              acceptedCls?.role_name ??
+              (t.is_curve || t.rows <= 1
+                ? `${t.cols}-pt ${dtypeBadge.toUpperCase()} Curve (0x${addrHex})`
+                : `${t.rows}x${t.cols} ${dtypeBadge.toUpperCase()} Map (0x${addrHex})`);
+            const srcTag = t.detector_source?.includes('rh850')
+              ? 'RH850'
+              : t.detector_source?.includes('denso_sh')
+                ? 'Denso SH'
+                : t.detector_source?.includes('bosch')
+                  ? 'Bosch'
+                  : t.detector_source?.includes('anchored')
+                    ? 'Anchored'
+                    : t.detector_source?.includes('pointer')
+                      ? 'Pointer'
+                      : 'Window';
+            const axisHint = [
+              t.x_axis?.suggested_unit || (t.x_axis ? 'X' : ''),
+              t.y_axis?.suggested_unit || (t.y_axis ? 'Y' : ''),
+            ]
+              .filter(Boolean)
+              .join(' x ');
+            const itemKey = blindCandidateRowKey(
+              t,
+              seenRowKeys,
+              entry.canonical_identity?.canonical_key ?? null
+            );
+            return (
+              <div
+                key={itemKey}
+                className="rounded-md border border-kiviBorder/80 bg-kiviBg p-2.5 text-xs transition-colors hover:border-kiviBorderStrong"
+              >
+                <div className="mb-1 flex items-start justify-between gap-1">
+                  <span
+                    className="truncate text-[11px] font-semibold text-kiviInk"
+                    title={conflictTip ?? acceptedCls?.rationale}
+                  >
+                    {label}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {isConflictOrAmbig && (
+                      <span
+                        className={
+                          conflictStatus === 'conflict'
+                            ? 'rounded border border-kiviRed/50 bg-kiviRed/10 px-1 py-0.5 text-[9px] font-semibold text-kiviRed'
+                            : 'rounded border border-kiviWarn/50 bg-kiviWarn/15 px-1 py-0.5 text-[9px] font-semibold text-kiviWarn'
+                        }
+                        title={conflictTip}
+                      >
+                        {conflictStatus === 'conflict' ? 'Conflict' : 'Ambiguous'}
+                      </span>
+                    )}
+                    {effectiveConfirmation && (
+                      <MapConfirmationBadge outcome={effectiveConfirmation.outcome} compact />
+                    )}
+                    {acceptedCls?.unit && (
+                      <span
+                        className="rounded border border-kiviAccent/30 bg-kiviAccent/10 px-1 py-0.5 text-[10px] text-kiviAccent tabular-nums"
+                        title={acceptedCls.rationale || `Category: ${acceptedCls.category}`}
+                      >
+                        {acceptedCls.unit}
+                      </span>
+                    )}
+                    <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
+                      {srcTag}
+                    </span>
+                    <span className="rounded border border-kiviGreen/30 bg-kiviGreen/12 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen tabular-nums">
+                      {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
+                    </span>
+                  </div>
+                </div>
+                <div className="mb-2 text-[10px] text-kiviMuted tabular-nums">
+                  0x{addrHex} | {t.rows}x{t.cols} | {dtypeBadge}{' '}
+                  {t.little_endian ? 'LE' : 'BE'} | [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
+                  {acceptedCls
+                    ? ` | ${acceptedCls.category}`
+                    : isConflictOrAmbig && entry.classification
+                      ? ` | ${entry.classification.category}`
+                      : ''}
+                  {axisHint ? ` | ${axisHint}` : ''}
+                </div>
+                <BlindCandidateMetaRow
+                  canonicalKey={entry.canonical_identity?.canonical_key}
+                  relationships={relationships}
+                  isColumnMajor={
+                    entry.canonical_identity?.is_column_major ??
+                    entry.structure_diagnostics?.is_column_major
+                  }
+                  majorStrideBits={t.major_stride_bits}
+                />
+                <div className="flex gap-1.5">
+                  {onAddMaps && (
+                    <button
+                      type="button"
+                      disabled={isReportRevisionStale}
+                      onClick={() => {
+                        if (isReportRevisionStale) {
+                          onBlindError('ROM changed after this scan completed. Run Blind V3 again before adding maps.');
+                          return;
+                        }
+                        onAddMaps([blindTableToMapDef(entry, idx)], true);
+                      }}
+                      className="flex-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Add Map
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onJumpToWaveform(
+                        t.address,
+                        t.address + t.rows * t.cols * Math.max(1, Math.floor(t.cell_bits / 8))
+                      )
+                    }
+                    className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  >
+                    Waveform
+                  </button>
+                  {effectiveConfirmation && (
+                    <button
+                      type="button"
+                      data-testid={`btn-blind-provenance-${idx}`}
+                      aria-expanded={expandedBlindKey === itemKey}
+                      onClick={() => onToggleExpandedBlind(itemKey)}
+                      className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                    >
+                      {expandedBlindKey === itemKey ? 'Hide' : 'Provenance'}
+                    </button>
+                  )}
+                </div>
+                <div className="mt-1.5">
+                  <BlindReviewActionControls
+                    index={idx}
+                    table={t}
+                    review={manualReview}
+                    disabled={isReportRevisionStale}
+                    compact
+                    onError={onBlindError}
+                  />
+                </div>
+                {effectiveConfirmation && expandedBlindKey === itemKey && (
+                  <div className="mt-2">
+                    <EvidenceProvenanceDrawer
+                      title={label}
+                      subtitle={`0x${addrHex} (${t.rows}x${t.cols})`}
+                      mapReport={effectiveConfirmation}
+                      executionMode={executionMode}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+          {filteredBlindResults.length > displayed.length && (
+            <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[10px] text-kiviSecondary">
+              <span className="tabular-nums">
+                Showing {displayed.length} of {filteredBlindResults.length}
+              </span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setVisibleBlindCount((n) => n + 80)}
+                  className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated"
+                >
+                  +80 More
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleBlindCount(filteredBlindResults.length)}
+                  className="rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/20"
+                >
+                  Show All
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      );
+    }
+
+    if (activeTab === 'window') {
+      if (windowCandidates.length === 0) {
+        return (
+          <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
+            <Search className="mb-2 h-8 w-8 opacity-40" />
+            <p>Run 16-bit window detector to find sliding gradient regions.</p>
+          </div>
+        );
+      }
+      return (
+        <>
+          {windowCandidates.map((c) => (
+            <div
+              key={`win-${c.offset}-${c.rows}x${c.cols}`}
+              className="flex items-center justify-between rounded border border-kiviBorder bg-kiviBg px-2.5 py-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
+            >
+              <span>
+                0x{c.offset.toString(16).toUpperCase()} | {c.rows}x{c.cols} |{' '}
+                {c.is_little_endian ? 'LE' : 'BE'} | {c.score.toFixed(1)}
+              </span>
+              <button
+                type="button"
+                onClick={() => onJumpToWaveform(c.offset, c.offset + c.rows * c.cols * 2)}
+                className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 text-[10px] hover:text-kiviInk"
+              >
+                Jump
+              </button>
+            </div>
+          ))}
+        </>
+      );
+    }
+
+    if (detectedCandidates.length === 0) {
+      return (
+        <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
+          <Search className="mb-2 h-8 w-8 opacity-40" />
+          <p>No heuristic candidates scanned yet.</p>
+        </div>
+      );
+    }
+
+    const visibleHeuristics = detectedCandidates.slice(0, visibleHeuristicCount);
+    return (
+      <>
+        {visibleHeuristics.map((c, idx) => (
+          <div
+            key={`${c.id}-${c.start_addr}-${idx}`}
+            className="rounded-md border border-kiviBorder/80 bg-kiviBg p-2.5 text-xs transition-colors hover:border-kiviBorderStrong"
+          >
+            <div className="mb-1.5 flex items-start justify-between gap-1">
+              <span className="truncate text-[11px] font-semibold text-kiviInk" title={c.name_hint}>
+                {c.name_hint}
+              </span>
+              <span
+                className={`rounded border px-1.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums ${
+                  c.confidence >= 80
+                    ? 'border-kiviGreen/40 bg-kiviGreen/15 text-kiviGreen'
+                    : 'border-kiviWarn/40 bg-kiviWarn/15 text-kiviWarn'
+                }`}
+              >
+                {c.confidence}%
+              </span>
+            </div>
+
+            <div className="mb-2 space-y-0.5 font-sans text-[10px] text-kiviMuted tabular-nums">
+              <div className="flex justify-between">
+                <span>Address:</span>
+                <span className="text-kiviSecondary">
+                  0x{c.start_addr.toString(16).toUpperCase()}..0x
+                  {c.end_addr.toString(16).toUpperCase()}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span>Dimensions:</span>
+                <span className="text-kiviSecondary">
+                  {c.rows} x {c.cols} ({c.dtype})
+                </span>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5 border-t border-kiviBorder pt-1.5">
+              <button
+                type="button"
+                onClick={() => onLoadCandidate(c)}
+                className="flex-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1 text-center text-[10px] font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/20"
+              >
+                Load Map
+              </button>
+              <button
+                type="button"
+                onClick={() => onJumpToWaveform(c.start_addr, c.end_addr)}
+                className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
+              >
+                Waveform
+              </button>
+            </div>
+          </div>
+        ))}
+        {detectedCandidates.length > visibleHeuristics.length && (
+          <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[10px] text-kiviSecondary">
+            <span className="tabular-nums">
+              Showing {visibleHeuristics.length} of {detectedCandidates.length}
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setVisibleHeuristicCount((n) => n + 60)}
+                className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated"
+              >
+                +60 More
+              </button>
+              <button
+                type="button"
+                onClick={() => setVisibleHeuristicCount(detectedCandidates.length)}
+                className="rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/20"
+              >
+                Show All
+              </button>
+            </div>
+          </div>
+        )}
+      </>
+    );
+  }
+);
+ScannerResultsList.displayName = 'ScannerResultsList';
+
+export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   isOpen = true,
   animState = 'open',
   onClose,
@@ -112,6 +517,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const executionMode = useMapStore((s) => s.executionMode);
   const hashes = useMapStore((s) => s.hashes);
   const originalRomData = useMapStore((s) => s.originalRomData);
+  const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
   const blindReviews = useMapStore((s) => s.blindReviews);
   const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
   const [isBlindRunning, setIsBlindRunning] = useState(false);
@@ -128,15 +534,25 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
   const [includeFlatBlind, setIncludeFlatBlind] = useState(false);
   const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
   const [blindSearchQuery, setBlindSearchQuery] = useState('');
-  const [visibleBlindCount, setVisibleBlindCount] = useState(150);
+  const [visibleBlindCount, setVisibleBlindCount] = useState(80);
+  const [visibleHeuristicCount, setVisibleHeuristicCount] = useState(60);
   const [expandedBlindKey, setExpandedBlindKey] = useState<string | null>(null);
+  const handleToggleExpandedBlind = useCallback((key: string) => {
+    setExpandedBlindKey((prev) => (prev === key ? null : key));
+  }, []);
   const blindSeqRef = useRef(0);
   const blindRomRef = useRef({ activeDocId, romSize, romRevision });
   blindRomRef.current = { activeDocId, romSize, romRevision };
 
   const romShaCandidates = useMemo(
-    () => resolveStoreRomShaCandidates(originalRomData, romData, hashes?.sha256),
-    [originalRomData, romData, hashes?.sha256]
+    () =>
+      resolveStoreRomShaCandidates(
+        originalRomData,
+        romData,
+        hashes?.sha256,
+        baselineRomSha256
+      ),
+    [originalRomData, romData, hashes?.sha256, baselineRomSha256]
   );
   const reviewCounts = useMemo(() => countBlindReviews(blindReviews), [blindReviews]);
 
@@ -342,7 +758,11 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
         new Uint8Array(buf).set(spec.bytes);
         downloadBlob(new Blob([buf], { type: spec.mime }), spec.filename);
       }
-      setBlindNotice(`Exported ${spec.filename}`);
+      const lossHint =
+        out?.loss_report && !out.loss_report.is_lossless && out.loss_report.items?.length
+          ? ` (${out.loss_report.items[0].message})`
+          : '';
+      setBlindNotice(`Exported ${spec.filename}${lossHint}`);
     } catch (err) {
       setBlindError(err instanceof Error ? err.message : String(err));
     }
@@ -386,15 +806,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
     }
   };
 
-  if (!isOpen && animState !== 'closing') return null;
+  const animClass = useDrawerAnimClass(animState, suppressAnimation, 'right');
 
-  const animClass = suppressAnimation
-    ? ''
-    : animState === 'closing'
-      ? 'kivi-anim-slide-right-out'
-      : animState === 'swap'
-        ? 'kivi-anim-fade-in'
-        : 'kivi-anim-slide-right-in';
+  if (!isOpen && animState !== 'closing') return null;
 
   return (
     <aside
@@ -467,23 +881,25 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
         aria-live="polite"
       >
         <div className="space-y-2 rounded border border-kiviBorder/50 bg-kiviBg/40 p-2.5">
-          <div className="flex items-center justify-between text-xs">
-            <label htmlFor="scanner-sensitivity" className="text-[11px] text-kiviSecondary">
-              Sensitivity:
-            </label>
-            <select
-              id="scanner-sensitivity"
-              value={scannerSensitivity}
-              onChange={(e) =>
-                onChangeSensitivity(e.target.value as 'strict' | 'balanced' | 'aggressive')
-              }
-              className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[11px] text-kiviInk"
-            >
-              <option value="strict">Strict (High Conf)</option>
-              <option value="balanced">Balanced</option>
-              <option value="aggressive">Aggressive (Low Threshold)</option>
-            </select>
-          </div>
+          {activeTab !== 'blind_v2' && (
+            <div className="flex items-center justify-between text-xs">
+              <label htmlFor="scanner-sensitivity" className="text-[11px] text-kiviSecondary">
+                Sensitivity:
+              </label>
+              <select
+                id="scanner-sensitivity"
+                value={scannerSensitivity}
+                onChange={(e) =>
+                  onChangeSensitivity(e.target.value as 'strict' | 'balanced' | 'aggressive')
+                }
+                className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-0.5 text-[11px] text-kiviInk"
+              >
+                <option value="strict">Strict (High Conf)</option>
+                <option value="balanced">Balanced</option>
+                <option value="aggressive">Aggressive (Low Threshold)</option>
+              </select>
+            </div>
+          )}
 
           {activeTab === 'blind_v2' && (
             <div className="space-y-2">
@@ -518,7 +934,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
               </div>
               {isReportRevisionStale && (
                 <div className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-1 text-[10px] text-kiviWarn">
-                  ROM edited since last scan — results belong to revision #{blindV3Report?.rom_revision}. Re-run to sync.
+                  ROM edited since last scan: results belong to revision #{blindV3Report?.rom_revision}. Re-run to sync.
                 </div>
               )}
               <BlindV3SummaryBar
@@ -530,6 +946,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 onTrainFiles={(files) => void handleTrainRules(files)}
                 onClearCustomRules={() => void handleClearCustomRules()}
               />
+              {blindResults.length > 0 && (
+                <BlindDefinitionDraftPanel
+                  isDesktop={isDesktop}
+                  isStale={isReportRevisionStale}
+                  report={blindV3Report}
+                  fallbackEntries={blindResults}
+                  romSha256={romShaCandidates?.[0] ?? ''}
+                  romSize={romData?.length ?? 0}
+                  onNotice={setBlindNotice}
+                  onError={setBlindError}
+                  onLoadDraftMaps={onAddMaps ? (maps) => onAddMaps(maps, true) : undefined}
+                />
+              )}
               {reviewCounts.total > 0 && (
                 <div
                   data-testid="blind-review-summary-pill"
@@ -565,7 +994,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                     onChange={(e) => setBlindSearchQuery(e.target.value)}
                     placeholder="Filter by role, offset, category..."
                     aria-label="Filter discovered tables"
-                    className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+                    className="w-full rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
                   />
                   <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder/70 bg-kiviBg p-0.5 text-[10px]">
                     {(['all', '2d', '1d'] as const).map((dim) => {
@@ -606,7 +1035,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                         const mapped = filteredBlindResults.map((r, i) => blindTableToMapDef(r, i));
                         onAddMaps(mapped, true);
                       }}
-                      className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/50 bg-kiviAccent/15 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Plus className="h-3 w-3 shrink-0" />
                       <span>Import Filtered Tables to Explorer ({filteredBlindResults.length})</span>
@@ -651,7 +1080,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
                 type="button"
                 disabled={isWindowScanning || !hasRomData}
                 onClick={onRunWindowScanner}
-                className="flex w-full items-center justify-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviElevated py-1.5 text-xs font-medium text-kiviInk transition-colors hover:border-kiviAccent/60 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-1.5 rounded border border-kiviBorder/70 bg-kiviElevated py-1.5 text-xs font-medium text-kiviInk transition-colors hover:border-kiviBorderStrong disabled:opacity-50"
               >
                 <Search className="h-3.5 w-3.5 text-kiviAccent" />
                 <span>{isWindowScanning ? 'Scanning windows...' : 'Scan 16-bit windows'}</span>
@@ -665,295 +1094,30 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = ({
           )}
         </div>
 
-        {activeTab === 'blind_v2' ? (
-          blindResults.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
-              <Layers className="mb-2 h-8 w-8 opacity-40" />
-              <p>Run Multi-Brand Auto-Scan to discover 2D maps and 1D curves without an XDF.</p>
-            </div>
-          ) : (() => {
-            const displayed = filteredBlindResults.slice(0, visibleBlindCount);
-            return (
-              <>
-                {displayed.map((entry, idx) => {
-              const t = entry.table;
-              const manualReview = findMatchingBlindReview(blindReviews, t, romShaCandidates);
-              const effectiveConfirmation = applyBlindReviewToConfirmation(
-                t,
-                entry.confirmation,
-                manualReview
-              );
-              const dtypeBadge = t.is_float
-                ? 'f32'
-                : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
-              const addrHex = t.address.toString(16).toUpperCase();
-              const acceptedCls = isAcceptedClassification(entry.classification) ? entry.classification : null;
-              const isConflictOrAmbig = isConflictOrAmbiguousClassification(entry.classification);
-              const conflictStatus = entry.classification?.status;
-              const competingIds = entry.classification?.competing_rule_ids ?? [];
-              const conflictTip = entry.classification
-                ? [
-                    entry.classification.rationale,
-                    competingIds.length > 0 ? `Competing rules: ${competingIds.join(', ')}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' | ')
-                : undefined;
-              const label =
-                acceptedCls?.role_name ??
-                (t.is_curve || t.rows <= 1
-                  ? `${t.cols}-pt ${dtypeBadge.toUpperCase()} Curve (0x${addrHex})`
-                  : `${t.rows}x${t.cols} ${dtypeBadge.toUpperCase()} Map (0x${addrHex})`);
-              const srcTag = t.detector_source?.includes('rh850')
-                ? 'RH850'
-                : t.detector_source?.includes('denso_sh')
-                  ? 'Denso SH'
-                  : t.detector_source?.includes('bosch')
-                    ? 'Bosch'
-                    : t.detector_source?.includes('anchored')
-                      ? 'Anchored'
-                      : t.detector_source?.includes('pointer')
-                        ? 'Pointer'
-                        : 'Window';
-              const axisHint = [
-                t.x_axis?.suggested_unit || (t.x_axis ? 'X' : ''),
-                t.y_axis?.suggested_unit || (t.y_axis ? 'Y' : ''),
-              ]
-                .filter(Boolean)
-                .join(' x ');
-              return (
-                <div
-                  key={`blind-${t.address}-${idx}`}
-                  className="rounded-md border border-kiviBorder bg-kiviBg p-2.5 text-xs hover:border-kiviAccent/50"
-                >
-                  <div className="mb-1 flex items-start justify-between gap-1">
-                    <span className="truncate text-[11px] font-semibold text-kiviInk" title={conflictTip ?? acceptedCls?.rationale}>
-                      {label}
-                    </span>
-                    <div className="flex shrink-0 items-center gap-1">
-                      {isConflictOrAmbig && (
-                        <span
-                          className={
-                            conflictStatus === 'conflict'
-                              ? 'rounded border border-red-500/50 bg-red-500/15 px-1 py-0.5 text-[9px] font-semibold text-red-400'
-                              : 'rounded border border-amber-500/50 bg-amber-500/15 px-1 py-0.5 text-[9px] font-semibold text-amber-400'
-                          }
-                          title={conflictTip}
-                        >
-                          {conflictStatus === 'conflict' ? 'Conflict' : 'Ambiguous'}
-                        </span>
-                      )}
-                      {effectiveConfirmation && (
-                        <MapConfirmationBadge outcome={effectiveConfirmation.outcome} compact />
-                      )}
-                      {acceptedCls?.unit && (
-                        <span
-                          className="rounded border border-kiviAccent/30 bg-kiviAccent/10 px-1 py-0.5 text-[9px] text-kiviAccent tabular-nums"
-                          title={acceptedCls.rationale || `Category: ${acceptedCls.category}`}
-                        >
-                          {acceptedCls.unit}
-                        </span>
-                      )}
-                      <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
-                        {srcTag}
-                      </span>
-                      <span className="rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen tabular-nums">
-                        {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="mb-2 text-[10px] text-kiviMuted tabular-nums">
-                    0x{t.address.toString(16).toUpperCase()} | {t.rows}x{t.cols} | {dtypeBadge}{' '}
-                    {t.little_endian ? 'LE' : 'BE'} | [{Math.round(t.raw_min)}..{Math.round(t.raw_max)}]
-                    {acceptedCls
-                      ? ` | ${acceptedCls.category}`
-                      : isConflictOrAmbig && entry.classification
-                        ? ` | ${entry.classification.category}`
-                        : ''}
-                    {axisHint ? ` | ${axisHint}` : ''}
-                  </div>
-                  <div className="flex gap-1.5">
-                    {onAddMaps && (
-                      <button
-                        type="button"
-                        disabled={isReportRevisionStale}
-                        onClick={() => {
-                          if (isReportRevisionStale) {
-                            setBlindError('ROM changed after this scan completed. Run Blind V3 again before adding maps.');
-                            return;
-                          }
-                          onAddMaps([blindTableToMapDef(entry, idx)], true);
-                        }}
-                        className="flex-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/25 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Add Map
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onJumpToWaveform(
-                          t.address,
-                          t.address + t.rows * t.cols * Math.max(1, Math.floor(t.cell_bits / 8))
-                        )
-                      }
-                      className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
-                    >
-                      Waveform
-                    </button>
-                    {effectiveConfirmation && (
-                      <button
-                        type="button"
-                        data-testid={`btn-blind-provenance-${idx}`}
-                        aria-expanded={expandedBlindKey === `blind-${t.address}-${idx}`}
-                        onClick={() =>
-                          setExpandedBlindKey((prev) =>
-                            prev === `blind-${t.address}-${idx}` ? null : `blind-${t.address}-${idx}`
-                          )
-                        }
-                        className="cursor-pointer rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviInk hover:border-kiviAccent/60 hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
-                      >
-                        {expandedBlindKey === `blind-${t.address}-${idx}` ? 'Hide' : 'Provenance'}
-                      </button>
-                    )}
-                  </div>
-                  <div className="mt-1.5">
-                    <BlindReviewActionControls
-                      index={idx}
-                      table={t}
-                      review={manualReview}
-                      disabled={isReportRevisionStale}
-                      compact
-                      onError={(msg) => setBlindError(msg)}
-                    />
-                  </div>
-                  {effectiveConfirmation && expandedBlindKey === `blind-${t.address}-${idx}` && (
-                    <div className="mt-2">
-                      <EvidenceProvenanceDrawer
-                        title={label}
-                        subtitle={`0x${addrHex} (${t.rows}x${t.cols})`}
-                        mapReport={effectiveConfirmation}
-                        executionMode={executionMode}
-                      />
-                    </div>
-                  )}
-                </div>
-              );
-                })}
-                {filteredBlindResults.length > displayed.length && (
-                  <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[10px] text-kiviSecondary">
-                    <span className="tabular-nums">
-                      Showing {displayed.length} of {filteredBlindResults.length}
-                    </span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => setVisibleBlindCount((n) => n + 150)}
-                        className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviAccent"
-                      >
-                        +150 More
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setVisibleBlindCount(filteredBlindResults.length)}
-                        className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-kiviAccent hover:bg-kiviAccent/25"
-                      >
-                        Show All
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            );
-          })()
-        ) : activeTab === 'window' ? (
-          windowCandidates.length === 0 ? (
-            <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
-              <Search className="mb-2 h-8 w-8 opacity-40" />
-              <p>Run 16-bit window detector to find sliding gradient regions.</p>
-            </div>
-          ) : (
-            windowCandidates.map((c) => (
-              <div
-                key={`win-${c.offset}-${c.rows}x${c.cols}`}
-                className="flex items-center justify-between rounded border border-kiviBorder bg-kiviBg px-2.5 py-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
-              >
-                <span>
-                  0x{c.offset.toString(16).toUpperCase()} | {c.rows}x{c.cols} |{' '}
-                  {c.is_little_endian ? 'LE' : 'BE'} | {c.score.toFixed(1)}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => onJumpToWaveform(c.offset, c.offset + c.rows * c.cols * 2)}
-                  className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 text-[10px] hover:text-kiviInk"
-                >
-                  Jump
-                </button>
-              </div>
-            ))
-          )
-        ) : detectedCandidates.length === 0 ? (
-          <div className="flex flex-col items-center justify-center p-6 text-center text-xs text-kiviMuted">
-            <Search className="mb-2 h-8 w-8 opacity-40" />
-            <p>No heuristic candidates scanned yet.</p>
-          </div>
-        ) : (
-          detectedCandidates.map((c, idx) => (
-            <div
-              key={`${c.id}-${c.start_addr}-${idx}`}
-              className="rounded-md border border-kiviBorder bg-kiviBg p-2.5 text-xs transition-colors hover:border-kiviAccent/50"
-            >
-              <div className="mb-1.5 flex items-start justify-between gap-1">
-                <span className="truncate text-[11px] font-semibold text-kiviInk" title={c.name_hint}>
-                  {c.name_hint}
-                </span>
-                <span
-                  className={`rounded border px-1.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums ${
-                    c.confidence >= 80
-                      ? 'border-kiviGreen/40 bg-kiviGreen/15 text-kiviGreen'
-                      : 'border-kiviWarn/40 bg-kiviWarn/15 text-kiviWarn'
-                  }`}
-                >
-                  {c.confidence}%
-                </span>
-              </div>
-
-              <div className="mb-2 space-y-0.5 font-sans text-[10px] text-kiviMuted tabular-nums">
-                <div className="flex justify-between">
-                  <span>Address:</span>
-                  <span className="text-kiviSecondary">
-                    0x{c.start_addr.toString(16).toUpperCase()}..0x
-                    {c.end_addr.toString(16).toUpperCase()}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span>Dimensions:</span>
-                  <span className="text-kiviSecondary">
-                    {c.rows} x {c.cols} ({c.dtype})
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 border-t border-kiviBorder pt-1.5">
-                <button
-                  type="button"
-                  onClick={() => onLoadCandidate(c)}
-                  className="flex-1 rounded border border-kiviAccent/40 bg-kiviAccent/15 py-1 text-center text-[10px] font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25"
-                >
-                  Load Map
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onJumpToWaveform(c.start_addr, c.end_addr)}
-                  className="rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
-                >
-                  Waveform
-                </button>
-              </div>
-            </div>
-          ))
-        )}
+        <ScannerResultsList
+          activeTab={activeTab}
+          blindResults={blindResults}
+          filteredBlindResults={filteredBlindResults}
+          visibleBlindCount={visibleBlindCount}
+          setVisibleBlindCount={setVisibleBlindCount}
+          blindReviews={blindReviews}
+          romShaCandidates={romShaCandidates}
+          isReportRevisionStale={isReportRevisionStale}
+          expandedBlindKey={expandedBlindKey}
+          relationships={blindV3Report?.core.relationships ?? []}
+          executionMode={executionMode}
+          windowCandidates={windowCandidates}
+          detectedCandidates={detectedCandidates}
+          visibleHeuristicCount={visibleHeuristicCount}
+          setVisibleHeuristicCount={setVisibleHeuristicCount}
+          onAddMaps={onAddMaps}
+          onJumpToWaveform={onJumpToWaveform}
+          onLoadCandidate={onLoadCandidate}
+          onBlindError={setBlindError}
+          onToggleExpandedBlind={handleToggleExpandedBlind}
+        />
       </div>
     </aside>
   );
-};
+});
+ScannerDrawer.displayName = 'ScannerDrawer';

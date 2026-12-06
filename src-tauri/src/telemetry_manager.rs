@@ -407,29 +407,70 @@ impl TelemetryManager {
         let connection_gen = self.connection_gen.clone();
         let app = app_handle;
         let handle = tauri::async_runtime::spawn(async move {
+            const MIN_EMIT_INTERVAL: Duration = Duration::from_millis(16);
+            let mut last_emit: Option<tokio::time::Instant> = None;
+            let mut pending: Option<TelemetryFrame> = None;
+            let flush_timer = tokio::time::sleep(MIN_EMIT_INTERVAL);
+            tokio::pin!(flush_timer);
+
             loop {
                 if connection_gen.load(Ordering::Acquire) != my_gen {
                     return;
                 }
-                match rx.recv().await {
-                    Ok(frame) => {
-                        if connection_gen.load(Ordering::Acquire) != my_gen {
-                            return;
+                tokio::select! {
+                    recv_res = rx.recv() => {
+                        match recv_res {
+                            Ok(frame) => {
+                                if connection_gen.load(Ordering::Acquire) != my_gen {
+                                    return;
+                                }
+                                {
+                                    let mut lf = latest_frame.lock().await;
+                                    if connection_gen.load(Ordering::Acquire) != my_gen {
+                                        return;
+                                    }
+                                    *lf = Some(frame.clone());
+                                }
+                                let now = tokio::time::Instant::now();
+                                if should_emit_coalesced(last_emit, now, MIN_EMIT_INTERVAL) {
+                                    if let Some(ref a) = app {
+                                        let _ = a.emit("kivi://telemetry", &frame);
+                                    }
+                                    last_emit = Some(now);
+                                    pending = None;
+                                } else {
+                                    let had_pending = pending.is_some();
+                                    pending = Some(frame);
+                                    if !had_pending {
+                                        if let Some(prev) = last_emit {
+                                            flush_timer.as_mut().reset(prev + MIN_EMIT_INTERVAL);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                            Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                         }
-                        if let Some(ref a) = app {
-                            let _ = a.emit("kivi://telemetry", &frame);
-                        }
-                        let mut lf = latest_frame.lock().await;
-                        if connection_gen.load(Ordering::Acquire) != my_gen {
-                            return;
-                        }
-                        *lf = Some(frame);
                     }
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    _ = &mut flush_timer, if pending.is_some() => {
+                        if connection_gen.load(Ordering::Acquire) != my_gen {
+                            return;
+                        }
+                        if let Some(frame) = pending.take() {
+                            if let Some(ref a) = app {
+                                let _ = a.emit("kivi://telemetry", &frame);
+                            }
+                            last_emit = Some(tokio::time::Instant::now());
+                        }
+                    }
                 }
             }
             if connection_gen.load(Ordering::Acquire) == my_gen {
+                if let Some(frame) = pending.take() {
+                    if let Some(ref a) = app {
+                        let _ = a.emit("kivi://telemetry", &frame);
+                    }
+                }
                 if let Some(ref a) = app {
                     let _ = a.emit("kivi://ecu-status", &ConnectionState::Disconnected);
                 }
@@ -516,5 +557,38 @@ impl TelemetryManager {
             ConnectionState::Connected { identity } => Some(identity),
             _ => None,
         }
+    }
+}
+
+/// Pure coalescing cadence predicate returning `true` when `elapsed >= min_interval`.
+#[inline]
+pub(crate) fn should_emit_coalesced(
+    last_emit: Option<tokio::time::Instant>,
+    now: tokio::time::Instant,
+    min_interval: Duration,
+) -> bool {
+    last_emit.is_none_or(|prev| now.duration_since(prev) >= min_interval)
+}
+
+#[cfg(test)]
+mod coalescing_tests {
+    use super::*;
+
+    #[test]
+    fn coalescing_predicate_caps_high_rate_bursts_at_60hz_while_allowing_flushes() {
+        let t0 = tokio::time::Instant::now();
+        let interval = Duration::from_millis(16);
+        assert!(should_emit_coalesced(None, t0, interval));
+        assert!(!should_emit_coalesced(
+            Some(t0),
+            t0 + Duration::from_millis(4),
+            interval
+        ));
+        assert!(!should_emit_coalesced(
+            Some(t0),
+            t0 + Duration::from_millis(15),
+            interval
+        ));
+        assert!(should_emit_coalesced(Some(t0), t0 + interval, interval));
     }
 }

@@ -116,14 +116,20 @@ fn the_real_cbr_pair_is_accepted_by_content() {
     // XDF's tables really do sit on smooth data in this ROM. Content verification
     // must therefore accept it even though identity matching rejected it — which
     // is exactly why both checks are needed.
-    let rom = std::fs::read(
-        "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-    )
-    .expect("fixture ROM");
-    let xdf = std::fs::read(
-        "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
-    )
-    .expect("fixture XDF");
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_or_local() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => return,
+    };
+    let rom_path = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+    );
+    let xdf_path = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+    );
+    let rom = std::fs::read(&rom_path).expect("fixture ROM");
+    let xdf = std::fs::read(&xdf_path).expect("fixture XDF");
     let parsed = kivi_scanner::xdf_parse::parse_xdf_xml(&String::from_utf8_lossy(&xdf))
         .expect("parse");
 

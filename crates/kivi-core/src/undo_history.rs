@@ -91,6 +91,40 @@ impl UndoHistory {
         }
     }
 
+    pub fn next_undo_ranges(&self) -> Vec<(usize, usize)> {
+        self.undo_stack
+            .back()
+            .map(|tx| {
+                tx.patches
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.offset,
+                            p.offset.saturating_add(p.old_bytes.len().max(p.new_bytes.len())),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn next_redo_ranges(&self) -> Vec<(usize, usize)> {
+        self.redo_stack
+            .last()
+            .map(|tx| {
+                tx.patches
+                    .iter()
+                    .map(|p| {
+                        (
+                            p.offset,
+                            p.offset.saturating_add(p.new_bytes.len().max(p.old_bytes.len())),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     /// Records a committed transaction whose patches have already been written to `MemoryMap`.
     /// Empty or no-op transactions (`old_bytes == new_bytes` for all patches) are ignored.
     pub fn push(&mut self, label: impl Into<String>, timestamp_ms: u64, patches: Vec<BytePatch>) {

@@ -789,7 +789,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
               placeholder="Search (AND/OR/NOT, addr:0x..., kind:2d)"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full min-w-[180px] sm:w-56 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus:outline-none"
+              className="w-full min-w-[180px] sm:w-56 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent"
             />
             <span className="text-xs text-kiviMuted">
               Showing <strong className="text-kiviInk">{filteredDiffs.length}</strong> of{' '}

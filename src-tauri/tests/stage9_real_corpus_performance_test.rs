@@ -5,6 +5,10 @@
 
 use kivi_checksum::oem::registry::auto_detect_oem_checksums;
 use kivi_core::bin_export::{split_odd_even_eprom, swap_16bit_words};
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::ingest::ingest_binary;
 use kivi_defs::xdf::{hydrate_definitions_axes_from_rom, parse_xdf_full_bytes};
 use kivi_diff::engine::compare_binaries;
@@ -39,16 +43,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 fn corpus_root() -> Option<PathBuf> {
-    let raw = std::env::var("ECU_MASTER_DB").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let p = PathBuf::from(trimmed);
-    if p.exists() {
-        Some(p)
-    } else {
-        None
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
     }
 }
 
@@ -103,24 +100,24 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
     // Representative real ROMs across all 6 size tiers (20 B .. 8 MiB) + optional paired XDF
     let targets: &[(&str, &str, Option<&str>)] = &[
         (
-            "Tiny_20B_Harley_RadioInfo",
-            "01_MOTORCYCLES/HARLEY_DAVIDSON_INDIAN/DELPHI_DYNO_TUNES/1HD1KTC37JB676262_RadioInfo.bin",
+            "Tiny_256B_VAG_93C56",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/93C56.BIN",
             None,
         ),
         (
             "Small_48KB_Scoopy_K16",
-            "01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_SCOOPY_I_38770_K16_B01_48KB_ORI.bin",
+            "01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_SCOOPY_I_K16_H01_48KB_ORI.bin",
             Some("01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/Honda_38770-K16-901_Scoopy_64KB.xdf"),
         ),
         (
             "Medium_256KB_Suzuki_41G00",
-            "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/SUZUKI_GSXR1000_K5_K6_DENSO_32920_41G00_ORI.bin",
+            "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
             Some("01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.xdf"),
         ),
         (
             "Large_512KB_GM_P01",
-            "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/2002 Chevrolet Silverado Truck Manual LM7 5.3 Litre (12212156).bin",
-            Some("02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/OS12212156 - 2002 512kB PCM - v6 - no password.xdf"),
+            "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2002_Chevrolet_Silverado_Truck_Manual_LM7_5.bin",
+            Some("02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/OS12212156 - 2002 512kB PCM - v6 - no password.xdf"),
         ),
         (
             "Large_1MB_VAG_ME7_8N0",
@@ -134,7 +131,7 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
         ),
         (
             "VeryLarge_4MB_Ford_SID209",
-            "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/FORD_EVEREST_2016_3.2L_TDCI_CONTINENTAL_SID209_EB3A-12B684-FC.mpc",
+            "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_everest_3_2_HW-EB3A-12B684-FC.MPC",
             None,
         ),
         (
@@ -144,7 +141,7 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
         ),
         (
             "Extended_8MB_BMW_S63",
-            "02_CARS/BMW/S63_TWIN_TURBO_V8_M5_M6_X5M/00004ACF1EB405_original.bin",
+            "02_CARS/BMW/N63_S63_TWIN_TURBO_V8_A2L_XDF/00004ACF1EB405_original.bin",
             None,
         ),
     ];
@@ -324,18 +321,48 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
         mem_before,
         mem_after
     );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: targets.len(),
+            discovered: targets.len(),
+            valid: targets.len(),
+            executed: blind_breakdown.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage9_perf_and_memory")
+    );
 }
 
 #[test]
 #[ignore = "Requires external ECU_MASTER_DB corpus (run via Profile B)"]
 fn external_corpus_stage9_blind_v3_8mb_profile() {
     let Some(root) = corpus_root() else {
-        println!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB not mounted");
+        println!(
+            "{}",
+            CorpusRunSummary {
+                state: CorpusTestState::NotRunExternalCorpus,
+                expected: 1,
+                discovered: 0,
+                valid: 0,
+                executed: 0,
+                skipped: 0,
+                failed: 0,
+                missing: 0,
+                duplicate_rows_skipped: 0,
+            }
+            .format_line("stage9_blind_v3_8mb_profile")
+        );
         return;
     };
-    let rom = std::fs::read(
-        root.join("02_CARS/BMW/S63_TWIN_TURBO_V8_M5_M6_X5M/00004ACF1EB405_original.bin"),
-    )
+    let rom = std::fs::read(require_corpus_file(
+        &root,
+        "02_CARS/BMW/N63_S63_TWIN_TURBO_V8_A2L_XDF/00004ACF1EB405_original.bin",
+    ))
     .expect("read 8 MiB BMW S63 ROM");
 
     let t = Instant::now();
@@ -450,5 +477,20 @@ fn external_corpus_stage9_blind_v3_8mb_profile() {
         dt_classify,
         confirm_count,
         dt_confirm,
+    );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: 1,
+            discovered: 1,
+            valid: 1,
+            executed: 1,
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage9_blind_v3_8mb_profile")
     );
 }

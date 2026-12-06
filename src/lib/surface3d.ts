@@ -188,38 +188,101 @@ export function buildQuads(matrix: number[][]): Quad3D[] {
 /**
  * Sorts quads in Painter's algorithm order: farthest first (largest view depth Z') to nearest.
  */
+export interface ProjectedVertexBuffers {
+  rows: number;
+  cols: number;
+  x: Float64Array;
+  y: Float64Array;
+  zDepth: Float64Array;
+}
+
+/**
+ * Projects an entire `rows x cols` grid in one flat pass with zero per-vertex heap objects.
+ */
+export function projectMatrixVerticesFlat(
+  matrix: number[][],
+  center: Point3D,
+  cam: CameraState,
+  canvasWidth: number,
+  canvasHeight: number,
+  yScaling = 1
+): ProjectedVertexBuffers {
+  const rows = matrix.length;
+  const cols = rows > 0 ? matrix[0].length : 0;
+  const total = rows * cols;
+  const outX = new Float64Array(total);
+  const outY = new Float64Array(total);
+  const outZ = new Float64Array(total);
+
+  const cosYaw = Math.cos(cam.yaw);
+  const sinYaw = Math.sin(cam.yaw);
+  const cosPitch = Math.cos(cam.pitch);
+  const sinPitch = Math.sin(cam.pitch);
+  const cx = center.x;
+  const cy = center.y * yScaling;
+  const cz = center.z;
+  const baseScreenX = canvasWidth * 0.5 + cam.panX;
+  const baseScreenY = canvasHeight * 0.5 + cam.panY;
+  const scale = cam.scale;
+
+  for (let r = 0; r < rows; r++) {
+    const row = matrix[r];
+    const dz = r - cz;
+    const rowBase = r * cols;
+    for (let c = 0; c < cols; c++) {
+      const dx = c - cx;
+      const dy = row[c] * yScaling - cy;
+
+      const x1 = dx * cosYaw + dz * sinYaw;
+      const z1 = -dx * sinYaw + dz * cosYaw;
+
+      const y2 = dy * cosPitch - z1 * sinPitch;
+      const z2 = dy * sinPitch + z1 * cosPitch;
+
+      const idx = rowBase + c;
+      outX[idx] = baseScreenX + x1 * scale;
+      outY[idx] = baseScreenY - y2 * scale;
+      outZ[idx] = z2;
+    }
+  }
+  return { rows, cols, x: outX, y: outY, zDepth: outZ };
+}
+
 export function sortQuadsByDepth(
   quads: Quad3D[],
   center: Point3D,
   cam: CameraState,
   yScaling: number = 1
 ): Quad3D[] {
-  const centerScaled: Point3D = {
-    x: center.x,
-    y: center.y * yScaling,
-    z: center.z,
-  };
+  const cosYaw = Math.cos(cam.yaw);
+  const sinYaw = Math.sin(cam.yaw);
+  const cosPitch = Math.cos(cam.pitch);
+  const sinPitch = Math.sin(cam.pitch);
+  const cx = center.x;
+  const cy = center.y * yScaling;
+  const cz = center.z;
 
-  const quadsWithDepth = quads.map((quad) => {
-    const midX = quad.c + 0.5;
-    const midY = quad.avgValue * yScaling;
-    const midZ = quad.r + 0.5;
-
-    const rot = rotateEuler(
-      { x: midX, y: midY, z: midZ },
-      centerScaled,
-      cam.yaw,
-      cam.pitch
-    );
-
-    const zDepth = rot.z - centerScaled.z;
-    return { quad, zDepth };
-  });
+  const n = quads.length;
+  const indices = new Array<number>(n);
+  const depths = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    indices[i] = i;
+    const quad = quads[i];
+    const dx = quad.c + 0.5 - cx;
+    const dy = quad.avgValue * yScaling - cy;
+    const dz = quad.r + 0.5 - cz;
+    const z1 = -dx * sinYaw + dz * cosYaw;
+    depths[i] = dy * sinPitch + z1 * cosPitch;
+  }
 
   // Painter's algorithm: sort ascending by zDepth (farthest rendered first, most negative zDepth in right-hand camera coordinates)
-  quadsWithDepth.sort((a, b) => a.zDepth - b.zDepth);
+  indices.sort((a, b) => depths[a] - depths[b]);
 
-  return quadsWithDepth.map((item) => item.quad);
+  const sorted = new Array<Quad3D>(n);
+  for (let i = 0; i < n; i++) {
+    sorted[i] = quads[indices[i]];
+  }
+  return sorted;
 }
 
 /**
@@ -492,25 +555,45 @@ export function findClosestCell(
 ): { r: number; c: number; distance: number } | null {
   if (!matrix.length || !matrix[0]?.length) return null;
 
-  let closest: { r: number; c: number; distance: number } | null = null;
+  const cosYaw = Math.cos(cam.yaw);
+  const sinYaw = Math.sin(cam.yaw);
+  const cosPitch = Math.cos(cam.pitch);
+  const sinPitch = Math.sin(cam.pitch);
+  const cx = center.x;
+  const cy = center.y * yScaling;
+  const cz = center.z;
+  const baseScreenX = canvasWidth * 0.5 + cam.panX;
+  const baseScreenY = canvasHeight * 0.5 + cam.panY;
+  const scale = cam.scale;
+
+  let bestR = -1;
+  let bestC = -1;
   let minDistanceSq = Infinity;
 
   for (let r = 0; r < matrix.length; r++) {
-    for (let c = 0; c < matrix[r].length; c++) {
-      const p: Point3D = { x: c, y: matrix[r][c], z: r };
-      const proj = projectPoint(p, center, cam, canvasWidth, canvasHeight, yScaling);
-      const dx = proj.x - mouseX;
-      const dy = proj.y - mouseY;
-      const distSq = dx * dx + dy * dy;
+    const row = matrix[r];
+    const dz = r - cz;
+    for (let c = 0; c < row.length; c++) {
+      const dx = c - cx;
+      const dy = row[c] * yScaling - cy;
+      const x1 = dx * cosYaw + dz * sinYaw;
+      const z1 = -dx * sinYaw + dz * cosYaw;
+      const y2 = dy * cosPitch - z1 * sinPitch;
+      const sx = baseScreenX + x1 * scale;
+      const sy = baseScreenY - y2 * scale;
+      const ddx = sx - mouseX;
+      const ddy = sy - mouseY;
+      const distSq = ddx * ddx + ddy * ddy;
 
       if (distSq < minDistanceSq) {
         minDistanceSq = distSq;
-        closest = { r, c, distance: Math.sqrt(distSq) };
+        bestR = r;
+        bestC = c;
       }
     }
   }
 
-  return closest;
+  return bestR >= 0 ? { r: bestR, c: bestC, distance: Math.sqrt(minDistanceSq) } : null;
 }
 
 /**

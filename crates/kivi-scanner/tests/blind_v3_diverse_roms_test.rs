@@ -2,14 +2,15 @@
 //! (`.bin`, `.ori`, `.mpc`, `.MOD`, `.s19`, `.rom`, `.hex`) disjoint from the existing
 //! 14-pair held-out suite, including 4 new `ROM + XDF` ground-truth recall pairs.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_core::hex_ingest::ingest_firmware;
 use kivi_defs::xdf::parse_xdf_full_bytes;
 use kivi_scanner::blind_v3::{discover_blind_v3, BlindV3ScanOptions};
 use sha2::{Digest, Sha256};
-use std::path::Path;
 use std::time::Instant;
-
-const ECU_MASTER_ROOT: &str = "/root/ecu_master_database";
 
 struct DiverseRomCase {
     label: &'static str,
@@ -20,62 +21,62 @@ struct DiverseRomCase {
 const DIVERSE_CASES: &[DiverseRomCase] = &[
     DiverseRomCase {
         label: "BMW_ME72_M62TU_E53.bin",
-        rom_path: "/root/ecu_master_database/02_CARS/BMW/BOSCH_ME72_V8_M62TU_X5_E39/Me7.2_m62tub44_e53.bin",
-        xdf_path: Some("/root/ecu_master_database/02_CARS/BMW/BMW_ME72_M62TU_V8/Me7.2_m62tub44_e53.xdf"),
+        rom_path: "02_CARS/BMW/BMW_ME72_M62TU_V8/Me7.2_m62tub44_e53.bin",
+        xdf_path: Some("02_CARS/BMW/BMW_ME72_M62TU_V8/Me7.2_m62tub44_e53.xdf"),
     },
     DiverseRomCase {
         label: "Volvo_M44_S90.BIN",
-        rom_path: "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/Stock S90.BIN",
-        xdf_path: Some("/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/M44_B6304_S90_0002.xdf"),
+        rom_path: "02_CARS/VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/Stock_S90.bin",
+        xdf_path: Some("02_CARS/VOLVO_SAAB/VOLVO_960_S90_V90_MOTRONIC_44/M44_B6304_S90_0002.xdf"),
     },
     DiverseRomCase {
         label: "VW_GTI_Mk5_MED9.bin",
-        rom_path: "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/MED9_STOCK.bin",
-        xdf_path: Some("/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/1K090711S.xdf"),
+        rom_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/MED9_STOCK.bin",
+        xdf_path: Some("02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/1K090711S.xdf"),
     },
     DiverseRomCase {
         label: "Audi_B5_S4_ME71.bin",
-        rom_path: "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/audi-s4-b5-27t-8d0907551m-stock.bin",
-        xdf_path: Some("/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf"),
+        rom_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin",
+        xdf_path: Some("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf"),
     },
     DiverseRomCase {
         label: "BMW_E46_M3_MSS54.bin",
-        rom_path: "/root/ecu_master_database/02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/Full 211322001701JD34.bin",
+        rom_path: "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/Full_211322001701JD34.bin",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Ford_Ranger_SID209.ORI",
-        rom_path: "/root/ecu_master_database/02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_2016_ranger_2_2_SID209.ORI",
+        rom_path: "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_2016_ranger_2_2_SID209.ORI",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Ford_Everest_SID209.mpc",
-        rom_path: "/root/ecu_master_database/02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/FORD_EVEREST_2016_3.2L_TDCI_CONTINENTAL_SID209_EB3A-12B684-FC.mpc",
+        rom_path: "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_everest_3_2_HW-EB3A-12B684-FC.MPC",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Ford_Ranger_EGR.MOD",
-        rom_path: "/root/ecu_master_database/02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford-ranger-2-2-SID209-mod-egr.MOD",
+        rom_path: "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford-ranger-2-2-SID209-mod-egr.MOD",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Ford_Focus_MED17_2.ori",
-        rom_path: "/root/ecu_master_database/02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_2012_Focus_mk3_2_0_160hp.ori",
+        rom_path: "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/ford_backup.ori",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "VAG_EDC17CP14.MPC",
-        rom_path: "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/BOSCH_EDC17CP14_2_0TDI/edc17cp14-new.MPC",
+        rom_path: "02_CARS/VAG_AUDI_VOLKSWAGEN/BOSCH_EDC17CP14_2_0TDI/edc17cp14-new.MPC",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Honda_PGMFI_PR4.rom",
-        rom_path: "/root/ecu_master_database/02_CARS/HONDA_ACURA/INTEGRA_TYPE_R/pr4-q02-54.rom",
+        rom_path: "02_CARS/HONDA_ACURA/INTEGRA_TYPE_R/pr4-q02-54.rom",
         xdf_path: None,
     },
     DiverseRomCase {
         label: "Saab_Trionic7_t7.s19",
-        rom_path: "/root/repos/ecu/TuningSuites/CommonSuiteTest/Resources/t7.s19",
+        rom_path: "$KIVI_TUNING_SUITES_DIR/CommonSuiteTest/Resources/t7.s19",
         xdf_path: None,
     },
 ];
@@ -97,10 +98,27 @@ fn spans_match(a_start: usize, a_end: usize, b_start: usize, b_end: usize) -> bo
 
 #[test]
 fn blind_v3_scans_diverse_real_ecu_formats() {
-    if !Path::new(ECU_MASTER_ROOT).exists() {
-        eprintln!("SKIP: {ECU_MASTER_ROOT} not present on this host");
-        return;
-    }
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: DIVERSE_CASES.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("blind_v3_diverse_roms")
+            );
+            return;
+        }
+    };
 
     println!("\n=== BLIND AUTO V3 DIVERSE ROM FORMAT BENCHMARK ===");
     println!(
@@ -109,12 +127,24 @@ fn blind_v3_scans_diverse_real_ecu_formats() {
     );
 
     let mut tested = 0usize;
+    let mut skipped_optional = 0usize;
     for case in DIVERSE_CASES {
-        let p = Path::new(case.rom_path);
-        if !p.exists() {
-            continue;
-        }
-        let raw = std::fs::read(p).expect("read diverse rom");
+        let p = if let Some(rel) = case.rom_path.strip_prefix("$KIVI_TUNING_SUITES_DIR/") {
+            let Some(ts_dir) = std::env::var_os("KIVI_TUNING_SUITES_DIR") else {
+                skipped_optional += 1;
+                continue;
+            };
+            let cand = std::path::Path::new(&ts_dir).join(rel);
+            if cand.is_file() {
+                cand
+            } else {
+                skipped_optional += 1;
+                continue;
+            }
+        } else {
+            require_corpus_file(&root, case.rom_path)
+        };
+        let raw = std::fs::read(&p).expect("read diverse rom");
         let sha_before = sha256_bytes(&raw);
         let ing = ingest_firmware(&raw, 0xFF).expect("ingest diverse rom");
         let rom = ing.bytes;
@@ -133,8 +163,8 @@ fn blind_v3_scans_diverse_real_ecu_formats() {
         let rep = discover_blind_v3(&rom, &opts);
         let elapsed = t0.elapsed();
 
-        let recall_str = if let Some(xdf_p) = case.xdf_path.map(Path::new).filter(|x| x.exists()) {
-            let xdf_bytes = std::fs::read(xdf_p).expect("read xdf");
+        let recall_str = if let Some(xdf_p) = case.xdf_path.map(|x| require_corpus_file(&root, x)) {
+            let xdf_bytes = std::fs::read(&xdf_p).expect("read xdf");
             let defs = parse_xdf_full_bytes(&xdf_bytes).expect("parse xdf");
             let gt_2d: Vec<_> = defs
                 .maps
@@ -178,5 +208,27 @@ fn blind_v3_scans_diverse_real_ecu_formats() {
         assert_eq!(sha256_bytes(&raw), sha_before, "ROM input mutated on {}", case.label);
         tested += 1;
     }
-    assert!(tested >= 10, "expected >=10 diverse ROMs tested, got {tested}");
+    let expected_corpus_cases = DIVERSE_CASES
+        .iter()
+        .filter(|c| !c.rom_path.starts_with("$KIVI_TUNING_SUITES_DIR/"))
+        .count();
+    assert!(
+        tested >= expected_corpus_cases,
+        "INVALID_FIXTURE: expected all {expected_corpus_cases} corpus diverse ROMs tested, got {tested}"
+    );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: DIVERSE_CASES.len(),
+            discovered: tested + skipped_optional,
+            valid: tested,
+            executed: tested,
+            skipped: skipped_optional,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("blind_v3_diverse_roms")
+    );
 }

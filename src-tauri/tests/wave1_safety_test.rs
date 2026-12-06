@@ -79,6 +79,7 @@ fn make_map(id: &str, addr: usize, read_only: bool) -> MapDef {
         max_val: None,
         use_low_range: false,
         use_high_range: false,
+        ..Default::default()
     }
 }
 

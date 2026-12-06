@@ -726,7 +726,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                   aria-label="Raw hex byte value"
                   value={rawHexDraft}
                   onChange={(e) => setRawHexDraft(e.target.value)}
-                  className="w-full min-w-0 bg-transparent font-sans font-semibold text-kiviAccent outline-none disabled:opacity-50"
+                  className="w-full min-w-0 rounded-sm bg-transparent font-sans font-semibold text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:opacity-50"
                 />
                 {onCommitRawValue && (
                   <button

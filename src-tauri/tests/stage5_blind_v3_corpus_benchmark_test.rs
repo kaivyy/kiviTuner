@@ -5,7 +5,7 @@
 //! paths, or XDF hints). Separates SCORABLE ground-truth pairs from
 //! UNSCORABLE / INCOMPATIBLE pairs cleanly.
 
-use kivi_core::hex_ingest::ingest_firmware;
+use kivi_core::hex_ingest::ingest_firmware_sparse;
 use kivi_defs::xdf::{parse_xdf_full_bytes, XdfError};
 use kivi_scanner::blind_v3::{discover_blind_v3, BlindV3ScanOptions};
 use kivi_scanner::definition_compatibility::{
@@ -42,17 +42,15 @@ struct CorpusEntry {
     paired_definition_ids: Vec<String>,
 }
 
+use kivi_core::corpus_test_support::{
+    require_repo_fixture_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
+
 fn corpus_root() -> Option<PathBuf> {
-    let raw = std::env::var("ECU_MASTER_DB").ok()?;
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-    let path = PathBuf::from(trimmed);
-    if path.exists() {
-        Some(path)
-    } else {
-        None
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
     }
 }
 
@@ -125,10 +123,9 @@ fn external_corpus_stage5_blind_v3_evaluation() {
     let fast_path = fixtures_dir().join("sample_fast.json");
     let deep_path = fixtures_dir().join("sample_deep.json");
     let manifest_path = fixtures_dir().join("manifest.json");
-    if !fast_path.is_file() || !deep_path.is_file() || !manifest_path.is_file() {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: corpus manifest fixtures missing");
-        return;
-    }
+    require_repo_fixture_file(&fast_path);
+    require_repo_fixture_file(&deep_path);
+    require_repo_fixture_file(&manifest_path);
 
     let sample_fast: SampleDoc = serde_json::from_str(
         &std::fs::read_to_string(&fast_path).expect("read sample_fast.json"),
@@ -150,7 +147,7 @@ fn external_corpus_stage5_blind_v3_evaluation() {
         .map(|e| (e.corpus_id.clone(), e))
         .collect();
 
-    // Part A: Pure byte-only identity & MCU classification across all 238 ROM_BINARY items in sample_deep.json
+    // Part A: Pure byte-only identity & MCU classification across all ROM_BINARY items in sample_deep.json
     let deep_roms: Vec<&CorpusEntry> = sample_deep
         .items
         .iter()
@@ -168,7 +165,7 @@ fn external_corpus_stage5_blind_v3_evaluation() {
         let raw_bytes = std::fs::read(Path::new(&root).join(&entry.relative_path))
             .expect("read sample_deep rom");
         let bytes = if matches!(entry.detected_format.as_str(), "INTEL_HEX" | "MOTOROLA_SREC") {
-            ingest_firmware(&raw_bytes, 0xFF)
+            ingest_firmware_sparse(&raw_bytes, 0xFF)
                 .map(|r| r.bytes)
                 .unwrap_or(raw_bytes)
         } else {
@@ -240,7 +237,7 @@ fn external_corpus_stage5_blind_v3_evaluation() {
         let raw_bytes = std::fs::read(Path::new(&root).join(&entry.relative_path))
             .expect("read sample_fast rom");
         let bytes = if matches!(entry.detected_format.as_str(), "INTEL_HEX" | "MOTOROLA_SREC") {
-            ingest_firmware(&raw_bytes, 0xFF)
+            ingest_firmware_sparse(&raw_bytes, 0xFF)
                 .map(|r| r.bytes)
                 .unwrap_or(raw_bytes)
         } else {
@@ -381,14 +378,14 @@ fn external_corpus_stage5_blind_v3_evaluation() {
 
     println!(
         "\n=== STAGE 5 BLIND V3 STRATIFIED CORPUS BENCHMARK ===\n\
-         Part A (sample_deep 238 ROMs, pure bytes-only identify_ecu_rom + detect_mcu_arch):\n\
+         Part A (sample_deep {} ROMs, pure bytes-only identify_ecu_rom + detect_mcu_arch):\n\
          deep_roms_checked={}, elapsed_sec={:.3}\n\
          id_status_counts={:?}\n\
          id_family_counts={:?}\n\
          mcu_counts={:?}\n\
          suspected_cross_oem_leaks={:?}\n\
          confirmed_sample={:?}\n\n\
-         Part B (sample_fast 43 ROMs, full discover_blind_v3 bytes-only):\n\
+         Part B (sample_fast {} ROMs, full discover_blind_v3 bytes-only):\n\
          fast_roms_checked={}, elapsed_sec={:.3}\n\
          time_by_tier={:?}\n\
          totals=(tables={}, classified={}, accepted={}, limiters={}, dtc_tables={})\n\
@@ -396,12 +393,14 @@ fn external_corpus_stage5_blind_v3_evaluation() {
          scorable_pairs={}, unscorable_no_xdf={}, unscorable_incompatible={}\n\
          scorable_recall={}/{}, scorable_disc={}, scorable_sem_hits_on_gt={}",
         deep_roms.len(),
+        deep_roms.len(),
         elapsed_id,
         id_status_counts,
         id_family_counts,
         mcu_counts,
         suspected_leaks,
         &confirmed_details[..confirmed_details.len().min(12)],
+        fast_roms.len(),
         fast_roms.len(),
         elapsed_v3,
         time_by_tier,
@@ -427,5 +426,24 @@ fn external_corpus_stage5_blind_v3_evaluation() {
     assert!(
         suspected_leaks.is_empty(),
         "unexpected cross-OEM identity leaks: {suspected_leaks:?}"
+    );
+    assert!(
+        !deep_roms.is_empty() && !fast_roms.is_empty(),
+        "INVALID_FIXTURE: Stage 5 expected non-empty sample_deep and sample_fast ROMs"
+    );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: deep_roms.len() + fast_roms.len(),
+            discovered: deep_roms.len() + fast_roms.len(),
+            valid: deep_roms.len() + fast_roms.len(),
+            executed: deep_roms.len() + fast_roms.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("stage5_blind_v3_corpus_benchmark")
     );
 }

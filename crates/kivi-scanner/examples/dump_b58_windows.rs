@@ -5,8 +5,7 @@
 
 use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 
-const ROM: &str =
-    "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin";
+const ROM_REL: &str = "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin";
 
 /// (name, oracle address, points) — all little-endian 16-bit.
 const FIXTURES: &[(&str, usize, usize)] = &[
@@ -16,7 +15,8 @@ const FIXTURES: &[(&str, usize, usize)] = &[
 ];
 
 fn main() {
-    let rom = std::fs::read(ROM).expect("B58 ROM");
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
+    let rom = std::fs::read(std::path::Path::new(&db).join(ROM_REL)).expect("B58 ROM");
 
     for &(name, oracle, points) in FIXTURES {
         let base = oracle.saturating_sub(0x100);

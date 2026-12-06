@@ -3,7 +3,7 @@ use crate::zero_xdf_prefilter::analyze_rom_blocks;
 use rayon::prelude::*;
 
 use super::axes::read_u16;
-use super::gates::{max_adj_diff_over_range, stripe_penalty_u64};
+use super::gates::{max_adj_diff_over_range_flat, stripe_penalty_u64};
 use super::prefix::{F32PrefixIndex, U32PrefixIndex};
 use super::scan_prefiltered::fast_slice_ac_mdsd;
 use super::{BlindV2Candidate, DiscoveryStatus};
@@ -98,11 +98,7 @@ fn eval_f32_window(
     if uniq.len() < 6 || stripe_penalty_u64(bits_s, cols) < 0.5 {
         return None;
     }
-    let mut grid = Vec::with_capacity(rows);
-    for r in 0..rows {
-        grid.push(flat[r * cols..(r + 1) * cols].to_vec());
-    }
-    if max_adj_diff_over_range(&grid) > 0.65 {
+    if max_adj_diff_over_range_flat(&flat[..cells], rows, cols) > 0.65 {
         return None;
     }
     let off = range_start + cell * 4;
@@ -244,12 +240,32 @@ fn eval_u32_window(
     if fast_slice_ac_mdsd(&u16_words[..cells * 2], u16_as_f64, rows, cols * 2, 64.0, 0.35, 0.38).is_some() {
         return None;
     }
-
-    let mut grid = Vec::with_capacity(rows);
-    for r in 0..rows {
-        grid.push(flat_s[r * cols..(r + 1) * cols].to_vec());
+    // Also reject contiguous packed u16 tables (e.g. dual adjacent 12x16 maps) aliased as a u32 grid
+    // whose columns do not line up with `cols * 2`: real u32 words alternate hi/lo halves sharply.
+    let n16 = cells * 2;
+    let u16_slice = &u16_words[..n16];
+    let n16f = n16 as f64;
+    let mean16 = u16_slice.iter().map(|&w| w as f64).sum::<f64>() / n16f;
+    let var16 = u16_slice
+        .iter()
+        .map(|&w| {
+            let d = w as f64 - mean16;
+            d * d
+        })
+        .sum::<f64>()
+        / n16f;
+    let sd16 = var16.sqrt();
+    if sd16 >= 8.0 {
+        let abs16: f64 = u16_slice
+            .windows(2)
+            .map(|w| (w[1] as f64 - w[0] as f64).abs())
+            .sum();
+        if (abs16 / (n16 - 1) as f64) / sd16 < 0.60 {
+            return None;
+        }
     }
-    if max_adj_diff_over_range(&grid) > 0.65 {
+
+    if max_adj_diff_over_range_flat(flat_s, rows, cols) > 0.65 {
         return None;
     }
     let score = composite_quality_score(&ScoreInputs {

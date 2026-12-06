@@ -1,6 +1,13 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
+import { TUTORIAL_SCENE_STRINGS, type HowToUseLanguage } from './howToUseI18n.ts';
 
-export const renderHexReverseScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderHexReverseScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <g>
       <rect x={22} y={20} width={516} height={32} rx={7} fill="var(--kivi-elevated)" {...focusStroke(activePin, 1)} />
@@ -64,17 +71,24 @@ export const renderHexReverseScene = (activePin: number | null, onSelectPin?: (p
       <rect x={376} y={92} width={152} height={42} rx={6} fill="var(--kivi-bg)" stroke="var(--kivi-warn)" />
       <text x={384} y={108} fontFamily={MONO} fontSize={8.2} fontWeight={700} fill="var(--kivi-ink)">0x0000   1B</text>
       <text x={384} y={123} fontFamily={MONO} fontSize={8} fill="var(--kivi-warn)">00 -&gt; 81  (Jump Hex)</text>
-      <text x={378} y={160} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">Klik baris klaster untuk</text>
-      <text x={378} y={173} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">melompat ke offset Hex.</text>
+      <text x={378} y={160} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.hexClickCluster1}</text>
+      <text x={378} y={173} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.hexClickCluster2}</text>
     </g>
 
     <PinBadge x={532} y={22} pin={1} active={activePin === 1} onSelect={onSelectPin} />
     <PinBadge x={340} y={114} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={528} y={60} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};
 
-export const renderDiffChecksumScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderDiffChecksumScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <g>
       <rect x={22} y={20} width={264} height={228} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 1)} />
@@ -94,7 +108,7 @@ export const renderDiffChecksumScene = (activePin: number | null, onSelectPin?: 
           <text x={237} y={row.top + 25} textAnchor="middle" fontFamily={MONO} fontSize={7.8} fontWeight={700} fill="var(--kivi-ink)">Extract</text>
         </g>
       ))}
-      <text x={36} y={226} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">Ekstrak blok diff langsung ke peta baru</text>
+      <text x={36} y={226} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.diffExtractHint}</text>
     </g>
 
     <g>
@@ -116,16 +130,23 @@ export const renderDiffChecksumScene = (activePin: number | null, onSelectPin?: 
       <text x={418} y={197} textAnchor="middle" fontFamily={MONO} fontSize={10} fill="var(--kivi-accent)">-&gt;</text>
       <rect x={426} y={178} width={98} height={30} rx={5} fill="var(--kivi-elevated)" stroke="var(--kivi-accent)" />
       <text x={475} y={197} textAnchor="middle" fontFamily={MONO} fontSize={8} fontWeight={700} fill="var(--kivi-ink)">tuned.bin</text>
-      <text x={312} y={230} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">Ctrl+Shift+S menjaga file stok tetap aman</text>
+      <text x={312} y={230} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.diffSaveSafeHint}</text>
     </g>
 
     <PinBadge x={274} y={36} pin={1} active={activePin === 1} onSelect={onSelectPin} />
     <PinBadge x={526} y={36} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={526} y={164} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};
 
-export const renderTelemetryEcuScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderTelemetryEcuScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <g>
       <rect x={22} y={20} width={248} height={228} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 1)} />
@@ -150,7 +171,7 @@ export const renderTelemetryEcuScene = (activePin: number | null, onSelectPin?: 
           <text x={pod.x + 34} y={197} textAnchor="middle" fontFamily={MONO} fontSize={10.5} fontWeight={700} fill="var(--kivi-ink)">{pod.val}</text>
         </g>
       ))}
-      <text x={36} y={230} fontFamily={MONO} fontSize={7.8} fill="var(--kivi-muted)">Layout terkunci stabil 0.0px saat sweep</text>
+      <text x={36} y={230} fontFamily={MONO} fontSize={7.8} fill="var(--kivi-muted)">{s.telemetryLayoutHint}</text>
     </g>
 
     <g>
@@ -169,7 +190,7 @@ export const renderTelemetryEcuScene = (activePin: number | null, onSelectPin?: 
           <text x={act.x + 37} y={85} textAnchor="middle" fontFamily={MONO} fontSize={7.8} fontWeight={700} fill="var(--kivi-ink)">{act.label}</text>
         </g>
       ))}
-      <text x={294} y={118} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">Baca, hapus DTC, &amp; reset ECU terkonfirmasi</text>
+      <text x={294} y={118} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">{s.telemetryDtcHint}</text>
     </g>
 
     <g>
@@ -180,14 +201,15 @@ export const renderTelemetryEcuScene = (activePin: number | null, onSelectPin?: 
       <text x={334} y={170} fontFamily={MONO} fontSize={8.2} fontWeight={700} fill="var(--kivi-ink)">Multi-Window &amp; Flash ROM</text>
       <rect x={294} y={182} width={232} height={24} rx={5} fill="var(--kivi-bg)" stroke="var(--kivi-border)" />
       <text x={304} y={197} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">Preset: Honda CBR250RR (MC51)</text>
-      <text x={294} y={228} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">Geser bebas, Pin ke atas, Resize 8 sisi</text>
+      <text x={294} y={228} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.telemetryFloatHint}</text>
     </g>
 
     <PinBadge x={258} y={36} pin={1} active={activePin === 1} onSelect={onSelectPin} />
     <PinBadge x={530} y={24} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={526} y={166} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};
 
 export const renderDiagMotoUdsScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
   <>

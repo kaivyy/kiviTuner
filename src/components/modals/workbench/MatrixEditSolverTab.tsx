@@ -105,6 +105,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <select
+          aria-label="Matrix edit operation"
           value={editOpKind}
           onChange={(e) => onSetEditOpKind(e.target.value as EditOpKind)}
           className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviInk"
@@ -118,6 +119,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
           <input
             type="number"
             step="any"
+            aria-label="Matrix edit value"
             value={editValue}
             onChange={(e) => onSetEditValue(e.target.value)}
             className="w-24 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -127,6 +129,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
             <input
               type="number"
               step="any"
+              aria-label="Clamp minimum value"
               value={clampMin}
               onChange={(e) => onSetClampMin(e.target.value)}
               className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -134,6 +137,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
             <input
               type="number"
               step="any"
+              aria-label="Clamp maximum value"
               value={clampMax}
               onChange={(e) => onSetClampMax(e.target.value)}
               className="w-20 rounded border border-kiviBorder bg-kiviBg px-2 py-1 font-sans text-kiviInk"
@@ -154,6 +158,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
         <div className="mb-1.5 font-semibold text-kiviInk">Region Interpolation</div>
         <div className="flex flex-wrap items-center gap-2">
           <select
+            aria-label="Region interpolation mode"
             value={interpMode}
             onChange={(e) => onSetInterpMode(e.target.value as RegionInterpMode)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviInk"
@@ -162,6 +167,7 @@ export const MatrixEditSolverTab: React.FC<MatrixEditSolverTabProps> = ({
             <option value="CubicCatmullRom">Cubic Catmull-Rom</option>
           </select>
           <select
+            aria-label="Region interpolation axes"
             value={interpAxes}
             onChange={(e) => onSetInterpAxes(e.target.value as RegionInterpAxes)}
             className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviInk"

@@ -142,84 +142,94 @@ fn synthetic_simos_and_trionic5_roundtrip_across_ihex_and_s19() {
 
 #[test]
 fn real_disk_varied_formats_ori_hex_s19_and_bin_roundtrip() {
-    // 1. Real .ori (Opel Bosch EDC16)
-    let opel_ori = "/root/ecu_master_database/02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori";
-    if Path::new(opel_ori).exists() {
-        let raw = std::fs::read(opel_ori).unwrap();
-        let ing = ingest_firmware(&raw, 0xFF).unwrap();
-        assert_eq!(ing.format, FirmwareFormat::RawBinary);
-        assert_repair_roundtrip(&ing.bytes, "bosch_edc16", 0x10_1000);
-    }
+    let db_root = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty());
 
-    // 2. Real raw-binary .hex (Subaru Impreza STI Denso)
-    let subaru_hex = "/root/ecu_master_database/02_CARS/SUBARU/IMPREZA_WRX_STI_EJ20_EJ25/AZ1G800V-2012-JDM-Subaru-Impreza-STI-S206.hex";
-    if Path::new(subaru_hex).exists() {
-        let raw = std::fs::read(subaru_hex).unwrap();
-        let ing = ingest_firmware(&raw, 0xFF).unwrap();
-        assert_eq!(ing.format, FirmwareFormat::RawBinary);
-        assert_repair_roundtrip(&ing.bytes, "subaru_denso_sh7xxx", 0x12_0000);
-    }
-
-    // 3. Real ASCII Intel .hex (BMW EDC17 tuned tune-only calibration @0x8000_0000)
-    let bmw_edc17_hex =
-        "/root/ecu_master_database/02_CARS/BMW/EDC17_CP02_CP09_330D_530D_X5D/X_78KBMN022A.hex";
-    if Path::new(bmw_edc17_hex).exists() {
-        let raw = std::fs::read(bmw_edc17_hex).unwrap();
-        let mut ing = ingest_firmware(&raw, 0xFF).expect("EDC17 ihex ingest");
-        assert_eq!(ing.format, FirmwareFormat::IntelHex);
-        assert_eq!(ing.base_address, Some(0x8000_0000));
-        if ing.bytes.len() == 0x1F_FFFF {
-            ing.bytes.push(0xFF);
+    if let Some(ref db) = db_root {
+        let db = Path::new(db);
+        // 1. Real .ori (Opel Bosch EDC16)
+        let opel_ori = db.join("02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori");
+        if opel_ori.exists() {
+            let raw = std::fs::read(&opel_ori).unwrap();
+            let ing = ingest_firmware(&raw, 0xFF).unwrap();
+            assert_eq!(ing.format, FirmwareFormat::RawBinary);
+            assert_repair_roundtrip(&ing.bytes, "bosch_edc16", 0x10_1000);
         }
-        let detected = auto_detect_oem_checksums(&ing.bytes);
-        let rep = detected
-            .iter()
-            .find(|r| r.algorithm_id == "bosch_tricore_med17_auto")
-            .expect("expected EDC17 ASCII .hex to match bosch_tricore_med17_auto");
-        assert_eq!(rep.coverage, ChecksumCoverage::Partial);
-        assert!(rep.flasher_may_be_required);
-        assert!(!rep.all_ok, "tuned X_78KBMN022A.hex should flag stale Dataset #0 before repair");
 
-        let tprot_snapshot = ing.bytes[0x1756C..0x17580].to_vec();
-        let (repaired_edc17, after_rep) =
-            repair_oem_by_id(&ing.bytes, "bosch_tricore_med17_auto").expect("EDC17 ihex repair");
-        assert!(after_rep.all_ok, "repaired EDC17 .hex blocks should verify OK: {after_rep:?}");
-        assert_eq!(&repaired_edc17[0x1756C..0x17580], tprot_snapshot.as_slice());
+        // 2. Real raw-binary .hex (Subaru Impreza STI Denso)
+        let subaru_hex = db.join("02_CARS/SUBARU/IMPREZA_WRX_STI_EJ20_EJ25/AZ1G800V-2012-JDM-Subaru-Impreza-STI-S206.hex");
+        if subaru_hex.exists() {
+            let raw = std::fs::read(&subaru_hex).unwrap();
+            let ing = ingest_firmware(&raw, 0xFF).unwrap();
+            assert_eq!(ing.format, FirmwareFormat::RawBinary);
+            assert_repair_roundtrip(&ing.bytes, "subaru_denso_sh7xxx", 0x12_0000);
+        }
 
-        // Round-trip repaired EDC17 back through I32HEX @0x8000_0000 and verify again
-        let re_hex = serialize_to_i32hex(0x8000_0000, &repaired_edc17, 32).expect("re-export ihex");
-        let re_ing = ingest_firmware(re_hex.as_bytes(), 0xFF).expect("re-ingest ihex");
-        assert_eq!(re_ing.format, FirmwareFormat::IntelHex);
-        assert_eq!(re_ing.base_address, Some(0x8000_0000));
-        assert!(verify_oem_by_id(&re_ing.bytes, "bosch_tricore_med17_auto").unwrap().all_ok);
+        // 3. Real ASCII Intel .hex (BMW EDC17 tuned tune-only calibration @0x8000_0000)
+        let bmw_edc17_hex = db.join("02_CARS/BMW/EDC16_320D_330XD/X_78KBMN022A.hex");
+        if bmw_edc17_hex.exists() {
+            let raw = std::fs::read(&bmw_edc17_hex).unwrap();
+            let mut ing = ingest_firmware(&raw, 0xFF).expect("EDC17 ihex ingest");
+            assert_eq!(ing.format, FirmwareFormat::IntelHex);
+            assert_eq!(ing.base_address, Some(0x8000_0000));
+            if ing.bytes.len() == 0x1F_FFFF {
+                ing.bytes.push(0xFF);
+            }
+            let detected = auto_detect_oem_checksums(&ing.bytes);
+            let rep = detected
+                .iter()
+                .find(|r| r.algorithm_id == "bosch_tricore_med17_auto")
+                .expect("expected EDC17 ASCII .hex to match bosch_tricore_med17_auto");
+            assert_eq!(rep.coverage, ChecksumCoverage::Partial);
+            assert!(rep.flasher_may_be_required);
+            assert!(!rep.all_ok, "tuned X_78KBMN022A.hex should flag stale Dataset #0 before repair");
+
+            let tprot_snapshot = ing.bytes[0x1756C..0x17580].to_vec();
+            let (repaired_edc17, after_rep) =
+                repair_oem_by_id(&ing.bytes, "bosch_tricore_med17_auto").expect("EDC17 ihex repair");
+            assert!(after_rep.all_ok, "repaired EDC17 .hex blocks should verify OK: {after_rep:?}");
+            assert_eq!(&repaired_edc17[0x1756C..0x17580], tprot_snapshot.as_slice());
+
+            // Round-trip repaired EDC17 back through I32HEX @0x8000_0000 and verify again
+            let re_hex = serialize_to_i32hex(0x8000_0000, &repaired_edc17, 32).expect("re-export ihex");
+            let re_ing = ingest_firmware(re_hex.as_bytes(), 0xFF).expect("re-ingest ihex");
+            assert_eq!(re_ing.format, FirmwareFormat::IntelHex);
+            assert_eq!(re_ing.base_address, Some(0x8000_0000));
+            assert!(verify_oem_by_id(&re_ing.bytes, "bosch_tricore_med17_auto").unwrap().all_ok);
+        }
+
+        // 4. Real Motorola .S19 partial calibration container (BMW MS45)
+        let ms45_s19 = db.join("02_CARS/BMW/SIEMENS_MS45/30600OS2.S19");
+        if ms45_s19.exists() {
+            let raw = std::fs::read(&ms45_s19).unwrap();
+            let ing = ingest_firmware(&raw, 0xFF).expect("MS45 S19 ingest");
+            assert_eq!(ing.format, FirmwareFormat::SRecord);
+            assert_eq!(ing.base_address, Some(0x0006_0000));
+            assert_eq!(ing.bytes.len(), 0x00EE40);
+        }
+
+        // 5. Real BMW MS45 .bin -> Motorola S37 & Intel HEX container round-trip -> mutate -> repair
+        let ms45_bin = db.join("02_CARS/BMW/SIEMENS_MS45/29bl802c_Flash_ms45.bin");
+        if ms45_bin.exists() {
+            let raw = std::fs::read(&ms45_bin).unwrap();
+            let s37 = serialize_to_s37(0x0000_0000, &raw, 32).expect("MS45 to S37");
+            let parsed_s19 = ingest_firmware(s37.as_bytes(), 0xFF).expect("MS45 S37 ingest");
+            assert_eq!(parsed_s19.format, FirmwareFormat::SRecord);
+            assert_eq!(parsed_s19.bytes, raw);
+            assert_repair_roundtrip(&parsed_s19.bytes, "bmw_ms45", 0x4_1000);
+        }
     }
 
-    // 4. Real Motorola .S19 partial calibration container (BMW MS45) and Saab T7 .s19
-    let ms45_s19 = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS45/30600OS2.S19";
-    if Path::new(ms45_s19).exists() {
-        let raw = std::fs::read(ms45_s19).unwrap();
-        let ing = ingest_firmware(&raw, 0xFF).expect("MS45 S19 ingest");
-        assert_eq!(ing.format, FirmwareFormat::SRecord);
-        assert_eq!(ing.base_address, Some(0x0006_0000));
-        assert_eq!(ing.bytes.len(), 0x00EE40);
-    }
-    let t7_s19 = "/root/repos/ecu/TuningSuites/CommonSuiteTest/Resources/t7.s19";
-    if Path::new(t7_s19).exists() {
-        let raw = std::fs::read(t7_s19).unwrap();
-        let ing = ingest_firmware(&raw, 0xFF).expect("T7 S19 ingest");
-        assert_eq!(ing.format, FirmwareFormat::SRecord);
-        assert_eq!(ing.base_address, Some(0));
-        assert_eq!(ing.bytes.len(), 0x8_0000);
-    }
-
-    // 5. Real BMW MS45 .bin -> Motorola S37 & Intel HEX container round-trip -> mutate -> repair
-    let ms45_bin = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS45/29bl802c Flash ms45.1 ZHP orig.bin";
-    if Path::new(ms45_bin).exists() {
-        let raw = std::fs::read(ms45_bin).unwrap();
-        let s37 = serialize_to_s37(0x0000_0000, &raw, 32).expect("MS45 to S37");
-        let parsed_s19 = ingest_firmware(s37.as_bytes(), 0xFF).expect("MS45 S37 ingest");
-        assert_eq!(parsed_s19.format, FirmwareFormat::SRecord);
-        assert_eq!(parsed_s19.bytes, raw);
-        assert_repair_roundtrip(&parsed_s19.bytes, "bmw_ms45", 0x4_1000);
+    // 4b. Real Saab T7 .s19 (when KIVI_TUNING_SUITES_DIR is set)
+    if let Some(ts_dir) = std::env::var_os("KIVI_TUNING_SUITES_DIR") {
+        let t7_s19 = Path::new(&ts_dir).join("CommonSuiteTest/Resources/t7.s19");
+        if t7_s19.exists() {
+            let raw = std::fs::read(&t7_s19).unwrap();
+            let ing = ingest_firmware(&raw, 0xFF).expect("T7 S19 ingest");
+            assert_eq!(ing.format, FirmwareFormat::SRecord);
+            assert_eq!(ing.base_address, Some(0));
+            assert_eq!(ing.bytes.len(), 0x8_0000);
+        }
     }
 }

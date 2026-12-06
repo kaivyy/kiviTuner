@@ -12,6 +12,9 @@ import {
   matchesMcuArch,
   prepareClassifierLocal,
   projectIdentityContextFromFingerprint,
+  detectIdentityIsaContradiction,
+  reconcileFingerprintWithIsa,
+  expectedCpuArchesForFamily,
   validateClassifierDbLocal,
   validateSignatureSpec,
   validateWildcardSignature,
@@ -748,4 +751,69 @@ test('Phase 2A expectedMcuArchesForFamily parity matches Rust across keihin, mev
     const ctx = projectIdentityContextFromFingerprint(fp, mcuArch, 0x80000);
     assert.equal(ctx.mcu_arch_verified, expected, `${family} vs ${mcuArch}`);
   }
+});
+
+test('Wave 1 TS identity reconciliation catches MG1CS002 ME9 and GM PowerPC Denso SuperH contradictions', () => {
+  const mg1Raw: EcuFingerprintLike = {
+    manufacturer: 'Bosch',
+    family: 'EDC16 / MED9 / ME9',
+    variant: 'MPC55x',
+    cal_ids: [],
+    hw_numbers: ['0261S19000'],
+    sw_numbers: ['10SW002412'],
+    part_numbers: [],
+    confidence: 0.9,
+    identity_status: 'confirmed',
+    conflicts: [],
+  };
+  const mg1Rec = reconcileFingerprintWithIsa(
+    mg1Raw,
+    'tri_core',
+    { arch: 'tricore', confidence_pairs: 240 },
+    8 * 1024 * 1024
+  );
+  assert.equal(mg1Rec.identity_status, 'conflict');
+  assert.ok((mg1Rec.conflicts?.length ?? 0) > 0);
+  assert.ok((mg1Rec.confidence ?? 1) <= 0.35);
+
+  const mg1Ctx = projectIdentityContextFromFingerprint(
+    mg1Raw,
+    'tri_core',
+    8 * 1024 * 1024,
+    null,
+    { arch: 'tricore', confidence_pairs: 240 }
+  );
+  assert.equal(mg1Ctx.identity_state, 'conflict');
+  assert.equal(mg1Ctx.mcu_arch_verified, 'contradicts_family');
+
+  const gmE92Raw: EcuFingerprintLike = {
+    manufacturer: 'Denso',
+    family: 'Denso SuperH SH705x/SH725xx',
+    variant: '4096 KiB',
+    cal_ids: [],
+    hw_numbers: [],
+    sw_numbers: [],
+    part_numbers: [],
+    confidence: 0.91,
+    identity_status: 'confirmed',
+    conflicts: [],
+  };
+  assert.ok(
+    detectIdentityIsaContradiction(
+      gmE92Raw,
+      'unknown',
+      { arch: 'power_pc_vle', confidence_pairs: 320 },
+      4 * 1024 * 1024
+    )
+  );
+  const gmCtx = projectIdentityContextFromFingerprint(
+    gmE92Raw,
+    'unknown',
+    4 * 1024 * 1024,
+    null,
+    { arch: 'power_pc_vle', confidence_pairs: 320 }
+  );
+  assert.equal(gmCtx.identity_state, 'conflict');
+  assert.equal(gmCtx.mcu_arch_verified, 'contradicts_family');
+  assert.ok(expectedCpuArchesForFamily('GM E92A')?.includes('power_pc_vle'));
 });

@@ -6,8 +6,11 @@ use std::time::Instant;
 
 fn main() {
     let path = std::env::args().nth(1).unwrap_or_else(|| {
-        "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin"
-            .to_string()
+        let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB or pass a ROM path arg");
+        std::path::Path::new(&db)
+            .join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin")
+            .to_string_lossy()
+            .into_owned()
     });
     let rom = match std::fs::read(&path) {
         Ok(r) => r,

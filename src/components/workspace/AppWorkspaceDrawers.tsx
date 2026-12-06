@@ -44,6 +44,15 @@ export interface AppLeftDrawersProps {
   mapTree: ReturnType<typeof groupMapsByCategory>;
   selectedMapId: string | null;
   detectedCandidates: DetectedMapCandidate[];
+  isRestoringSession?: boolean;
+  isLoadingDefinitions?: boolean;
+  isScanning?: boolean;
+  scanProgress?: ScanProgressEvent | null;
+  scanError?: string | null;
+  hasScannedRom?: boolean;
+  onSmartImport?: () => void;
+  onImportDefinition?: () => void;
+  onRunScanner?: () => void;
   EXPLORER_MIN_W: number;
   EXPLORER_DEFAULT_W: number;
   EXPLORER_COLLAPSE_THRESHOLD: number;
@@ -67,7 +76,7 @@ export interface AppLeftDrawersProps {
   setIsDiffModalOpen: React.Dispatch<React.SetStateAction<boolean>>;
   setIsCommandPaletteOpen: React.Dispatch<React.SetStateAction<boolean>>;
   toggleTheme: () => void;
-  setMapFilter: React.Dispatch<React.SetStateAction<string>>;
+  setMapFilter: (query: string) => void;
   handleSelectMap: (id: string) => void;
   handleOpenMapInSplit: (id: string) => void;
   setMapPropsModal: React.Dispatch<
@@ -89,7 +98,7 @@ export interface AppLeftDrawersProps {
   setExplorerWidth: React.Dispatch<React.SetStateAction<number>>;
 }
 
-export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
+export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = React.memo(({
   drawerBackdropPresence,
   mapTreePresence,
   showMapTree,
@@ -112,6 +121,15 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
   mapTree,
   selectedMapId,
   detectedCandidates,
+  isRestoringSession = false,
+  isLoadingDefinitions = false,
+  isScanning = false,
+  scanProgress = null,
+  scanError = null,
+  hasScannedRom = false,
+  onSmartImport,
+  onImportDefinition,
+  onRunScanner,
   EXPLORER_MIN_W,
   EXPLORER_DEFAULT_W,
   EXPLORER_COLLAPSE_THRESHOLD,
@@ -149,17 +167,62 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
   setIsResizingExplorer,
   setExplorerWidth,
 }) => {
+  const handleCloseBackdrop = React.useCallback(() => {
+    setShowMapTree(false);
+    handleCloseRightPanel();
+  }, [setShowMapTree, handleCloseRightPanel]);
+  const handleCreateMap = React.useCallback(
+    () => setMapPropsModal({ open: true, mode: 'create', map: null, preset: 'table' }),
+    [setMapPropsModal]
+  );
+  const handleEditMap = React.useCallback(
+    (map: MapDef) => setMapPropsModal({ open: true, mode: 'edit', map }),
+    [setMapPropsModal]
+  );
+  const handleDeleteMap = React.useCallback((id: string) => deleteMapDef(id), [deleteMapDef]);
+  const handleClearBlindMaps = React.useCallback(() => {
+    clearMapsBySource('blind_scan');
+    notify('Cleared all Blind Scan maps from Map Explorer.');
+  }, [clearMapsBySource, notify]);
+  const handleCloseMapTree = React.useCallback(() => setShowMapTree(false), [setShowMapTree]);
+  const handleOpenWorkbenchAction = React.useCallback(
+    () => (isWorkbenchOpen ? setIsWorkbenchOpen(false) : handleOpenWorkbench()),
+    [isWorkbenchOpen, setIsWorkbenchOpen, handleOpenWorkbench]
+  );
+  const handleOpenFlashAction = React.useCallback(() => {
+    if (isFlashPanelOpen) {
+      setIsFlashPanelOpen(false);
+    } else {
+      setFocusedRailItem('flash');
+      closeOverlayDrawersIfCompact();
+      void openToolOrFloating('flash', () => setIsFlashPanelOpen(true));
+    }
+  }, [isFlashPanelOpen, setIsFlashPanelOpen, setFocusedRailItem, closeOverlayDrawersIfCompact]);
+  const handleOpenDiffAction = React.useCallback(
+    () => (isDiffModalOpen ? setIsDiffModalOpen(false) : handleOpenDiff()),
+    [isDiffModalOpen, setIsDiffModalOpen, handleOpenDiff]
+  );
+  const handleOpenCommandPaletteAction = React.useCallback(
+    () =>
+      setIsCommandPaletteOpen((prev) => {
+        const next = !prev;
+        if (next) {
+          setFocusedRailItem('palette');
+          closeOverlayDrawersIfCompact();
+        }
+        return next;
+      }),
+    [setIsCommandPaletteOpen, setFocusedRailItem, closeOverlayDrawersIfCompact]
+  );
+  const handleToggleThemeAction = React.useCallback(() => toggleTheme(), [toggleTheme]);
   const maps = { length: mapsCount };
   return (
     <>
         {drawerBackdropPresence.mounted && (
           <div
             aria-hidden="true"
-            onClick={() => {
-              setShowMapTree(false);
-              handleCloseRightPanel();
-            }}
-            className={`absolute inset-0 md:left-11 z-30 bg-slate-950/35 lg:hidden ${
+            onClick={handleCloseBackdrop}
+            className={`kivi-backdrop absolute inset-0 md:left-11 z-30 lg:hidden ${
               drawerBackdropPresence.state === 'closing'
                 ? 'kivi-anim-backdrop-out'
                 : 'kivi-anim-backdrop-in'
@@ -183,31 +246,12 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
           onOpenHex={handleOpenHexTab}
           onOpenWaveform={handleOpenWaveformTab}
           onOpenMemoryMap={handleOpenMemoryMapTab}
-          onOpenWorkbench={() =>
-            isWorkbenchOpen ? setIsWorkbenchOpen(false) : handleOpenWorkbench()
-          }
-          onOpenFlash={() => {
-            if (isFlashPanelOpen) {
-              setIsFlashPanelOpen(false);
-            } else {
-              setFocusedRailItem('flash');
-              closeOverlayDrawersIfCompact();
-              void openToolOrFloating('flash', () => setIsFlashPanelOpen(true));
-            }
-          }}
-          onOpenDiff={() => (isDiffModalOpen ? setIsDiffModalOpen(false) : handleOpenDiff())}
-          onOpenCommandPalette={() =>
-            setIsCommandPaletteOpen((prev) => {
-              const next = !prev;
-              if (next) {
-                setFocusedRailItem('palette');
-                closeOverlayDrawersIfCompact();
-              }
-              return next;
-            })
-          }
+          onOpenWorkbench={handleOpenWorkbenchAction}
+          onOpenFlash={handleOpenFlashAction}
+          onOpenDiff={handleOpenDiffAction}
+          onOpenCommandPalette={handleOpenCommandPaletteAction}
           theme={theme}
-          onToggleTheme={() => toggleTheme()}
+          onToggleTheme={handleToggleThemeAction}
         />
 
         {mapTreePresence.mounted && (
@@ -225,20 +269,24 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
             selectedMapId={selectedMapId}
             onSelectMap={handleSelectMap}
             onOpenMapInSplit={handleOpenMapInSplit}
-            onCreateMap={() =>
-              setMapPropsModal({ open: true, mode: 'create', map: null, preset: 'table' })
-            }
-            onEditMap={(map) => setMapPropsModal({ open: true, mode: 'edit', map })}
-            onDeleteMap={(id) => deleteMapDef(id)}
-            onClearBlindMaps={() => {
-              clearMapsBySource('blind_scan');
-              notify('Cleared all Blind Scan maps from Map Explorer.');
-            }}
+            onCreateMap={handleCreateMap}
+            onEditMap={handleEditMap}
+            onDeleteMap={handleDeleteMap}
+            onClearBlindMaps={handleClearBlindMaps}
             onUnloadDefinitions={onUnloadDefinitions}
             potentialMaps={detectedCandidates}
+            isRestoringSession={isRestoringSession}
+            isLoadingDefinitions={isLoadingDefinitions}
+            isScanning={isScanning}
+            scanProgress={scanProgress}
+            scanError={scanError}
+            hasScannedRom={hasScannedRom}
+            onSmartImport={onSmartImport}
+            onImportDefinition={onImportDefinition}
+            onRunScanner={onRunScanner}
             onInspectPotentialInHex={handleJumpToHex}
             onPromotePotentialMap={handleLoadCandidate}
-            onClose={() => setShowMapTree(false)}
+            onClose={handleCloseMapTree}
           />
         )}
 
@@ -289,7 +337,8 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = ({
         )}
     </>
   );
-};
+});
+AppLeftDrawers.displayName = 'AppLeftDrawers';
 
 export interface AppRightDrawersProps {
   activeRightPanel: RightDockPanel | null;
@@ -358,7 +407,7 @@ export interface AppRightDrawersProps {
   handleExportKiviProject: () => Promise<void>;
 }
 
-export const AppRightDrawers: React.FC<AppRightDrawersProps> = ({
+export const AppRightDrawers: React.FC<AppRightDrawersProps> = React.memo(({
   activeRightPanel,
   displayedRightPanel,
   rightDockPresence,
@@ -413,7 +462,54 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = ({
   handleRevertToOriginal,
   setIsMultiRomCompareOpen,
   handleExportKiviProject,
-}) => (
+}) => {
+  const onRunWindowScannerCb = React.useCallback(
+    () => void handleRunWindowScanner(),
+    [handleRunWindowScanner]
+  );
+  const onAddScannerMapsCb = React.useCallback(
+    (newMaps: MapDef[], selectFirst?: boolean) => {
+      addMaps(newMaps);
+      if (selectFirst && newMaps.length > 0) {
+        selectMap(newMaps[0].id);
+        syncMapTab(newMaps[0], 'map-table');
+      }
+    },
+    [addMaps, selectMap, syncMapTab]
+  );
+  const onSyncBackendMapsCb = React.useCallback(
+    (wsMaps: MapDef[], selectFirst?: boolean) => {
+      useMapStore.getState().setMaps(wsMaps, false);
+      if (selectFirst && wsMaps.length > 0) {
+        selectMap(wsMaps[0].id);
+        syncMapTab(wsMaps[0], 'map-table');
+      }
+    },
+    [selectMap, syncMapTab]
+  );
+  const onFixChecksumCb = React.useCallback(() => fixChecksum(), [fixChecksum]);
+  const onEditMapPropsCb = React.useCallback(
+    (map: MapDef) => setMapPropsModal({ open: true, mode: 'edit', map }),
+    [setMapPropsModal]
+  );
+  const onRevertOriginalCb = React.useCallback(
+    () => void handleRevertToOriginal(null),
+    [handleRevertToOriginal]
+  );
+  const onOpenMultiRomCb = React.useCallback(
+    () => setIsMultiRomCompareOpen(true),
+    [setIsMultiRomCompareOpen]
+  );
+  const onExportKiviProjectCb = React.useCallback(
+    () => void handleExportKiviProject(),
+    [handleExportKiviProject]
+  );
+  const onImportKiviProjectCb = React.useCallback(
+    () => kiviProjFileInputRef.current?.click(),
+    [kiviProjFileInputRef]
+  );
+
+  return (
   <>
         {activeRightPanel !== null && rightDockAnimState !== 'closing' && (
           <SplitResizeHandle
@@ -482,25 +578,13 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = ({
             scanProgress={scanProgress}
             hasRomData={hasRom}
             isWindowScanning={isWindowScanning}
-            onRunWindowScanner={() => void handleRunWindowScanner()}
+            onRunWindowScanner={onRunWindowScannerCb}
             windowScanError={windowScanError}
             windowCandidates={windowCandidates}
             detectedCandidates={detectedCandidates}
             onLoadCandidate={handleLoadCandidate}
-            onAddMaps={(newMaps, selectFirst) => {
-              addMaps(newMaps);
-              if (selectFirst && newMaps.length > 0) {
-                selectMap(newMaps[0].id);
-                syncMapTab(newMaps[0], 'map-table');
-              }
-            }}
-            onSyncBackendMaps={(wsMaps, selectFirst) => {
-              useMapStore.getState().setMaps(wsMaps, false);
-              if (selectFirst && wsMaps.length > 0) {
-                selectMap(wsMaps[0].id);
-                syncMapTab(wsMaps[0], 'map-table');
-              }
-            }}
+            onAddMaps={onAddScannerMapsCb}
+            onSyncBackendMaps={onSyncBackendMapsCb}
             onJumpToWaveform={handleJumpToWaveform}
           />
         )}
@@ -518,23 +602,23 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = ({
             checksumStatus={checksumStatus}
             checksumAlgorithmName={checksumAlgorithmName}
             checksumNotice={checksumNotice}
-            onFixChecksum={() => fixChecksum()}
+            onFixChecksum={onFixChecksumCb}
             romLoaded={hasRom}
             romSize={romSize}
             romLabel={activeDocLabel}
             hashes={hashes}
             undoStatus={undoStatus}
             selectedMap={selectedMap}
-            onEditMapProperties={(map) =>
-              setMapPropsModal({ open: true, mode: 'edit', map })
-            }
+            onEditMapProperties={onEditMapPropsCb}
             onViewInHex={handleJumpToHex}
-            onRevertMapToOriginal={() => void handleRevertToOriginal(null)}
-            onOpenMultiRomCompare={() => setIsMultiRomCompareOpen(true)}
-            onExportKiviProject={() => void handleExportKiviProject()}
-            onImportKiviProject={() => kiviProjFileInputRef.current?.click()}
+            onRevertMapToOriginal={onRevertOriginalCb}
+            onOpenMultiRomCompare={onOpenMultiRomCb}
+            onExportKiviProject={onExportKiviProjectCb}
+            onImportKiviProject={onImportKiviProjectCb}
             onClose={handleCloseRightPanel}
           />
         )}
   </>
-);
+  );
+});
+AppRightDrawers.displayName = 'AppRightDrawers';

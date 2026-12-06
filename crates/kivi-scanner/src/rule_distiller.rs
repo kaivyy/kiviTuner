@@ -4,11 +4,12 @@
 //! anchor classification rules from verified definition files (`XDF`, `A2L`, `DAMOS`,
 //! `KP`, `INI`, `OLS`) plus ROM bytes, without copying proprietary titles or descriptions.
 
-use crate::ecu_fingerprint::{identify_ecu_rom, EcuIdentityStatus};
+use crate::ecu_fingerprint::EcuIdentityStatus;
 use crate::map_classifier::{
-    classify_extrema_regions, validate_classifier_db, AxisDirectionKind, AxisSelector,
-    ClassificationProposal, ConditionGroup, ExtremaRegion, IdentityRequirement, MapClassifierDb,
-    MapCondition, MapRule, RuleGroup, SignatureMatchMode, SignatureSpec, SpecificityTier,
+    classify_extrema_regions, reconciled_fingerprint_from_rom, validate_classifier_db,
+    AxisDirectionKind, AxisSelector, ClassificationProposal, ConditionGroup, ExtremaRegion,
+    IdentityRequirement, MapClassifierDb, MapCondition, MapRule, RuleGroup, SignatureMatchMode,
+    SignatureSpec, SpecificityTier,
 };
 use crate::mcu_arch::{detect_mcu_arch, McuArch as HardwareMcuArch};
 use crate::rule_distiller_taxonomy::{classify_map_semantic, sanitize_unit, RoleSpec};
@@ -296,16 +297,15 @@ fn family_profile_for_name(fam: &str) -> Option<AnchorProfile> {
 }
 
 fn family_profile_from_fingerprint(bytes: &[u8]) -> Option<AnchorProfile> {
-    let fp = identify_ecu_rom(bytes);
+    let fp = reconciled_fingerprint_from_rom(bytes);
     if fp.identity_status == EcuIdentityStatus::Conflict {
         return None;
     }
     let fam = fp.family.trim();
-    if fam.is_empty() || fam.eq_ignore_ascii_case("Unclassified Binary") {
-        return None;
-    }
-    if let Some(p) = family_profile_for_name(fam) {
-        return Some(p);
+    if !fam.is_empty() && !fam.eq_ignore_ascii_case("Unclassified Binary") {
+        if let Some(p) = family_profile_for_name(fam) {
+            return Some(p);
+        }
     }
     let m = ["BBP-", "EDC16", "EDC15", "MS41", "38770", "0261", "0281"]
         .into_iter()
@@ -327,7 +327,7 @@ fn family_profile_from_fingerprint(bytes: &[u8]) -> Option<AnchorProfile> {
     };
     Some(AnchorProfile {
         tag: m,
-        families: vec![fam.to_string()],
+        families: vec![if fam.is_empty() { m.to_string() } else { fam.to_string() }],
         exclusions: Vec::new(),
         expected_arch: None,
         rom_sizes: Vec::new(),
@@ -1368,8 +1368,8 @@ mod tests {
             ),
             (
                 "Honda PGM-FI / Keihin",
-                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
-                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+                "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin",
+                "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
                 "xdf",
             ),
             (
@@ -1380,7 +1380,7 @@ mod tests {
             ),
             (
                 "BMW MSS54",
-                "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211323002501J469 (US 6MT heated DMTL).bin",
+                "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/211323002501J469_US_6MT_heated_DMTL.bin",
                 "02_CARS/BMW/BMW_E46_M3_MSS54_MSS54HP/hw2801_V4_Complete.xdf",
                 "xdf",
             ),
@@ -1392,26 +1392,26 @@ mod tests {
             ),
             (
                 "Bosch EDC16U34",
-                "02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Octavia 2.0TDI 140HP 03G906021AN  03G906021TC 393521.ori",
+                "02_CARS/VAG_AUDI_VOLKSWAGEN/SKODA_SEAT_TDI_TFSI_ORIGINAL_BINS/Octavia_2.ori",
                 "02_CARS/VAG_AUDI_VOLKSWAGEN/PASSAT_1_9TDI_EDC16U34_WINOLS/PassatMaps.kp",
                 "kp",
             ),
             (
                 "Bosch EDC16U31",
-                "02_CARS/BMW/EDC16_320D_330XD/BMW EDC16.hex",
-                "02_CARS/BMW/EDC16_320D_330XD/BMW EDC16.A2L",
+                "02_CARS/BMW/EDC16_320D_330XD/BMW_EDC16.hex",
+                "02_CARS/BMW/EDC16_320D_330XD/8S9E3383.A2L",
                 "a2l_hex",
             ),
             (
                 "GM P01 (512K)",
-                "02_CARS/MULTI_BRAND_COMMUNITY_TUNES/12212156_1G1YY22G6X5111143.bin",
-                "02_CARS/MULTI_BRAND_COMMUNITY_TUNES/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
+                "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/12212156_1G1YY22G6X5111143.bin",
+                "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
                 "xdf",
             ),
             (
                 "GM P59 (1M)",
-                "02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/2004 5.3L L59 DBW 4L60E 4x4 Flex Fuel 12587603 OS STOCK.bin",
-                "02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/No Password - 12587603_release.xdf",
+                "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2004_5.bin",
+                "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/No Password - 12587603_release.xdf",
                 "xdf",
             ),
         ];

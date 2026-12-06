@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { AxisDef } from '../../../types/kivi';
 import { isAxisRomEditable } from '../../../lib/matrixRom';
 import { useAnimatedPresence } from '../../../hooks/useAnimatedPresence';
+import { useDialogFocusTrap } from '../../../hooks/useDialogFocusTrap';
 import { formatWriteErrorMessage } from '../scalarFlagModel';
 
 interface AxisRescaleDialogProps {
@@ -65,6 +66,9 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
   const [resampleZ, setResampleZ] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const dialogFormRef = useRef<HTMLFormElement>(null);
+
+  useDialogFocusTrap(dialogFormRef, open, onClose, !busy);
 
   useEffect(() => {
     if (!open) return;
@@ -151,7 +155,7 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 p-4 ${
+      className={`kivi-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 ${
         presence.state === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
       }`}
       role="dialog"
@@ -163,8 +167,9 @@ export const AxisRescaleDialog: React.FC<AxisRescaleDialogProps> = ({
       }}
     >
       <form
+        ref={dialogFormRef}
         onSubmit={(e) => void handleSubmit(e)}
-        className={`w-full max-w-lg space-y-3 rounded-2xl kivi-floating-window bg-kiviSurface p-4 text-xs text-kiviInk ${
+        className={`max-h-[90vh] w-full max-w-lg space-y-3 overflow-y-auto rounded-2xl kivi-floating-window bg-kiviSurface p-4 text-xs text-kiviInk ${
           presence.state === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
         }`}
       >

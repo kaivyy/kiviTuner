@@ -138,8 +138,15 @@ fn a2l_rat_func_inversion_linear_form_identical_and_axes() {
 
 #[test]
 fn real_med9_a2l_compu_methods_invert_cleanly() {
-    let path = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_GTI_MK5_MED9_2_0TFSI/Bosch_MED9_1_TFSI_Factory_Definitions.a2l";
-    let bytes = std::fs::read(path).expect(path);
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_or_local() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => return,
+    };
+    let path = kivi_core::corpus_test_support::require_corpus_file(
+        &root,
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_GTI_MK5_MED9_1/Bosch_MED9_1_TFSI_Factory_Definitions.a2l",
+    );
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("cannot read {}: {e}", path.display()));
     let doc = parse_a2l(&String::from_utf8_lossy(&bytes)).expect("parse MED9.1 A2L");
     let rpm = doc
         .conversion_for("nmot_uw_q0p25")

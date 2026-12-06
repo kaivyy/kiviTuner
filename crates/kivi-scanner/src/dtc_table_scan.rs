@@ -65,9 +65,12 @@ fn find_nearby_switch_table(rom: &[u8], code_off: usize, count: usize, code_byte
             continue;
         }
         let window = &rom[pos..pos + count];
-        let small_switches = window.iter().filter(|&&b| b <= 0x0F).count();
+        if let Some(bad) = window.iter().rposition(|&b| b > 0x0F) {
+            pos += bad + 1;
+            continue;
+        }
         let active_cnt = window.iter().filter(|&&b| b != 0).count();
-        if small_switches == count && active_cnt >= 2 && active_cnt < count {
+        if (2..count).contains(&active_cnt) {
             return Some(pos);
         }
         pos += 1;
@@ -76,9 +79,14 @@ fn find_nearby_switch_table(rom: &[u8], code_off: usize, count: usize, code_byte
 }
 
 /// Scans `rom` for DTC uint16 code tables (at least `min_entries` long) in both BE and LE.
+///
+/// Uses an O(N) sliding frequency table over each maximal contiguous run of plausible SAE codes
+/// instead of rescanning failed prefixes word-by-word, preserving bit-exact results.
 pub fn scan_dtc_tables(rom: &[u8], min_entries: usize) -> Vec<DtcTableCandidate> {
     let min_len = min_entries.max(8);
     let mut results = Vec::new();
+    // `is_plausible_p_code` holds only when bits 15..14 are 0, so every word fits in 0..0x4000.
+    let mut freq = vec![0u32; 0x4000];
 
     for big_endian in [true, false] {
         let mut off = 0usize;
@@ -96,46 +104,84 @@ pub fn scan_dtc_tables(rom: &[u8], min_entries: usize) -> Vec<DtcTableCandidate>
                 }
                 count += 1;
             }
-            if count >= min_len {
-                let mut words = Vec::with_capacity(count);
-                let mut distinct_non_zero = Vec::new();
-                for i in 0..count {
-                    let p = off + i * 2;
-                    let w = if big_endian {
-                        u16::from_be_bytes([rom[p], rom[p + 1]])
-                    } else {
-                        u16::from_le_bytes([rom[p], rom[p + 1]])
-                    };
-                    if !distinct_non_zero.contains(&w) {
-                        distinct_non_zero.push(w);
-                    }
-                    words.push(w);
+            if count == 0 {
+                off += 2;
+                continue;
+            }
+            let seg_end = off + count * 2;
+            if count < min_len {
+                off = seg_end;
+                continue;
+            }
+
+            let mut words = Vec::with_capacity(count);
+            let mut distinct = 0usize;
+            for i in 0..count {
+                let p = off + i * 2;
+                let w = if big_endian {
+                    u16::from_be_bytes([rom[p], rom[p + 1]])
+                } else {
+                    u16::from_le_bytes([rom[p], rom[p + 1]])
+                };
+                let slot = &mut freq[w as usize];
+                if *slot == 0 {
+                    distinct += 1;
                 }
-                // Filter constant fills like 0x0101 repeating
-                if distinct_non_zero.len() * 2 >= count {
-                    let switch_off = find_nearby_switch_table(rom, off, count, count * 2);
-                    let entries = words
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, raw)| DtcCodeEntry {
-                            index: i,
-                            raw_code: raw,
-                            formatted_code: format_sae_dtc(raw),
-                            switch_value: switch_off.map(|so| rom[so + i]),
-                        })
-                        .collect();
-                    results.push(DtcTableCandidate {
-                        code_table_offset: off,
-                        big_endian,
-                        entry_count: count,
-                        switch_table_offset: switch_off,
-                        entries,
-                    });
-                    off += count * 2;
-                    continue;
+                *slot += 1;
+                words.push(w);
+            }
+
+            // Every suffix `[k..count)` shares the same `seg_end` termination point and can have
+            // at most `distinct` unique codes, so find the earliest valid suffix in O(count).
+            let mut found_k = None;
+            if distinct * 2 >= min_len {
+                let mut cur_distinct = distinct;
+                for k in 0..=(count - min_len) {
+                    let rem = count - k;
+                    // Filter constant fills like 0x0101 repeating
+                    if cur_distinct * 2 >= rem {
+                        found_k = Some(k);
+                        break;
+                    }
+                    let slot = &mut freq[words[k] as usize];
+                    *slot -= 1;
+                    if *slot == 0 {
+                        cur_distinct -= 1;
+                    }
+                    if cur_distinct * 2 < min_len {
+                        break;
+                    }
                 }
             }
-            off += 2;
+            for &w in &words {
+                freq[w as usize] = 0;
+            }
+
+            if let Some(k) = found_k {
+                let cand_off = off + k * 2;
+                let cand_count = count - k;
+                let switch_off = find_nearby_switch_table(rom, cand_off, cand_count, cand_count * 2);
+                let entries = words[k..]
+                    .iter()
+                    .copied()
+                    .enumerate()
+                    .map(|(i, raw)| DtcCodeEntry {
+                        index: i,
+                        raw_code: raw,
+                        formatted_code: format_sae_dtc(raw),
+                        switch_value: switch_off.map(|so| rom[so + i]),
+                    })
+                    .collect();
+                results.push(DtcTableCandidate {
+                    code_table_offset: cand_off,
+                    big_endian,
+                    entry_count: cand_count,
+                    switch_table_offset: switch_off,
+                    entries,
+                });
+            }
+
+            off = seg_end;
         }
     }
 

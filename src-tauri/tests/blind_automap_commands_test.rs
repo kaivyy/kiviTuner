@@ -6,16 +6,25 @@
 
 use kivituner::commands::blind_automap_inner;
 
-const CBR: &str = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
-const GROM: &str = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin";
+const CBR: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const GROM: &str = "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin";
 
-fn load(p: &str) -> Vec<u8> {
-    std::fs::read(p).unwrap_or_else(|e| panic!("fixture {p}: {e}"))
+fn load_opt(rel: &str) -> Option<Vec<u8>> {
+    match kivi_core::corpus_test_support::resolve_ecu_master_db_or_local() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(root) => {
+            let p = kivi_core::corpus_test_support::require_corpus_file(&root, rel);
+            Some(std::fs::read(&p).unwrap_or_else(|e| panic!("fixture {}: {e}", p.display())))
+        }
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            println!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB not configured");
+            None
+        }
+    }
 }
 
 #[test]
 fn the_command_finds_tables_with_no_definition_file() {
-    let rom = load(CBR);
+    let Some(rom) = load_opt(CBR) else { return; };
     let tables = blind_automap_inner(&rom, None, false, true).expect("scan");
     assert!(!tables.is_empty());
     assert!(tables.len() <= 400, "list must stay browsable, got {}", tables.len());
@@ -24,7 +33,7 @@ fn the_command_finds_tables_with_no_definition_file() {
 
 #[test]
 fn every_table_is_individually_usable() {
-    let rom = load(CBR);
+    let Some(rom) = load_opt(CBR) else { return; };
     let tables = blind_automap_inner(&rom, None, false, true).expect("scan");
     for t in &tables {
         assert!(t.rows >= 1 && t.cols >= 1);
@@ -42,7 +51,7 @@ fn every_table_is_individually_usable() {
 
 #[test]
 fn no_two_tables_share_a_byte() {
-    let rom = load(GROM);
+    let Some(rom) = load_opt(GROM) else { return; };
     let tables = blind_automap_inner(&rom, None, false, true).expect("scan");
     let mut spans: Vec<(usize, usize)> = tables
         .iter()
@@ -68,14 +77,14 @@ fn a_tiny_rom_is_refused_with_a_reason() {
 
 #[test]
 fn an_out_of_range_threshold_is_refused() {
-    let rom = load(GROM);
+    let Some(rom) = load_opt(GROM) else { return; };
     assert!(blind_automap_inner(&rom, Some(1.5), false, true).is_err());
     assert!(blind_automap_inner(&rom, Some(-0.1), false, true).is_err());
 }
 
 #[test]
 fn scanning_does_not_modify_the_rom() {
-    let rom = load(GROM);
+    let Some(rom) = load_opt(GROM) else { return; };
     let before = rom.clone();
     let _ = blind_automap_inner(&rom, None, false, true).expect("scan");
     assert_eq!(rom, before);
@@ -83,7 +92,7 @@ fn scanning_does_not_modify_the_rom() {
 
 #[test]
 fn the_same_rom_always_gives_the_same_tables() {
-    let rom = load(GROM);
+    let Some(rom) = load_opt(GROM) else { return; };
     let a = blind_automap_inner(&rom, None, false, true).expect("scan");
     let b = blind_automap_inner(&rom, None, false, true).expect("scan");
     assert_eq!(a, b);

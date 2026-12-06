@@ -2,6 +2,7 @@ import React from 'react';
 import type { MapDef } from '../../../types/kivi';
 import {
   applyBlindReviewToConfirmation,
+  blindCandidateRowKey,
   countBlindReviews,
   findMatchingBlindReview,
   resolveStoreRomShaCandidates,
@@ -10,6 +11,9 @@ import { isAcceptedClassification } from '../../../lib/ruleMatchingContract';
 import { useMapStore } from '../../../stores/useMapStore';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../../common/EvidenceProvenanceDrawer';
 import { BlindReviewActionControls } from '../../workspace/BlindReviewActionControls';
+import { BlindCandidateMetaRow } from '../../workspace/BlindCandidateMetaRow';
+import { BlindDefinitionDraftPanel } from '../../workspace/BlindDefinitionDraftPanel';
+import { isDesktopApp } from '../../../lib/bridge/romBridge';
 import { blindTableToMapDef, type ClassifiedBlindEntry } from '../calibrationWorkbenchController';
 
 export interface BlindScanTabProps {
@@ -31,7 +35,7 @@ export interface BlindScanTabProps {
   onInfo: (msg: string) => void;
 }
 
-export const BlindScanTab: React.FC<BlindScanTabProps> = ({
+export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   busy,
   includeCurves,
   include8bit,
@@ -49,19 +53,27 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
   onSelectMap,
   onInfo,
 }) => {
-  const [visibleLimit, setVisibleLimit] = React.useState(150);
+  const [visibleLimit, setVisibleLimit] = React.useState(80);
   const [expandedRowKey, setExpandedRowKey] = React.useState<string | null>(null);
   const executionMode = useMapStore((s) => s.executionMode);
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
+  const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
   const hashes = useMapStore((s) => s.hashes);
   const blindReviews = useMapStore((s) => s.blindReviews);
   const romShaCandidates = React.useMemo(
-    () => resolveStoreRomShaCandidates(originalRomData, romData, hashes?.sha256),
-    [originalRomData, romData, hashes?.sha256]
+    () =>
+      resolveStoreRomShaCandidates(
+        originalRomData,
+        romData,
+        hashes?.sha256,
+        baselineRomSha256
+      ),
+    [originalRomData, romData, hashes?.sha256, baselineRomSha256]
   );
   const reviewCounts = React.useMemo(() => countBlindReviews(blindReviews), [blindReviews]);
   const shownResults = blindResults.slice(0, visibleLimit);
+  const seenRowKeys = new Map<string, number>();
 
   return (
   <div className="space-y-3">
@@ -160,8 +172,18 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
         them into structured Map Explorer folders.
       </p>
     ) : (
-      <div className="overflow-x-auto rounded border border-kiviBorder">
-        <table className="w-full text-left text-[11px] tabular-nums">
+      <div className="space-y-2">
+        <BlindDefinitionDraftPanel
+          isDesktop={isDesktopApp()}
+          fallbackEntries={blindResults}
+          romSha256={romShaCandidates?.[0] ?? ''}
+          romSize={romData?.length ?? 0}
+          onNotice={onInfo}
+          onError={onInfo}
+          onLoadDraftMaps={(maps) => onAddMaps(maps, true)}
+        />
+        <div className="overflow-x-auto rounded border border-kiviBorder">
+          <table className="w-full text-left text-[11px] tabular-nums">
           <thead className="bg-kiviSurface text-kiviMuted">
             <tr>
               <th className="px-2 py-1.5">Offset</th>
@@ -185,7 +207,11 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                   ? 'f32'
                   : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
               const dimKind = t.is_curve || t.rows <= 1 ? '1D' : '2D';
-              const rowKey = `${t.address}-${idx}`;
+              const rowKey = blindCandidateRowKey(
+                t,
+                seenRowKeys,
+                entry.canonical_identity?.canonical_key
+              );
               const isProvOpen = expandedRowKey === rowKey;
               return (
               <React.Fragment key={rowKey}>
@@ -224,7 +250,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                         .filter(Boolean)
                         .join(' | ')}
                     >
-                      <span className="rounded border border-red-500/50 bg-red-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-red-400">
+                      <span className="rounded border border-kiviRed/50 bg-kiviRed/10 px-1.5 py-0.5 text-[10px] font-semibold text-kiviRed">
                         Conflict: {entry.classification.role_name}
                       </span>
                       <div className="text-[10px] text-kiviMuted">{t.label}</div>
@@ -241,7 +267,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                         .filter(Boolean)
                         .join(' | ')}
                     >
-                      <span className="rounded border border-amber-500/50 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-400">
+                      <span className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-1.5 py-0.5 text-[10px] font-semibold text-kiviWarn">
                         Ambiguous: {entry.classification.role_name}
                       </span>
                       <div className="text-[10px] text-kiviMuted">{t.label}</div>
@@ -261,6 +287,16 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
                       <MapConfirmationBadge outcome={effectiveConfirmation.outcome} compact />
                     </div>
                   )}
+                  <div className="mt-1">
+                    <BlindCandidateMetaRow
+                      canonicalKey={entry.canonical_identity?.canonical_key}
+                      isColumnMajor={
+                        entry.canonical_identity?.is_column_major ??
+                        entry.structure_diagnostics?.is_column_major
+                      }
+                      majorStrideBits={t.major_stride_bits}
+                    />
+                  </div>
                 </td>
                 <td className="px-2 py-1.5">
                   <div className="flex flex-col gap-1">
@@ -323,10 +359,10 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => setVisibleLimit((n) => n + 200)}
+                onClick={() => setVisibleLimit((n) => n + 80)}
                 className="rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviInk hover:border-kiviAccent"
               >
-                Show +200
+                Show +80
               </button>
               <button
                 type="button"
@@ -338,8 +374,10 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = ({
             </div>
           </div>
         )}
+        </div>
       </div>
     )}
   </div>
   );
-};
+});
+BlindScanTab.displayName = 'BlindScanTab';

@@ -6,7 +6,9 @@ import { APP_VERSION } from '../../lib/updaterBridge';
 import {
   bridgeExportDiagnosticBundle,
   bridgeGetCrashDiagnosticsSummary,
+  bridgeGetProcessHealth,
   type CrashDiagnosticsSummary,
+  type ProcessMemorySnapshot,
 } from '../../lib/bridge/crashDiagnosticsBridge';
 import { downloadTextFile } from '../../lib/exportHelpers';
 import { useUpdateStore } from '../../stores/useUpdateStore';
@@ -36,6 +38,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
 }) => {
   const spec = TOOL_WINDOW_SPECS.about;
   const [diagSummary, setDiagSummary] = useState<CrashDiagnosticsSummary | null>(null);
+  const [procHealth, setProcHealth] = useState<ProcessMemorySnapshot | null>(null);
   const [diagStatus, setDiagStatus] = useState<string | null>(null);
   const [exportingDiag, setExportingDiag] = useState(false);
 
@@ -51,6 +54,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
           setDiagStatus(err instanceof Error ? err.message : String(err));
         }
       });
+    void bridgeGetProcessHealth()
+      .then((res) => {
+        if (!cancelled && res) setProcHealth(res);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -203,6 +211,11 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                   ? `Sanitized crash reports stored: ${diagSummary?.report_count ?? 0} / ${diagSummary?.max_retained_reports ?? 20}`
                   : 'Browser mode: exports sanitized workspace metadata only (no native crash hooks).'}
               </div>
+              {procHealth?.supported && (
+                <div className="text-[10px] text-kiviMuted tabular-nums">
+                  {`Process RSS: ${(procHealth.rss_bytes / (1024 * 1024)).toFixed(1)} MB (${procHealth.thread_count ?? '?'} threads${procHealth.handle_count != null ? `, ${procHealth.handle_count} handles` : procHealth.fd_count != null ? `, ${procHealth.fd_count} fds` : ''})`}
+                </div>
+              )}
             </div>
             <button
               type="button"

@@ -470,7 +470,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
             </div>
           </div>
 
-          <div className="sm:col-span-2">
+          <div className="col-span-full">
             <label htmlFor="mp-unit" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
               Engineering Unit
             </label>
@@ -610,7 +610,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div className="col-span-full">
             <label htmlFor="mp-yvals" className="mb-1 block text-[11px] font-medium text-kiviSecondary">
               Y-Axis Breakpoints (comma-separated, optional)
             </label>
@@ -623,13 +623,13 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
             />
           </div>
 
-          <div className="sm:col-span-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 font-sans text-[11px] text-kiviSecondary tabular-nums">
+          <div className="col-span-full rounded border border-kiviBorder bg-kiviBg px-3 py-2 font-sans text-[11px] text-kiviSecondary tabular-nums">
             Footprint: {parsedRows}x{parsedCols} ({parsedRows * parsedCols} cells, {byteSize * parsedRows * parsedCols} bytes)
             {parsedAddr >= 0 && ` | 0x${parsedAddr.toString(16).toUpperCase()}..0x${endOffset.toString(16).toUpperCase()}`}
           </div>
 
           {(selectedMapConfirmation || compatibilityReport) && (
-            <div className="sm:col-span-2 space-y-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 text-[11px]">
+            <div className="col-span-full space-y-2 rounded border border-kiviBorder bg-kiviBg px-3 py-2 text-[11px]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-semibold text-kiviSecondary">Provenance &amp; Safety:</span>
@@ -645,7 +645,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
                   data-testid="btn-map-props-provenance"
                   aria-expanded={showMapProvenance}
                   onClick={() => setShowMapProvenance((prev) => !prev)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[11px] font-medium text-kiviInk hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent"
                 >
                   <span>{showMapProvenance ? 'Hide Details' : 'Provenance Details'}</span>
                   {showMapProvenance ? (
@@ -657,7 +657,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
               </div>
               {compatibilityReport?.action_matrix.edit_map_values_policy ===
                 'read_only_diagnostic_only' && (
-                <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 text-[10.5px] text-kiviWarn">
+                <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 text-[11px] text-kiviWarn">
                   Diagnostic inspection mode active: edit policy is read_only_diagnostic_only.
                 </div>
               )}
@@ -673,7 +673,7 @@ export const MapPropertiesModal: React.FC<MapPropertiesModalProps> = ({
           )}
 
           {error && (
-            <div className="sm:col-span-2 rounded border border-kiviRed/40 bg-kiviRed/10 px-3 py-2 text-xs text-kiviRed">
+            <div className="col-span-full rounded border border-kiviRed/40 bg-kiviRed/10 px-3 py-2 text-xs text-kiviRed">
               {error}
             </div>
           )}

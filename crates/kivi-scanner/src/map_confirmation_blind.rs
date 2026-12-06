@@ -67,6 +67,16 @@ pub fn build_rule_mcu_index(db: Option<&MapClassifierDb>) -> RuleMcuConstraintIn
     RuleMcuConstraintIndex(index)
 }
 
+/// Minimum composite `quality_score` needed for a candidate inside a decoded
+/// `RomRegionKind::Code` region to avoid immediate DataLayout contradiction.
+/// Even above this floor, `DataLayout` confidence stays capped at `WeakEvidence`
+/// until independent corroboration exists (`BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR`).
+pub const BLIND_MIN_CODE_REGION_QUALITY: f64 = 0.60;
+
+/// Viability floor on unbounded `BlindTable.quality_score` (paired with non-code
+/// region checks and structural cleanliness) before `DataLayout` reaches `Probable`.
+pub const BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR: f64 = 0.70;
+
 fn find_rule_mcu_constraints(db: Option<&MapClassifierDb>, rule_id: &str) -> Vec<McuArch> {
     let Some(classifier_db) = db else {
         return Vec::new();
@@ -279,7 +289,7 @@ pub fn evaluate_blind_table_confirmation_with_rule_index(
         region_kind,
         Some(RomRegionKind::BootVectors | RomRegionKind::BlankErased)
     ) || (region_kind == Some(RomRegionKind::Code)
-        && table.quality_score < 0.60);
+        && table.quality_score < BLIND_MIN_CODE_REGION_QUALITY);
     let is_blank_ff = in_rom
         && (table.raw_max - table.raw_min).abs() < 1e-9
         && (((elem_bytes == 1) && (table.raw_max - 255.0).abs() < 1e-6)
@@ -583,7 +593,8 @@ pub fn evaluate_blind_table_confirmation_with_rule_index(
         }],
         Vec::new(),
         false,
-        if table.quality_score >= 0.70
+        if table.quality_score >= BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR
+            && region_kind != Some(RomRegionKind::Code)
             && !layout_ambiguous
             && !partial_truncated
             && !high_erasure

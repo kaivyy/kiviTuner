@@ -22,10 +22,11 @@ use kivi_scanner::zero_xdf_scan::{
     MapDataBits,
 };
 
-const DB: &str = "/root/ecu_master_database";
-const INDEX: &str = "/root/kiviTuner/docs/migration/PAIRING_INDEX.md";
-
 // ---------------------------------------------------------------------------
+
+fn index_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/migration/PAIRING_INDEX.md")
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Trust {
@@ -41,7 +42,7 @@ struct Pair {
 }
 
 fn load_confirmed() -> Vec<Pair> {
-    let text = std::fs::read_to_string(INDEX).expect("pairing index");
+    let text = std::fs::read_to_string(index_path()).expect("pairing index");
     let mut out = Vec::new();
     let mut inside = false;
     for line in text.lines() {
@@ -94,6 +95,7 @@ struct Oracle {
 }
 
 fn main() {
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     let pairs = load_confirmed();
     let shapes = default_shapes();
 
@@ -103,8 +105,8 @@ fn main() {
 
     // ---- Phase 1 + 2 -----------------------------------------------------
     for p in &pairs {
-        let Ok(rom) = std::fs::read(format!("{DB}/{}", p.binary)) else { continue };
-        let Ok(xdf) = std::fs::read(format!("{DB}/{}", p.definition)) else { continue };
+        let Ok(rom) = std::fs::read(format!("{db}/{}", p.binary)) else { continue };
+        let Ok(xdf) = std::fs::read(format!("{db}/{}", p.definition)) else { continue };
         let xml = String::from_utf8_lossy(&xdf);
         let Ok(parsed) = parse_xdf_xml(&xml) else { continue };
 
@@ -196,7 +198,7 @@ fn main() {
         if rom_cache.contains_key(&rom_name) || !by_rom.contains_key(&rom_name) {
             continue;
         }
-        let Ok(rom) = std::fs::read(format!("{DB}/{}", p.binary)) else { continue };
+        let Ok(rom) = std::fs::read(format!("{db}/{}", p.binary)) else { continue };
         let raw = scan_16bit_tables_auto_endian(&rom, &shapes, 0, rom.len());
         let mut starts: Vec<usize> = raw.iter().map(|t| t.z_address).collect();
         starts.sort_unstable();

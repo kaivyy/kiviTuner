@@ -14,6 +14,7 @@ pub mod bosch_med17_keys;
 pub mod bosch_med17_rsa;
 pub mod bosch_multipoint;
 pub mod continental_mpeg2;
+pub mod diagnostics;
 pub mod gm_pcm;
 pub mod registry;
 pub mod siemens_bmw;

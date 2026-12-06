@@ -152,6 +152,43 @@ unsafe fn resolve<'a, T>(
     })
 }
 
+/// Win32 `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32` (`0x0100 | 0x0800`).
+/// Restricts dependent DLL lookup strictly to the vendor DLL directory and `System32`,
+/// blocking CWD / PATH DLL hijacking.
+pub const SAFE_WINDOWS_LOAD_LIBRARY_FLAGS: u32 = 0x0000_0100 | 0x0000_0800;
+
+/// Validate that a shared-library path is safe to hand to the OS dynamic loader.
+///
+/// Rejects empty paths, non-file targets, parent traversal components (`..`), and
+/// relative paths when `require_absolute` is set (always enforced on Windows).
+pub fn validate_safe_driver_load_path(path: &Path, require_absolute: bool) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("Driver library path must not be empty".to_string());
+    }
+    if require_absolute && !path.is_absolute() {
+        return Err(format!(
+            "Refusing relative J2534 driver path '{}'; require an absolute canonical path",
+            path.display()
+        ));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "Refusing J2534 driver path with parent directory traversal '{}'",
+            path.display()
+        ));
+    }
+    if path.exists() && path.is_dir() {
+        return Err(format!(
+            "Driver path '{}' is a directory, not a shared library",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 impl J2534EntryPoints {
     /// Load a driver and resolve every required entry point.
     ///
@@ -161,16 +198,20 @@ impl J2534EntryPoints {
         let path_ref = path.as_ref();
         let display = path_ref.display().to_string();
 
-        // SAFETY: `Library::new` / `load_with_flags` runs the OS dynamic loader.
-        // On Windows, `LOAD_WITH_ALTERED_SEARCH_PATH` lets sibling vendor DLLs
-        // (e.g. `ftd2xx.dll`) beside the J2534 DLL resolve reliably when an
-        // absolute path is provided, falling back to `Library::new` otherwise.
+        if let Err(reason) = validate_safe_driver_load_path(path_ref, cfg!(target_os = "windows")) {
+            return Err(FfiError::Load {
+                path: display,
+                message: reason,
+            });
+        }
+
+        // SAFETY: `WinLibrary::load_with_flags` runs the OS dynamic loader.
+        // On Windows, `SAFE_WINDOWS_LOAD_LIBRARY_FLAGS` (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+        // LOAD_LIBRARY_SEARCH_SYSTEM32`) requires an absolute path and never falls back to CWD/PATH.
         #[cfg(target_os = "windows")]
         let lib = unsafe {
-            use libloading::os::windows::{Library as WinLibrary, LOAD_WITH_ALTERED_SEARCH_PATH};
-            WinLibrary::load_with_flags(path_ref, LOAD_WITH_ALTERED_SEARCH_PATH)
-                .map(Library::from)
-                .or_else(|_| Library::new(path_ref))
+            use libloading::os::windows::Library as WinLibrary;
+            WinLibrary::load_with_flags(path_ref, SAFE_WINDOWS_LOAD_LIBRARY_FLAGS).map(Library::from)
         }
         .map_err(|e| FfiError::Load {
             path: display,
@@ -467,4 +508,18 @@ fn c_buf_to_string(buf: &[c_char]) -> String {
         .map(|&c| c as u8)
         .collect();
     String::from_utf8_lossy(&bytes).to_string()
+}
+
+#[cfg(test)]
+mod safety_tests {
+    use super::*;
+
+    #[test]
+    fn windows_dll_flags_and_path_validation_block_relative_and_traversal_paths() {
+        assert_eq!(SAFE_WINDOWS_LOAD_LIBRARY_FLAGS, 0x0000_0900);
+        assert!(validate_safe_driver_load_path(Path::new(""), true).is_err());
+        assert!(validate_safe_driver_load_path(Path::new("op20pt64.dll"), true).is_err());
+        assert!(validate_safe_driver_load_path(Path::new("/opt/../evil/op20pt64.dll"), true).is_err());
+        assert!(validate_safe_driver_load_path(Path::new("/opt/tactrix/op20pt64.dll"), true).is_ok());
+    }
 }

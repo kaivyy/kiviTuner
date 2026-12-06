@@ -91,6 +91,8 @@ pub struct RomSessionSummary {
     pub rom_revision: u64,
     #[serde(default)]
     pub maps_revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_sha256: Option<String>,
     pub documents: Vec<RomDocumentSummary>,
 }
 
@@ -106,6 +108,9 @@ pub struct RomDocumentEntry {
     pub project_commits: Vec<Commit>,
     pub savepoints: SavepointManager,
     pub blind_reviews: Vec<BlindCandidateReviewRecord>,
+    pub generated_definition_draft:
+        Option<kivi_scanner::definition_generator::KiviNativeDefinitionDocument>,
+    pub pending_a2l_source: Option<crate::commands::PendingA2lImport>,
 }
 
 pub(crate) struct ActiveDocSlots<'a> {
@@ -117,6 +122,9 @@ pub(crate) struct ActiveDocSlots<'a> {
     pub project_commits: &'a mut Vec<Commit>,
     pub savepoints: &'a mut SavepointManager,
     pub blind_reviews: &'a mut Vec<BlindCandidateReviewRecord>,
+    pub generated_definition_draft:
+        &'a mut Option<kivi_scanner::definition_generator::KiviNativeDefinitionDocument>,
+    pub pending_a2l_source: &'a mut Option<crate::commands::PendingA2lImport>,
 }
 
 #[derive(Default)]
@@ -157,6 +165,8 @@ impl RomDocumentStore {
             project_commits: Vec::new(),
             savepoints: SavepointManager::default(),
             blind_reviews: Vec::new(),
+            generated_definition_draft: None,
+            pending_a2l_source: None,
         });
         self.active_id = Some(id.clone());
         id
@@ -173,6 +183,8 @@ impl RomDocumentStore {
                 entry.project_commits = std::mem::take(active.project_commits);
                 entry.savepoints = std::mem::take(active.savepoints);
                 entry.blind_reviews = std::mem::take(active.blind_reviews);
+                entry.generated_definition_draft = active.generated_definition_draft.take();
+                entry.pending_a2l_source = active.pending_a2l_source.take();
             }
         }
     }
@@ -188,6 +200,8 @@ impl RomDocumentStore {
         *active.project_commits = std::mem::take(&mut entry.project_commits);
         *active.savepoints = std::mem::take(&mut entry.savepoints);
         *active.blind_reviews = std::mem::take(&mut entry.blind_reviews);
+        *active.generated_definition_draft = entry.generated_definition_draft.take();
+        *active.pending_a2l_source = entry.pending_a2l_source.take();
         self.active_id = Some(id.clone());
         id
     }
@@ -201,6 +215,8 @@ impl RomDocumentStore {
         active.project_commits.clear();
         active.savepoints.clear_all();
         active.blind_reviews.clear();
+        *active.generated_definition_draft = None;
+        *active.pending_a2l_source = None;
     }
 }
 

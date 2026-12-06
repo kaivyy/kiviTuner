@@ -12,8 +12,6 @@ use std::path::PathBuf;
 use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 
-const DB: &str = "/root/ecu_master_database";
-
 struct Pair {
     name: &'static str,
     bin: &'static str,
@@ -25,14 +23,14 @@ struct Pair {
 const PAIRS: &[Pair] = &[
     Pair {
         name: "CBR250RR",
-        bin: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-        xdf: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+        bin: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        xdf: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
         cell_endian: Endian::Big,
     },
     Pair {
         name: "BMW_B58",
-        bin: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05_b58o1_original.bin",
-        xdf: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05.xdf",
+        bin: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin",
+        xdf: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05.xdf",
         cell_endian: Endian::Little,
     },
 ];
@@ -55,8 +53,9 @@ fn nearest(sorted: &[usize], a: usize) -> Option<(usize, usize)> {
 }
 
 fn measure(pair: &Pair, snap: bool) -> Option<Stats> {
-    let rom = std::fs::read(PathBuf::from(DB).join(pair.bin)).ok()?;
-    let xdf = std::fs::read(PathBuf::from(DB).join(pair.xdf)).ok()?;
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
+    let rom = std::fs::read(PathBuf::from(&db).join(pair.bin)).ok()?;
+    let xdf = std::fs::read(PathBuf::from(&db).join(pair.xdf)).ok()?;
     let text = String::from_utf8_lossy(&xdf).into_owned();
     let parsed = parse_xdf_xml(&text).ok()?;
 

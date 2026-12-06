@@ -74,6 +74,8 @@ export function useAppRomSyncEffects({
 
   const [isScanning, setIsScanning] = useState<boolean>(false);
   const [scanProgress, setScanProgress] = useState<ScanProgressEvent | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [hasScannedRom, setHasScannedRom] = useState<boolean>(false);
   const [scannerSensitivity, setScannerSensitivity] = useState<
     'strict' | 'balanced' | 'aggressive'
   >('balanced');
@@ -152,6 +154,8 @@ export function useAppRomSyncEffects({
   useEffect(() => {
     setDiffRegions([]);
     setDetectedCandidates([]);
+    setScanError(null);
+    setHasScannedRom(false);
     setWindowCandidates([]);
     setWindowScanError(null);
     setSelectedRange(null);
@@ -196,9 +200,19 @@ export function useAppRomSyncEffects({
     if (selectedMap) useCorrelationStore.getState().setTargetTable(selectedMap.id, selectedMap);
     else useCorrelationStore.getState().setTargetTable(null, null);
   }, [selectedMap]);
+  const lastCorrelateWarnAtRef = useRef(0);
   useEffect(() => {
     if (latestFrame && crosshairSync) {
-      useCorrelationStore.getState().correlateFrame(latestFrame).catch(() => {});
+      useCorrelationStore
+        .getState()
+        .correlateFrame(latestFrame)
+        .catch((err) => {
+          const now = Date.now();
+          if (now - lastCorrelateWarnAtRef.current >= 5000) {
+            lastCorrelateWarnAtRef.current = now;
+            console.warn('[kiviTuner] telemetry frame correlation failed:', err);
+          }
+        });
     }
   }, [latestFrame, crosshairSync]);
   useEffect(() => {
@@ -235,6 +249,10 @@ export function useAppRomSyncEffects({
     setIsScanning,
     scanProgress,
     setScanProgress,
+    scanError,
+    setScanError,
+    hasScannedRom,
+    setHasScannedRom,
     scannerSensitivity,
     setScannerSensitivity,
     detectedCandidates,

@@ -3,9 +3,10 @@ use kivi_scanner::pair_verify::verify_by_content;
 use kivi_scanner::rom_identity::compare_identity;
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 fn main() {
-    let dir = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR";
-    let bin = format!("{dir}/CBR250RR-38770-K64-ND1_BIN.bin");
-    let xdf = format!("{dir}/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf");
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
+    let dir = std::path::Path::new(&db).join("01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR");
+    let bin = dir.join("CBR250RR-38770-K64-ND1_BIN.bin");
+    let xdf = dir.join("CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf");
     let t = std::time::Instant::now();
     let rom = std::fs::read(&bin).unwrap();
     println!("read bin {:?}", t.elapsed());

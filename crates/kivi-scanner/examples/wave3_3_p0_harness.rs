@@ -13,12 +13,10 @@ use kivi_scanner::axis_anchored::axis_anchored_scan;
 use kivi_scanner::blind_automap::default_shapes;
 use kivi_scanner::heuristic_scan::scan_rom_16bit;
 
-const DB: &str = "/root/ecu_master_database";
-
 const ROMS: &[(&str, &str)] = &[
     (
         "CBR250RR",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
     ),
     (
         "BMW_B58",
@@ -139,8 +137,9 @@ fn main() {
     let mut b_total = 0usize;
     let mut c_total = 0usize;
 
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     for (idx, (name, rel)) in ROMS.iter().enumerate() {
-        let path = format!("{DB}/{rel}");
+        let path = format!("{db}/{rel}");
         let Ok(rom) = std::fs::read(&path) else {
             eprintln!("SKIP {name}: cannot read {path}");
             continue;

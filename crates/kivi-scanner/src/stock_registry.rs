@@ -3,7 +3,8 @@
 //! Enables tuning engineers to verify unmodified factory integrity via SHA-256
 //! and match open-source signature packs to elevate blind map discovery.
 
-use crate::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint};
+use crate::ecu_fingerprint::{EcuFingerprint, EcuIdentityStatus};
+use crate::map_classifier::reconciled_fingerprint_from_rom;
 use crate::pattern_search::MaskedSignatureScanner;
 use crate::rom_identity::{extract_rom_tokens, normalise};
 use serde::{Deserialize, Serialize};
@@ -214,7 +215,7 @@ pub fn match_stock_rom_registry(
         .map(|t| t.token)
         .take(24)
         .collect();
-    let fingerprint = identify_ecu_rom(rom);
+    let fingerprint = reconciled_fingerprint_from_rom(rom);
 
     // 1. Exact SHA-256 stock verification
     if let Some(exact) = pack.entries.iter().find(|entry| {
@@ -277,7 +278,9 @@ pub fn match_stock_rom_registry(
         });
     }
 
-    let fp_known = fingerprint.confidence >= 0.5
+    let fp_known = fingerprint.identity_status != EcuIdentityStatus::Conflict
+        && fingerprint.identity_status != EcuIdentityStatus::Unknown
+        && fingerprint.confidence >= 0.5
         && !fingerprint.manufacturer.eq_ignore_ascii_case("Unknown");
 
     // 3. Only run fallback map anchors when BOTH size and detected manufacturer/family agree

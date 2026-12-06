@@ -225,7 +225,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-sync-badge"
             title={`Auto-synced with ${syncPeerCount} group peer(s)`}
-            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
+            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
           >
             Sync: {syncPeerCount}
           </span>
@@ -234,7 +234,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           <span
             data-testid="toolbar-coupled-badge"
             title={`Linked to ${coupledCount} parallel map(s)`}
-            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
+            className="shrink-0 whitespace-nowrap rounded-md border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-0.5 font-sans text-[10px] font-semibold text-kiviAccent"
           >
             Linked: {coupledCount}
           </span>
@@ -488,6 +488,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
       <div className="flex h-7 shrink-0 items-center rounded-lg border border-kiviBorder/60 bg-kiviSurface p-0.5">
         <button
           type="button"
+          aria-label="Copy selection as TSV"
           onClick={onCopyTSV}
           title="Copy selection as TSV [Ctrl+C]"
           className="flex h-6 shrink-0 items-center rounded-md px-1.5 text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
@@ -496,6 +497,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
         </button>
         <button
           type="button"
+          aria-label="Paste TSV"
           disabled={engDisabled}
           onClick={onPasteTSV}
           title="Paste TSV [Ctrl+V]"
@@ -520,6 +522,8 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
           {!is1D && onToggleSliceChart && (
             <button
               type="button"
+              aria-label="Toggle 2D Row Slice Profile Chart"
+              aria-pressed={showSliceChart}
               onClick={onToggleSliceChart}
               title="Toggle 2D Row Slice Profile Chart"
               className={`flex h-6 shrink-0 items-center rounded-md px-1.5 transition-colors ${
@@ -535,6 +539,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
             <>
               <button
                 type="button"
+                aria-pressed={hitTraceEnabled}
                 onClick={onToggleHitTrace}
                 title="Toggle live cell hit-trace dwell overlay"
                 className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] transition-colors ${

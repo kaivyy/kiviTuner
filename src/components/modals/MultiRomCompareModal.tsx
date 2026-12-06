@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Columns, Copy, FolderPlus, X } from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
 import { resolveDisplayAxisLabels } from '../../lib/matrixRom';
 import { useMapStore } from '../../stores/useMapStore';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 
 export interface MultiRomCompareModalProps {
   isOpen: boolean;
@@ -21,18 +22,9 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
   onCopied,
 }) => {
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, onClose]);
+  useDialogFocusTrap(modalCardRef, isOpen, onClose, true);
 
   const romDocuments = useMapStore((s) => s.romDocuments);
   const activeDocId = useMapStore((s) => s.activeDocId);
@@ -177,7 +169,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Multi-ROM Map Comparison (2 to 4 ROMs)"
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 ${
+      className={`kivi-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 ${
         animState === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
       }`}
       onClick={(e) => {
@@ -185,6 +177,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
       }}
     >
       <div
+        ref={modalCardRef}
         className={`flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl kivi-floating-window bg-kiviSurface text-xs text-kiviInk ${
           animState === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
         }`}
@@ -330,9 +323,7 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
                           return (
                             <td
                               key={c}
-                              onClick={() => toggleCell(r, c)}
-                              title={`Active: ${activeVal.toFixed(decimals)} | Donor: ${donorVal.toFixed(decimals)} | Delta: ${delta >= 0 ? '+' : ''}${delta.toFixed(decimals)}`}
-                              className={`cursor-pointer border border-kiviBorder/60 px-2 py-1 transition-colors ${
+                              className={`border border-kiviBorder/60 p-0 transition-colors ${
                                 isSelected
                                   ? 'bg-kiviAccent/25 text-kiviInk ring-2 ring-inset ring-kiviAccent'
                                   : changed
@@ -340,15 +331,24 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
                                     : 'bg-kiviSurface text-kiviMuted hover:bg-kiviElevated'
                               }`}
                             >
-                              <div className="leading-tight font-semibold">
-                                {donorVal.toFixed(decimals)}
-                              </div>
-                              {changed && (
-                                <div className="text-[9px] text-kiviWarn">
-                                  {delta >= 0 ? '+' : ''}
-                                  {delta.toFixed(decimals)}
-                                </div>
-                              )}
+                              <button
+                                type="button"
+                                aria-pressed={isSelected}
+                                aria-label={`Row ${r + 1} column ${c + 1}: donor ${donorVal.toFixed(decimals)}, active ${activeVal.toFixed(decimals)}`}
+                                onClick={() => toggleCell(r, c)}
+                                title={`Active: ${activeVal.toFixed(decimals)} | Donor: ${donorVal.toFixed(decimals)} | Delta: ${delta >= 0 ? '+' : ''}${delta.toFixed(decimals)}`}
+                                className="flex h-full w-full cursor-pointer flex-col items-center justify-center px-2 py-1 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                              >
+                                <span className="leading-tight font-semibold">
+                                  {donorVal.toFixed(decimals)}
+                                </span>
+                                {changed && (
+                                  <span className="text-[9px] text-kiviWarn">
+                                    {delta >= 0 ? '+' : ''}
+                                    {delta.toFixed(decimals)}
+                                  </span>
+                                )}
+                              </button>
                             </td>
                           );
                         })}

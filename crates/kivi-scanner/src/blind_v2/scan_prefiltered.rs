@@ -60,6 +60,7 @@ const U8_CORE_SHAPES: &[(usize, usize)] = &[
     (8, 8),
     (4, 16),
     (16, 4),
+    (4, 10),
     (16, 20),
     (20, 20),
     (12, 10),
@@ -376,6 +377,65 @@ fn build_prefiltered_i32_candidate(
     if ff_erasures * 100 > cells * 35 {
         return None;
     }
+    if rows >= 3 && cols >= 3 {
+        // Reject unanchored 2D windows whose row 0 starts inside partial zero-padding
+        // abutting a sharp non-zero jump (misaligned wrap into preceding zero buffer).
+        let lead_zeros = slice.iter().take_while(|&&v| v == 0).count();
+        if lead_zeros > 0 && lead_zeros < cells && (lead_zeros % cols != 0) {
+            let first_nz_r = lead_zeros / cols;
+            let body_rows = rows.saturating_sub(first_nz_r + 1);
+            let body_col0_nz = (first_nz_r + 1..rows)
+                .filter(|&r| slice[r * cols] != 0)
+                .count();
+            if body_rows > 0 && body_col0_nz * 2 >= body_rows + 1 && first_nz_r + 1 < rows {
+                let nz_row_start = (first_nz_r + 1) * cols;
+                if nz_row_start + cols <= cells {
+                    let row_step: i64 = slice[nz_row_start..nz_row_start + cols]
+                        .windows(2)
+                        .map(|w| (w[1] as i64 - w[0] as i64).abs())
+                        .sum::<i64>()
+                        / (cols - 1).max(1) as i64;
+                    let entry_jump = (slice[lead_zeros] as i64).abs();
+                    if entry_jump >= (row_step * 4).max(32) {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    if rows >= 4 {
+        // Reject unanchored windows straddling a wide interior zero-padding separator (>= 3 rows).
+        if let (Some(first_nz), Some(last_nz)) = (
+            slice.iter().position(|&v| v != 0),
+            slice.iter().rposition(|&v| v != 0),
+        ) {
+            let min_gap = (cols * 3).max(8);
+            let mut zero_run = 0usize;
+            for &v in &slice[first_nz..=last_nz] {
+                if v == 0 {
+                    zero_run += 1;
+                    if zero_run >= min_gap {
+                        return None;
+                    }
+                } else {
+                    zero_run = 0;
+                }
+            }
+        }
+    }
+    if is_signed && elem_bytes == 2 && rows >= 3 && cols >= 2 {
+        // Reject EEPROM/flash boundary fill patterns (e.g. repeated 0x8080 == -32640 or -32768) bleeding into edge rows.
+        let is_fill_edge = |row: &[i32]| -> bool {
+            let cnt = row
+                .iter()
+                .filter(|&&v| v == -32_640 || v == -32_768 || v == 32_767)
+                .count();
+            cnt * 5 >= cols * 4
+        };
+        if is_fill_edge(&slice[..cols]) || is_fill_edge(&slice[(rows - 1) * cols..rows * cols]) {
+            return None;
+        }
+    }
     if rows >= 3 && cols >= 2 {
         let first_row = &slice[..cols];
         let last_row = &slice[(rows - 1) * cols..rows * cols];
@@ -408,7 +468,106 @@ fn build_prefiltered_i32_candidate(
             return None;
         }
     }
+    if rows >= 2 && cols >= 3 && slice.len() >= 16 {
+        // Reject wrapped 1-D constant-step arithmetic axes (v[k+1] - v[k] ~= const != 0 across row wraps).
+        let init_step = slice[1] - slice[0];
+        if init_step != 0 {
+            let mut exact_triples = 0usize;
+            let mut near_triples = 0usize;
+            let triples = slice.len() - 2;
+            for w in slice.windows(3) {
+                let d1 = w[1] - w[0];
+                let d2 = w[2] - w[1];
+                if d1 != 0 && (d1 > 0) == (init_step > 0) {
+                    if d2 == d1 {
+                        exact_triples += 1;
+                        near_triples += 1;
+                    } else if d1.abs() >= 20 && (d2 - d1).abs() * 10 <= d1.abs() {
+                        near_triples += 1;
+                    }
+                }
+            }
+            if exact_triples == triples || (init_step.abs() >= 20 && near_triples * 10 >= triples * 9) {
+                let wrap_match = (1..rows).all(|r| {
+                    let wd = slice[r * cols] - slice[r * cols - 1];
+                    wd != 0
+                        && (wd > 0) == (init_step > 0)
+                        && (wd == init_step
+                            || (init_step.abs() >= 20 && (wd - init_step).abs() * 10 <= init_step.abs()))
+                });
+                if wrap_match {
+                    return None;
+                }
+            }
+        }
+        // Reject smooth 1-D calibration curves reshaped as rows x cols: they preserve C^1 flow across
+        // every row-wrap boundary while accumulating >=3.5x larger column-wise jumps.
+        if rows >= 4 {
+            let mut sum_intra = 0.0f64;
+            let mut intra_cnt = 0usize;
+            for r in 0..rows {
+                let base = r * cols;
+                for c in 0..cols - 1 {
+                    sum_intra += (slice[base + c + 1] as i64 - slice[base + c] as i64).abs() as f64;
+                    intra_cnt += 1;
+                }
+            }
+            let mean_intra = if intra_cnt > 0 { sum_intra / intra_cnt as f64 } else { 0.0 };
+            if mean_intra >= 8.0 {
+                let mut sum_vert = 0.0f64;
+                let mut vert_cnt = 0usize;
+                for r in 0..rows - 1 {
+                    let base = r * cols;
+                    for c in 0..cols {
+                        sum_vert += (slice[base + cols + c] as i64 - slice[base + c] as i64).abs() as f64;
+                        vert_cnt += 1;
+                    }
+                }
+                let mean_vert = if vert_cnt > 0 { sum_vert / vert_cnt as f64 } else { 0.0 };
+                let mut sum_wrap = 0.0f64;
+                let mut sum_kink = 0.0f64;
+                for r in 1..rows {
+                    let b = r * cols;
+                    let d_prev = slice[b - 1] as i64 - slice[b - 2] as i64;
+                    let d_wrap = slice[b] as i64 - slice[b - 1] as i64;
+                    let d_next = slice[b + 1] as i64 - slice[b] as i64;
+                    sum_wrap += d_wrap.abs() as f64;
+                    sum_kink += 0.5 * ((d_wrap - d_prev).abs() + (d_next - d_wrap).abs()) as f64;
+                }
+                let wraps = (rows - 1) as f64;
+                let mean_wrap = sum_wrap / wraps;
+                let mean_kink = sum_kink / wraps;
+                if mean_wrap >= 0.50 * mean_intra
+                    && mean_vert >= 3.5 * mean_intra
+                    && mean_kink <= 0.16 * mean_intra
+                {
+                    return None;
+                }
+            }
+        }
+    }
     if is_signed {
+        if elem_bytes == 2 && rows >= 3 {
+            let mut min_neg = i32::MAX;
+            let mut min_nonneg = i32::MAX;
+            let mut all_neg_on_edge = true;
+            for (idx_c, &v) in slice.iter().enumerate() {
+                if v < 0 {
+                    if v < min_neg {
+                        min_neg = v;
+                    }
+                    let r = idx_c / cols;
+                    if r > 0 && r + 1 < rows {
+                        all_neg_on_edge = false;
+                    }
+                } else if v < min_nonneg {
+                    min_nonneg = v;
+                }
+            }
+            if min_neg == -1 && min_nonneg >= 100 && all_neg_on_edge {
+                return None;
+            }
+        }
         let mut erasures = 0usize;
         for &v in slice {
             if v == 0 || v == -1 {
@@ -430,8 +589,8 @@ fn build_prefiltered_i32_candidate(
     } else {
         1.0
     };
-    let area_w = (cells as f64).powf(0.55);
-    let score = align_b * area_w * ac * (1.0 - gc).max(0.1) / (mdsd + 0.05);
+    let area_w = (cells as f64).powf(0.75) * 0.48;
+    let score = align_b * area_w * ac * (1.0 - gc).max(0.1).powf(1.5) / (mdsd + 0.10);
     let fine_obj = mdsd + 0.30 * gc - 0.15 * ac;
 
     Some((
@@ -595,10 +754,12 @@ fn snap_accepted_i32_candidate(
         let d_body = median_f64(&mut row_means[1..]);
         if d01 > 2.5 * d_body.max(1.0) {
             let next_c = cur_cell + cols;
-            if let Some((new_c, _)) = evaluate_i32_cell_at(idx, p, next_c) {
-                if new_c.smoothness <= cur_cand.smoothness * 0.90 {
-                    cur_cell = next_c;
-                    cur_cand = new_c;
+            if next_c <= p.max_cells {
+                if let Some((new_c, _)) = evaluate_i32_cell_at(idx, p, next_c) {
+                    if new_c.smoothness <= cur_cand.smoothness * 0.90 {
+                        cur_cell = next_c;
+                        cur_cand = new_c;
+                    }
                 }
             }
         }
@@ -697,13 +858,26 @@ fn scan_int_index_shape(
             continue;
         }
 
-        // Strict single coarse probe: only refine neighborhood if this coarse spot resembles a table.
-        if !idx.check_rows_fast(cell, rows, cols, max_avg_step)
-            || (is_signed && !idx.has_any_neg(cell, total_cells))
-            || idx
+        // Strict single coarse probe: refine neighborhood if this coarse spot resembles a table,
+        // or if rows 0..3 passed and only the trailing row spilled over the table end edge.
+        let fast_rows_ok = idx.check_rows_fast(cell, rows, cols, max_avg_step)
+            && (!is_signed || idx.has_any_neg(cell, total_cells));
+        let coarse_ok = fast_rows_ok
+            && (idx
                 .ac_and_mdsd(cell, rows, cols, min_var * 0.75, min_ac * 0.85, max_mdsd * 1.12)
-                .is_none()
-        {
+                .is_some()
+                || (rows >= 4
+                    && idx
+                        .ac_and_mdsd(
+                            cell,
+                            rows - 1,
+                            cols,
+                            min_var * 0.65,
+                            min_ac * 0.75,
+                            max_mdsd * 1.25,
+                        )
+                        .is_some()));
+        if !coarse_ok {
             cell += stride;
             continue;
         }
@@ -719,6 +893,20 @@ fn scan_int_index_shape(
                 };
                 if replace {
                     best_hit = Some((fine, cand, fine_obj));
+                }
+            }
+        }
+        // If best hit sits on the upper edge of the fine window, hill-climb up to +stride cells
+        // so true table start aligned just past hi_fine is not jumped over by hit_skip.
+        if let Some((bf, _, _)) = best_hit {
+            if bf == hi_fine && hi_fine < max_cells {
+                let ext_hi = (hi_fine + stride).min(max_cells);
+                for fine in (hi_fine + 1)..=ext_hi {
+                    if let Some((cand, fine_obj)) = evaluate_i32_cell_at(idx, &params, fine) {
+                        if best_hit.as_ref().is_some_and(|(_, _, prev_obj)| fine_obj < *prev_obj) {
+                            best_hit = Some((fine, cand, fine_obj));
+                        }
+                    }
                 }
             }
         }

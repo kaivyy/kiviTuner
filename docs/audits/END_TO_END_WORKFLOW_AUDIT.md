@@ -1,6 +1,6 @@
 # kiviTuner End-to-End Workflow Audit (Section 5 Journeys 1–10) — v0.1.7
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
 - **Methodology:** Traces Section 5 Journeys `1`–`10` verbatim across `UI -> React Store -> Hook -> TS Bridge -> Tauri IPC -> Rust Domain -> Storage/Hardware/Export`, separating live `HEAD 8ff4b71` execution from unit/mock suites and historical corpus runs `[Historical @ 3ed1c8d]`.
 - **Evidence Scale (Section 7 Verbatim):** `L0` UI/doc claim | `L1` Source impl | `L2` App integration | `L3` Automated & E2E verified | `L4` Physical hardware / independent external validation.
 

@@ -158,6 +158,17 @@ fn non_blank_ranges(rom: &[u8]) -> Vec<(usize, usize)> {
 }
 
 #[inline]
+pub(super) fn is_narrow_unanchored_tier1(c: &BlindV2Candidate) -> bool {
+    !c.is_curve
+        && detector_tier(&c.detection_source) == 1
+        && c.x_axis.is_none()
+        && c.y_axis.is_none()
+        && (c.rows > c.cols.saturating_mul(3)
+            || (c.cols <= 3 && c.rows >= 8)
+            || (c.cols == 4 && c.rows >= 10))
+}
+
+#[inline]
 fn detector_tier(src: &str) -> u8 {
     if src.starts_with("denso_sh_descriptor")
         || src.starts_with("denso_rh850_descriptor")
@@ -718,9 +729,16 @@ fn populate_structural_diagnostics(rom: &[u8], cands: &mut [BlindV2Candidate]) {
 }
 
 fn nms_2d_candidates(mut all_2d: Vec<BlindV2Candidate>, rom_len: usize) -> (Vec<BlindV2Candidate>, Vec<bool>) {
+    let nms_tier = |c: &BlindV2Candidate| -> u8 {
+        if is_narrow_unanchored_tier1(c) {
+            0
+        } else {
+            detector_tier(&c.detection_source)
+        }
+    };
     all_2d.sort_by(|a, b| {
-        detector_tier(&b.detection_source)
-            .cmp(&detector_tier(&a.detection_source))
+        nms_tier(b)
+            .cmp(&nms_tier(a))
             .then_with(|| (!a.is_flat).cmp(&(!b.is_flat)))
             .then_with(|| b.quality_score.total_cmp(&a.quality_score))
             .then_with(|| a.address.cmp(&b.address))
@@ -825,7 +843,7 @@ pub fn blind_discover_v2_with_context(
     // preserves 100% of Tier-3 1D curves in ~10x less time.
     let rh850_2d = scan_denso_rh850_le_descriptors_v2(rom, opts);
     if rh850_2d.len() >= 24 {
-        let (mut kept_rh, mut occ_rh) = nms_2d_candidates(rh850_2d, rom.len());
+        let (mut kept_rh, mut occ_rh) = nms_2d_candidates(rh850_2d.clone(), rom.len());
         let rh850_1d = scan_oem_structs::scan_denso_rh850_le_curves_v2(
             rom,
             opts.include_8bit,
@@ -873,7 +891,7 @@ pub fn blind_discover_v2_with_context(
     let denso_sh_2d = scan_denso_sh_descriptors_v2(rom, opts);
     let is_denso_sh_oem = denso_sh_2d.len() >= 16;
     all_2d.extend(denso_sh_2d);
-    all_2d.extend(scan_denso_rh850_le_descriptors_v2(rom, opts));
+    all_2d.extend(rh850_2d);
     all_2d.extend(scan_bosch_siemens_structs(rom, kept_ranges, opts));
     all_2d.extend(scan_pointer_stride_tables_with_virtual(
         rom,
@@ -1017,14 +1035,10 @@ pub fn blind_discover_v2_with_context(
             opts.include_8bit,
             opts.include_32bit,
         );
-        // Prune narrow unanchored Tier-1 2D false strips (e.g. 17x3 slices) superseded by
-        // Tier-2 axis-anchored 1-D curves.
+        // Prune narrow unanchored Tier-1 2D false strips (e.g. 17x3 / 16x4 slices) superseded by
+        // discovered 1-D calibration curves.
         kept_2d.retain(|t| {
-            let is_narrow_tier1 = detector_tier(&t.detection_source) == 1
-                && t.x_axis.is_none()
-                && t.y_axis.is_none()
-                && (t.rows > t.cols.saturating_mul(4) || t.cols <= 4);
-            if !is_narrow_tier1 {
+            if !is_narrow_unanchored_tier1(t) {
                 return true;
             }
             let ts = t.address;
@@ -1038,7 +1052,7 @@ pub fn blind_discover_v2_with_context(
                 t.diagnostics.minor_stride_bits,
             );
             !curves.iter().any(|c| {
-                if !c.detection_source.starts_with("axis_anchored_1d") {
+                if c.is_flat {
                     return false;
                 }
                 let cs = c.address;

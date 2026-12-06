@@ -25,6 +25,7 @@ use kivi_scanner::map_confirmation::{
     evaluate_xdf_workspace_confirmations, BlindTableConfirmationContext,
     DefinitionConfirmationContext, DefinitionMapItemSpec, MapConfirmationOutcome,
     PeerRomAddressSource, RomXrefEvidenceClass, XrefEvaluationContext,
+    BLIND_MIN_CODE_REGION_QUALITY, BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR,
 };
 use kivi_scanner::mcu_arch::{detect_mcu_arch, McuArch, McuArchReport};
 use kivi_scanner::mcu_verification::{
@@ -575,6 +576,68 @@ fn m1_to_m10_decision_table_and_per_map_failure_isolation() {
     let (m8_rep, _) = evaluate_blind_table_confirmation(&tbl, Some(&ambig_cls), &bctx);
     assert_eq!(m8_rep.outcome, MapConfirmationOutcome::Ambiguous);
     assert_eq!(m8_rep.decision_rule_id, "M8_SEMANTIC_AMBIGUITY");
+
+    // Verify quality_score viability floors and Code-region DataLayout WeakEvidence cap.
+    assert!((BLIND_MIN_CODE_REGION_QUALITY - 0.60).abs() < f64::EPSILON);
+    assert!((BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR - 0.70).abs() < f64::EPSILON);
+    let mut rmm_cal = empty_rom_map(0x4_0000);
+    rmm_cal.regions.iter_mut().for_each(|reg| {
+        if reg.start <= 0x1_8080 && reg.end >= 0x1_8000 {
+            reg.kind = RomRegionKind::Calibration;
+        }
+    });
+    rmm_cal.blocks.iter_mut().for_each(|blk| {
+        if blk.offset < 0x1_8080 && blk.offset + blk.size > 0x1_8000 {
+            blk.kind = RomRegionKind::Calibration;
+        }
+    });
+    let mut rmm_code = rmm_cal.clone();
+    rmm_code.regions.iter_mut().for_each(|reg| {
+        if reg.start <= 0x1_8080 && reg.end >= 0x1_8000 {
+            reg.kind = RomRegionKind::Code;
+        }
+    });
+    rmm_code.blocks.iter_mut().for_each(|blk| {
+        if blk.offset < 0x1_8080 && blk.offset + blk.size > 0x1_8000 {
+            blk.kind = RomRegionKind::Code;
+        }
+    });
+    let mut tbl_high_q = sample_blind_table(0x1_8000);
+    tbl_high_q.quality_score = 1.25;
+    let bctx_cal = BlindTableConfirmationContext {
+        rom_memory_map: &rmm_cal,
+        ..bctx
+    };
+    let (cal_ok_rep, _) = evaluate_blind_table_confirmation(&tbl_high_q, None, &bctx_cal);
+    assert_eq!(
+        cal_ok_rep
+            .confidence_profile
+            .state_of(ConfidenceDimension::DataLayout),
+        DimensionConfidence::Probable,
+        "Calibration region blind candidate above BLIND_PROBABLE_LAYOUT_QUALITY_FLOOR should reach Probable"
+    );
+    let bctx_code = BlindTableConfirmationContext {
+        rom_memory_map: &rmm_code,
+        ..bctx
+    };
+    let (code_cap_rep, _) = evaluate_blind_table_confirmation(&tbl_high_q, None, &bctx_code);
+    assert_eq!(
+        code_cap_rep
+            .confidence_profile
+            .state_of(ConfidenceDimension::DataLayout),
+        DimensionConfidence::WeakEvidence,
+        "Code region blind candidate must stay WeakEvidence even when quality_score >= 0.70"
+    );
+
+    tbl_high_q.quality_score = 0.45;
+    let (code_bad_rep, _) = evaluate_blind_table_confirmation(&tbl_high_q, None, &bctx_code);
+    assert_eq!(
+        code_bad_rep
+            .confidence_profile
+            .state_of(ConfidenceDimension::DataLayout),
+        DimensionConfidence::Contradicted,
+        "Code region blind candidate below BLIND_MIN_CODE_REGION_QUALITY must be Contradicted"
+    );
 }
 
 #[test]
@@ -787,7 +850,7 @@ fn real_corpus_blind_v3_and_definition_confirmations_are_honest() {
     // 1. K61-601 Honda Beat Pop: blind_v3 must produce confirmation reports for every table,
     //    keep MCU unknown (TriCore FP rejected), and never mint false ConfirmedMatch without Tier A/B corroboration.
     let k61_path =
-        db.join("01_MOTORCYCLES/HONDA/SCOOTER_BEAT_SCOOPY_VARIO_PCX/BEAT POP K61-601.bin");
+        db.join("01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_BEAT_POP_K61_30400-K61-601_256KB_ORI.bin");
     if k61_path.exists() {
         let rom = std::fs::read(&k61_path).unwrap();
         let rep = discover_blind_v3(&rom, &BlindV3ScanOptions::default());
@@ -903,8 +966,8 @@ fn real_corpus_blind_v3_and_definition_confirmations_are_honest() {
     }
 
     // 4. VW Golf 5 R32 022906032CE A2L (DS-20): TierB ExactVerifiedMatch yields valid ConfirmedMatch maps
-    let vw_bin = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf 5 3.2 VR6 260HP 022906032CE 0261208468 377419.ori");
-    let vw_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");
+    let vw_bin = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW_Golf_5_3.ori");
+    let vw_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L");
     if vw_bin.exists() && vw_a2l.exists() {
         let rom = std::fs::read(&vw_bin).unwrap();
         let text = String::from_utf8_lossy(&std::fs::read(&vw_a2l).unwrap()).into_owned();

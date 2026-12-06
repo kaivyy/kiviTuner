@@ -7,7 +7,7 @@ use super::AppState;
 use kivi_core::hash::BinaryHashes;
 use kivi_core::types::{DType, Endian};
 use kivi_defs::ecu_ini::{export_ecu_ini, parse_ecu_ini};
-use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml_for_rom};
+use kivi_defs::ecu_xml::{export_ecu_xml, parse_ecu_xml_for_rom, parse_ecu_xml_from_path};
 use kivi_defs::model::{
     AxisDef, AxisProvenance, AxisSource, Definitions, MapDef, MapKind, Scaling,
 };
@@ -137,7 +137,11 @@ pub struct SgoBlockInput {
 }
 
 fn commit_maps_if_requested(
-    maps: &mut [MapDef],
+    maps: &mut Vec<MapDef>,
+    source_id: &str,
+    source_name: &str,
+    source_format: &str,
+    raw_bytes: &[u8],
     load_into_workspace: bool,
     state: &AppState,
 ) -> Result<Option<BinaryHashes>, String> {
@@ -151,11 +155,54 @@ fn commit_maps_if_requested(
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-        *maps_guard = maps.to_vec();
+        let sha = kivi_scanner::confidence_provenance::sha256_hex(raw_bytes);
+        let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+            source_id,
+            source_name,
+            source_format,
+            Some(sha),
+            true,
+        );
+        let reconciled = super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
+            maps.clone(),
+            meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+        );
+        *maps_guard = reconciled.maps;
         *xdf_defs_guard = None;
         state.bump_maps();
     }
     Ok(hashes)
+}
+
+fn commit_definitions_if_requested(
+    defs: &mut Definitions,
+    source_prefix: &str,
+    source_name: &str,
+    source_format: &str,
+    raw_bytes: &[u8],
+    load_into_workspace: bool,
+    state: &AppState,
+) -> Result<(), String> {
+    let sha = kivi_scanner::confidence_provenance::sha256_hex(raw_bytes);
+    let source_id = format!("{source_prefix}:{}", &sha[..12.min(sha.len())]);
+    let mut flat = kivi_defs::xdf::definitions_to_workspace_maps(defs);
+    commit_maps_if_requested(
+        &mut flat,
+        &source_id,
+        source_name,
+        source_format,
+        raw_bytes,
+        load_into_workspace,
+        state,
+    )?;
+    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+    if let Some(mem) = mem_guard.as_ref() {
+        hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
+    Ok(())
 }
 
 pub fn parse_ecu_xml_inner(
@@ -168,7 +215,54 @@ pub fn parse_ecu_xml_inner(
         g.as_ref().map(|m| m.as_slice().to_vec())
     };
     let mut res = parse_ecu_xml_for_rom(xml, rom_opt.as_deref())?;
-    commit_maps_if_requested(&mut res.definitions.maps, load_into_workspace, state)?;
+    commit_definitions_if_requested(
+        &mut res.definitions,
+        "ecu_xml",
+        if res.rom_id.trim().is_empty() {
+            "ECU XML"
+        } else {
+            res.rom_id.as_str()
+        },
+        "ecu_xml",
+        xml.as_bytes(),
+        load_into_workspace,
+        state,
+    )?;
+    Ok(DefinitionImportSummary {
+        format: "ecu_xml".to_string(),
+        label: res.rom_id,
+        table_count: res.definitions.maps.len(),
+        constant_count: res.definitions.constants.len(),
+        flag_count: res.definitions.flags.len(),
+        maps: res.definitions.maps,
+        warnings: res.warnings,
+    })
+}
+
+pub fn parse_ecu_xml_from_path_inner(
+    path: &std::path::Path,
+    load_into_workspace: bool,
+    state: &AppState,
+) -> Result<DefinitionImportSummary, String> {
+    let rom_opt = {
+        let g = super::lock_or_err(&state.memory, "memory")?;
+        g.as_ref().map(|m| m.as_slice().to_vec())
+    };
+    let mut res = parse_ecu_xml_from_path(path, rom_opt.as_deref())?;
+    let raw_bytes = std::fs::read(path).unwrap_or_default();
+    let label = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| res.rom_id.clone());
+    commit_definitions_if_requested(
+        &mut res.definitions,
+        "ecu_xml",
+        &label,
+        "ecu_xml",
+        &raw_bytes,
+        load_into_workspace,
+        state,
+    )?;
     Ok(DefinitionImportSummary {
         format: "ecu_xml".to_string(),
         label: res.rom_id,
@@ -221,7 +315,19 @@ pub fn parse_ecu_ini_inner(
     let refs: Vec<&str> = active_defines.iter().map(String::as_str).collect();
     let parsed = parse_ecu_ini(ini, &refs);
     let mut defs = parsed.to_definitions();
-    commit_maps_if_requested(&mut defs.maps, load_into_workspace, state)?;
+    commit_definitions_if_requested(
+        &mut defs,
+        "ecu_ini",
+        if parsed.signature.trim().is_empty() {
+            "ECU INI"
+        } else {
+            parsed.signature.as_str()
+        },
+        "ecu_ini",
+        ini.as_bytes(),
+        load_into_workspace,
+        state,
+    )?;
     Ok(EcuIniSummary {
         signature: parsed.signature,
         query_command: parsed.query_command,
@@ -258,14 +364,27 @@ pub fn parse_kp_file_inner(
     match parse_kp_any(data)? {
         KpParsedAny::Binary(bin) => {
             let mut defs = bin.to_definitions();
-            commit_maps_if_requested(&mut defs.maps, load_into_workspace, state)?;
+            let label = if bin.project_name.is_empty() {
+                bin.filename
+            } else {
+                bin.project_name
+            };
+            commit_definitions_if_requested(
+                &mut defs,
+                "kp_binary",
+                if label.trim().is_empty() {
+                    "KP Map Pack"
+                } else {
+                    label.as_str()
+                },
+                "kp_binary",
+                data,
+                load_into_workspace,
+                state,
+            )?;
             Ok(DefinitionImportSummary {
                 format: "kp_binary".to_string(),
-                label: if bin.project_name.is_empty() {
-                    bin.filename
-                } else {
-                    bin.project_name
-                },
+                label,
                 table_count: defs.maps.len(),
                 constant_count: defs.constants.len(),
                 flag_count: defs.flags.len(),
@@ -300,7 +419,17 @@ pub fn parse_kp_file_inner(
                     ..Default::default()
                 })
                 .collect();
-            commit_maps_if_requested(&mut maps, load_into_workspace, state)?;
+            let sha = kivi_scanner::confidence_provenance::sha256_hex(data);
+            let source_id = format!("kp_text:{}", &sha[..12.min(sha.len())]);
+            commit_maps_if_requested(
+                &mut maps,
+                &source_id,
+                pack.declared_ecu.as_deref().unwrap_or("KP Map Pack"),
+                "kp_text",
+                data,
+                load_into_workspace,
+                state,
+            )?;
             Ok(DefinitionImportSummary {
                 format: "kp_text".to_string(),
                 label: pack.declared_ecu.unwrap_or_else(|| "KP Map Pack".to_string()),
@@ -518,8 +647,26 @@ pub fn import_ols_project_inner(
         }
     }
 
-    let mut maps = ols_project_to_definitions(&proj).maps;
-    let rom_hashes = commit_maps_if_requested(&mut maps, load_maps, state)?;
+    let mut defs = ols_project_to_definitions(&proj);
+    let label = if proj.metadata.model.trim().is_empty() {
+        "OLS Project".to_string()
+    } else {
+        proj.metadata.model.clone()
+    };
+    commit_definitions_if_requested(
+        &mut defs,
+        "ols",
+        &label,
+        "ols",
+        data,
+        load_maps,
+        state,
+    )?;
+    let rom_hashes = {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        mem_guard.as_ref().map(|m| m.hashes().clone())
+    };
+    let maps = kivi_defs::xdf::definitions_to_workspace_maps(&defs);
     let loaded_rom_len = {
         let mem_guard = super::lock_or_err(&state.memory, "memory")?;
         mem_guard.as_ref().map(|m| m.len())

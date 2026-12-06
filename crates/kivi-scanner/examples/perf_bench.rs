@@ -1,4 +1,3 @@
-use std::path::Path;
 use std::time::Instant;
 
 use kivi_core::types::{DType, Endian};
@@ -81,12 +80,9 @@ fn main() {
     }
     let sim_ms = t2.elapsed().as_secs_f64() * 1000.0 / sim_iters as f64;
 
-    // 4. Real 3 MB S58 XDF Parse throughput (if available)
-    let xdf_path = Path::new(
-        "/root/repos/map/mgflasher-map-packs/XDFs/S58/v7.3.3/MetricUnits/F4C9G595B_5c64-010_100_005_v7.3.3.MetricUnits.xdf",
-    );
-    let xdf_ms = if xdf_path.exists() {
-        let raw = std::fs::read(xdf_path).expect("read xdf");
+    // 4. Real 3 MB S58 XDF Parse throughput (if available via KIVI_S58_XDF_PATH)
+    let xdf_ms = if let Some(xdf_path) = std::env::var_os("KIVI_S58_XDF_PATH").map(std::path::PathBuf::from).filter(|p| p.exists()) {
+        let raw = std::fs::read(&xdf_path).expect("read xdf");
         let t4 = Instant::now();
         let defs = parse_xdf_full_bytes(&raw).expect("parse xdf");
         let el = t4.elapsed().as_secs_f64() * 1000.0;

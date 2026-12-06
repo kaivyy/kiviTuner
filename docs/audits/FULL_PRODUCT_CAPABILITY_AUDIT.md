@@ -1,7 +1,7 @@
 # kiviTuner — Full Product Capability, Feature Integration & End-to-End Audit (`v0.1.7`)
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, tag `v0.1.7`)
-- **Read-Only Corpus Baseline:** `/root/ecu_master_database` (`HEAD` @ `84a25f59ed431d2eca295e4ec9bb798fda27328c`, `17,627` manifest entries; `0` modified files)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, tag `v0.1.7`)
+- **Read-Only Corpus Baseline:** `$ECU_MASTER_DB` (`HEAD` @ `84a25f59ed431d2eca295e4ec9bb798fda27328c`, `17,627` manifest entries; `0` modified files)
 - **Audit Scope:** Read-only code, IPC, domain, UI, performance, corpus, and platform audit (`0` source code, test, manifest, config, CI, or corpus modifications; only new deliverables under `docs/audits/`).
 - **Evidence Scale (Section 7):** `L0` UI/doc claim | `L1` Source implementation | `L2` Application integration | `L3` Automated & E2E verified | `L4` Real hardware / independent external evidence.
 
@@ -35,7 +35,7 @@ Its **live vehicle/bench hardware features remain unvalidated on real ECUs (`L0`
 
 ## 3. Complete Feature Inventory
 
-A complete **82-row inventory** spanning Areas **A–O** (with backend/frontend/Tauri status, test coverage, dual `L0`–`L4` evidence levels, and strict Deliverable A enums) is maintained in [FEATURE_INVENTORY.md](file:///root/kiviTuner/docs/audits/FEATURE_INVENTORY.md):
+A complete **82-row inventory** spanning Areas **A–O** (with backend/frontend/Tauri status, test coverage, dual `L0`–`L4` evidence levels, and strict Deliverable A enums) is maintained in [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md):
 
 | Status Token (Deliverable A) | Count | Representative Domains |
 |---|---:|---|
@@ -73,7 +73,7 @@ A complete **82-row inventory** spanning Areas **A–O** (with backend/frontend/
 
 ## 6. Disconnected or Unused Capabilities
 
-Detailed end-to-end tracing across `306` Tauri handlers, `337` bridge exports, and `14` Rust crates (full list in [FEATURE_INTEGRATION_MATRIX.md](file:///root/kiviTuner/docs/audits/FEATURE_INTEGRATION_MATRIX.md)) identified:
+Detailed end-to-end tracing across `306` Tauri handlers, `337` bridge exports, and `14` Rust crates (full list in [FEATURE_INTEGRATION_MATRIX.md](FEATURE_INTEGRATION_MATRIX.md)) identified:
 - **`18` Zero-Caller Registered Tauri Commands (`288 / 306` active):**
   - `8` genuinely disconnected implemented features (`build_xcp_session_frames_cmd`, `inspect_live_emulator_trace_cmd`, `parse_onboard_flash_log_cmd`, `export_ecu_xml_cmd`, `gm_e92_rle_compress`, `gm_e92_rle_decompress`, `pack_sgo_container_cmd`, `pack_frf_odx_cmd`).
   - `1` deliberately safety-gated write primitive (`ostrich_write_range_cmd` at `ecu_tools.rs:734`).
@@ -90,20 +90,20 @@ Detailed end-to-end tracing across `306` Tauri handlers, `337` bridge exports, a
 - **`4` P3 Defects:** `AUD-P3-01` (`WorkspaceViewport.tsx:379` `Active:` long-name truncation), `AUD-P3-02` (No `std::panic::set_hook` crash dump), `AUD-P3-03` (`kivituner-setup:2548` stale `0.1.4` preview log + clippy/fmt backlog), `AUD-P3-04` (Unexposed `??` wildcard / `bcb` / `FloatMap`).
 - **`3` INFO Boundaries:** `AUD-INFO-01` (`0/17` physical HW targets & `0/12` Seed-Key live checks), `AUD-INFO-02` (Native Win/macOS UI runtime & signing unexecuted here + `macos-x64` CI skips `cargo test`), `AUD-INFO-03` (Read-only A2L/DAMOS/PHF/ADX & simplified VBF).
 
-Full 10-field records are in [REMAINING_GAPS_AND_PRIORITIES.md](file:///root/kiviTuner/docs/audits/REMAINING_GAPS_AND_PRIORITIES.md).
+Full 10-field records are in [REMAINING_GAPS_AND_PRIORITIES.md](REMAINING_GAPS_AND_PRIORITIES.md).
 
 ---
 
 ## 8. Hardware and Platform Limitations
 
 - **Zero Physical Hardware Validation (`AUD-INFO-01`):** Every target in `crates/kivi-flashing/src/hardware_matrix.rs` (`17 / 17`) carries `ExperimentalUntested`, and all `12 / 12` registered Seed-Key providers carry `verified_for_live_hardware: false` (fail-closed before physical `0x27` TX; `0` Honda Shindengen signatures in vault; `vag_sa2` has `2/2` MIT synthetic KAT vectors only). Real J2534 DLLs, Tactrix OpenPort 2.0, K-Line FTDI, ELM327, SocketCAN, DoIP, Ostrich 2.0, and live vehicle buses have never been connected to this software (`L0` hardware).
-- **Platform Matrix Summary ([PLATFORM_COMPATIBILITY_MATRIX.md](file:///root/kiviTuner/docs/audits/PLATFORM_COMPATIBILITY_MATRIX.md)):** Linux Vite/Chromium UI (`6` viewports, `12/12` GUI E2E) and Linux setup checks passed locally; CI `build-desktop.yml` (`47381769897`, `47381789254`, `8/8` success) compiled all `10` `v0.1.7` assets (`.exe` x64+x86 incl. bundled 32-bit `kivi-j2534-bridge-x86.exe`, `.deb`, `.rpm`, `.AppImage`, `arm64`/`x64` `.dmg`+`.app.tar.gz`, `SHA256SUMS.txt`). Native Windows `WebView2` (`--update --wait-pid` relaunch, custom HTML scrollbar, unsigned SmartScreen) and macOS `WKWebView` / notarization remain unexecuted locally (`L0` native OS runtime; `macos-x64` CI also skips `cargo test` at `build-desktop.yml:174`).
+- **Platform Matrix Summary ([PLATFORM_COMPATIBILITY_MATRIX.md](PLATFORM_COMPATIBILITY_MATRIX.md)):** Linux Vite/Chromium UI (`6` viewports, `12/12` GUI E2E) and Linux setup checks passed locally; CI `build-desktop.yml` (`47381769897`, `47381789254`, `8/8` success) compiled all `10` `v0.1.7` assets (`.exe` x64+x86 incl. bundled 32-bit `kivi-j2534-bridge-x86.exe`, `.deb`, `.rpm`, `.AppImage`, `arm64`/`x64` `.dmg`+`.app.tar.gz`, `SHA256SUMS.txt`). Native Windows `WebView2` (`--update --wait-pid` relaunch, custom HTML scrollbar, unsigned SmartScreen) and macOS `WKWebView` / notarization remain unexecuted locally (`L0` native OS runtime; `macos-x64` CI also skips `cargo test` at `build-desktop.yml:174`).
 
 ---
 
 ## 9. Performance Findings (`stage9` `--release` on `HEAD 8ff4b71`)
 
-Executed `ECU_MASTER_DB=/root/ecu_master_database cargo test --release -j 1 --offline -p kivituner --test stage8_real_corpus_workflow_e2e_test --test stage9_real_corpus_performance_test -- --include-ignored --nocapture --test-threads=1` (`75.73s` total execution across `4/4` passing tests):
+Executed `ECU_MASTER_DB="$ECU_MASTER_DB" cargo test --release -j 1 --offline -p kivituner --test stage8_real_corpus_workflow_e2e_test --test stage9_real_corpus_performance_test -- --include-ignored --nocapture --test-threads=1` (`75.73s` total execution across `4/4` passing tests):
 
 - **Blind V3 ROM Scaling Across 9 Sizes (`stage9`):**
   - `Tiny_20B`: `0.004s` | `48 KB Scoopy`: `0.235s` (`94` V3) | `256 KB Suzuki 41G00`: `1.387s` (`501` V3) | `512 KB GM P01`: `1.098s` (`497` V3) | `1 MB VAG ME7`: `1.134s` (`528` V3) | `2 MB Suzuki 48L20`: `1.576s` (`480` V3) | `4 MB Ford SID209`: `6.373s` (`3,820` V3) | `7.5 MB BMW B58`: `8.083s` (`3,631` V3) | **`8 MB BMW S63`: `9.929s` (`3,874` V3)**.
@@ -115,7 +115,7 @@ Executed `ECU_MASTER_DB=/root/ecu_master_database cargo test --release -j 1 --of
 
 ## 10. Test and Corpus Results (Strictly Separated by Section 6 Dimensions)
 
-External corpus `/root/ecu_master_database` (`17,627` manifest entries, `validate-manifest --sample 25` `ok: true` with `25` SHA-256 spot-checks on `8ff4b71`, `0` modified tracked files) is treated strictly as a **regression and compatibility corpus, NOT automatic ground truth**. Where a metric comes from the earlier baseline report rather than this session's local execution, it is explicitly marked `[Historical @ 3ed1c8d]`.
+External corpus `$ECU_MASTER_DB` (`17,627` manifest entries, `validate-manifest --sample 25` `ok: true` with `25` SHA-256 spot-checks on `8ff4b71`, `0` modified tracked files) is treated strictly as a **regression and compatibility corpus, NOT automatic ground truth**. Where a metric comes from the earlier baseline report rather than this session's local execution, it is explicitly marked `[Historical @ 3ed1c8d]`.
 
 | Section 6 Dimension | Dataset Size & Sample Selection | Ground-Truth Availability | TP | FP | FN | TN | Abstentions | Unsupported Confirmations | Limitations & Execution Epoch |
 |---|---|---|---:|---:|---:|---:|---:|---:|---|
@@ -166,7 +166,7 @@ External corpus `/root/ecu_master_database` (`17,627` manifest entries, `validat
 ## 12. Recommended Roadmap & Release Readiness Assessment
 
 ### Recommended Roadmap Summary
-Detailed 8-field milestones across all 6 required buckets reside in [REMAINING_GAPS_AND_PRIORITIES.md](file:///root/kiviTuner/docs/audits/REMAINING_GAPS_AND_PRIORITIES.md#L48):
+Detailed 8-field milestones across all 6 required buckets reside in [REMAINING_GAPS_AND_PRIORITIES.md](REMAINING_GAPS_AND_PRIORITIES.md#L48):
 - **Next Patch (`v0.1.8` Priority):** `AUD-P2-01` (OEM checksum catch fix), `AUD-P3-01`/`03` UI & script hygiene, `AUD-P3-02` panic crash log, `AUD-P2-02` UI Virtual Simulator toggle (`[SIMULATED]`).
 - **Next Feature / Stabilization Cycle:** `AUD-P2-03` (Blind V3 `ManualReviewed` persistence), `AUD-P2-04` (restart undo/redo stack persistence), `AUD-P2-05` (dead IPC/bridge cleanup & Z-histogram single authority), `AUD-P3-04` (wildcard search & `DifferentialFlashPlanner` read-only diff preview).
 - **External Hardware & Release QA Gate:** Native Windows `WebView2` / `--update --wait-pid` / Authenticode + macOS `WKWebView` / notarization + `macos-x64` `cargo test` (`AUD-INFO-02`), and target-by-target physical bench captures (`AUD-INFO-01`) before removing `ExperimentalUntested` from any ECU family.
@@ -198,9 +198,9 @@ All 9 protected files below remained byte-for-byte unchanged before and after th
 - `crates/kivi-scanner/src/rom_identity.rs`: `ccd166fa6ddf4f0f2fbffcb8bb783514d58d6d2c4a0847f47ce12d428af4dcd9`
 
 ### Audit Artifact Suite (`docs/audits/`)
-1. [FULL_PRODUCT_CAPABILITY_AUDIT.md](file:///root/kiviTuner/docs/audits/FULL_PRODUCT_CAPABILITY_AUDIT.md) — Executive report, Section 6 evaluation separation, Section 9 10 questions, and release readiness assessment.
-2. [FEATURE_INVENTORY.md](file:///root/kiviTuner/docs/audits/FEATURE_INVENTORY.md) — 82-row capability inventory across Areas A–O + Section 4H protocol/device 6-stage matrix.
-3. [FEATURE_INTEGRATION_MATRIX.md](file:///root/kiviTuner/docs/audits/FEATURE_INTEGRATION_MATRIX.md) — UI -> Store -> Bridge -> Tauri IPC -> Rust -> Storage -> Refresh wiring, `306` commands, `337` bridges, lock hygiene.
-4. [END_TO_END_WORKFLOW_AUDIT.md](file:///root/kiviTuner/docs/audits/END_TO_END_WORKFLOW_AUDIT.md) — Section 5 Journeys 1–10 trace, test evidence, failure points, and missing coverage.
-5. [PLATFORM_COMPATIBILITY_MATRIX.md](file:///root/kiviTuner/docs/audits/PLATFORM_COMPATIBILITY_MATRIX.md) — Linux, Windows x64/x86, macOS `arm64`/`x64`, Browser Preview, `v0.1.7` 10 assets, updater, signing, and crash gaps.
-6. [REMAINING_GAPS_AND_PRIORITIES.md](file:///root/kiviTuner/docs/audits/REMAINING_GAPS_AND_PRIORITIES.md) — Historical verification, 10-field Defect Register (Deliverable D), Area A–O Maturity Scorecard (Deliverable E), and 6-bucket Next Roadmap (Deliverable F).
+1. [FULL_PRODUCT_CAPABILITY_AUDIT.md](FULL_PRODUCT_CAPABILITY_AUDIT.md) — Executive report, Section 6 evaluation separation, Section 9 10 questions, and release readiness assessment.
+2. [FEATURE_INVENTORY.md](FEATURE_INVENTORY.md) — 82-row capability inventory across Areas A–O + Section 4H protocol/device 6-stage matrix.
+3. [FEATURE_INTEGRATION_MATRIX.md](FEATURE_INTEGRATION_MATRIX.md) — UI -> Store -> Bridge -> Tauri IPC -> Rust -> Storage -> Refresh wiring, `306` commands, `337` bridges, lock hygiene.
+4. [END_TO_END_WORKFLOW_AUDIT.md](END_TO_END_WORKFLOW_AUDIT.md) — Section 5 Journeys 1–10 trace, test evidence, failure points, and missing coverage.
+5. [PLATFORM_COMPATIBILITY_MATRIX.md](PLATFORM_COMPATIBILITY_MATRIX.md) — Linux, Windows x64/x86, macOS `arm64`/`x64`, Browser Preview, `v0.1.7` 10 assets, updater, signing, and crash gaps.
+6. [REMAINING_GAPS_AND_PRIORITIES.md](REMAINING_GAPS_AND_PRIORITIES.md) — Historical verification, 10-field Defect Register (Deliverable D), Area A–O Maturity Scorecard (Deliverable E), and 6-bucket Next Roadmap (Deliverable F).

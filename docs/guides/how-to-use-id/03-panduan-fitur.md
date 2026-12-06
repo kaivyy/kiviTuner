@@ -4,20 +4,20 @@
 
 ## 1. Smart Open / Import, Verifikasi Pasangan & Compatibility Grade
 
-1. Buka `File -> Smart Open / Import...` (`Ctrl+Shift+O`) atau jatuhkan file (`.bin`, `.rom`, `.hex`, `.s19`, `.vbf`, `.sgo`, `.xdf`, `.a2l`, `.dam`, `.kp`, `.ols`, `.ini`, `.kiviproj`, `.csv`) langsung ke area dropzone.
+1. Buka `File -> Smart Open / Import...` (`Ctrl+Shift+O`) atau jatuhkan file (`.bin`, `.rom`, `.ori`, `.mpc`, `.hex`, `.s19`, `.0pa`, `.vbf`, `.phf`, `.sgo`, `.frf`/`.odx`, `.xdf`, `.a2l`, `.dam`, `.kp`, `.ols`, `.xml`, `.ini`, `.kiviproj`, `.csv`) langsung ke area dropzone. Kontainer *sparse* multi-segmen (`.hex`/`.s19`/`.vbf`/`.sgo`/`.frf`) menampilkan peringatan eksplisit saat celah alamat diisi `0xFF` atau melewati batas rekonstruksi flat (`32 MiB` / `64 MiB`).
 2. Saat ROM dan definisi dimuat bersamaan, kiviTuner menjalankan:
    - **Pair Verification:** Memeriksa apakah setiap alamat peta di definisi menghasilkan nilai halus (`Smooth`), konstan (`Flat Constant`), kosong (`Blank 0xFF`), acak/kode mesin (`Noisy / Code`), memiliki sumbu tak monoton (`Axis Invalid`), atau melewati ukuran ROM (`Out of Bounds`).
-   - **ECU Identity & Provenance:** Mengidentifikasi keluarga ECU, arsitektur MCU, serta mengevaluasi **Compatibility Grade (`A–F` / level kecocokan)** yang dapat diperiksa detailnya lewat **Evidence Provenance Drawer** (`Provenance`).
+   - **ECU Identity Reconciliation & Provenance:** Mengidentifikasi keluarga ECU, arsitektur MCU (`code_xref`), serta mengevaluasi **Compatibility Grade (`A–F`)** dan diagnostik **Evidence Provenance Drawer**. Status `Conflict` atau `Unknown` menahan kandidat keluarga yang bertentangan agar tidak tampil sebagai terkonfirmasi; kontainer terenkripsi (seperti `.rwd` Honda HDS) dilaporkan sebagai `EncryptedUnsupported` tanpa dekripsi paksa.
 3. Jika terjadi ketidakcocokan, konflik identitas generasi ECU, atau file `.xdf` memerlukan kata sandi, **Smart Import Confirmation Modal** akan menahan penerapan definisi agar Anda dapat memilih: membatalkan (`Cancel`), pindah ke `Discovery Scanner`, atau tetap memuat definisi secara diagnostik (*Force Apply*).
 
 ---
 
-## 2. Map Explorer, Filter Boolean & Coupled Maps
+## 2. Map Explorer, Mode Simple/Advanced, Rekonsiliasi & Coupled Maps
 
-- **Pencarian Boolean (`Filter`):** Mendukung `AND`, `OR`, `NOT`, tanda minus (`-idle`), kutip frasa (`"main fuel"`), dan prefiks `cat:`, `kind:`, `unit:`, `addr:`. Contoh: `(fuel OR inj) NOT crank unit:ms`.
-- **Chip Sumber & Unload Aman:** Filter `All / Defs / Blind / Custom` serta dimensi `2D / 1D / 1x1`. Tombol **`Unload Defs`** melepas definisi XDF tanpa menghapus ROM atau peta `Blind` / `Custom`.
-- **Visibility Level:** Menyaring parameter `All`, `<=Lv`, atau `=Lv` (`0–10`).
-- **Aksi Per Peta:** Buka di panel Split (`Columns`), edit metadata (`Pencil` -> `Map Properties`), atau hapus definisi (`Trash`). Item dengan gembok kuning menandakan **`Read-Only` (`baseflags 0x02`)** dan tidak bisa diubah nilainya.
+- **Mode Pemula (`Simple`) & Pencarian Lanjut (`Adv`):** Secara default Map Explorer terbuka dalam mode **Simple** yang bersih (kotak pencarian nama/folder/alamat hex, satu tombol **`Filters`** popover, dan penghitung peta terfilter). Klik **`Simple / Adv`** untuk mengaktifkan bantuan sintaks kueri boolean (`AND`, `OR`, `NOT`, tanda minus `-idle`, kutip frasa, prefiks `cat:`, `kind:` termasuk `kind:2d`/`kind:1d`/`kind:1x1`, `unit:`, `addr:`, `source:`, `status:`).
+- **Popover `Filters` & Ringkasan Filter Aktif:** Klik **`Filters`** untuk memilih sumber (**All / Defs / Blind / Custom**), dimensi (**2D / 1D / 1x1**), filter **Status & Review** (*Issues Only*, *Conflicts*, *Stale Verification*, *Auto Drafts*, *Modified Only*, *Verified OK*), kotak **Only maps with edited ROM bytes**, serta **Visibility Level** (`All` / `<= Lv` / `= Lv 0-10`). Lencana aktif dan tombol **`Reset`** satu klik mereset seluruh filter seketika.
+- **Identitas Kanonik, Anti-Duplikat & Resolusi Konflik Multi-Sumber:** Memuat XDF, A2L, DAMOS, ECU XML, KP, INI, `.kivi.json`, maupun Blind V3 di workspace yang sama menggabungkan sumber yang kompatibel ke satu identitas kanonik (`wmap:...`) dan mencatat perbedaan layout/scaling/axis sebagai lencana **Conflict**. Di dock kanan `Inspector -> Sources & Conflicts`, Anda dapat menyalin `Canonical Key`, memeriksa status verifikasi berbasis revisi (`Stale` otomatis saat byte/sumbu berubah, lengkap tombol `Re-verify Workspace`), membandingkan seluruh sumber terpasang, serta menyelesaikan konflik secara eksplisit (`Use <sumber>` atau `Keep Alternate`).
+- **Navigasi Keyboard & Aksi Per Peta:** Gunakan panah `Up/Down/Left/Right` + `Enter` pada pohon (`role="tree"`), sorot baris untuk memunculkan tombol hover (`Split Pane`, `Map Properties`, `Hapus`), atau klik **`Unload`** untuk melepas definisi eksternal sambil menjaga ROM dan peta `Blind`/`Custom` tetap utuh. Item dengan gembok kuning menandakan **`Read-Only` (`baseflags 0x02`)**.
 - **Coupled Maps (`Inspector` dock kanan):** Hubungkan peta *Master* ke *Slave* paralel (misalnya menyelaraskan koreksi antar bank) dengan mode pengikatan di bagian `Coupled Maps`.
 
 ---
@@ -93,11 +93,11 @@
 | Tab | Fungsi Utama |
 | --- | --- |
 | `Auto-Scan` | Blind Auto V3 uncapped (`max_tables=None`) untuk ECU modern besar (2–8 MiB) |
-| `A2L / DAMOS / XDF` | Import file `.xdf`/`.a2l`/DAMOS/`.ols`/`.xml`/`.ini`/`.kp` (catatan: A2L & DAMOS berstatus baca-saja), merge definisi, XDF Include/Merge, ekspor `.xdf`/`.xml`/`.ini`/`.kp`/`.ols` (`.ols` khusus desktop), cek referensi sirkular, Batch Tools |
+| `A2L / DAMOS / XDF` | Import file `.xdf`/`.a2l`/DAMOS/`.ols`/`.xml` (EcuFlash `<include>`, RomRaider `<ecus><ecu_struct>`, DQ250)/`.ini`/`.kp` (`0x83`/v1–v3; catatan: A2L & DAMOS berstatus baca-saja), merge definisi, XDF Include/Merge, ekspor `.xdf`/`.xml`/`.ini`/`.kp`/`.ols` (`.ols` khusus desktop), cek referensi sirkular, Batch Tools |
 | `Similar & Migration` | Mencari alamat peta yang berpindah (*migrated maps*) antar versi software ECU berbeda |
-| `Auto Checksums` | **`Auto-Detect Moto (10)`**, **`Auto-Detect All OEM (55)`**, **`Blind Checksum Sweep`**, **External Checksum Plugins (PE32 statis / CLI JSON)**, **Bosch EDC17 TriCore CRC-32C**, **XDF `<XDFCHECKSUM>`**, & **Custom JSON Plugin** |
+| `Auto Checksums` | **`Auto-Detect Moto (10)`**, **`Auto-Detect All OEM (55)`**, **`Blind Checksum Sweep`**, diagnostik jujur (`PartialReadMissingDescriptors` / `UnsupportedFamily`), **External Checksum Plugins (PE32 statis / CLI JSON)**, **Bosch EDC17 TriCore CRC-32C**, **XDF `<XDFCHECKSUM>`**, & **Custom JSON Plugin** |
 | `Edit & Scaling` | Operasi matriks dan pemecah faktor/offset persamaan kalibrasi |
-| `ECU Tools` | Fingerprint ROM & Decoder VIN, **OEM Seed/Key Calculator** *(12 algoritma — offline only; `0/12` teruji ECU fisik)*, **Motorcycle Write-Boundary Guard**, Ekspor & **Inspeksi Segmen Intel HEX / Motorola SREC (`Inspect .hex/.s19`)**, **Verify EOF CRC32**, **BSL Multi-BIN Stacker (`.bsl`)**, **Partial-Read BIN Merger**, Stock Hash Registry Check, **Ostrich 2.0 EPROM Emulator**, dan **12-Domain Multi-ECU Capability Matrix** |
+| `ECU Tools` | Fingerprint & Rekonsiliasi Identitas ECU (`Confirmed`/`Tentative`/`Conflict`/`Unknown`) + Decoder VIN, **OEM Seed/Key Calculator** *(12 algoritma — offline only; `0/12` teruji ECU fisik)*, **Motorcycle Write-Boundary Guard**, Ekspor & **Inspeksi Segmen Sparse `.hex`/`.s19` (pengungkapan span & celah `0xFF`)**, **Verify EOF CRC32**, **BSL Multi-BIN Stacker (`.bsl`)**, **Partial-Read BIN Merger**, Stock Hash Registry Check, **Ostrich 2.0 EPROM Emulator**, dan **12-Domain Multi-ECU Capability Matrix** |
 
 ![Tab Auto Checksums (55 OEM Engines)](assets/modal_workbench_checksums_1440x900_dark.png)
 
@@ -143,7 +143,7 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 
 - **ECU Live Telemetry (`Acquisition & ECU -> Telemetry Dashboard (20Hz)`):** Pantau RPM (`ARC`/`TRACK` cluster), TPS, MAP, AFR, Ignition Adv, Injector PW, BATT, ECT, IAT, Peak RPM, status MIL/Limp/Fault, grafik tren 100 frame terakhir, rekaman datalog (`F9` saat ECU terhubung, menyertakan metadata `# simulated: true|false` di CSV), **Z-Histogram** konsisten dari Rust (`compute_z_histogram`), ekspor `.csv`/`.xdl`, serta **Import CSV/XDL Playback** lengkap dengan tombol Play/Pause/Seek/Speed/Loop.
 - **Reference Super-Catalogue (`Connection & Session -> Reference Catalogue…`):** Katalog offline read-only dengan **15.752 entri** di 5 tab (`ECU Families`, `Vehicles`, `Memory Chips` + pencari kode Mfr/Dev JEDEC, `Flasher Capabilities`, `Reference Modules`; membutuhkan desktop app).
-- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.8** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
+- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.9** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
 
 ---
 
@@ -164,7 +164,7 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 
 ## 14. Panduan Interaktif, Updates & About (`Help`)
 
-- **`How to Use`:** Panduan interaktif 8 bab berbahasa Indonesia dengan ilustrasi potongan antarmuka & pencarian kata kunci.
+- **`How to Use`:** Panduan interaktif 8 bab dwibahasa (**English** / **Bahasa Indonesia**) lengkap dengan tombol pengalih bendera SVG di bilah judul jendela (tersimpan di `kivituner-howto-lang`), banner peringatan keamanan, ilustrasi terlokalisasi, & pencarian kata kunci.
 - **`Keyboard Shortcuts...` (`F1`):** Daftar pencarian 58 pintasan dalam 6 kategori.
 - **Check for Updates...:** Memeriksa tag rilis GitHub terbaru, menampilkan Release Notes terformat, dan memfasilitasi unduhan installer bertanda tangan pada aplikasi desktop.
 - **`About kiviTuner`:** Menampilkan versi aktif, mode runtime, ringkasan ROM aktif, SHA-256, tombol pengecekan pembaruan, serta **`Crash Diagnostics -> Export Diagnostic Bundle`** (log panic bebas-PII dalam `app_data_dir/crashes/`, maksimum 20 berkas).
@@ -174,4 +174,4 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 ## 15. Profil Opt-In Virtual Simulator vs Fitur Direncanakan (*Backend-Only*)
 
 - **Virtual ECU Simulator (`virtual_simulator` Opt-In Terisolasi):** Di `Telemetry Dashboard` / `Driver Profile`, pengguna desktop dapat memilih profil *opt-in* eksplisit **`virtual_simulator`** (`virtual_simulator`, `:dyno`, `:street`, `:low_battery`) untuk menguji gauge 20Hz dan histogram tanpa ECU fisik. Setiap frame simulasi ditandai `is_simulated: true` (header `# simulated: true` pada CSV), menampilkan banner peringatan kuning **`SIMULATED BENCH DATA — NO PHYSICAL ECU`**, serta **memblokir Read Flash / UDS `0x23` / Write Flash secara paksa** di Rust (`guard_physical_flash_against_simulator`) maupun React (`FlashPanel.tsx`).
-- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.8**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear) serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.
+- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.9**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear) serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.

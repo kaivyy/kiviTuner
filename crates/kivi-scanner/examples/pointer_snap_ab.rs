@@ -10,8 +10,6 @@ use kivi_scanner::pointer_snap::Anchors;
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 use kivi_scanner::zero_xdf_scan::scan_16bit_tables_auto_endian;
 
-const DB: &str = "/root/ecu_master_database";
-
 struct Rom {
     name: &'static str,
     bin: &'static str,
@@ -21,22 +19,23 @@ struct Rom {
 const ROMS: &[Rom] = &[
     Rom {
         name: "CBR250RR",
-        bin: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-        xdf: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+        bin: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        xdf: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
     },
     Rom {
         name: "BMW_B58",
-        bin: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05_b58o1_original.bin",
-        xdf: "02_CARS/BMW/B58_3_0L_TURBO_GEN1_GEN2/00005D55508C05.xdf",
+        bin: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05_b58o1_original.bin",
+        xdf: "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/00005D55508C05.xdf",
     },
 ];
 
 const RADIUS: usize = 16;
 
 fn main() {
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     for r in ROMS {
-        let rom = std::fs::read(format!("{DB}/{}", r.bin)).expect("rom");
-        let xml = String::from_utf8_lossy(&std::fs::read(format!("{DB}/{}", r.xdf)).expect("xdf")).into_owned();
+        let rom = std::fs::read(format!("{db}/{}", r.bin)).expect("rom");
+        let xml = String::from_utf8_lossy(&std::fs::read(format!("{db}/{}", r.xdf)).expect("xdf")).into_owned();
         let parsed = parse_xdf_xml(&xml).expect("parse");
 
         let mut o1d: Vec<usize> = Vec::new();

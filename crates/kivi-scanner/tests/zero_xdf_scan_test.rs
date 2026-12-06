@@ -234,8 +234,15 @@ fn a_candidate_reports_the_documented_shape() {
 fn a_real_rom_scan_produces_structurally_valid_candidates() {
     // Fixtures are the project owner's own ROM database; used here only to prove
     // the scanner does not panic or emit out-of-bounds candidates on real data.
-    let path = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MJE-T52.bin";
-    let rom = match std::fs::read(path) {
+    let Some(root) = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return; // corpus env unset: skip, do not fail
+    };
+    let path = std::path::Path::new(&root)
+        .join("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MJE-T52.bin");
+    let rom = match std::fs::read(&path) {
         Ok(r) => r,
         Err(_) => return, // fixture absent in this environment: skip, do not fail
     };

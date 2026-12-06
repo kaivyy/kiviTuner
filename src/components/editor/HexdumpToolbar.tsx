@@ -171,7 +171,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
       title="Interpret integer cells as signed (±)"
       className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-40 ${
         signedMode && wordMode !== 'f32'
-          ? 'border-kiviAccent bg-kiviAccent/15 text-kiviAccent'
+          ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent'
           : 'border-kiviBorder bg-kiviBg text-kiviSecondary hover:text-kiviInk'
       }`}
     >
@@ -212,7 +212,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
         value={factorText}
         onChange={(e) => setFactorText(e.target.value)}
         title="Live display & edit scaling factor (X * Factor + Offset)"
-        className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus:outline-none"
+        className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent rounded-sm"
       />
       <span className="text-kiviMuted">+</span>
       <input
@@ -222,7 +222,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
         value={offsetText}
         onChange={(e) => setOffsetText(e.target.value)}
         title="Live display & edit scaling offset"
-        className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus:outline-none"
+        className="w-10 bg-transparent text-center text-kiviInk tabular-nums focus-visible:outline-2 focus-visible:outline-kiviAccent rounded-sm"
       />
     </div>
 
@@ -271,7 +271,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
       onClick={() => setShowDiffHighlight((v) => !v)}
       className={`shrink-0 whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
         showDiffHighlight
-          ? 'border-kiviGreen/50 bg-kiviGreen/15 text-kiviGreen'
+          ? 'border-kiviGreen/30 bg-kiviGreen/12 text-kiviGreen'
           : 'border-kiviBorder bg-kiviBg text-kiviMuted hover:text-kiviInk'
       }`}
       title="Highlight bytes modified vs Stock Base ROM"
@@ -319,7 +319,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
     <button
       type="button"
       onClick={() => void handleSearch()}
-      className="min-w-[52px] shrink-0 whitespace-nowrap rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-center text-kiviAccent hover:bg-kiviAccent/25"
+      className="min-w-[52px] shrink-0 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-center text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated"
     >
       Find
     </button>
@@ -374,7 +374,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
             const len = selectionRange ? selEnd - selStart + 1 : 64;
             onCreateMapFromHex(start, len, currentCreateHint());
           }}
-          className="shrink-0 whitespace-nowrap rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/25"
+          className="shrink-0 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[10px] font-semibold text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated"
           title="Create calibration map definition starting at cursor/selection [K]"
         >
           Create Map (K) ({selectionRange ? `${selEnd - selStart + 1}B` : `0x${cursorOffset.toString(16).toUpperCase()}`})

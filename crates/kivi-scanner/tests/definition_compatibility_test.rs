@@ -915,13 +915,13 @@ fn real_ecu_master_corpus_compatibility_and_quirks() {
     );
     check_xdf(
         "DS-04_K64_N04_match",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
     );
     check_xdf(
         "DS-05_K64_N01_vs_N04_mismatch",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/38770-K64-N01.bin",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/38770-K64-N01.bin",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
     );
     check_xdf(
         "DS-06_KYK_D12",
@@ -930,8 +930,8 @@ fn real_ecu_master_corpus_compatibility_and_quirks() {
     );
     check_xdf(
         "DS-18_8D0907551M_XDF",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_B5_ME7_2_7T/8D0907551M-0002.bin",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_B5_ME7_2_7T/8D0907551M-20190711.xdf",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_S4_2_7TT_ME7_1_SUITE/8D0907551M-0002.bin",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_B5_S4_A4_18T_ME7/8D0907551M-20190711.xdf",
     );
     check_xdf(
         "DS-26_Toyota_0KR70_vs_0K180",
@@ -950,7 +950,7 @@ fn real_ecu_master_corpus_compatibility_and_quirks() {
     );
 
     // Encrypted Aerox XDF -> P0.1 InsufficientEvidence via input flag & XdfError::Encrypted
-    let aerox_xdf = db.join("01_MOTORCYCLES/YAMAHA/AEROX_NMAX_XMAX");
+    let aerox_xdf = db.join("01_MOTORCYCLES/YAMAHA/MATIC_AEROX_CONNECTED");
     if let Ok(entries) = std::fs::read_dir(&aerox_xdf) {
         if let Some(xdf_e) = entries.flatten().find(|e| {
             e.path()
@@ -992,8 +992,8 @@ fn real_ecu_master_corpus_compatibility_and_quirks() {
     }
 
     // A2L DS-20 (VW 022906032CE) + DS-23 MED9 stub (0 characteristics)
-    let vw_rom = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf 5 3.2 VR6 260HP 022906032CE 0261208468 377419.ori");
-    let vw_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");
+    let vw_rom = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW_Golf_5_3.ori");
+    let vw_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L");
     if vw_rom.exists() && vw_a2l.exists() {
         let rom = std::fs::read(&vw_rom).unwrap();
         let text = String::from_utf8_lossy(&std::fs::read(&vw_a2l).unwrap()).into_owned();

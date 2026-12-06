@@ -1,4 +1,5 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
+import { TUTORIAL_SCENE_STRINGS, type HowToUseLanguage } from './howToUseI18n.ts';
 
 export const renderWorkspaceScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
   <>
@@ -112,7 +113,13 @@ export const renderWorkspaceScene = (activePin: number | null, onSelectPin?: (p:
   </>
 );
 
-export const renderExplorerScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderExplorerScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <rect x={22} y={20} width={300} height={228} rx={9} fill="var(--kivi-surface)" stroke="var(--kivi-border)" />
     <text x={34} y={39} fontFamily={MONO} fontSize={9.2} fontWeight={700} fill="var(--kivi-ink)">
@@ -120,7 +127,7 @@ export const renderExplorerScene = (activePin: number | null, onSelectPin?: (p: 
     </text>
     <rect x={34} y={48} width={236} height={24} rx={5} fill="var(--kivi-bg)" stroke="var(--kivi-border)" />
     <text x={44} y={63} fontFamily={MONO} fontSize={8.5} fill="var(--kivi-muted)">
-      Cari nama map atau offset...
+      {s.explorerSearchPlaceholder}
     </text>
     <rect x={278} y={48} width={32} height={24} rx={5} fill="var(--kivi-accent)" fillOpacity={0.16} {...focusStroke(activePin, 2)} />
     <text x={294} y={64} textAnchor="middle" fontFamily={MONO} fontSize={12} fontWeight={700} fill="var(--kivi-ink)">
@@ -130,10 +137,10 @@ export const renderExplorerScene = (activePin: number | null, onSelectPin?: (p: 
     <g>
       <rect x={34} y={80} width={276} height={28} rx={6} fill="var(--kivi-bg)" {...focusStroke(activePin, 1)} />
       {[
-        { label: 'All 14', x: 38, w: 62, active: false },
-        { label: '2D 8', x: 105, w: 56, active: true },
-        { label: '1D 3', x: 166, w: 56, active: false },
-        { label: '1x1 3', x: 227, w: 62, active: false },
+        { label: 'Filters (2)', x: 38, w: 84, active: true },
+        { label: 'Simple', x: 127, w: 58, active: false },
+        { label: 'Type: 2D', x: 190, w: 62, active: true },
+        { label: 'Reset', x: 257, w: 48, active: false },
       ].map((pill) => (
         <g key={pill.label}>
           <rect
@@ -196,7 +203,7 @@ export const renderExplorerScene = (activePin: number | null, onSelectPin?: (p: 
 
     <rect x={338} y={20} width={200} height={114} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 2)} />
     <text x={352} y={40} fontFamily={MONO} fontSize={8.8} fontWeight={700} fill="var(--kivi-ink)">
-      + TAMBAH DEFINISI
+      {s.explorerAddTitle}
     </text>
     {['Create New Table 2D/3D', 'Create 1D Axis', 'Create 1x1 Scalar', 'Create Bitmask Flag'].map((opt, idx) => (
       <g key={opt}>
@@ -209,25 +216,32 @@ export const renderExplorerScene = (activePin: number | null, onSelectPin?: (p: 
 
     <rect x={338} y={146} width={200} height={102} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 3)} />
     <text x={352} y={166} fontFamily={MONO} fontSize={8.8} fontWeight={700} fill="var(--kivi-warn)">
-      TINJAU KANDIDAT SCAN
+      {s.explorerReviewTitle}
     </text>
     <text x={352} y={185} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">
-      Klik item amber di Explorer
+      {s.explorerReviewLine1}
     </text>
     <text x={352} y={199} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">
-      untuk lompat ke offset ROM,
+      {s.explorerReviewLine2}
     </text>
     <text x={352} y={213} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">
-      lalu pilih Promote Map.
+      {s.explorerReviewLine3}
     </text>
 
     <PinBadge x={306} y={80} pin={1} active={activePin === 1} onSelect={onSelectPin} />
     <PinBadge x={320} y={46} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={306} y={184} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};
 
-export const renderTablesScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderTablesScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <g>
       <rect x={22} y={20} width={516} height={30} rx={7} fill="var(--kivi-elevated)" {...focusStroke(activePin, 2)} />
@@ -299,7 +313,7 @@ export const renderTablesScene = (activePin: number | null, onSelectPin?: (p: nu
       <path d="M 366 158 L 366 174 M 418 118 L 418 136 M 468 124 L 468 140 M 516 96 L 516 112" stroke="var(--kivi-border-strong)" strokeWidth={1} />
       <rect x={358} y={190} width={168} height={46} rx={6} fill="var(--kivi-bg)" stroke="var(--kivi-border)" />
       <text x={366} y={205} fontFamily={MONO} fontSize={7.8} fill="var(--kivi-secondary)">
-        1D Curve: Stock (putus)
+        {s.tablesCurveHint}
       </text>
       <path d="M 368 225 Q 422 212 514 210" fill="none" stroke="var(--kivi-muted)" strokeWidth={1.2} strokeDasharray="3 3" />
       <path d="M 368 228 Q 422 204 514 202" fill="none" stroke="var(--kivi-accent)" strokeWidth={1.8} />
@@ -309,9 +323,16 @@ export const renderTablesScene = (activePin: number | null, onSelectPin?: (p: nu
     <PinBadge x={532} y={22} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={526} y={76} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};
 
-export const renderScalarFlagScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
+export const renderScalarFlagScene = (
+  activePin: number | null,
+  onSelectPin?: (p: number) => void,
+  lang: HowToUseLanguage = 'en'
+) => {
+  const s = TUTORIAL_SCENE_STRINGS[lang];
+  return (
   <>
     <g>
       <rect x={22} y={20} width={248} height={124} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 1)} />
@@ -327,7 +348,7 @@ export const renderScalarFlagScene = (activePin: number | null, onSelectPin?: (p
       <text x={160} y={96} fontFamily={MONO} fontSize={8.2} fill="var(--kivi-muted)">BINARY</text>
       <text x={160} y={109} fontFamily={MONO} fontSize={9.5} fontWeight={600} fill="var(--kivi-ink)">10000001</text>
       <text x={36} y={132} fontFamily={MONO} fontSize={8} fill="var(--kivi-secondary)">
-        Edit Decimal / Hex / Binary sinkron
+        {s.scalarEditSync}
       </text>
     </g>
 
@@ -344,7 +365,7 @@ export const renderScalarFlagScene = (activePin: number | null, onSelectPin?: (p
       <text x={306} y={83} fontFamily={MONO} fontSize={8.5} fill="var(--kivi-secondary)">Stock: 0 bitmask</text>
       <text x={514} y={83} textAnchor="end" fontFamily={MONO} fontSize={8.5} fontWeight={700} fill="var(--kivi-warn)">Delta +129</text>
       <text x={296} y={120} fontFamily={MONO} fontSize={8.2} fill="var(--kivi-muted)">
-        Undo (Ctrl+Z) / Redo (Ctrl+Y) tersedia
+        {s.scalarUndoHint}
       </text>
     </g>
 
@@ -387,4 +408,5 @@ export const renderScalarFlagScene = (activePin: number | null, onSelectPin?: (p
     <PinBadge x={454} y={170} pin={2} active={activePin === 2} onSelect={onSelectPin} />
     <PinBadge x={532} y={24} pin={3} active={activePin === 3} onSelect={onSelectPin} />
   </>
-);
+  );
+};

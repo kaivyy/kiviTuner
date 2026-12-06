@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 export type PresenceState = 'open' | 'closing';
 
@@ -40,4 +40,34 @@ export function useAnimatedPresence(
   }, [isOpen, exitMs, mounted]);
 
   return { mounted, state };
+}
+
+/**
+ * Resolves drawer enter/exit animation classes without re-triggering entrance
+ * keyframes when suppressAnimation toggles during viewport resizes.
+ */
+export function useDrawerAnimClass(
+  animState: PresenceState | 'swap',
+  suppressAnimation: boolean,
+  side: 'left' | 'right'
+): string {
+  const enterClassRef = useRef<string>(
+    suppressAnimation
+      ? ''
+      : animState === 'swap'
+        ? 'kivi-anim-fade-in'
+        : side === 'left'
+          ? 'kivi-anim-slide-left-in'
+          : 'kivi-anim-slide-right-in'
+  );
+
+  if (animState === 'closing') {
+    return suppressAnimation
+      ? ''
+      : side === 'left'
+        ? 'kivi-anim-slide-left-out'
+        : 'kivi-anim-slide-right-out';
+  }
+
+  return enterClassRef.current;
 }

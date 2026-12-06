@@ -35,6 +35,7 @@ export default {
         kiviBg: 'rgb(var(--kivi-bg-rgb) / <alpha-value>)',
         kiviSurface: 'rgb(var(--kivi-surface-rgb) / <alpha-value>)',
         kiviElevated: 'rgb(var(--kivi-elevated-rgb) / <alpha-value>)',
+        kiviBorderSubtle: 'rgb(var(--kivi-border-subtle-rgb) / <alpha-value>)',
         kiviBorder: 'rgb(var(--kivi-border-rgb) / <alpha-value>)',
         kiviBorderStrong: 'rgb(var(--kivi-border-strong-rgb) / <alpha-value>)',
         kiviInk: 'rgb(var(--kivi-ink-rgb) / <alpha-value>)',

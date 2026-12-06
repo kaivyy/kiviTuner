@@ -18,7 +18,6 @@ use kivi_scanner::p23_descriptors::compute_p23_descriptors;
 use kivi_scanner::scan_metrics::{autocorrelation, entropy, smoothness};
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 use kivi_scanner::zero_xdf_prefilter::analyze_rom_blocks;
-use std::path::Path;
 use std::time::Instant;
 
 struct SplitMix64(u64);
@@ -227,45 +226,68 @@ fn fisher_yates_twin_rom_null_control_across_real_oem_roms() {
     let corpus: &[(&str, &str, &str)] = &[
         (
             "Suzuki_Hayabusa_5JCZSJB0",
-            "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin",
-            "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf",
+            "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin",
+            "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf",
         ),
         (
             "Volvo_ME7_50WRHJ",
-            "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin",
-            "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf",
+            "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin",
+            "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf",
         ),
         (
             "VW_M383_06A906018CG",
-            "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin",
-            "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.xdf",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf",
         ),
         (
             "Honda_MSX125_K26_B13",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.bin",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.xdf",
+            "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin",
+            "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf",
         ),
         (
             "Honda_XADV_MKH_D42",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin",
-            "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MATIC_VARIO_PCX_ADV/HONDA_38770-MKH-D42_X-ADV_750___Forza_750___NC750X_(2017-2024).xdf",
+            "01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin",
+            "01_MOTORCYCLES/HONDA/MATIC_VARIO_PCX_ADV/HONDA_38770-MKH-D42_X-ADV_750___Forza_750___NC750X_(2017-2024).xdf",
         ),
         (
             "Suzuki_GSXR1000_41G00",
-            "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.bin",
-            "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.xdf",
+            "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
+            "01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.xdf",
         ),
     ];
 
-    let available: Vec<_> = corpus
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_or_local() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                kivi_core::corpus_test_support::CorpusRunSummary {
+                    state: kivi_core::corpus_test_support::CorpusTestState::NotRunExternalCorpus,
+                    expected: corpus.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("scientific_math_and_null_control")
+            );
+            return;
+        }
+    };
+
+    let available: Vec<(&str, std::path::PathBuf, std::path::PathBuf)> = corpus
         .iter()
-        .filter(|(_, b, x)| Path::new(b).exists() && Path::new(x).exists())
-        .copied()
+        .map(|&(name, b, x)| {
+            (
+                name,
+                kivi_core::corpus_test_support::require_corpus_file(&root, b),
+                kivi_core::corpus_test_support::require_corpus_file(&root, x),
+            )
+        })
         .collect();
-    if available.is_empty() {
-        eprintln!("SKIP: no real corpus ROMs present on disk");
-        return;
-    }
     assert!(available.len() >= 4, "expected >=4 real ROM pairs on disk");
 
     eprintln!(
@@ -277,7 +299,7 @@ fn fisher_yates_twin_rom_null_control_across_real_oem_roms() {
         include_curves: true,
         ..BlindV2Options::default()
     };
-    for (idx, &(name, bin_path, xdf_path)) in available.iter().enumerate() {
+    for (idx, &(name, ref bin_path, ref xdf_path)) in available.iter().enumerate() {
         let rom = std::fs::read(bin_path).expect("read real bin");
         let xdf_raw = std::fs::read(xdf_path).expect("read xdf");
         let parsed = parse_xdf_xml(&String::from_utf8_lossy(&xdf_raw)).expect("parse xdf");
@@ -368,4 +390,19 @@ fn fisher_yates_twin_rom_null_control_across_real_oem_roms() {
             null_1d.len()
         );
     }
+    println!(
+        "{}",
+        kivi_core::corpus_test_support::CorpusRunSummary {
+            state: kivi_core::corpus_test_support::CorpusTestState::Pass,
+            expected: corpus.len(),
+            discovered: available.len(),
+            valid: available.len(),
+            executed: available.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("scientific_math_and_null_control")
+    );
 }

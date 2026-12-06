@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 import { AlertTriangle, ChevronDown, ChevronUp, Info, KeyRound, Layers, ShieldAlert, X } from 'lucide-react';
 import {
   BROWSER_LOCAL_FALLBACK_NOTICE,
@@ -90,28 +91,28 @@ export const SmartImportConfirmationModal: React.FC<
 }) => {
   const [xdfPassword, setXdfPassword] = useState('');
   const [showProvenance, setShowProvenance] = useState(false);
-
-  useEffect(() => {
-    if (!isOpen) {
-      setXdfPassword('');
-      setShowProvenance(false);
-      return;
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [isOpen, busy, onCancel]);
+  const modalCardRef = useRef<HTMLDivElement>(null);
 
   const hasSafetyBlock =
     Boolean(verdict) ||
     identityVerification?.status === 'conflict' ||
     Boolean(signatureMatch?.has_signatures && !signatureMatch.matched) ||
     (Boolean(compatibilityReport) && compatibilityReport?.grade !== 'exact_verified_match');
+
+  useDialogFocusTrap(
+    modalCardRef,
+    isOpen && (hasSafetyBlock || Boolean(passwordRequiredFileName)),
+    onCancel,
+    !busy
+  );
+
+  useEffect(() => {
+    if (!isOpen) {
+      setXdfPassword('');
+      setShowProvenance(false);
+    }
+  }, [isOpen]);
+
   if (!isOpen || (!hasSafetyBlock && !passwordRequiredFileName)) return null;
 
   const isDiagnosticForceOnly =
@@ -133,13 +134,16 @@ export const SmartImportConfirmationModal: React.FC<
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="smart-import-confirm-title"
       data-testid="modal-smart-import-confirm"
     >
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-kiviBorder bg-kiviSurface shadow-2xl">
+      <div
+        ref={modalCardRef}
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-kiviBorder bg-kiviSurface shadow-2xl"
+      >
         <div className="flex items-start justify-between gap-3 border-b border-kiviBorder bg-kiviSurface px-4 py-3">
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-kiviRed" />
@@ -392,7 +396,7 @@ export const SmartImportConfirmationModal: React.FC<
                 Per-Table Verification Sample ({issueRows.length} of{' '}
                 {verdict.per_table.length})
               </div>
-              <div className="max-h-56 overflow-y-auto">
+              <div className="max-h-56 overflow-x-auto overflow-y-auto">
                 <table className="w-full text-left font-sans text-[11px]">
                   <thead className="sticky top-0 bg-kiviSurface text-[10px] uppercase text-kiviMuted">
                     <tr>

@@ -1,6 +1,6 @@
 # kiviTuner Feature Integration Matrix & IPC Architecture Audit — v0.1.7
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`)
 - **Static Audit Methodology:** Python AST/regex verification across `src-tauri/src/` (`306` `#[tauri::command]` handlers in `src-tauri/src/lib.rs`) and `228` non-test `.ts/.tsx` files in `src/` (`337` bridge function exports).
 
 ---

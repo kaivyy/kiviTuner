@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, Wrench, X } from 'lucide-react';
 import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
+import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 
 interface ExportChecksumModalProps {
   isOpen: boolean;
@@ -29,23 +30,18 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
   onCancel,
 }) => {
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
+  const modalCardRef = useRef<HTMLDivElement>(null);
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
+
+  useDialogFocusTrap(modalCardRef, isOpen, onCancel, !busyAction);
 
   useEffect(() => {
     if (!isOpen) return;
     const t = window.setTimeout(() => primaryBtnRef.current?.focus(), 20);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busyAction) {
-        e.preventDefault();
-        onCancel();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
     return () => {
       window.clearTimeout(t);
-      window.removeEventListener('keydown', onKeyDown);
     };
-  }, [isOpen, busyAction, onCancel]);
+  }, [isOpen]);
 
   if (!mounted) return null;
 
@@ -59,7 +55,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Konfirmasi Checksum Sebelum Export ROM"
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 ${
+      className={`kivi-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 ${
         animState === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
       }`}
       onClick={(e) => {
@@ -67,7 +63,8 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
       }}
     >
       <div
-        className={`w-full max-w-md overflow-hidden rounded-2xl kivi-floating-window bg-kiviSurface text-xs text-kiviInk ${
+        ref={modalCardRef}
+        className={`flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl kivi-floating-window bg-kiviSurface text-xs text-kiviInk ${
           animState === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
         }`}
       >

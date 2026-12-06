@@ -55,6 +55,7 @@ import {
   bridgeGetWorkspaceSafetyOverview,
   bridgeImportFilesBatchSmart,
   bridgeVerifyWorkspaceDefinitions,
+  extractOutcomeCompatibilityReport,
 } from '../../lib/smartImport.ts';
 import { extractStatusAndRawForMap } from './mapCellEditsSlice.ts';
 import {
@@ -107,6 +108,7 @@ function buildSavedDesktopMetaPatch(
     coupledLinks: savedMeta?.coupledLinks ?? [],
     projectCommits: savedMeta?.projectCommits ?? [],
     blindReviews: normalizeBlindReviewList(savedMeta?.blindReviews ?? []),
+    generatedDefinitionDraft: savedMeta?.generatedDefinitionDraft ?? null,
   };
 }
 
@@ -129,10 +131,20 @@ export function createSessionAndProjectSlice(
         ) {
           return;
         }
-        set({ blindReviews: normalizeBlindReviewList(reviews) });
+        set({
+          blindReviews: normalizeBlindReviewList(reviews),
+          blindReviewSyncError: null,
+        });
         saveDesktopDocMeta(get());
       })
-      .catch(() => {});
+      .catch((err) => {
+        if (rt.docOpSeq !== expectedDocSeq || get().activeDocId !== expectedDocId) {
+          return;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        console.warn('Failed to synchronize desktop blind candidate reviews:', message);
+        set({ blindReviewSyncError: message });
+      });
   };
 
   const applyDesktopRestoredSnapshotState = async (
@@ -267,6 +279,7 @@ export function createSessionAndProjectSlice(
       coupledLinks: [],
       projectCommits: [],
       blindReviews: [],
+      generatedDefinitionDraft: null,
     };
     rt.browserDocs = [...rt.browserDocs.filter((d) => d.id !== id), slot];
     set((s) => ({
@@ -949,6 +962,7 @@ export function createSessionAndProjectSlice(
       coupledLinks: parsed.coupledLinks,
       projectCommits: parsed.commits,
       blindReviews: parsed.blindReviews,
+      generatedDefinitionDraft: null,
     };
     rt.browserDocs = [...rt.browserDocs, slot];
     set((s) => ({
@@ -1169,6 +1183,7 @@ export function createSessionAndProjectSlice(
         set((s) => ({
           ...(docChanged ? EMPTY_ROM_FIELDS : {}),
           ...applySessionSummaryState(outcome.session, selectedId, s.workspaceRevision),
+          ...(Array.isArray(outcome.blind_reviews) ? { blindReviews: outcome.blind_reviews } : {}),
           maps: nextMaps,
           ...smartXdfFields,
           ...(shouldResetChecksum ? { checksumStatus: null, checksumNotice: null } : {}),
@@ -1180,13 +1195,14 @@ export function createSessionAndProjectSlice(
                 : s.verificationVerdict,
           compatibilityReport:
             defsApplied || !outcome.awaiting_confirmation
-              ? (outcome.compatibility_report ??
-                  outcome.xdf_details?.compatibility_report ??
-                  outcome.inspections.find((i) => i.compatibility_report)?.compatibility_report ??
+              ? (extractOutcomeCompatibilityReport(outcome) ??
                   (docChanged ? null : s.compatibilityReport))
               : docChanged
                 ? null
                 : s.compatibilityReport,
+          generatedDefinitionDraft:
+            outcome.generated_definition_draft ??
+            (docChanged ? null : s.generatedDefinitionDraft),
           mapConfirmations:
             defsApplied || !outcome.awaiting_confirmation
               ? (outcome.xdf_details?.map_confirmations ?? (docChanged ? null : s.mapConfirmations))
@@ -1256,10 +1272,7 @@ export function createSessionAndProjectSlice(
           slot.maps = mergedMaps;
           slot.selectedMapId = outcome.maps[0]?.id ?? mergedMaps[0]?.id ?? null;
           slot.verificationVerdict = outcome.verification;
-          slot.compatibilityReport =
-            outcome.xdf_details?.compatibility_report ??
-            outcome.inspections.find((i) => i.compatibility_report)?.compatibility_report ??
-            null;
+          slot.compatibilityReport = extractOutcomeCompatibilityReport(outcome);
           slot.mapConfirmations = outcome.xdf_details?.map_confirmations ?? null;
           slot.executionMode = outcome.analysis_mode ?? 'browser_local_fallback';
           if (localXdfPatches) slot.xdfPatches = localXdfPatches;
@@ -1276,9 +1289,9 @@ export function createSessionAndProjectSlice(
           selectedMapId: outcome.maps[0]?.id ?? s.selectedMapId,
           verificationVerdict: outcome.verification,
           compatibilityReport:
-            outcome.xdf_details?.compatibility_report ??
-            outcome.inspections.find((i) => i.compatibility_report)?.compatibility_report ??
-            s.compatibilityReport,
+            extractOutcomeCompatibilityReport(outcome) ?? s.compatibilityReport,
+          generatedDefinitionDraft:
+            outcome.generated_definition_draft ?? s.generatedDefinitionDraft,
           mapConfirmations: outcome.xdf_details?.map_confirmations ?? s.mapConfirmations,
           executionMode: outcome.analysis_mode ?? 'browser_local_fallback',
           ...(localXdfPatches ? { xdfPatches: localXdfPatches } : {}),
@@ -1419,7 +1432,7 @@ export function createSessionAndProjectSlice(
             return get().blindReviews;
           }
           const normalized = normalizeBlindReviewList(desktopReviews);
-          set({ blindReviews: normalized });
+          set({ blindReviews: normalized, blindReviewSyncError: null });
           saveDesktopDocMeta(get());
           return normalized;
         }
@@ -1438,7 +1451,7 @@ export function createSessionAndProjectSlice(
       );
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) slot.blindReviews = updated;
-      set({ blindReviews: updated });
+      set({ blindReviews: updated, blindReviewSyncError: null });
       return updated;
     });
   },

@@ -38,6 +38,8 @@ pub(crate) fn compute_diff_patches(before: &[u8], after: &[u8]) -> Vec<BytePatch
 
 fn apply_slice_patches_locked(
     mem: &mut MemoryMap,
+    maps: &mut Vec<MapDef>,
+    xdf_defs: &mut Option<kivi_defs::model::Definitions>,
     undo: &mut UndoHistory,
     state: &AppState,
     after: &[u8],
@@ -48,6 +50,10 @@ fn apply_slice_patches_locked(
         return Ok(mem.hashes().clone());
     }
     let total_len = mem.len();
+    let changed_ranges: Vec<(usize, usize)> = patches
+        .iter()
+        .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+        .collect();
     for patch in &patches {
         if patch.offset.checked_add(patch.new_bytes.len()).is_none_or(|e| e > total_len) {
             return Err(format!(
@@ -63,18 +69,33 @@ fn apply_slice_patches_locked(
             .map_err(|e| e.to_string())?;
     }
     undo.push(label.to_string(), now_epoch_ms(), patches);
-    state.bump_rom();
-    Ok(mem.recompute_hashes().clone())
+    let new_hashes = mem.recompute_hashes().clone();
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(maps, mem.as_slice());
+    if let Some(ref mut defs) = *xdf_defs {
+        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
+    let rev = state.bump_rom();
+    kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+        maps,
+        &changed_ranges,
+        rev.rom_revision,
+        Some(&new_hashes.sha256),
+        rev.maps_revision,
+    );
+    Ok(new_hashes)
 }
 
 /// Atomically reads, computes a repaired image, diffs, writes back, and pushes an undo entry
-/// under a single `(memory, undo)` lock acquisition.
+/// under canonical `(memory, maps, xdf_definitions, undo)` lock acquisition.
 pub(crate) fn mutate_active_rom_with_undo<T>(
     state: &AppState,
     label: &str,
     compute: impl FnOnce(&[u8]) -> Result<(Vec<u8>, T), String>,
 ) -> Result<(Vec<u8>, BinaryHashes, UndoStatus, T), String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard =
+        crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -87,7 +108,15 @@ pub(crate) fn mutate_active_rom_with_undo<T>(
             mem.len()
         ));
     }
-    let hashes = apply_slice_patches_locked(mem, &mut undo_guard, state, &after, label)?;
+    let hashes = apply_slice_patches_locked(
+        mem,
+        &mut maps_guard,
+        &mut xdf_defs_guard,
+        &mut undo_guard,
+        state,
+        &after,
+        label,
+    )?;
     let undo = undo_guard.status();
     Ok((after, hashes, undo, meta))
 }
@@ -103,6 +132,9 @@ pub(crate) fn apply_repaired_slice_if_unchanged(
 ) -> Result<Option<BinaryHashes>, String> {
     let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard =
+        crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     if docs_guard.active_id.as_deref() != expected_doc_id {
         return Ok(None);
@@ -113,7 +145,15 @@ pub(crate) fn apply_repaired_slice_if_unchanged(
     if mem.hashes().sha256 != expected_sha256 || after.len() != mem.len() {
         return Ok(None);
     }
-    let hashes = apply_slice_patches_locked(mem, &mut undo_guard, state, after, label)?;
+    let hashes = apply_slice_patches_locked(
+        mem,
+        &mut maps_guard,
+        &mut xdf_defs_guard,
+        &mut undo_guard,
+        state,
+        after,
+        label,
+    )?;
     Ok(Some(hashes))
 }
 
@@ -359,9 +399,21 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         });
     }
 
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let changed_ranges = undo_guard.next_undo_ranges();
     let outcome = undo_guard.undo(mem).map_err(|e| e.to_string())?;
     kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-    state.bump_rom();
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
+    let rev = state.bump_rom();
+    kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+        &mut maps_guard,
+        &changed_ranges,
+        rev.rom_revision,
+        Some(&outcome.hashes.sha256),
+        rev.maps_revision,
+    );
     Ok(UndoRedoOutcome {
         applied: true,
         description: Some(outcome.applied_label),
@@ -389,9 +441,21 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         });
     }
 
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let changed_ranges = undo_guard.next_redo_ranges();
     let outcome = undo_guard.redo(mem).map_err(|e| e.to_string())?;
     kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-    state.bump_rom();
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
+    let rev = state.bump_rom();
+    kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+        &mut maps_guard,
+        &changed_ranges,
+        rev.rom_revision,
+        Some(&outcome.hashes.sha256),
+        rev.maps_revision,
+    );
     Ok(UndoRedoOutcome {
         applied: true,
         description: Some(outcome.applied_label),
@@ -566,21 +630,36 @@ pub(crate) fn build_session_summary_locked(
         workspace_revision: revisions.workspace_revision,
         rom_revision: revisions.rom_revision,
         maps_revision: revisions.maps_revision,
+        baseline_sha256: None,
         documents,
     }
+}
+
+pub(crate) fn attach_baseline_sha(
+    mut summary: RomSessionSummary,
+    original_memory: &Option<MemoryMap>,
+) -> RomSessionSummary {
+    summary.baseline_sha256 = original_memory
+        .as_ref()
+        .map(|m| m.hashes().sha256.clone());
+    summary
 }
 
 pub fn get_rom_session_summary_inner(state: &AppState) -> Result<RomSessionSummary, String> {
     let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
     let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
     let maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
-    Ok(build_session_summary_locked(
-        &docs_guard,
-        &mem_guard,
-        &maps_guard,
-        &undo_guard,
-        state.revisions(),
+    Ok(attach_baseline_sha(
+        build_session_summary_locked(
+            &docs_guard,
+            &mem_guard,
+            &maps_guard,
+            &undo_guard,
+            state.revisions(),
+        ),
+        &orig_guard,
     ))
 }
 
@@ -601,6 +680,12 @@ pub fn open_rom_document_bytes_inner(
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard = crate::commands::lock_or_err(
+        &state.generated_definition_draft,
+        "generated_definition_draft",
+    )?;
+    let mut pending_a2l_guard =
+        crate::commands::lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
 
     docs_guard.park_active_into_slot(super::types::ActiveDocSlots {
         memory: &mut mem_guard,
@@ -611,6 +696,8 @@ pub fn open_rom_document_bytes_inner(
         project_commits: &mut commits_guard,
         savepoints: &mut savepoints_guard,
         blind_reviews: &mut reviews_guard,
+        generated_definition_draft: &mut draft_guard,
+        pending_a2l_source: &mut pending_a2l_guard,
     });
 
     let target_id = doc_id
@@ -634,6 +721,8 @@ pub fn open_rom_document_bytes_inner(
         entry.project_commits.clear();
         entry.savepoints.clear_all();
         entry.blind_reviews.clear();
+        entry.generated_definition_draft = None;
+        entry.pending_a2l_source = None;
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
         maps_guard.clear();
@@ -642,6 +731,8 @@ pub fn open_rom_document_bytes_inner(
         commits_guard.clear();
         savepoints_guard.clear_all();
         reviews_guard.clear();
+        *draft_guard = None;
+        *pending_a2l_guard = None;
     } else {
         docs_guard.docs.push(RomDocumentEntry {
             id: target_id.clone(),
@@ -655,6 +746,8 @@ pub fn open_rom_document_bytes_inner(
             project_commits: Vec::new(),
             savepoints: Default::default(),
             blind_reviews: Vec::new(),
+            generated_definition_draft: None,
+            pending_a2l_source: None,
         });
         *orig_guard = Some(mem.clone());
         *mem_guard = Some(mem);
@@ -664,15 +757,20 @@ pub fn open_rom_document_bytes_inner(
         commits_guard.clear();
         savepoints_guard.clear_all();
         reviews_guard.clear();
+        *draft_guard = None;
+        *pending_a2l_guard = None;
     }
     docs_guard.active_id = Some(target_id);
     let rev = state.bump_both();
-    Ok(build_session_summary_locked(
-        &docs_guard,
-        &mem_guard,
-        &maps_guard,
-        &undo_guard,
-        rev,
+    Ok(attach_baseline_sha(
+        build_session_summary_locked(
+            &docs_guard,
+            &mem_guard,
+            &maps_guard,
+            &undo_guard,
+            rev,
+        ),
+        &orig_guard,
     ))
 }
 
@@ -686,6 +784,12 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard = crate::commands::lock_or_err(
+        &state.generated_definition_draft,
+        "generated_definition_draft",
+    )?;
+    let mut pending_a2l_guard =
+        crate::commands::lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
 
     let switched = docs_guard.active_id.as_deref() != Some(doc_id);
     if switched {
@@ -703,6 +807,8 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
             project_commits: &mut commits_guard,
             savepoints: &mut savepoints_guard,
             blind_reviews: &mut reviews_guard,
+            generated_definition_draft: &mut draft_guard,
+            pending_a2l_source: &mut pending_a2l_guard,
         });
         docs_guard.activate_slot(
             target_idx,
@@ -715,6 +821,8 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
                 project_commits: &mut commits_guard,
                 savepoints: &mut savepoints_guard,
                 blind_reviews: &mut reviews_guard,
+                generated_definition_draft: &mut draft_guard,
+                pending_a2l_source: &mut pending_a2l_guard,
             },
         );
     }
@@ -723,12 +831,15 @@ pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSe
     } else {
         state.revisions()
     };
-    Ok(build_session_summary_locked(
-        &docs_guard,
-        &mem_guard,
-        &maps_guard,
-        &undo_guard,
-        rev,
+    Ok(attach_baseline_sha(
+        build_session_summary_locked(
+            &docs_guard,
+            &mem_guard,
+            &maps_guard,
+            &undo_guard,
+            rev,
+        ),
+        &orig_guard,
     ))
 }
 
@@ -742,6 +853,12 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
     let mut commits_guard = crate::commands::lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = crate::commands::lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = crate::commands::lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard = crate::commands::lock_or_err(
+        &state.generated_definition_draft,
+        "generated_definition_draft",
+    )?;
+    let mut pending_a2l_guard =
+        crate::commands::lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
 
     let pos = docs_guard
         .docs
@@ -768,6 +885,8 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
                     project_commits: &mut commits_guard,
                     savepoints: &mut savepoints_guard,
                     blind_reviews: &mut reviews_guard,
+                    generated_definition_draft: &mut draft_guard,
+                    pending_a2l_source: &mut pending_a2l_guard,
                 },
             );
         } else {
@@ -780,6 +899,8 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
                 project_commits: &mut commits_guard,
                 savepoints: &mut savepoints_guard,
                 blind_reviews: &mut reviews_guard,
+                generated_definition_draft: &mut draft_guard,
+                pending_a2l_source: &mut pending_a2l_guard,
             });
             docs_guard.active_id = None;
         }
@@ -789,13 +910,34 @@ pub fn close_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSes
     } else {
         state.revisions()
     };
-    Ok(build_session_summary_locked(
-        &docs_guard,
-        &mem_guard,
-        &maps_guard,
-        &undo_guard,
-        rev,
-    ))
+    let summary = attach_baseline_sha(
+        build_session_summary_locked(
+            &docs_guard,
+            &mem_guard,
+            &maps_guard,
+            &undo_guard,
+            rev,
+        ),
+        &orig_guard,
+    );
+    drop((
+        pending_a2l_guard,
+        draft_guard,
+        reviews_guard,
+        savepoints_guard,
+        commits_guard,
+        undo_guard,
+        xdf_defs_guard,
+        maps_guard,
+        orig_guard,
+        mem_guard,
+        docs_guard,
+    ));
+    if was_active {
+        state.invalidate_rom_snapshot_cache();
+        crate::procwatch::maybe_trim_allocator_heap(5_000);
+    }
+    Ok(summary)
 }
 
 pub fn rename_rom_document_inner(
@@ -826,9 +968,32 @@ pub fn rename_rom_document_inner(
     ))
 }
 
-pub fn sync_workspace_maps_inner(maps: Vec<MapDef>, state: &AppState) -> Result<usize, String> {
+pub fn sync_workspace_maps_inner(mut maps: Vec<MapDef>, state: &AppState) -> Result<usize, String> {
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let revs = state.revisions();
+    let next_maps_rev = revs.maps_revision.saturating_add(1);
+    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
+    if let Some(rom) = rom_slice {
+        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps, rom);
+    }
+    for next_map in &mut maps {
+        next_map.canonical_key = Some(
+            kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
+                next_map, rom_slice, base_addr,
+            ),
+        );
+        if let Some(prev) = maps_guard.iter().find(|p| p.id == next_map.id) {
+            kivi_scanner::workspace_reconcile::apply_field_edit_invalidation(
+                prev,
+                next_map,
+                revs.rom_revision,
+                next_maps_rev,
+            );
+        }
+    }
     let count = maps.len();
     if let Some(ref mut defs) = *xdf_defs_guard {
         crate::commands::rom::merge_workspace_maps_into_definitions(defs, maps.clone());

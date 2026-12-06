@@ -186,8 +186,8 @@ fn real_factory_pairs_pass_and_cross_rom_mismatches_fail() {
         ),
         (
             "BMW_B58_Gen1_MG1CS003",
-            "02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
-            "02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_MG1CS003_R0C9J772B.xdf",
+            "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
+            "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_MG1CS003_R0C9J772B.xdf",
         ),
         (
             "BMW_S55_MEVD17",
@@ -196,7 +196,7 @@ fn real_factory_pairs_pass_and_cross_rom_mismatches_fail() {
         ),
         (
             "Audi_RS3_MED17",
-            "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_TTRS_RS3_MED17_1_62/MED17_1_62_8S0907404L__0001_STOCK.bin",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/MED17_1_62_8S0907404L_0001_STOCK.bin",
             "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_TTRS_RS3_MED17_1_62/404L_normal.xdf",
         ),
         (
@@ -206,13 +206,13 @@ fn real_factory_pairs_pass_and_cross_rom_mismatches_fail() {
         ),
         (
             "Honda_MSX125_K26_B13",
-            "01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.bin",
-            "01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.xdf",
+            "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin",
+            "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf",
         ),
         (
             "Honda_CBR250RR_K64",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-            "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+            "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+            "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
         ),
     ];
 
@@ -289,7 +289,7 @@ fn real_factory_pairs_pass_and_cross_rom_mismatches_fail() {
             (
                 "Honda_CBR250RR_XDF_on_BMW_S58_BIN",
                 "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/00005C64144606_original.bin",
-                "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
+                "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-ND1_PUBLIC_v1.xdf",
             ),
         ];
 

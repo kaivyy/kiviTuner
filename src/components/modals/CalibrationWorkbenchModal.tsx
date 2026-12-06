@@ -114,7 +114,7 @@ function FeedbackBanner({
   return null;
 }
 
-export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps> = ({
+export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps> = React.memo(({
   isOpen,
   onClose,
   rom,
@@ -798,4 +798,5 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         </div>
     </FloatingWindow>
   );
-};
+});
+CalibrationWorkbenchModal.displayName = 'CalibrationWorkbenchModal';

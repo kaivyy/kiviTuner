@@ -16,12 +16,10 @@ use kivi_core::hash::compute_hashes;
 use kivi_scanner::axis_anchored::axis_anchored_scan;
 use serde::Serialize;
 
-const DB: &str = "/root/ecu_master_database";
-
 const ROMS: &[(&str, &str)] = &[
     (
         "CBR250RR",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
     ),
     (
         "BMW_B58",
@@ -149,10 +147,11 @@ fn main() {
         ));
     }
 
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     let mut roms_data = Vec::new();
     let mut prod_total = 0usize;
     for &(name, rel) in ROMS {
-        let path = PathBuf::from(DB).join(rel);
+        let path = PathBuf::from(&db).join(rel);
         let bytes = std::fs::read(&path)
             .unwrap_or_else(|e| panic!("cannot read '{}': {e}", path.display()));
         let sha = compute_hashes(&bytes).sha256;

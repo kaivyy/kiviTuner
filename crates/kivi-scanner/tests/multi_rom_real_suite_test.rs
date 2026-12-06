@@ -18,10 +18,15 @@
 //! Every file is opened read-only. The suite records a hash of each ROM before
 //! and after and asserts they match.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_scanner::xdf_parse::{parse_xdf_xml, ParsedXdf};
 use kivi_scanner::zero_xdf_scan::{detect_global_endianness, scan_16bit_tables_auto_endian};
 use rayon::prelude::*;
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 /// One ROM with its human-authored definition.
@@ -34,39 +39,40 @@ struct Pair {
 /// The twelve pairs, chosen for spread: 2 MB Denso bikes, 1 MB Keihin, 256 KB
 /// Denso, and a small BMW car ROM.
 const PAIRS: &[(&str, &str, &str)] = &[
-    ("5JCZSJB0", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
-    ("5JCZSNC0", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf"),
-    ("50WRHJ-23WRA", "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin", "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf"),
-    ("38770-K0F-A01", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K0F-A01.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K0F-A01.xdf"),
-    ("38770-K0F-A01", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
-    ("38770-K26-B13", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.xdf"),
-    ("38770-K26-B13", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
-    ("38770-K26-C31", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-C31.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-C31.xdf"),
-    ("38770-K26-C31", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
-    ("38770-KYK-D12", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.xdf"),
-    ("38770-K26-911", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-911.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-911.xdf"),
-    ("38770-K26-911", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
+    ("5JCZSJB0", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
+    ("5JCZSNC0", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf"),
+    ("50WRHJ-23WRA", "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin", "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf"),
+    ("38770-K0F-A01", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
+    ("38770-K0F-A01", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
+    ("38770-K26-B13", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
+    ("38770-K26-B13", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
+    ("38770-K26-C31", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
+    ("38770-K26-C31", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
+    ("38770-KYK-D12", "01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.bin", "01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.xdf"),
+    ("38770-K26-911", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
+    ("38770-K26-911", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
 ];
 
-const DB: &str = "/root/ecu_master_database";
-
-fn load_pairs() -> Vec<Pair> {
-    PAIRS
+fn load_pairs(root: &Path) -> (Vec<Pair>, usize) {
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut dup_skipped = 0usize;
+    let pairs = PAIRS
         .iter()
         .filter_map(|(stem, bin_rel, xdf_rel)| {
-            let bin = PathBuf::from(bin_rel);
-            let xdf = PathBuf::from(xdf_rel);
-            if bin.exists() && xdf.exists() {
-                Some(Pair {
-                    stem: (*stem).to_string(),
-                    bin,
-                    xdf,
-                })
-            } else {
-                None
+            if !seen.insert((*bin_rel, *xdf_rel)) {
+                dup_skipped += 1;
+                return None;
             }
+            let bin = require_corpus_file(root, bin_rel);
+            let xdf = require_corpus_file(root, xdf_rel);
+            Some(Pair {
+                stem: (*stem).to_string(),
+                bin,
+                xdf,
+            })
         })
-        .collect()
+        .collect();
+    (pairs, dup_skipped)
 }
 
 /// Result of scanning one ROM.
@@ -162,14 +168,31 @@ fn scan_one(pair: &Pair) -> Option<RomResult> {
 
 #[test]
 fn twelve_real_roms_blind_scan_against_their_xdf() {
-    let pairs = load_pairs();
-    if pairs.is_empty() {
-        eprintln!("SKIP: no BIN+XDF pairs found under {DB}");
-        return;
-    }
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: PAIRS.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("multi_rom_real_suite")
+            );
+            return;
+        }
+    };
+    let (pairs, duplicate_rows_skipped) = load_pairs(&root);
     assert!(
-        pairs.len() >= 10,
-        "expected at least 10 pairs, found {}",
+        pairs.len() >= 8,
+        "expected at least 8 unique pairs, found {}",
         pairs.len()
     );
 
@@ -215,9 +238,24 @@ fn twelve_real_roms_blind_scan_against_their_xdf() {
     }
 
     assert!(
-        results.len() >= 10,
-        "expected at least 10 ROMs to scan, got {}",
+        results.len() >= 8,
+        "expected at least 8 unique ROMs to scan, got {}",
         results.len()
+    );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: PAIRS.len(),
+            discovered: pairs.len(),
+            valid: pairs.len(),
+            executed: results.len(),
+            skipped: pairs.len().saturating_sub(results.len()),
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped,
+        }
+        .format_line("multi_rom_real_suite")
     );
     assert!(
         total_matched > 0,

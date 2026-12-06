@@ -98,6 +98,16 @@ pub(crate) fn verify_specs_against_rom_bytes(
             let specs = specs_from_map_defs(&parsed.to_definitions().maps);
             Some(verify_tables_detailed(rom, &specs))
         }
+        SmartFileKind::KiviDefinitionJson => {
+            let text = decode_utf8_or_latin1(bytes);
+            if let Ok(maps) = kivi_defs::kivi_json::parse_kivi_json_maps(&text) {
+                let specs = specs_from_map_defs(&maps);
+                if !specs.is_empty() {
+                    return Some(verify_tables_detailed(rom, &specs));
+                }
+            }
+            None
+        }
         _ => None,
     }
 }
@@ -225,6 +235,13 @@ pub(crate) fn inspect_bytes_against_optional_rom(
             if let Ok(parsed) = parse_ford_phf(bytes) {
                 summary_label = Some(format!("{} binary segments", parsed.segments.len()));
                 needs_base_address = parsed.segments.is_empty() && base_address.is_none();
+            }
+        }
+        SmartFileKind::KiviDefinitionJson => {
+            let text = decode_utf8_or_latin1(bytes);
+            if let Ok(maps) = kivi_defs::kivi_json::parse_kivi_json_maps(&text) {
+                detected_tables = maps.len();
+                summary_label = Some(format!("{detected_tables} kivi JSON definitions"));
             }
         }
         _ => {}

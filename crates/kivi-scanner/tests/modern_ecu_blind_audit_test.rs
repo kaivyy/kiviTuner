@@ -1,5 +1,5 @@
 //! Audit of blind discovery (`blind_discover_v2`) against newest-generation
-//! vehicle firmware binaries and BIN+XDF oracle pairs in `/root/ecu_master_database`.
+//! vehicle firmware binaries and BIN+XDF oracle pairs in `$ECU_MASTER_DB`.
 //!
 //! Reads ROMs strictly read-only, verifies byte-sum immutability before/after,
 //! attributes misses by structural reason, and checks Fisher-Yates Twin-ROM SNR.
@@ -10,15 +10,17 @@ use kivi_scanner::xdf_parse::parse_xdf_xml;
 use kivi_scanner::zero_xdf_prefilter::analyze_rom_blocks;
 use kivi_scanner::zero_xdf_scan::detect_global_endianness;
 use std::collections::{BTreeMap, HashSet};
-use std::path::Path;
 use std::time::Instant;
 
-const DB: &str = "/root/ecu_master_database";
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 
 const MODERN_ORACLE_PAIRS: &[(&str, &str, &str)] = &[
     (
         "Audi_RS3_TTRS_MED17_1_62",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_TTRS_RS3_MED17_1_62/MED17_1_62_8S0907404L__0001_STOCK.bin",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_RS3_TTRS_MED17_2_5TFSI_DAZA/MED17_1_62_8S0907404L_0001_STOCK.bin",
         "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_TTRS_RS3_MED17_1_62/404L_normal.xdf",
     ),
     (
@@ -38,8 +40,8 @@ const MODERN_ORACLE_PAIRS: &[(&str, &str, &str)] = &[
     ),
     (
         "BMW_B58_Gen1_MG1CS003",
-        "02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
-        "02_CARS/BMW/MG_FLASHER_B58_B48_S58_S55_XDFS/B48 B58 Gen 1/BMW_B58_MG1CS003_R0C9J772B.xdf",
+        "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_3.0T_BOSCH_MG1CS003_10SW002828_iRom_original.bin",
+        "02_CARS/BMW/S58_M3_M4_G80_G82_A2L_XDF/BMW_B58_MG1CS003_R0C9J772B.xdf",
     ),
     (
         "BMW_S55_F80_MEVD17",
@@ -56,27 +58,27 @@ const MODERN_ORACLE_PAIRS: &[(&str, &str, &str)] = &[
 const MODERN_STANDALONE_ROMS: &[(&str, &str)] = &[
     (
         "VW_Golf7_GTI_Simos18_1",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf VII GTI 2.0TFSI Simos18.1 5G0906259 0005 SC800F8300000.ori",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/SIMOS_18_EA888_GEN3_GOLF_R_GTI_S3/VW_Golf_VII_GTI_2.0TFSI_Simos18.ori",
     ),
     (
         "Ford_Ranger_2_2_SID209",
-        "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/FORD_RANGER_T6_2016_2.2L_TDCI_CONTINENTAL_SID209.ori",
+        "02_CARS/FORD/FORD_RANGER_EVEREST_FOCUS_COMMUNITY_DUMPS/Ford_2016_ranger_2_2_SID209.ORI",
     ),
     (
         "Mazda_2_Skyactiv_D",
-        "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/MAZDA_2_GEN3_2015_1.5L_DIESEL_SKYACTIV_D_105HP_ORIGINAL_READ.ori",
+        "02_CARS/MAZDA/MAZDA_2_SKYACTIV_D_AND_MZR/Mazda_2015_2_1500_diesel_skyactiv_105HP_G.ori",
     ),
     (
         "GM_Sierra_2018_E92A",
-        "02_CARS/GM_CHEVROLET/DURAMAX_DIESEL_AND_E38/E92A-2018-Sierra-5.3-auto-ECM.bin",
+        "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/E92A-2018-Sierra-5.3-auto-ECM.bin",
     ),
     (
         "Audi_Q5_2_0TDI_EDC17",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2,0 edc17.bin",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/03L906022NH-1037399332-Q5-2_0_edc17.bin",
     ),
     (
         "Toyota_Yaris_Gen3_1NZ",
-        "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/TOYOTA_VIOS_YARIS_GEN3_2014_1.5L_1NZFE_AUTO_89663-52D30.bin",
+        "02_CARS/TOYOTA_DAIHATSU/YARIS_VIOS_1NZ_2NR/89663-52D30.bin",
     ),
     (
         "Hyundai_Kia_Kefico_2026",
@@ -84,7 +86,7 @@ const MODERN_STANDALONE_ROMS: &[(&str, &str)] = &[
     ),
     (
         "Yamaha_MT15_VVA_2024",
-        "01_MOTORCYCLES/YAMAHA/SPORT_MT15_R15/YAMAHA_MT_15_VVA_2022-2024_BHM0.bin",
+        "01_MOTORCYCLES/YAMAHA/NAKED_VIXION_MT15/MT_15_BHM0.bin",
     ),
 ];
 
@@ -164,19 +166,36 @@ fn addr_in_any_span(spans: &[(usize, usize)], target: usize) -> bool {
 
 #[test]
 fn audit_modern_vehicle_bin_xdf_oracle_distribution() {
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: MODERN_ORACLE_PAIRS.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("modern_ecu_blind_audit_oracle")
+            );
+            return;
+        }
+    };
+
     let available: Vec<(&str, String, String)> = MODERN_ORACLE_PAIRS
         .iter()
-        .filter_map(|&(name, bin_rel, xdf_rel)| {
-            let bp = format!("{DB}/{bin_rel}");
-            let xp = format!("{DB}/{xdf_rel}");
-            (Path::new(&bp).exists() && Path::new(&xp).exists()).then_some((name, bp, xp))
+        .map(|&(name, bin_rel, xdf_rel)| {
+            let bp = require_corpus_file(&root, bin_rel).to_string_lossy().into_owned();
+            let xp = require_corpus_file(&root, xdf_rel).to_string_lossy().into_owned();
+            (name, bp, xp)
         })
         .collect();
-
-    if available.is_empty() {
-        eprintln!("SKIP: modern vehicle BIN+XDF corpus not present under {DB}");
-        return;
-    }
 
     let shape_set: HashSet<(usize, usize)> = default_shapes().into_iter().collect();
     let opts = BlindV2Options {
@@ -421,18 +440,35 @@ fn audit_modern_vehicle_bin_xdf_oracle_distribution() {
 
 #[test]
 fn audit_modern_standalone_multibrand_roms_and_null_snr() {
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: MODERN_STANDALONE_ROMS.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("modern_ecu_blind_audit_standalone")
+            );
+            return;
+        }
+    };
+
     let available: Vec<(&str, String)> = MODERN_STANDALONE_ROMS
         .iter()
-        .filter_map(|&(name, rel)| {
-            let p = format!("{DB}/{rel}");
-            Path::new(&p).exists().then_some((name, p))
+        .map(|&(name, rel)| {
+            let p = require_corpus_file(&root, rel).to_string_lossy().into_owned();
+            (name, p)
         })
         .collect();
-
-    if available.is_empty() {
-        eprintln!("SKIP: modern standalone ROMs not present under {DB}");
-        return;
-    }
 
     let opts = BlindV2Options {
         include_curves: true,

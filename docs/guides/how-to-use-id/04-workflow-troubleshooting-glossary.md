@@ -4,11 +4,11 @@
 
 ## Bagian F: Contoh Workflow End-to-End
 
-### Workflow 1: Pemula — Buka ROM + XDF, Edit Aman, Periksa Checksum & Save As
+### Workflow 1: Pemula: Buka ROM + XDF, Edit Aman, Periksa Checksum & Save As
 
 1. **Siapkan Backup:** Salin file ROM `.bin` asli ke folder aman terpisah sebelum mengedit apa pun.
 2. **Muat File Sekaligus:** Tekan `Ctrl+Shift+O` (`File -> Smart Open / Import...`) lalu pilih file `.bin` beserta `.xdf` pasangannya.
-3. **Verifikasi Kecocokan:** Periksa banner hijau **`Verified`** di Map Explorer (atau bila muncul dialog `Smart Import Confirmation`, periksa apakah alamat peta tampil `Smooth` dan bebas status `Noisy / Code` atau `Out of Bounds`).
+3. **Verifikasi Kecocokan & Saring Peta:** Periksa banner **`Verified`** di Map Explorer. Dalam mode **Simple** bawaan, ketik kata kunci (misal `fuel`), atau buka tombol **`Filters`** untuk menyaring berdasarkan Sumber, Dimensi (`2D`/`1D`/`1x1`), Status, dan Visibility Level tanpa sintaks kueri rumit. Bila ada beberapa file definisi di workspace yang berbeda isi, periksa lencana **`Conflict`** lalu selesaikan lewat panel `Inspector -> Sources & Conflicts`.
 4. **Edit Terkendali:** Buka tabel target di Map Explorer (misal `Main Fuel Table`), pilih blok sel, lalu gunakan `+` / `-` atau `Smooth 3x3` (`S`) dan periksa bentuk permukaannya lewat tombol **`Split 3D`** (`Ctrl+\`).
 5. **Tinjau Perubahan:** Buka panel `Inspector` di kanan dan cek **`Change Ledger`** serta **`Undo / Redo`** di Status Bar bawah.
 6. **Perbaiki Checksum & Ekspor Terpisah:**
@@ -46,14 +46,16 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 | Kotak scalar menolak ketikan angka bebas (`Lookup Only`) | Flag `0x04` (`Disable Arbitrary Input`) aktif bersama **Value Lookup Table** (nilai yang sah hanya pilihan label tertentu). | Pilih opsi yang sah melalui dropdown **Lookup** agar tidak menulis angka di luar spesifikasi ECU. |
 | Modal **`Auto-Tune Apply Hard-Blocked (Phase 1D.3 Safety Policy)`** / tombol `Review & Apply` tidak dapat diklik | Kebijakan keamanan bawaan mengunci penulisan otomatis AFR Auto-Tune di seluruh 6 compatibility grades (`A–F` / `exact_verified_match` hingga `incompatible_definition`). | Tidak dapat di-bypass dari UI. Gunakan hasil analisa di Auto-Tune sebagai acuan angka, lalu edit tabel target secara manual & terkontrol di Heatmap. |
 | Pesan di **`Smart Import Confirmation Modal`**: *"Identity Conflict"*, *"Identity Unknown"*, *"Noisy / Code"*, atau *"Def Signature: Mismatch"* | Definisi `.xdf`/`.a2l` tidak cocok dengan keluarga ECU / generasi ROM yang terbuka (berisiko merusak kode program jika dipaksa edit). | Klik `Cancel` lalu muat definisi `.xdf` yang sesuai nomor software/hardware ECU Anda, atau klik `Open Scanner` (`Blind Auto V3`). |
+| Peringatan *"Sparse multi-segment container..."* / *"gap B filled with 0xFF"* / *"exceeds 32 MiB flat assembly cap"* saat membuka `.hex`/`.s19`/`.0pa`/`.vbf`/`.sgo`/`.frf` | Berkas kontainer berisi blok memori tidak berurutan (memiliki celah alamat) atau span alamatnya melampaui batas buffer datar tunggal `32/64 MiB`. | Periksa rincian segmen & base address lewat `ECU Tools -> Inspect .hex/.s19`; untuk kalibrasi parsial, gunakan **`Partial-Read BIN Merger`** atau pastikan definisi alamat sesuai dengan base cluster utama. |
+| Diagnostik **`EncryptedUnsupported`** (`.rwd` Honda HDS / XDF biner `05 22 97 00`), **`PartialReadMissingDescriptors`**, atau **`UnsupportedFamily`** pada Checksum / Import | Payload terenkripsi oleh vendor, file merupakan pembacaan OBD parsial yang tidak memuat header deskriptor checksum lengkap, atau keluarga ECU belum memiliki verifier OEM tepercaya. | kiviTuner sengaja tidak mengembalikan status `OK` palsu. Gunakan gambar full-bench `.bin`, definisi tidak terenkripsi, atau serahkan penandatanganan akhir ke flasher OEM/bench berlisensi. |
 | Penulisan Flash ditolak oleh **`Write-Boundary Guard`** / pesan blok bootloader | Rentang alamat yang akan ditulis menyentuh sektor bootloader terproteksi pada profil ECU sepeda motor, atau tombol konfirmasi `FLASH` & safety checklist belum lengkap. | Pilih preset kalibrasi yang aman (*writable calibration range*), lengkapi seluruh syarat checklist + tegangan bangku stabil (`12.6–13.8 V`), dan cek panduan *Hardware Bench Validation*. |
-| Pesan saat menutup XDF: `Unload Defs` terasa seperti menutup proyek? | Tidak — tombol `Unload Definitions (Keep ROM)` hanya melepaskan overlay definisi XDF eksternal sambil menjaga ROM dan peta `Blind`/`Custom` tetap aman. | Gunakan dropdown `Map Explorer -> All / Defs / Blind / Custom` atau menu `Definition (XDF) -> Load XDF...` bila ingin memuat definisi baru tanpa menutup ROM. |
+| Pesan saat menutup XDF: `Unload Defs` terasa seperti menutup proyek? | Tidak; tombol `Unload Definitions (Keep ROM)` hanya melepaskan overlay definisi eksternal dan memulihkan peta `Blind`/`Custom` (termasuk kandidat Blind V3 yang sempat naik kelas saat direkonsiliasi). | Buka menu **`Filters -> Source (All / Defs / Blind / Custom)`** atau `Definition (XDF) -> Load XDF...` bila ingin memuat definisi baru tanpa menutup ROM. |
 
 ---
 
 ## Bagian H: Batas Keamanan Operasional & Glosarium ECU Tuning
 
-### Matriks Batas Keamanan Fitur (`v0.1.8`)
+### Matriks Batas Keamanan Fitur (`v0.1.9`)
 
 | Sub-Sistem | Status Implementasi Saat Ini | Ketentuan Keselamatan Wajib |
 | --- | --- | --- |
@@ -68,6 +70,8 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 
 - **ROM / BIN (`Binary Image`):** Salinan mentah seluruh memori program & kalibrasi ECU.
 - **Definition (`XDF` / `A2L` / `DAMOS` / `.kivi.json` / `.kp` / `.ini`):** File peta alamat yang menerjemahkan byte mentah menjadi tabel 2D, kurva 1D, skalar 1x1, dan satuan teknik (RPM, ms, derajat).
+- **Canonical Map Identity & Conflict Resolution:** Kunci kanonik deterministik (`wmap:...`) yang menyamakan alamat fisik, dimensi, tipe data, endianness, dan stride antarformat definisi sehingga tidak muncul duplikat, sementara perbedaan antarsumber ditandai **`Conflict`** agar pengguna dapat memilih sumber aktif secara aman di `Inspector -> Sources & Conflicts`.
+- **Stale Verification Stamp:** Penanda verifikasi berbasis revisi (`rom_revision`, `maps_revision`) yang otomatis berubah menjadi **`Stale`** ketika byte ROM, sumbu, atau sumber aktif peta dimodifikasi, sehingga hasil verifikasi lama tidak pernah menyesatkan.
 - **Blind Auto V3 (`Heuristic / Structural Scan`):** Algoritma pemindai otomatis yang menemukan kandidat tabel & sumbu langsung dari pola biner tanpa membutuhkan XDF.
 - **Provenance & Compatibility Grade:** Jejak bukti kecocokan antara ROM, identifikasi MCU, sumbu tabel, dan definisi sebelum diizinkan untuk penyuntingan.
 - **Scalar 1x1 vs Bitmask Flag:** Parameter tunggal (`1x1`). *Scalar Constant* mengatur satu nilai numerik (mis. *Rev Limit*), sedangkan *Bitmask Flag* mengaktifkan/mematikan bit biner individu (mis. sakelar fitur).

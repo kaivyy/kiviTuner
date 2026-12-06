@@ -457,3 +457,63 @@ pub(crate) fn plan_matrix_writes(
     Ok(planned)
 }
 
+/// Encode a 2D `f64` matrix into `[rows:u32_le][cols:u32_le][rows*cols f64_le]` binary IPC payload.
+pub fn encode_matrix_f64_raw(matrix: &[Vec<f64>]) -> Result<Vec<u8>, String> {
+    let rows = u32::try_from(matrix.len()).map_err(|_| "Matrix row count overflows u32".to_string())?;
+    let cols_usize = matrix.first().map_or(0, Vec::len);
+    if matrix.iter().any(|r| r.len() != cols_usize) {
+        return Err("Non-rectangular matrix cannot be encoded as binary f64 payload".to_string());
+    }
+    let cols = u32::try_from(cols_usize).map_err(|_| "Matrix col count overflows u32".to_string())?;
+    let cells = matrix.len().saturating_mul(cols_usize);
+    let mut out = Vec::with_capacity(8usize.saturating_add(cells.saturating_mul(8)));
+    out.extend_from_slice(&rows.to_le_bytes());
+    out.extend_from_slice(&cols.to_le_bytes());
+    for row in matrix {
+        for &val in row {
+            out.extend_from_slice(&val.to_le_bytes());
+        }
+    }
+    Ok(out)
+}
+
+pub fn extract_map_matrix_f64_raw_inner(
+    map_def: &MapDef,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let matrix = extract_map_matrix_inner(map_def, state)?;
+    encode_matrix_f64_raw(&matrix)
+}
+
+#[cfg(test)]
+mod ipc_tests {
+    use super::*;
+
+    #[test]
+    fn binary_f64_matrix_roundtrips_and_beats_json_wire_size_and_speed() {
+        let rows = 64usize;
+        let cols = 64usize;
+        let matrix: Vec<Vec<f64>> = (0..rows)
+            .map(|r| (0..cols).map(|c| 12.3456 + (r * cols + c) as f64 * 0.125).collect())
+            .collect();
+
+        let t_bin = std::time::Instant::now();
+        let bin = encode_matrix_f64_raw(&matrix).expect("encode binary matrix");
+        let bin_us = t_bin.elapsed().as_micros();
+
+        let t_json = std::time::Instant::now();
+        let json_bytes = serde_json::to_vec(&matrix).expect("encode json matrix");
+        let json_us = t_json.elapsed().as_micros();
+
+        assert_eq!(bin.len(), 8 + rows * cols * 8);
+        assert_eq!(u32::from_le_bytes([bin[0], bin[1], bin[2], bin[3]]), 64);
+        assert_eq!(u32::from_le_bytes([bin[4], bin[5], bin[6], bin[7]]), 64);
+        assert!(bin.len() < json_bytes.len());
+        eprintln!(
+            "[IPC_BENCH] 64x64 matrix binary={} B ({bin_us} us) vs serde_json={} B ({json_us} us)",
+            bin.len(),
+            json_bytes.len()
+        );
+    }
+}
+

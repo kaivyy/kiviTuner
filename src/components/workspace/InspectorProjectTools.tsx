@@ -113,7 +113,7 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
 
   return (
     <div className="mt-2 space-y-1.5 border-t border-kiviBorder/60 pt-2">
-      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-kiviSecondary">
+      <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
         <span className="flex items-center gap-1">
           <Bookmark className="h-3 w-3 text-kiviAccent" />
           <span>Quick Savepoints</span>
@@ -124,16 +124,16 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
             data-testid="btn-export-html-report"
             disabled={!romLoaded || busy}
             onClick={() => void handleExportHtmlReport()}
-            className="flex items-center gap-1 rounded border border-kiviBorder px-1.5 py-0.5 text-[9px] font-medium normal-case text-kiviInk hover:border-kiviAccent disabled:opacity-40"
+            className="flex items-center gap-1 rounded border border-kiviBorder px-1.5 py-0.5 text-[11px] font-medium normal-case text-kiviInk hover:border-kiviAccent disabled:opacity-40"
           >
-            <FileText className="h-2.5 w-2.5 text-kiviAccent" />
+            <FileText className="h-3 w-3 text-kiviAccent" />
             <span>HTML Report</span>
           </button>
         )}
       </div>
 
       {!desktop ? (
-        <p className="text-[10px] text-kiviMuted">
+        <p className="text-[11px] text-kiviMuted">
           Savepoints and HTML diff reports require the desktop application.
         </p>
       ) : romLoaded ? (
@@ -145,13 +145,13 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               placeholder="Savepoint label..."
-              className="min-w-0 flex-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              className="min-w-0 flex-1 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-kiviAccent"
             />
             <button
               type="submit"
               data-testid="btn-create-savepoint"
               disabled={busy}
-              className="shrink-0 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-1 text-[10px] font-semibold text-kiviAccent disabled:opacity-40"
+              className="shrink-0 rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-1 text-[11px] font-semibold text-kiviAccent disabled:opacity-40"
             >
               Savepoint
             </button>
@@ -162,11 +162,11 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
               {savepoints.map((sp) => (
                 <div
                   key={sp.id}
-                  className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1 text-[10px]"
+                  className="flex items-center justify-between gap-1 rounded border border-kiviBorder/60 bg-kiviSurface px-2 py-1 text-[11px]"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="truncate font-medium text-kiviInk">{sp.label}</div>
-                    <div className="font-sans text-[9px] text-kiviMuted tabular-nums">
+                    <div className="font-sans text-[11px] text-kiviMuted tabular-nums">
                       {sp.rom_sha256.slice(0, 8)} · {(sp.byte_len / 1024).toFixed(0)} KB
                     </div>
                   </div>
@@ -175,9 +175,9 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
                     data-testid={`btn-restore-savepoint-${sp.id}`}
                     disabled={busy}
                     onClick={() => void handleRestore(sp)}
-                    className="flex shrink-0 items-center gap-0.5 rounded border border-kiviBorder px-1.5 py-0.5 text-[9px] text-kiviInk hover:border-kiviAccent disabled:opacity-40"
+                    className="flex shrink-0 items-center gap-0.5 rounded border border-kiviBorder px-1.5 py-0.5 text-[11px] text-kiviInk hover:border-kiviAccent disabled:opacity-40"
                   >
-                    <RotateCcw className="h-2.5 w-2.5" />
+                    <RotateCcw className="h-3 w-3" />
                     <span>Restore</span>
                   </button>
                 </div>
@@ -185,10 +185,10 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
             </div>
           )}
 
-          {status && <p className="text-[10px] text-kiviMuted">{status}</p>}
+          {status && <p className="text-[11px] text-kiviMuted">{status}</p>}
         </>
       ) : (
-        <p className="text-[10px] text-kiviMuted">Load a ROM to create savepoints.</p>
+        <p className="text-[11px] text-kiviMuted">Load a ROM to create savepoints.</p>
       )}
     </div>
   );
@@ -255,16 +255,16 @@ export const InspectorMapAnnotationSection: React.FC<InspectorMapAnnotationSecti
 
   return (
     <div className="mt-2.5 space-y-1.5 border-t border-kiviBorder pt-2">
-      <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-kiviSecondary">
+      <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-kiviSecondary">
         <span>Map Annotation</span>
         {savedEntry && (
-          <span className="font-sans text-[9px] font-normal normal-case text-kiviMuted">
+          <span className="font-sans text-[11px] font-normal normal-case text-kiviMuted">
             {savedEntry.author}
           </span>
         )}
       </div>
       {!desktop ? (
-        <p className="text-[10px] text-kiviMuted">
+        <p className="text-[11px] text-kiviMuted">
           Map notes are stored in the desktop workspace.
         </p>
       ) : (
@@ -276,7 +276,7 @@ export const InspectorMapAnnotationSection: React.FC<InspectorMapAnnotationSecti
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Record tuning notes, lambda targets, or dyno observations..."
-            className="w-full resize-none rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-kiviAccent"
+            className="w-full resize-none rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk placeholder:text-kiviMuted focus-visible:outline-2 focus-visible:outline-kiviAccent"
           />
           <div className="flex items-center justify-between gap-2">
             <button
@@ -284,11 +284,11 @@ export const InspectorMapAnnotationSection: React.FC<InspectorMapAnnotationSecti
               data-testid="btn-save-map-annotation"
               disabled={busy}
               onClick={() => void handleSave()}
-              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-[10px] font-medium text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-40"
+              className="rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 py-0.5 text-[11px] font-medium text-kiviAccent hover:bg-kiviAccent/25 disabled:opacity-40"
             >
               Save Note
             </button>
-            {notice && <span className="truncate text-[10px] text-kiviMuted">{notice}</span>}
+            {notice && <span className="truncate text-[11px] text-kiviMuted">{notice}</span>}
           </div>
         </>
       )}

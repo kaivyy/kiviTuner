@@ -342,27 +342,53 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
           </div>
         )}
 
-        {parsedHexSummary && (
-          <div
-            data-testid="parsed-hex-summary"
-            className="space-y-1 rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
-          >
-            <div>
-              Format: <strong className="text-kiviInk">{parsedHexSummary.format}</strong> · Segments:{' '}
-              {parsedHexSummary.segments.length} · Entry:{' '}
-              {parsedHexSummary.entry_point !== null
-                ? `0x${parsedHexSummary.entry_point.toString(16).toUpperCase()}`
-                : 'none'}
+        {parsedHexSummary && (() => {
+          const sortedSegs = [...parsedHexSummary.segments].sort((a, b) => a.address - b.address);
+          const minAddr = sortedSegs[0]?.address ?? 0;
+          let prevEnd = minAddr;
+          let maxEnd = minAddr;
+          let payloadBytes = 0;
+          let gapBytes = 0;
+          for (const seg of sortedSegs) {
+            payloadBytes += seg.data.length;
+            if (seg.address > prevEnd) gapBytes += seg.address - prevEnd;
+            const end = seg.address + seg.data.length;
+            if (end > prevEnd) prevEnd = end;
+            if (end > maxEnd) maxEnd = end;
+          }
+          const spanBytes = Math.max(0, maxEnd - minAddr);
+          return (
+            <div
+              data-testid="parsed-hex-summary"
+              className="min-w-0 break-words space-y-1 rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
+            >
+              <div>
+                Format: <strong className="text-kiviInk">{parsedHexSummary.format}</strong> · Segments:{' '}
+                {parsedHexSummary.segments.length} · Entry:{' '}
+                {parsedHexSummary.entry_point !== null
+                  ? `0x${parsedHexSummary.entry_point.toString(16).toUpperCase()}`
+                  : 'none'}
+              </div>
+              {gapBytes > 0 && (
+                <div
+                  data-testid="parsed-hex-sparse-disclosure"
+                  className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2 py-1 text-[10px] text-kiviWarn"
+                >
+                  Sparse multi-segment container: base 0x{minAddr.toString(16).toUpperCase()},{' '}
+                  {payloadBytes.toLocaleString()} B payload across {spanBytes.toLocaleString()} B span (
+                  {gapBytes.toLocaleString()} gap B filled with 0xFF on flat load).
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2 text-kiviMuted">
+                {parsedHexSummary.segments.slice(0, 6).map((seg, i) => (
+                  <span key={i}>
+                    0x{seg.address.toString(16).toUpperCase()} ({seg.data.length} B)
+                  </span>
+                ))}
+              </div>
             </div>
-            <div className="flex flex-wrap gap-2 text-kiviMuted">
-              {parsedHexSummary.segments.slice(0, 6).map((seg, i) => (
-                <span key={i}>
-                  0x{seg.address.toString(16).toUpperCase()} ({seg.data.length} B)
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {exportedPreview && (
           <pre className="max-h-36 overflow-auto rounded border border-kiviBorder bg-kiviBg p-2 font-sans text-[10px] text-kiviSecondary">

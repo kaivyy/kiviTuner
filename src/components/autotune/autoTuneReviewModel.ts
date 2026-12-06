@@ -47,10 +47,10 @@ export interface CellRecommendationRowViewModel {
  */
 export function formatAfrValue(val: number | null | undefined): string {
   if (val === null || val === undefined) {
-    return '—';
+    return '--';
   }
   if (!Number.isFinite(val)) {
-    return '—';
+    return '--';
   }
   return `${val.toFixed(2)}:1`;
 }
@@ -157,7 +157,7 @@ export function getReviewSummaryStats(params: {
       clampedCount: 0,
       insufficientCount: 0,
       selectedCount: 0,
-      expectedDeltaRangeStr: '—',
+      expectedDeltaRangeStr: '--',
     };
   }
 
@@ -185,7 +185,7 @@ export function getReviewSummaryStats(params: {
     }
   }
 
-  let expectedDeltaRangeStr = '—';
+  let expectedDeltaRangeStr = '--';
   if (selectedDeltas.length > 0) {
     const min = Math.min(...selectedDeltas);
     const max = Math.max(...selectedDeltas);

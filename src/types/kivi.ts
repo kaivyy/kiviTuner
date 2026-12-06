@@ -34,7 +34,79 @@ export type AxisProvenance =
 
 export type MapKind = 'table' | 'constant' | 'flag' | 'function';
 
-export type MapOrigin = 'definition' | 'blind_scan' | 'custom';
+export type MapOrigin =
+  | 'definition'
+  | 'blind_scan'
+  | 'blind_v3'
+  | 'blind_draft'
+  | 'custom'
+  | 'zero_xdf'
+  | 'diff_inferred';
+
+export interface MapFieldDiff {
+  field: string;
+  active_value: string;
+  other_value: string;
+}
+
+export interface MapSourceRecord {
+  source_id: string;
+  source_name: string;
+  source_format: string;
+  source_sha256?: string | null;
+  imported_at_ms?: number;
+  original_id: string;
+  original_name: string;
+  category?: string;
+  address: number;
+  rows: number;
+  cols: number;
+  dtype: DType;
+  endian: Endian;
+  column_major?: boolean;
+  major_stride_bits?: number;
+  minor_stride_bits?: number;
+  equation?: string;
+  unit?: string;
+  x_axis_summary?: string | null;
+  y_axis_summary?: string | null;
+  is_active: boolean;
+}
+
+export interface MapConflictRecord {
+  conflict_id: string;
+  other_map_id: string;
+  other_source_id: string;
+  other_source_name: string;
+  other_source_format: string;
+  relationship_kind: string;
+  field_diffs?: MapFieldDiff[];
+  reason: string;
+  resolved: boolean;
+  resolved_source_id?: string | null;
+}
+
+export interface MapVerificationHistoryEntry {
+  rom_revision: number;
+  maps_revision: number;
+  status: string;
+  reason: string;
+  verified_at_ms: number;
+}
+
+export interface MapVerificationStamp {
+  rom_revision: number;
+  maps_revision: number;
+  rom_sha256?: string | null;
+  map_fingerprint?: string | null;
+  status: string;
+  stale: boolean;
+  stale_reasons?: string[];
+  invalidated_dimensions?: string[];
+  reason?: string | null;
+  verified_at_ms: number;
+  history?: MapVerificationHistoryEntry[];
+}
 
 export interface ScopedEquation {
   row?: number | null;
@@ -234,6 +306,10 @@ export interface MapDef {
   lookup_ref_id?: string | null;
   inline_lookup?: ValueLookupTableDef | null;
   disable_arbitrary_input?: boolean;
+  canonical_key?: string | null;
+  source_records?: MapSourceRecord[];
+  conflict_records?: MapConflictRecord[];
+  verification_stamp?: MapVerificationStamp | null;
 }
 
 export interface ConstantDef {

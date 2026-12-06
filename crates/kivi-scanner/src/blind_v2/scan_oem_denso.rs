@@ -2,14 +2,157 @@ use crate::axis_anchored::AxisKind;
 use crate::nms_score::{composite_quality_score, ScoreInputs};
 use rayon::prelude::*;
 
-use super::axes::{read_f32, read_u16, read_u32};
+use super::axes::{axis_linearity, read_f32, read_u16, read_u32};
 use super::gates::{passes_anchored_curve_gates, passes_statistical_curve_gates};
 use super::prefix::F32PrefixIndex;
 use super::scan_oem_structs::{
-    count_turning_points, read_monotonic_f32_axis, read_monotonic_u16_axis, try_decode_z_surface,
-    DecodedZSurface, ZSurfaceSpec,
+    count_turning_points, read_monotonic_f32_axis, read_monotonic_u16_axis, read_monotonic_u8_axis,
+    try_decode_z_surface, DecodedZSurface, ZSurfaceSpec,
 };
-use super::{AxisDirection, BlindV2Candidate, BlindV2Options, DiscoveryStatus};
+use super::{AxisDirection, BlindV2Axis, BlindV2Candidate, BlindV2Options, DiscoveryStatus};
+
+fn decode_denso_byte_hdr_axis(
+    rom: &[u8],
+    offset: usize,
+    pts: usize,
+    elem_bytes: usize,
+) -> Option<BlindV2Axis> {
+    if elem_bytes == 2 {
+        return read_monotonic_u16_axis(rom, offset, pts, false);
+    }
+    if elem_bytes != 1 || !(3..=64).contains(&pts) || offset.checked_add(pts)? > rom.len() {
+        return None;
+    }
+    if let Some(ax) = read_monotonic_u8_axis(rom, offset, pts) {
+        return Some(ax);
+    }
+    // Denso SuperH byte-header 8-bit axes may exceed 32 pts (e.g. 33-pt tables) or clamp at 255.
+    let bytes = &rom[offset..offset + pts];
+    let non_dec = bytes.windows(2).all(|w| w[1] >= w[0] && (w[1] - w[0]) <= 64);
+    let non_inc = bytes.windows(2).all(|w| w[0] >= w[1] && (w[0] - w[1]) <= 64);
+    if !non_dec && !non_inc {
+        return None;
+    }
+    let strict_steps = if non_dec {
+        bytes.windows(2).filter(|w| w[1] > w[0]).count()
+    } else {
+        bytes.windows(2).filter(|w| w[0] > w[1]).count()
+    };
+    if strict_steps * 3 < (pts - 1) * 2 {
+        return None;
+    }
+    let vals: Vec<f64> = bytes.iter().map(|&b| b as f64).collect();
+    let lo = vals.iter().copied().fold(f64::INFINITY, f64::min);
+    let hi = vals.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = hi - lo;
+    let (lin, mean_step) = axis_linearity(&vals);
+    if span < 12.0 || lin < 0.40 || (lo <= 1.0 && mean_step <= 1.05) {
+        return None;
+    }
+    Some(BlindV2Axis {
+        offset,
+        length: pts,
+        elem_bytes: 1,
+        little_endian: false,
+        direction: if non_dec {
+            AxisDirection::Increasing
+        } else {
+            AxisDirection::Decreasing
+        },
+        kind: if hi >= 120.0 && mean_step >= 4.0 {
+            AxisKind::Rpm
+        } else {
+            AxisKind::Load
+        },
+        values: vals,
+    })
+}
+
+fn eval_denso_byte_hdr_2d_z(
+    rom: &[u8],
+    offset: usize,
+    rows: usize,
+    cols: usize,
+    eb: usize,
+) -> Option<(bool, f64, f64, &'static str)> {
+    let label = if eb == 1 { "u8" } else { "u16_be" };
+    if let Some(d) = try_decode_z_surface(
+        rom,
+        ZSurfaceSpec {
+            offset,
+            rows,
+            cols,
+            elem_bytes: eb,
+            le: false,
+            is_signed: false,
+            is_float: false,
+        },
+    ) {
+        return Some((false, d.ac, d.mdsd, d.label));
+    }
+    let cells = rows.checked_mul(cols)?;
+    let span = cells.checked_mul(eb)?;
+    if offset.checked_add(span)? > rom.len() {
+        return None;
+    }
+    let raw_slice = &rom[offset..offset + span];
+    if raw_slice.iter().all(|&b| b == 0xFF) {
+        return None;
+    }
+    let mut vals = Vec::with_capacity(cells);
+    for idx in 0..cells {
+        let o = offset + idx * eb;
+        let v = if eb == 2 {
+            read_u16(rom, o, false)? as f64
+        } else {
+            rom[o] as f64
+        };
+        vals.push(v);
+    }
+    let nf = cells as f64;
+    let mean = vals.iter().sum::<f64>() / nf;
+    let var = vals.iter().map(|&v| (v - mean) * (v - mean)).sum::<f64>() / nf;
+    let sd = var.sqrt();
+    if !sd.is_finite() || sd < 1e-9 {
+        return Some((true, 0.0, 0.0, label));
+    }
+    let mut tot_d = 0.0f64;
+    let mut edges = 0usize;
+    let mut cov = 0.0f64;
+    let mut h_pairs = 0usize;
+    for r in 0..rows {
+        let base = r * cols;
+        for c in 0..cols {
+            let v = vals[base + c];
+            if c + 1 < cols {
+                let vn = vals[base + c + 1];
+                tot_d += (vn - v).abs();
+                edges += 1;
+                cov += (v - mean) * (vn - mean);
+                h_pairs += 1;
+            }
+            if r + 1 < rows {
+                let vn = vals[base + cols + c];
+                tot_d += (vn - v).abs();
+                edges += 1;
+            }
+        }
+    }
+    if edges == 0 {
+        return None;
+    }
+    let mdsd = (tot_d / edges as f64) / sd;
+    let ac = if h_pairs > 0 && var > 1e-9 {
+        (cov / h_pairs as f64) / var
+    } else {
+        0.0
+    };
+    if mdsd.is_finite() && mdsd < 0.65 && ac.is_finite() && ac >= 0.25 {
+        Some((false, ac, mdsd, label))
+    } else {
+        None
+    }
+}
 
 /// Bridges SuperH Denso pointer descriptors (`u16_be`, `u8`, `i8`, `i16_be`, and `f32_be` tables).
 pub(super) fn scan_denso_sh_descriptors_v2(
@@ -284,6 +427,82 @@ pub(super) fn scan_denso_sh_descriptors_v2(
                 }
                 off += 4;
             }
+            // Also scan Denso SuperH 20-byte byte-header 2D descriptors:
+            // [00 00 00 00] [tb: u8] [cols: u8] [rows: u8] [00] [px: u32_be] [py: u32_be] [pz: u32_be]
+            let mut off2 = (t_start + 3) & !3;
+            while off2 + 20 <= len && off2 < t_end {
+                if rom[off2..off2 + 4] == [0, 0, 0, 0] && rom[off2 + 7] == 0 {
+                    let tb = rom[off2 + 4];
+                    let cols = rom[off2 + 5] as usize;
+                    let rows = rom[off2 + 6] as usize;
+                    let valid_tb = matches!(tb, 0x15 | 0x16 | 0x19 | 0x1A | 0x25 | 0x26 | 0x29 | 0x2A);
+                    if valid_tb && (2..=64).contains(&cols) && (2..=64).contains(&rows) && cols * rows >= 8 {
+                        let x_eb = if (tb & 0x0C) == 0x04 { 1 } else { 2 };
+                        let y_eb = if (tb & 0x30) == 0x10 { 1 } else { 2 };
+                        let z_eb = if (tb & 0x03) == 1 { 1 } else { 2 };
+                        if z_eb > 1 || opts.include_8bit {
+                            let px = read_u32(rom, off2 + 8, false).unwrap_or(0) as usize;
+                            let py = read_u32(rom, off2 + 12, false).unwrap_or(0) as usize;
+                            let pz = read_u32(rom, off2 + 16, false).unwrap_or(0) as usize;
+                            let aligned = (x_eb == 1 || px.is_multiple_of(2))
+                                && (y_eb == 1 || py.is_multiple_of(2))
+                                && (z_eb == 1 || pz.is_multiple_of(2));
+                            let expected_ax_span = cols * x_eb + rows * y_eb + 16;
+                            if aligned
+                                && px >= 0x400
+                                && px < py
+                                && py < pz
+                                && pz.checked_add(rows * cols * z_eb).is_some_and(|e| e <= len)
+                                && (pz - px) <= expected_ax_span
+                            {
+                                if let (Some(x_ax), Some(y_ax)) = (
+                                    decode_denso_byte_hdr_axis(rom, px, cols, x_eb),
+                                    decode_denso_byte_hdr_axis(rom, py, rows, y_eb),
+                                ) {
+                                    if let Some((is_flat, ac, mdsd, label)) =
+                                        eval_denso_byte_hdr_2d_z(rom, pz, rows, cols, z_eb)
+                                    {
+                                        let score = if is_flat {
+                                            0.01
+                                        } else {
+                                            composite_quality_score(&ScoreInputs {
+                                                rows,
+                                                cols,
+                                                z_address: pz,
+                                                smoothness: mdsd,
+                                                confidence_score: (1.0 - mdsd.min(0.9)) * ac.max(0.5),
+                                                has_x_axis: true,
+                                                has_y_axis: true,
+                                                axes_contiguous: true,
+                                                first_row_is_flat: false,
+                                            }) + 0.06
+                                        };
+                                        local.push(BlindV2Candidate {
+                                            address: pz,
+                                            rows,
+                                            cols,
+                                            elem_bytes: z_eb,
+                                            little_endian: false,
+                                            dtype_label: label.to_string(),
+                                            is_curve: false,
+                                            is_flat,
+                                            x_axis: Some(x_ax),
+                                            y_axis: Some(y_ax),
+                                            smoothness: mdsd,
+                                            p23: None,
+                                            quality_score: score,
+                                            status: DiscoveryStatus::StructurallySupported,
+                                            detection_source: format!("denso_sh_descriptor({label})"),
+                                            diagnostics: Default::default(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                off2 += 4;
+            }
             local
         })
         .collect();
@@ -482,6 +701,84 @@ pub(super) fn scan_denso_sh_curves_v2(
                     }
                 }
                 off += 4;
+            }
+            // Also scan Denso SuperH 16-byte byte-header 1D descriptors:
+            // [00 00 00 00] [tb: u8] [pts: u8] [00 00] [px: u32_be] [pz: u32_be]
+            let mut off1 = (t_start + 3) & !3;
+            while off1 + 16 <= len && off1 < t_end {
+                if rom[off1..off1 + 4] == [0, 0, 0, 0] && rom[off1 + 6] == 0 && rom[off1 + 7] == 0 {
+                    let tb = rom[off1 + 4];
+                    let pts = rom[off1 + 5] as usize;
+                    let valid_tb = matches!(tb, 0x05 | 0x06 | 0x09 | 0x0A);
+                    if valid_tb && (4..=64).contains(&pts) {
+                        let x_eb = if (tb & 0x0C) == 0x04 { 1 } else { 2 };
+                        let z_eb = if (tb & 0x03) == 1 { 1 } else { 2 };
+                        if z_eb > 1 || include_8bit {
+                            let px = read_u32(rom, off1 + 8, false).unwrap_or(0) as usize;
+                            let pz = read_u32(rom, off1 + 12, false).unwrap_or(0) as usize;
+                            let aligned = (x_eb == 1 || px.is_multiple_of(2))
+                                && (z_eb == 1 || pz.is_multiple_of(2));
+                            let span = pts * z_eb;
+                            if aligned
+                                && px >= 0x400
+                                && pz > px
+                                && (pz - px) <= pts * x_eb + 16
+                                && pz.checked_add(span).is_some_and(|e| e <= len && e <= occupied.len())
+                                && !occupied[pz..pz + span].iter().any(|&b| b)
+                                && !rom[pz..pz + span].iter().all(|&b| b == 0xFF)
+                            {
+                                if let Some(x_ax) = decode_denso_byte_hdr_axis(rom, px, pts, x_eb) {
+                                    let mut vals = Vec::with_capacity(pts);
+                                    for k in 0..pts {
+                                        let o = pz + k * z_eb;
+                                        vals.push(if z_eb == 2 {
+                                            read_u16(rom, o, false).unwrap_or(0) as f64
+                                        } else {
+                                            rom[o] as f64
+                                        });
+                                    }
+                                    let nf = pts as f64;
+                                    let mean = vals.iter().sum::<f64>() / nf;
+                                    let sd = (vals.iter().map(|v| (v - mean) * (v - mean)).sum::<f64>() / nf).sqrt();
+                                    let is_flat = !sd.is_finite() || sd < 1e-9;
+                                    let smooth = if is_flat {
+                                        0.0
+                                    } else {
+                                        let ds: f64 = vals.windows(2).map(|w| (w[1] - w[0]).abs()).sum();
+                                        (ds / (pts - 1) as f64) / sd
+                                    };
+                                    let turns = count_turning_points(&vals);
+                                    let label = if z_eb == 1 { "u8" } else { "u16_be" };
+                                    if is_flat || passes_anchored_curve_gates(&vals, z_eb, false, turns) || smooth < 0.72 {
+                                        local.push(BlindV2Candidate {
+                                            address: pz,
+                                            rows: 1,
+                                            cols: pts,
+                                            elem_bytes: z_eb,
+                                            little_endian: false,
+                                            dtype_label: label.to_string(),
+                                            is_curve: true,
+                                            is_flat,
+                                            x_axis: Some(x_ax),
+                                            y_axis: None,
+                                            smoothness: smooth,
+                                            p23: None,
+                                            quality_score: if is_flat {
+                                                0.01
+                                            } else {
+                                                (pts as f64).sqrt() / (smooth + 0.05) + 10.0
+                                            },
+                                            status: DiscoveryStatus::StructurallySupported,
+                                            detection_source: format!("denso_sh_curve_descriptor({label})"),
+                                            diagnostics: Default::default(),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                off1 += 4;
             }
             local
         })

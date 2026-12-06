@@ -18,7 +18,22 @@ interface PinBadgeProps {
 export const PinBadge: React.FC<PinBadgeProps> = ({ x, y, pin, active, onSelect }) => (
   <g
     transform={`translate(${x}, ${y})`}
+    role={onSelect ? 'button' : undefined}
+    tabIndex={onSelect ? 0 : undefined}
+    aria-label={onSelect ? `Highlight callout ${pin}` : undefined}
+    aria-pressed={onSelect ? active : undefined}
     onClick={onSelect ? () => onSelect(pin) : undefined}
+    onKeyDown={
+      onSelect
+        ? (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              onSelect(pin);
+            }
+          }
+        : undefined
+    }
+    className={onSelect ? 'cursor-pointer focus-visible:outline-2 focus-visible:outline-kiviAccent' : undefined}
     style={{ cursor: onSelect ? 'pointer' : 'default' }}
   >
     <circle r={12} fill="transparent" />

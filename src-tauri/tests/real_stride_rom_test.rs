@@ -29,20 +29,24 @@
 use kivi_defs::xdf::parse_xdf_full;
 use kivituner::commands::{extract_map_matrix_inner, load_bin_data_inner, AppState};
 
-const DIR: &str = "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA";
+const DIR_REL: &str = "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA";
 
-fn load() -> (Vec<u8>, Vec<kivi_defs::model::MapDef>) {
-    let rom = std::fs::read(format!("{DIR}/5JCZSNC0.bin"))
+fn load() -> Option<(Vec<u8>, Vec<kivi_defs::model::MapDef>)> {
+    let root = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let dir = std::path::Path::new(&root).join(DIR_REL);
+    let rom = std::fs::read(dir.join("5JCZSNC0.bin"))
         .unwrap_or_else(|e| panic!("fixture BIN missing: {e}"));
-    let xdf = std::fs::read(format!("{DIR}/5JCZSNC0.xdf"))
+    let xdf = std::fs::read(dir.join("5JCZSNC0.xdf"))
         .unwrap_or_else(|e| panic!("fixture XDF missing: {e}"));
     let defs = parse_xdf_full(&String::from_utf8_lossy(&xdf)).expect("parse");
-    (rom, defs.maps)
+    Some((rom, defs.maps))
 }
 
 #[test]
 fn the_declared_strides_are_preserved() {
-    let (_, maps) = load();
+    let Some((_, maps)) = load() else { return };
     let t = maps
         .iter()
         .find(|m| m.address == 0x18251C)
@@ -55,7 +59,7 @@ fn the_declared_strides_are_preserved() {
 
 #[test]
 fn every_cell_of_a_strided_table_is_inside_the_rom() {
-    let (rom, maps) = load();
+    let Some((rom, maps)) = load() else { return };
     let t = maps
         .iter()
         .find(|m| m.address == 0x18251C)
@@ -76,7 +80,7 @@ fn every_cell_of_a_strided_table_is_inside_the_rom() {
 
 #[test]
 fn the_strided_read_lands_on_plausible_rpm_values() {
-    let (rom, maps) = load();
+    let Some((rom, maps)) = load() else { return };
     let t = maps
         .iter()
         .find(|m| m.address == 0x18251C)
@@ -109,7 +113,7 @@ fn the_strided_read_lands_on_plausible_rpm_values() {
 
 #[test]
 fn the_two_interleaved_definitions_read_different_values() {
-    let (rom, maps) = load();
+    let Some((rom, maps)) = load() else { return };
     // Resume at 0x18251C and Cut at 0x18251E share each 4-byte cell, offset by
     // one 16-bit word. With a 4-byte cell pitch they must differ.
     let resume = maps
@@ -131,7 +135,7 @@ fn the_two_interleaved_definitions_read_different_values() {
 
 #[test]
 fn reading_a_strided_table_is_deterministic() {
-    let (rom, maps) = load();
+    let Some((rom, maps)) = load() else { return };
     let t = maps
         .iter()
         .find(|m| m.address == 0x18251C)

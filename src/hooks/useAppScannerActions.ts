@@ -39,6 +39,8 @@ export interface UseAppScannerActionsParams {
   >;
   setIsScanning: React.Dispatch<React.SetStateAction<boolean>>;
   setScanProgress: React.Dispatch<React.SetStateAction<ScanProgressEvent | null>>;
+  setScanError?: React.Dispatch<React.SetStateAction<string | null>>;
+  setHasScannedRom?: React.Dispatch<React.SetStateAction<boolean>>;
   setDetectedCandidates: React.Dispatch<React.SetStateAction<DetectedMapCandidate[]>>;
   setIsWindowScanning: React.Dispatch<React.SetStateAction<boolean>>;
   setWindowScanError: React.Dispatch<React.SetStateAction<string | null>>;
@@ -71,6 +73,8 @@ export function useAppScannerActions({
   setMapPropsModal,
   setIsScanning,
   setScanProgress,
+  setScanError,
+  setHasScannedRom,
   setDetectedCandidates,
   setIsWindowScanning,
   setWindowScanError,
@@ -92,8 +96,10 @@ export function useAppScannerActions({
     (address: number) => {
       setHexJumpAddress(address);
       openTab({ id: 'tool:hex', kind: 'hex', title: 'Hex Viewer' });
+      setFocusedRailItem('hex');
+      closeOverlayDrawersIfCompact();
     },
-    [openTab, setHexJumpAddress]
+    [openTab, setHexJumpAddress, setFocusedRailItem, closeOverlayDrawersIfCompact]
   );
 
   const handleCreateMapFromHex = useCallback(
@@ -205,6 +211,7 @@ export function useAppScannerActions({
     const expectedDoc = activeDocId;
     const expectedRev = romRevision;
     setIsScanning(true);
+    setScanError?.(null);
     setScanProgress({ stage: 'starting', percent: 5, message: 'Scanning ROM heuristics' });
     closeOverlayDrawersIfCompact();
     setRightPanel('scanner');
@@ -222,6 +229,7 @@ export function useAppScannerActions({
         return;
       }
       setDetectedCandidates(results);
+      setHasScannedRom?.(true);
       setScanProgress({
         stage: 'complete',
         percent: 100,
@@ -230,6 +238,7 @@ export function useAppScannerActions({
     } catch (err) {
       if (seq !== scannerOpSeqRef.current) return;
       console.error('Scan heuristics failed:', err);
+      setScanError?.(err instanceof Error ? err.message : String(err));
       setScanProgress(null);
     } finally {
       if (seq === scannerOpSeqRef.current) setIsScanning(false);
@@ -245,6 +254,8 @@ export function useAppScannerActions({
     setRightPanel,
     setIsScanning,
     setScanProgress,
+    setScanError,
+    setHasScannedRom,
     setFocusedRailItem,
     setDetectedCandidates,
   ]);

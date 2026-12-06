@@ -8,6 +8,7 @@ import {
   classifyMapParamType,
   classifyMapSource,
   collectFolderPaths,
+  computeSidebarTreeModel,
   countMaps,
   countMapsByParamType,
   countMapsBySource,
@@ -15,6 +16,7 @@ import {
   filterMapTreeByParamType,
   filterMapTreeBySource,
   findFolderPathsForMap,
+  flattenVisibleTreeRows,
   filterMapTreeByVisibility,
   groupFolderTreesBySource,
   groupMapsByCategory,
@@ -251,4 +253,32 @@ test('filterMapTree supports boolean expressions and filterMapTreeByVisibility f
     ['m2']
   );
   assert.equal(filterMapTreeByVisibility(tree, 'all', 2).length, 3);
+});
+
+test('computeSidebarTreeModel and flattenVisibleTreeRows produce deterministic single-pass virtual rows', () => {
+  const maps: MapDef[] = [
+    { ...map('Fuel Table', 'Fuel / Main'), id: 'def_1', origin: 'definition', rows: 16, cols: 16 } as MapDef,
+    { ...map('Boost Curve', 'Fuel / Boost'), id: 'blind_1', origin: 'blind_scan', rows: 1, cols: 12 } as MapDef,
+    { ...map('Trim Scalar', 'Custom'), id: 'cust_1', origin: 'custom', rows: 1, cols: 1 } as MapDef,
+  ];
+  const grouped = groupMapsByCategory(maps);
+  const model = computeSidebarTreeModel(grouped, 'all', 'all', 'all', 0, 'blind_1');
+  assert.equal(model.showSeparatedSections, true);
+  assert.equal(model.sourceCounts.all, 3);
+  assert.equal(model.sourceCounts.blind_scan, 1);
+  assert.equal(model.typeCounts['2d'], 1);
+  assert.equal(model.typeCounts['1d'], 1);
+  assert.equal(model.typeCounts.scalar, 1);
+
+  const collapsed = flattenVisibleTreeRows(model, new Set(), new Set(), false);
+  assert.equal(
+    collapsed.filter((r) => r.kind === 'map').length,
+    0
+  );
+
+  const expandedAll = flattenVisibleTreeRows(model, new Set(), new Set(), true);
+  assert.deepEqual(
+    expandedAll.filter((r) => r.kind === 'map').map((r) => (r.kind === 'map' ? r.map.id : '')),
+    ['def_1', 'blind_1', 'cust_1']
+  );
 });

@@ -6,7 +6,6 @@ use kivi_checksum::oem::registry::{auto_detect_oem_checksums, repair_oem_by_id, 
 use kivi_checksum::oem::suzuki_rh850::{repair_suzuki_rh850, verify_suzuki_rh850};
 use kivi_checksum::oem::ChecksumCoverage;
 use kivi_checksum::primitives::crc16_ccitt;
-use std::path::Path;
 
 fn make_synthetic_rh850_rom() -> Vec<u8> {
     let mut rom = vec![0xFFu8; 0x20_0000];
@@ -60,37 +59,38 @@ fn synthetic_suzuki_rh850_roundtrip_and_encrypted_guard() {
 
 #[test]
 fn real_suzuki_rh850_corpus_and_non_suzuki_negative_guard() {
-    let dir = Path::new("/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA");
-    if !dir.exists() {
-        return;
-    }
-    let clean_files = [
-        "32990-10L1x - 5JCZSJ10.bin",
-        "32990-48L00.bin",
-        "32990-48L10-US.bin",
-        "32990-48L20-EU.bin",
-        "32990-48L30.bin",
-        "5JCZSJB0.bin",
-        "5JCZSNC0.bin",
-    ];
-    for name in clean_files {
-        let p = dir.join(name);
-        if !p.exists() {
-            continue;
+    if let kivi_core::corpus_test_support::CorpusResolution::Available(root) =
+        kivi_core::corpus_test_support::resolve_ecu_master_db_or_local()
+    {
+        let clean_files = [
+            "32990-10L1x_-_5JCZSJ10.bin",
+            "32990-48L00.bin",
+            "32990-48L10-US.bin",
+            "32990-48L20-EU.bin",
+            "32990-48L30.bin",
+            "5JCZSJB0.bin",
+            "5JCZSNC0.bin",
+        ];
+        for name in clean_files {
+            let p = kivi_core::corpus_test_support::require_corpus_file(
+                &root,
+                &format!("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/{name}"),
+            );
+            let rom = std::fs::read(&p).unwrap();
+            let det = auto_detect_oem_checksums(&rom);
+            let rh = det
+                .iter()
+                .find(|r| r.algorithm_id == "suzuki_denso_rh850")
+                .unwrap_or_else(|| panic!("expected suzuki_denso_rh850 on {name}"));
+            assert!(rh.all_ok, "expected Factory OK on {name}");
+            assert_eq!(rh.coverage, ChecksumCoverage::Partial);
+            assert!(rh.flasher_may_be_required);
         }
-        let rom = std::fs::read(&p).unwrap();
-        let det = auto_detect_oem_checksums(&rom);
-        let rh = det
-            .iter()
-            .find(|r| r.algorithm_id == "suzuki_denso_rh850")
-            .unwrap_or_else(|| panic!("expected suzuki_denso_rh850 on {name}"));
-        assert!(rh.all_ok, "expected Factory OK on {name}");
-        assert_eq!(rh.coverage, ChecksumCoverage::Partial);
-        assert!(rh.flasher_may_be_required);
-    }
 
-    let enc_path = dir.join("5JCXSJ10.bin");
-    if enc_path.exists() {
+        let enc_path = kivi_core::corpus_test_support::require_corpus_file(
+            &root,
+            "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCXSJ10.bin",
+        );
         let rom = std::fs::read(&enc_path).unwrap();
         let rep = verify_suzuki_rh850(&rom).expect("trailer detected on 5JCXSJ10");
         assert_eq!(rep.blocks[0].status, "encrypted_segment");

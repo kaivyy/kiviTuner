@@ -1,5 +1,6 @@
 pub mod address_translation;
 pub mod bin_export;
+pub mod corpus_test_support;
 pub mod dtc;
 pub mod flash_target;
 pub mod hash;
@@ -19,8 +20,9 @@ pub use flash_target::{
     FlashTargetError, FlashTargetInfo,
 };
 pub use hex_ingest::{
-    detect_format, ingest_firmware, ingest_hex_text, ingest_srec_text, FirmwareFormat,
-    HexIngestError, HexIngestResult, MAX_FIRMWARE_SPAN,
+    detect_format, ingest_firmware, ingest_firmware_sparse, ingest_hex_text,
+    ingest_hex_text_sparse, ingest_srec_text, ingest_srec_text_sparse, FirmwareFormat,
+    FirmwareSegment, HexIngestError, HexIngestResult, SparseHexIngestResult, MAX_FIRMWARE_SPAN,
 };
 pub use sector::{
     plan_differential_flash, total_bytes_to_flash, DifferentialSectorPlan, SectorPlanError,

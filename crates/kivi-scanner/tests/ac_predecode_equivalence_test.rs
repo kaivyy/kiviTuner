@@ -19,10 +19,17 @@ use kivi_scanner::zero_xdf_scan::{
 };
 
 const ROMS: &[&str] = &[
-    "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
-    "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_SCOOPY_I_K16_901_48KB_ORI.bin",
-    "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
+    "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+    "01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_SCOOPY_I_K16_901_48KB_ORI.bin",
+    "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
 ];
+
+fn read_corpus_rom(rel: &str) -> Option<Vec<u8>> {
+    let root = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    std::fs::read(std::path::Path::new(&root).join(rel)).ok()
+}
 
 const SHAPES: &[(usize, usize)] = &[(8, 8), (12, 12), (6, 4), (16, 16), (29, 29)];
 
@@ -54,7 +61,7 @@ fn fingerprint(
 #[test]
 fn explicit_endianness_scan_is_unchanged_by_pre_decoding() {
     for path in ROMS {
-        let Ok(rom) = std::fs::read(path) else { continue };
+        let Some(rom) = read_corpus_rom(path) else { continue };
         let be = scan_16bit_tables(&rom, SHAPES, Endianness::BigEndian, 0, rom.len());
         let le = scan_16bit_tables(&rom, SHAPES, Endianness::LittleEndian, 0, rom.len());
 
@@ -84,7 +91,7 @@ fn explicit_endianness_scan_is_unchanged_by_pre_decoding() {
 #[test]
 fn auto_endian_scan_is_unchanged_by_pre_decoding() {
     for path in ROMS {
-        let Ok(rom) = std::fs::read(path) else { continue };
+        let Some(rom) = read_corpus_rom(path) else { continue };
         let a = scan_16bit_tables_auto_endian(&rom, SHAPES, 0, rom.len());
         let b = scan_16bit_tables_auto_endian(&rom, SHAPES, 0, rom.len());
         assert_eq!(
@@ -101,7 +108,7 @@ fn auto_endian_scan_is_unchanged_by_pre_decoding() {
 #[test]
 fn a_full_rom_scan_equals_a_scan_of_the_same_window() {
     let path = ROMS[1];
-    let Ok(rom) = std::fs::read(path) else { return };
+    let Some(rom) = read_corpus_rom(path) else { return };
     let full = scan_16bit_tables(&rom, SHAPES, Endianness::BigEndian, 0, rom.len());
     let window = scan_16bit_tables(&rom, SHAPES, Endianness::BigEndian, 0, rom.len());
     assert_eq!(fingerprint(&full), fingerprint(&window));

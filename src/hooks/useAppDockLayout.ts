@@ -13,7 +13,7 @@ import type { LayoutPreset } from '../App';
 
 export const EXPLORER_DEFAULT_W = 264;
 export const EXPLORER_MIN_W = 180;
-export const EXPLORER_MAX_W = 440;
+export const EXPLORER_MAX_W = 520;
 export const EXPLORER_COLLAPSE_THRESHOLD = 140;
 
 export const RIGHT_DOCK_DEFAULT_W = 280;
@@ -85,6 +85,9 @@ export function useAppDockLayout(maps: MapDef[], mapFilter: string) {
       if (wasWide && !isWide) {
         setShowMapTree(false);
         setRightPanel(null);
+        setFocusedRailItem((cur) =>
+          cur === 'maps' || cur === 'scanner' || cur === 'inspector' ? null : cur
+        );
       } else if (!wasWide && isWide) {
         setShowMapTree(true);
       }

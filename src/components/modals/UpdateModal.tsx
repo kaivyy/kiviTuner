@@ -234,7 +234,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
         )}
 
         <div className="rounded border border-kiviBorder/70 bg-kiviBg/60 px-3 py-2 text-[11px] text-kiviMuted">
-          User projects, ROM backups, preferences, and custom Blind V3 rulepacks are preserved during upgrades.
+          User projects, ROM backups, theme and Help language preferences, and custom Blind V3 rulepacks are preserved during upgrades.
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col rounded border border-kiviBorder bg-kiviBg p-3">

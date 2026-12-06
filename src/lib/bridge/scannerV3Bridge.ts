@@ -11,11 +11,13 @@ import type {
   SetBlindCandidateReviewInput,
 } from '../blindReviewModel.ts';
 import type {
+  EvidenceRecord,
   MapConfirmationCounts,
   MapConfirmationReport,
   McuArchitectureAssessment,
 } from '../confidenceProvenanceContract.ts';
 import type { BlindTable, MapClassification } from '../workbenchBridge.ts';
+import type { MapDef } from '../../types/kivi.ts';
 import type {
   DtcTableCandidate,
   EcuFingerprint,
@@ -122,11 +124,114 @@ export interface BlindStructureDiagnostics {
   y_axis_diag?: AxisDiagnostics | null;
 }
 
+export type CategorySource =
+  | 'MANUAL_REVIEWED'
+  | 'STRONG_SEMANTIC_EVIDENCE'
+  | 'WEAK_HEURISTIC'
+  | 'GENERIC_RULE_LABEL'
+  | 'UNCLASSIFIED';
+
+export interface CanonicalMapIdentity {
+  canonical_key: string;
+  review_identity_key?: string | null;
+  extended_review_key?: string | null;
+  rom_sha256?: string | null;
+  ecu_family?: string | null;
+  ecu_identity_status?: string | null;
+  memory_segment?: string | null;
+  absolute_address: number;
+  normalized_address: number;
+  base_address?: number | null;
+  rows: number;
+  cols: number;
+  dimensionality: number;
+  element_count: number;
+  dtype: string;
+  is_signed: boolean;
+  little_endian: boolean;
+  is_curve: boolean;
+  is_column_major: boolean;
+  major_stride_bits: number;
+  minor_stride_bits: number;
+  byte_span_end: number;
+  x_axis_address?: number | null;
+  x_axis_len?: number | null;
+  x_axis_fingerprint?: string | null;
+  y_axis_address?: number | null;
+  y_axis_len?: number | null;
+  y_axis_fingerprint?: string | null;
+  raw_data_fingerprint?: string | null;
+  rule_provenance?: string | null;
+  detector_source: string;
+}
+
+export interface NormalizedMapLabel {
+  canonical_identity_key: string;
+  raw_detected_name: string;
+  normalized_display_name: string;
+  normalized_stem: string;
+  semantic_category: string;
+  folder_group: string;
+  original_rule_label?: string | null;
+  user_reviewed_label?: string | null;
+  category_source: CategorySource;
+  category_confidence: number;
+}
+
+export type MapRelationshipKind =
+  | 'EXACT_DUPLICATE'
+  | 'SAME_DATA_DIFFERENT_ADDRESS'
+  | 'SAME_ADDRESS_DIFFERENT_LAYOUT'
+  | 'OVERLAPPING_CANDIDATE'
+  | 'POSSIBLE_ALIAS'
+  | 'SAME_NAME_DIFFERENT_MAP'
+  | 'SAME_MAP_DIFFERENT_NAME'
+  | 'AXIS_SHARED'
+  | 'MIRRORED_OR_COPY_CANDIDATE'
+  | 'DISTINCT_MAP'
+  | 'INSUFFICIENT_EVIDENCE';
+
+export interface MapRelationshipRecord {
+  left_key: string;
+  right_key: string;
+  left_address: number;
+  right_address: number;
+  relationship: MapRelationshipKind;
+  compared_fields: string[];
+  matching_fields: string[];
+  conflicting_fields: string[];
+  evidence_sources: string[];
+  confidence_state: 'DETERMINISTIC' | 'STRONG' | 'TENTATIVE' | 'INSUFFICIENT_EVIDENCE';
+  explanation: string;
+  safe_to_auto_group: boolean;
+  requires_human_review: boolean;
+}
+
+export interface DuplicateAnalysisSummary {
+  raw_candidate_count: number;
+  unique_canonical_count: number;
+  exact_duplicate_count: number;
+  same_data_different_address_count: number;
+  mirrored_or_copy_count: number;
+  same_address_different_layout_count: number;
+  overlapping_count: number;
+  possible_alias_count: number;
+  axis_shared_count: number;
+  same_name_different_map_count: number;
+  same_map_different_name_count: number;
+  distinct_map_count: number;
+  insufficient_evidence_count: number;
+  suppressed_count: number;
+  duplicates_by_ecu_family?: Record<string, number>;
+}
+
 export interface BlindV3TableEntry {
   table: BlindTable;
   classification: MapClassification | null;
   confirmation?: MapConfirmationReport | null;
   structure_diagnostics?: BlindStructureDiagnostics | null;
+  canonical_identity?: CanonicalMapIdentity | null;
+  normalized_label?: NormalizedMapLabel | null;
 }
 
 export interface RulepackSummary {
@@ -154,6 +259,8 @@ export interface BlindAutoCoreReport {
   rulepack: RulepackSummary;
   mcu_assessment?: McuArchitectureAssessment | null;
   confirmation_summary?: MapConfirmationCounts | null;
+  relationships?: MapRelationshipRecord[];
+  duplicate_summary?: DuplicateAnalysisSummary | null;
 }
 
 export interface ChecksumAdvisorySummary {
@@ -171,13 +278,180 @@ export interface BlindAutoWorkspaceReport {
   is_stale: boolean;
 }
 
-export type BlindExportFormat = 'xdf' | 'ols';
+export type BlindExportFormat = 'xdf' | 'ols' | 'kivi_json' | 'a2l_draft';
+
+export type ExportLossSeverity = 'info' | 'warning' | 'unsupported';
+
+export interface ExportLossItem {
+  severity: ExportLossSeverity;
+  code: string;
+  field_or_feature: string;
+  message: string;
+}
+
+export interface ExportLossReport {
+  target_format: string;
+  exported_map_count: number;
+  dropped_or_downgraded_count: number;
+  is_lossless: boolean;
+  items?: ExportLossItem[];
+}
+
+export type DefinitionMaturityState =
+  | 'raw_candidate'
+  | 'unverified_draft'
+  | 'structurally_verified'
+  | 'cross_rom_corroborated'
+  | 'live_read_only_corroborated'
+  | 'user_reviewed_draft'
+  | 'oem_authenticated'
+  | 'rejected_or_conflicting';
+
+export interface AxisInferenceCandidate {
+  equation: string;
+  unit?: string | null;
+  pattern: string;
+  confidence: number;
+  rationale: string;
+}
+
+export interface AxisInferenceReport {
+  axis_role: string;
+  address: number;
+  points: number;
+  is_monotonic_increasing: boolean;
+  is_monotonic_decreasing: boolean;
+  min_raw?: number | null;
+  max_raw?: number | null;
+  pattern_hint: string;
+  unit?: string | null;
+  equation: string;
+  alternatives?: AxisInferenceCandidate[];
+  uncertainty_flags?: string[];
+}
+
+export interface ScalingAlternative {
+  equation: string;
+  unit?: string | null;
+  decimals: number;
+  source: string;
+  rationale: string;
+  corroborated: boolean;
+}
+
+export interface ScalingInferenceReport {
+  equation: string;
+  unit?: string | null;
+  decimals: number;
+  is_corroborated: boolean;
+  alternatives?: ScalingAlternative[];
+  uncertainty_flags?: string[];
+}
+
+export interface SemanticHypothesisReport {
+  role_name: string;
+  category: string;
+  rule_id?: string | null;
+  specificity_tier?: string | null;
+  has_conflict: boolean;
+  is_ambiguous: boolean;
+  conflicting_reasons?: string[];
+  competing_rule_ids?: string[];
+  rationale: string;
+}
+
+export interface GeneratedMapDraft {
+  canonical_identity: CanonicalMapIdentity;
+  normalized_label: NormalizedMapLabel;
+  maturity: DefinitionMaturityState;
+  map_def: MapDef;
+  x_axis_inference?: AxisInferenceReport | null;
+  y_axis_inference?: AxisInferenceReport | null;
+  scaling_inference: ScalingInferenceReport;
+  semantic_hypothesis: SemanticHypothesisReport;
+  related_canonical_ids?: string[];
+  user_edited: boolean;
+  user_notes?: string | null;
+  evidence_records?: EvidenceRecord[];
+}
+
+export interface KiviNativeDefinitionDocument {
+  format_id: string;
+  schemaVersion: number;
+  title: string;
+  generator_version: string;
+  rom_sha256: string;
+  rom_size: number;
+  ecu_family: string;
+  mcu_arch: string;
+  base_address?: number | null;
+  generated_at_epoch_ms: number;
+  maps: GeneratedMapDraft[];
+  workspace_maps: MapDef[];
+  relationships?: MapRelationshipRecord[];
+  duplicate_summary?: DuplicateAnalysisSummary;
+  verification_summary?: DefinitionVerificationReport | null;
+  warnings?: string[];
+}
+
+export interface VerificationIssue {
+  severity: 'info' | 'warning' | 'error';
+  kind: 'structural' | 'cross_rom' | 'plausibility' | 'anti_circularity';
+  code: string;
+  map_id?: string | null;
+  canonical_key?: string | null;
+  message: string;
+}
+
+export interface DefinitionVerificationReport {
+  rom_sha256: string;
+  rom_size: number;
+  total_maps: number;
+  passed_count: number;
+  warning_count: number;
+  error_count: number;
+  passed: boolean;
+  issues?: VerificationIssue[];
+}
+
+export interface DefinitionDraftVerificationOutcome {
+  draft: KiviNativeDefinitionDocument;
+  report: DefinitionVerificationReport;
+}
+
+export interface TelemetryChannelSample {
+  channel_name: string;
+  unit?: string | null;
+  min_value: number;
+  max_value: number;
+  sample_count: number;
+}
+
+export interface TelemetryCorroborationInput {
+  log_id: string;
+  recorded_at_ms?: number | null;
+  channels: TelemetryChannelSample[];
+}
+
+export interface TelemetryCorroborationReport {
+  log_count: number;
+  matched_map_count: number;
+  promoted_map_count: number;
+  blocked_or_unchanged_count: number;
+  warnings?: string[];
+}
+
+export interface TelemetryCorroborationOutcome {
+  draft: KiviNativeDefinitionDocument;
+  report: TelemetryCorroborationReport;
+}
 
 export interface BlindExportOutput {
   format: BlindExportFormat;
   filename_hint: string;
   text_payload: string | null;
   bytes: number[] | null;
+  loss_report?: ExportLossReport | null;
 }
 
 export interface TrainRulesPairInput {
@@ -213,6 +487,22 @@ export function blindExportToDownloadSpec(out: BlindExportOutput): BlindExportDo
       filename: out.filename_hint || 'blind_v3_export.xdf',
       content: out.text_payload,
       mime: 'application/xml',
+    };
+  }
+  if (out.format === 'kivi_json' && typeof out.text_payload === 'string') {
+    return {
+      kind: 'text',
+      filename: out.filename_hint || 'blind_v3_draft.kivi.json',
+      content: out.text_payload,
+      mime: 'application/json',
+    };
+  }
+  if (out.format === 'a2l_draft' && typeof out.text_payload === 'string') {
+    return {
+      kind: 'text',
+      filename: out.filename_hint || 'blind_v3_draft.a2l',
+      content: out.text_payload,
+      mime: 'text/plain;charset=utf-8',
     };
   }
   if (out.format === 'ols' && Array.isArray(out.bytes)) {
@@ -319,4 +609,50 @@ export async function bridgeGetBlindCandidateReviews(): Promise<
 > {
   if (!isDesktopApp()) return null;
   return await invoke<BlindCandidateReviewRecord[]>('get_blind_candidate_reviews_cmd');
+}
+
+export async function bridgeGenerateBlindDefinitionDraft(
+  report: BlindAutoWorkspaceReport,
+  title?: string
+): Promise<KiviNativeDefinitionDocument | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<KiviNativeDefinitionDocument>('generate_blind_definition_draft_cmd', {
+    report,
+    title: title ?? null,
+  });
+}
+
+export async function bridgeVerifyDefinitionDraft(
+  draft?: KiviNativeDefinitionDocument | null,
+  applyUpdates = true
+): Promise<DefinitionDraftVerificationOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<DefinitionDraftVerificationOutcome>('verify_definition_draft_cmd', {
+    draft: draft ?? null,
+    applyUpdates,
+  });
+}
+
+export async function bridgeExportDefinitionDraft(
+  format: BlindExportFormat,
+  draft?: KiviNativeDefinitionDocument | null,
+  title?: string
+): Promise<BlindExportOutput | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<BlindExportOutput>('export_definition_draft_cmd', {
+    format,
+    title: title ?? null,
+    draft: draft ?? null,
+  });
+}
+
+export async function bridgeCorroborateDefinitionTelemetry(
+  inputs: TelemetryCorroborationInput[],
+  draft?: KiviNativeDefinitionDocument | null
+): Promise<TelemetryCorroborationOutcome | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<TelemetryCorroborationOutcome>('corroborate_definition_telemetry_cmd', {
+    inputs,
+    draft: draft ?? null,
+  });
 }

@@ -2,6 +2,21 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [0.1.9] - 2026-12-06
+
+Unified and hardened `Map Explorer` with beginner-friendly `Simple`/`Adv` modes and Rust-authoritative canonical definition reconciliation, fixed startup and transition `ActivityRail` active-state synchronization, compacted the bottom `StatusBar` from `34 px` to `26 px`, introduced restrained `--kivi-border-subtle` shell separators across dark and light themes, eliminated drawer resize animation flicker, and sanitized repository paths and docs for clean portable distribution ([v0.1.9 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.9)).
+
+### Added & Changed
+- **Map Explorer Unification & Canonical Reconciliation:** Redesigned `MapTreeSidebar` with beginner-friendly `Simple` mode and full-featured `Adv` mode, consolidated filters into a single `Filters` popover with active-filter badge, removable filter chips, and one-click reset (`MapExplorerFiltersPopover`), retained responsive `180..520 px` virtualized category trees with keyboard navigation, added discriminated workspace/explorer empty states (`mapExplorerEmptyState.ts`), and established Rust-authoritative canonical map identity with `ReconcileMode::Merge` across XDF, A2L, DAMOS, ECU XML, INI, KP, OLS, Blind V3, and Custom sources (including explicit conflict records, `InspectorSidebar` conflict resolution, verification stamps invalidated on edit, and per-ROM draft isolation).
+- **Desktop Shell Polish (`ActivityRail`, `StatusBar`, Restrained Borders):** Fixed startup and panel-transition `ActivityRail` active-state desynchronization (`activityRailModel.ts`, strict single-active invariant, roving keyboard navigation); compacted bottom `StatusBar` from `34 px` to `26 px` (`--kivi-statusbar-h: 26px`, `statusBarModel.ts`, subtle hairline dividers, `>= 11 px` typography, borderless ghost Undo/Redo buttons, and `React.memo`-isolated `EcuStatusBarIndicator`); added restrained neutral border tokens (`--kivi-border-subtle`) across Carbon Dark and Lab Light workspace panels; and bumped all 14 workspace crates, frontend manifests, installers, and bilingual guides cleanly to `0.1.9`.
+- **Repository & Test Portability Hygiene:** Ignored `docs/report/` in `.gitignore`, removed dead links to ignored local reports in `README.md`, and replaced hardcoded local host paths across documentation, `corpus_test_support.rs`, Rust corpus integration tests, and scanner examples with environment variables (`ECU_MASTER_DB`, `KIVI_ECU_REPOS_DIR`, `KIVI_CHECKSUM_DLL_DIR`, `KIVI_TUNING_SUITES_DIR`).
+
+### Fixed
+- **Drawer Resize Animation Flicker:** Extracted shared `useDrawerAnimClass` (`src/hooks/useAnimatedPresence.ts`) across `MapTreeSidebar`, `ScannerDrawer`, and `InspectorSidebar` so dragging drawer resize handles never restarts `opacity: 0` mount animations.
+
+### Security & Safety
+- **Offline Workbench Scope & Live Hardware Fail-Closed Posture:** Preserved `verified_for_live_hardware: false` across all `12/12` registered Seed-Key (`SecurityAccess 0x27`) engines (untested on physical ECU hardware, fail-closed blocked before frame TX) and kept `AFR Auto-Tune Apply` hard-blocked across all 6 compatibility grades.
+
 ## [0.1.8] - 2026-12-05
 
 Closed Waves 1–5 product gaps on top of `v0.1.7`: fail-closed OEM checksum error handling, persistent step-by-step Undo/Redo and Blind V3 `ManualReviewed` Confirm/Reject lifecycles across desktop restarts and `.kiviproj`, opt-in `virtual_simulator` isolation with hardware Read/Flash blocking, Rust-unified `compute_z_histogram`, pruned IPC surface (`290` registered handlers with AST allowlist CI enforcement), read-only `DifferentialFlashPreview` sector/silicon previews, PII-scrubbed panic crash diagnostics under `crashes/`, responsive long-name truncation across `7` viewports, `macos-x64` CI test compilation parity, and aligned bilingual documentation ([v0.1.8 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.8)).

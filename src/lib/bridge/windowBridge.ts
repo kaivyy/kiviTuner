@@ -79,6 +79,7 @@ export interface RomSessionSummary {
   workspace_revision?: number;
   rom_revision?: number;
   maps_revision?: number;
+  baseline_sha256?: string | null;
   documents: RomDocumentSummary[];
 }
 

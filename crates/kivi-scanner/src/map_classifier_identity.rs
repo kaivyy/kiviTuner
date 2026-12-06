@@ -77,7 +77,20 @@ pub fn expected_mcu_arches_for_family(family: &str) -> Option<&'static [McuArch]
         // Honda Keihin modern builds (e.g. CBR250RR K64) use Renesas SuperH while H8C/M32R sits
         // outside McuArch; spurious TriCore/etc. hits still trigger ContradictsFamily.
         Some(&[McuArch::SuperH])
-    } else if fam.contains("edc17") || fam.contains("med17") || fam.contains("me17") || fam.contains("mevd17") {
+    } else if fam.contains("edc17")
+        || fam.contains("med17")
+        || fam.contains("me17")
+        || fam.contains("mevd17")
+        || fam.contains("pcr2.1")
+        || fam.contains("msd80")
+        || fam.contains("msd81")
+        || fam.contains("msv80")
+        || fam.contains("msv90")
+        || fam.contains("sim2k-250")
+        || fam.contains("sim2k-260")
+        || fam.contains("sid208")
+        || fam.contains("sid209")
+    {
         Some(&[McuArch::TriCore])
     } else if fam.contains("edc15")
         || fam.contains("msa15")
@@ -111,11 +124,166 @@ pub fn expected_mcu_arches_for_family(family: &str) -> Option<&'static [McuArch]
         || fam.contains("gm p59")
     {
         Some(&[McuArch::M68k])
-    } else if fam.contains("superh") || fam.contains("sh705") || fam.contains("sh725") {
+    } else if fam.contains("superh")
+        || fam.contains("sh705")
+        || fam.contains("sh725")
+        || fam.contains("dcm3.7")
+    {
         Some(&[McuArch::SuperH])
     } else {
         None
     }
+}
+
+/// Maps known ECU family names to expected independent [`CpuArch`] ISAs (including PowerPC variants
+/// not present in legacy `McuArch`).
+pub fn expected_cpu_arches_for_family(family: &str) -> Option<&'static [CpuArch]> {
+    let fam = family.trim().to_ascii_lowercase();
+    if fam.is_empty() || fam == "unclassified binary" {
+        return None;
+    }
+    if fam.contains("rh850") || fam.contains("v850") {
+        Some(&[CpuArch::Rh850V850])
+    } else if fam.contains("mg1") || fam.contains("md1") {
+        Some(&[CpuArch::Tricore, CpuArch::PowerPcVle])
+    } else if fam.contains("edc16")
+        || fam.contains("med9")
+        || fam.contains("me9")
+        || fam.contains("ms45")
+        || fam.contains("ppd1")
+        || fam.contains("msv70")
+        || fam.contains("mss70")
+        || fam.contains("gm e38")
+        || fam.contains("gm e39")
+        || fam.contains("gm e78")
+    {
+        Some(&[CpuArch::PowerPcBookE])
+    } else if fam.contains("gm e92") {
+        Some(&[CpuArch::PowerPcVle])
+    } else if fam.contains("edc17")
+        || fam.contains("med17")
+        || fam.contains("me17")
+        || fam.contains("mevd17")
+        || fam.contains("pcr2.1")
+        || fam.contains("msd80")
+        || fam.contains("msd81")
+        || fam.contains("msv80")
+        || fam.contains("msv90")
+        || fam.contains("sim2k-250")
+        || fam.contains("sim2k-260")
+        || fam.contains("sid208")
+        || fam.contains("sid209")
+    {
+        Some(&[CpuArch::Tricore])
+    } else if fam.contains("superh")
+        || fam.contains("sh705")
+        || fam.contains("sh725")
+        || fam.contains("dcm3.7")
+        || fam.contains("keihin")
+    {
+        Some(&[CpuArch::SuperH])
+    } else if fam.contains("edc15")
+        || fam.contains("msa15")
+        || fam.contains("me7")
+        || fam.contains("ems2000")
+        || fam.contains("sid801")
+        || fam.contains("sid804")
+        || fam.contains("bmw ms41")
+        || fam.contains("bmw ms42")
+        || fam.contains("bmw ms43")
+    {
+        Some(&[CpuArch::C166])
+    } else if fam.contains("iaw 4lv")
+        || fam.contains("iaw 4mv")
+        || fam.contains("iaw 4tv")
+        || fam.contains("bmw mss54")
+        || fam.contains("gm p01")
+        || fam.contains("gm p59")
+    {
+        Some(&[CpuArch::M68k])
+    } else {
+        None
+    }
+}
+
+/// Detects strong ISA/geometry contradictions against a raw `identify_ecu_rom` fingerprint
+/// (for instance TriCore 8 MiB `MG1CS002` falsely matching `"ME9"`, or PowerPC `GM E39a/E92A`
+/// falsely matching `"Denso SuperH"`).
+pub fn detect_identity_isa_contradiction(
+    fp: Option<&EcuFingerprint>,
+    mcu_arch: McuArch,
+    xref: Option<&CodeXrefReport>,
+    rom_len: Option<usize>,
+) -> Option<String> {
+    let fp = fp?;
+    if fp.identity_status == EcuIdentityStatus::Unknown {
+        return None;
+    }
+    let fam_lc = fp.family.trim().to_ascii_lowercase();
+    if fam_lc.is_empty() || fam_lc == "unclassified binary" {
+        return None;
+    }
+
+    if fam_lc.contains("edc16") || fam_lc.contains("med9") || fam_lc.contains("me9") {
+        let tricore_xref = xref.is_some_and(|x| x.arch == CpuArch::Tricore && x.confidence_pairs >= 50);
+        let mg1_size = rom_len.is_some_and(|n| n >= 0x70_0000);
+        if tricore_xref || (mcu_arch == McuArch::TriCore && mg1_size) {
+            return Some(format!(
+                "ISA/size contradiction: fingerprint '{}' is PowerPC/MPC5xx-era, inconsistent with TriCore/8MiB binary evidence",
+                fp.family
+            ));
+        }
+    }
+
+    if let (Some(expected_cpus), Some(xr)) = (expected_cpu_arches_for_family(&fp.family), xref) {
+        if xr.arch != CpuArch::None
+            && xr.confidence_pairs >= 50
+            && !expected_cpus.contains(&xr.arch)
+        {
+            return Some(format!(
+                "ISA contradiction: independent code_xref {} ({} pairs) conflicts with family '{}'",
+                xr.arch.as_label(),
+                xr.confidence_pairs,
+                fp.family
+            ));
+        }
+    }
+
+    None
+}
+
+/// Applies non-circular ISA contradiction downgrade to a raw [`EcuFingerprint`] in unprotected layers.
+pub fn reconcile_fingerprint_with_isa(
+    mut fp: EcuFingerprint,
+    mcu_arch: McuArch,
+    xref: Option<&CodeXrefReport>,
+    rom_len: Option<usize>,
+) -> EcuFingerprint {
+    if let Some(reason) = detect_identity_isa_contradiction(Some(&fp), mcu_arch, xref, rom_len) {
+        if !fp.conflicts.contains(&reason) {
+            fp.conflicts.push(reason);
+        }
+        fp.identity_status = EcuIdentityStatus::Conflict;
+        fp.confidence = fp.confidence.min(0.35);
+    }
+    fp
+}
+
+/// Identifies ECU identity from raw ROM bytes and reconciles it against already computed MCU/`code_xref` reports.
+pub fn reconciled_fingerprint_from_rom_with_reports(
+    rom: &[u8],
+    mcu_arch: McuArch,
+    xref: Option<&CodeXrefReport>,
+) -> EcuFingerprint {
+    let raw = identify_ecu_rom(rom);
+    reconcile_fingerprint_with_isa(raw, mcu_arch, xref, Some(rom.len()))
+}
+
+/// Computes `identify_ecu_rom`, `detect_mcu_arch`, and `analyze_code_xrefs` and returns the reconciled [`EcuFingerprint`].
+pub fn reconciled_fingerprint_from_rom(rom: &[u8]) -> EcuFingerprint {
+    let mcu = detect_mcu_arch(rom);
+    let xref = analyze_code_xrefs(rom, &[]);
+    reconciled_fingerprint_from_rom_with_reports(rom, mcu.arch, Some(&xref))
 }
 
 /// True when a raw [`McuArch`] detector relies on the same ROM trailer/ASCII markers as
@@ -145,6 +313,9 @@ pub fn classify_mcu_arch_verification_with_xref(
     mcu_arch: McuArch,
     xref: Option<&CodeXrefReport>,
 ) -> McuArchVerificationState {
+    if detect_identity_isa_contradiction(fp, mcu_arch, xref, None).is_some() {
+        return McuArchVerificationState::ContradictsFamily;
+    }
     if mcu_arch == McuArch::Unknown {
         return McuArchVerificationState::Unknown;
     }
@@ -252,6 +423,18 @@ impl ClassifierIdentityContext {
             }
         }
 
+        let isa_contradiction = detect_identity_isa_contradiction(
+            fingerprint.as_ref(),
+            mcu_arch,
+            xref,
+            rom_len,
+        );
+        if let Some(reason) = isa_contradiction {
+            if !conflicts.contains(&reason) {
+                conflicts.push(reason);
+            }
+        }
+
         let fp_state = project_fingerprint_state(fingerprint.as_ref());
         let identity_state = if !conflicts.is_empty() || fp_state == ClassifierIdentityState::Conflict {
             ClassifierIdentityState::Conflict
@@ -274,8 +457,14 @@ impl ClassifierIdentityContext {
             fp_state
         };
 
-        let mcu_arch_verified =
-            classify_mcu_arch_verification_with_xref(fingerprint.as_ref(), mcu_arch, xref);
+        let mcu_arch_verified = if matches!(identity_state, ClassifierIdentityState::Conflict)
+            && detect_identity_isa_contradiction(fingerprint.as_ref(), mcu_arch, xref, rom_len)
+                .is_some()
+        {
+            McuArchVerificationState::ContradictsFamily
+        } else {
+            classify_mcu_arch_verification_with_xref(fingerprint.as_ref(), mcu_arch, xref)
+        };
 
         Self {
             identity_state,

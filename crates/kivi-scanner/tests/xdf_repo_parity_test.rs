@@ -110,10 +110,16 @@ fn a_minor_stride_of_one_element_is_packed_columns() {
 
 #[test]
 fn the_ms43_definition_now_reaches_real_data() {
-    let d = "/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS43";
-    let xdf = std::fs::read(format!("{d}/Siemens_MS43_MS430069_ENG_512K_v1.16.xdf"))
+    let Some(root) = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let d = std::path::Path::new(&root).join("02_CARS/BMW/SIEMENS_MS43");
+    let xdf = std::fs::read(d.join("Siemens_MS43_MS430069_ENG_512K_v1.16.xdf"))
         .expect("fixture XDF");
-    let rom = std::fs::read(format!("{d}/Siemens_MS43_MS430069_E46_M54B22_EU4_RHD.bin"))
+    let rom = std::fs::read(d.join("Siemens_MS43_MS430069_E46_M54B22_EU4_RHD.bin"))
         .expect("fixture BIN");
     let p = parse_xdf_xml(&String::from_utf8_lossy(&xdf)).expect("parse");
 

@@ -22,13 +22,12 @@ use kivi_scanner::blind_automap::default_shapes;
 use kivi_scanner::heuristic_scan::scan_rom_16bit;
 use serde::Serialize;
 
-const DB: &str = "/root/ecu_master_database";
 const EMPTY_SHA256: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 
 const ROMS: &[(&str, &str)] = &[
     (
         "CBR250RR",
-        "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
+        "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin",
     ),
     (
         "BMW_B58",
@@ -175,8 +174,9 @@ fn main() {
     let mut scanner_b_total = 0usize;
     let mut scanner_c_total = 0usize;
 
+    let db = std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root");
     for &(name, rel) in ROMS {
-        let rom_path = PathBuf::from(DB).join(rel);
+        let rom_path = PathBuf::from(&db).join(rel);
         let rom = std::fs::read(&rom_path)
             .unwrap_or_else(|e| panic!("FATAL: cannot read ROM '{}': {e}", rom_path.display()));
         assert!(!rom.is_empty(), "FATAL: ROM '{}' is empty", rom_path.display());

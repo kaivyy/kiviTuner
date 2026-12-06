@@ -833,7 +833,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                         <button
                           type="button"
                           onClick={() => setForceGridView(false)}
-                          className="inline-flex items-center gap-1.5 rounded border border-kiviAccent/40 bg-kiviAccent/10 px-2.5 py-1 text-[11px] font-medium text-kiviAccent hover:bg-kiviAccent/20"
+                          className="inline-flex items-center gap-1.5 rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1 text-[11px] font-medium text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk"
                         >
                           <Sliders className="h-3.5 w-3.5" />
                           <span>Switch to Scalar / Flag View</span>
@@ -898,21 +898,25 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                       onSmartDropFiles(e.dataTransfer.files);
                     }
                   }}
-                  className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto rounded-xl border border-dashed border-kiviBorder bg-kiviSurface/40 p-3 text-center sm:p-8"
+                  className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto rounded-xl border border-dashed border-kiviBorder/70 bg-kiviSurface/40 p-3 text-center sm:p-8"
                 >
                   <div className="my-auto flex w-full flex-col items-center">
                     <div className="mb-2 flex h-10 w-10 items-center justify-center rounded-lg border border-kiviBorder bg-kiviSurface sm:mb-4 sm:h-14 sm:w-14">
                       <Binary className="h-5 w-5 text-kiviAccent sm:h-7 sm:w-7" />
                     </div>
                     <h3 className="mb-1 text-sm font-medium text-kiviInk sm:text-base">
-                      {effectiveRomReady
-                        ? 'Select a Calibration Table or Tool Tab'
-                        : 'Drop or Smart Open ECU Files'}
+                      {!effectiveRomReady
+                        ? 'Open or Drop ECU Files'
+                        : maps.length > 0
+                          ? 'Select a Calibration Table or Tool Tab'
+                          : 'ROM Loaded - Load Definitions or Scan'}
                     </h3>
                     <p className="mb-2 max-w-md text-xs leading-relaxed text-kiviMuted sm:mb-4">
-                      {effectiveRomReady
-                        ? 'Pick a mapped table from Explorer, inspect segments in ROM Memory Map, or run Auto-Scan on unmapped areas.'
-                        : 'Drop or select any firmware (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'}
+                      {!effectiveRomReady
+                        ? 'Open a firmware binary (.bin, .hex, .s19, .vbf, .sgo), definition (.xdf, .a2l, .dam, .kp, .ini, .xml), project (.ols, .kiviproj), or CSV datalog.'
+                        : maps.length > 0
+                          ? 'Choose a map from Map Explorer, open ROM Memory Map, or switch to Hex or Waveform view.'
+                          : 'Import an XDF/A2L/INI definition file for this binary, or run Heuristic Scanner to locate candidate tables.'}
                     </p>
                     {!effectiveRomReady && (
                       <div className="mb-2.5 flex flex-wrap items-center justify-center gap-1.5 font-sans text-[10px] text-kiviSecondary sm:mb-4">
@@ -937,7 +941,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                         type="button"
                         onClick={onRunScanner}
                         disabled={!effectiveRomReady}
-                        className="flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviAccent/50 bg-kiviAccent/15 px-2.5 py-1.5 text-[11px] font-semibold text-kiviAccent transition-colors hover:bg-kiviAccent/25 disabled:opacity-40 sm:min-h-0 sm:px-4 sm:py-2 sm:text-xs"
+                        className="flex min-h-[36px] cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[11px] font-semibold text-kiviInk transition-colors hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-40 sm:min-h-0 sm:px-4 sm:py-2 sm:text-xs"
                       >
                         <Search className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" />
                         <span>Run Heuristic Scanner</span>

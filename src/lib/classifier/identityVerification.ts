@@ -56,7 +56,16 @@ function expectedMcuArchesForFamily(family: string): readonly HardwareMcuArch[] 
     fam.includes('edc17') ||
     fam.includes('med17') ||
     fam.includes('mevd17') ||
-    fam.includes('me17')
+    fam.includes('me17') ||
+    fam.includes('pcr2.1') ||
+    fam.includes('msd80') ||
+    fam.includes('msd81') ||
+    fam.includes('msv80') ||
+    fam.includes('msv90') ||
+    fam.includes('sim2k-250') ||
+    fam.includes('sim2k-260') ||
+    fam.includes('sid208') ||
+    fam.includes('sid209')
   )
     return ['tri_core'];
   if (
@@ -94,8 +103,135 @@ function expectedMcuArchesForFamily(family: string): readonly HardwareMcuArch[] 
     fam.includes('gm p59')
   )
     return ['m68k'];
-  if (fam.includes('superh') || fam.includes('sh705') || fam.includes('sh725')) return ['super_h'];
+  if (
+    fam.includes('superh') ||
+    fam.includes('sh705') ||
+    fam.includes('sh725') ||
+    fam.includes('dcm3.7')
+  )
+    return ['super_h'];
   return null;
+}
+
+export function expectedCpuArchesForFamily(family: string): readonly CodeXrefCpuArch[] | null {
+  const fam = family.trim().toLowerCase();
+  if (!fam || fam === 'unclassified binary') return null;
+  if (fam.includes('rh850') || fam.includes('v850')) return ['rh850_v850'];
+  if (fam.includes('mg1') || fam.includes('md1')) return ['tricore', 'power_pc_vle'];
+  if (
+    fam.includes('edc16') ||
+    fam.includes('med9') ||
+    fam.includes('me9') ||
+    fam.includes('ms45') ||
+    fam.includes('ppd1') ||
+    fam.includes('msv70') ||
+    fam.includes('mss70') ||
+    fam.includes('gm e38') ||
+    fam.includes('gm e39') ||
+    fam.includes('gm e78')
+  ) {
+    return ['power_pc_book_e'];
+  }
+  if (fam.includes('gm e92')) return ['power_pc_vle'];
+  if (
+    fam.includes('edc17') ||
+    fam.includes('med17') ||
+    fam.includes('me17') ||
+    fam.includes('mevd17') ||
+    fam.includes('pcr2.1') ||
+    fam.includes('msd80') ||
+    fam.includes('msd81') ||
+    fam.includes('msv80') ||
+    fam.includes('msv90') ||
+    fam.includes('sim2k-250') ||
+    fam.includes('sim2k-260') ||
+    fam.includes('sid208') ||
+    fam.includes('sid209')
+  ) {
+    return ['tricore'];
+  }
+  if (
+    fam.includes('superh') ||
+    fam.includes('sh705') ||
+    fam.includes('sh725') ||
+    fam.includes('dcm3.7') ||
+    fam.includes('keihin')
+  ) {
+    return ['super_h'];
+  }
+  if (
+    fam.includes('edc15') ||
+    fam.includes('msa15') ||
+    fam.includes('me7') ||
+    fam.includes('ems2000') ||
+    fam.includes('sid801') ||
+    fam.includes('sid804') ||
+    fam.includes('bmw ms41') ||
+    fam.includes('bmw ms42') ||
+    fam.includes('bmw ms43')
+  ) {
+    return ['c166'];
+  }
+  if (
+    fam.includes('iaw 4lv') ||
+    fam.includes('iaw 4mv') ||
+    fam.includes('iaw 4tv') ||
+    fam.includes('bmw mss54') ||
+    fam.includes('gm p01') ||
+    fam.includes('gm p59')
+  ) {
+    return ['m68k'];
+  }
+  return null;
+}
+
+export function detectIdentityIsaContradiction(
+  fp: EcuFingerprintLike | null,
+  mcuArch: HardwareMcuArch,
+  xref: CodeXrefArchSummary | null = null,
+  romLen: number | null = null
+): string | null {
+  if (!fp || fp.identity_status === 'unknown') return null;
+  const famLc = fp.family.trim().toLowerCase();
+  if (!famLc || famLc === 'unclassified binary') return null;
+
+  if (famLc.includes('edc16') || famLc.includes('med9') || famLc.includes('me9')) {
+    const tricoreXref = xref != null && xref.arch === 'tricore' && xref.confidence_pairs >= 50;
+    const mg1Size = romLen != null && romLen >= 0x70_0000;
+    if (tricoreXref || (mcuArch === 'tri_core' && mg1Size)) {
+      return `ISA/size contradiction: fingerprint '${fp.family}' is PowerPC/MPC5xx-era, inconsistent with TriCore/8MiB binary evidence`;
+    }
+  }
+
+  const expectedCpus = expectedCpuArchesForFamily(fp.family);
+  if (
+    expectedCpus &&
+    xref &&
+    xref.arch !== 'none' &&
+    xref.confidence_pairs >= 50 &&
+    !expectedCpus.includes(xref.arch)
+  ) {
+    return `ISA contradiction: independent code_xref ${xref.arch} (${xref.confidence_pairs} pairs) conflicts with family '${fp.family}'`;
+  }
+  return null;
+}
+
+export function reconcileFingerprintWithIsa(
+  fp: EcuFingerprintLike,
+  mcuArch: HardwareMcuArch,
+  xref: CodeXrefArchSummary | null = null,
+  romLen: number | null = null
+): EcuFingerprintLike {
+  const reason = detectIdentityIsaContradiction(fp, mcuArch, xref, romLen);
+  if (!reason) return fp;
+  const conflicts = [...(fp.conflicts ?? [])];
+  if (!conflicts.includes(reason)) conflicts.push(reason);
+  return {
+    ...fp,
+    conflicts,
+    identity_status: 'conflict',
+    confidence: Math.min(fp.confidence ?? 0.35, 0.35),
+  };
 }
 
 export function mcuArchIsFamilyDerivedOnly(mcuArch: HardwareMcuArch): boolean {
@@ -121,6 +257,9 @@ export function classifyMcuArchVerificationWithXref(
   mcuArch: HardwareMcuArch,
   xref?: CodeXrefArchSummary | null
 ): McuArchVerificationState {
+  if (detectIdentityIsaContradiction(fingerprint, mcuArch, xref ?? null, null)) {
+    return 'contradicts_family';
+  }
   if (mcuArch === 'unknown') return 'unknown';
   if (!fingerprint || fingerprint.identity_status === 'unknown') return 'unverified_raw';
   const expected = expectedMcuArchesForFamily(fingerprint.family);
@@ -155,7 +294,8 @@ export function projectIdentityContextFromFingerprint(
   fingerprint: EcuFingerprintLike | null,
   mcuArch: HardwareMcuArch = 'unknown',
   romLen: number | null = null,
-  identityVerification: IdentityVerificationLike | null = null
+  identityVerification: IdentityVerificationLike | null = null,
+  xref: CodeXrefArchSummary | null = null
 ): ClassifierIdentityContext {
   const conflicts: string[] = [];
   if (fingerprint) {
@@ -171,6 +311,10 @@ export function projectIdentityContextFromFingerprint(
   if (identityVerification && identityVerification.status === 'conflict') {
     const msg = identityVerification.conflict_detail?.trim() || identityVerification.reason;
     if (!conflicts.includes(msg)) conflicts.push(msg);
+  }
+  const isaContradiction = detectIdentityIsaContradiction(fingerprint, mcuArch, xref, romLen);
+  if (isaContradiction && !conflicts.includes(isaContradiction)) {
+    conflicts.push(isaContradiction);
   }
 
   const fpState = projectFingerprintState(fingerprint);
@@ -198,11 +342,16 @@ export function projectIdentityContextFromFingerprint(
     identityState = fpState;
   }
 
+  const mcuArchVerified =
+    identityState === 'conflict' && isaContradiction
+      ? 'contradicts_family'
+      : classifyMcuArchVerificationWithXref(fingerprint, mcuArch, xref);
+
   return {
     identity_state: identityState,
     fingerprint,
     mcu_arch: mcuArch,
-    mcu_arch_verified: classifyMcuArchVerification(fingerprint, mcuArch),
+    mcu_arch_verified: mcuArchVerified,
     rom_len: romLen,
     identity_verification: identityVerification,
     conflicts,

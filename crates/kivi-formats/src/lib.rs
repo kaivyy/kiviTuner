@@ -16,6 +16,7 @@ pub mod bcb;
 pub mod bmw_spdaten;
 pub mod container;
 pub mod gm_e92_rle;
+pub mod honda_rwd;
 pub mod odx_flash;
 pub mod ols_export;
 pub mod ols_project;

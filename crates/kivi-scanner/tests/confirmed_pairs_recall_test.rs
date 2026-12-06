@@ -23,8 +23,17 @@
 //! because a ROM with no identifier cannot be judged either way.
 
 
-const INDEX: &str = "/root/kiviTuner/docs/migration/PAIRING_INDEX.md";
-const DB: &str = "/root/ecu_master_database";
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
+use std::path::PathBuf;
+
+fn pairing_index_path() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join("docs/migration/PAIRING_INDEX.md")
+}
 
 /// One row of the confirmed-pairs table.
 struct ConfirmedPair {
@@ -35,8 +44,9 @@ struct ConfirmedPair {
 
 /// Parses the CONFIRMED section of the generated index.
 fn load_confirmed() -> Vec<ConfirmedPair> {
-    let text = std::fs::read_to_string(INDEX)
-        .unwrap_or_else(|e| panic!("pairing index missing at {INDEX}: {e}"));
+    let idx = pairing_index_path();
+    let text = std::fs::read_to_string(&idx)
+        .unwrap_or_else(|e| panic!("INVALID_FIXTURE: pairing index missing at {}: {e}", idx.display()));
     let mut out = Vec::new();
     let mut in_confirmed = false;
     for line in text.lines() {
@@ -78,18 +88,47 @@ fn the_index_exists_and_lists_confirmed_pairs() {
 
 #[test]
 fn every_confirmed_pair_exists_on_disk() {
-    for p in load_confirmed() {
-        assert!(
-            std::path::Path::new(&format!("{DB}/{}", p.binary)).exists(),
-            "binary missing: {}",
-            p.binary
-        );
-        assert!(
-            std::path::Path::new(&format!("{DB}/{}", p.definition)).exists(),
-            "definition missing: {}",
-            p.definition
-        );
+    let pairs = load_confirmed();
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: pairs.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("confirmed_pairs_exists")
+            );
+            return;
+        }
+    };
+    for p in &pairs {
+        let _ = require_corpus_file(&root, &p.binary);
+        let _ = require_corpus_file(&root, &p.definition);
     }
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: pairs.len(),
+            discovered: pairs.len(),
+            valid: pairs.len(),
+            executed: pairs.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("confirmed_pairs_exists")
+    );
 }
 
 #[test]
@@ -112,15 +151,38 @@ fn blind_recall_on_confirmed_xdf_pairs() {
         return;
     }
 
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: pairs.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("confirmed_pairs_recall")
+            );
+            return;
+        }
+    };
+
     let mut total = 0usize;
     let mut matched = 0usize;
     let mut per_pair: Vec<(String, usize, usize)> = Vec::new();
 
     for (idx, p) in pairs.iter().enumerate() {
         eprintln!("  [{}/{}] {}", idx + 1, pairs.len(), p.binary.rsplit('/').next().unwrap_or(""));
-        let Ok(rom) = std::fs::read(format!("{DB}/{}", p.binary)) else { continue };
-        let Ok(xdf) = std::fs::read(format!("{DB}/{}", p.definition)) else { continue };
-        let Ok(parsed) = parse_xdf_xml(&String::from_utf8_lossy(&xdf)) else { continue };
+        let rom = std::fs::read(require_corpus_file(&root, &p.binary)).expect("read confirmed bin");
+        let xdf = std::fs::read(require_corpus_file(&root, &p.definition)).expect("read confirmed xdf");
+        let parsed = parse_xdf_xml(&String::from_utf8_lossy(&xdf))
+            .unwrap_or_else(|e| panic!("INVALID_FIXTURE: XDF parse error on {}: {e}", p.definition));
 
         // Include 1-D shapes as `(1, n)` so the curve detector is asked for them
         // too. Measured: of 753 declared Hayabusa tables only 364 were found by a
@@ -255,4 +317,19 @@ fn blind_recall_on_confirmed_xdf_pairs() {
     );
 
     assert!(total > 0, "at least one confirmed pair must yield tables");
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: pairs.len(),
+            discovered: pairs.len(),
+            valid: pairs.len(),
+            executed: per_pair.len(),
+            skipped: pairs.len().saturating_sub(per_pair.len()),
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("confirmed_pairs_recall")
+    );
 }

@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use kivi_core::address_translation::{cpu_to_raw, translate_me7, Me7Translation};
 use kivi_defs::xdf::parse_xdf_full;
 use kivi_scanner::a2l_parse::{parse_a2l, A2lCharacteristicType};
@@ -33,7 +32,7 @@ pub(crate) fn dedup_ref_items(items: Vec<RefItem>) -> Vec<RefItem> {
 }
 
 pub(crate) fn parse_reference_file(spec: &RefSpec, rom: &[u8]) -> ParsedRefSummary {
-    let full = PathBuf::from(DB).join(spec.rel_path);
+    let full = db_root().join(spec.rel_path);
     let raw_bytes = std::fs::read(&full)
         .unwrap_or_else(|e| panic!("FATAL: cannot read ref '{}': {e}", full.display()));
     let text = String::from_utf8_lossy(&raw_bytes);

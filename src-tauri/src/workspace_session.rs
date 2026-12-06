@@ -6,7 +6,7 @@ use crate::commands::window_io::{
 };
 use crate::commands::{
     lock_or_err, read_bounded_file_bytes, read_bounded_file_string, write_file_atomic, AppState,
-    MAX_FILE_READ_BYTES,
+    PendingA2lImport, MAX_FILE_READ_BYTES,
 };
 use kivi_core::hash::compute_hashes;
 use kivi_core::ingest::ingest_binary;
@@ -17,6 +17,7 @@ use kivi_defs::patch::match_default_def_signatures;
 use kivi_project::delta::Commit;
 use kivi_project::savepoints::{MapAnnotation, SavepointManager, SavepointMeta, SavepointRecord};
 use kivi_scanner::blind_v3::{validate_blind_review_record, BlindCandidateReviewRecord};
+use kivi_scanner::definition_generator::KiviNativeDefinitionDocument;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -114,6 +115,10 @@ struct PersistedRomDocument {
     undo_history: Option<UndoHistory>,
     #[serde(default)]
     blind_reviews: Vec<BlindCandidateReviewRecord>,
+    #[serde(default)]
+    generated_definition_draft: Option<KiviNativeDefinitionDocument>,
+    #[serde(default)]
+    pending_a2l_source: Option<PendingA2lImport>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,6 +153,8 @@ pub struct RestoredWorkspaceSession {
     pub annotations: Vec<MapAnnotation>,
     #[serde(default)]
     pub blind_reviews: Vec<BlindCandidateReviewRecord>,
+    #[serde(default)]
+    pub generated_definition_draft: Option<KiviNativeDefinitionDocument>,
     #[serde(default)]
     pub recent_roms: Vec<RecentRomRecord>,
     #[serde(default)]
@@ -398,6 +405,8 @@ fn save_workspace_session_impl(
         let commits_guard = acq!(state.project_commits, "project_commits");
         let savepoints_guard = acq!(state.savepoints, "savepoints");
         let reviews_guard = acq!(state.blind_reviews, "blind_reviews");
+        let draft_guard = acq!(state.generated_definition_draft, "generated_definition_draft");
+        let pending_a2l_guard = acq!(state.pending_a2l_source, "pending_a2l_source");
         let mut ui_guard = acq!(state.ui_session_cache, "ui_session_cache");
 
         let has_override = ui_override.is_some();
@@ -452,6 +461,8 @@ fn save_workspace_session_impl(
                         UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
                     )),
                     blind_reviews: reviews_guard.clone(),
+                    generated_definition_draft: draft_guard.clone(),
+                    pending_a2l_source: pending_a2l_guard.clone(),
                 });
             } else {
                 let (current_sha256, current_size, base_cur) = queue_memory_blob(
@@ -491,6 +502,8 @@ fn save_workspace_session_impl(
                         UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
                     )),
                     blind_reviews: entry.blind_reviews.clone(),
+                    generated_definition_draft: entry.generated_definition_draft.clone(),
+                    pending_a2l_source: entry.pending_a2l_source.clone(),
                 });
             }
         }
@@ -533,6 +546,8 @@ fn save_workspace_session_impl(
                     UndoHistory::DEFAULT_PERSISTED_MAX_BYTES,
                 )),
                 blind_reviews: reviews_guard.clone(),
+                generated_definition_draft: draft_guard.clone(),
+                pending_a2l_source: pending_a2l_guard.clone(),
             });
         }
 
@@ -605,23 +620,28 @@ fn save_workspace_session_impl(
 struct RestoredPayloadRefs<'a> {
     docs_guard: &'a crate::commands::window_io::RomDocumentStore,
     mem_guard: &'a Option<MemoryMap>,
+    orig_guard: &'a Option<MemoryMap>,
     maps_guard: &'a [MapDef],
     xdf_defs_guard: &'a Option<Definitions>,
     undo_guard: &'a UndoHistory,
     commits_guard: &'a [Commit],
     savepoints_guard: &'a SavepointManager,
     reviews_guard: &'a [BlindCandidateReviewRecord],
+    draft_guard: &'a Option<KiviNativeDefinitionDocument>,
     ui_guard: &'a WorkspaceUiSessionSnapshot,
     revisions: crate::commands::WorkspaceRevisions,
 }
 
 fn build_restored_payload_locked(refs: RestoredPayloadRefs<'_>) -> RestoredWorkspaceSession {
-    let session = build_session_summary_locked(
-        refs.docs_guard,
-        refs.mem_guard,
-        refs.maps_guard,
-        refs.undo_guard,
-        refs.revisions,
+    let session = crate::commands::window_io::attach_baseline_sha(
+        build_session_summary_locked(
+            refs.docs_guard,
+            refs.mem_guard,
+            refs.maps_guard,
+            refs.undo_guard,
+            refs.revisions,
+        ),
+        refs.orig_guard,
     );
     let xdf_details = refs.xdf_defs_guard.as_ref().map(|defs| {
         let sig_match = refs.mem_guard.as_ref().and_then(|mem| {
@@ -641,6 +661,7 @@ fn build_restored_payload_locked(refs: RestoredPayloadRefs<'_>) -> RestoredWorks
         savepoints: refs.savepoints_guard.list_savepoints(),
         annotations: refs.savepoints_guard.list_annotations(),
         blind_reviews: refs.reviews_guard.to_vec(),
+        generated_definition_draft: refs.draft_guard.clone(),
         recent_roms: refs.ui_guard.recent_roms.clone(),
         tabs_by_doc_id: refs.ui_guard.tabs_by_doc_id.clone(),
         doc_meta: refs.ui_guard.doc_meta.clone(),
@@ -667,6 +688,10 @@ pub fn restore_workspace_session_in_dir(
     let mut commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
     let mut savepoints_guard = lock_or_err(&state.savepoints, "savepoints")?;
     let mut reviews_guard = lock_or_err(&state.blind_reviews, "blind_reviews")?;
+    let mut draft_guard =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?;
+    let mut pending_a2l_guard =
+        lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
     let mut ui_guard = lock_or_err(&state.ui_session_cache, "ui_session_cache")?;
 
     let mut history_clean_or_absent = true;
@@ -705,12 +730,14 @@ pub fn restore_workspace_session_in_dir(
         return Ok(Some(build_restored_payload_locked(RestoredPayloadRefs {
             docs_guard: &docs_guard,
             mem_guard: &mem_guard,
+            orig_guard: &orig_guard,
             maps_guard: &maps_guard,
             xdf_defs_guard: &xdf_defs_guard,
             undo_guard: &undo_guard,
             commits_guard: &commits_guard,
             savepoints_guard: &savepoints_guard,
             reviews_guard: &reviews_guard,
+            draft_guard: &draft_guard,
             ui_guard: &ui_guard,
             revisions: state.revisions(),
         })));
@@ -851,6 +878,8 @@ pub fn restore_workspace_session_in_dir(
             project_commits: doc.project_commits,
             savepoints: sp_mgr,
             blind_reviews: valid_reviews,
+            generated_definition_draft: doc.generated_definition_draft,
+            pending_a2l_source: doc.pending_a2l_source,
         });
     }
 
@@ -877,6 +906,8 @@ pub fn restore_workspace_session_in_dir(
                     project_commits: &mut commits_guard,
                     savepoints: &mut savepoints_guard,
                     blind_reviews: &mut reviews_guard,
+                    generated_definition_draft: &mut draft_guard,
+                    pending_a2l_source: &mut pending_a2l_guard,
                 },
             );
         }
@@ -891,6 +922,8 @@ pub fn restore_workspace_session_in_dir(
                 project_commits: &mut commits_guard,
                 savepoints: &mut savepoints_guard,
                 blind_reviews: &mut reviews_guard,
+                generated_definition_draft: &mut draft_guard,
+                pending_a2l_source: &mut pending_a2l_guard,
             },
         );
     }
@@ -920,12 +953,14 @@ pub fn restore_workspace_session_in_dir(
     Ok(Some(build_restored_payload_locked(RestoredPayloadRefs {
         docs_guard: &docs_guard,
         mem_guard: &mem_guard,
+        orig_guard: &orig_guard,
         maps_guard: &maps_guard,
         xdf_defs_guard: &xdf_defs_guard,
         undo_guard: &undo_guard,
         commits_guard: &commits_guard,
         savepoints_guard: &savepoints_guard,
         reviews_guard: &reviews_guard,
+        draft_guard: &draft_guard,
         ui_guard: &ui_guard,
         revisions,
     })))

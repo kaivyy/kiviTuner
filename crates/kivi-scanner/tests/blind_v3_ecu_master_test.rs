@@ -5,6 +5,10 @@
 //! `data/rulepack_v3_distilled.json`. Asserts read-only SHA-256 integrity,
 //! V2-vs-V3 recall & semantic classification coverage, and XDF / `.ols` export round-trips.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_strict, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_defs::expr::extract_raw_matrix_from_bytes;
 use kivi_defs::model::MapDef;
 use kivi_defs::xdf::{parse_xdf_full, parse_xdf_full_bytes};
@@ -20,11 +24,10 @@ use kivi_scanner::xdf_export::{export_blind_v3_xdf_xml, BlindXdfExportChecksum};
 use sha2::{Digest, Sha256};
 
 fn ecu_master_root_dir() -> Option<std::path::PathBuf> {
-    std::env::var("ECU_MASTER_DB")
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .map(std::path::PathBuf::from)
+    match resolve_ecu_master_db_strict() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
+    }
 }
 
 struct HeldOutPair {
@@ -46,8 +49,8 @@ const HELDOUT_PAIRS: &[HeldOutPair] = &[
     },
     HeldOutPair {
         label: "Honda_CBR250RR_K64_N04",
-        bin_rel: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-N04_BIN.bin",
-        xdf_rel: "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
+        bin_rel: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250R_CBR250RR/38770-K64-N04.bin",
+        xdf_rel: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf",
     },
     HeldOutPair {
         label: "Honda_CB150R_K94_T02",
@@ -56,7 +59,7 @@ const HELDOUT_PAIRS: &[HeldOutPair] = &[
     },
     HeldOutPair {
         label: "Honda_CBR150R_KPP_T03",
-        bin_rel: "01_MOTORCYCLES/HONDA/SPORT_CB150R_CBR150R/HONDA_CBR150R_KPP_T03_56KB_ORI.bin",
+        bin_rel: "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR150R/38770-KPP-T03.bin",
         xdf_rel: "01_MOTORCYCLES/HONDA/SPORT_CB150R_CBR150R/HONDA_38770-KPP-T03_CBR150R_(2011-2015).xdf",
     },
     HeldOutPair {
@@ -76,7 +79,7 @@ const HELDOUT_PAIRS: &[HeldOutPair] = &[
     },
     HeldOutPair {
         label: "Suzuki_GSXR1000_41G00",
-        bin_rel: "01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.bin",
+        bin_rel: "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
         xdf_rel: "01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.xdf",
     },
     HeldOutPair {
@@ -86,13 +89,13 @@ const HELDOUT_PAIRS: &[HeldOutPair] = &[
     },
     HeldOutPair {
         label: "Yamaha_WR155_B3M0",
-        bin_rel: "01_MOTORCYCLES/YAMAHA/TRAIL_WR155/WR155_B3M0.bin",
+        bin_rel: "01_MOTORCYCLES/YAMAHA/DUAL_SPORT_WR155/WR155_B3M0.bin",
         xdf_rel: "01_MOTORCYCLES/YAMAHA/TRAIL_WR155/YAMAHA_B3M-H594A-00_Yamaha_WR155R_Dual_Sport_(B3M0).xdf",
     },
     HeldOutPair {
         label: "GM_P01_Silverado_12212156",
-        bin_rel: "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/2002 Chevrolet Silverado Truck Manual LM7 5.3 Litre (12212156).bin",
-        xdf_rel: "02_CARS/GM_CHEVROLET/LS_V8_GEN3_GEN4/.XDF Files/P01_512Kb/Experimental-Need Testing/OS 12212156/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
+        bin_rel: "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/2002_Chevrolet_Silverado_Truck_Manual_LM7_5.bin",
+        xdf_rel: "02_CARS/GM_CHEVROLET/GM_GEN4_GEN5_E38_E67_E78_E92_LBZ/OS12212156 - 2002 512kB PCM - v6 - no password.xdf",
     },
     HeldOutPair {
         label: "VW_Digifant_G40",
@@ -173,14 +176,24 @@ fn semantic_bucket(text: &str) -> &'static str {
 #[test]
 fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
     let Some(db_root) = ecu_master_root_dir() else {
-        eprintln!("SKIP: ECU_MASTER_DB not set on this host");
+        println!(
+            "{}",
+            CorpusRunSummary {
+                state: CorpusTestState::NotRunExternalCorpus,
+                expected: HELDOUT_PAIRS.len(),
+                discovered: 0,
+                valid: 0,
+                executed: 0,
+                skipped: 0,
+                failed: 0,
+                missing: 0,
+                duplicate_rows_skipped: 0,
+            }
+            .format_line("blind_v3_ecu_master")
+        );
         return;
     };
     let db_root = db_root.as_path();
-    if !db_root.exists() {
-        eprintln!("SKIP: ECU_MASTER_DB not present on this host");
-        return;
-    }
 
     let starter_db = MapClassifierDb::builtin_starter_db();
     let v2_opts = BlindV2Options {
@@ -218,10 +231,8 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
     );
 
     for (pair_idx, pair) in HELDOUT_PAIRS.iter().enumerate() {
-        let bin_path = db_root.join(pair.bin_rel);
-        let xdf_path = db_root.join(pair.xdf_rel);
-        assert!(bin_path.exists(), "Missing held-out bin: {}", bin_path.display());
-        assert!(xdf_path.exists(), "Missing held-out xdf: {}", xdf_path.display());
+        let bin_path = require_corpus_file(db_root, pair.bin_rel);
+        let xdf_path = require_corpus_file(db_root, pair.xdf_rel);
 
         let rom = std::fs::read(&bin_path).expect("read held-out bin");
         let xdf_bytes = std::fs::read(&xdf_path).expect("read held-out xdf");
@@ -460,5 +471,20 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
     assert!(
         total_v3_sem_acc_hits > total_v2_sem_hits && total_v3_sem_hits > total_v2_sem_hits,
         "V3 semantic agreement (accepted={total_v3_sem_acc_hits}, all={total_v3_sem_hits}) must beat V2 starter ({total_v2_sem_hits})"
+    );
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: HELDOUT_PAIRS.len(),
+            discovered: HELDOUT_PAIRS.len(),
+            valid: HELDOUT_PAIRS.len(),
+            executed: HELDOUT_PAIRS.len(),
+            skipped: 0,
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped: 0,
+        }
+        .format_line("blind_v3_ecu_master")
     );
 }

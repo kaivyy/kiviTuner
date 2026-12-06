@@ -146,7 +146,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               onClick={() => toggleTool('checksum')}
               className={`inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors ${
                 activeTool === 'checksum'
-                  ? 'border-kiviAccent/60 bg-kiviAccent/15 text-kiviAccent'
+                  ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent'
                   : 'border-kiviBorder/70 bg-kiviSurface text-kiviSecondary hover:text-kiviInk'
               }`}
             >
@@ -167,7 +167,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               onClick={() => toggleTool('smoothing')}
               className={`inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors ${
                 activeTool === 'smoothing' || previewEnabled
-                  ? 'border-kiviAccent/60 bg-kiviAccent/15 text-kiviAccent'
+                  ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent'
                   : 'border-kiviBorder/70 bg-kiviSurface text-kiviSecondary hover:text-kiviInk'
               }`}
             >
@@ -191,7 +191,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               onClick={() => toggleTool('interpolate')}
               className={`inline-flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border px-2 text-[11px] font-medium transition-colors ${
                 activeTool === 'interpolate'
-                  ? 'border-kiviAccent/60 bg-kiviAccent/15 text-kiviAccent'
+                  ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent'
                   : 'border-kiviBorder/70 bg-kiviSurface text-kiviSecondary hover:text-kiviInk'
               }`}
             >
@@ -237,7 +237,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               data-testid="analysis-compute-btn"
               onClick={onComputeChecksum}
               disabled={!canComputeChecksum}
-              className="min-w-[96px] shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-center font-medium text-kiviInk hover:border-kiviAccent/60 disabled:opacity-40"
+              className="min-w-[96px] shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-center font-medium text-kiviInk hover:border-kiviBorderStrong disabled:opacity-40"
             >
               {checksumPending ? 'Computing...' : 'Compute'}
             </button>
@@ -265,8 +265,8 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               disabled={previewPending}
               className={`min-w-[108px] shrink-0 whitespace-nowrap rounded-md border px-2.5 py-1 text-center font-medium transition-colors disabled:opacity-40 ${
                 previewEnabled
-                  ? 'border-kiviAccent/60 bg-kiviAccent/15 text-kiviAccent'
-                  : 'border-kiviBorder/70 bg-kiviElevated text-kiviInk hover:border-kiviAccent/60'
+                  ? 'border-kiviAccent/30 bg-kiviAccent/12 text-kiviAccent'
+                  : 'border-kiviBorder/70 bg-kiviElevated text-kiviInk hover:border-kiviBorderStrong'
               }`}
             >
               {previewEnabled ? 'Hide preview' : 'Preview'}
@@ -341,7 +341,7 @@ export const HeatmapAnalysisBar: React.FC<HeatmapAnalysisBarProps> = ({
               data-testid="analysis-query-btn"
               onClick={onRunInterpolation}
               disabled={Boolean(interpDisabledReason) || interpPending || interpX === '' || interpY === ''}
-              className="min-w-[84px] shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-center font-medium text-kiviInk hover:border-kiviAccent/60 disabled:opacity-40"
+              className="min-w-[84px] shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2.5 py-1 text-center font-medium text-kiviInk hover:border-kiviBorderStrong disabled:opacity-40"
             >
               {interpPending ? 'Querying...' : 'Query'}
             </button>

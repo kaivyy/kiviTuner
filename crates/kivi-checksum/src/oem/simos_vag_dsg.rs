@@ -287,10 +287,15 @@ fn eval_simos_descriptor_at(rom: &[u8], hoff: usize, blk_start: usize) -> Option
             }
         }
     } else {
+        // Simos 8/12/18 block descriptors (@0x20300, @0x40300, @0x200300, @0x200340, @0x220300)
+        // anchor their first covered range directly at the block's 64 KiB (or 4 KiB) base.
+        if (blk_start & 0xFFFF) != 0 {
+            vbase_candidates.push(first_start & 0xFFFF_F000);
+        }
         for cand in [
-            first_start & 0xFFF0_0000,
-            first_start & 0xFFF8_0000,
             first_start & 0xFFFF_0000,
+            first_start & 0xFFF8_0000,
+            first_start & 0xFFF0_0000,
             first_start,
         ] {
             if !vbase_candidates.contains(&cand) {
@@ -330,7 +335,11 @@ fn eval_simos_descriptor_at(rom: &[u8], hoff: usize, blk_start: usize) -> Option
         }
         if valid {
             // Standalone block@0: descriptor hoff must fit within block bounds (e.g. 0x300/0x340).
-            if blk_start > 0 || max_end > hoff {
+            // Full-flash blocks must span >= 1 KiB and start at a 4 KiB-aligned sector boundary
+            // to eliminate machine-code pointer-table false matches (@0x46340, @0x61340).
+            let full_flash_sane = blk_start == 0
+                || (max_end.saturating_sub(min_start) >= 0x400 && (first_start & 0x0FFF) == 0);
+            if full_flash_sane && (blk_start > 0 || max_end > hoff) {
                 return Some(SimosDescriptorBlock {
                     hoff,
                     blk_start,
@@ -442,11 +451,15 @@ pub fn auto_detect_simos_crc32(rom: &[u8]) -> Option<OemChecksumReport> {
         return None;
     }
     let has_sig = find_subslice(rom, b"SIMOS", 0).is_some()
-        || find_subslice(rom, b"SC8", 0).is_some()
-        || find_subslice(rom, b"SC1", 0).is_some()
-        || find_subslice(rom, b"SCG", 0).is_some()
+        || find_subslice(rom, b"SC800", 0).is_some()
+        || find_subslice(rom, b"SC100", 0).is_some()
+        || find_subslice(rom, b"SCG00", 0).is_some()
         || find_subslice(rom, b"CBOOT", 0).is_some();
-    if found.iter().any(|b| b.stored == b.calc && b.stored != 0) || has_sig {
+    if found
+        .iter()
+        .any(|b| b.stored == b.calc && b.stored != 0 && b.end.saturating_sub(b.start) >= 0x400)
+        || has_sig
+    {
         Some(simos_report(&found))
     } else {
         None

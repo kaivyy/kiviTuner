@@ -17,10 +17,16 @@ use kivi_scanner::zero_xdf_scan::{
     detect_global_endianness, scan_16bit_tables_auto_endian, scan_8bit_tables, Endianness,
 };
 
-const INDEX: &str = "/root/kiviTuner/docs/migration/PAIRING_INDEX.md";
-const DB: &str = "/root/ecu_master_database";
 const SAMPLE: usize = 30;
 const RADIUS: usize = 16;
+
+fn index_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/migration/PAIRING_INDEX.md")
+}
+
+fn db_root() -> String {
+    std::env::var("ECU_MASTER_DB").expect("Set ECU_MASTER_DB to the local ECU corpus root")
+}
 
 struct Pair {
     binary: String,
@@ -28,7 +34,7 @@ struct Pair {
 }
 
 fn load_confirmed() -> Vec<Pair> {
-    let text = std::fs::read_to_string(INDEX).expect("pairing index");
+    let text = std::fs::read_to_string(index_path()).expect("pairing index");
     let mut out = Vec::new();
     let mut inside = false;
     for line in text.lines() {
@@ -134,14 +140,15 @@ fn shift(addrs: &[usize], anchors: &Anchors, strong_only: bool) -> Vec<usize> {
 
 /// Returns `(raw, seam, seam+pointer)`, or `None` with a reason printed.
 fn measure(pair: &Pair, strong_only: bool) -> Option<(Rec, Rec, Rec)> {
-    let rom = match std::fs::read(format!("{DB}/{}", pair.binary)) {
+    let db = db_root();
+    let rom = match std::fs::read(format!("{db}/{}", pair.binary)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("SKIP read-bin {}: {e}", pair.binary);
             return None;
         }
     };
-    let xdf = match std::fs::read(format!("{DB}/{}", pair.definition)) {
+    let xdf = match std::fs::read(format!("{db}/{}", pair.definition)) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("SKIP read-xdf {}: {e}", pair.definition);

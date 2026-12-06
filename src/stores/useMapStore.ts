@@ -39,6 +39,7 @@ import {
   type RecentRomEntry,
 } from './mapStoreState.ts';
 import { createDefsAndRomSlice } from './slices/mapDefsAndRomSlice.ts';
+import { DEFAULT_MAP_EXPLORER_FILTER_STATE } from '../components/editor/mapExplorerFilterModel.ts';
 import {
   createCellEditsSlice,
   extractStatusAndRawForMap,
@@ -93,14 +94,35 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
   ...EMPTY_ROM_FIELDS,
   isDesktop: isDesktopApp(),
   recentRoms: [],
-  visFilterMode: 'all',
-  visLevelFilter: 0,
+  mapFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.query,
+  sourceFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.source,
+  paramTypeFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.paramType,
+  statusFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.statusFilter,
+  modifiedOnly: DEFAULT_MAP_EXPLORER_FILTER_STATE.modifiedOnly,
+  explorerMode: DEFAULT_MAP_EXPLORER_FILTER_STATE.mode,
+  visFilterMode: DEFAULT_MAP_EXPLORER_FILTER_STATE.visFilterMode,
+  visLevelFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.visLevelFilter,
   promptBeforeSyncGroup: true,
   lastBulkEditReport: null,
 
   ...(createDefsAndRomSlice(set, get, hydrateAndSyncMaps) as Omit<
     MapStoreState,
-    'isDesktop' | 'recentRoms' | 'visFilterMode' | 'visLevelFilter' | 'promptBeforeSyncGroup' | 'lastBulkEditReport' | 'setRomBaseAddress' | 'updateMatrix' | 'clearRecentRoms' | 'reset'
+    | 'isDesktop'
+    | 'recentRoms'
+    | 'mapFilter'
+    | 'sourceFilter'
+    | 'paramTypeFilter'
+    | 'statusFilter'
+    | 'modifiedOnly'
+    | 'explorerMode'
+    | 'visFilterMode'
+    | 'visLevelFilter'
+    | 'promptBeforeSyncGroup'
+    | 'lastBulkEditReport'
+    | 'setRomBaseAddress'
+    | 'updateMatrix'
+    | 'clearRecentRoms'
+    | 'reset'
   >),
   ...(createCellEditsSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
   ...(createSessionAndProjectSlice(set, get, hydrateAndSyncMaps) as Record<string, never>),
@@ -292,8 +314,14 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
     set({
       ...EMPTY_ROM_FIELDS,
       recentRoms: [],
-      visFilterMode: 'all',
-      visLevelFilter: 0,
+      mapFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.query,
+      sourceFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.source,
+      paramTypeFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.paramType,
+      statusFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.statusFilter,
+      modifiedOnly: DEFAULT_MAP_EXPLORER_FILTER_STATE.modifiedOnly,
+      explorerMode: DEFAULT_MAP_EXPLORER_FILTER_STATE.mode,
+      visFilterMode: DEFAULT_MAP_EXPLORER_FILTER_STATE.visFilterMode,
+      visLevelFilter: DEFAULT_MAP_EXPLORER_FILTER_STATE.visLevelFilter,
       promptBeforeSyncGroup: true,
       lastBulkEditReport: null,
     });

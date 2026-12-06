@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Command, CornerDownLeft, Search, X } from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
+import { buildMapDefSearchPredicate } from '../editor/searchSyntax';
 
 export interface CommandPaletteAction {
   id: string;
@@ -68,16 +69,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: a.onExecute,
       }));
 
+    const mapPred = q ? buildMapDefSearchPredicate(query) : () => true;
     const mapItems: PaletteItem[] = maps
-      .filter((m) => {
-        if (!q) return true;
-        const addrHex = `0x${m.address.toString(16)}`;
-        return (
-          m.name.toLowerCase().includes(q) ||
-          m.category.toLowerCase().includes(q) ||
-          addrHex.toLowerCase().includes(q)
-        );
-      })
+      .filter(mapPred)
       .slice(0, 60)
       .map((m) => ({
         id: `map:${m.id}`,
@@ -105,7 +99,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-start justify-center bg-slate-950/40 pt-20 px-4 ${
+      className={`kivi-backdrop fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 ${
         presence.state === 'closing' ? 'kivi-anim-backdrop-out' : 'kivi-anim-backdrop-in'
       }`}
       onMouseDown={(e) => {

@@ -26,20 +26,22 @@ cargo test -j 1 --workspace --lib -- --test-threads=1
 cargo test -j 1 -p kivi-core -p kivi-diff -p kivi-project -p kivi-physics -p kivi-j2534-bridge -p kivi-win-setup --tests -- --test-threads=1
 cargo test -j 1 -p kivi-checksum \
   --test arithmetic_checksum_test --test bin_eof_crc32_test --test checksum_test \
-  --test crc_parity_test --test denso_sh7xxx_descriptor_test --test plugin_contract_v1_test \
-  --test rolling_rom_table_test --test unified_oem_registry_test --test xdf_checksum_safety_test \
+  --test crc_parity_test --test denso_sh7xxx_descriptor_test --test modern_ecu_wave1_checksum_test \
+  --test plugin_contract_v1_test --test rolling_rom_table_test --test unified_oem_registry_test \
+  --test xdf_checksum_safety_test \
   -- --test-threads=1
 cargo test -j 1 -p kivi-defs \
   --test base_offset_semantics_test --test csv_import_extended_test --test equation_extended_parity_test \
-  --test float_map_twin_maps_test --test interp_parity_test --test map_ops_test \
+  --test float_map_twin_maps_test --test interp_parity_test --test map_ops_test --test modern_ecu_wave3_defs_test \
   --test phase1c_axis_orientation_parity_test --test projection_test --test smoothing_parity_test \
   --test xdf_axis_breakpoints_test --test xdf_base_offset_test --test xdf_ext_and_mgflasher_test \
   --test xdf_merge_parity_test --test xdf_parity_wave1_test --test xdf_password_decrypt_test \
   --test xdf_phase1b_fidelity_test --test xdf_test \
   -- --test-threads=1
 cargo test -j 1 -p kivi-formats \
-  --test bcb_test --test frf_container_structure_test --test odx_flash_test \
-  --test ols_wave2_test --test ols_export_roundtrip_test --test phase3_formats_test --test vbf_test \
+  --test bcb_test --test frf_container_structure_test --test modern_ecu_wave2_ingestion_test \
+  --test odx_flash_test --test ols_wave2_test --test ols_export_roundtrip_test \
+  --test phase3_formats_test --test vbf_test \
   -- --test-threads=1
 cargo test -j 1 -p kivi-flashing \
   --test adaptations_test --test bench_bus_test --test bus_bench_test --test catalogue_test \
@@ -72,7 +74,7 @@ cargo test -j 1 -p kivi-scanner \
 cargo test -j 1 -p kivi-scanner --test damos_parse_test --test damos_wave2_parity_test --test pair_verify_detailed_test -- --test-threads=1 --skip parses_real_audi_s4_ --skip real_audi_s4_ --skip real_factory_pairs_
 cargo test -j 1 -p kivi-scanner --test mcu_arch_and_phf_test --test mcu_arch_ext_test --test ecu_fingerprint_ext_test --test phase1d1_ecu_identity_test --test phase1d2_rule_conflict_test --test phase1d2_rule_precedence_test --test phase1d2_parity_vectors_test --test confidence_provenance_test --test phase1d3_parity_vectors_test --test phase1d4_regression_benchmark_test -- --test-threads=1
 cargo test -j 1 -p kivi-scanner --test rom_identity_test --test phase1d2_strict_rule_matching_test --test mcu_verification_test --test definition_compatibility_test --test map_confirmation_test -- --test-threads=1 --skip the_cbr_ --skip a_matching_pair_ --skip a_definition_without_ --skip a_full_part_number_ --skip real_suzuki_32990_ --skip honda_seven_rom_ --skip real_corpus_ --skip real_ecu_master_
-cargo test -j 1 -p kivi-scanner --test map_classifier_test --test phase2_blind_v3_benchmark_test --test phase2a_identity_closure_test --test phase2b_identity_closure_benchmark_test -- --test-threads=1
+cargo test -j 1 -p kivi-scanner --test map_classifier_test --test modern_ecu_wave1_identity_test --test modern_ecu_wave3_kp_a2l_test --test modern_ecu_wave4_blind_test --test phase2_blind_v3_benchmark_test --test phase2a_identity_closure_test --test phase2b_identity_closure_benchmark_test -- --test-threads=1
 
 echo "=== 5/6 Tauri Backend & Ostrich Safety Boundary Integration Tests ==="
 cargo test -j 1 -p kivituner \

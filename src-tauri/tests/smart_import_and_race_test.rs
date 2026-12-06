@@ -558,7 +558,23 @@ async fn loading_xdf_preserves_blind_and_custom_maps_and_unload_keeps_rom() {
     .expect("smart import xdf succeeds");
 
     assert!(outcome.loaded_definitions);
-    assert!(outcome.maps.iter().any(|m| m.id == "blind_fuel_0x400"));
+    assert_eq!(
+        outcome.maps.iter().filter(|m| m.address == 0x400).count(),
+        1
+    );
+    let upgraded_400 = outcome
+        .maps
+        .iter()
+        .find(|m| m.address == 0x400)
+        .expect("0x400 map");
+    assert!(upgraded_400
+        .source_records
+        .iter()
+        .any(|r| r.original_id == "blind_fuel_0x400"));
+    assert!(upgraded_400
+        .source_records
+        .iter()
+        .any(|r| r.source_format == "xdf"));
     assert!(outcome.maps.iter().any(|m| m.id == "map_custom_0x500"));
     assert!(outcome.maps.iter().any(|m| m.name == "Fuel Main Smooth"));
 
@@ -569,4 +585,193 @@ async fn loading_xdf_preserves_blind_and_custom_maps_and_unload_keeps_rom() {
     let summary = get_rom_session_summary_inner(&state).expect("rom summary");
     assert!(summary.loaded, "ROM must stay loaded after unloading XDF definitions");
     assert_eq!(summary.size, 8192);
+}
+
+#[tokio::test]
+async fn smart_import_handles_dq250_xml_ecuflash_include_and_malformed_xdf_warnings() {
+    let state = AppState::default();
+    let dq_xml = r##"<ecus><ecu_struct>
+      <map name="Gear Clamp" type="3" class="Torque">
+        <data offset="#100" storagetype="uint16" metric="Nm" format="%.2f" func_2val="[x]*.01" />
+        <rows default="1" storagetype="uint8" count="2" metric="Gear" func_2val="[x]" />
+        <cols offset="#120" storagetype="uint16" count="2" metric="%" func_2val="[x]*.1" />
+      </map>
+    </ecu_struct></ecus>"##;
+    let (kind, _, _) = sniff_file_kind("F49M_DSG_conv.xml", dq_xml.as_bytes());
+    assert_eq!(kind, SmartFileKind::EcuXml);
+
+    let dq_outcome = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "F49M_DSG_conv.xml".to_string(),
+            path: None,
+            bytes: Some(dq_xml.as_bytes().to_vec()),
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("DQ250 smart import");
+    assert!(dq_outcome.loaded_definitions);
+    assert_eq!(dq_outcome.maps.len(), 1);
+    assert_eq!(dq_outcome.maps[0].address, 0x100);
+
+    let dir = std::env::temp_dir().join(format!("kivi_tauri_wave3_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let base_p = dir.join("TAURI_BASE_EcuFlash.xml");
+    let leaf_p = dir.join("TAURI_LEAF_EcuFlash.xml");
+    std::fs::write(
+        &base_p,
+        r#"<rom><romid><xmlid>TAURI_BASE</xmlid></romid>
+          <scaling name="psi16" units="psi" toexpr="x*0.1" format="%.1f" storagetype="uint16" endian="big" />
+          <table name="Target Rail" type="2D" scaling="psi16">
+            <table name="RPM" type="Y Axis" elements="4" scaling="psi16" />
+          </table>
+        </rom>"#,
+    )
+    .unwrap();
+    let leaf_xml = r#"<rom><romid><xmlid>TAURI_LEAF</xmlid></romid><include>TAURI_BASE</include>
+      <table name="Target Rail" address="0200"><table name="RPM" address="0240" /></table></rom>"#;
+    std::fs::write(&leaf_p, leaf_xml).unwrap();
+
+    let ef_outcome = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "TAURI_LEAF_EcuFlash.xml".to_string(),
+            path: Some(leaf_p.to_string_lossy().into_owned()),
+            bytes: None,
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("EcuFlash path include smart import");
+    assert!(ef_outcome.loaded_definitions);
+    assert_eq!(ef_outcome.maps.len(), 2);
+    assert!(ef_outcome
+        .maps
+        .iter()
+        .any(|m| m.address == 0x0100 && m.name == "Gear Clamp"));
+    let ef_map = ef_outcome
+        .maps
+        .iter()
+        .find(|m| m.address == 0x0200)
+        .expect("EcuFlash Target Rail");
+    assert_eq!(ef_map.rows, 4);
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let typo_xdf = r#"<XDFFORMAT version="1.70">
+      <XDFHEADER><deftitle>Typo</deftitle></XDFHEADER>
+      <XDFTABLE uniqueid="0x1">
+        <title>Fuel</title>
+        <XDFAXIS id="x">
+          <EMBEDDEDDATA mmedaddress="0x10" mmedelementsizebits="8" mmedcolcount="2" />
+          <indexcount>2/indexcount>
+        </XDFAXIS>
+        <XDFAXIS id="z">
+          <EMBEDDEDDATA mmedaddress="0x20" mmedelementsizebits="8" mmedrowcount="1" mmedcolcount="2" />
+        </XDFAXIS>
+      </XDFTABLE>
+    </XDFFORMAT>"#;
+    let xdf_outcome = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "typo.xdf".to_string(),
+            path: None,
+            bytes: Some(typo_xdf.as_bytes().to_vec()),
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("recoverable XDF import");
+    assert!(xdf_outcome.loaded_definitions);
+    assert!(
+        xdf_outcome.warnings.iter().any(|w| w.contains("indexcount")),
+        "expected XDF recovery warning, got: {:?}",
+        xdf_outcome.warnings
+    );
+}
+
+#[tokio::test]
+async fn smart_import_discloses_sparse_vbf_segment_gaps_and_huge_span() {
+    use kivi_checksum::primitives::crc16_ccitt;
+    use kivi_formats::vbf::{serialize_to_vbf, FirmwareMemorySegment};
+
+    let vbf_seg = |addr: u32, data: Vec<u8>| FirmwareMemorySegment {
+        start_address: addr,
+        crc16_ccitt: crc16_ccitt(&data),
+        data,
+    };
+
+    let state = AppState::default();
+    let vbf_with_gap = serialize_to_vbf(
+        "TEST_GAP_PART",
+        &[
+            vbf_seg(0x0001_0000, vec![0xAA; 64]),
+            vbf_seg(0x0001_0400, vec![0xBB; 64]),
+        ],
+    );
+    let out_gap = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "sparse_gap.vbf".to_string(),
+            path: None,
+            bytes: Some(vbf_with_gap),
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("sparse VBF gap import");
+    assert!(out_gap.loaded_rom);
+    assert!(
+        out_gap.warnings.iter().any(|w| w.contains("gap B filled with 0xFF")),
+        "expected sparse gap warning, got: {:?}",
+        out_gap.warnings
+    );
+
+    let vbf_wide = serialize_to_vbf(
+        "TEST_WIDE_PART",
+        &[
+            vbf_seg(0x0000_1000, vec![0x11; 32]),
+            vbf_seg(0x0400_1000, vec![0x22; 32]),
+        ],
+    );
+    let out_wide = import_files_batch_smart_inner(
+        &[SmartImportFileInput {
+            file_name: "sparse_wide.vbf".to_string(),
+            path: None,
+            bytes: Some(vbf_wide),
+            force_apply: true,
+            base_address: None,
+            decryption_key_hex: None,
+            password: None,
+        }],
+        None,
+        &state,
+    )
+    .await
+    .expect("wide VBF import");
+    assert!(out_wide.loaded_rom);
+    assert!(
+        out_wide
+            .warnings
+            .iter()
+            .any(|w| w.contains("exceeds 32 MiB flat assembly cap")),
+        "expected wide sparse truncation warning, got: {:?}",
+        out_wide.warnings
+    );
 }

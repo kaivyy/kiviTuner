@@ -14,5 +14,8 @@ pub use merge::{
     apply_xdf_merge, find_sync_group_peers, preview_xdf_merge, resolve_xdf_includes,
     XdfMergeAction, XdfMergePreviewEntry,
 };
-pub use parser::{parse_xdf, parse_xdf_full, parse_xdf_full_bytes, parse_xdf_full_with_password};
+pub use parser::{
+    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, parse_xdf_full_with_password,
+    parse_xdf_full_with_warnings, XdfParseOutcome,
+};
 pub use types::{XdfError, MAX_AXIS_POINTS, MAX_LINK_DEPTH, MAX_TABLE_CELLS};

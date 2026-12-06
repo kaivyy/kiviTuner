@@ -19,16 +19,20 @@
 
 use kivi_scanner::blind_automap::{blind_automap, BlindOptions};
 
-const CBR: &str = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
-const GROM: &str = "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin";
+const CBR: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const GROM: &str = "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin";
 
-fn load(path: &str) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|e| panic!("fixture {path}: {e}"))
+fn load(rel: &str) -> Option<Vec<u8>> {
+    let root = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let p = std::path::Path::new(&root).join(rel);
+    Some(std::fs::read(&p).unwrap_or_else(|e| panic!("fixture {}: {e}", p.display())))
 }
 
 #[test]
 fn a_one_megabyte_rom_yields_a_browsable_list() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
 
     assert!(!tables.is_empty(), "no tables found at all");
@@ -43,7 +47,7 @@ fn a_one_megabyte_rom_yields_a_browsable_list() {
 
 #[test]
 fn returned_tables_never_overlap() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
 
     let mut spans: Vec<(usize, usize)> = tables
@@ -66,7 +70,7 @@ fn returned_tables_never_overlap() {
 
 #[test]
 fn every_table_has_a_real_grid_and_honest_metadata() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
 
     for t in &tables {
@@ -94,7 +98,7 @@ fn every_table_has_a_real_grid_and_honest_metadata() {
 
 #[test]
 fn axes_are_only_attached_when_they_sit_next_to_the_table() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
     let with_axis = tables.iter().filter(|t| t.x_axis.is_some() || t.y_axis.is_some()).count();
     eprintln!("{} of {} tables have an adjacent axis", with_axis, tables.len());
@@ -112,7 +116,7 @@ fn axes_are_only_attached_when_they_sit_next_to_the_table() {
 
 #[test]
 fn a_small_rom_also_produces_a_usable_list() {
-    let rom = load(GROM);
+    let Some(rom) = load(GROM) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
     assert!(!tables.is_empty(), "no tables found in the 96 KiB ROM");
     assert!(
@@ -125,7 +129,7 @@ fn a_small_rom_also_produces_a_usable_list() {
 
 #[test]
 fn scanning_is_deterministic_and_read_only() {
-    let rom = load(GROM);
+    let Some(rom) = load(GROM) else { return };
     let before = rom.clone();
     let a = blind_automap(&rom, &BlindOptions::default());
     let b = blind_automap(&rom, &BlindOptions::default());
@@ -141,7 +145,7 @@ fn an_empty_or_tiny_rom_is_handled_without_panicking() {
 
 #[test]
 fn a_higher_overlap_threshold_keeps_more_tables() {
-    let rom = load(GROM);
+    let Some(rom) = load(GROM) else { return };
     let strict = blind_automap(&rom, &BlindOptions { overlap_threshold: 0.1, include_curves: true, ..Default::default() });
     let loose = blind_automap(&rom, &BlindOptions { overlap_threshold: 0.9, include_curves: true, ..Default::default() });
     assert!(
@@ -169,7 +173,7 @@ fn a_higher_overlap_threshold_keeps_more_tables() {
 /// minority of tables, and every attached axis must match the table dimension.
 #[test]
 fn axis_attachment_is_conservative_and_consistent() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
     let with_axis = tables
         .iter()
@@ -208,7 +212,7 @@ fn axis_attachment_is_conservative_and_consistent() {
 /// Scaling proposals must be marked as guesses, never presented as fact.
 #[test]
 fn scaling_proposals_always_carry_their_reasoning() {
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let tables = blind_automap(&rom, &BlindOptions::default());
     assert!(!tables.is_empty());
 
@@ -258,7 +262,7 @@ fn scaling_proposals_always_carry_their_reasoning() {
 fn overlapping_windows_around_one_table_are_why_localisation_fails() {
     use kivi_scanner::zero_xdf_scan::scan_16bit_tables_auto_endian;
 
-    let rom = load(CBR);
+    let Some(rom) = load(CBR) else { return };
     let raw = scan_16bit_tables_auto_endian(&rom, &[(35, 25)], 0, rom.len());
 
     let target = 0x050700usize;

@@ -17,6 +17,24 @@ import {
   type McuArchitectureAssessment,
   type SourceAuthorityTier,
 } from '../../lib/confidenceProvenanceContract.ts';
+import type { EcuFingerprintLike } from '../../lib/classifier/classifierSchema.ts';
+
+export type ReconciledEcuIdentityState =
+  | 'confirmed'
+  | 'probable'
+  | 'ambiguous'
+  | 'unknown'
+  | 'contradicted';
+
+export interface EcuIdentityDisplayModel {
+  state: ReconciledEcuIdentityState;
+  badgeLabel: string;
+  tone: ProvenanceTone;
+  toneClasses: string;
+  reconciledLabel: string;
+  rawCandidateLabel: string | null;
+  conflictReasons: string[];
+}
 
 export type ProvenanceTone = 'verified' | 'probable' | 'warn' | 'contradicted' | 'neutral';
 
@@ -211,4 +229,108 @@ export function lookupMapConfirmation(
 ): MapConfirmationReport | null {
   if (!reports || !mapId) return null;
   return reports.find((r) => r.map_id === mapId) ?? null;
+}
+
+export function formatEcuIdentityDisplay(
+  fp: EcuFingerprintLike | null | undefined,
+  coherence?: { status?: string | null; conflict?: boolean | null } | null
+): EcuIdentityDisplayModel {
+  if (!fp) {
+    return {
+      state: 'unknown',
+      badgeLabel: 'Unknown',
+      tone: 'neutral',
+      toneClasses: TONE_CLASSES.neutral,
+      reconciledLabel: 'Unknown: No ECU identity loaded',
+      rawCandidateLabel: null,
+      conflictReasons: [],
+    };
+  }
+  const mfr = fp.manufacturer?.trim() ?? '';
+  const fam = fp.family?.trim() ?? '';
+  const hasRawCandidate =
+    Boolean(fam) &&
+    fam.toLowerCase() !== 'unclassified binary' &&
+    fam.toLowerCase() !== 'unknown';
+  const rawCandidateLabel = hasRawCandidate
+    ? `${mfr && mfr.toLowerCase() !== 'unknown' ? `${mfr} ` : ''}${fam}`
+    : null;
+  const conflictReasons = [...(fp.conflicts ?? [])];
+  const isContradicted =
+    fp.identity_status === 'conflict' ||
+    conflictReasons.length > 0 ||
+    Boolean(coherence?.conflict) ||
+    coherence?.status === 'conflict';
+
+  if (isContradicted) {
+    if (conflictReasons.length === 0) {
+      conflictReasons.push(
+        rawCandidateLabel
+          ? `Raw candidate '${rawCandidateLabel}' contradicted by ISA / ROM coherence evidence`
+          : 'ECU identity contradicted by ROM evidence'
+      );
+    }
+    return {
+      state: 'contradicted',
+      badgeLabel: 'Conflict (Contradicted)',
+      tone: 'contradicted',
+      toneClasses: TONE_CLASSES.contradicted,
+      reconciledLabel: 'Conflict: Contradicted Raw Match Withheld',
+      rawCandidateLabel,
+      conflictReasons,
+    };
+  }
+
+  if (fp.identity_status === 'unknown' || !hasRawCandidate) {
+    return {
+      state: 'unknown',
+      badgeLabel: 'Unknown',
+      tone: 'neutral',
+      toneClasses: TONE_CLASSES.neutral,
+      reconciledLabel: 'Unknown: Unclassified Binary',
+      rawCandidateLabel: null,
+      conflictReasons: [],
+    };
+  }
+
+  const hasVariantEvidence =
+    (fp.part_numbers?.length ?? 0) > 0 ||
+    (fp.cal_ids?.length ?? 0) > 0 ||
+    (fp.hw_numbers?.length ?? 0) > 0 ||
+    (fp.sw_numbers?.length ?? 0) > 0;
+  const multipleSecondary = (fp.secondary_part_numbers?.length ?? 0) > 1 && !hasVariantEvidence;
+
+  if (multipleSecondary) {
+    return {
+      state: 'ambiguous',
+      badgeLabel: 'Ambiguous',
+      tone: 'warn',
+      toneClasses: TONE_CLASSES.warn,
+      reconciledLabel: `${rawCandidateLabel} (Ambiguous Candidates)`,
+      rawCandidateLabel,
+      conflictReasons: [],
+    };
+  }
+
+  if (fp.identity_status === 'confirmed' && hasVariantEvidence) {
+    return {
+      state: 'confirmed',
+      badgeLabel: 'Confirmed',
+      tone: 'verified',
+      toneClasses: TONE_CLASSES.verified,
+      reconciledLabel: rawCandidateLabel ?? fam,
+      rawCandidateLabel,
+      conflictReasons: [],
+    };
+  }
+
+  return {
+    state: 'probable',
+    badgeLabel: fp.identity_status === 'tentative' ? 'Probable (Tentative)' : 'Probable (Family Only)',
+    tone: 'probable',
+    toneClasses: TONE_CLASSES.probable,
+    reconciledLabel: rawCandidateLabel ?? fam,
+    rawCandidateLabel,
+    conflictReasons: [],
+  };
 }

@@ -40,6 +40,9 @@ const TEST_PINNED_PARITY_BRIDGES = new Set<string>([
   'bridgeGetLatestTelemetry',
   'bridgeInspectFileSmart',
   'bridgeWindowStartDragging',
+  'bridgeParseXdf',
+  'bridgeCompareRomBinaries',
+  'bridgeBlindAutomap',
 ]);
 
 test('CI IPC parity gate: every registered Tauri command has a non-test src/ caller or explicit safety allowlist', () => {
@@ -93,8 +96,9 @@ test('CI bridge gate: every exported bridge* wrapper in src/lib has a production
     while ((m = regex.exec(content)) !== null) {
       const fnName = m[1];
       if (TEST_PINNED_PARITY_BRIDGES.has(fnName)) continue;
+      const fnWordRegex = new RegExp(`\\b${fnName}\\b`);
       const usedElsewhere = prodFiles.some(
-        (otherFile) => otherFile !== libFile && (fileContents.get(otherFile) ?? '').includes(fnName)
+        (otherFile) => otherFile !== libFile && fnWordRegex.test(fileContents.get(otherFile) ?? '')
       );
       if (!usedElsewhere) {
         orphanBridges.push(`${fnName} (${path.relative(REPO_ROOT, libFile)})`);

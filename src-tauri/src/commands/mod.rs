@@ -4,6 +4,7 @@ use kivi_core::memory_map::MemoryMap;
 use kivi_core::undo_history::UndoHistory;
 use kivi_defs::model::MapDef;
 use kivi_scanner::blind_v3::BlindCandidateReviewRecord;
+use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, MutexGuard};
 
 pub const MAX_FILE_READ_BYTES: u64 = kivi_core::ingest::MAX_BINARY_SIZE as u64;
@@ -121,6 +122,17 @@ pub struct WorkspaceRevisions {
     pub maps_revision: u64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PendingA2lImport {
+    pub source_text: String,
+    #[serde(default)]
+    pub base_offset: Option<u32>,
+    pub source_id: String,
+    pub source_name: String,
+    #[serde(default)]
+    pub source_sha256: Option<String>,
+}
+
 pub struct AppState {
     pub memory: Mutex<Option<MemoryMap>>,
     pub original_memory: Mutex<Option<MemoryMap>>,
@@ -130,6 +142,9 @@ pub struct AppState {
     pub project_commits: Mutex<Vec<kivi_project::delta::Commit>>,
     pub savepoints: Mutex<kivi_project::savepoints::SavepointManager>,
     pub blind_reviews: Mutex<Vec<BlindCandidateReviewRecord>>,
+    pub generated_definition_draft:
+        Mutex<Option<kivi_scanner::definition_generator::KiviNativeDefinitionDocument>>,
+    pub pending_a2l_source: Mutex<Option<PendingA2lImport>>,
     pub documents: Mutex<window_io::RomDocumentStore>,
     pub ui_session_cache: Mutex<crate::workspace_session::WorkspaceUiSessionSnapshot>,
     pub session_disk_lock: Mutex<()>,
@@ -141,7 +156,9 @@ pub struct AppState {
     pub workspace_revision: std::sync::atomic::AtomicU64,
     pub rom_revision: std::sync::atomic::AtomicU64,
     pub maps_revision: std::sync::atomic::AtomicU64,
-    pub scan_generation: std::sync::atomic::AtomicU64,
+    pub scan_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub analysis_pool: std::sync::Arc<crate::worker_pool::BoundedWorkerPool>,
+    pub rom_snapshot_cache: Mutex<Option<(u64, std::sync::Arc<[u8]>)>>,
 }
 
 impl AppState {
@@ -169,8 +186,34 @@ impl AppState {
         self.scan_generation.load(Ordering::SeqCst)
     }
 
+    pub fn invalidate_rom_snapshot_cache(&self) {
+        if let Ok(mut guard) = self.rom_snapshot_cache.lock() {
+            *guard = None;
+        }
+    }
+
+    /// Returns a shared immutable snapshot of the active ROM bytes for `rom_revision`,
+    /// reusing cached `Arc<[u8]>` memory across repeated read-only scans at zero clone cost.
+    pub fn shared_rom_snapshot(&self) -> Result<(std::sync::Arc<[u8]>, u64), String> {
+        let mem_guard = lock_or_err(&self.memory, "memory")?;
+        let mem = mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?;
+        let rev = self.revisions().rom_revision;
+        let mut cache = lock_or_err(&self.rom_snapshot_cache, "rom_snapshot_cache")?;
+        if let Some((cached_rev, cached_bytes)) = cache.as_ref() {
+            if *cached_rev == rev && cached_bytes.len() == mem.len() {
+                return Ok((std::sync::Arc::clone(cached_bytes), rev));
+            }
+        }
+        let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(mem.as_slice());
+        *cache = Some((rev, std::sync::Arc::clone(&shared)));
+        Ok((shared, rev))
+    }
+
     pub fn bump_rom(&self) -> WorkspaceRevisions {
         use std::sync::atomic::Ordering;
+        self.invalidate_rom_snapshot_cache();
         self.scan_generation.fetch_add(1, Ordering::SeqCst);
         let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let workspace_revision = self.workspace_revision.fetch_add(1, Ordering::SeqCst) + 1;
@@ -194,6 +237,7 @@ impl AppState {
 
     pub fn bump_both(&self) -> WorkspaceRevisions {
         use std::sync::atomic::Ordering;
+        self.invalidate_rom_snapshot_cache();
         self.scan_generation.fetch_add(1, Ordering::SeqCst);
         let rom_revision = self.rom_revision.fetch_add(1, Ordering::SeqCst) + 1;
         let maps_revision = self.maps_revision.fetch_add(1, Ordering::SeqCst) + 1;
@@ -222,6 +266,8 @@ impl Default for AppState {
             project_commits: Mutex::new(Vec::new()),
             savepoints: Mutex::new(kivi_project::savepoints::SavepointManager::default()),
             blind_reviews: Mutex::new(Vec::new()),
+            generated_definition_draft: Mutex::new(None),
+            pending_a2l_source: Mutex::new(None),
             documents: Mutex::new(window_io::RomDocumentStore::default()),
             ui_session_cache: Mutex::new(crate::workspace_session::WorkspaceUiSessionSnapshot::default()),
             session_disk_lock: Mutex::new(()),
@@ -233,7 +279,9 @@ impl Default for AppState {
             workspace_revision: std::sync::atomic::AtomicU64::new(0),
             rom_revision: std::sync::atomic::AtomicU64::new(0),
             maps_revision: std::sync::atomic::AtomicU64::new(0),
-            scan_generation: std::sync::atomic::AtomicU64::new(0),
+            scan_generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            analysis_pool: std::sync::Arc::new(crate::worker_pool::BoundedWorkerPool::default()),
+            rom_snapshot_cache: Mutex::new(None),
         }
     }
 }
@@ -265,3 +313,29 @@ pub use smart_import::*;
 pub use smart_import_xdf::*;
 pub use telemetry::*;
 pub use window_io::*;
+
+#[cfg(test)]
+mod snapshot_cache_tests {
+    use super::*;
+
+    #[test]
+    fn shared_rom_snapshot_reuses_arc_and_clears_on_rom_bump() {
+        let state = AppState::default();
+        assert!(state.shared_rom_snapshot().is_err());
+
+        {
+            let mut g = lock_or_err(&state.memory, "memory").expect("lock memory");
+            *g = Some(MemoryMap::new(vec![0x42u8; 4096]));
+        }
+
+        let (snap1, rev1) = state.shared_rom_snapshot().expect("first snapshot");
+        let (snap2, rev2) = state.shared_rom_snapshot().expect("second snapshot");
+        assert_eq!(rev1, rev2);
+        assert!(std::sync::Arc::ptr_eq(&snap1, &snap2));
+
+        state.bump_rom();
+        let (snap3, rev3) = state.shared_rom_snapshot().expect("post-bump snapshot");
+        assert!(rev3 > rev1);
+        assert!(!std::sync::Arc::ptr_eq(&snap1, &snap3));
+    }
+}

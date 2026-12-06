@@ -28,7 +28,8 @@ pub use rom_firmware_containers::{
     AddressTranslationReport, FirmwareIngestReport, VbfParseReport, VbfSegmentPayload,
 };
 pub use rom_matrix_codec::{
-    extract_map_matrix_inner, extract_map_matrix_with_status_inner, extract_map_raw_matrix_inner,
+    encode_matrix_f64_raw, extract_map_matrix_f64_raw_inner, extract_map_matrix_inner,
+    extract_map_matrix_with_status_inner, extract_map_raw_matrix_inner,
     extract_matrix_from_mem_with_context, extract_matrix_with_status_from_mem_with_context,
     extract_original_map_matrix_inner, MatrixExtractionStatus,
 };
@@ -58,14 +59,14 @@ pub(crate) use rom_xdf_safety_gate::{
 };
 pub use rom_xdf_workspace::{
     hydrate_workspace_axes_inner, load_xdf_workspace_checked_inner, load_xdf_workspace_inner,
-    parse_xdf_content_checked_inner, parse_xdf_content_inner, unload_workspace_definitions_inner,
-    XdfWorkspacePayload,
+    parse_xdf_content_checked_inner, parse_xdf_content_inner, resolve_map_conflict_inner,
+    unload_workspace_definitions_inner, XdfWorkspacePayload,
 };
 #[allow(unused_imports)]
 pub(crate) use rom_xdf_workspace::{
     build_xdf_workspace_payload, build_xdf_workspace_payload_with_safety,
-    is_non_definition_map, merge_preserving_non_definition_maps,
-    merge_workspace_maps_into_definitions,
+    is_non_definition_map, merge_workspace_maps_into_definitions, reconcile_maps_with_source,
+    xdf_import_source_meta,
 };
 
 #[tauri::command]
@@ -83,11 +84,30 @@ pub fn parse_xdf_content(xml: String, state: State<'_, AppState>) -> Result<Vec<
 }
 
 #[tauri::command]
+pub fn resolve_map_conflict_cmd(
+    target_map_id: String,
+    chosen_source_id: String,
+    keep_alternate: bool,
+    state: State<'_, AppState>,
+) -> Result<Vec<MapDef>, String> {
+    resolve_map_conflict_inner(&target_map_id, &chosen_source_id, keep_alternate, &state)
+}
+
+#[tauri::command]
 pub fn extract_map_matrix(
     map_def: MapDef,
     state: State<'_, AppState>,
 ) -> Result<Vec<Vec<f64>>, String> {
     extract_map_matrix_inner(&map_def, &state)
+}
+
+#[tauri::command]
+pub fn extract_map_matrix_f64_raw(
+    map_def: MapDef,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = extract_map_matrix_f64_raw_inner(&map_def, &state)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 #[tauri::command]
@@ -144,17 +164,28 @@ pub fn update_map_matrix_inner(
         }
     }
     if !patches.is_empty() {
+        let changed_ranges: Vec<(usize, usize)> = patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect();
         undo_guard.push(
             format!("Edit {} matrix", auth_map.name),
             now_epoch_ms(),
             patches,
         );
-        mem.recompute_hashes();
+        let new_sha = mem.recompute_hashes().sha256.clone();
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         if let Some(ref mut defs) = *xdf_defs_guard {
             kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
         }
-        state.bump_rom();
+        let rev = state.bump_rom();
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&new_sha),
+            rev.maps_revision,
+        );
     }
     Ok(())
 }

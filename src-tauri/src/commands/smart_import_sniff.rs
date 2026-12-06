@@ -51,7 +51,8 @@ pub(crate) fn category_for_kind(kind: SmartFileKind) -> SmartFileCategory {
         | SmartFileKind::Damos
         | SmartFileKind::KpPack
         | SmartFileKind::EcuXml
-        | SmartFileKind::EcuIni => SmartFileCategory::Definition,
+        | SmartFileKind::EcuIni
+        | SmartFileKind::KiviDefinitionJson => SmartFileCategory::Definition,
         SmartFileKind::OlsProject | SmartFileKind::KiviProject | SmartFileKind::BinStackerLayout => SmartFileCategory::Project,
         SmartFileKind::DatalogCsv | SmartFileKind::DatalogXdl | SmartFileKind::Adx => SmartFileCategory::Telemetry,
         SmartFileKind::Unknown => SmartFileCategory::Unknown,
@@ -138,6 +139,19 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             "Compressed ZIP archive — extract contents before loading as an ECU ROM".to_string(),
         );
     }
+    if bytes.starts_with(b"Z\r\n\x01") || bytes.starts_with(b"X\r\n\x01") {
+        let reason = match kivi_formats::honda_rwd::parse_honda_rwd_summary(bytes) {
+            Ok(summary) => format!(
+                "Honda HDS .rwd container ({}): encrypted calibration payload requires external K.RWD key ({} B ciphertext)",
+                summary.part_numbers.join(", "),
+                match summary.payload_status {
+                    kivi_formats::honda_rwd::HondaRwdPayloadStatus::EncryptedUnsupported { payload_len, .. } => payload_len,
+                }
+            ),
+            Err(e) => format!("Honda .rwd encrypted container (unsupported offline decrypt): {e}"),
+        };
+        return (SmartFileKind::Unknown, 0.96, reason);
+    }
     if looks_like_ford_phf(bytes) {
         return (
             SmartFileKind::Phf,
@@ -163,6 +177,23 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
         );
     }
 
+    if (trimmed.starts_with('{') || trimmed.starts_with('['))
+        && (head_lower.contains("\"kivi_native_definition\"")
+            || ((head_lower.contains("\"schemaversion\"")
+                || head_lower.contains("\"schema_version\"")
+                || head_lower.contains("\"version\""))
+                && (head_lower.contains("\"maps\"") || head_lower.contains("\"workspace_maps\"")))
+            || (trimmed.starts_with('[')
+                && head_lower.contains("\"address\"")
+                && head_lower.contains("\"rows\"")))
+    {
+        return (
+            SmartFileKind::KiviDefinitionJson,
+            0.97,
+            "Matched kiviTuner native JSON calibration definition".to_string(),
+        );
+    }
+
     if head_lower.contains("<xdfformat")
         || (ext != "adx" && bytes.starts_with(&[0x05, 0x22, 0x97, 0x00]))
     {
@@ -183,10 +214,11 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
         );
     }
 
-    if (head_lower.contains("<rom") || head_lower.contains("<ecuxml"))
+    if ((head_lower.contains("<rom") || head_lower.contains("<ecuxml"))
         && (head_lower.contains("<table")
             || head_lower.contains("<scaling")
-            || head_lower.contains("<romid"))
+            || head_lower.contains("<romid")))
+        || (head_lower.contains("<ecus") && head_lower.contains("<ecu_struct"))
     {
         return (
             SmartFileKind::EcuXml,
@@ -356,6 +388,11 @@ pub fn sniff_file_kind(file_name: &str, bytes: &[u8]) -> (SmartFileKind, f64, St
             SmartFileKind::KiviProject,
             0.85,
             "Identified kiviTuner project file by extension".to_string(),
+        ),
+        "kividef" => (
+            SmartFileKind::KiviDefinitionJson,
+            0.86,
+            "Identified kiviTuner native definition file by extension".to_string(),
         ),
         "hex" | "s19" | "s28" | "s37" | "srec" | "mot" => {
             if matches!(detect_format(bytes), FirmwareFormat::RawBinary) {

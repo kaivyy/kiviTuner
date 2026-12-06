@@ -68,15 +68,74 @@ pub(crate) fn build_xdf_workspace_payload_with_safety(
     }
 }
 
+pub(crate) fn xdf_import_source_meta(
+    defs: &Definitions,
+    file_name: Option<&str>,
+    format: &str,
+    raw_bytes: &[u8],
+) -> kivi_scanner::workspace_reconcile::ImportSourceMeta {
+    let sha = kivi_scanner::confidence_provenance::sha256_hex(raw_bytes);
+    let named = file_name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string)
+        .or_else(|| {
+            let t = defs.header.title.trim();
+            (!t.is_empty()).then(|| t.to_string())
+        });
+    let (source_id, source_name) = match named {
+        Some(lbl) => (format!("{format}:{lbl}"), lbl),
+        None => (
+            format!("{format}:inline_{}", &sha[..12.min(sha.len())]),
+            "workspace.xdf".to_string(),
+        ),
+    };
+    kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+        source_id,
+        source_name,
+        format,
+        Some(sha),
+        true,
+    )
+}
+
+pub(crate) fn reconcile_maps_with_source(
+    existing: Vec<MapDef>,
+    incoming: Vec<MapDef>,
+    source: kivi_scanner::workspace_reconcile::ImportSourceMeta,
+    mem: Option<&kivi_core::memory_map::MemoryMap>,
+    mode: kivi_scanner::workspace_reconcile::ReconcileMode,
+) -> kivi_scanner::workspace_reconcile::WorkspaceReconcileOutcome {
+    let rom_slice = mem.map(|m| m.as_slice());
+    let base_addr = mem.and_then(|m| m.base_address()).unwrap_or(0) as usize;
+    kivi_scanner::workspace_reconcile::reconcile_workspace_maps(
+        existing,
+        incoming,
+        &source,
+        rom_slice,
+        base_addr,
+        mode,
+    )
+}
+
 pub(crate) fn is_non_definition_map(map: &MapDef) -> bool {
     match map.origin.as_deref() {
-        Some("blind_scan") | Some("custom") => return true,
+        Some("blind_scan")
+        | Some("blind_v3")
+        | Some("blind_draft")
+        | Some("custom")
+        | Some("zero_xdf")
+        | Some("diff_inferred") => return true,
         Some("definition") => return false,
         _ => {}
     }
     let id_lower = map.id.to_ascii_lowercase();
     let cat_lower = map.category.to_ascii_lowercase();
     id_lower.starts_with("blind_")
+        || id_lower.starts_with("v3_tbl_")
+        || id_lower.starts_with("v3_lim_")
+        || id_lower.starts_with("v3_dtc_")
+        || id_lower.starts_with("zero_tbl_")
         || id_lower.starts_with("cand_")
         || id_lower.starts_with("similar_")
         || id_lower.starts_with("migrated_")
@@ -89,31 +148,66 @@ pub(crate) fn is_non_definition_map(map: &MapDef) -> bool {
         || cat_lower == "custom tables"
         || cat_lower == "discovered"
         || cat_lower == "diff regions"
+        || cat_lower == "diff inferred"
 }
 
-pub(crate) fn merge_preserving_non_definition_maps(
-    next_defs: Vec<MapDef>,
-    existing: &[MapDef],
-) -> Vec<MapDef> {
-    let mut seen_ids: std::collections::HashSet<String> =
-        next_defs.iter().map(|m| m.id.clone()).collect();
-    let mut merged = next_defs;
-    for prev in existing {
-        if is_non_definition_map(prev) && seen_ids.insert(prev.id.clone()) {
-            merged.push(prev.clone());
-        }
-    }
-    merged
+fn is_non_definition_source_format(fmt: &str) -> bool {
+    matches!(
+        fmt,
+        "blind_v3" | "blind_v2" | "blind_scan" | "kivi_json" | "custom" | "zero_xdf" | "diff_inferred"
+    )
 }
 
 pub fn unload_workspace_definitions_inner(state: &AppState) -> Result<Vec<MapDef>, String> {
     let mut maps_guard = lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-    let surviving: Vec<MapDef> = maps_guard
-        .iter()
-        .filter(|m| is_non_definition_map(m))
-        .cloned()
-        .collect();
+    let mut surviving: Vec<MapDef> = Vec::with_capacity(maps_guard.len());
+    for mut m in maps_guard.iter().cloned() {
+        if is_non_definition_map(&m) {
+            m.source_records
+                .retain(|r| is_non_definition_source_format(r.source_format.as_str()));
+            if m.source_records.iter().all(|r| !r.is_active) {
+                if let Some(first) = m.source_records.first_mut() {
+                    first.is_active = true;
+                }
+            }
+            m.conflict_records.clear();
+            surviving.push(m);
+            continue;
+        }
+        let non_def_sources: Vec<kivi_defs::model::MapSourceRecord> = m
+            .source_records
+            .iter()
+            .filter(|r| is_non_definition_source_format(r.source_format.as_str()))
+            .cloned()
+            .collect();
+        if let Some(first) = non_def_sources.first().cloned() {
+            if !first.original_id.is_empty() {
+                m.id = first.original_id.clone();
+            }
+            if !first.original_name.is_empty() {
+                m.name = first.original_name.clone();
+            }
+            if !first.category.is_empty() {
+                m.category = first.category.clone();
+            }
+            if !first.equation.is_empty() {
+                m.scaling.equation = first.equation.clone();
+            }
+            m.scaling.unit = first.unit.clone();
+            m.origin = Some(match first.source_format.as_str() {
+                "kivi_json" => "blind_draft".to_string(),
+                "blind_v2" => "blind_scan".to_string(),
+                other => other.to_string(),
+            });
+            m.source_records = non_def_sources;
+            if let Some(active) = m.source_records.first_mut() {
+                active.is_active = true;
+            }
+            m.conflict_records.clear();
+            surviving.push(m);
+        }
+    }
     *maps_guard = surviving.clone();
     *xdf_defs_guard = None;
     state.bump_maps();
@@ -140,7 +234,16 @@ pub fn parse_xdf_content_checked_inner(
         }
         hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    let merged = merge_preserving_non_definition_maps(defs.maps.clone(), &maps_guard);
+    let incoming = definitions_to_workspace_maps(&defs);
+    let src = xdf_import_source_meta(&defs, file_name, "xdf", xml.as_bytes());
+    let reconciled = reconcile_maps_with_source(
+        maps_guard.clone(),
+        incoming,
+        src,
+        mem_guard.as_ref(),
+        kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+    );
+    let merged = reconciled.maps;
     *maps_guard = merged.clone();
     *xdf_defs_guard = Some(defs);
     state.bump_maps();
@@ -235,7 +338,15 @@ pub fn load_xdf_workspace_checked_inner(
         None => (None, None, None, None, None),
     };
     let new_def_maps = definitions_to_workspace_maps(&defs);
-    let merged_maps = merge_preserving_non_definition_maps(new_def_maps, &maps_guard);
+    let src = xdf_import_source_meta(&defs, file_name, "xdf", xml_content.as_bytes());
+    let reconciled = reconcile_maps_with_source(
+        maps_guard.clone(),
+        new_def_maps,
+        src,
+        mem_guard.as_ref(),
+        kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+    );
+    let merged_maps = reconciled.maps;
     *maps_guard = merged_maps.clone();
     let payload = build_xdf_workspace_payload_with_safety(
         &defs,
@@ -256,6 +367,39 @@ pub fn load_xdf_workspace_inner(
     state: &AppState,
 ) -> Result<XdfWorkspacePayload, String> {
     load_xdf_workspace_checked_inner(xml_content, None, false, state)
+}
+
+pub fn resolve_map_conflict_inner(
+    target_map_id: &str,
+    chosen_source_id: &str,
+    keep_alternate: bool,
+    state: &AppState,
+) -> Result<Vec<MapDef>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let revs = state.revisions();
+    let next_maps_rev = revs.maps_revision.saturating_add(1);
+    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
+    kivi_scanner::workspace_reconcile::resolve_map_conflict(
+        &mut maps_guard,
+        target_map_id,
+        chosen_source_id,
+        keep_alternate,
+        rom_slice,
+        base_addr,
+        revs.rom_revision,
+        next_maps_rev,
+    )?;
+    if let Some(rom) = rom_slice {
+        hydrate_maps_axes_from_rom(&mut maps_guard, rom);
+    }
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        merge_workspace_maps_into_definitions(defs, maps_guard.clone());
+    }
+    state.bump_maps();
+    Ok(maps_guard.clone())
 }
 
 pub fn hydrate_workspace_axes_inner(

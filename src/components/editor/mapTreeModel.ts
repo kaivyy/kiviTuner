@@ -15,13 +15,13 @@
  * place between sessions.
  */
 
-import type { MapDef, MapOrigin, VisFilterMode } from '../../types/kivi.ts';
-import { buildSearchPredicate, mapToSearchableItem } from './searchSyntax.ts';
+import type { MapDef, VisFilterMode } from '../../types/kivi.ts';
+import { buildMapDefSearchPredicate } from './searchSyntax.ts';
 
 export type { VisFilterMode };
 
 /** Origin filter separating Definition files (`definition`), Blind scans (`blind_scan`), and Custom/Diff maps (`custom`). */
-export type MapSourceFilter = 'all' | MapOrigin;
+export type MapSourceFilter = 'all' | 'definition' | 'blind_scan' | 'custom';
 
 export const MAP_SOURCE_LABELS: Record<Exclude<MapSourceFilter, 'all'>, string> = {
   definition: 'Definitions',
@@ -40,10 +40,16 @@ export function classifyMapSource(map: MapDef): Exclude<MapSourceFilter, 'all'> 
   if (map.origin === 'definition' || map.origin === 'blind_scan' || map.origin === 'custom') {
     return map.origin;
   }
+  if (map.origin === 'blind_v3' || map.origin === 'blind_draft' || map.origin === 'zero_xdf') {
+    return 'blind_scan';
+  }
   const idLower = map.id.toLowerCase();
   const catLower = (map.category ?? '').toLowerCase();
   if (
     idLower.startsWith('blind_') ||
+    idLower.startsWith('v3_tbl_') ||
+    idLower.startsWith('v3_lim_') ||
+    idLower.startsWith('v3_dtc_') ||
     idLower.startsWith('cand_') ||
     idLower.startsWith('similar_') ||
     idLower.startsWith('migrated_') ||
@@ -151,10 +157,10 @@ export function filterMapTree(groups: MapTreeGroup[], query: string): MapTreeGro
   const trimmed = query.trim();
   if (trimmed === '') return groups;
 
-  const matches = buildSearchPredicate(trimmed);
+  const matches = buildMapDefSearchPredicate(trimmed);
   const out: MapTreeGroup[] = [];
   for (const g of groups) {
-    const hits = g.maps.filter((m) => matches(mapToSearchableItem(m)));
+    const hits = g.maps.filter(matches);
     if (hits.length > 0) {
       out.push({ category: g.category, maps: hits });
     }
@@ -366,4 +372,233 @@ export function groupFolderTreesBySource(groups: MapTreeGroup[]): MapSourceSecti
     });
   }
   return sections;
+}
+
+export interface SidebarTreeModel {
+  sourceCounts: Record<MapSourceFilter, number>;
+  typeCounts: Record<MapParamTypeFilter, number>;
+  filteredCount: number;
+  activeMap: MapDef | null;
+  activeMapSource: Exclude<MapSourceFilter, 'all'> | null;
+  showSeparatedSections: boolean;
+  folderTree: MapFolderNode[];
+  sourceSections: MapSourceSection[];
+}
+
+/**
+ * Computes source counts, type counts, filtered folder tree / source sections in a single merged pass.
+ */
+export function computeSidebarTreeModel(
+  mapTree: MapTreeGroup[],
+  sourceFilter: MapSourceFilter,
+  paramTypeFilter: MapParamTypeFilter,
+  visFilterMode: VisFilterMode,
+  visLevelFilter: number,
+  selectedMapId: string | null
+): SidebarTreeModel {
+  const sourceCounts: Record<MapSourceFilter, number> = {
+    all: 0,
+    definition: 0,
+    blind_scan: 0,
+    custom: 0,
+  };
+  const typeCounts: Record<MapParamTypeFilter, number> = {
+    all: 0,
+    '2d': 0,
+    '1d': 0,
+    scalar: 0,
+  };
+
+  let activeMap: MapDef | null = null;
+  let activeMapSource: Exclude<MapSourceFilter, 'all'> | null = null;
+  let filteredCount = 0;
+  const visTarget = Math.max(0, Math.min(10, Math.trunc(visLevelFilter)));
+  const checkVis = visFilterMode !== 'all';
+
+  const groupsBySource: Record<Exclude<MapSourceFilter, 'all'>, MapTreeGroup[]> = {
+    definition: [],
+    blind_scan: [],
+    custom: [],
+  };
+  const mergedGroups: MapTreeGroup[] = [];
+
+  for (const group of mapTree) {
+    let defHits: MapDef[] | null = null;
+    let blindHits: MapDef[] | null = null;
+    let customHits: MapDef[] | null = null;
+    let singleHits: MapDef[] | null = null;
+
+    for (const m of group.maps) {
+      const src = classifyMapSource(m);
+      sourceCounts.all += 1;
+      sourceCounts[src] += 1;
+
+      if (sourceFilter !== 'all' && src !== sourceFilter) {
+        continue;
+      }
+
+      if (m.id === selectedMapId) {
+        activeMap = m;
+        activeMapSource = src;
+      }
+
+      const kind = classifyMapParamType(m);
+      typeCounts.all += 1;
+      typeCounts[kind] += 1;
+
+      if (paramTypeFilter !== 'all' && kind !== paramTypeFilter) {
+        continue;
+      }
+
+      if (checkVis) {
+        const vis = m.vis_level ?? 0;
+        const ok = visFilterMode === 'exact' ? vis === visTarget : vis <= visTarget;
+        if (!ok) continue;
+      }
+
+      if (sourceFilter === 'all') {
+        if (src === 'definition') (defHits ??= []).push(m);
+        else if (src === 'blind_scan') (blindHits ??= []).push(m);
+        else (customHits ??= []).push(m);
+      }
+      (singleHits ??= []).push(m);
+      filteredCount += 1;
+    }
+
+    if (singleHits) {
+      mergedGroups.push({ category: group.category, maps: singleHits });
+    }
+    if (sourceFilter === 'all') {
+      if (defHits) groupsBySource.definition.push({ category: group.category, maps: defHits });
+      if (blindHits) groupsBySource.blind_scan.push({ category: group.category, maps: blindHits });
+      if (customHits) groupsBySource.custom.push({ category: group.category, maps: customHits });
+    }
+  }
+
+  let presentSourceCount = 0;
+  for (const src of SOURCE_ORDER) {
+    if (groupsBySource[src].length > 0) presentSourceCount += 1;
+  }
+  const showSeparatedSections = sourceFilter === 'all' && presentSourceCount > 1;
+
+  if (showSeparatedSections) {
+    const sourceSections: MapSourceSection[] = [];
+    for (const src of SOURCE_ORDER) {
+      const srcGroups = groupsBySource[src];
+      if (srcGroups.length === 0) continue;
+      const folders = buildMapFolderTree(srcGroups);
+      const totalCount = folders.reduce((sum, f) => sum + f.totalCount, 0);
+      sourceSections.push({
+        source: src,
+        label: MAP_SOURCE_LABELS[src],
+        folders,
+        totalCount,
+      });
+    }
+    return {
+      sourceCounts,
+      typeCounts,
+      filteredCount,
+      activeMap,
+      activeMapSource,
+      showSeparatedSections: true,
+      folderTree: [],
+      sourceSections,
+    };
+  }
+
+  return {
+    sourceCounts,
+    typeCounts,
+    filteredCount,
+    activeMap,
+    activeMapSource,
+    showSeparatedSections: false,
+    folderTree: buildMapFolderTree(mergedGroups),
+    sourceSections: [],
+  };
+}
+
+export type FlatSidebarRow =
+  | {
+      kind: 'section';
+      key: string;
+      source: Exclude<MapSourceFilter, 'all'>;
+      label: string;
+      totalCount: number;
+      isCollapsed: boolean;
+    }
+  | {
+      kind: 'folder';
+      key: string;
+      node: MapFolderNode;
+      depth: number;
+      isOpen: boolean;
+      togglePath: string;
+    }
+  | {
+      kind: 'map';
+      key: string;
+      map: MapDef;
+      depth: number;
+    };
+
+/** Flattens visible sections, open folders, and maps into one contiguous linear array for O(1) viewport slicing. */
+export function flattenVisibleTreeRows(
+  model: Pick<SidebarTreeModel, 'showSeparatedSections' | 'folderTree' | 'sourceSections' | 'activeMapSource'>,
+  expandedPaths: Set<string>,
+  collapsedSections: Set<string>,
+  forceExpandAll: boolean
+): FlatSidebarRow[] {
+  const rows: FlatSidebarRow[] = [];
+
+  const appendBranch = (nodes: MapFolderNode[], depth: number, keyPrefix: string) => {
+    for (const node of nodes) {
+      const isOpen = forceExpandAll || expandedPaths.has(node.path);
+      rows.push({
+        kind: 'folder',
+        key: `${keyPrefix}folder:${node.path}`,
+        node,
+        depth,
+        isOpen,
+        togglePath: node.path,
+      });
+      if (!isOpen) continue;
+      if (node.folders.length > 0) {
+        appendBranch(node.folders, depth + 1, keyPrefix);
+      }
+      for (const m of node.maps) {
+        rows.push({
+          kind: 'map',
+          key: `${keyPrefix}map:${m.id}`,
+          map: m,
+          depth: depth + 1,
+        });
+      }
+    }
+  };
+
+  if (model.showSeparatedSections) {
+    for (const sec of model.sourceSections) {
+      const isCollapsed =
+        !forceExpandAll &&
+        collapsedSections.has(sec.source) &&
+        model.activeMapSource !== sec.source;
+      rows.push({
+        kind: 'section',
+        key: `sec:${sec.source}`,
+        source: sec.source,
+        label: sec.label,
+        totalCount: sec.totalCount,
+        isCollapsed,
+      });
+      if (!isCollapsed) {
+        appendBranch(sec.folders, 0, `${sec.source}:`);
+      }
+    }
+  } else {
+    appendBranch(model.folderTree, 0, '');
+  }
+
+  return rows;
 }

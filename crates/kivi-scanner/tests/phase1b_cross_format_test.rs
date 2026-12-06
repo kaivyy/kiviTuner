@@ -551,11 +551,11 @@ fn local_corpus_phase1b_cases_a_through_g() {
 
     // --- CASE A: X5 ME7.2 DAMOS vs OLS logical orientation vs storage order ---
     {
-        let ols_b = std::fs::read(format!("{db}/02_CARS/BMW/BOSCH_ME72_V8_M62TU_X5_E39/X5dam.ols")).unwrap();
+        let ols_b = std::fs::read(format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/X5dam.ols")).unwrap();
         let x5_ols = parse_ols(&ols_b).unwrap();
         let rom = &x5_ols.versions[0].rom_data;
         let ols_defs = ols_to_defs(&x5_ols, Some(rom.len()));
-        let dam_b = std::fs::read(format!("{db}/02_CARS/BMW/BOSCH_ME72_V8_M62TU_X5_E39/e18_000.dam")).unwrap();
+        let dam_b = std::fs::read(format!("{db}/02_CARS/BMW/BMW_ME72_M62TU_V8/e18_000.dam")).unwrap();
         let dam_s: String = dam_b.iter().map(|&c| c as char).collect();
         let dam_doc = parse_damos(&dam_s).unwrap();
         let mut dam_defs = dam_doc.to_definitions_with_endian(None, Some(Endian::Little));
@@ -592,7 +592,7 @@ fn local_corpus_phase1b_cases_a_through_g() {
 
     // --- CASE B: 4ZB1379 A2L vs DAMOS on 512K ROM (`SRC_ADDR_X` + `NO_AXIS_PTS_X` inline header) ---
     {
-        let ols = parse_ols(&std::fs::read(format!("{db}/02_CARS/BMW/EDC16_320D_330XD/BMW-330D-0 090799 14-0281010314-788016-DAMOS.OLS")).unwrap()).unwrap();
+        let ols = parse_ols(&std::fs::read(format!("{db}/02_CARS/BMW/EDC16_320D_330XD/BMW530d.ols")).unwrap()).unwrap();
         let rom = &ols.versions[0].rom_data;
         let words: Vec<u16> = rom[0x71818..0x7182C]
             .as_chunks::<2>()
@@ -623,7 +623,7 @@ fn local_corpus_phase1b_cases_a_through_g() {
         assert!(cc_xdf.maps.len() >= 120);
         assert!(cc_xdf.constants.len() >= 35);
 
-        let full_xdf = parse_xdf_full_bytes(&std::fs::read(format!("{db}/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_3076-080_017_003_v7.3.xdf")).unwrap()).unwrap();
+        let full_xdf = parse_xdf_full_bytes(&std::fs::read(format!("{db}/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B2B_3076-080_017_002_v7.3.xdf")).unwrap()).unwrap();
         let full_rom = std::fs::read(format!("{db}/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R1C9J8B3B_original.bin")).unwrap();
         let mut xdf_ws = definitions_to_workspace_maps(&full_xdf);
         hydrate_maps_axes_from_rom(&mut xdf_ws, &full_rom);

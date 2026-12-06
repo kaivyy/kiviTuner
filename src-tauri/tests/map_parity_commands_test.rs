@@ -57,7 +57,7 @@ fn a2l_and_damos_commands_parse_synthetic_and_real_ecu_definitions() {
     assert_eq!(a2l.entries[0].unit, "rpm");
 
     if let Some(db) = external_db_dir() {
-        let real_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L");
+        let real_a2l = db.join("02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L");
         if real_a2l.exists() {
             let sum = parse_a2l_file_inner(&real_a2l.to_string_lossy()).expect("real golf a2l");
             assert!(sum.map_count > 100);

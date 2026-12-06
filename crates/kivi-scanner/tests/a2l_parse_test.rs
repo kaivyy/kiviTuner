@@ -30,7 +30,7 @@
 //! ## What is verified
 //!
 //! The fixtures below are shaped exactly like the real files in
-//! `/root/ecu_master_database` (6 811 CHARACTERISTIC blocks in one 8.9 MB A2L).
+//! `$ECU_MASTER_DB` (6 811 CHARACTERISTIC blocks in one 8.9 MB A2L).
 
 use kivi_scanner::a2l_parse::{parse_a2l, A2lCharacteristicType, A2lError};
 
@@ -260,45 +260,57 @@ fn axis_pts_memory_segment_record_layout_and_dimensions_parse_cleanly() {
 fn real_corpus_a2ls_parse_segments_axes_and_record_layouts() {
     use kivi_core::address_translation::cpu_to_raw;
 
+    let Some(db) = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+    else {
+        return;
+    };
+    let db = std::path::Path::new(&db);
+
     let cases = [
         (
-            "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L",
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L",
             1_048_576usize,
             Some(0x8EBBE0u32),
             Some(0x0EBBE0u32),
         ),
         (
-            "/root/ecu_master_database/02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/770115XE.a2l",
+            "02_CARS/BMW/BMW_ME9_VALVETRONIC/770115XE.a2l",
             1_048_576usize,
             Some(0x4EAA0Au32),
             Some(0x0EAA0Au32),
         ),
         (
-            "/root/ecu_master_database/02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R4C9L8N5B_5d55-080_060_005_v7.2.3.a2l",
+            "02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF/R4C9L8N5B_5d55-080_060_005_v7.2.3.a2l",
             8_388_608usize,
             Some(0x8078D032u32),
             Some(0x0078D032u32),
         ),
     ];
 
-    for (path, rom_len, sample_cpu, expected_off) in cases {
-        let bytes = std::fs::read(path).expect(path);
+    for (rel_path, rom_len, sample_cpu, expected_off) in cases {
+        let full_path = db.join(rel_path);
+        let bytes = std::fs::read(&full_path)
+            .unwrap_or_else(|e| panic!("cannot read {}: {e}", full_path.display()));
         let text = String::from_utf8_lossy(&bytes);
         let doc = parse_a2l(&text).expect("real A2L parse");
-        assert!(!doc.memory_segments.is_empty(), "{path}: expected segments");
-        assert!(!doc.record_layouts.is_empty(), "{path}: expected record layouts");
+        assert!(!doc.memory_segments.is_empty(), "{rel_path}: expected segments");
+        assert!(!doc.record_layouts.is_empty(), "{rel_path}: expected record layouts");
         let tr = doc
             .build_translator_for_rom(rom_len)
-            .unwrap_or_else(|| panic!("{path}: expected translator for {rom_len}"));
+            .unwrap_or_else(|| panic!("{rel_path}: expected translator for {rom_len}"));
         if let (Some(cpu), Some(off)) = (sample_cpu, expected_off) {
             let t = cpu_to_raw(&tr, cpu).expect("translate");
-            assert!(!t.is_identity_fallback, "{path}: fallback on 0x{cpu:X}");
-            assert_eq!(t.value, off, "{path}: offset mismatch");
+            assert!(!t.is_identity_fallback, "{rel_path}: fallback on 0x{cpu:X}");
+            assert_eq!(t.value, off, "{rel_path}: offset mismatch");
         }
     }
 
     // Siemens MS43 has 0 MEMORY_SEGMENTs, 596 AXIS_PTS, 3731 CHARACTERISTICs.
-    let ms43_bytes = std::fs::read("/root/ecu_master_database/02_CARS/BMW/SIEMENS_MS43/4323T110.A2L").unwrap();
+    let ms43_path = db.join("02_CARS/BMW/SIEMENS_MS43/4323T110.A2L");
+    let ms43_bytes = std::fs::read(&ms43_path)
+        .unwrap_or_else(|e| panic!("cannot read {}: {e}", ms43_path.display()));
     let ms43_doc = parse_a2l(&String::from_utf8_lossy(&ms43_bytes)).expect("parse MS43 A2L");
     assert!(ms43_doc.axis_pts.len() >= 500);
     assert!(ms43_doc.characteristics.len() >= 3000);

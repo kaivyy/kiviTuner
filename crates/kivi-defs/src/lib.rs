@@ -38,7 +38,10 @@ pub use interp::{
     bilinear_2d, catmull_rom_cubic_1d, lerp_1d, lookup_1d_curve, lookup_2d_map, search_interval,
     AxisInterval, InterpError,
 };
-pub use kivi_json::{from_json_str, maps_from_json, maps_to_json, to_json_pretty, to_json_string};
+pub use kivi_json::{
+    from_json_str, maps_from_json, maps_to_json, parse_kivi_json_maps, to_json_pretty,
+    to_json_string,
+};
 pub use model::{
     AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, FunctionDef, MapDef,
     MapKind, MathVarDef, Scaling, ScopedEquation,
@@ -49,5 +52,6 @@ pub use smoothing::{
 };
 pub use xdf::{
     definitions_to_workspace_maps, hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom,
-    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, parse_xdf_full_with_password, XdfError,
+    parse_xdf, parse_xdf_full, parse_xdf_full_bytes, parse_xdf_full_with_password,
+    parse_xdf_full_with_warnings, XdfError, XdfParseOutcome,
 };

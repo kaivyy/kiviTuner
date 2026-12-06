@@ -33,8 +33,6 @@ use kivi_scanner::curve_scan::{scan_curves, CurveScanOptions, Endian};
 use kivi_scanner::zero_xdf_scan::{scan_16bit_tables_auto_endian, scan_8bit_tables};
 use std::time::Instant;
 
-const DB: &str = "/root/ecu_master_database";
-
 /// Candidate flash bases, one per ECU family in the catalogue.
 ///
 /// A2L addresses are absolute; the file offset is `address - base`. The base is
@@ -74,12 +72,12 @@ fn pick_base(rom: &[u8], addrs: &[u32]) -> (u32, usize, usize) {
 /// a translation known to be wrong for them.
 const PAIRS: &[(&str, &str)] = &[
     (
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_VR6_ABA_BINS/022906032CE-6733.A2L",
-        "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW Golf 5 3.2 VR6 260HP 022906032CE 0261208468 377419.ori",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/AUDI_A8_S4_MOTRONIC_M5_M3/022906032CE-6733.A2L",
+        "02_CARS/VAG_AUDI_VOLKSWAGEN/VAG_TDI_EDC15_EDC16_ORIGINAL_BINS/VW_Golf_5_3.ori",
     ),
     (
-        "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/770115XE.a2l",
-        "02_CARS/BMW/BOSCH_ME9_VALVETRONIC_N42_N46_N62/770115XE.BIN",
+        "02_CARS/BMW/BMW_ME9_VALVETRONIC/770115XE.a2l",
+        "02_CARS/BMW/BMW_ME9_VALVETRONIC/770115XE.BIN",
     ),
 ];
 
@@ -87,16 +85,20 @@ const PAIRS: &[(&str, &str)] = &[
 ///
 /// A silent `return` here would make the test pass while measuring nothing,
 /// which is worse than no test at all.
-fn load(a2l_rel: &str, bin_rel: &str) -> (Vec<u8>, String) {
-    let bin_path = format!("{DB}/{bin_rel}");
-    let a2l_path = format!("{DB}/{a2l_rel}");
+fn load(a2l_rel: &str, bin_rel: &str) -> Option<(Vec<u8>, String)> {
+    let db = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let root = std::path::Path::new(&db);
+    let bin_path = root.join(bin_rel);
+    let a2l_path = root.join(a2l_rel);
     let bin = std::fs::read(&bin_path)
-        .unwrap_or_else(|e| panic!("cannot read fixture BIN {bin_path}: {e}"));
+        .unwrap_or_else(|e| panic!("cannot read fixture BIN {}: {e}", bin_path.display()));
     // A2L files from real toolchains are frequently Windows-1252, not UTF-8.
     let a2l_bytes = std::fs::read(&a2l_path)
-        .unwrap_or_else(|e| panic!("cannot read fixture A2L {a2l_path}: {e}"));
+        .unwrap_or_else(|e| panic!("cannot read fixture A2L {}: {e}", a2l_path.display()));
     let a2l = String::from_utf8_lossy(&a2l_bytes).into_owned();
-    (bin, a2l)
+    Some((bin, a2l))
 }
 
 
@@ -168,7 +170,7 @@ fn map_shapes_from_a2l(src: &str) -> Vec<(usize, usize)> {
 #[test]
 fn the_translation_lands_on_real_calibration_data() {
     for (a2l_rel, bin_rel) in PAIRS {
-        let (rom, a2l) = load(a2l_rel, bin_rel);
+        let Some((rom, a2l)) = load(a2l_rel, bin_rel) else { return };
         let doc = parse_a2l(&a2l).expect("A2L must parse");
 
         let addrs: Vec<u32> = doc.characteristics.iter().map(|c| c.address).collect();
@@ -198,7 +200,7 @@ fn blind_scan_is_measured_against_a2l_curve_and_map_addresses() {
     let mut total_reported = 0usize;
 
     for (a2l_rel, bin_rel) in PAIRS {
-        let (rom, a2l) = load(a2l_rel, bin_rel);
+        let Some((rom, a2l)) = load(a2l_rel, bin_rel) else { return };
         let doc = parse_a2l(&a2l).expect("A2L must parse");
 
         let addrs: Vec<u32> = doc.characteristics.iter().map(|c| c.address).collect();

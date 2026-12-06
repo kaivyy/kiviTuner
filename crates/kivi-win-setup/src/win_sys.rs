@@ -41,6 +41,7 @@ use crate::plan::{
 const UNINSTALL_REG_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\kiviTuner";
 const FILE_EXTS: &[(&str, &str, &str)] = &[
     (".kiviproj", "kiviTuner.Project", "kiviTuner Calibration Project"),
+    (".kividef", "kiviTuner.Definition", "kiviTuner Native Definition"),
     (".xdf", "kiviTuner.Definition", "TunerPro XDF Calibration Definition"),
     (".ols", "kiviTuner.Project", "kiviTuner Calibration Project"),
     (".a2l", "kiviTuner.Definition", "ASAP2 A2L Calibration Description"),
@@ -527,7 +528,7 @@ where
         on_event(ProgressEvent {
             pct: 92,
             stage: Some("Registering File Associations".into()),
-            op: Some("Registering .kiviproj, .xdf, .ols and .a2l...".into()),
+            op: Some("Registering .kiviproj, .kividef, .xdf, .ols and .a2l...".into()),
             elapsed_sec: elapsed(),
             log: Some("Writing Windows file associations and notifying Explorer...".into()),
         });
@@ -1148,7 +1149,7 @@ fn remove_registry_entries() {
         if let Ok(k) = root.options().write().open(r"Software\Classes\.kiviproj") {
             let _ = k.remove_value("");
         }
-        for ext in [".xdf", ".ols", ".a2l"] {
+        for ext in [".kividef", ".xdf", ".ols", ".a2l"] {
             if let Ok(k) = root
                 .options()
                 .write()

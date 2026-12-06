@@ -13,6 +13,9 @@
   --kivi-surface-rgb: 17 22 31;
   --kivi-elevated: #181F2B;
   --kivi-elevated-rgb: 24 31 43;
+  --kivi-statusbar-h: 26px;
+  --kivi-border-subtle: #1B2433;
+  --kivi-border-subtle-rgb: 27 36 51;
   --kivi-border: #243044;
   --kivi-border-rgb: 36 48 68;
   --kivi-border-strong: #334155;
@@ -40,6 +43,7 @@
   --kivi-scroll-thumb: rgba(148, 163, 184, 0.24);
   --kivi-scroll-thumb-hover: rgba(148, 163, 184, 0.48);
   --kivi-scroll-thumb-active: rgba(56, 189, 248, 0.72);
+  --kivi-backdrop-rgb: 6 9 14;
 }
 
 :root[data-theme='light'] {
@@ -50,6 +54,8 @@
   --kivi-surface-rgb: 255 255 255;
   --kivi-elevated: #E9EEF5;
   --kivi-elevated-rgb: 233 238 245;
+  --kivi-border-subtle: #E2E8F0;
+  --kivi-border-subtle-rgb: 226 232 240;
   --kivi-border: #CBD5E1;
   --kivi-border-rgb: 203 213 225;
   --kivi-border-strong: #64748B;
@@ -77,6 +83,7 @@
   --kivi-scroll-thumb: rgba(71, 85, 105, 0.24);
   --kivi-scroll-thumb-hover: rgba(71, 85, 105, 0.46);
   --kivi-scroll-thumb-active: rgba(3, 105, 161, 0.72);
+  --kivi-backdrop-rgb: 15 23 42;
 }
 
 @layer base {
@@ -512,6 +519,28 @@ html[data-kivi-desktop='true'] body {
 
 .kivi-anim-fade-in {
   animation: kiviFadeIn 110ms ease-out both;
+}
+
+@layer components {
+  .kivi-backdrop {
+    background-color: rgb(var(--kivi-backdrop-rgb) / 0.62);
+  }
+
+  .kivi-focus-ring {
+    @apply focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent;
+  }
+
+  .kivi-badge-ok {
+    @apply rounded border border-kiviGreen/30 bg-kiviGreen/12 px-1.5 py-0.5 font-semibold text-kiviGreen;
+  }
+
+  .kivi-badge-warn {
+    @apply rounded border border-kiviWarn/30 bg-kiviWarn/12 px-1.5 py-0.5 font-semibold text-kiviWarn;
+  }
+
+  .kivi-badge-danger {
+    @apply rounded border border-kiviRed/30 bg-kiviRed/10 px-1.5 py-0.5 font-semibold text-kiviRed;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -12,17 +12,18 @@ use crate::blind_v2::{
 };
 use crate::code_xref::{analyze_code_xrefs, CodeXrefReport, CpuArch};
 use crate::dtc_table_scan::{scan_dtc_tables, DtcTableCandidate};
-use crate::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint};
+use crate::ecu_fingerprint::{EcuFingerprint, EcuIdentityStatus};
 use crate::limiter_scan::{scan_limiters, DiscoveredLimiter};
 use crate::map_classifier::{
-    is_accepted_classification, ClassifierIdentityContext, MapClassification, MapClassifierDb,
+    is_accepted_classification, reconciled_fingerprint_from_rom_with_reports,
+    ClassifierIdentityContext, MapClassification, MapClassifierDb,
 };
 use crate::map_confirmation::{
     build_rule_mcu_index, evaluate_blind_table_confirmation_with_rule_index,
     summarize_confirmation_counts, BlindTableConfirmationContext, MapConfirmationCounts,
     MapConfirmationReport,
 };
-use crate::mcu_arch::detect_mcu_arch;
+use crate::mcu_arch::{detect_mcu_arch, McuArch};
 use crate::mcu_verification::{
     assess_mcu_architecture, McuArchitectureAssessment, McuVerificationInput,
 };
@@ -211,6 +212,10 @@ pub struct BlindV3TableEntry {
     pub confirmation: Option<MapConfirmationReport>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structure_diagnostics: Option<crate::structural_diagnostics::BlindStructureDiagnostics>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canonical_identity: Option<crate::map_identity::CanonicalMapIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub normalized_label: Option<crate::map_identity::NormalizedMapLabel>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,9 +230,19 @@ pub struct BlindAutoCoreReport {
     pub mcu_assessment: Option<McuArchitectureAssessment>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation_summary: Option<MapConfirmationCounts>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relationships: Vec<crate::map_identity::MapRelationshipRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub duplicate_summary: Option<crate::map_identity::DuplicateAnalysisSummary>,
 }
 
 fn family_contains_any(fp: &EcuFingerprint, needles: &[&str]) -> bool {
+    if matches!(
+        fp.identity_status,
+        EcuIdentityStatus::Conflict | EcuIdentityStatus::Unknown
+    ) {
+        return false;
+    }
     let mfg = fp.manufacturer.to_ascii_lowercase();
     let fam = fp.family.to_ascii_lowercase();
     needles.iter().any(|n| mfg.contains(n) || fam.contains(n))
@@ -301,7 +316,16 @@ pub fn infer_blind_v3_priors(rom: &[u8]) -> BlindV3Priors {
 
 /// Variant reusing a precomputed [`CodeXrefReport`] to avoid redundant whole-ROM code scans.
 pub fn infer_blind_v3_priors_with_xref(rom: &[u8], xref: &CodeXrefReport) -> BlindV3Priors {
-    let fingerprint = identify_ecu_rom(rom);
+    let mcu_arch = detect_mcu_arch(rom).arch;
+    infer_blind_v3_priors_with_reports(rom, mcu_arch, xref)
+}
+
+fn infer_blind_v3_priors_with_reports(
+    rom: &[u8],
+    mcu_arch: McuArch,
+    xref: &CodeXrefReport,
+) -> BlindV3Priors {
+    let fingerprint = reconciled_fingerprint_from_rom_with_reports(rom, mcu_arch, Some(xref));
 
     let is_bike = family_contains_any(
         &fingerprint,
@@ -388,7 +412,8 @@ pub fn discover_blind_v3_with_db(
     let raw_stats = classify_rom_blocks_v2(rom, 512);
     let cal_ranges = coalesce_calibration_ranges(&raw_stats, rom.len());
     let xref_report = analyze_code_xrefs(rom, &cal_ranges);
-    let priors = infer_blind_v3_priors_with_xref(rom, &xref_report);
+    let mcu_report = detect_mcu_arch(rom);
+    let priors = infer_blind_v3_priors_with_reports(rom, mcu_report.arch, &xref_report);
     let v2_opts = build_guided_v2_opts_from_priors(
         &priors,
         opts.include_curves,
@@ -398,7 +423,6 @@ pub fn discover_blind_v3_with_db(
     let discovered =
         blind_discover_v2_with_context(rom, &v2_opts, Some(&cal_ranges), Some(&xref_report));
     let selected = select_top_blind_v2_candidates(discovered, opts.max_tables, opts.include_flat);
-    let mcu_report = detect_mcu_arch(rom);
     let identity_context = ClassifierIdentityContext::from_parts_with_xref(
         Some(priors.fingerprint.clone()),
         mcu_report.arch,
@@ -466,6 +490,8 @@ pub fn discover_blind_v3_with_db(
 
     let mut classified_count = 0usize;
     let mut confirm_reports = Vec::with_capacity(classified_tables.len());
+    let mut all_identities = Vec::with_capacity(classified_tables.len());
+    let mut all_labels = Vec::with_capacity(classified_tables.len());
     let entries: Vec<BlindV3TableEntry> = classified_tables
         .into_iter()
         .map(|(table, classification, struct_diag)| {
@@ -483,15 +509,37 @@ pub fn discover_blind_v3_with_db(
                 Some(&rule_mcu_index),
             );
             confirm_reports.push(confirm_rep.clone());
+            let canon_id = crate::map_identity::build_canonical_map_identity(
+                rom,
+                Some(&rom_sha),
+                Some(&priors.fingerprint),
+                Some(priors.inferred_flash_base),
+                None,
+                &table,
+                struct_diag.is_column_major,
+                classification.as_ref(),
+            );
+            let norm_label = crate::map_identity::build_normalized_map_label(
+                &canon_id,
+                &table,
+                classification.as_ref(),
+                None,
+            );
+            all_identities.push(canon_id.clone());
+            all_labels.push(norm_label.clone());
             BlindV3TableEntry {
                 table,
                 classification,
                 confirmation: Some(confirm_rep),
                 structure_diagnostics: Some(struct_diag),
+                canonical_identity: Some(canon_id),
+                normalized_label: Some(norm_label),
             }
         })
         .collect();
     let confirmation_summary = summarize_confirmation_counts(&confirm_reports);
+    let (relationships, duplicate_summary) =
+        crate::map_identity::analyze_candidate_relationships(&all_identities, &all_labels);
 
     let limiters: Vec<BlindV3Limiter> = scan_limiters(rom, priors.is_bike)
         .iter()
@@ -509,6 +557,8 @@ pub fn discover_blind_v3_with_db(
         rulepack,
         mcu_assessment: Some(mcu_assessment),
         confirmation_summary: Some(confirmation_summary),
+        relationships,
+        duplicate_summary: Some(duplicate_summary),
     }
 }
 

@@ -8,7 +8,6 @@ use kivi_defs::xdf::hydrate_definitions_axes_from_rom;
 use kivi_scanner::a2l_parse::parse_a2l;
 use kivi_scanner::kp_parse::{parse_kp_any, KpParsedAny};
 use kivi_scanner::rule_distiller::{a2l_to_definitions, kp_to_definitions};
-use std::path::Path;
 
 #[test]
 fn a2l_asymmetric_row_dir_and_column_dir_respects_xy_order_and_inline_std_layout() {
@@ -450,11 +449,28 @@ fn local_corpus_a2l_vs_xdf_and_kp_v3_vs_ols_fidelity() {
     use kivi_defs::xdf::parse_xdf_full_bytes;
     use kivi_formats::ols_project::parse_ols;
 
-    let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) else {
-        eprintln!("NOT_RUN_EXTERNAL_CORPUS: ECU_MASTER_DB unset");
-        return;
+    let root = match kivi_core::corpus_test_support::resolve_ecu_master_db_strict() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(p) => p,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                kivi_core::corpus_test_support::CorpusRunSummary {
+                    state: kivi_core::corpus_test_support::CorpusTestState::NotRunExternalCorpus,
+                    expected: 1,
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("a2l_kp_fidelity")
+            );
+            return;
+        }
     };
-    let db_dir = Path::new(&root).join("02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF");
+    let db_dir = root.join("02_CARS/BMW/B48_B58_GEN1_GEN2_A2L_XDF");
 
     // 1. BMW MG1CS201 shared maps between A2L and XDF must agree on (rows, cols) and X/Y axes!
     let bin_p = db_dir.join("00005D55508C05_b58o1_original.bin");

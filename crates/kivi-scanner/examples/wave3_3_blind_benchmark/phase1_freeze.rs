@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 use kivi_core::hash::compute_hashes;
 use kivi_scanner::axis_anchored::axis_anchored_scan_auto;
@@ -188,7 +188,7 @@ pub(crate) fn run_phase1_freeze(
     let mut entries: Vec<FrozenRomDiscovery> = Vec::new();
 
     for spec in ROMS {
-        let full = PathBuf::from(DB).join(spec.rel_path);
+        let full = db_root().join(spec.rel_path);
         let rom = std::fs::read(&full)
             .unwrap_or_else(|e| panic!("FATAL: cannot read ROM '{}': {e}", full.display()));
         assert!(!rom.is_empty(), "FATAL: empty ROM '{}'", full.display());

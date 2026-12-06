@@ -23,26 +23,29 @@ use kivi_core::types::{DType, Endian};
 use kivi_defs::xdf::parse_xdf;
 use kivituner::commands::{extract_map_matrix_inner, load_bin_data_inner, AppState};
 
-const DB: &str = "/root/ecu_master_database";
-
 const XDF: &str = "01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/Honda_38770-K16-901_Scoopy_64KB.xdf";
 const BIN: &str = "01_MOTORCYCLES/HONDA/MATIC_BEAT_SCOOPY_GENIO/HONDA_SCOOPY_I_K16_901_48KB_ORI.bin";
 
-/// Loads the fixture, panicking when absent so the test cannot pass silently.
-fn load() -> (Vec<u8>, String) {
-    let bin_path = format!("{DB}/{BIN}");
-    let xdf_path = format!("{DB}/{XDF}");
+/// Loads the fixture from `ECU_MASTER_DB`, returning `None` when the external
+/// corpus env var is not set and panicking if set but the files are absent.
+fn load() -> Option<(Vec<u8>, String)> {
+    let db = std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let root = std::path::Path::new(&db);
+    let bin_path = root.join(BIN);
+    let xdf_path = root.join(XDF);
     let bin = std::fs::read(&bin_path)
-        .unwrap_or_else(|e| panic!("cannot read fixture BIN {bin_path}: {e}"));
+        .unwrap_or_else(|e| panic!("cannot read fixture BIN {}: {e}", bin_path.display()));
     let xdf_bytes = std::fs::read(&xdf_path)
-        .unwrap_or_else(|e| panic!("cannot read fixture XDF {xdf_path}: {e}"));
+        .unwrap_or_else(|e| panic!("cannot read fixture XDF {}: {e}", xdf_path.display()));
     // Real XDFs are frequently Windows-1252.
-    (bin, String::from_utf8_lossy(&xdf_bytes).into_owned())
+    Some((bin, String::from_utf8_lossy(&xdf_bytes).into_owned()))
 }
 
 #[test]
 fn the_xdf_parses_into_maps_with_the_declared_shape_and_type() {
-    let (_, xdf) = load();
+    let Some((_, xdf)) = load() else { return };
     let maps = parse_xdf(&xdf).expect("XDF must parse");
 
     let fuel = maps
@@ -61,7 +64,7 @@ fn the_xdf_parses_into_maps_with_the_declared_shape_and_type() {
 
 #[test]
 fn the_editor_reads_the_declared_map_without_error() {
-    let (rom, xdf) = load();
+    let Some((rom, xdf)) = load() else { return };
     let maps = parse_xdf(&xdf).expect("XDF must parse");
     let fuel = maps.iter().find(|m| m.address == 0x84).expect("map at 0x84");
 
@@ -75,7 +78,7 @@ fn the_editor_reads_the_declared_map_without_error() {
 
 #[test]
 fn every_cell_equals_an_independent_little_endian_decode() {
-    let (rom, xdf) = load();
+    let Some((rom, xdf)) = load() else { return };
     let maps = parse_xdf(&xdf).expect("XDF must parse");
     let fuel = maps.iter().find(|m| m.address == 0x84).expect("map at 0x84");
 
@@ -109,7 +112,7 @@ fn every_cell_equals_an_independent_little_endian_decode() {
 
 #[test]
 fn the_second_declared_map_is_read_from_its_own_address() {
-    let (rom, xdf) = load();
+    let Some((rom, xdf)) = load() else { return };
     let maps = parse_xdf(&xdf).expect("XDF must parse");
 
     // The fixture declares a second 29x29 table; both must be reachable and must
@@ -136,7 +139,7 @@ fn the_second_declared_map_is_read_from_its_own_address() {
 
 #[test]
 fn reading_a_map_is_deterministic_across_repeated_calls() {
-    let (rom, xdf) = load();
+    let Some((rom, xdf)) = load() else { return };
     let maps = parse_xdf(&xdf).expect("XDF must parse");
     let fuel = maps.iter().find(|m| m.address == 0x84).expect("map at 0x84");
 

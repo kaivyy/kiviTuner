@@ -25,9 +25,11 @@ mod strict;
 
 pub use identity::{
     build_identity_conflict_classification, classify_mcu_arch_verification,
-    classify_mcu_arch_verification_with_xref, expected_mcu_arches_for_family, matches_ecu_family,
+    classify_mcu_arch_verification_with_xref, detect_identity_isa_contradiction,
+    expected_cpu_arches_for_family, expected_mcu_arches_for_family, matches_ecu_family,
     matches_ecu_variant, matches_mcu_arch, mcu_arch_is_family_derived_only,
-    mcu_arch_matches_cpu_arch, ClassifierIdentityContext,
+    mcu_arch_matches_cpu_arch, reconcile_fingerprint_with_isa, reconciled_fingerprint_from_rom,
+    reconciled_fingerprint_from_rom_with_reports, ClassifierIdentityContext,
 };
 pub use schema::*;
 pub use signature::{

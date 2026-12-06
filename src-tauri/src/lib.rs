@@ -3,14 +3,18 @@ pub mod catalogue_commands;
 pub mod commands;
 pub mod crash_diagnostics;
 pub mod datalog_manager;
+#[cfg(debug_assertions)]
+pub mod debug_http;
 pub mod flash_commands;
 pub mod flash_diag;
 pub mod flash_stream;
 pub mod native_menu;
+pub mod procwatch;
 pub mod telemetry_manager;
 pub mod toolkit;
 pub mod updater;
 pub mod window_manager;
+pub mod worker_pool;
 pub mod workspace_session;
 
 use tauri::Manager;
@@ -43,6 +47,8 @@ pub fn run() {
     builder
         .setup(|app| {
             crash_diagnostics::install_panic_hook(app.handle().clone());
+            #[cfg(debug_assertions)]
+            debug_http::maybe_spawn_loopback_inspector(app.handle().clone());
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 window_manager::apply_native_window_chrome(&main_win);
@@ -77,6 +83,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::parse_xdf_content,
             commands::extract_map_matrix,
+            commands::extract_map_matrix_f64_raw,
             commands::extract_map_matrix_with_status,
             commands::extract_original_map_matrix,
             commands::update_map_matrix,
@@ -287,6 +294,7 @@ pub fn run() {
             commands::search_rom_masked_pattern,
             commands::load_xdf_workspace,
             commands::unload_workspace_definitions,
+            commands::resolve_map_conflict_cmd,
             commands::hydrate_workspace_axes,
             commands::extract_map_raw_matrix,
             commands::patch_map_cells,
@@ -323,6 +331,10 @@ pub fn run() {
             commands::blind_v3_scan_workspace_stream,
             commands::cancel_blind_v3_scan_cmd,
             commands::export_blind_v3_definition_cmd,
+            commands::generate_blind_definition_draft_cmd,
+            commands::verify_definition_draft_cmd,
+            commands::export_definition_draft_cmd,
+            commands::corroborate_definition_telemetry_cmd,
             commands::load_blind_v3_into_workspace_cmd,
             commands::train_blind_rules_from_defs_cmd,
             commands::get_blind_rulepack_summary_cmd,
@@ -365,6 +377,7 @@ pub fn run() {
             workspace_session::clear_workspace_recent_roms_cmd,
             crash_diagnostics::get_crash_diagnostics_summary_cmd,
             crash_diagnostics::export_diagnostic_bundle_cmd,
+            crash_diagnostics::get_process_health_cmd,
         ])
         .run(context)
         .expect("error while running tauri application");

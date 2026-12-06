@@ -14,10 +14,11 @@ use crate::confidence_provenance::{
     EvidenceStore, OriginArtifact, SignalRoot, SourceAuthorityTier, TechnicalReproducibility,
     VerificationStatus,
 };
-use crate::ecu_fingerprint::{identify_ecu_rom, EcuFingerprint, EcuIdentityStatus};
+use crate::ecu_fingerprint::{EcuFingerprint, EcuIdentityStatus};
 use crate::map_classifier::{
-    classify_mcu_arch_verification_with_xref, expected_mcu_arches_for_family,
-    mcu_arch_is_family_derived_only, mcu_arch_matches_cpu_arch, McuArchVerificationState,
+    classify_mcu_arch_verification_with_xref, expected_cpu_arches_for_family,
+    expected_mcu_arches_for_family, mcu_arch_is_family_derived_only, mcu_arch_matches_cpu_arch,
+    McuArchVerificationState,
 };
 use crate::mcu_arch::{detect_mcu_arch, McuArch, McuArchReport};
 
@@ -267,9 +268,13 @@ pub fn assess_mcu_architecture_from_rom(
     rom: &[u8],
     source_ref: impl Into<String>,
 ) -> McuArchitectureAssessment {
-    let fp = identify_ecu_rom(rom);
     let mcu_report = detect_mcu_arch(rom);
     let xref_report = analyze_code_xrefs(rom, &[]);
+    let fp = crate::map_classifier::reconciled_fingerprint_from_rom_with_reports(
+        rom,
+        mcu_report.arch,
+        Some(&xref_report),
+    );
     let sha = sha256_hex(rom);
     let artifact = OriginArtifact {
         artifact_id: format!("rom:{sha}"),
@@ -299,7 +304,15 @@ pub fn assess_mcu_architecture(input: McuVerificationInput<'_>) -> McuArchitectu
     store.register_artifact(artifact.clone());
     let target_key = format!("rom:{}", artifact.artifact_id);
 
-    let fp = input.fingerprint;
+    let reconciled_fp = input.fingerprint.map(|raw| {
+        crate::map_classifier::reconcile_fingerprint_with_isa(
+            raw.clone(),
+            input.mcu_report.arch,
+            input.xref_report,
+            None,
+        )
+    });
+    let fp = reconciled_fp.as_ref();
     let known_fp = fp.filter(|f| f.identity_status != EcuIdentityStatus::Unknown);
     let expected_family_arches: Vec<McuArch> = known_fp
         .and_then(|f| expected_mcu_arches_for_family(&f.family))
@@ -604,10 +617,16 @@ pub fn assess_mcu_architecture(input: McuVerificationInput<'_>) -> McuArchitectu
         if xref.arch != CpuArch::None && xref.confidence_pairs > 0 {
             let xref_label = xref.arch.as_label().to_string();
             let xref_ev_id = format!("ev_code_xref_{:?}_{}", xref.arch, artifact.artifact_id);
-            let agrees_with_expected = !has_family_arch_constraint
-                || expected_family_arches
+            let expected_cpus = known_fp.and_then(|f| expected_cpu_arches_for_family(&f.family));
+            let agrees_with_expected = if has_family_arch_constraint {
+                expected_family_arches
                     .iter()
-                    .any(|&exp| mcu_arch_matches_cpu_arch(exp, xref.arch));
+                    .any(|&exp| mcu_arch_matches_cpu_arch(exp, xref.arch))
+            } else if let Some(cpus) = expected_cpus {
+                cpus.contains(&xref.arch)
+            } else {
+                true
+            };
 
             let xref_desc = EvidencePayloadDescriptor {
                 dimension: ConfidenceDimension::McuArchitecture,

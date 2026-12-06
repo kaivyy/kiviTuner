@@ -143,7 +143,9 @@ export function useAppWorkspaceNavigation({
   const handleSelectMap = useCallback(
     (id: string) => {
       selectMap(id);
-      setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
+      setFocusedRailItem((cur) =>
+        cur === 'hex' || cur === 'waveform' || cur === 'memory-map' ? null : cur
+      );
       const mapDef = maps.find((m) => m.id === id);
       if (mapDef) {
         const detachedId = `map:${mapDef.id}`;
@@ -183,9 +185,21 @@ export function useAppWorkspaceNavigation({
 
   const syncStudioToTab = useCallback(
     (tab: WorkspaceTab | undefined) => {
-      if (!tab) return;
+      if (!tab) {
+        setFocusedRailItem((cur) =>
+          cur === 'hex' || cur === 'waveform' || cur === 'memory-map' ? null : cur
+        );
+        setLayoutPreset((prev) =>
+          prev === 'full_waveform' || prev === 'memory_map' || prev === 'full_3d' || prev === 'split_3d'
+            ? 'standard'
+            : prev
+        );
+        return;
+      }
       if (tab.kind === 'map-table' || tab.kind === 'map-3d' || tab.kind === 'map-split') {
-        setFocusedRailItem((cur) => (cur === 'hex' || cur === 'waveform' ? null : cur));
+        setFocusedRailItem((cur) =>
+          cur === 'hex' || cur === 'waveform' || cur === 'memory-map' ? null : cur
+        );
         setLayoutPreset((prev) =>
           tab.kind === 'map-3d'
             ? 'full_3d'

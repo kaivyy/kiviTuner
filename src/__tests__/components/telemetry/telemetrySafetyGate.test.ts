@@ -185,7 +185,7 @@ test('telemetryPanelModel: [SIMULATED] banner shows only for simulator live or s
     playbackSession: null,
   });
   assert.strictEqual(simBanner.kind, 'simulated');
-  assert.strictEqual(simBanner.title, 'SIMULATED BENCH DATA — NO PHYSICAL ECU');
+  assert.strictEqual(simBanner.title, 'SIMULATED BENCH DATA: NO PHYSICAL ECU');
 
   assert.strictEqual(
     getTelemetrySafetyBanner({
@@ -253,7 +253,7 @@ test('TelemetryDevPanel + FlashPanel: conditional [SIMULATED] banner and Flash R
   const simBanner = telemetryMount.container.querySelector(
     '[data-testid="telemetry-simulated-banner"]'
   );
-  assert.ok(simBanner?.textContent?.includes('SIMULATED BENCH DATA — NO PHYSICAL ECU'));
+  assert.ok(simBanner?.textContent?.includes('SIMULATED BENCH DATA: NO PHYSICAL ECU'));
 
   const flashMount = await mountTracked(
     ReactMod.createElement(FlashPanel, {

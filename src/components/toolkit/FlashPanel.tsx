@@ -712,15 +712,16 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     recordStreamProgress,
   ]);
 
-  if (!isOpen) return null;
-
-  const isBusy = activeOp !== 'idle';
-  const activeDevice = devices && devices.length > 0 ? devices[0] : null;
   const telemetryConnectionState = useTelemetryStore((s) => s.connectionState);
   const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
   const telemetryIdentity = useTelemetryStore((s) => s.identity);
   const telemetryFrame = useTelemetryStore((s) => s.latestFrame);
   const telemetryDriverId = useTelemetryStore((s) => s.selectedDriverId);
+
+  if (!isOpen) return null;
+
+  const isBusy = activeOp !== 'idle';
+  const activeDevice = devices && devices.length > 0 ? devices[0] : null;
   const isSimulatorBlocked = isVirtualSimulatorStreamActive({
     telemetrySource,
     connectionState: telemetryConnectionState.state,

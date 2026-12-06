@@ -212,7 +212,7 @@ export function getTelemetrySafetyBanner(params: {
     if (playbackSim) {
       return {
         kind: 'simulated',
-        title: 'SIMULATED BENCH DATA — NO PHYSICAL ECU',
+        title: 'SIMULATED BENCH DATA: NO PHYSICAL ECU',
         detail:
           'Active playback session was recorded from the virtual simulator. Physical flashing remains blocked while simulator mode is connected.',
       };
@@ -233,7 +233,7 @@ export function getTelemetrySafetyBanner(params: {
   ) {
     return {
       kind: 'simulated',
-      title: 'SIMULATED BENCH DATA — NO PHYSICAL ECU',
+      title: 'SIMULATED BENCH DATA: NO PHYSICAL ECU',
       detail:
         'Opt-in Virtual Bench Simulator is streaming synthetic ECU telemetry. Physical read/flash operations are blocked until disconnected.',
     };

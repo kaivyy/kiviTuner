@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   applyRestoredSessionToStores,
   bridgeRestoreWorkspaceSession,
@@ -20,9 +20,10 @@ import { useWorkspaceTabsStore } from '../stores/useWorkspaceTabsStore';
 
 const AUTO_SAVE_DEBOUNCE_MS = 250;
 
-export function useWorkspacePersistence(): void {
+export function useWorkspacePersistence(): { isRestoringSession: boolean } {
   const hasHydratedRef = useRef(false);
   const restoringRef = useRef(false);
+  const [isRestoringSession, setIsRestoringSession] = useState<boolean>(() => isDesktopApp());
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -136,8 +137,10 @@ export function useWorkspacePersistence(): void {
 
     if (!isDesktop) {
       hasHydratedRef.current = true;
+      setIsRestoringSession(false);
     } else {
       restoringRef.current = true;
+      setIsRestoringSession(true);
       void bridgeRestoreWorkspaceSession()
         .then(async (restored) => {
           if (cancelled) return;
@@ -156,6 +159,7 @@ export function useWorkspacePersistence(): void {
           );
           restoringRef.current = false;
           hasHydratedRef.current = true;
+          setIsRestoringSession(false);
           if (!hasUserLoadedWork && restored.session?.loaded) {
             const after = useMapStore.getState();
             saveDesktopDocMeta(after);
@@ -176,6 +180,7 @@ export function useWorkspacePersistence(): void {
           if (cancelled) return;
           restoringRef.current = false;
           hasHydratedRef.current = true;
+          setIsRestoringSession(false);
         });
     }
 
@@ -193,4 +198,6 @@ export function useWorkspacePersistence(): void {
       document.removeEventListener('visibilitychange', handleVisibility);
     };
   }, []);
+
+  return { isRestoringSession };
 }

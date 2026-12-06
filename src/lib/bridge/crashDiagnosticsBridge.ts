@@ -31,6 +31,27 @@ export async function bridgeGetCrashDiagnosticsSummary(): Promise<CrashDiagnosti
   }
 }
 
+export interface ProcessMemorySnapshot {
+  rss_bytes: number;
+  anon_bytes: number;
+  vm_peak_bytes: number;
+  fd_count: number | null;
+  handle_count?: number | null;
+  thread_count: number | null;
+  platform: string;
+  supported: boolean;
+}
+
+export async function bridgeGetProcessHealth(): Promise<ProcessMemorySnapshot | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await invoke<ProcessMemorySnapshot>('get_process_health_cmd');
+  } catch (err) {
+    if (isMissingTauriHandlerError(err)) return null;
+    throw err instanceof Error ? err : new Error(String(err));
+  }
+}
+
 export async function bridgeExportDiagnosticBundle(): Promise<string | null> {
   if (!isDesktopApp()) return null;
   try {

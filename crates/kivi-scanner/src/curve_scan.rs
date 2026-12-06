@@ -476,11 +476,33 @@ fn scan_curves_raw_in_ranges(
                         continue;
                     }
                     let mut best: Option<(usize, usize, f64)> = None;
-                    let step_len = if occupied.is_some() && rom.len() >= 131_072 { 2 } else { 1 };
-                    for points in (opts.min_points..=hi_limit - i).rev().step_by(step_len) {
+                    for points in (opts.min_points..=hi_limit - i).rev() {
                         if let Some((turning, smooth)) =
                             stats.assess(i, i + points, &values, opts.allow_monotonic)
                         {
+                            // Reject window when either boundary step is a giant outlier that only
+                            // passed smoothness by inflating window std_dev; keep shrinking or advance `i`.
+                            if points >= 6 {
+                                let first_step = (values[i + 1] - values[i]).abs();
+                                let last_step =
+                                    (values[i + points - 1] - values[i + points - 2]).abs();
+                                let interior_abs = (stats.sum_abs_delta[i + points - 1]
+                                    - stats.sum_abs_delta[i + 2])
+                                    .max(0.0);
+                                let avg_interior = interior_abs / (points - 3) as f64;
+                                let win_mean =
+                                    (stats.sum[i + points] - stats.sum[i]) / points as f64;
+                                let win_var = ((stats.sum_sq[i + points] - stats.sum_sq[i])
+                                    / points as f64)
+                                    - win_mean * win_mean;
+                                let win_sd = win_var.max(0.0).sqrt();
+                                let bad_edge = first_step.max(last_step);
+                                if bad_edge > 6.0 * avg_interior.max(1.0)
+                                    && bad_edge > 2.2 * win_sd
+                                {
+                                    continue;
+                                }
+                            }
                             let offset = start + i * cell_bytes;
                             let last = values[i + points - 1];
                             let after = offset + points * cell_bytes;
@@ -568,6 +590,54 @@ fn snap_curve(c: DiscoveredCurve, endian: Endian) -> SnappedCurve {
     };
     if s.trimmed_head == 0 && s.trimmed_tail == 0 {
         return unchanged(c);
+    }
+    // Preserve true smooth unimodal bell/valley curves (`turning_points == 1` where the trimmed
+    // leg steps smoothly rather than jumping from interleaved prefix/suffix garbage).
+    if c.turning_points == 1 && s.points >= 4 {
+        let kept_steps: Vec<i64> = words[s.trimmed_head..s.trimmed_head + s.points]
+            .windows(2)
+            .map(|w| (w[1] as i64 - w[0] as i64).abs())
+            .collect();
+        let mut sorted_kept = kept_steps.clone();
+        sorted_kept.sort_unstable();
+        let median_step = sorted_kept[sorted_kept.len() / 2].max(1);
+        let dropped_slice = if s.trimmed_head > 0 && s.trimmed_tail == 0 {
+            &words[..=s.trimmed_head]
+        } else if s.trimmed_tail > 0 && s.trimmed_head == 0 {
+            &words[words.len() - s.trimmed_tail - 1..]
+        } else {
+            &words[..0]
+        };
+        let max_dropped_step = dropped_slice
+            .windows(2)
+            .map(|w| (w[1] as i64 - w[0] as i64).abs())
+            .max()
+            .unwrap_or(i64::MAX);
+        if dropped_slice.len() >= 3 && max_dropped_step <= median_step.saturating_mul(4) && max_dropped_step < 500 {
+            let body = crate::boundary_snap::split_at_gradient_anomaly(
+                &words,
+                crate::boundary_snap::HARD_JUMP_MULTIPLIER,
+            );
+            let trimmed_tail = words.len() - body.len();
+            if trimmed_tail == 0 || body.len() < 6 {
+                return unchanged(c);
+            }
+            let slice = &c.values[..body.len()];
+            let min_value = slice.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_value = slice.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            return SnappedCurve {
+                raw_address: c.address,
+                trimmed_head: 0,
+                trimmed_tail,
+                curve: DiscoveredCurve {
+                    points: body.len(),
+                    min_value,
+                    max_value,
+                    values: slice.to_vec(),
+                    ..c
+                },
+            };
+        }
     }
     let start = s.trimmed_head;
     let end = start + s.points;

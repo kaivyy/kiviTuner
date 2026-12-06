@@ -88,7 +88,7 @@ export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = ({
                             setEditingHeader(null);
                           }
                         }}
-                        className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviAccent outline-none ring-2 ring-inset ring-kiviAccent"
+                        className="absolute inset-0 z-30 h-full w-full min-w-0 bg-kiviBg px-1 text-center font-sans text-xs font-bold text-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent ring-2 ring-inset ring-kiviAccent"
                       />
                     )}
                   </th>

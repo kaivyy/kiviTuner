@@ -1,8 +1,5 @@
-//! Standard `<roms>/<rom>` XML ECU definition importer and exporter.
-//!
-//! Handles `<rom base="...">` inheritance chains, `1D` / `2D` / `3D` / `Switch`
-//! tables, hex `storageaddress`, decimal `sizex`/`sizey`, `storagetype` + `endian`,
-//! `X Axis` / `Y Axis` / `Static X|Y Axis`, and `<scaling expression=... units=... format=...>`.
+//! Standard `<roms>/<rom>`, EcuFlash `<include>`/`<scaling name="...">`, and DQ250
+//! `<ecus>/<ecu_struct>` XML ECU definition importer and exporter.
 
 use crate::model::{
     AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, Scaling,
@@ -10,7 +7,8 @@ use crate::model::{
 use kivi_core::types::{DType, Endian};
 use quick_xml::events::Event;
 use quick_xml::Reader;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone)]
 struct XmlNode {
@@ -99,11 +97,22 @@ fn parse_xml_tree(xml: &str) -> Result<Vec<XmlNode>, String> {
 }
 
 fn parse_hex_addr(s: Option<&str>) -> Option<usize> {
-    let clean = s?.trim().trim_start_matches("0x").trim_start_matches("0X");
+    let clean = s?
+        .trim()
+        .trim_start_matches('#')
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
     if clean.is_empty() {
         return None;
     }
     usize::from_str_radix(clean, 16).ok()
+}
+
+fn table_addr_attr(el: &XmlNode) -> Option<&str> {
+    el.attrs
+        .get("storageaddress")
+        .or_else(|| el.attrs.get("address"))
+        .map(String::as_str)
 }
 
 fn parse_dec_size(s: Option<&str>) -> Option<usize> {
@@ -111,8 +120,16 @@ fn parse_dec_size(s: Option<&str>) -> Option<usize> {
     (n > 0).then_some(n)
 }
 
-fn parse_storage(attrs: &BTreeMap<String, String>) -> Option<(DType, Endian)> {
-    let st = attrs.get("storagetype")?.trim().to_ascii_lowercase();
+fn parse_storage_with_fallback(
+    attrs: &BTreeMap<String, String>,
+    fallback: Option<&XmlNode>,
+    default_endian: Endian,
+) -> Option<(DType, Endian)> {
+    let st = attrs
+        .get("storagetype")
+        .or_else(|| fallback.and_then(|f| f.attrs.get("storagetype")))?
+        .trim()
+        .to_ascii_lowercase();
     let dtype = match st.as_str() {
         "uint8" | "u8" => DType::U8,
         "int8" | "i8" | "s8" => DType::I8,
@@ -123,12 +140,19 @@ fn parse_storage(attrs: &BTreeMap<String, String>) -> Option<(DType, Endian)> {
         "float" | "f32" => DType::F32,
         _ => return None,
     };
-    let endian = if dtype.byte_size() == 1
-        || attrs.get("endian").is_some_and(|e| e.eq_ignore_ascii_case("little"))
-    {
+    let endian_attr = attrs
+        .get("endian")
+        .or_else(|| fallback.and_then(|f| f.attrs.get("endian")));
+    let endian = if dtype.byte_size() == 1 {
         Endian::Little
+    } else if let Some(e) = endian_attr {
+        if e.eq_ignore_ascii_case("little") {
+            Endian::Little
+        } else {
+            Endian::Big
+        }
     } else {
-        Endian::Big
+        default_endian
     };
     Some((dtype, endian))
 }
@@ -148,24 +172,86 @@ fn digits_from_format(fmt: Option<&str>) -> u8 {
     }
 }
 
-fn extract_scaling(node: &XmlNode) -> Scaling {
-    let Some(sc) = node.children.iter().find(|c| c.name == "scaling") else {
-        return Scaling::default();
-    };
-    let units = sc.attrs.get("units").cloned().unwrap_or_default();
-    let decimals = digits_from_format(sc.attrs.get("format").map(String::as_str));
-    let raw_eq = sc
-        .attrs
-        .get("expression")
-        .or_else(|| sc.attrs.get("expr"))
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .unwrap_or("X");
-    Scaling {
-        equation: raw_eq.replace('x', "X"),
-        unit: units,
-        decimals,
+fn normalize_equation_x(raw: &str) -> String {
+    let replaced_bracket = raw.trim().replace("[x]", "X").replace("[X]", "X");
+    let bytes = replaced_bracket.as_bytes();
+    let mut out = String::with_capacity(replaced_bracket.len() + 4);
+    for (i, ch) in replaced_bracket.char_indices() {
+        if ch == 'x' {
+            let prev_is_word = i > 0 && (bytes[i - 1].is_ascii_alphanumeric() || bytes[i - 1] == b'_');
+            let next_is_word = bytes
+                .get(i + 1)
+                .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'_');
+            if !prev_is_word && !next_is_word {
+                out.push('X');
+                continue;
+            }
+        }
+        if ch == '.'
+            && (i == 0 || !bytes[i - 1].is_ascii_digit())
+            && bytes.get(i + 1).is_some_and(|b| b.is_ascii_digit())
+        {
+            out.push('0');
+        }
+        out.push(ch);
     }
+    if out.is_empty() {
+        "X".to_string()
+    } else {
+        out
+    }
+}
+
+fn extract_scaling_from<'a>(
+    node: &'a XmlNode,
+    named_scalings: &'a HashMap<String, XmlNode>,
+) -> (Scaling, Option<&'a XmlNode>) {
+    if let Some(sc) = node.children.iter().find(|c| c.name == "scaling") {
+        let units = sc.attrs.get("units").cloned().unwrap_or_default();
+        let decimals = digits_from_format(sc.attrs.get("format").map(String::as_str));
+        let raw_eq = sc
+            .attrs
+            .get("expression")
+            .or_else(|| sc.attrs.get("expr"))
+            .or_else(|| sc.attrs.get("toexpr"))
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("X");
+        return (
+            Scaling {
+                equation: normalize_equation_x(raw_eq),
+                unit: units,
+                decimals,
+            },
+            Some(sc),
+        );
+    }
+    if let Some(sc_ref) = node.attrs.get("scaling") {
+        if let Some(sc) = named_scalings
+            .get(sc_ref)
+            .or_else(|| named_scalings.get(&sc_ref.to_ascii_lowercase()))
+        {
+            let units = sc.attrs.get("units").cloned().unwrap_or_default();
+            let decimals = digits_from_format(sc.attrs.get("format").map(String::as_str));
+            let raw_eq = sc
+                .attrs
+                .get("expression")
+                .or_else(|| sc.attrs.get("expr"))
+                .or_else(|| sc.attrs.get("toexpr"))
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("X");
+            return (
+                Scaling {
+                    equation: normalize_equation_x(raw_eq),
+                    unit: units,
+                    decimals,
+                },
+                None,
+            );
+        }
+    }
+    (Scaling::default(), None)
 }
 
 fn collect_roms(node: &XmlNode, out: &mut Vec<XmlNode>) {
@@ -211,7 +297,7 @@ fn rom_meta_of(rom: &XmlNode) -> RomNodeMeta {
         has_concrete_storage: rom
             .children
             .iter()
-            .any(|c| c.name == "table" && c.attrs.contains_key("storageaddress")),
+            .any(|c| c.name == "table" && table_addr_attr(c).is_some()),
         ..Default::default()
     };
     if let Some(rid) = rom.children.iter().find(|c| c.name == "romid") {
@@ -302,13 +388,19 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
     for ov_ch in &over.children {
         if ov_ch.name == "table" {
             let ov_type = ov_ch.attrs.get("type");
+            let ov_name = ov_ch.attrs.get("name");
             if let Some(pos) = merged.children.iter().position(|c| {
-                c.name == "table"
-                    && match (c.attrs.get("type"), ov_type) {
-                        (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
-                        (None, None) => true,
+                if c.name != "table" {
+                    return false;
+                }
+                match (c.attrs.get("type"), ov_type) {
+                    (Some(a), Some(b)) => a.eq_ignore_ascii_case(b),
+                    (_, None) => match (c.attrs.get("name"), ov_name) {
+                        (Some(na), Some(nb)) => na.eq_ignore_ascii_case(nb),
                         _ => false,
-                    }
+                    },
+                    _ => false,
+                }
             }) {
                 let m = merge_table_nodes(&merged.children[pos], ov_ch);
                 merged.children[pos] = m;
@@ -326,26 +418,265 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
     merged
 }
 
+fn find_nodes<'a>(node: &'a XmlNode, tag: &str, out: &mut Vec<&'a XmlNode>) {
+    if node.name == tag {
+        out.push(node);
+    }
+    for ch in &node.children {
+        find_nodes(ch, tag, out);
+    }
+}
+
+fn parse_dq250_ecu_struct_xml(roots: &[XmlNode]) -> Result<EcuXmlImportResult, String> {
+    let mut structs = Vec::new();
+    for r in roots {
+        find_nodes(r, "ecu_struct", &mut structs);
+    }
+    if structs.is_empty() {
+        return Err("No <rom> or <ecu_struct> elements found in ECU XML".to_string());
+    }
+
+    let mut defs = Definitions::default();
+    let mut warnings = Vec::new();
+    let st = structs[0];
+    let default_endian = if st
+        .attrs
+        .get("endian")
+        .is_some_and(|e| e.eq_ignore_ascii_case("big"))
+    {
+        Endian::Big
+    } else {
+        Endian::Little
+    };
+
+    for mnode in &st.children {
+        if mnode.name != "map" {
+            continue;
+        }
+        let mname = mnode
+            .attrs
+            .get("name")
+            .cloned()
+            .unwrap_or_else(|| format!("map_{}", defs.maps.len() + defs.constants.len()));
+        let category = mnode
+            .attrs
+            .get("class")
+            .cloned()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "Other".to_string());
+        let description = mnode.attrs.get("help").cloned().unwrap_or_default();
+
+        let Some(data_el) = mnode.children.iter().find(|c| c.name == "data") else {
+            warnings.push(format!("Skipped DQ250 map '{mname}': missing <data> child"));
+            continue;
+        };
+        let Some(address) = parse_hex_addr(data_el.attrs.get("offset").map(String::as_str)) else {
+            warnings.push(format!("Skipped DQ250 map '{mname}': missing hex offset"));
+            continue;
+        };
+        let Some((dtype, endian)) = parse_storage_with_fallback(&data_el.attrs, None, default_endian)
+        else {
+            warnings.push(format!("Skipped DQ250 map '{mname}': missing/unknown storagetype"));
+            continue;
+        };
+        let scaling = Scaling {
+            equation: normalize_equation_x(
+                data_el
+                    .attrs
+                    .get("func_2val")
+                    .or_else(|| data_el.attrs.get("func_val"))
+                    .map(String::as_str)
+                    .unwrap_or("[x]"),
+            ),
+            unit: data_el.attrs.get("metric").cloned().unwrap_or_default(),
+            decimals: digits_from_format(data_el.attrs.get("format").map(String::as_str)),
+        };
+
+        let parse_dq_axis = |tag: &str| -> (Option<AxisDef>, Option<usize>) {
+            let Some(ax) = mnode.children.iter().find(|c| c.name == tag) else {
+                return (None, None);
+            };
+            let count = parse_dec_size(ax.attrs.get("count").map(String::as_str)).unwrap_or(1);
+            let ax_scaling = Scaling {
+                equation: normalize_equation_x(
+                    ax.attrs
+                        .get("func_2val")
+                        .or_else(|| ax.attrs.get("func_val"))
+                        .map(String::as_str)
+                        .unwrap_or("[x]"),
+                ),
+                unit: ax.attrs.get("metric").cloned().unwrap_or_default(),
+                decimals: digits_from_format(ax.attrs.get("format").map(String::as_str)),
+            };
+            let (adtype, aend) =
+                parse_storage_with_fallback(&ax.attrs, None, default_endian).unwrap_or((dtype, endian));
+            if let Some(ax_addr) = parse_hex_addr(ax.attrs.get("offset").map(String::as_str)) {
+                (
+                    Some(AxisDef {
+                        address: ax_addr,
+                        length: count,
+                        dtype: adtype,
+                        endian: aend,
+                        scaling: ax_scaling,
+                        values: Vec::new(),
+                        source: AxisSource::InternalPure,
+                        provenance: AxisProvenance::RomBacked,
+                        ..Default::default()
+                    }),
+                    Some(count),
+                )
+            } else if ax.attrs.contains_key("default") {
+                let start = ax
+                    .attrs
+                    .get("default")
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .unwrap_or(1.0);
+                let vals: Vec<f64> = (0..count).map(|k| start + k as f64).collect();
+                (
+                    Some(AxisDef {
+                        address: 0,
+                        length: count,
+                        dtype: adtype,
+                        endian: aend,
+                        scaling: ax_scaling,
+                        values: vals,
+                        source: AxisSource::External,
+                        provenance: AxisProvenance::Fixed,
+                        ..Default::default()
+                    }),
+                    Some(count),
+                )
+            } else {
+                (None, Some(count))
+            }
+        };
+
+        let (y_axis, row_cnt) = parse_dq_axis("rows");
+        let (x_axis, col_cnt) = parse_dq_axis("cols");
+        let rows = row_cnt.unwrap_or(1);
+        let cols = col_cnt.unwrap_or(1);
+
+        if rows == 1 && cols == 1 && x_axis.is_none() && y_axis.is_none() {
+            defs.constants.push(ConstantDef {
+                id: format!("dq-const-{address:x}"),
+                name: mname,
+                category,
+                address,
+                dtype,
+                endian,
+                scaling,
+                description,
+                ..Default::default()
+            });
+        } else {
+            defs.maps.push(MapDef {
+                id: format!("dq-map-{address:x}"),
+                name: mname,
+                category,
+                address,
+                rows,
+                cols,
+                dtype,
+                endian,
+                column_major: false,
+                major_stride_bits: 0,
+                minor_stride_bits: 0,
+                scaling,
+                x_axis,
+                y_axis,
+                description,
+                ..Default::default()
+            });
+        }
+    }
+
+    Ok(EcuXmlImportResult {
+        rom_id: "DQ250_XML".to_string(),
+        definitions: defs,
+        warnings,
+    })
+}
+
 /// Parses a `<roms>/<rom>` XML string into unified [`Definitions`], selecting
 /// the best matching `<rom>` for the given optional ROM image and resolving
 /// case-insensitive `<rom base="...">` inheritance chains from root to leaf.
 pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImportResult, String> {
+    parse_ecu_xml_with_resolver(xml, rom, |_| None)
+}
+
+/// Parses an ECU XML file from disk, resolving `<include>BASE</include>` sibling XML
+/// definitions safely within the same directory.
+pub fn parse_ecu_xml_from_path(path: &Path, rom: Option<&[u8]>) -> Result<EcuXmlImportResult, String> {
+    let bytes = std::fs::read(path)
+        .map_err(|e| format!("Failed to read ECU XML '{}': {e}", path.display()))?;
+    let xml = String::from_utf8_lossy(&bytes).into_owned();
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+
+    parse_ecu_xml_with_resolver(&xml, rom, |inc_name| {
+        let clean = inc_name.trim();
+        if clean.is_empty() || clean.contains('/') || clean.contains('\\') || clean.contains("..") {
+            return None;
+        }
+        let lower = clean.to_ascii_lowercase();
+        let candidates = [
+            dir.join(format!("{clean}.xml")),
+            dir.join(format!("{clean}_EcuFlash.xml")),
+            dir.join(format!("{clean}_ECUFlash.xml")),
+        ];
+        for cand in candidates {
+            if cand.is_file() {
+                if let Ok(raw) = std::fs::read(&cand) {
+                    return Some(String::from_utf8_lossy(&raw).into_owned());
+                }
+            }
+        }
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            let needle = format!("<xmlid>{lower}</xmlid>");
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
+                    if let Ok(raw) = std::fs::read(&p) {
+                        let s = String::from_utf8_lossy(&raw);
+                        if s.to_ascii_lowercase().contains(&needle) {
+                            return Some(s.into_owned());
+                        }
+                    }
+                }
+            }
+        }
+        None
+    })
+}
+
+/// Parses an ECU XML string with an optional callback resolving `<rom base="...">` or
+/// `<include>BASE</include>` base XML documents cleanly and without cycles.
+pub fn parse_ecu_xml_with_resolver<F>(
+    xml: &str,
+    rom: Option<&[u8]>,
+    mut resolver: F,
+) -> Result<EcuXmlImportResult, String>
+where
+    F: FnMut(&str) -> Option<String>,
+{
     let roots = parse_xml_tree(xml)?;
     let mut rom_nodes = Vec::new();
     for r in &roots {
         collect_roms(r, &mut rom_nodes);
     }
     if rom_nodes.is_empty() {
-        return Err("No <rom> elements found in ECU XML".to_string());
+        return parse_dq250_ecu_struct_xml(&roots);
     }
 
     let mut by_id: HashMap<String, XmlNode> = HashMap::new();
-    for r in &rom_nodes {
-        let id = rom_id_of(r);
-        if !id.is_empty() {
-            by_id.insert(id.to_ascii_lowercase(), r.clone());
+    let index_roms = |nodes: &[XmlNode], map: &mut HashMap<String, XmlNode>| {
+        for r in nodes {
+            let id = rom_id_of(r);
+            if !id.is_empty() {
+                map.entry(id.to_ascii_lowercase()).or_insert_with(|| r.clone());
+            }
         }
-    }
+    };
+    index_roms(&rom_nodes, &mut by_id);
 
     let (target, selection_warning) = select_target_rom(&rom_nodes, rom);
     let rom_id = {
@@ -353,29 +684,73 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
         if id.is_empty() { "ROM".to_string() } else { id }
     };
 
-    // Walk base inheritance chain (cycle-guarded, case-insensitive XML ID matching)
-    let mut chain = vec![target.clone()];
-    let mut cur = target;
-    let mut visited = vec![rom_id_of(&cur).to_ascii_lowercase()];
-    while let Some(base_id) = cur.attrs.get("base").cloned() {
-        let base_key = base_id.trim().to_ascii_lowercase();
-        if base_key.is_empty() || visited.contains(&base_key) {
-            break;
+    // Walk <rom base="..."> and <include> inheritance chains (cycle-guarded, depth <= 8).
+    let mut chain_rev = Vec::new();
+    let mut visited: HashSet<String> = HashSet::new();
+    let mut unresolved_includes = Vec::new();
+    let mut stack = vec![target];
+    while let Some(cur) = stack.pop() {
+        let cid = rom_id_of(&cur).to_ascii_lowercase();
+        if !cid.is_empty() && !visited.insert(cid) {
+            continue;
         }
-        visited.push(base_key.clone());
-        if let Some(parent) = by_id.get(&base_key) {
-            chain.push(parent.clone());
-            cur = parent.clone();
-        } else {
+        let mut parent_ids = Vec::new();
+        if let Some(base_id) = cur.attrs.get("base") {
+            let k = base_id.trim();
+            if !k.is_empty() {
+                parent_ids.push(k.to_string());
+            }
+        }
+        for ch in &cur.children {
+            if ch.name == "include" {
+                let k = ch.text.trim();
+                if !k.is_empty() {
+                    parent_ids.push(k.to_string());
+                }
+            }
+        }
+        chain_rev.push(cur);
+        for pid in parent_ids {
+            let key = pid.to_ascii_lowercase();
+            if visited.contains(&key) {
+                continue;
+            }
+            if !by_id.contains_key(&key) {
+                if let Some(base_xml) = resolver(&pid) {
+                    if let Ok(base_roots) = parse_xml_tree(&base_xml) {
+                        let mut base_roms = Vec::new();
+                        for br in &base_roots {
+                            collect_roms(br, &mut base_roms);
+                        }
+                        index_roms(&base_roms, &mut by_id);
+                    }
+                }
+            }
+            if let Some(parent) = by_id.get(&key).cloned() {
+                stack.push(parent);
+            } else if !unresolved_includes.contains(&pid) {
+                unresolved_includes.push(pid);
+            }
+        }
+        if chain_rev.len() >= 16 {
             break;
         }
     }
-    chain.reverse(); // root -> leaf
+    chain_rev.reverse(); // root -> leaf
+    let chain = chain_rev;
 
     let mut tables_by_name: BTreeMap<String, XmlNode> = BTreeMap::new();
+    let mut scalings_by_name: HashMap<String, XmlNode> = HashMap::new();
     let mut order: Vec<String> = Vec::new();
     for rom in &chain {
         for ch in &rom.children {
+            if ch.name == "scaling" {
+                if let Some(sname) = ch.attrs.get("name").filter(|s| !s.trim().is_empty()) {
+                    scalings_by_name.insert(sname.clone(), ch.clone());
+                    scalings_by_name.insert(sname.to_ascii_lowercase(), ch.clone());
+                }
+                continue;
+            }
             if ch.name != "table" {
                 continue;
             }
@@ -398,19 +773,32 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
     if let Some(w) = selection_warning {
         warnings.push(w);
     }
+    for inc in unresolved_includes {
+        warnings.push(format!(
+            "Unresolved <include>/<rom base> reference '{inc}'; sibling base XML may be required"
+        ));
+    }
 
     for tname in order {
         let el = &tables_by_name[&tname];
-        let kind = el.attrs.get("type").map(String::as_str).unwrap_or("");
+        let Some(address) = parse_hex_addr(table_addr_attr(el)) else {
+            continue;
+        };
+        let axis_children_count = el.children.iter().filter(|c| c.name == "table").count();
+        let kind = el.attrs.get("type").map(String::as_str).unwrap_or_else(|| {
+            if axis_children_count >= 2 {
+                "3D"
+            } else if axis_children_count == 1 {
+                "2D"
+            } else {
+                "1D"
+            }
+        });
         let category = el
             .attrs
             .get("category")
             .cloned()
             .unwrap_or_else(|| "Other".to_string());
-        let Some(address) = parse_hex_addr(el.attrs.get("storageaddress").map(String::as_str)) else {
-            continue;
-        };
-
         if kind.eq_ignore_ascii_case("Switch") {
             let mut mask = 0xFFu32;
             if let Some(st) = el.children.iter().find(|c| c.name == "state") {
@@ -435,38 +823,34 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
             });
             continue;
         }
-
-        let Some((dtype, endian)) = parse_storage(&el.attrs) else {
-            warnings.push(format!("Skipped table '{tname}': missing/unknown storagetype"));
-            continue;
+        let named_sc_ref = el
+            .attrs
+            .get("scaling")
+            .and_then(|s| scalings_by_name.get(s).or_else(|| scalings_by_name.get(&s.to_ascii_lowercase())));
+        let (scaling, inline_sc) = extract_scaling_from(el, &scalings_by_name);
+        let sc_fallback = inline_sc.or(named_sc_ref);
+        let elements_attr = parse_dec_size(el.attrs.get("elements").map(String::as_str));
+        let (dtype, endian) = match parse_storage_with_fallback(&el.attrs, sc_fallback, Endian::Big) {
+            Some(pair) => pair,
+            None if elements_attr.is_some() || axis_children_count > 0 => {
+                warnings.push(format!(
+                    "Defaulted missing storagetype to uint16 big-endian for '{tname}'"
+                ));
+                (DType::U16, Endian::Big)
+            }
+            None => {
+                warnings.push(format!("Skipped table '{tname}': missing/unknown storagetype"));
+                continue;
+            }
         };
-        let scaling = extract_scaling(el);
         let sizex = parse_dec_size(el.attrs.get("sizex").map(String::as_str));
         let sizey = parse_dec_size(el.attrs.get("sizey").map(String::as_str));
 
-        let (rows, cols) = match kind {
-            "3D" => (sizey.unwrap_or(1), sizex.unwrap_or(1)),
-            "2D" => (sizey.unwrap_or(1), sizex.unwrap_or(1)),
-            "1D" => (1, 1),
-            _ => (sizey.unwrap_or(1), sizex.unwrap_or(1)),
-        };
-
-        if rows == 1 && cols == 1 {
-            defs.constants.push(ConstantDef {
-                id: format!("rr-const-{address:x}"),
-                name: tname,
-                category,
-                address,
-                dtype,
-                endian,
-                scaling,
-                ..Default::default()
-            });
-            continue;
-        }
-
         let mut x_axis = None;
         let mut y_axis = None;
+        let mut x_elements_child = None;
+        let mut y_elements_child = None;
+        let mut fallback_axis_idx = 0usize;
         for ax in &el.children {
             if ax.name != "table" {
                 continue;
@@ -476,11 +860,37 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
                 || ax_type.eq_ignore_ascii_case("Static X Axis");
             let is_y = ax_type.eq_ignore_ascii_case("Y Axis")
                 || ax_type.eq_ignore_ascii_case("Static Y Axis");
-            if !is_x && !is_y {
+            let (eff_x, eff_y) = if !is_x && !is_y && ax_type.is_empty() && table_addr_attr(ax).is_some() {
+                fallback_axis_idx += 1;
+                if fallback_axis_idx == 1 && !kind.eq_ignore_ascii_case("2D") {
+                    (true, false)
+                } else {
+                    (false, true)
+                }
+            } else {
+                (is_x, is_y)
+            };
+            if !eff_x && !eff_y {
                 continue;
             }
-            let ax_len = if is_x { cols } else { rows };
-            let ax_scaling = extract_scaling(ax);
+            let ax_el_cnt = parse_dec_size(ax.attrs.get("elements").map(String::as_str))
+                .or_else(|| parse_dec_size(ax.attrs.get("sizex").map(String::as_str)))
+                .or_else(|| parse_dec_size(ax.attrs.get("sizey").map(String::as_str)));
+            if eff_x {
+                x_elements_child = x_elements_child.or(ax_el_cnt);
+            } else {
+                y_elements_child = y_elements_child.or(ax_el_cnt);
+            }
+            let ax_len = if eff_x {
+                sizex.or(ax_el_cnt).unwrap_or(1)
+            } else {
+                sizey.or(ax_el_cnt).unwrap_or(1)
+            };
+            let ax_named_sc = ax
+                .attrs
+                .get("scaling")
+                .and_then(|s| scalings_by_name.get(s).or_else(|| scalings_by_name.get(&s.to_ascii_lowercase())));
+            let (ax_scaling, ax_inline_sc) = extract_scaling_from(ax, &scalings_by_name);
             let axis_def = if ax_type.starts_with("Static") {
                 let vals: Vec<f64> = ax
                     .children
@@ -504,10 +914,10 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
                     provenance,
                     ..Default::default()
                 }
-            } else if let Some(ax_addr) =
-                parse_hex_addr(ax.attrs.get("storageaddress").map(String::as_str))
-            {
-                let (adtype, aend) = parse_storage(&ax.attrs).unwrap_or((dtype, endian));
+            } else if let Some(ax_addr) = parse_hex_addr(table_addr_attr(ax)) {
+                let (adtype, aend) =
+                    parse_storage_with_fallback(&ax.attrs, ax_inline_sc.or(ax_named_sc), endian)
+                        .unwrap_or((dtype, endian));
                 AxisDef {
                     address: ax_addr,
                     length: ax_len,
@@ -530,11 +940,41 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
             } else {
                 continue;
             };
-            if is_x {
+            if eff_x {
                 x_axis = Some(axis_def);
             } else {
                 y_axis = Some(axis_def);
             }
+        }
+
+        let (rows, cols) = match kind {
+            "3D" => (
+                sizey.or(y_elements_child).unwrap_or(1),
+                sizex.or(x_elements_child).unwrap_or(1),
+            ),
+            "2D" => (
+                sizey.or(elements_attr).or(y_elements_child).unwrap_or(1),
+                sizex.or(x_elements_child).unwrap_or(1),
+            ),
+            "1D" => (sizey.or(elements_attr).unwrap_or(1), sizex.unwrap_or(1)),
+            _ => (
+                sizey.or(elements_attr).or(y_elements_child).unwrap_or(1),
+                sizex.or(x_elements_child).unwrap_or(1),
+            ),
+        };
+
+        if rows == 1 && cols == 1 {
+            defs.constants.push(ConstantDef {
+                id: format!("rr-const-{address:x}"),
+                name: tname,
+                category,
+                address,
+                dtype,
+                endian,
+                scaling,
+                ..Default::default()
+            });
+            continue;
         }
 
         defs.maps.push(MapDef {

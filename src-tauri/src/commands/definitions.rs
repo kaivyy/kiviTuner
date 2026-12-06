@@ -300,6 +300,8 @@ pub fn import_a2l_definitions_inner(
         return Err("A2L input is empty".to_string());
     }
     let doc = parse_a2l(src).map_err(|e| e.to_string())?;
+    let sha = kivi_scanner::confidence_provenance::sha256_hex(src.as_bytes());
+    let source_id = format!("a2l:{}", &sha[..12.min(sha.len())]);
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let translator = match base_offset.filter(|&b| b > 0) {
         Some(base) => Some(MemoryAddressTranslator {
@@ -322,9 +324,38 @@ pub fn import_a2l_definitions_inner(
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-        *maps_guard = flat.clone();
+        let mut pending_a2l_guard =
+            super::lock_or_err(&state.pending_a2l_source, "pending_a2l_source")?;
+        let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+            source_id.clone(),
+            "ASAP2 (.a2l)",
+            "a2l",
+            Some(sha.clone()),
+            true,
+        );
+        let reconciled = super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
+            flat.clone(),
+            meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+        );
+        let out_maps = reconciled.maps.clone();
+        *maps_guard = reconciled.maps;
         *xdf_defs_guard = None;
+        if mem_guard.is_none() {
+            *pending_a2l_guard = Some(crate::commands::PendingA2lImport {
+                source_text: src.to_string(),
+                base_offset,
+                source_id,
+                source_name: "ASAP2 (.a2l)".to_string(),
+                source_sha256: Some(sha),
+            });
+        } else {
+            *pending_a2l_guard = None;
+        }
         state.bump_maps();
+        return Ok(out_maps);
     }
     Ok(flat)
 }
@@ -360,9 +391,27 @@ pub fn import_damos_definitions_inner(
     if load_into_workspace {
         let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-        *maps_guard = flat.clone();
+        let sha = kivi_scanner::confidence_provenance::sha256_hex(src.as_bytes());
+        let source_id = format!("damos:{}", &sha[..12.min(sha.len())]);
+        let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+            source_id,
+            "DAMOS (.dam)",
+            "damos",
+            Some(sha),
+            true,
+        );
+        let reconciled = super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
+            flat.clone(),
+            meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+        );
+        let out_maps = reconciled.maps.clone();
+        *maps_guard = reconciled.maps;
         *xdf_defs_guard = None;
         state.bump_maps();
+        return Ok(out_maps);
     }
     Ok(flat)
 }
@@ -525,10 +574,15 @@ pub fn parse_xdf_full_details_inner(
         gate_workbench_definitions_if_needed(mem.as_slice(), &defs, None, false)?;
         kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
-    let workspace_maps = super::rom::merge_preserving_non_definition_maps(
+    let src_meta = super::rom::xdf_import_source_meta(&defs, None, "xdf", xml.as_bytes());
+    let workspace_maps = super::rom::reconcile_maps_with_source(
+        maps_guard.clone(),
         kivi_defs::xdf::definitions_to_workspace_maps(&defs),
-        &maps_guard,
-    );
+        src_meta,
+        mem_guard.as_ref(),
+        kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+    )
+    .maps;
     *maps_guard = workspace_maps;
     *xdf_defs_guard = Some(defs.clone());
     state.bump_maps();
@@ -651,10 +705,16 @@ pub fn parse_delimited_xdf_cmd(
         kivi_defs::xdf::hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
     }
     let workspace_maps = if apply_to_workspace {
-        super::rom::merge_preserving_non_definition_maps(
+        let src_meta =
+            super::rom::xdf_import_source_meta(&defs, None, "csv_xdf", content.as_bytes());
+        super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
             kivi_defs::xdf::definitions_to_workspace_maps(&defs),
-            &maps_guard,
+            src_meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
         )
+        .maps
     } else {
         kivi_defs::xdf::definitions_to_workspace_maps(&defs)
     };
@@ -691,6 +751,7 @@ pub fn bulk_edit_workspace_maps_cmd(
 ) -> Result<BulkEditWorkspaceOutcome, String> {
     let mem_guard = super::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+    let old_maps = maps_guard.clone();
     let report = kivi_defs::bulk_edit::bulk_edit_maps(
         &mut maps_guard,
         target_ids.as_deref(),
@@ -700,7 +761,22 @@ pub fn bulk_edit_workspace_maps_cmd(
     if let Some(ref mem) = *mem_guard {
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
     }
+    let rom_rev = state.revisions().rom_revision;
     let rev = state.bump_maps().maps_revision;
+    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
+    for new_map in maps_guard.iter_mut() {
+        new_map.canonical_key = Some(
+            kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
+                new_map, rom_slice, base_addr,
+            ),
+        );
+        if let Some(prev) = old_maps.iter().find(|p| p.id == new_map.id) {
+            kivi_scanner::workspace_reconcile::apply_field_edit_invalidation(
+                prev, new_map, rom_rev, rev,
+            );
+        }
+    }
     Ok(BulkEditWorkspaceOutcome {
         report,
         maps: maps_guard.clone(),
@@ -844,7 +920,16 @@ pub fn resolve_xdf_includes_cmd(
     }
     let mut payload = payload_from_definitions(&mut defs, mem_guard.as_ref());
     if apply_to_workspace {
-        payload.maps = super::rom::merge_preserving_non_definition_maps(payload.maps, &maps_guard);
+        let src_meta =
+            super::rom::xdf_import_source_meta(&defs, None, "xdf", root_xml.as_bytes());
+        payload.maps = super::rom::reconcile_maps_with_source(
+            maps_guard.clone(),
+            payload.maps,
+            src_meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+        )
+        .maps;
         *maps_guard = payload.maps.clone();
         *xdf_defs_guard = Some(defs);
         state.bump_maps();
@@ -903,7 +988,28 @@ pub fn apply_xdf_merge_inner(
         overwrite_existing,
     );
     let mut payload = payload_from_definitions(&mut target, mem_guard.as_ref());
-    payload.maps = super::rom::merge_preserving_non_definition_maps(payload.maps, &maps_guard);
+    let incoming_flat = payload.maps.clone();
+    let src_meta =
+        super::rom::xdf_import_source_meta(&incoming, Some(source_file), "xdf", incoming_xml.as_bytes());
+    let base_maps: Vec<_> = if overwrite_existing {
+        let replaced_ids: std::collections::HashSet<&str> =
+            incoming_flat.iter().map(|m| m.id.as_str()).collect();
+        maps_guard
+            .iter()
+            .filter(|m| !replaced_ids.contains(m.id.as_str()) || super::rom::is_non_definition_map(m))
+            .cloned()
+            .collect()
+    } else {
+        maps_guard.clone()
+    };
+    payload.maps = super::rom::reconcile_maps_with_source(
+        base_maps,
+        incoming_flat,
+        src_meta,
+        mem_guard.as_ref(),
+        kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+    )
+    .maps;
     *maps_guard = payload.maps.clone();
     *xdf_defs_guard = Some(target);
     let rev = state.bump_maps().maps_revision;

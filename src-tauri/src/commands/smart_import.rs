@@ -3,7 +3,8 @@
 
 use super::definitions::{import_a2l_definitions_inner, import_damos_definitions_inner};
 use super::formats::{
-    import_ols_project_inner, parse_ecu_ini_inner, parse_ecu_xml_inner, parse_kp_file_inner,
+    import_ols_project_inner, parse_ecu_ini_inner, parse_ecu_xml_from_path_inner,
+    parse_ecu_xml_inner, parse_kp_file_inner,
 };
 use super::project::import_kiviproj_bundle_inner;
 use super::rom::{
@@ -16,7 +17,7 @@ use super::telemetry::import_datalog_csv_inner;
 use super::window_io::{get_rom_session_summary_inner, open_rom_document_bytes_inner, RomSessionSummary};
 use super::{lock_or_err, read_bounded_file_bytes, AppState, MAX_FILE_READ_BYTES};
 use kivi_core::hash::BinaryHashes;
-use kivi_core::hex_ingest::{decode_hex_bytes, ingest_firmware};
+use kivi_core::hex_ingest::{decode_hex_bytes, ingest_firmware_sparse};
 use kivi_core::ingest::ingest_binary;
 use kivi_defs::model::MapDef;
 use kivi_defs::xdf::{
@@ -57,6 +58,7 @@ pub enum SmartFileKind {
     Sgo,
     FrfOdx,
     KiviProject,
+    KiviDefinitionJson,
     BinStackerLayout,
     DatalogCsv,
     DatalogXdl,
@@ -139,6 +141,11 @@ pub struct SmartBatchImportOutcome {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub compatibility_report:
         Option<kivi_scanner::definition_compatibility::DefinitionCompatibilityReport>,
+    #[serde(default)]
+    pub blind_reviews: Vec<kivi_scanner::blind_v3::BlindCandidateReviewRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generated_definition_draft:
+        Option<kivi_scanner::definition_generator::KiviNativeDefinitionDocument>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -170,40 +177,73 @@ pub struct PortAcrossRomsOutcome {
 }
 
 
+type SparseSegmentAssembly = Result<(Vec<u8>, Option<u32>, Vec<String>), String>;
+
 fn assemble_sparse_segments(
     segments: &[(u32, &[u8])],
     empty_err: &str,
-) -> Result<(Vec<u8>, Option<u32>), String> {
+) -> SparseSegmentAssembly {
     if segments.is_empty() {
         return Err(empty_err.to_string());
     }
-    let min_base = segments.iter().map(|(a, _)| *a).min().unwrap_or(0);
+    let mut sorted: Vec<(u32, &[u8])> = segments.to_vec();
+    sorted.sort_by_key(|(addr, _)| *addr);
+    let min_base = sorted[0].0;
     let mut max_end = min_base as u64;
-    for &(addr, data) in segments {
-        let end = (addr as u64).saturating_add(data.len() as u64);
+    let mut total_payload_bytes = 0usize;
+    let mut prev_end = min_base as u64;
+    let mut gap_bytes = 0u64;
+    for &(addr, data) in &sorted {
+        total_payload_bytes = total_payload_bytes.saturating_add(data.len());
+        let start = addr as u64;
+        if start > prev_end {
+            gap_bytes = gap_bytes.saturating_add(start - prev_end);
+        }
+        let end = start.saturating_add(data.len() as u64);
+        if end > prev_end {
+            prev_end = end;
+        }
         if end > max_end {
             max_end = end;
         }
     }
     let span = max_end.saturating_sub(min_base as u64) as usize;
+    let mut warnings = Vec::new();
     if span > 0 && span <= MAX_CONTAINER_ASSEMBLE_BYTES {
         let mut buf = vec![0xFFu8; span];
-        for &(addr, data) in segments {
+        for &(addr, data) in &sorted {
             let off = addr.saturating_sub(min_base) as usize;
             let end = off.saturating_add(data.len()).min(buf.len());
             let copy_len = end.saturating_sub(off);
             buf[off..end].copy_from_slice(&data[..copy_len]);
         }
-        Ok((buf, Some(min_base)))
+        if gap_bytes > 0 {
+            warnings.push(format!(
+                "Sparse container assembled {} segment(s) from base 0x{:X} ({} payload B across {} B span; {} gap B filled with 0xFF).",
+                sorted.len(),
+                min_base,
+                total_payload_bytes,
+                span,
+                gap_bytes
+            ));
+        }
+        Ok((buf, Some(min_base), warnings))
     } else {
         let mut concat = Vec::new();
-        for &(_, data) in segments {
+        for &(_, data) in &sorted {
             if concat.len().saturating_add(data.len()) > MAX_CONTAINER_ASSEMBLE_BYTES {
                 return Err("Container payload exceeds 32 MiB assembly cap".to_string());
             }
             concat.extend_from_slice(data);
         }
-        Ok((concat, Some(min_base)))
+        warnings.push(format!(
+            "Sparse container span (0x{:X} B from base 0x{:X}) exceeds 32 MiB flat assembly cap; concatenated {} segments ({} B) linearly.",
+            span,
+            min_base,
+            sorted.len(),
+            concat.len()
+        ));
+        Ok((concat, Some(min_base), warnings))
     }
 }
 
@@ -226,18 +266,22 @@ fn load_rom_container_into_workspace(
     bytes: &[u8],
     open_as_new_tab: bool,
     state: &AppState,
-) -> Result<(), String> {
+) -> Result<Vec<String>, String> {
+    let mut load_warnings = Vec::new();
     let (rom_bytes, container_base): (Vec<u8>, Option<u32>) = match kind {
         SmartFileKind::RawBinary => (bytes.to_vec(), file.base_address),
         SmartFileKind::HexSrec => {
-            let res = ingest_firmware(bytes, 0xFF).map_err(|e| e.to_string())?;
+            let res = ingest_firmware_sparse(bytes, 0xFF).map_err(|e| e.to_string())?;
+            load_warnings.extend(res.warnings);
             (res.bytes, file.base_address.or(res.base_address))
         }
         SmartFileKind::Vbf => {
             let (_hdr, segs) = parse_vbf_segments(bytes).map_err(|e| e.to_string())?;
             let spans: Vec<(u32, &[u8])> =
                 segs.iter().map(|s| (s.start_address, s.data.as_slice())).collect();
-            let (buf, base) = assemble_sparse_segments(&spans, "VBF contains no flash segments")?;
+            let (buf, base, seg_warn) =
+                assemble_sparse_segments(&spans, "VBF contains no flash segments")?;
+            load_warnings.extend(seg_warn);
             (buf, file.base_address.or(base))
         }
         SmartFileKind::Phf => {
@@ -247,7 +291,9 @@ fn load_rom_container_into_workspace(
                 .iter()
                 .map(|(addr, data)| (*addr, data.as_slice()))
                 .collect();
-            let (buf, base) = assemble_sparse_segments(&spans, "PHF contains no binary segments")?;
+            let (buf, base, seg_warn) =
+                assemble_sparse_segments(&spans, "PHF contains no binary segments")?;
+            load_warnings.extend(seg_warn);
             (buf, file.base_address.or(base))
         }
         SmartFileKind::Sgo => {
@@ -257,7 +303,9 @@ fn load_rom_container_into_workspace(
                 .iter()
                 .map(|b| (b.block_address, b.data.as_slice()))
                 .collect();
-            let (buf, base) = assemble_sparse_segments(&spans, "SGO contains no data blocks")?;
+            let (buf, base, seg_warn) =
+                assemble_sparse_segments(&spans, "SGO contains no data blocks")?;
+            load_warnings.extend(seg_warn);
             (buf, file.base_address.or(base))
         }
         SmartFileKind::FrfOdx => {
@@ -283,10 +331,11 @@ fn load_rom_container_into_workspace(
                         .map(|fd| (b.source_start_address, fd.data.as_slice()))
                 })
                 .collect();
-            let (buf, base) = assemble_sparse_segments(
+            let (buf, base, seg_warn) = assemble_sparse_segments(
                 &spans,
                 "ODX container has no inline binary flash blocks",
             )?;
+            load_warnings.extend(seg_warn);
             (buf, file.base_address.or(base))
         }
         other => {
@@ -308,7 +357,7 @@ fn load_rom_container_into_workspace(
     if let Some(base) = container_base {
         set_rom_base_address_inner(Some(base), state)?;
     }
-    Ok(())
+    Ok(load_warnings)
 }
 
 /// Imports one or more mixed ECU files in dependency order:
@@ -459,7 +508,8 @@ pub async fn import_files_batch_smart_inner(
                     open_new_tab,
                     state,
                 ) {
-                    Ok(()) => {
+                    Ok(ws_warns) => {
+                        warnings.extend(ws_warns);
                         loaded_rom = true;
                     }
                     Err(e) => errors.push(format!("{}: {e}", item.input.file_name)),
@@ -512,11 +562,19 @@ pub async fn import_files_batch_smart_inner(
                             .password
                             .as_deref()
                             .or(item.input.decryption_key_hex.as_deref());
-                        let mut defs = match kivi_defs::xdf::parse_xdf_full_with_password(
+                        let mut defs = match kivi_defs::xdf::parse_xdf_full_with_warnings(
                             &item.bytes,
                             pw_opt,
                         ) {
-                            Ok(d) => d,
+                            Ok(outcome) => {
+                                warnings.extend(
+                                    outcome
+                                        .warnings
+                                        .into_iter()
+                                        .map(|w| format!("{}: {w}", item.input.file_name)),
+                                );
+                                outcome.definitions
+                            }
                             Err(kivi_defs::xdf::XdfError::Encrypted(msg)) => {
                                 awaiting_confirmation = true;
                                 password_required_file_name = Some(item.input.file_name.clone());
@@ -637,10 +695,19 @@ pub async fn import_files_batch_smart_inner(
                         }
                         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
                         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-                        let merged_maps = super::rom::merge_preserving_non_definition_maps(
+                        let merged_maps = super::rom::reconcile_maps_with_source(
+                            maps_guard.clone(),
                             new_def_maps,
-                            &maps_guard,
-                        );
+                            super::rom::xdf_import_source_meta(
+                                &defs,
+                                Some(&item.input.file_name),
+                                "xdf",
+                                &item.bytes,
+                            ),
+                            mem_guard.as_ref(),
+                            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                        )
+                        .maps;
                         *maps_guard = merged_maps.clone();
                         xdf_details = Some(build_xdf_workspace_payload_with_safety(
                             &defs,
@@ -703,10 +770,19 @@ pub async fn import_files_batch_smart_inner(
                                     kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs)
                                 });
                                 let new_def_maps = definitions_to_workspace_maps(&defs);
-                                let merged_maps = super::rom::merge_preserving_non_definition_maps(
+                                let merged_maps = super::rom::reconcile_maps_with_source(
+                                    maps_guard.clone(),
                                     new_def_maps,
-                                    &maps_guard,
-                                );
+                                    super::rom::xdf_import_source_meta(
+                                        &defs,
+                                        Some(&item.input.file_name),
+                                        "csv_xdf",
+                                        &item.bytes,
+                                    ),
+                                    mem_guard.as_ref(),
+                                    kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                                )
+                                .maps;
                                 *maps_guard = merged_maps.clone();
                                 let confirmations_opt = mem_guard
                                     .as_ref()
@@ -752,16 +828,80 @@ pub async fn import_files_batch_smart_inner(
                                 parse_kp_file_inner(&item.bytes, true, state).map(|_| ())
                             }
                             SmartFileKind::EcuXml => {
-                                let text = decode_utf8_or_latin1(&item.bytes);
                                 *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
                                 xdf_details = None;
-                                parse_ecu_xml_inner(&text, true, state).map(|_| ())
+                                let outcome = if let Some(ref p) = item.input.path {
+                                    parse_ecu_xml_from_path_inner(std::path::Path::new(p), true, state)
+                                } else {
+                                    let text = decode_utf8_or_latin1(&item.bytes);
+                                    parse_ecu_xml_inner(&text, true, state)
+                                };
+                                match outcome {
+                                    Ok(summary) => {
+                                        warnings.extend(summary.warnings.into_iter().map(|w| {
+                                            format!("{}: {w}", item.input.file_name)
+                                        }));
+                                        Ok(())
+                                    }
+                                    Err(e) => Err(e),
+                                }
                             }
                             SmartFileKind::EcuIni => {
                                 let text = decode_utf8_or_latin1(&item.bytes);
                                 *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
                                 xdf_details = None;
                                 parse_ecu_ini_inner(&text, &[], true, state).map(|_| ())
+                            }
+                            SmartFileKind::KiviDefinitionJson => {
+                                let text = decode_utf8_or_latin1(&item.bytes);
+                                let mut parsed_draft = serde_json::from_str::<
+                                    kivi_scanner::definition_generator::KiviNativeDefinitionDocument,
+                                >(&text)
+                                .ok();
+                                let mut new_def_maps = if let Some(ref mut doc) = parsed_draft {
+                                    kivi_scanner::definition_generator::sync_document_workspace_maps(
+                                        doc,
+                                    );
+                                    doc.workspace_maps.clone()
+                                } else {
+                                    kivi_defs::kivi_json::parse_kivi_json_maps(&text)
+                                        .map_err(|e| format!("Invalid kivi definition JSON: {e}"))?
+                                };
+                                let mem_guard = lock_or_err(&state.memory, "memory")?;
+                                let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+                                let mut xdf_defs_guard =
+                                    lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+                                let mut draft_guard = lock_or_err(
+                                    &state.generated_definition_draft,
+                                    "generated_definition_draft",
+                                )?;
+                                *xdf_defs_guard = None;
+                                xdf_details = None;
+                                if let Some(ref mem) = *mem_guard {
+                                    hydrate_maps_axes_from_rom(&mut new_def_maps, mem.as_slice());
+                                }
+                                let sha =
+                                    kivi_scanner::confidence_provenance::sha256_hex(&item.bytes);
+                                let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+                                    format!("kivi_json:{}", item.input.file_name),
+                                    &item.input.file_name,
+                                    "kivi_json",
+                                    Some(sha),
+                                    true,
+                                );
+                                *maps_guard = super::rom::reconcile_maps_with_source(
+                                    maps_guard.clone(),
+                                    new_def_maps,
+                                    meta,
+                                    mem_guard.as_ref(),
+                                    kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                                )
+                                .maps;
+                                if let Some(doc) = parsed_draft {
+                                    *draft_guard = Some(doc);
+                                }
+                                state.bump_maps();
+                                Ok(())
                             }
                             _ => Err(format!("Unsupported definition format for '{}'", item.input.file_name)),
                         }
@@ -837,6 +977,9 @@ pub async fn import_files_batch_smart_inner(
 
     let session = get_rom_session_summary_inner(state)?;
     let maps = lock_or_err(&state.maps, "maps")?.clone();
+    let blind_reviews = lock_or_err(&state.blind_reviews, "blind_reviews")?.clone();
+    let generated_definition_draft =
+        lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?.clone();
 
     Ok(SmartBatchImportOutcome {
         loaded_rom,
@@ -858,6 +1001,8 @@ pub async fn import_files_batch_smart_inner(
         password_required_file_name,
         identity_verification: final_identity,
         compatibility_report: final_compatibility,
+        blind_reviews,
+        generated_definition_draft,
     })
 }
 
@@ -890,13 +1035,46 @@ pub(crate) fn verify_map_defs_against_rom(
 pub fn verify_workspace_definitions_inner(
     state: &AppState,
 ) -> Result<DetailedContentVerdict, String> {
-    let (rom_bytes, maps) = {
+    let (rom_bytes, rom_sha, rom_rev, maps_rev, maps) = {
         let mem_guard = lock_or_err(&state.memory, "memory")?;
         let maps_guard = lock_or_err(&state.maps, "maps")?;
         let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-        (mem.as_slice().to_vec(), maps_guard.clone())
+        let revs = state.revisions();
+        (
+            mem.as_slice().to_vec(),
+            mem.hashes().sha256.clone(),
+            revs.rom_revision,
+            revs.maps_revision,
+            maps_guard.clone(),
+        )
     };
-    Ok(verify_map_defs_against_rom(&rom_bytes, &maps))
+    let verdict = verify_map_defs_against_rom(&rom_bytes, &maps);
+    let mut per_map = std::collections::BTreeMap::new();
+    for entry in &verdict.per_table {
+        let status = match entry.status {
+            kivi_scanner::pair_verify::TableVerifyStatus::Smooth => "smooth",
+            kivi_scanner::pair_verify::TableVerifyStatus::FlatConstant => "flat_constant",
+            kivi_scanner::pair_verify::TableVerifyStatus::FlatErasure => "flat_erasure",
+            kivi_scanner::pair_verify::TableVerifyStatus::Noisy => "noisy",
+            kivi_scanner::pair_verify::TableVerifyStatus::AxisInvalid => "axis_invalid",
+            kivi_scanner::pair_verify::TableVerifyStatus::OutOfRange => "out_of_range",
+        };
+        per_map.insert(entry.id.clone(), (status.to_string(), entry.reason.clone()));
+    }
+    let cur_revs = state.revisions();
+    if cur_revs.rom_revision == rom_rev && cur_revs.maps_revision == maps_rev {
+        if let Ok(mut maps_guard) = lock_or_err(&state.maps, "maps") {
+            let next_maps_rev = state.bump_maps().maps_revision;
+            kivi_scanner::workspace_reconcile::stamp_workspace_verification(
+                &mut maps_guard,
+                &per_map,
+                rom_rev,
+                next_maps_rev,
+                Some(&rom_sha),
+            );
+        }
+    }
+    Ok(verdict)
 }
 
 #[tauri::command]
@@ -1077,13 +1255,29 @@ pub fn port_definitions_across_roms_inner(
         let mut docs_guard = lock_or_err(&state.documents, "documents")?;
         let mem_guard = lock_or_err(&state.memory, "memory")?;
         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        let port_meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+            format!("ported:{}", &target_info.sha256[..12.min(target_info.sha256.len())]),
+            "Cross-ROM Ported Definitions",
+            "ported",
+            Some(target_info.sha256.clone()),
+            true,
+        );
 
         if target_info.target_doc_id.is_some() {
             let tid = target_info.target_doc_id.as_deref();
             if target_info.is_active && docs_guard.active_id.as_deref() == tid {
                 if let Some(mem) = mem_guard.as_ref() {
                     if mem.hashes().sha256 == target_info.sha256 {
-                        *maps_guard = ported_maps.clone();
+                        let reconciled = super::rom::reconcile_maps_with_source(
+                            maps_guard.clone(),
+                            ported_maps.clone(),
+                            port_meta,
+                            Some(mem),
+                            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                        );
+                        *maps_guard = reconciled.maps;
+                        *xdf_defs_guard = None;
                         maps_revision = state.bump_maps().maps_revision;
                         applied = true;
                     }
@@ -1095,7 +1289,15 @@ pub fn port_definitions_across_roms_inner(
                         .as_ref()
                         .is_some_and(|m| m.hashes().sha256 == target_info.sha256)
                     {
-                        doc.maps = ported_maps.clone();
+                        let reconciled = super::rom::reconcile_maps_with_source(
+                            doc.maps.clone(),
+                            ported_maps.clone(),
+                            port_meta,
+                            doc.memory.as_ref(),
+                            kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                        );
+                        doc.maps = reconciled.maps;
+                        doc.xdf_definitions = None;
                         applied = true;
                     }
                 }
@@ -1105,7 +1307,15 @@ pub fn port_definitions_across_roms_inner(
             // update active workspace definitions only if active ROM matches target SHA-256.
             if let Some(mem) = mem_guard.as_ref() {
                 if mem.hashes().sha256 == target_info.sha256 {
-                    *maps_guard = ported_maps.clone();
+                    let reconciled = super::rom::reconcile_maps_with_source(
+                        maps_guard.clone(),
+                        ported_maps.clone(),
+                        port_meta,
+                        Some(mem),
+                        kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
+                    );
+                    *maps_guard = reconciled.maps;
+                    *xdf_defs_guard = None;
                     maps_revision = state.bump_maps().maps_revision;
                     applied = true;
                 }

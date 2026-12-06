@@ -287,10 +287,7 @@ fn passes_hard_filters(values: &[u32], cell_bytes: usize) -> bool {
         return false;
     }
     let d = distinct.len();
-    if (d as f64 / n as f64) < MIN_DISTINCT_RATIO && d < 6 {
-        return false;
-    }
-    true
+    !((d as f64 / n as f64) < MIN_DISTINCT_RATIO && d < 6)
 }
 
 /// Penalty for periodic repetition, from OpenRemap's `stripe_penalty`.

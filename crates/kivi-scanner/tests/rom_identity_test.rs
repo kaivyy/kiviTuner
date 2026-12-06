@@ -14,7 +14,7 @@ use kivi_scanner::rom_identity::{
     compare_identity, extract_definition_tokens, extract_rom_tokens, normalise, IdentityMatch,
 };
 
-const CBR_REL_ROM: &str = "01_MOTORCYCLES/HONDA/SPORT_CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
+const CBR_REL_ROM: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-ND1_BIN.bin";
 
 fn load_cbr_fixture_rom() -> Vec<u8> {
     if let Some(root) = std::env::var_os("ECU_MASTER_DB").filter(|v| !v.is_empty()) {

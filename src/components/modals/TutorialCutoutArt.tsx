@@ -1,5 +1,6 @@
 import React, { useId } from 'react';
 import type { TutorialSceneId } from './howToUseData.ts';
+import type { HowToUseLanguage } from './howToUseI18n.ts';
 import {
   renderWorkspaceScene,
   renderExplorerScene,
@@ -15,6 +16,7 @@ import {
 
 export interface TutorialCutoutArtProps {
   sceneId: TutorialSceneId;
+  lang?: HowToUseLanguage;
   ariaLabel: string;
   activePin: number | null;
   onSelectPin?: (pin: number) => void;
@@ -26,6 +28,7 @@ export interface TutorialCutoutArtProps {
  */
 export const TutorialCutoutArt: React.FC<TutorialCutoutArtProps> = ({
   sceneId,
+  lang = 'en',
   ariaLabel,
   activePin,
   onSelectPin,
@@ -51,12 +54,12 @@ export const TutorialCutoutArt: React.FC<TutorialCutoutArtProps> = ({
       <rect x={0} y={0} width={560} height={270} fill={`url(#${gradId})`} />
 
       {sceneId === 'workspace' && renderWorkspaceScene(activePin, onSelectPin)}
-      {sceneId === 'explorer' && renderExplorerScene(activePin, onSelectPin)}
-      {sceneId === 'tables' && renderTablesScene(activePin, onSelectPin)}
-      {sceneId === 'scalar-flag' && renderScalarFlagScene(activePin, onSelectPin)}
-      {sceneId === 'hex-reverse' && renderHexReverseScene(activePin, onSelectPin)}
-      {sceneId === 'diff-checksum' && renderDiffChecksumScene(activePin, onSelectPin)}
-      {sceneId === 'telemetry-ecu' && renderTelemetryEcuScene(activePin, onSelectPin)}
+      {sceneId === 'explorer' && renderExplorerScene(activePin, onSelectPin, lang)}
+      {sceneId === 'tables' && renderTablesScene(activePin, onSelectPin, lang)}
+      {sceneId === 'scalar-flag' && renderScalarFlagScene(activePin, onSelectPin, lang)}
+      {sceneId === 'hex-reverse' && renderHexReverseScene(activePin, onSelectPin, lang)}
+      {sceneId === 'diff-checksum' && renderDiffChecksumScene(activePin, onSelectPin, lang)}
+      {sceneId === 'telemetry-ecu' && renderTelemetryEcuScene(activePin, onSelectPin, lang)}
       {sceneId === 'diag-moto-uds' && renderDiagMotoUdsScene(activePin, onSelectPin)}
     </svg>
   );

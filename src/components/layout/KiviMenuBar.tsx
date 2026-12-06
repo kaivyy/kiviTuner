@@ -181,7 +181,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
           }
         }
       }}
-      className="relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 bg-kiviSurface px-2.5 text-xs text-kiviInk md:gap-2 md:px-3"
+      className="relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 border-b border-kiviBorderSubtle bg-kiviSurface px-2.5 text-xs text-kiviInk md:gap-2 md:px-3"
     >
       {/* Left: Tahoe Traffic Lights + Brand Identity + Mobile Menu Trigger + Desktop Cascading Menus */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
@@ -399,6 +399,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
       {!hideInWindowMenus && mobileMenuPresence.mounted && (
         <div
           role="dialog"
+          aria-modal="true"
           aria-label="Application navigation menu"
           data-tauri-drag-region="false"
           className={`fixed inset-x-0 top-8 bottom-0 z-50 overflow-y-auto bg-kiviSurface p-3 md:hidden ${
@@ -629,11 +630,26 @@ const FlyoutMenuItem: React.FC<FlyoutMenuItemProps> = ({
     <div ref={itemRef} onMouseEnter={handleMouseEnter} className="relative">
       <div
         role="menuitem"
+        tabIndex={item.disabled ? -1 : 0}
         aria-disabled={item.disabled}
         aria-haspopup={isSubmenu ? 'true' : undefined}
         aria-expanded={isSubmenu ? isExpanded : undefined}
         onClick={handleClick}
-        className={`flex items-center justify-between px-3 py-1.5 text-xs transition-colors cursor-pointer select-none ${
+        onKeyDown={(e) => {
+          if (item.disabled) return;
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            handleClick(e as unknown as React.MouseEvent);
+          } else if (e.key === 'ArrowRight' && isSubmenu) {
+            e.preventDefault();
+            updatePositionClamping();
+            setActiveSubmenuPath((prev) => [...prev.slice(0, depth), item.id]);
+          } else if (e.key === 'ArrowLeft' && depth > 0) {
+            e.preventDefault();
+            setActiveSubmenuPath((prev) => prev.slice(0, depth));
+          }
+        }}
+        className={`flex items-center justify-between px-3 py-1.5 text-xs transition-colors cursor-pointer select-none focus-visible:outline-2 focus-visible:outline-kiviAccent ${
           item.disabled
             ? 'text-kiviMuted opacity-50 cursor-not-allowed'
             : isExpanded

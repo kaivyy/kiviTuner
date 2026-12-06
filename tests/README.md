@@ -27,15 +27,15 @@
 | Layer / Category | Count | Canonical Location(s) | Why Kept There (Instead of Moving to `/tests/`) |
 |---|---:|---|---|
 | **Rust Inline Unit Tests (`#[cfg(test)]`)** | Across crates + `src-tauri` | `crates/*/src/**/*.rs`, `src-tauri/src/**/*.rs` | Rust idiom & module-private visibility; Cargo runs via `--lib` |
-| **Rust Crate Integration Tests** | `214` `.rs` files | `crates/*/tests/*.rs` (`kivi-checksum` 18, `kivi-core` 12, `kivi-defs` 20, `kivi-diff` 4, `kivi-flashing` 44, `kivi-formats` 8, `kivi-j2534-bridge` 1, `kivi-physics` 7, `kivi-project` 2, `kivi-protocol` 17, `kivi-scanner` 80, `kivi-win-setup` 1) | Cargo package convention `<crate>/tests/*.rs`; changing requires editing immutable `Cargo.toml`; `128` pure-synthetic unexecuted targets now wired into CI & `run_serial_ci_suite.sh` |
-| **Tauri Backend Integration Tests** | `51` `.rs` files | `src-tauri/tests/*.rs` | Discovered under package `kivituner` (`src-tauri/Cargo.toml`) |
-| **Frontend Unit & Store Contract Tests** | `98` `.test.ts` files | `src/__tests__/**/*.test.ts` (+ helpers in `src/testUtils/`) | Centralized under `src/__tests__/` while preserving immutable `package.json` (`"node --test --test-concurrency=2 \"src/**/*.test.ts\""`) & `tsconfig.json`; `dist/` verified free of test files |
+| **Rust Crate Integration Tests** | `223` targets | `crates/*/tests/*.rs` (`kivi-checksum` 19, `kivi-core` 13, `kivi-defs` 21, `kivi-diff` 4, `kivi-flashing` 44, `kivi-formats` 9, `kivi-j2534-bridge` 1, `kivi-physics` 7, `kivi-project` 2, `kivi-protocol` 18 incl. `obd_transport_test/`, `kivi-scanner` 84 + 3 `common/` helpers, `kivi-win-setup` 1) | Cargo package convention `<crate>/tests/*.rs`; changing requires editing immutable `Cargo.toml`; offline synthetic targets are wired into CI & `run_serial_ci_suite.sh` |
+| **Tauri Backend Integration Tests** | `53` `.rs` files | `src-tauri/tests/*.rs` | Discovered under package `kivituner` (`src-tauri/Cargo.toml`) |
+| **Frontend Unit & Store Contract Tests** | `107` `.test.ts` files | `src/__tests__/**/*.test.ts` (+ helpers in `src/testUtils/`) | Centralized under `src/__tests__/` while preserving immutable `package.json` (`"node --test --test-concurrency=2 \"src/**/*.test.ts\""`) & `tsconfig.json`; `dist/` verified free of test files |
 | **Packaging Validation Tests** | `2` Python scripts | `packaging/linux/test_kivituner_setup.py`, `scripts/packaging/test_build_win_payload.py` | Relative installer module imports & `.github/workflows/build-desktop.yml` paths |
 | **Shared Cross-Language Golden Fixtures** | `2` JSON fixtures (`Moved Safe`) | `tests/fixtures/phase1d2_parity_vectors.json`, `tests/fixtures/phase1d3_parity_vectors.json` | Safely consolidated from `crates/kivi-scanner/tests/fixtures/` without changing manifests |
 | **E2E Browser Audit Harness** | `2` Playwright scripts | `tests/e2e/playwright_release_audit.py`, `tests/e2e/stage8_real_corpus_gui_e2e.py` | Standalone responsive/UI release audit + real-corpus Stage 8 E2E |
-| **Research / Benchmark Examples** | `23` `.rs` harnesses | `crates/kivi-scanner/examples/*.rs` (22), `crates/kivi-flashing/examples/*.rs` (1) | Optional Cargo `--example` diagnostic binaries |
+| **Research / Benchmark Examples** | `24` targets (`28` `.rs`) | `crates/kivi-scanner/examples/` (`22` single `.rs` + `wave3_3_blind_benchmark/`), `crates/kivi-flashing/examples/` (`1`) | Optional Cargo `--example` diagnostic binaries |
 
-*(Total dedicated test files: `265` Rust `.rs` integration targets + `98` centralized TypeScript `src/__tests__/**/*.test.ts` suites + `2` Python test scripts + `2` E2E Playwright harnesses = `367` dedicated test files).*
+*(Total dedicated test suites/targets: `276` Rust integration targets + `107` centralized TypeScript `src/__tests__/**/*.test.ts` suites + `2` Python test scripts + `2` E2E Playwright harnesses = `387` dedicated test suites/targets).*
 
 ---
 
@@ -51,7 +51,7 @@ Always run Cargo builds/tests serially on constrained hosts (`CARGO_BUILD_JOBS=1
   ```
 - **Headless Chromium Playwright E2E Audit (after `npm run build`):**
   ```bash
-  python3 tests/e2e/playwright_release_audit.py
+  python3 tests/e2e/playwright_release_audit.py --dist-dir dist
   ```
 - **Corpus CI Profiles (Stage 10):**
   - **Profile A (Fast CI):** `bash tests/scripts/run_corpus_profile.sh --profile A` (manifest + sample schema validation, `tsc`, `npm test`, Seed-Key offline tests, offline `firmware_ingest` + Stage 3/4/5/9 offline checks; emits `NOT_RUN_EXTERNAL_CORPUS` and exits `0` when `ECU_MASTER_DB` is absent)

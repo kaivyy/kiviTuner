@@ -420,6 +420,26 @@ export function parseXdfFull(xmlContent: string): Definitions {
         if (currentAxis) currentAxis.unitType = parseUsizeXdf(text);
         else if (currentConst) currentConst.unitType = parseUsizeXdf(text);
         break;
+      case 'BASEFLAGS': {
+        const bf = parseUsizeXdf(text) ?? 0;
+        if (currentAxis) currentAxis.baseFlags = bf;
+        else if (currentTable) currentTable.baseFlags = bf;
+        else if (currentFunc) currentFunc.baseFlags = bf;
+        else if (currentConst) currentConst.baseFlags = bf;
+        else if (currentFlag) currentFlag.baseFlags = bf;
+        else if (currentPatch) currentPatch.baseFlags = bf;
+        break;
+      }
+      case 'VISLEVEL': {
+        const vl = Math.min(255, parseUsizeXdf(text) ?? 0);
+        if (currentAxis) currentAxis.visLevel = vl;
+        else if (currentTable) currentTable.visLevel = vl;
+        else if (currentFunc) currentFunc.visLevel = vl;
+        else if (currentConst) currentConst.visLevel = vl;
+        else if (currentFlag) currentFlag.visLevel = vl;
+        else if (currentPatch) currentPatch.visLevel = vl;
+        break;
+      }
       case 'MASK':
         if (currentFlag) currentFlag.mask = parseUsizeXdf(text) ?? 1;
         break;
@@ -979,6 +999,8 @@ export function parseXdfFull(xmlContent: string): Definitions {
         case 'COARSESTEP': if (!selfClosing) textTarget = 'COARSESTEP'; break;
         case 'DATATYPE': if (!selfClosing) textTarget = 'DATATYPE'; break;
         case 'UNITTYPE': if (!selfClosing) textTarget = 'UNITTYPE'; break;
+        case 'BASEFLAGS': if (!selfClosing) textTarget = 'BASEFLAGS'; break;
+        case 'VISLEVEL': if (!selfClosing) textTarget = 'VISLEVEL'; break;
         case 'MASK': if (!selfClosing) textTarget = 'MASK'; break;
         case 'DATASTART':
         case 'STARTADDRESS': if (!selfClosing && currentChecksum?.activeRegion) textTarget = 'DATASTART'; break;
@@ -1013,6 +1035,7 @@ export function parseXdfFull(xmlContent: string): Definitions {
         tag === 'UNITS' || tag === 'DECIMALPL' || tag === 'INDEXCOUNT' || tag === 'OUTPUTTYPE' ||
         tag === 'MIN' || tag === 'RANGELOW' || tag === 'MAX' || tag === 'RANGEHIGH' ||
         tag === 'FINESTEP' || tag === 'COARSESTEP' || tag === 'DATATYPE' || tag === 'UNITTYPE' ||
+        tag === 'BASEFLAGS' || tag === 'VISLEVEL' ||
         tag === 'MASK' || tag === 'DATASTART' || tag === 'STARTADDRESS' || tag === 'DATAEND' ||
         tag === 'ENDADDRESS' || tag === 'STOREADDRESS' || tag === 'DATASIZE' || tag === 'DATASIZEBITS' ||
         tag === 'SUMSIZE' || tag === 'STORESIZEBITS' || tag === 'SUMSIZEBITS' ||

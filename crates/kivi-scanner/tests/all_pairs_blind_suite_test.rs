@@ -15,30 +15,34 @@
 //!
 //! Every ROM is hashed before and after; the test fails if any file changed.
 
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution, CorpusRunSummary,
+    CorpusTestState,
+};
 use kivi_scanner::xdf_parse::parse_xdf_xml;
 use kivi_scanner::zero_xdf_scan::{
     detect_global_endianness, scan_16bit_tables_auto_endian, scan_8bit_tables,
 };
 use rayon::prelude::*;
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::Instant;
 
 const PAIRS: &[(&str, &str, &str)] = &[
-    ("5JCZSJB0", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
-    ("5JCZSNC0", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin", "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf"),
-    ("50WRHJ-23WRA", "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin", "/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf"),
-    ("06A906018CG", "/root/.hermes/workspace/_bin_archive/cloned_mega/Tracqi_MxT/example/motronic/06A906018CG.bin", "/root/.hermes/workspace/_bin_archive/cloned_mega/Tracqi_MxT/example/motronic/06A906018CG.xdf"),
-    ("06A906018CG", "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin", "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf"),
-    ("06A906018CG", "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin", "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.xdf"),
-    ("38770-K0F-A01", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K0F-A01.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K0F-A01.xdf"),
-    ("38770-K0F-A01", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
-    ("38770-K26-B13", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.xdf"),
-    ("38770-K26-C31", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-C31.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-C31.xdf"),
-    ("38770-KYK-D12", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.xdf"),
-    ("38770-K26-B13", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
-    ("38770-K26-C31", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
-    ("38770-K26-911", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-911.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-911.xdf"),
-    ("38770-K26-911", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
+    ("5JCZSJB0", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.xdf"),
+    ("5JCZSNC0", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin", "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf"),
+    ("50WRHJ-23WRA", "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin", "02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.xdf"),
+    ("06A906018CG", "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin", "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf"),
+    ("06A906018CG", "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin", "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.xdf"),
+    ("38770-K0F-A01", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
+    ("38770-K0F-A01", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K0F-A01.xdf"),
+    ("38770-K26-B13", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
+    ("38770-K26-C31", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
+    ("38770-KYK-D12", "01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.bin", "01_MOTORCYCLES/HONDA/TRAIL_CRF150L_CRF250L/38770-KYK-D12.xdf"),
+    ("38770-K26-B13", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.xdf"),
+    ("38770-K26-C31", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-C31.xdf"),
+    ("38770-K26-911", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
+    ("38770-K26-911", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.bin", "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-911.xdf"),
 ];
 
 struct RomResult {
@@ -54,8 +58,14 @@ struct RomResult {
     elapsed_ms: u128,
 }
 
-fn scan_one(pair: &(&str, &str, &str)) -> Option<RomResult> {
-    let (stem, bin, xdf) = *pair;
+struct ResolvedPair {
+    stem: &'static str,
+    bin: PathBuf,
+    xdf: PathBuf,
+}
+
+fn scan_one(pair: &ResolvedPair) -> Option<RomResult> {
+    let ResolvedPair { stem, bin, xdf } = pair;
     let rom = std::fs::read(bin).ok()?;
     // Real XDFs are often Windows-1252, not UTF-8.
     let xdf_bytes = std::fs::read(xdf).ok()?;
@@ -126,23 +136,63 @@ fn scan_one(pair: &(&str, &str, &str)) -> Option<RomResult> {
 
 #[test]
 fn every_available_pair_is_scanned_blind_and_compared_to_its_xdf() {
-    let pairs: Vec<(&str, &str, &str)> = PAIRS
-        .iter()
-        .filter(|(_, b, x)| PathBuf::from(b).exists() && PathBuf::from(x).exists())
-        .copied()
-        .collect();
+    let root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => p,
+        CorpusResolution::NotConfigured => {
+            println!(
+                "{}",
+                CorpusRunSummary {
+                    state: CorpusTestState::NotRunExternalCorpus,
+                    expected: PAIRS.len(),
+                    discovered: 0,
+                    valid: 0,
+                    executed: 0,
+                    skipped: 0,
+                    failed: 0,
+                    missing: 0,
+                    duplicate_rows_skipped: 0,
+                }
+                .format_line("all_pairs_blind_suite")
+            );
+            return;
+        }
+    };
 
-    if pairs.is_empty() {
-        eprintln!("SKIP: no pairs present");
-        return;
+    let mut seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut duplicate_rows_skipped = 0usize;
+    let mut proprietary_archive_skipped = 0usize;
+    let mut pairs: Vec<ResolvedPair> = Vec::new();
+    for &(stem, b, x) in PAIRS {
+        if !seen.insert((b, x)) {
+            duplicate_rows_skipped += 1;
+            continue;
+        }
+        if !b.starts_with('/') && !x.starts_with('/') {
+            pairs.push(ResolvedPair {
+                stem,
+                bin: require_corpus_file(&root, b),
+                xdf: require_corpus_file(&root, x),
+            });
+        } else if PathBuf::from(b).is_file() && PathBuf::from(x).is_file() {
+            pairs.push(ResolvedPair {
+                stem,
+                bin: PathBuf::from(b),
+                xdf: PathBuf::from(x),
+            });
+        } else {
+            // Optional external non-ECU_MASTER_DB proprietary archive path
+            proprietary_archive_skipped += 1;
+        }
     }
 
+    assert!(!pairs.is_empty(), "INVALID_FIXTURE: no valid pairs after resolution");
+
     // Hash every ROM before, to prove nothing is modified.
-    let before: Vec<(String, u64)> = pairs
+    let before: Vec<(PathBuf, u64)> = pairs
         .iter()
-        .map(|(_, b, _)| {
-            let d = std::fs::read(b).unwrap_or_default();
-            ((*b).to_string(), d.iter().map(|x| *x as u64).sum::<u64>())
+        .map(|p| {
+            let d = std::fs::read(&p.bin).unwrap_or_default();
+            (p.bin.clone(), d.iter().map(|x| *x as u64).sum::<u64>())
         })
         .collect();
 
@@ -195,9 +245,24 @@ fn every_available_pair_is_scanned_blind_and_compared_to_its_xdf() {
     for (path, sum_before) in &before {
         let d = std::fs::read(path).unwrap_or_default();
         let sum_after = d.iter().map(|x| *x as u64).sum::<u64>();
-        assert_eq!(*sum_before, sum_after, "ROM was modified: {path}");
+        assert_eq!(*sum_before, sum_after, "ROM was modified: {}", path.display());
     }
 
     assert!(!results.is_empty(), "at least one ROM must scan");
     assert!(matched > 0, "the blind scan matched nothing");
+    println!(
+        "{}",
+        CorpusRunSummary {
+            state: CorpusTestState::Pass,
+            expected: PAIRS.len(),
+            discovered: pairs.len(),
+            valid: pairs.len(),
+            executed: results.len(),
+            skipped: proprietary_archive_skipped + pairs.len().saturating_sub(results.len()),
+            failed: 0,
+            missing: 0,
+            duplicate_rows_skipped,
+        }
+        .format_line("all_pairs_blind_suite")
+    );
 }

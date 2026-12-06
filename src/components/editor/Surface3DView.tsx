@@ -24,6 +24,7 @@ import {
   type SurfacePalette,
 } from '../../lib/surface3d';
 import { adjustSelection, scaleSelection } from '../../lib/interpolation';
+import { evaluateSpring, prefersReducedMotion } from '../../lib/motion';
 import { resolveWritableSyncPeers } from '../../lib/xdfParser';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
 import { useMapStore } from '../../stores/useMapStore';
@@ -447,38 +448,97 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     });
   }, [cacheKey, camera, activePreset, elevationMultiplier, renderMode]);
 
+  const springAnimRafRef = useRef<number | null>(null);
+  const cancelSpringAnim = useCallback(() => {
+    if (springAnimRafRef.current !== null) {
+      cancelAnimationFrame(springAnimRafRef.current);
+      springAnimRafRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => cancelSpringAnim(), [cancelSpringAnim]);
+
+  const animateCameraTo = useCallback(
+    (target: CameraState) => {
+      cancelSpringAnim();
+      if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+        setCamera(target);
+        return;
+      }
+      let startSnapshot: CameraState | null = null;
+      const startTime = performance.now();
+      const spec = { stiffness: 320, damping: 28, mass: 1, restEpsilon: 0.002 };
+
+      const tick = (now: number) => {
+        const elapsed = now - startTime;
+        let done = false;
+        setCamera((prev) => {
+          if (!startSnapshot) startSnapshot = prev;
+          const sy = evaluateSpring(elapsed, startSnapshot.yaw, target.yaw, 0, spec);
+          const sp = evaluateSpring(elapsed, startSnapshot.pitch, target.pitch, 0, spec);
+          const ss = evaluateSpring(elapsed, startSnapshot.scale, target.scale, 0, spec);
+          const sx = evaluateSpring(elapsed, startSnapshot.panX, target.panX, 0, spec);
+          const spy = evaluateSpring(elapsed, startSnapshot.panY, target.panY, 0, spec);
+          done = sy.settled && sp.settled && ss.settled && sx.settled && spy.settled;
+          return {
+            yaw: sy.value,
+            pitch: sp.value,
+            scale: ss.value,
+            panX: sx.value,
+            panY: spy.value,
+          };
+        });
+        if (!done) {
+          springAnimRafRef.current = requestAnimationFrame(tick);
+        } else {
+          springAnimRafRef.current = null;
+        }
+      };
+
+      springAnimRafRef.current = requestAnimationFrame(tick);
+    },
+    [cancelSpringAnim]
+  );
+
   const handleResetCamera = useCallback(() => {
     userInteractedRef.current = false;
     surfaceCameraCache.delete(cacheKey);
     const scale = computeAutoFitScale(dimensions.width, dimensions.height);
-    setCamera({
+    setActivePreset('ISOMETRIC');
+    setElevationMultiplier(1.0);
+    animateCameraTo({
       ...CAMERA_PRESETS.ISOMETRIC,
       scale,
       panX: dimensions.width >= 340 ? 12 : 0,
       panY: 4,
     });
-    setActivePreset('ISOMETRIC');
-    setElevationMultiplier(1.0);
-  }, [cacheKey, computeAutoFitScale, dimensions.width, dimensions.height]);
+  }, [animateCameraTo, cacheKey, computeAutoFitScale, dimensions.width, dimensions.height]);
 
-  const applyPreset = useCallback((presetKey: CameraPresetKey) => {
-    userInteractedRef.current = true;
-    const preset = CAMERA_PRESETS[presetKey];
-    setActivePreset(presetKey);
-    setCamera((prev) => ({
-      ...prev,
-      yaw: preset.yaw,
-      pitch: preset.pitch,
-    }));
-  }, []);
+  const applyPreset = useCallback(
+    (presetKey: CameraPresetKey) => {
+      userInteractedRef.current = true;
+      const preset = CAMERA_PRESETS[presetKey];
+      setActivePreset(presetKey);
+      setCamera((prev) => {
+        animateCameraTo({
+          ...prev,
+          yaw: preset.yaw,
+          pitch: preset.pitch,
+        });
+        return prev;
+      });
+    },
+    [animateCameraTo]
+  );
 
   const handleZoom = useCallback((factor: number) => {
+    cancelSpringAnim();
     userInteractedRef.current = true;
     setCamera((prev) => ({
       ...prev,
       scale: Math.max(4, Math.min(400, prev.scale * factor)),
     }));
-  }, []);
+  }, [cancelSpringAnim]);
 
   // Native non-passive wheel handler prevents parent scroll hijacking while zooming 3D surface.
   useEffect(() => {
@@ -712,6 +772,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     if (!pt) return;
 
     if (isDraggingRef.current) {
+      cancelSpringAnim();
       const dx = e.clientX - dragStartRef.current.x;
       const dy = e.clientY - dragStartRef.current.y;
       if (Math.hypot(dx, dy) > 2) {

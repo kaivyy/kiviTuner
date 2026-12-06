@@ -384,6 +384,11 @@ export async function bridgeAnalyzeMapSmoothing(
 /**
  * Result of detecting and parsing a firmware container.
  */
+export interface FirmwareSegment {
+  start_address: number;
+  data: number[];
+}
+
 export interface FirmwareIngestReport {
   /** `IntelHex`, `SRecord`, or `RawBinary`. */
   format: string;
@@ -397,6 +402,10 @@ export interface FirmwareIngestReport {
   bytes: number[];
   record_count: number;
   entry_point: number | null;
+  segments?: FirmwareSegment[];
+  sparse_truncated_flat?: boolean;
+  omitted_segments?: Array<[number, number]>;
+  warnings?: string[];
 }
 
 /** Decodes a hex string to bytes, or null on invalid input. */
@@ -411,19 +420,197 @@ function decodeHexPairs(s: string): number[] | null {
   return out;
 }
 
-/** Sparse address -> byte map, flattened to a contiguous buffer. */
+export interface AssembledSparseFirmware {
+  baseAddress: number | null;
+  data: Uint8Array;
+  segments: FirmwareSegment[];
+  sparseTruncatedFlat: boolean;
+  omittedSegments: Array<[number, number]>;
+  warnings: string[];
+}
+
+const MAX_SPARSE_FIRMWARE_SPAN = 64 * 1024 * 1024;
+
+function formatU32Hex(addr: number): string {
+  return `0x${(addr >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
+}
+
+/**
+ * Coalesces parsed firmware chunks into ordered segments and extracts a contiguous
+ * flat region up to `maxSpan`, matching `kivi_core::hex_ingest::ingest_firmware_sparse`.
+ */
+export function assembleSparseChunks(
+  chunks: ReadonlyArray<{ addr: number; data: ReadonlyArray<number> }>,
+  padByte = 0xff,
+  maxSpan = MAX_SPARSE_FIRMWARE_SPAN
+): AssembledSparseFirmware {
+  const nonEmpty = chunks
+    .filter((c) => c.data.length > 0)
+    .map((c) => ({ addr: c.addr >>> 0, data: c.data }))
+    .sort((a, b) => a.addr - b.addr);
+
+  if (nonEmpty.length === 0) {
+    return {
+      baseAddress: null,
+      data: new Uint8Array(0),
+      segments: [],
+      sparseTruncatedFlat: false,
+      omittedSegments: [],
+      warnings: [],
+    };
+  }
+
+  // Merge sorted chunks into non-overlapping/adjacent segments first so byte-level sparse
+  // writes collapse before cluster span evaluation.
+  const segments: FirmwareSegment[] = [];
+  let curStart = nonEmpty[0].addr;
+  let curBytes: number[] = Array.from(nonEmpty[0].data);
+  for (let idx = 1; idx < nonEmpty.length; idx++) {
+    const ch = nonEmpty[idx];
+    const curEnd = curStart + curBytes.length;
+    if (ch.addr <= curEnd) {
+      for (let i = 0; i < ch.data.length; i++) {
+        const rel = ch.addr - curStart + i;
+        curBytes[rel] = ch.data[i];
+      }
+    } else {
+      segments.push({ start_address: curStart >>> 0, data: curBytes });
+      curStart = ch.addr;
+      curBytes = Array.from(ch.data);
+    }
+  }
+  segments.push({ start_address: curStart >>> 0, data: curBytes });
+
+  const minAddr = segments[0].start_address;
+  const lastSeg = segments[segments.length - 1];
+  const maxExcl = lastSeg.start_address + lastSeg.data.length;
+  const addressSpan = maxExcl - minAddr;
+
+  if (addressSpan <= maxSpan) {
+    const out = new Uint8Array(addressSpan).fill(padByte);
+    for (const seg of segments) {
+      const off = seg.start_address - minAddr;
+      out.set(seg.data, off);
+    }
+    return {
+      baseAddress: minAddr >>> 0,
+      data: out,
+      segments,
+      sparseTruncatedFlat: false,
+      omittedSegments: [],
+      warnings: [],
+    };
+  }
+
+  let primaryIdx = 0;
+  for (let i = 1; i < segments.length; i++) {
+    const cur = segments[i];
+    const best = segments[primaryIdx];
+    if (
+      cur.data.length > best.data.length ||
+      (cur.data.length === best.data.length && cur.start_address > best.start_address)
+    ) {
+      primaryIdx = i;
+    }
+  }
+
+  const primary = segments[primaryIdx];
+  const clusterIndices = new Set<number>([primaryIdx]);
+  let clusterMin = primary.start_address;
+  let clusterMaxExcl = primary.start_address + primary.data.length;
+
+  for (let i = 0; i < segments.length; i++) {
+    if (i === primaryIdx) continue;
+    const seg = segments[i];
+    const candMin = Math.min(clusterMin, seg.start_address);
+    const candMax = Math.max(clusterMaxExcl, seg.start_address + seg.data.length);
+    if (candMax - candMin <= maxSpan) {
+      clusterMin = candMin;
+      clusterMaxExcl = candMax;
+      clusterIndices.add(i);
+    }
+  }
+
+  const flat = new Uint8Array(clusterMaxExcl - clusterMin).fill(padByte);
+  for (const idx of clusterIndices) {
+    const seg = segments[idx];
+    flat.set(seg.data, seg.start_address - clusterMin);
+  }
+
+  const omittedSegments: Array<[number, number]> = [];
+  const omittedDesc: string[] = [];
+  for (let i = 0; i < segments.length; i++) {
+    if (clusterIndices.has(i)) continue;
+    const seg = segments[i];
+    omittedSegments.push([seg.start_address >>> 0, seg.data.length]);
+    omittedDesc.push(`${formatU32Hex(seg.start_address)} (${seg.data.length} B)`);
+  }
+
+  const warnings = omittedSegments.length
+    ? [
+        `Sparse firmware span ${addressSpan} B exceeds ${maxSpan} B flat buffer limit; loaded primary contiguous region ${formatU32Hex(clusterMin)}..${formatU32Hex(clusterMaxExcl - 1)} (${flat.length} B) and preserved ${segments.length} total segments (excluded from flat buffer: ${omittedDesc.join(', ')})`,
+      ]
+    : [];
+
+  return {
+    baseAddress: clusterMin >>> 0,
+    data: flat,
+    segments,
+    sparseTruncatedFlat: omittedSegments.length > 0,
+    omittedSegments,
+    warnings,
+  };
+}
+
+interface FlattenSparseResult {
+  base: number | null;
+  bytes: number[];
+  segments: FirmwareSegment[];
+  sparseTruncatedFlat: boolean;
+  omittedSegments: Array<[number, number]>;
+  warnings: string[];
+}
+
+/** Sparse address -> byte map, coalesced via sparse cluster fallback when spanning > 64 MiB. */
 function flattenSparse(
   map: Map<number, number>,
   padByte: number
-): { base: number | null; bytes: number[] } {
-  // An empty map carries no address information at all.
-  if (map.size === 0) return { base: null, bytes: [] };
-  const addrs = Array.from(map.keys());
-  const min = Math.min(...addrs);
-  const max = Math.max(...addrs);
-  const bytes = new Array<number>(max - min + 1).fill(padByte);
-  for (const [addr, b] of map) bytes[addr - min] = b;
-  return { base: min, bytes };
+): { base: number | null } & FlattenSparseResult {
+  if (map.size === 0) {
+    return {
+      base: null,
+      bytes: [],
+      segments: [],
+      sparseTruncatedFlat: false,
+      omittedSegments: [],
+      warnings: [],
+    };
+  }
+  const sorted = Array.from(map.entries()).sort((a, b) => a[0] - b[0]);
+  const chunks: Array<{ addr: number; data: number[] }> = [];
+  let runStart = sorted[0][0];
+  let runBytes: number[] = [sorted[0][1]];
+  for (let i = 1; i < sorted.length; i++) {
+    const [addr, val] = sorted[i];
+    if (addr === runStart + runBytes.length) {
+      runBytes.push(val);
+    } else {
+      chunks.push({ addr: runStart, data: runBytes });
+      runStart = addr;
+      runBytes = [val];
+    }
+  }
+  chunks.push({ addr: runStart, data: runBytes });
+
+  const assembled = assembleSparseChunks(chunks, padByte);
+  return {
+    base: assembled.baseAddress,
+    bytes: Array.from(assembled.data),
+    segments: assembled.segments,
+    sparseTruncatedFlat: assembled.sparseTruncatedFlat,
+    omittedSegments: assembled.omittedSegments,
+    warnings: assembled.warnings,
+  };
 }
 
 /**
@@ -523,8 +710,18 @@ export async function bridgeIngestFirmware(
         entryPoint = ((payload[0] << 24) | (payload[1] << 16) | (payload[2] << 8) | payload[3]) >>> 0;
       }
     }
-    const { base, bytes } = flattenSparse(memory, 0xff);
-    return { format: 'IntelHex', base_address: base, bytes, record_count: recordCount, entry_point: entryPoint };
+    const sparse = flattenSparse(memory, 0xff);
+    return {
+      format: 'IntelHex',
+      base_address: sparse.base,
+      bytes: sparse.bytes,
+      record_count: recordCount,
+      entry_point: entryPoint,
+      segments: sparse.segments,
+      sparse_truncated_flat: sparse.sparseTruncatedFlat,
+      omitted_segments: sparse.omittedSegments,
+      warnings: sparse.warnings,
+    };
   }
 
   // ---------------- S-Record ----------------
@@ -568,8 +765,18 @@ export async function bridgeIngestFirmware(
       break;
     }
   }
-  const { base, bytes } = flattenSparse(memory, 0xff);
-  return { format: 'SRecord', base_address: base, bytes, record_count: recordCount, entry_point: null };
+  const sparse = flattenSparse(memory, 0xff);
+  return {
+    format: 'SRecord',
+    base_address: sparse.base,
+    bytes: sparse.bytes,
+    record_count: recordCount,
+    entry_point: null,
+    segments: sparse.segments,
+    sparse_truncated_flat: sparse.sparseTruncatedFlat,
+    omitted_segments: sparse.omittedSegments,
+    warnings: sparse.warnings,
+  };
 }
 
 /**

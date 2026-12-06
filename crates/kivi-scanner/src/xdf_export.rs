@@ -292,20 +292,36 @@ pub fn blind_v3_to_definitions(
         } else {
             Endian::Big
         };
-        let addr_hex = format!("0x{:X}", t.address);
+        let is_column_major = entry
+            .canonical_identity
+            .as_ref()
+            .map(|c| c.is_column_major)
+            .or_else(|| entry.structure_diagnostics.as_ref().map(|d| d.is_column_major))
+            .unwrap_or(false);
+        let addr_hex = format!("0x{:06X}", t.address);
 
         let (name, category, scaling) = if let Some(cls) =
             entry.classification.as_ref().filter(|c| {
                 crate::map_classifier::is_accepted_classification(c)
                     && c.category != "Unused & Flat"
             }) {
+            let folder_cat = entry
+                .normalized_label
+                .as_ref()
+                .map(|l| l.folder_group.clone())
+                .unwrap_or_else(|| {
+                    let c = cls.category.trim();
+                    if c.is_empty() {
+                        "Auto-Detected / Unknown".to_string()
+                    } else if c.starts_with("Auto-Detected") {
+                        c.to_string()
+                    } else {
+                        format!("Auto-Detected / {c}")
+                    }
+                });
             (
                 format!("{} ({addr_hex})", cls.role_name),
-                if cls.category.trim().is_empty() {
-                    "Auto-Detected".to_string()
-                } else {
-                    cls.category.clone()
-                },
+                folder_cat,
                 Scaling {
                     equation: if cls.equation.trim().is_empty() {
                         "X".to_string()
@@ -322,15 +338,18 @@ pub fn blind_v3_to_definitions(
             } else {
                 t.suggested_scaling.equation.clone()
             };
+            let cat = if t.is_flat {
+                "Auto-Detected / Unused & Flat".to_string()
+            } else if let Some(nl) = entry.normalized_label.as_ref() {
+                nl.folder_group.clone()
+            } else if t.is_curve || t.rows <= 1 {
+                "Auto-Detected / 1D Curves".to_string()
+            } else {
+                "Auto-Detected / 2D Tables".to_string()
+            };
             (
                 t.label.clone(),
-                if t.is_flat {
-                    "Unused & Flat".to_string()
-                } else if t.is_curve || t.rows <= 1 {
-                    "Auto-Detected / 1D Curves".to_string()
-                } else {
-                    "Auto-Detected / 2D Tables".to_string()
-                },
+                cat,
                 Scaling {
                     equation: eq,
                     unit: t.suggested_scaling.unit.clone(),
@@ -339,8 +358,21 @@ pub fn blind_v3_to_definitions(
             )
         };
 
+        let stable_id = crate::map_identity::canonical_workspace_map_id(
+            t.address,
+            t.rows.max(1),
+            t.cols.max(1),
+            t.cell_bits,
+            t.is_signed,
+            t.is_float,
+            t.little_endian,
+            is_column_major,
+            t.major_stride_bits,
+            t.minor_stride_bits,
+        );
+
         defs.maps.push(MapDef {
-            id: format!("v3_tbl_{idx}_{:x}", t.address),
+            id: stable_id,
             name,
             category,
             address: t.address,
@@ -348,6 +380,7 @@ pub fn blind_v3_to_definitions(
             cols: t.cols.max(1),
             dtype,
             endian,
+            column_major: is_column_major,
             major_stride_bits: t.major_stride_bits,
             minor_stride_bits: t.minor_stride_bits,
             scaling,
@@ -373,9 +406,9 @@ pub fn blind_v3_to_definitions(
             format!("X * {:.6}", factor)
         };
         defs.constants.push(ConstantDef {
-            id: format!("v3_lim_{idx}_{:x}", lim.address),
-            name: format!("{} (0x{:X})", lim.limiter_type, lim.address),
-            category: "Limiters & Protection".to_string(),
+            id: format!("blind_v3_lim_{:06x}", lim.address),
+            name: format!("{} (0x{:06X})", lim.limiter_type, lim.address),
+            category: "Auto-Detected / Limiters & Protection".to_string(),
             address: lim.address,
             dtype: DType::U16,
             endian: Endian::Little,
@@ -386,6 +419,7 @@ pub fn blind_v3_to_definitions(
             },
             description: format!("Estimated {:.0} RPM", lim.converted_rpm),
             unique_id: Some(format!("0x{:X}", 0x900 + idx)),
+            origin: Some("blind_v3".to_string()),
             ..Default::default()
         });
     }
@@ -396,19 +430,17 @@ pub fn blind_v3_to_definitions(
             continue;
         };
         for entry in tbl.entries.iter().take(32) {
+            let sw_addr = sw_off + entry.index;
             defs.flags.push(FlagDef {
-                id: format!("v3_dtc_{flag_idx}_{:x}", sw_off + entry.index),
-                name: format!(
-                    "DTC {} Switch (0x{:X})",
-                    entry.formatted_code,
-                    sw_off + entry.index
-                ),
-                category: "Diagnostics / DTC".to_string(),
-                address: sw_off + entry.index,
+                id: format!("blind_v3_dtc_{:06x}", sw_addr),
+                name: format!("DTC {} Switch (0x{:06X})", entry.formatted_code, sw_addr),
+                category: "Auto-Detected / Diagnostics & DTC".to_string(),
+                address: sw_addr,
                 dtype: DType::U8,
                 endian: Endian::Little,
                 mask: 0xFF,
                 unique_id: Some(format!("0x{:X}", 0xB00 + flag_idx)),
+                origin: Some("blind_v3".to_string()),
                 ..Default::default()
             });
             flag_idx += 1;
@@ -514,6 +546,8 @@ mod tests {
             }),
             confirmation: None,
             structure_diagnostics: None,
+            canonical_identity: None,
+            normalized_label: None,
         }];
         let limiters = vec![BlindV3Limiter {
             address: 0x2000,

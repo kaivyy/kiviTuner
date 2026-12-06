@@ -10,8 +10,8 @@ use rayon::prelude::*;
 
 use super::axes::{axis_linearity, read_f32, read_i16, read_u16};
 use super::gates::{
-    gearys_c_2d, max_adj_diff_over_range, mean_delta_over_sd, passes_hard_filters_f64,
-    stripe_penalty_u64,
+    gearys_c_flat, max_adj_diff_over_range_flat, mean_delta_over_sd_flat,
+    passes_hard_filters_f64, stripe_penalty_u64,
 };
 use super::prefix::F32PrefixIndex;
 use super::{AxisDirection, BlindV2Axis, BlindV2Candidate, BlindV2Options, DiscoveryStatus};
@@ -133,24 +133,23 @@ pub(super) fn try_decode_z_surface(rom: &[u8], spec: ZSurfaceSpec) -> Option<Dec
         return None;
     }
 
-    let mut grid = Vec::with_capacity(rows);
-    for r in 0..rows {
-        grid.push(flat[r * cols..(r + 1) * cols].to_vec());
-    }
-    let mdsd = mean_delta_over_sd(&grid);
+    let mdsd = mean_delta_over_sd_flat(&flat, rows, cols, sd);
     if !mdsd.is_finite() || mdsd >= 0.48 {
         return None;
     }
-    if rows >= 3 && cols >= 3 && max_adj_diff_over_range(&grid) > 0.70 {
+    if rows >= 3 && cols >= 3 && max_adj_diff_over_range_flat(&flat, rows, cols) > 0.70 {
         return None;
     }
-    let gc = gearys_c_2d(&grid);
+    let gc = gearys_c_flat(&flat, rows, cols);
     let max_gc = if elem_bytes == 1 { 0.30 } else { 0.34 };
     if !gc.is_finite() || gc >= max_gc {
         return None;
     }
     if elem_bytes <= 2 && !is_signed {
         let bw = if elem_bytes == 1 { BitWidth::Bits8 } else { BitWidth::Bits16 };
+        let grid: Vec<Vec<f64>> = (0..rows)
+            .map(|r| flat[r * cols..(r + 1) * cols].to_vec())
+            .collect();
         if !GridFilter::default().admits(&grid, bw) {
             return None;
         }

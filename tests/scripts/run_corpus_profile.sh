@@ -124,8 +124,12 @@ if [[ "$PROFILE" == "A" ]]; then
 elif [[ "$PROFILE" == "B" ]]; then
   echo "=== PROFILE B: FULL OFFLINE CORPUS (Read-Only \$ECU_MASTER_DB) ==="
   verify_sample_fixtures
-  if [[ ! -d "$ECU_DB" ]]; then
-    echo "NOT_RUN_EXTERNAL_CORPUS: External corpus directory missing at $ECU_DB — Profile B external benchmarks skipped."
+  if [[ -n "$ECU_DB" && ! -d "$ECU_DB" ]]; then
+    echo "BLOCKED_ENVIRONMENT: ECU_MASTER_DB is set to '$ECU_DB' which does not exist or is not a directory." >&2
+    exit 2
+  fi
+  if [[ -z "$ECU_DB" || ! -d "$ECU_DB" ]]; then
+    echo "NOT_RUN_EXTERNAL_CORPUS: External corpus directory missing at '${ECU_DB:-<unset>}' — Profile B external benchmarks skipped."
     if [[ "$REQUIRE_CORPUS" -eq 1 ]]; then
       exit 2
     fi
@@ -147,6 +151,10 @@ elif [[ "$PROFILE" == "C" ]]; then
   verify_sample_fixtures
   verify_seed_key_safety_invariants
   ECU_MASTER_DB="$ECU_DB" bash tests/scripts/run_serial_ci_suite.sh
+  if [[ -n "$ECU_DB" && ! -d "$ECU_DB" ]]; then
+    echo "BLOCKED_ENVIRONMENT: ECU_MASTER_DB is set to '$ECU_DB' which does not exist or is not a directory." >&2
+    exit 2
+  fi
   if [[ -d "$ECU_DB" ]]; then
     if [[ -d "$ECU_DB/.git" ]]; then
       CORPUS_DIRTY="$(git -C "$ECU_DB" status -uno --short || true)"

@@ -1,3 +1,5 @@
+import { TUTORIAL_CHAPTERS_EN, type HowToUseLanguage } from './howToUseI18n.ts';
+
 /**
  * Structured workflow guide chapters and search/navigation helpers for the
  * interactive "How to Use kiviTuner" tutorial window.
@@ -62,7 +64,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       {
         pin: 1,
         label: 'Menu Bar, Checksum & Update Pill',
-        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.8.',
+        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.9.',
       },
       {
         pin: 2,
@@ -88,40 +90,41 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     id: 'explorer',
     index: 2,
     shortTitle: 'Map Explorer',
-    title: 'Folder Map Explorer, Filter Boolean, Visibility & Coupled Maps',
-    subtitle: 'Cari dengan operator boolean, saring Visibility Level 0-10, pantau ikon Read-Only Lock, Coupled Maps, dan Candidate Regions.',
-    menuPath: 'Sidebar Kiri (Map Explorer) / Inspector -> Coupled Maps & Project Versions',
-    figureCaption: 'Sidebar Map Explorer dengan filter boolean/prefix, filter Visibility Level, folder lipat bertingkat, dan Candidate Regions.',
+    title: 'Map Explorer Simple & Advanced, Popover Filter, Rekonsiliasi & Coupled Maps',
+    subtitle: 'Cari peta dengan mudah di mode Simple, buka Filter terstruktur, atau aktifkan kueri Adv, kelola konflik sumber di Inspector, dan navigasi dengan keyboard.',
+    menuPath: 'Sidebar Kiri (Map Explorer -> Filters / Simple|Adv) / Inspector -> Sources & Conflicts',
+    figureCaption: 'Sidebar Map Explorer dengan tombol Filters, mode Simple/Adv, status kanonik, folder lipat bertingkat, dan Candidate Regions.',
     figureAriaLabel:
-      'Ilustrasi Map Explorer menampilkan kolom pencarian boolean, filter dimensi, filter vislevel, ikon gembok Read-Only, pohon folder peta, dan Candidate Regions.',
+      'Ilustrasi Map Explorer menampilkan pencarian pemula, tombol Filters, toggle Simple/Adv, ikon gembok Read-Only, pohon folder peta, dan Candidate Regions.',
     shortcuts: [
       { keys: ['Ctrl', 'F'], action: 'Jalankan Heuristic Map Scanner' },
+      { keys: ['Up', 'Down'], action: 'Navigasi pohon peta (Enter membuka peta)' },
     ],
     callouts: [
       {
         pin: 1,
-        label: 'Cari Boolean, Filter Sumber & Visibility',
-        detail: 'Mendukung kueri AND, OR, NOT, tanda minus (-term), kutip frasa, prefix cat:, kind:, unit:, addr:, filter sumber (All / Defs / Blind / Custom + Unload Defs), dimensi 2D/1D/1x1, dan Visibility Level (All / <=Lv / =Lv 0-10).',
+        label: 'Mode Simple/Adv & Popover Filters',
+        detail: 'Default Simple bebas jargon dengan kotak cari dan tombol Filters (Sumber All/Defs/Blind/Custom, Dimensi 2D/1D/1x1, Status Conflicts/Stale/Modified/Verified, serta Visibility Level 0-10). Mode Adv mengaktifkan bantuan kueri AND/OR/NOT dan prefiks cat:/kind:/unit:/addr:/source:/status:.',
       },
       {
         pin: 2,
-        label: 'Ikon Read-Only Lock, Verify & Def Signature',
-        detail: 'Menandai parameter terkunci (baseflags 0x02) dengan ikon gembok, menampilkan status Verify Definitions Against ROM, dan Def Signature ROM.',
+        label: 'Rekonsiliasi Multi-Sumber & Inspector Sources & Conflicts',
+        detail: 'Definisi XDF/A2L/DAMOS/XML/.kivi.json dan Blind V3 direkonsiliasi ke Canonical Key tunggal. Klik peta untuk melihat semua sumber, status Stale revisi, tombol Re-verify Workspace, dan tombol resolusi konflik di panel Inspector.',
       },
       {
         pin: 3,
-        label: 'Multi-ROM Compare, Coupled Maps & Candidate Regions',
-        detail: 'Bandingkan 2 hingga 4 tab ROM lewat Compare Multi-ROM, tautkan peta Master-Slave di Inspector -> Coupled Maps, atau promosikan Candidate Regions ke peta baru.',
+        label: 'Blind Auto V3, Review Manual & Candidate Regions',
+        detail: 'Jalankan Auto-Scan V3 di Scanner dock, kelola review Confirm/Reject manual per SHA-256 ROM, latih aturan kustom, ekspor .xdf/.ols/.kivi.json, atau bandingkan 2-4 ROM via Compare Multi-ROM.',
       },
     ],
     steps: [
-      'Ketik pencarian langsung atau sintaks boolean (contoh: (fuel OR ign) NOT idle unit:deg) untuk menyaring folder Map Explorer seketika.',
-      'Pilih filter Visibility (All / <=Lv / =Lv) untuk menyembunyikan parameter tingkat lanjut atau menyaring level visibilitas 0-10.',
-      'Klik ikon pensil pada peta (Map Properties) untuk mengatur Unique ID, Visibility Level, Fine/Coarse Step, Value Lookup Ref ID, Read-Only, dan Disable Arbitrary Input.',
-      'Buka Inspector untuk menautkan Coupled Maps paralel, membuat Project Version snapshot (.kiviproj), atau menekan Compare Multi-ROM bila 2-4 ROM terbuka.',
+      'Gunakan mode Simple bawaan untuk mencari nama peta/folder/offset 0x, atau klik Filters guna menyaring Sumber, Dimensi (2D/1D/1x1), Status (Conflicts/Stale/Modified), dan Visibility Level (0-10).',
+      'Aktifkan toggle Simple -> Adv saat memerlukan kueri presisi seperti kind:2d AND cat:fuel atau status:conflict unit:deg.',
+      'Jika ada lencana Conflict atau Stale Check, buka panel Inspector -> Sources & Conflicts untuk menyalin Canonical Key, menjalankan Re-verify Workspace, atau memilih sumber aktif secara eksplisit.',
+      'Gunakan tombol Arrow + Enter di pohon Map Explorer untuk menelusuri peta cepat, sorot baris untuk ikon Split/Properties/Hapus, atau klik Unload untuk melepas definisi sambil mempertahankan ROM serta peta Blind/Custom.',
     ],
-    tip: 'Klik ikon Split pada item peta di Explorer untuk menaruh peta pembanding independen di panel kedua; item Read-Only tetap aman untuk disalin tetapi terkunci dari modifikasi.',
-    keywords: ['explorer', 'folder', 'filter', 'boolean', 'and', 'or', 'not', 'vislevel', 'visibility', 'readonly', 'lock', '2d', '1d', '1x1', 'candidate', 'potential maps', 'kategori', 'xdf', 'bulk edit', 'coupled', 'multi-rom', 'kiviproj'],
+    tip: 'Mengedit byte ROM atau sumbu secara otomatis menandai stamp verifikasi peta terdampak sebagai Stale agar pemeriksaan lama tidak menyesatkan; klik Split di baris hover untuk membandingkan dua peta berdampingan.',
+    keywords: ['explorer', 'folder', 'filter', 'filters', 'simple', 'advanced', 'boolean', 'and', 'or', 'not', 'vislevel', 'visibility', 'readonly', 'lock', '2d', '1d', '1x1', 'candidate', 'potential maps', 'kategori', 'xdf', 'conflict', 'stale', 'canonical', 'reconcile', 'coupled', 'multi-rom', 'kiviproj', 'blind v3', 'unload', 'provenance'],
   },
   {
     id: 'tables',
@@ -290,10 +293,10 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       'Buka Reverse Engineer -> Binary Diff Engine -> Open Diff Modal / Compare Against Reference ROM (Ctrl+B) untuk memilih file pembanding, atau pilih Compare Open ROM Tabs (Multi-ROM) bila 2-4 dokumen ROM terbuka.',
       'Buka Calibration Workbench -> Auto Checksums, jalankan Auto-Detect All OEM (55) atau Auto-Detect Moto, periksa tier coverage (Full / Partial / Experimental) dan catatan RSA/TPROT.',
       'Untuk ROM khusus, gunakan panel External Checksum Plugins (scan statis PE32 + CLI JSON), Custom JSON Checksum Plugin, Blind Checksum Sweep, XDF <XDFCHECKSUM>, Merger BIN parsial, maupun ekspor ECU XML yang aman karakter.',
-      'Saat memilih File -> Save As... (Ctrl+Shift+S), Export Checksum Modal memverifikasi integritas ROM terlebih dahulu dengan opsi Verify Checksum, Fix Checksum & Export, atau Export Tanpa Perbaiki.',
+      'Saat memilih File -> Save As... (Ctrl+Shift+S), Export Checksum Modal memverifikasi integritas ROM terlebih dahulu, sementara Calibration Workbench menyediakan Similarity, Check Stock Registry, serta emulator Ostrich 2.0 (khusus soket SRAM, bukan OBD/J2534).',
     ],
     tip: 'Plugin DLL terkompresi UPX atau yang mengunci otentikasi host tidak pernah di-bypass; selalu utamakan engine native kiviTuner atau CLI JSON lintas-OS agar aman saat menyimpan dan flashing.',
-    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '55 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'plugin', 'dev023', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom'],
+    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '55 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'plugin', 'dev023', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom', 'ostrich', 'similarity'],
   },
   {
     id: 'telemetry-ecu',
@@ -403,6 +406,11 @@ export function filterTutorialChapters(
       .toLowerCase();
     return tokens.every((tok) => haystack.includes(tok));
   });
+}
+
+/** Returns all 8 workflow guide chapters in the selected language. */
+export function getTutorialChapters(lang: HowToUseLanguage): readonly TutorialChapter[] {
+  return lang === 'id' ? TUTORIAL_CHAPTERS : TUTORIAL_CHAPTERS_EN;
 }
 
 /** Resolves previous or next chapter ID within the provided ordered list. */

@@ -13,6 +13,8 @@ import {
   decodeHexOrSrecLocal,
   sniffFileKindLocal,
 } from '../../lib/smartImport.ts';
+import { bridgeIngestFirmware } from '../../lib/bridge/romMathBridge.ts';
+import { readFileSync } from 'node:fs';
 
 function buildSmoothRom(size = 8192, baseOffset = 0x200, axisOffset = 0x1000): Uint8Array {
   const rom = new Uint8Array(size);
@@ -234,4 +236,54 @@ test('memoryMapLocal aligns mapSpansFromDefs stride math, region labels, and Sup
   }
   const shMap = analyzeRomMemoryMapLocal(shRom, []);
   assert.equal(shMap.arch, 'super_h');
+});
+
+function buildIhexRecord(recType: number, offset: number, data: number[]): string {
+  const bytes = [data.length & 0xff, (offset >> 8) & 0xff, offset & 0xff, recType & 0xff, ...data];
+  const sum = bytes.reduce((acc, b) => (acc + b) & 0xff, 0);
+  const cks = (-sum) & 0xff;
+  return `:${[...bytes, cks].map((b) => b.toString(16).toUpperCase().padStart(2, '0')).join('')}`;
+}
+
+test('sniffFileKindLocal recognizes <ecus><ecu_struct> XML and handles sparse >64 MiB HEX fallback with warnings', async () => {
+  const enc = new TextEncoder();
+  const ecuXml = '<ecus>\n  <ecu_struct id="TEST">\n    <map name="Fuel" />\n  </ecu_struct>\n</ecus>';
+  const xmlSniff = sniffFileKindLocal('mislabeled.txt', enc.encode(ecuXml));
+  assert.equal(xmlSniff.kind, 'ecu_xml');
+  assert.equal(xmlSniff.confidence, 0.97);
+
+  // Sparse multi-segment Intel HEX spanning >64 MiB (1-byte header @ 0x00000000 + 4-byte primary @ 0x80000000)
+  const sparseHex = [
+    buildIhexRecord(0x04, 0, [0x00, 0x00]),
+    buildIhexRecord(0x00, 0, [0xaa]),
+    buildIhexRecord(0x04, 0, [0x80, 0x00]),
+    buildIhexRecord(0x00, 0, [0x11, 0x22, 0x33, 0x44]),
+    ':00000001FF',
+  ].join('\n');
+  const rawBytes = enc.encode(sparseHex);
+
+  const decoded = decodeHexOrSrecLocal(rawBytes);
+  assert.equal(decoded.baseAddress, 0x80000000);
+  assert.deepEqual(Array.from(decoded.data), [0x11, 0x22, 0x33, 0x44]);
+  assert.ok(decoded.warnings.length >= 1);
+  assert.match(decoded.warnings[0], /0x00000000/);
+
+  const batchOut = await bridgeImportFilesBatchSmart([{ file_name: 'tricore_sparse.hex', bytes: rawBytes }]);
+  assert.equal(batchOut.loaded_rom, true);
+  assert.equal(batchOut.errors.length, 0);
+  assert.ok(batchOut.warnings.some((w) => w.includes('0x00000000')));
+
+  const fw = await bridgeIngestFirmware(rawBytes);
+  assert.ok(fw);
+  assert.equal(fw.format, 'IntelHex');
+  assert.equal(fw.base_address, 0x80000000);
+  assert.deepEqual(fw.bytes, [0x11, 0x22, 0x33, 0x44]);
+  assert.equal(fw.sparse_truncated_flat, true);
+  assert.equal(fw.segments?.length, 2);
+  assert.deepEqual(fw.omitted_segments, [[0, 1]]);
+  assert.ok((fw.warnings?.length ?? 0) >= 1);
+
+  // Ensure useAppDocumentActions surfaces multiple unique warnings rather than dropping warnings[1..]
+  const docActionsSrc = readFileSync('src/hooks/useAppDocumentActions.ts', 'utf8');
+  assert.match(docActionsSrc, /uniqueWarnings\.join\(/);
 });

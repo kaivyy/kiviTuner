@@ -4,7 +4,13 @@ use kivi_scanner::similar_maps::{
     transfer_map_delta, DeltaTransferMode, SimilarMapOptions, SimilarMapSpec,
 };
 
-const DB: &str = "/root/ecu_master_database";
+fn db_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_dir())
+}
 
 fn write_u16_le_table(rom: &mut [u8], addr: usize, rows: usize, cols: usize, vals: &[u16]) {
     assert_eq!(vals.len(), rows * cols);
@@ -127,12 +133,15 @@ fn migrates_shifted_map_across_roms_and_transfers_deltas() {
 
 #[test]
 fn real_suzuki_cross_revision_map_migration_achieves_high_correlation() {
-    let rom_nc0_path = format!("{DB}/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin");
-    let rom_jb0_path = format!("{DB}/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin");
-    let xdf_nc0_path = format!("{DB}/01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf");
-    if !std::path::Path::new(&rom_nc0_path).exists()
-        || !std::path::Path::new(&rom_jb0_path).exists()
-        || !std::path::Path::new(&xdf_nc0_path).exists()
+    let Some(db) = db_root() else {
+        return;
+    };
+    let rom_nc0_path = db.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.bin");
+    let rom_jb0_path = db.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSJB0.bin");
+    let xdf_nc0_path = db.join("01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/5JCZSNC0.xdf");
+    if !rom_nc0_path.exists()
+        || !rom_jb0_path.exists()
+        || !xdf_nc0_path.exists()
     {
         return;
     }

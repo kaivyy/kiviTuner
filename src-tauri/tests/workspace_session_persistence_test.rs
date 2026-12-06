@@ -449,6 +449,24 @@ fn granular_undo_redo_and_blind_reviews_persist_across_restart_and_kiviproj_with
         sha_before_review,
         "confirming a candidate must never mutate ROM bytes"
     );
+    // Stale expected_rom_sha256 from a different ROM scan must fail closed
+    let stale_err = set_blind_candidate_review_status_inner(
+        &SetBlindCandidateReviewInput {
+            address: 0x400,
+            rows: 8,
+            cols: 8,
+            cell_bits: 16,
+            little_endian: true,
+            is_signed: false,
+            is_float: false,
+            decision: Some(BlindCandidateReviewDecision::Rejected),
+            note: None,
+            expected_rom_sha256: Some("0".repeat(64)),
+        },
+        &src_state,
+    )
+    .expect_err("stale expected_rom_sha256 must fail closed");
+    assert!(stale_err.contains("Active ROM changed"));
 
     set_blind_candidate_review_status_inner(
         &SetBlindCandidateReviewInput {
@@ -500,6 +518,14 @@ fn granular_undo_redo_and_blind_reviews_persist_across_restart_and_kiviproj_with
     assert_eq!(imported.session.undo.undo_count, 2);
     assert_eq!(imported.session.undo.redo_count, 1);
     assert_eq!(get_blind_candidate_reviews_inner(&proj_state).unwrap().len(), 2);
+    // Unrelated ROM edit on imported project still preserves baseline-keyed reviews across re-scan
+    patch_rom_bytes_inner(
+        &[ByteWriteInput { offset: 0x350, bytes: vec![0x77] }],
+        Some("Step 3b Auxiliary"),
+        &proj_state,
+    )
+    .expect("patch aux");
+    assert_eq!(get_blind_candidate_reviews_inner(&proj_state).unwrap().len(), 2);
 
     // 3. Corrupted undo_history & foreign review record in history.json degrade gracefully to baseline diff
     let raw_hist = std::fs::read_to_string(session_dir.join("history.json")).expect("read history");
@@ -534,4 +560,131 @@ fn granular_undo_redo_and_blind_reviews_persist_across_restart_and_kiviproj_with
     );
 
     let _ = std::fs::remove_dir_all(&session_dir);
+}
+
+#[test]
+fn multi_tab_blind_reviews_switch_and_persist_independently() {
+    use kivi_scanner::blind_v3::BlindCandidateReviewDecision;
+    use kivi_scanner::confidence_provenance::EvidenceOrigin;
+    use kivituner::commands::{
+        get_blind_candidate_reviews_inner, set_blind_candidate_review_status_inner,
+        switch_rom_document_inner, SetBlindCandidateReviewInput,
+    };
+
+    let session_dir = temp_dir("multi_tab_blind_reviews");
+    let src_state = AppState::default();
+
+    let sum_a = open_rom_document_bytes_inner(
+        None,
+        Some("ecu_a.bin"),
+        None,
+        &vec![0x12u8; 4096],
+        &src_state,
+    )
+    .expect("open doc A");
+    let doc_a = sum_a.active_doc_id.expect("doc A id");
+    set_blind_candidate_review_status_inner(
+        &SetBlindCandidateReviewInput {
+            address: 0x200,
+            rows: 4,
+            cols: 4,
+            cell_bits: 16,
+            little_endian: true,
+            is_signed: false,
+            is_float: false,
+            decision: Some(BlindCandidateReviewDecision::Confirmed),
+            note: Some("Doc A fuel map".to_string()),
+            expected_rom_sha256: None,
+        },
+        &src_state,
+    )
+    .expect("review doc A");
+
+    let sum_b = open_rom_document_bytes_inner(
+        None,
+        Some("ecu_b.bin"),
+        None,
+        &vec![0x34u8; 4096],
+        &src_state,
+    )
+    .expect("open doc B");
+    let doc_b = sum_b.active_doc_id.expect("doc B id");
+    assert!(
+        get_blind_candidate_reviews_inner(&src_state).unwrap().is_empty(),
+        "opening new tab must not inherit previous document reviews"
+    );
+    set_blind_candidate_review_status_inner(
+        &SetBlindCandidateReviewInput {
+            address: 0x600,
+            rows: 6,
+            cols: 6,
+            cell_bits: 8,
+            little_endian: false,
+            is_signed: false,
+            is_float: false,
+            decision: Some(BlindCandidateReviewDecision::Rejected),
+            note: Some("Doc B rejected table".to_string()),
+            expected_rom_sha256: None,
+        },
+        &src_state,
+    )
+    .expect("review doc B");
+
+    switch_rom_document_inner(&doc_a, &src_state).expect("switch to A");
+    let revs_a = get_blind_candidate_reviews_inner(&src_state).unwrap();
+    assert_eq!(revs_a.len(), 1);
+    assert_eq!(revs_a[0].address, 0x200);
+    assert_eq!(revs_a[0].origin, EvidenceOrigin::ManualReviewed);
+
+    save_workspace_session_in_dir(&src_state, None, &session_dir).expect("save session");
+
+    let dst_state = AppState::default();
+    restore_workspace_session_in_dir(&dst_state, &session_dir)
+        .expect("restore ok")
+        .expect("some");
+    let restored_a = get_blind_candidate_reviews_inner(&dst_state).unwrap();
+    assert_eq!(restored_a.len(), 1);
+    assert_eq!(restored_a[0].address, 0x200);
+
+    switch_rom_document_inner(&doc_b, &dst_state).expect("switch to B after restart");
+    let restored_b = get_blind_candidate_reviews_inner(&dst_state).unwrap();
+    assert_eq!(restored_b.len(), 1);
+    assert_eq!(restored_b[0].address, 0x600);
+    assert_eq!(
+        restored_b[0].decision,
+        BlindCandidateReviewDecision::Rejected
+    );
+
+    let _ = std::fs::remove_dir_all(&session_dir);
+}
+
+#[test]
+fn legacy_kiviproj_v1_without_blind_reviews_or_extended_fields_imports_cleanly() {
+    use kivituner::commands::{
+        export_kiviproj_bundle_inner, get_blind_candidate_reviews_inner,
+        import_kiviproj_bundle_inner, save_bin_data_inner,
+    };
+
+    let rom_bytes = vec![0x42u8; 512];
+    let src = AppState::default();
+    open_rom_document_bytes_inner(None, Some("LegacyV1_Project.bin"), None, &rom_bytes, &src)
+        .expect("open rom");
+    let raw_bundle = export_kiviproj_bundle_inner(Some("LegacyV1_Project"), Vec::new(), &src)
+        .expect("export kiviproj");
+
+    let mut json_val: serde_json::Value = serde_json::from_str(&raw_bundle).expect("parse kiviproj");
+    if let Some(obj) = json_val.as_object_mut() {
+        obj.remove("blind_reviews");
+        obj.remove("xdf_details");
+        obj.remove("coupled_links");
+        obj.remove("undo_history");
+    }
+    let legacy_json = serde_json::to_string(&json_val).expect("serialize legacy v1 json");
+
+    let state = AppState::default();
+    let outcome = import_kiviproj_bundle_inner(&legacy_json, &state)
+        .expect("legacy v1 kiviproj without blind_reviews must import cleanly");
+    assert!(outcome.blind_reviews.is_empty());
+    assert!(get_blind_candidate_reviews_inner(&state).unwrap().is_empty());
+    assert_eq!(save_bin_data_inner(&state).unwrap(), rom_bytes);
 }

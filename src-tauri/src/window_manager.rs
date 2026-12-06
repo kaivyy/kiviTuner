@@ -163,6 +163,53 @@ pub fn normalize_window_dimensions(spec: &ToolWindowSpec) -> (f64, f64, f64, f64
     (width, height, min_w, min_h)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LogicalWorkArea {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Clamps `(width, height)` inside `workarea` (respecting `min_w`/`min_h`) and centers `(x, y)` within it.
+pub fn clamp_window_geometry_to_workarea(
+    workarea: LogicalWorkArea,
+    width: f64,
+    height: f64,
+    min_w: f64,
+    min_h: f64,
+) -> (f64, f64, f64, f64) {
+    let margin = 16.0;
+    let avail_w = (workarea.width - margin).max(HARD_MIN_WIDTH);
+    let avail_h = (workarea.height - margin).max(HARD_MIN_HEIGHT);
+    let clamped_w = width.clamp(min_w.min(avail_w), avail_w);
+    let clamped_h = height.clamp(min_h.min(avail_h), avail_h);
+    let x = workarea.x + ((workarea.width - clamped_w) * 0.5).max(0.0);
+    let y = workarea.y + ((workarea.height - clamped_h) * 0.5).max(0.0);
+    (x.round(), y.round(), clamped_w.round(), clamped_h.round())
+}
+
+fn resolve_centered_workarea_geometry(
+    app: &AppHandle,
+    width: f64,
+    height: f64,
+    min_w: f64,
+    min_h: f64,
+) -> Option<(f64, f64, f64, f64)> {
+    let monitor = app.primary_monitor().ok().flatten()?;
+    let scale = monitor.scale_factor().max(1.0);
+    let wa = monitor.work_area();
+    let logical = LogicalWorkArea {
+        x: (wa.position.x as f64) / scale,
+        y: (wa.position.y as f64) / scale,
+        width: (wa.size.width as f64) / scale,
+        height: (wa.size.height as f64) / scale,
+    };
+    Some(clamp_window_geometry_to_workarea(
+        logical, width, height, min_w, min_h,
+    ))
+}
+
 /// Opens a separate frameless OS window for `spec.tool_id`, or focuses the
 /// existing window if already open. Async dispatch keeps Windows WebView2 COM STA free.
 #[tauri::command]
@@ -185,7 +232,7 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
         spec.title.trim().to_string()
     };
 
-    let created = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
         .title(&title)
         .decorations(false)
         .transparent(true)
@@ -193,10 +240,18 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
         .shadow(false)
         .resizable(true)
         .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
-        .inner_size(width, height)
         .min_inner_size(min_w, min_h)
-        .always_on_top(spec.always_on_top.unwrap_or(false))
-        .center()
+        .always_on_top(spec.always_on_top.unwrap_or(false));
+
+    builder = if let Some((x, y, clamped_w, clamped_h)) =
+        resolve_centered_workarea_geometry(&app, width, height, min_w, min_h)
+    {
+        builder.inner_size(clamped_w, clamped_h).position(x, y)
+    } else {
+        builder.inner_size(width, height).center()
+    };
+
+    let created = builder
         .build()
         .map_err(|e| format!("failed to create window '{label}': {e}"))?;
 
@@ -301,7 +356,7 @@ pub async fn open_workspace_tab_window(
         }
     }
 
-    let created = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
+    let mut builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(route.into()))
         .title(&clean_title)
         .decorations(false)
         .transparent(true)
@@ -309,9 +364,17 @@ pub async fn open_workspace_tab_window(
         .shadow(false)
         .resizable(true)
         .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
-        .inner_size(width, height)
-        .min_inner_size(min_w, min_h)
-        .center()
+        .min_inner_size(min_w, min_h);
+
+    builder = if let Some((x, y, clamped_w, clamped_h)) =
+        resolve_centered_workarea_geometry(&app, width, height, min_w, min_h)
+    {
+        builder.inner_size(clamped_w, clamped_h).position(x, y)
+    } else {
+        builder.inner_size(width, height).center()
+    };
+
+    let created = builder
         .build()
         .map_err(|e| format!("failed to create tab window '{label}': {e}"))?;
 
@@ -430,5 +493,28 @@ mod tests {
     fn encode_query_component_escapes_reserved_bytes() {
         assert_eq!(encode_query_component("Main Fuel VE (3D)"), "Main%20Fuel%20VE%20%283D%29");
         assert_eq!(encode_query_component("map:fuel_1"), "map%3Afuel_1");
+    }
+
+    #[test]
+    fn clamp_window_geometry_respects_compact_and_negative_origin_monitors() {
+        let hd_laptop = LogicalWorkArea {
+            x: 0.0,
+            y: 0.0,
+            width: 1366.0,
+            height: 728.0,
+        };
+        let (x, y, w, h) = clamp_window_geometry_to_workarea(hd_laptop, 1600.0, 900.0, 520.0, 440.0);
+        assert_eq!((w, h), (1350.0, 712.0));
+        assert_eq!((x, y), (8.0, 8.0));
+
+        let left_monitor = LogicalWorkArea {
+            x: -1920.0,
+            y: 40.0,
+            width: 1920.0,
+            height: 1040.0,
+        };
+        let (lx, ly, lw, lh) = clamp_window_geometry_to_workarea(left_monitor, 860.0, 620.0, 420.0, 340.0);
+        assert_eq!((lw, lh), (860.0, 620.0));
+        assert_eq!((lx, ly), (-1390.0, 250.0));
     }
 }

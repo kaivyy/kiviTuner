@@ -15,8 +15,8 @@ pub use patching::{
     revert_map_cells_to_original_inner, MAX_REVERT_CELLS,
 };
 pub(crate) use session::{
-    apply_repaired_slice_if_unchanged, build_session_summary_locked, compute_diff_patches,
-    mutate_active_rom_with_undo,
+    apply_repaired_slice_if_unchanged, attach_baseline_sha, build_session_summary_locked,
+    compute_diff_patches, mutate_active_rom_with_undo,
 };
 pub use session::{
     build_waveform_buckets_bytes, close_rom_document_inner, extract_map_from_document_inner,

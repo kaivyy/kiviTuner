@@ -440,9 +440,51 @@ def extract_explicit_def_header(path: Path, fmt: str) -> dict[str, Any]:
     return out
 
 
+def _extract_md_link_or_path(cell: str, subdir: str) -> str:
+    m = re.search(r"\]\(([^)]+)\)", cell)
+    if m:
+        return m.group(1).strip()
+    name = cell.strip().strip("`")
+    if "/" in name:
+        return name
+    sub = subdir.strip().strip("`").strip("/")
+    return f"{sub}/{name}" if sub else name
+
+
+def get_git_corpus_revision(corpus_root: Path) -> dict[str, Any]:
+    git_dir = corpus_root / ".git"
+    if not git_dir.exists():
+        return {"vcs": "none", "git_head": None, "git_branch": None, "git_dirty": None}
+    import subprocess
+
+    def run_git(*git_args: str) -> str:
+        try:
+            cp = subprocess.run(
+                ["git", "-C", str(corpus_root), *git_args],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+            )
+            return cp.stdout.strip() if cp.returncode == 0 else ""
+        except Exception:
+            return ""
+
+    head = run_git("rev-parse", "HEAD")
+    branch = run_git("rev-parse", "--abbrev-ref", "HEAD")
+    status = run_git("status", "-uno", "--short")
+    return {
+        "vcs": "git",
+        "git_head": head or None,
+        "git_branch": branch or None,
+        "git_dirty": bool(status),
+    }
+
+
 def parse_markdown_catalog_pairs(corpus_root: Path) -> set[tuple[str, str]]:
     """
-    Parse verified markdown pairing tables from ECU Master Database (directory-relative filename pairs).
+    Parse verified markdown pairing tables from ECU Master Database.
+    Supports both [file](rel/path) markdown links and cell filename + subdir columns.
     Notice: marks them SOURCE_DOCUMENTED cleanly rather than fabricating external verification.
     """
     pairs: set[tuple[str, str]] = set()
@@ -451,12 +493,26 @@ def parse_markdown_catalog_pairs(corpus_root: Path) -> set[tuple[str, str]]:
         for line in xdf_cat.read_text("utf-8", errors="replace").splitlines():
             if not line.startswith("|"):
                 continue
-            cols = [c.strip().strip("`") for c in line.split("|")]
-            # Columns: | No | Code | BIN | XDF | Subfolder |
-            if len(cols) >= 6 and cols[1].isdigit():
-                bin_name, xdf_name, subdir = cols[3], cols[4], cols[5]
-                if bin_name and xdf_name and subdir:
-                    pairs.add((f"{subdir}/{bin_name}", f"{subdir}/{xdf_name}"))
+            cols = [c.strip() for c in line.split("|")]
+            # Columns: | No | Code | Match | BIN | XDF | Subfolder |
+            if len(cols) >= 7 and cols[1].isdigit():
+                bin_rel = _extract_md_link_or_path(cols[4], cols[6])
+                xdf_rel = _extract_md_link_or_path(cols[5], cols[6])
+                if bin_rel and xdf_rel:
+                    pairs.add((bin_rel, xdf_rel))
+
+    def_cat = corpus_root / "DAFTAR_PASANGAN_BIN_DAMOS_A2L_KP_TERVERIFIKASI.md"
+    if def_cat.is_file():
+        for line in def_cat.read_text("utf-8", errors="replace").splitlines():
+            if not line.startswith("|"):
+                continue
+            cols = [c.strip() for c in line.split("|")]
+            # Columns: | No | Code | Match | Type | FW File | FW Dir | Def File | Def Dir |
+            if len(cols) >= 9 and cols[1].isdigit():
+                bin_rel = _extract_md_link_or_path(cols[5], cols[6])
+                def_rel = _extract_md_link_or_path(cols[7], cols[8])
+                if bin_rel and def_rel:
+                    pairs.add((bin_rel, def_rel))
     return pairs
 
 
@@ -600,6 +656,7 @@ def cmd_inventory(args: argparse.Namespace) -> int:
 
         rec = {
             "corpus_id": cid,
+            "logical_id": f"cid-{sha256_hex[:16]}-{fsize}",
             "relative_path": rel,
             "sha256": sha256_hex,
             "size_bytes": fsize,
@@ -745,9 +802,11 @@ def cmd_inventory(args: argparse.Namespace) -> int:
         "catalog_pairs_resolved": sum(1 for r_rel, d_rel in catalog_pairs if r_rel in by_rel and d_rel in by_rel),
     }
 
+    corpus_revision = get_git_corpus_revision(corpus_root)
     manifest_obj = {
-        "schema_version": 1,
+        "schema_version": 2,
         "corpus_name": "ecu_master_database",
+        "corpus_revision": corpus_revision,
         "relative_root_policy": "All paths relative to caller-supplied ECU_MASTER_DB root; zero absolute paths embedded.",
         "summary": summary,
         "files": records,
@@ -765,6 +824,7 @@ def cmd_validate_manifest(args: argparse.Namespace) -> int:
             json.dumps(
                 {
                     "ok": not args.require_corpus,
+                    "result_state": "INVALID_FIXTURE",
                     "external_corpus_status": "NOT_RUN_EXTERNAL_CORPUS",
                     "manifest_present": False,
                     "entries": 0,
@@ -777,16 +837,26 @@ def cmd_validate_manifest(args: argparse.Namespace) -> int:
     files = data.get("files", [])
     ids = [r["corpus_id"] for r in files]
     assert len(ids) == len(set(ids)), "Duplicate corpus_id found"
+    by_sha: dict[str, list[str]] = collections.defaultdict(list)
     for r in files:
         rp = r["relative_path"]
         assert not rp.startswith("/") and not rp.startswith("\\"), f"Absolute path leak: {rp}"
         assert "/root/" not in rp and "C:\\" not in rp, f"Host path leak: {rp}"
+        by_sha[r["sha256"]].append(rp)
 
+    corpus_rev = data.get("corpus_revision")
     corpus_root = Path(args.corpus_root).resolve() if args.corpus_root else None
     verified = 0
     batch_total = 0
+    missing = 0
+    failed = 0
+    rev_match: bool | None = None
     status = "NOT_RUN_EXTERNAL_CORPUS"
+    result_state = "NOT_RUN_EXTERNAL_CORPUS"
     if corpus_root and corpus_root.is_dir():
+        live_rev = get_git_corpus_revision(corpus_root)
+        if corpus_rev and corpus_rev.get("git_head") and live_rev.get("git_head"):
+            rev_match = corpus_rev["git_head"] == live_rev["git_head"]
         status = "VERIFIED_EXTERNAL_CORPUS"
         if args.batch_index is not None or args.batch_size is not None:
             bsize = max(1, args.batch_size or 500)
@@ -799,13 +869,19 @@ def cmd_validate_manifest(args: argparse.Namespace) -> int:
         batch_total = len(targets)
         for r in targets:
             target = corpus_root / r["relative_path"]
-            assert target.is_file(), f"Missing corpus file: {r['relative_path']}"
+            if not target.is_file():
+                missing += 1
+                failed += 1
+                continue
             h = hashlib.sha256()
             with open(target, "rb") as fp:
                 while buf := fp.read(65536):
                     h.update(buf)
-            assert h.hexdigest() == r["sha256"], f"SHA-256 mismatch for {r['relative_path']}"
+            if h.hexdigest() != r["sha256"]:
+                failed += 1
+                continue
             verified += 1
+        result_state = "PASS" if failed == 0 and batch_total > 0 else "FAIL"
     else:
         print(
             f"NOT_RUN_EXTERNAL_CORPUS: corpus directory missing at {args.corpus_root}",
@@ -816,6 +892,7 @@ def cmd_validate_manifest(args: argparse.Namespace) -> int:
                 json.dumps(
                     {
                         "ok": False,
+                        "result_state": "NOT_RUN_EXTERNAL_CORPUS",
                         "external_corpus_status": status,
                         "entries": len(files),
                         "sha256_spot_checked": 0,
@@ -824,18 +901,27 @@ def cmd_validate_manifest(args: argparse.Namespace) -> int:
             )
             return 2
 
+    ok = (failed == 0) and (rev_match is not False)
+    if rev_match is False:
+        result_state = "INVALID_FIXTURE"
     print(
         json.dumps(
             {
-                "ok": True,
+                "ok": ok,
+                "result_state": result_state,
                 "external_corpus_status": status,
+                "corpus_revision": corpus_rev,
+                "corpus_revision_match": rev_match,
+                "unique_sha256_count": len(by_sha),
                 "entries": len(files),
                 "batch_targets": batch_total,
                 "sha256_spot_checked": verified,
+                "missing": missing,
+                "failed": failed,
             }
         )
     )
-    return 0
+    return 0 if ok else 2
 
 
 def cmd_sample(args: argparse.Namespace) -> int:
@@ -919,6 +1005,7 @@ def cmd_sample(args: argparse.Namespace) -> int:
     ]:
         payload = {
             "profile_name": name,
+            "corpus_revision": data.get("corpus_revision"),
             "count": len(items),
             "counts_by_format": dict(collections.Counter(i["detected_format"] for i in items).most_common()),
             "counts_by_size_category": dict(collections.Counter(i["size_category"] for i in items).most_common()),

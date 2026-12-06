@@ -1,6 +1,6 @@
 # kiviTuner Feature Inventory (Areas A–O) — v0.1.7
 
-- **Target Repository:** `/root/kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, release tag `v0.1.7`)
+- **Target Repository:** `kiviTuner` (`main` @ `8ff4b716d4946bbec6543923b9f6941672a27f10`, release tag `v0.1.7`)
 - **Audit Scope:** Exhaustive workspace inventory across `14` Rust packages (`405` `src/*.rs` files / `165,074` LOC + `273` Rust integration test files), `228` non-test React/TypeScript files + `99` Vitest specs, and packaging/CI scripts.
 - **Evidence Scale (Section 7 Verbatim):**
   - `L0`: UI or documentation claim only

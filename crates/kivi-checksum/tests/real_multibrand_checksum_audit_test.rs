@@ -10,8 +10,10 @@ use kivi_checksum::primitives::{
     compute_crc32, crc16_arc, crc16_ccitt, crc32_castagnoli, crc32_simos, crc32_unreflected,
     crc8_maxim, sum_modulo_256, sum_modulo_65536, twos_complement_16, twos_complement_8,
 };
+use kivi_core::corpus_test_support::{
+    require_corpus_file, resolve_ecu_master_db_or_local, CorpusResolution,
+};
 use kivi_core::types::Endian;
-use std::path::Path;
 
 #[test]
 fn reveng_standard_crc_check_vectors_and_arithmetic_primitives() {
@@ -52,14 +54,24 @@ fn real_multibrand_oem_checksum_stock_mutate_fail_repair_diff_audit() {
             .map(|b| std::path::PathBuf::from(b).join(rel))
             .unwrap_or_default()
     };
+    let db_root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
+    };
+    let db_opt = |rel: &str| {
+        db_root
+            .as_ref()
+            .map(|r| require_corpus_file(r, rel))
+            .unwrap_or_default()
+    };
     let real_roms: Vec<(&str, std::path::PathBuf)> = vec![
         (
             "Honda_XADV_MKH_D42",
-            std::path::PathBuf::from("/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D42.bin"),
+            db_opt("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin"),
         ),
         (
             "Honda_XADV_MKH_D22",
-            std::path::PathBuf::from("/root/ecu_master_database/01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin"),
+            db_opt("01_MOTORCYCLES/HONDA/BIG_BIKE_CBR650_CB1000_XADV/38770-MKH-D22.bin"),
         ),
         (
             "BMW_GS20_TCU_Base",
@@ -79,15 +91,15 @@ fn real_multibrand_oem_checksum_stock_mutate_fail_repair_diff_audit() {
         ),
         (
             "Opel_EDC16_0281012549",
-            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori"),
+            db_opt("02_CARS/EUROPEAN_OTHER/OPEL_VAUXHALL_BOSCH_EDC16_ME7_DELCO/Bosch_EDC16_OPEL_0281012549_1037379426.ori"),
         ),
         (
             "Volvo_ME7_50WRHJ",
-            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin"),
+            db_opt("02_CARS/VOLVO_SAAB/VOLVO_ME7_T5_R/50WRHJ-23WRA.bin"),
         ),
         (
             "VW_M383_06A906018CG",
-            std::path::PathBuf::from("/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin"),
+            db_opt("02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin"),
         ),
     ];
 
@@ -216,10 +228,18 @@ fn real_multibrand_oem_checksum_stock_mutate_fail_repair_diff_audit() {
 
 #[test]
 fn size_matched_non_bmw_roms_do_not_false_trigger_gs20_or_smg2() {
+    let db_root = match resolve_ecu_master_db_or_local() {
+        CorpusResolution::Available(p) => Some(p),
+        CorpusResolution::NotConfigured => None,
+    };
+
     // 1. Real 256 KiB VW Bosch M3.8.3 must match ONLY bosch_me3x (not bmw_gs20).
-    let vw_path = "/root/ecu_master_database/02_CARS/VAG_AUDI_VOLKSWAGEN/VW_GOLF_MK4_1_8T_MOTRONIC_M383/06A906018CG.bin";
-    if Path::new(vw_path).exists() {
-        let vw = std::fs::read(vw_path).expect("read VW M3.8.3");
+    if let Some(root) = db_root.as_ref() {
+        let vw_path = require_corpus_file(
+            root,
+            "02_CARS/VAG_AUDI_VOLKSWAGEN/GOLF_MK4_A3_MOTRONIC_1_8T_AGU/06A906018CG.bin",
+        );
+        let vw = std::fs::read(&vw_path).expect("read VW M3.8.3");
         let ids: Vec<String> = auto_detect_oem_checksums(&vw)
             .into_iter()
             .map(|r| r.algorithm_id)
@@ -235,16 +255,18 @@ fn size_matched_non_bmw_roms_do_not_false_trigger_gs20_or_smg2() {
     }
 
     // 2. Real 64 KiB Honda MSX125 & 256 KiB Suzuki GSX-R1000 must NOT false-trigger bmw_gs20.
-    for other_path in [
-        "/root/ecu_master_database/01_MOTORCYCLES/HONDA/MINI_MOTO_MSX125_MONKEY/38770-K26-B13.bin",
-        "/root/ecu_master_database/01_MOTORCYCLES/SUZUKI/GSX_R1000_DENSO_41G00/32920-41G00.bin",
-    ] {
-        if Path::new(other_path).exists() {
-            let rom = std::fs::read(other_path).expect("read non-BMW ROM");
+    if let Some(root) = db_root.as_ref() {
+        for other_rel in [
+            "01_MOTORCYCLES/HONDA/MINI_MOTO_GROM_MONKEY/38770-K26-B13.bin",
+            "01_MOTORCYCLES/SUZUKI/GSXR_1000_K5_K6_DENSO_32920_41G00/32920-41G00.bin",
+        ] {
+            let other_path = require_corpus_file(root, other_rel);
+            let rom = std::fs::read(&other_path).expect("read non-BMW ROM");
             let det = auto_detect_oem_checksums(&rom);
             assert!(
                 !det.iter().any(|r| r.algorithm_id == "bmw_gs20" || r.algorithm_id == "bmw_smg2"),
-                "{other_path} false-triggered BMW TCU auto-detect: {det:?}"
+                "{} false-triggered BMW TCU auto-detect: {det:?}",
+                other_path.display()
             );
         }
     }

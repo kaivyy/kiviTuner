@@ -192,28 +192,29 @@ fn scan_axis_anchored_1d_v2(
     occupied: &mut [bool],
 ) -> Vec<BlindV2Candidate> {
     struct Anchored1dHit {
-        ax_start: usize,
-        z_end: usize,
+        occ_start: usize,
+        occ_end: usize,
+        is_reverse: bool,
         cand: BlindV2Candidate,
     }
 
     let mut raw_hits: Vec<Anchored1dHit> = axis_pool
         .par_iter()
-        .filter_map(|ax| {
+        .flat_map_iter(|ax| {
             let ax_end = ax.offset + ax.length * ax.elem_bytes;
             if ax_end > occupied.len() {
-                return None;
+                return [None, None].into_iter().flatten();
             }
             if ax.elem_bytes >= 2 && ax.length < 6 {
-                return None;
+                return [None, None].into_iter().flatten();
             }
             if ax.elem_bytes == 1 && ax.length < 8 {
-                return None;
+                return [None, None].into_iter().flatten();
             }
             if occupied[ax.offset..ax_end].iter().any(|&b| b)
                 || occupied_axes[ax.offset..ax_end].iter().any(|&b| b)
             {
-                return None;
+                return [None, None].into_iter().flatten();
             }
             let spacing = crate::structural_diagnostics::analyze_axis_spacing(
                 &ax.values,
@@ -224,14 +225,14 @@ fn scan_axis_anchored_1d_v2(
                 || spacing.spacing_kind
                     == crate::structural_diagnostics::AxisSpacingKind::PiecewiseStepAnomaly
             {
-                return None;
+                return [None, None].into_iter().flatten();
             }
             let min_lin = if ax.elem_bytes == 1 { 0.70 } else { 0.45 };
             let prog_ok = spacing.spacing_kind
                 == crate::structural_diagnostics::AxisSpacingKind::ProgressiveNonUniform
                 && (ax.elem_bytes >= 2 || spacing.mean_step >= 3.0);
             if spacing.linearity < min_lin && !prog_ok {
-                return None;
+                return [None, None].into_iter().flatten();
             }
 
             let pads: &[usize] = if ax.elem_bytes == 1 { &[0] } else { &[0, 2] };
@@ -257,77 +258,101 @@ fn scan_axis_anchored_1d_v2(
                 Vec::new()
             };
 
-            let mut best: Option<(f64, Anchored1dHit)> = None;
+            let mut best: [Option<(f64, Anchored1dHit)>; 2] = [None, None];
             for &pad in pads {
-                let data_start = ax_end + pad;
                 for &(eb, le, is_signed, is_float) in &cfgs {
-                    if is_float && !data_start.is_multiple_of(4) {
-                        continue;
-                    }
-                    let z_end = data_start + ax.length * eb;
-                    if z_end > rom.len() || occupied[data_start..z_end].iter().any(|&b| b) {
-                        continue;
-                    }
-                    let Some(vals) = decode_z_1d_slice(rom, data_start, ax.length, eb, le, is_signed, is_float) else {
-                        continue;
-                    };
-                    let Some((smooth, turns)) = curve_smoothness_and_turns(&vals) else {
-                        continue;
-                    };
-                    if (ax.length >= 8 && smooth >= 0.42)
-                        || !passes_anchored_curve_gates(&vals, eb, is_signed, turns)
-                    {
-                        continue;
-                    }
-                    let label = dtype_label_1d(eb, le && eb > 1, is_signed, is_float);
-                    let score = (ax.length as f64).sqrt() / (smooth + 0.05) + 4.0;
-                    let obj = smooth;
-                    if best.as_ref().is_none_or(|(bm, _)| obj < *bm) {
-                        best = Some((
-                            obj,
-                            Anchored1dHit {
-                                ax_start: ax.offset,
-                                z_end,
-                                cand: BlindV2Candidate {
-                                    address: data_start,
-                                    rows: 1,
-                                    cols: ax.length,
-                                    elem_bytes: eb,
-                                    little_endian: le && eb > 1,
-                                    dtype_label: label.to_string(),
-                                    is_curve: true,
-                                    is_flat: false,
-                                    x_axis: Some(ax.clone()),
-                                    y_axis: None,
-                                    smoothness: smooth,
-                                    p23: None,
-                                    quality_score: score,
-                                    status: DiscoveryStatus::StructurallySupported,
-                                    detection_source: format!("axis_anchored_1d({label})"),
-                                    diagnostics: Default::default(),
+                    let span = ax.length * eb;
+                    let candidates_dir: [Option<(usize, usize, usize)>; 2] = [
+                        Some((ax_end + pad, ax.offset, ax_end + pad + span)),
+                        ax.offset
+                            .checked_sub(span + pad)
+                            .map(|ds| (ds, ds, ax_end)),
+                    ];
+                    for (dir_idx, cand_opt) in candidates_dir.into_iter().enumerate() {
+                        let Some((data_start, occ_start, occ_end)) = cand_opt else {
+                            continue;
+                        };
+                        if is_float && !data_start.is_multiple_of(4) {
+                            continue;
+                        }
+                        let z_end = data_start + span;
+                        if occ_end > rom.len()
+                            || occ_end > occupied.len()
+                            || occupied[data_start..z_end].iter().any(|&b| b)
+                        {
+                            continue;
+                        }
+                        let Some(vals) = decode_z_1d_slice(rom, data_start, ax.length, eb, le, is_signed, is_float) else {
+                            continue;
+                        };
+                        let Some((smooth, turns)) = curve_smoothness_and_turns(&vals) else {
+                            continue;
+                        };
+                        if (ax.length >= 8 && smooth >= 0.42)
+                            || !passes_anchored_curve_gates(&vals, eb, is_signed, turns)
+                        {
+                            continue;
+                        }
+                        let label = dtype_label_1d(eb, le && eb > 1, is_signed, is_float);
+                        let score = (ax.length as f64).sqrt() / (smooth + 0.05) + 4.0;
+                        let obj = smooth;
+                        if best[dir_idx].as_ref().is_none_or(|(bm, _)| obj < *bm) {
+                            best[dir_idx] = Some((
+                                obj,
+                                Anchored1dHit {
+                                    occ_start,
+                                    occ_end,
+                                    is_reverse: dir_idx == 1,
+                                    cand: BlindV2Candidate {
+                                        address: data_start,
+                                        rows: 1,
+                                        cols: ax.length,
+                                        elem_bytes: eb,
+                                        little_endian: le && eb > 1,
+                                        dtype_label: label.to_string(),
+                                        is_curve: true,
+                                        is_flat: false,
+                                        x_axis: Some(ax.clone()),
+                                        y_axis: None,
+                                        smoothness: smooth,
+                                        p23: None,
+                                        quality_score: score,
+                                        status: DiscoveryStatus::StructurallySupported,
+                                        detection_source: format!("axis_anchored_1d({label})"),
+                                        diagnostics: Default::default(),
+                                    },
                                 },
-                            },
-                        ));
+                            ));
+                        }
                     }
                 }
             }
-            best.map(|(_, h)| h)
+            [
+                if best[0].is_some() {
+                    best[0].take().map(|(_, h)| h)
+                } else {
+                    best[1].take().map(|(_, h)| h)
+                },
+                None,
+            ]
+            .into_iter()
+            .flatten()
         })
         .collect();
 
     raw_hits.sort_by(|a, b| {
-        b.cand
-            .quality_score
-            .total_cmp(&a.cand.quality_score)
+        a.is_reverse
+            .cmp(&b.is_reverse)
+            .then_with(|| b.cand.quality_score.total_cmp(&a.cand.quality_score))
             .then(a.cand.address.cmp(&b.cand.address))
     });
 
     let mut out = Vec::new();
     for hit in raw_hits {
-        if hit.z_end > occupied.len() || occupied[hit.ax_start..hit.z_end].iter().any(|&b| b) {
+        if hit.occ_end > occupied.len() || occupied[hit.occ_start..hit.occ_end].iter().any(|&b| b) {
             continue;
         }
-        mark_range_occupied(occupied, hit.ax_start, hit.z_end);
+        mark_range_occupied(occupied, hit.occ_start, hit.occ_end);
         out.push(hit.cand);
     }
     out
@@ -562,11 +587,7 @@ pub(super) fn attach_curves_v2_in_ranges(
     let mut deferred_narrow_tier1 = Vec::new();
     let mut occupied_axes = vec![false; rom.len()];
     for t in accepted_2d {
-        let is_narrow_tier1 = !t.is_curve
-            && super::detector_tier(&t.detection_source) == 1
-            && t.x_axis.is_none()
-            && t.y_axis.is_none()
-            && (t.rows > t.cols.saturating_mul(4) || t.cols <= 4);
+        let is_narrow_tier1 = super::is_narrow_unanchored_tier1(t);
         let t_end = crate::structural_diagnostics::surface_bounding_end_offset(
             t.address,
             t.rows,
@@ -626,10 +647,7 @@ pub(super) fn attach_curves_v2_in_ranges(
         &mut occupied,
     ));
 
-    // Layer 3 (Tier 1): Standalone blind 1-D curves (also blocked by narrow Tier-1 2D maps)
-    for (s, e) in deferred_narrow_tier1 {
-        mark_range_occupied(&mut occupied, s, e);
-    }
+    // Layer 3 (Tier 1): Standalone blind 1-D curves run before narrow Tier-1 2D strips claim bytes.
     for (o, &ax_b) in occupied.iter_mut().zip(occupied_axes.iter()) {
         *o |= ax_b;
     }
@@ -762,6 +780,9 @@ pub(super) fn attach_curves_v2_in_ranges(
 
     if include_f32 {
         out.extend(scan_f32_curves_in_ranges(rom, kept_ranges, &mut occupied));
+    }
+    for (s, e) in deferred_narrow_tier1 {
+        mark_range_occupied(&mut occupied, s, e);
     }
     out
 }

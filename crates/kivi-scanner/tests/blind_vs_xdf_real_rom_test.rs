@@ -16,15 +16,30 @@
 
 use kivi_scanner::xdf_parse::{extract_table_matrix_from_bin, parse_xdf_xml};
 
-const ROM: &str = "/root/.hermes/workspace/cbr250rr/CBR250RR-38770-K64-N04_BIN.bin";
-const XDF: &str = "/root/.hermes/workspace/cbr250rr/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf";
+const ROM_REL: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR-38770-K64-N04_BIN.bin";
+const XDF_REL: &str = "01_MOTORCYCLES/HONDA/CBR_SPORT/CBR250RR/CBR250RR_38770-K64-N04_PUBLIC_v1.xdf";
+
+fn resolve_fixture_path(env_key: &str, corpus_rel: &str) -> Option<std::path::PathBuf> {
+    if let Some(override_path) = std::env::var_os(env_key) {
+        let s = override_path.to_string_lossy();
+        if !s.trim().is_empty() {
+            return Some(std::path::PathBuf::from(s.trim()));
+        }
+    }
+    std::env::var_os("ECU_MASTER_DB")
+        .map(|s| s.to_string_lossy().trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(|root| std::path::Path::new(&root).join(corpus_rel))
+}
 
 fn rom() -> Option<Vec<u8>> {
-    std::fs::read(ROM).ok()
+    let path = resolve_fixture_path("KIVI_CBR250RR_ROM", ROM_REL)?;
+    std::fs::read(path).ok()
 }
 
 fn xdf() -> Option<String> {
-    std::fs::read_to_string(XDF).ok()
+    let path = resolve_fixture_path("KIVI_CBR250RR_XDF", XDF_REL)?;
+    std::fs::read_to_string(path).ok()
 }
 
 #[test]
