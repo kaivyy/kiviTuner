@@ -196,19 +196,27 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             emitSyncFromWindow({ type: 'jump-waveform', startAddr, endAddr });
           }}
           onExtractMap={async (region) => {
-            const mapDef = await bridgeConvertDiffToMap(region);
-            useMapStore.getState().addMaps([mapDef]);
-            useMapStore.getState().selectMap(mapDef.id);
+            const mapDef: MapDef = {
+              ...(await bridgeConvertDiffToMap(region)),
+              origin: 'custom',
+            };
+            const resolved = useMapStore.getState().addMaps([mapDef]);
+            const target = resolved[0] ?? mapDef;
+            useMapStore.getState().selectMap(target.id);
             emitSyncFromWindow({ type: 'add-maps', maps: [mapDef], selectFirst: true });
           }}
           onExtractAllTables={async (regions) => {
             const extracted: MapDef[] = [];
             for (const r of regions) {
-              extracted.push(await bridgeConvertDiffToMap(r));
+              extracted.push({
+                ...(await bridgeConvertDiffToMap(r)),
+                origin: 'custom',
+              });
             }
             if (extracted.length > 0) {
-              useMapStore.getState().addMaps(extracted);
-              useMapStore.getState().selectMap(extracted[0].id);
+              const resolved = useMapStore.getState().addMaps(extracted);
+              const target = resolved[0] ?? extracted[0];
+              useMapStore.getState().selectMap(target.id);
               emitSyncFromWindow({
                 type: 'add-maps',
                 maps: extracted,
@@ -241,7 +249,11 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           activeMatrix={activeMatrix}
           selection={null}
           onAddMaps={(newMaps, selectFirst) => {
-            useMapStore.getState().addMaps(newMaps);
+            const resolved = useMapStore.getState().addMaps(newMaps);
+            const target = resolved[0] ?? newMaps[0];
+            if (selectFirst && target) {
+              useMapStore.getState().selectMap(target.id);
+            }
             emitSyncFromWindow({
               type: 'add-maps',
               maps: newMaps,

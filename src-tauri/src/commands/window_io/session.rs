@@ -762,7 +762,7 @@ pub fn open_rom_document_bytes_inner(
     }
     docs_guard.active_id = Some(target_id);
     let rev = state.bump_both();
-    Ok(attach_baseline_sha(
+    let summary = attach_baseline_sha(
         build_session_summary_locked(
             &docs_guard,
             &mem_guard,
@@ -771,7 +771,22 @@ pub fn open_rom_document_bytes_inner(
             rev,
         ),
         &orig_guard,
-    ))
+    );
+    drop((
+        docs_guard,
+        mem_guard,
+        orig_guard,
+        maps_guard,
+        xdf_defs_guard,
+        undo_guard,
+        commits_guard,
+        savepoints_guard,
+        reviews_guard,
+        draft_guard,
+        pending_a2l_guard,
+    ));
+    crate::procwatch::maybe_trim_allocator_heap(2_000);
+    Ok(summary)
 }
 
 pub fn switch_rom_document_inner(doc_id: &str, state: &AppState) -> Result<RomSessionSummary, String> {

@@ -367,9 +367,10 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
             activeMatrix={activeMatrix}
             selection={tableSelection}
             onAddMaps={(newMaps, selectFirst) => {
-              addMaps(newMaps);
-              if (selectFirst && newMaps.length > 0) {
-                handleSelectMap(newMaps[0].id);
+              const resolved = addMaps(newMaps);
+              const target = resolved[0] ?? newMaps[0];
+              if (selectFirst && target) {
+                handleSelectMap(target.id);
               }
             }}
             onSelectMap={(mapId) => handleSelectMap(mapId)}

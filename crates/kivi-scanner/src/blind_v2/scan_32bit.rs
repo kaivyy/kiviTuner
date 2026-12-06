@@ -341,7 +341,7 @@ pub(super) fn scan_32bit_tables_in_ranges(
         &[0, 1, 2, 3]
     };
 
-    const TILE_BYTES: usize = 256 * 1024;
+    const TILE_BYTES: usize = 128 * 1024;
     let max_shape_bytes = valid_shapes
         .iter()
         .map(|&(r, c)| r * c * 4)
@@ -363,8 +363,16 @@ pub(super) fn scan_32bit_tables_in_ranges(
         }
     }
 
-    let need_u32_le = u32_kinds.contains(&2);
-    let need_u32_be = u32_kinds.contains(&3);
+    const U32_LARGE_ROM_SHAPES: &[(usize, usize)] = &[
+        (4, 4),
+        (6, 6),
+        (8, 8),
+        (8, 12),
+        (12, 8),
+        (12, 12),
+        (12, 16),
+        (16, 16),
+    ];
 
     let mut out = Vec::new();
     for (r_start, main_end, r_end) in tiles {
@@ -374,91 +382,79 @@ pub(super) fn scan_32bit_tables_in_ranges(
         if total_4 < 9 || main_cells == 0 {
             continue;
         }
-        let ((f32_le, f32_be), (u32_le, u32_be)) = rayon::join(
-            || {
-                rayon::join(
-                    || F32PrefixIndex::build_from_rom(rom, align_start, r_end, true),
-                    || F32PrefixIndex::build_from_rom(rom, align_start, r_end, false),
-                )
-            },
-            || {
-                rayon::join(
-                    || need_u32_le.then(|| U32PrefixIndex::build_from_rom(rom, align_start, r_end, true)),
-                    || need_u32_be.then(|| U32PrefixIndex::build_from_rom(rom, align_start, r_end, false)),
-                )
-            },
-        );
 
-        const U32_LARGE_ROM_SHAPES: &[(usize, usize)] = &[
-            (4, 4),
-            (6, 6),
-            (8, 8),
-            (8, 12),
-            (12, 8),
-            (12, 12),
-            (12, 16),
-            (16, 16),
-        ];
-        let mut jobs: Vec<(u8, (usize, usize))> = Vec::new();
-        for &kind in u32_kinds {
-            let max_run = match kind {
-                0 => f32_le.max_valid_run(),
-                1 => f32_be.max_valid_run(),
-                _ => usize::MAX,
-            };
-            let base_shapes: &[(usize, usize)] = if (kind == 2 || kind == 3) && rom.len() >= 1_048_576 {
-                U32_LARGE_ROM_SHAPES
-            } else {
-                &valid_shapes
-            };
-            for &(r, c) in base_shapes {
-                if r * c <= max_run && valid_shapes.contains(&(r, c)) {
-                    jobs.push((kind, (r, c)));
+        // Scan little-endian then big-endian sequentially per tile so only one
+        // endianness's prefix index arrays live in RAM at a time.
+        for le in [true, false] {
+            let f32_kind = if le { 0u8 } else { 1u8 };
+            let u32_kind = if le { 2u8 } else { 3u8 };
+            let need_f32_scan = u32_kinds.contains(&f32_kind);
+            let need_u32 = u32_kinds.contains(&u32_kind);
+            if !need_f32_scan && !need_u32 {
+                continue;
+            }
+
+            let (f_idx, u_idx) = rayon::join(
+                || F32PrefixIndex::build_from_rom(rom, align_start, r_end, le),
+                || need_u32.then(|| U32PrefixIndex::build_from_rom(rom, align_start, r_end, le)),
+            );
+
+            let mut jobs: Vec<(u8, (usize, usize))> = Vec::new();
+            if need_f32_scan {
+                let max_run = f_idx.max_valid_run();
+                for &(r, c) in &valid_shapes {
+                    if r * c <= max_run {
+                        jobs.push((f32_kind, (r, c)));
+                    }
                 }
             }
-        }
-
-        let range_hits: Vec<BlindV2Candidate> = jobs
-            .par_iter()
-            .flat_map_iter(|&(kind, (rows, cols))| {
-                let mut local = Vec::new();
-                let cells = rows * cols;
-                if cells > total_4 {
-                    return local;
-                }
-                let hit_skip = if total_4 >= 4096 { (cells / 4).clamp(4, 32) } else { 4 };
-                let last_data_start = total_4.saturating_sub(cells);
-                let max_cell = if main_end < r_end {
-                    last_data_start.min(main_cells.saturating_sub(1))
+            if need_u32 {
+                let base_shapes: &[(usize, usize)] = if rom.len() >= 1_048_576 {
+                    U32_LARGE_ROM_SHAPES
                 } else {
-                    last_data_start
+                    &valid_shapes
                 };
-                match kind {
-                    0 | 1 => {
-                        let le = kind == 0;
-                        let idx = if le { &f32_le } else { &f32_be };
+                for &(r, c) in base_shapes {
+                    if valid_shapes.contains(&(r, c)) {
+                        jobs.push((u32_kind, (r, c)));
+                    }
+                }
+            }
+            if jobs.is_empty() {
+                continue;
+            }
+
+            let pass_hits: Vec<BlindV2Candidate> = jobs
+                .par_iter()
+                .flat_map_iter(|&(kind, (rows, cols))| {
+                    let mut local = Vec::new();
+                    let cells = rows * cols;
+                    if cells > total_4 {
+                        return local;
+                    }
+                    let hit_skip = if total_4 >= 4096 { (cells / 4).clamp(4, 32) } else { 4 };
+                    let last_data_start = total_4.saturating_sub(cells);
+                    let max_cell = if main_end < r_end {
+                        last_data_start.min(main_cells.saturating_sub(1))
+                    } else {
+                        last_data_start
+                    };
+                    if kind == f32_kind {
                         let mut c = 0usize;
                         while c <= max_cell {
-                            if let Some(jump) = idx.next_valid_start(c, cells) {
+                            if let Some(jump) = f_idx.next_valid_start(c, cells) {
                                 c = jump;
                                 continue;
                             }
-                            if let Some(cand) = eval_f32_window(idx, align_start, c, rows, cols, le) {
+                            if let Some(cand) = eval_f32_window(&f_idx, align_start, c, rows, cols, le) {
                                 local.push(cand);
                                 c += hit_skip;
                             } else {
                                 c += 1;
                             }
                         }
-                    }
-                    _ => {
-                        let le = kind == 2;
-                        let idx = if le {
-                            u32_le.as_ref().expect("u32_le built")
-                        } else {
-                            u32_be.as_ref().expect("u32_be built")
-                        };
-                        let f_idx = if le { &f32_le } else { &f32_be };
+                    } else {
+                        let idx = u_idx.as_ref().expect("u32 index built");
                         let stride = if total_4 >= 4096 { 2usize } else { 1usize };
                         let mut c = 0usize;
                         while c <= max_cell {
@@ -467,7 +463,7 @@ pub(super) fn scan_32bit_tables_in_ranges(
                                 continue;
                             }
                             if stride == 1 {
-                                if let Some(cand) = eval_u32_window(rom, idx, f_idx, align_start, c, rows, cols, le) {
+                                if let Some(cand) = eval_u32_window(rom, idx, &f_idx, align_start, c, rows, cols, le) {
                                     local.push(cand);
                                     c += hit_skip;
                                 } else {
@@ -478,7 +474,7 @@ pub(super) fn scan_32bit_tables_in_ranges(
                                 let hi = (c + 1).min(max_cell);
                                 let mut hit = None;
                                 for fine in lo..=hi {
-                                    if let Some(cand) = eval_u32_window(rom, idx, f_idx, align_start, fine, rows, cols, le) {
+                                    if let Some(cand) = eval_u32_window(rom, idx, &f_idx, align_start, fine, rows, cols, le) {
                                         hit = Some((fine, cand));
                                         break;
                                     }
@@ -494,12 +490,12 @@ pub(super) fn scan_32bit_tables_in_ranges(
                             }
                         }
                     }
-                }
-                local
-            })
-            .collect();
+                    local
+                })
+                .collect();
 
-        out.extend(range_hits);
+            out.extend(pass_hits);
+        }
     }
     out
 }

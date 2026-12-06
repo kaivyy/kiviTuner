@@ -287,14 +287,11 @@ pub fn inspect_file_smart_inner(
             &owned_bytes
         }
     };
-    let active_rom = {
-        let guard = lock_or_err(&state.memory, "memory")?;
-        guard.as_ref().map(|m| (m.as_slice().to_vec(), m.base_address()))
-    };
-    let (rom_slice, base_addr) = match active_rom.as_ref() {
-        Some((buf, base)) => (Some(buf.as_slice()), *base),
-        None => (None, None),
-    };
+    let active_snap = state.shared_rom_snapshot().ok().map(|(bytes, _)| bytes);
+    let base_addr = lock_or_err(&state.memory, "memory")?
+        .as_ref()
+        .and_then(|m| m.base_address());
+    let rom_slice = active_snap.as_deref();
     Ok(inspect_bytes_against_optional_rom(
         file_name, raw, rom_slice, base_addr,
     ))
@@ -305,9 +302,17 @@ pub fn inspect_file_smart_cmd(
     file_name: String,
     path: Option<String>,
     bytes: Option<Vec<u8>>,
+    bytes_b64: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<SmartFileInspection, String> {
-    inspect_file_smart_inner(&file_name, path.as_deref(), bytes.as_deref(), &state)
+    let decoded = match bytes_b64 {
+        Some(ref b64) => Some(super::smart_import::decode_base64_bytes(
+            b64,
+            MAX_FILE_READ_BYTES as usize,
+        )?),
+        None => bytes,
+    };
+    inspect_file_smart_inner(&file_name, path.as_deref(), decoded.as_deref(), &state)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,19 +355,18 @@ fn summarize_checksum_coverage(
 pub fn get_workspace_safety_overview_inner(
     state: &AppState,
 ) -> Result<WorkspaceSafetyOverview, String> {
-    let (revisions, snapshot) = {
+    let shared_rom = state.shared_rom_snapshot().ok();
+    let (revisions, maps) = {
         let mem_guard = lock_or_err(&state.memory, "memory")?;
         let maps_guard = lock_or_err(&state.maps, "maps")?;
         let _xdf_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         let revisions = state.revisions();
-        let snapshot = mem_guard
-            .as_ref()
-            .map(|mem| (mem.as_slice().to_vec(), maps_guard.clone()));
-        (revisions, snapshot)
+        let has_mem = mem_guard.is_some();
+        (revisions, has_mem.then(|| maps_guard.clone()))
     };
 
     let checksum_engines_total = list_oem_checksum_engines_inner().len();
-    let Some((rom_bytes, maps)) = snapshot else {
+    let (Some((rom_bytes, _)), Some(maps)) = (shared_rom, maps) else {
         return Ok(WorkspaceSafetyOverview {
             revisions,
             checksum_engines_total,

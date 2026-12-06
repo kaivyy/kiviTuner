@@ -108,6 +108,21 @@ pub(crate) fn load_bin_data_with_meta(
     if had_prev_rom {
         *draft_guard = None;
     }
+    drop((
+        docs_guard,
+        mem_guard,
+        orig_guard,
+        maps_guard,
+        xdf_defs_guard,
+        undo_guard,
+        commits_guard,
+        savepoints_guard,
+        reviews_guard,
+        draft_guard,
+    ));
+    if had_prev_rom {
+        crate::procwatch::maybe_trim_allocator_heap(2_000);
+    }
     Ok(hashes)
 }
 

@@ -402,6 +402,166 @@ pub fn resolve_map_conflict_inner(
     Ok(maps_guard.clone())
 }
 
+fn resolve_incremental_source_meta(
+    map: &MapDef,
+    rom_sha_prefix: Option<&str>,
+    source_id: Option<&str>,
+    source_name: Option<&str>,
+    source_format: Option<&str>,
+    authoritative: Option<bool>,
+) -> kivi_scanner::workspace_reconcile::ImportSourceMeta {
+    let origin = map.origin.as_deref();
+    let (default_id, default_name, default_fmt, default_auth) = match origin {
+        Some("blind_v3") => (
+            match rom_sha_prefix {
+                Some(sha) => format!("blind_v3:{sha}"),
+                None => "blind_v3".to_string(),
+            },
+            "Blind Auto V3".to_string(),
+            "blind_v3".to_string(),
+            false,
+        ),
+        Some("blind_draft") => (
+            "blind_draft".to_string(),
+            "Blind V3 Draft".to_string(),
+            "kivi_json".to_string(),
+            false,
+        ),
+        Some("blind_scan") | Some("zero_xdf") => (
+            "blind_scan".to_string(),
+            "Blind Scan".to_string(),
+            "blind_scan".to_string(),
+            false,
+        ),
+        Some("custom") | Some("diff_inferred") => (
+            "custom".to_string(),
+            "Custom Map".to_string(),
+            "custom".to_string(),
+            true,
+        ),
+        Some("definition") => (
+            "definition:workbench".to_string(),
+            "Imported Definition".to_string(),
+            "definition".to_string(),
+            true,
+        ),
+        _ if is_non_definition_map(map) => (
+            "blind_scan".to_string(),
+            "Blind Scan".to_string(),
+            "blind_scan".to_string(),
+            false,
+        ),
+        _ => (
+            "definition:workbench".to_string(),
+            "Imported Definition".to_string(),
+            "definition".to_string(),
+            true,
+        ),
+    };
+
+    kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
+        source_id.filter(|s| !s.trim().is_empty()).unwrap_or(&default_id),
+        source_name.filter(|s| !s.trim().is_empty()).unwrap_or(&default_name),
+        source_format.filter(|s| !s.trim().is_empty()).unwrap_or(&default_fmt),
+        None,
+        authoritative.unwrap_or(default_auth),
+    )
+}
+
+/// Incrementally reconciles newly added maps (Blind V3 Add Map / Import Filtered, Workbench, Custom)
+/// against the active workspace without evicting existing entries from the same source.
+pub fn reconcile_workspace_maps_inner(
+    mut incoming: Vec<MapDef>,
+    source_id: Option<&str>,
+    source_name: Option<&str>,
+    source_format: Option<&str>,
+    authoritative: Option<bool>,
+    state: &AppState,
+) -> Result<Vec<MapDef>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    if incoming.is_empty() {
+        return Ok(maps_guard.clone());
+    }
+
+    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+    if let Some(rom) = rom_slice {
+        hydrate_maps_axes_from_rom(&mut incoming, rom);
+    }
+
+    let rom_sha = mem_guard
+        .as_ref()
+        .map(|m| m.hashes().sha256[..12.min(m.hashes().sha256.len())].to_string());
+
+    let mut current_maps = maps_guard.clone();
+    if source_id.is_some_and(|s| !s.trim().is_empty()) {
+        let meta = resolve_incremental_source_meta(
+            &incoming[0],
+            rom_sha.as_deref(),
+            source_id,
+            source_name,
+            source_format,
+            authoritative,
+        );
+        current_maps = reconcile_maps_with_source(
+            current_maps,
+            incoming,
+            meta,
+            mem_guard.as_ref(),
+            kivi_scanner::workspace_reconcile::ReconcileMode::MergeIncremental,
+        )
+        .maps;
+    } else {
+        let mut idx = 0usize;
+        while idx < incoming.len() {
+            let meta = resolve_incremental_source_meta(
+                &incoming[idx],
+                rom_sha.as_deref(),
+                None,
+                source_name,
+                source_format,
+                authoritative,
+            );
+            let mut batch = vec![incoming[idx].clone()];
+            idx += 1;
+            while idx < incoming.len() {
+                let next_meta = resolve_incremental_source_meta(
+                    &incoming[idx],
+                    rom_sha.as_deref(),
+                    None,
+                    source_name,
+                    source_format,
+                    authoritative,
+                );
+                if next_meta.source_id != meta.source_id {
+                    break;
+                }
+                batch.push(incoming[idx].clone());
+                idx += 1;
+            }
+            current_maps = reconcile_maps_with_source(
+                current_maps,
+                batch,
+                meta,
+                mem_guard.as_ref(),
+                kivi_scanner::workspace_reconcile::ReconcileMode::MergeIncremental,
+            )
+            .maps;
+        }
+    }
+
+    if let Some(rom) = rom_slice {
+        hydrate_maps_axes_from_rom(&mut current_maps, rom);
+    }
+    *maps_guard = current_maps.clone();
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        merge_workspace_maps_into_definitions(defs, current_maps.clone());
+    }
+    state.bump_maps();
+    Ok(current_maps)
+}
+
 pub fn hydrate_workspace_axes_inner(
     mut maps: Vec<MapDef>,
     state: &AppState,

@@ -558,3 +558,244 @@ fn wr_09_rom_byte_invalidation_checks_both_data_and_rom_backed_axis_spans() {
     assert!(maps[0].verification_stamp.as_ref().unwrap().stale);
     assert!(!maps[1].verification_stamp.as_ref().unwrap().stale);
 }
+
+#[test]
+fn wr_10_merge_incremental_reconciles_without_duplicate_and_preserves_siblings() {
+    let rom = rom_sample();
+    let xdf = mk_map(
+        "map_1000",
+        "Main Spark Advance",
+        0x1000,
+        8,
+        8,
+        DType::U16,
+        Endian::Little,
+        Some("definition"),
+    );
+    let blind_match = mk_map(
+        "blind_v3_001000_8x8_u16_le",
+        "Auto Table @0x1000",
+        0x1000,
+        8,
+        8,
+        DType::U16,
+        Endian::Little,
+        Some("blind_v3"),
+    );
+    let blind_other_1 = mk_map(
+        "blind_v3_002000_4x4_u16_le",
+        "Auto Table @0x2000",
+        0x2000,
+        4,
+        4,
+        DType::U16,
+        Endian::Little,
+        Some("blind_v3"),
+    );
+    let blind_other_2 = mk_map(
+        "blind_v3_003000_4x4_u16_le",
+        "Auto Table @0x3000",
+        0x3000,
+        4,
+        4,
+        DType::U16,
+        Endian::Little,
+        Some("blind_v3"),
+    );
+
+    let meta_xdf = ImportSourceMeta::new(
+        "xdf:main.xdf",
+        "main.xdf",
+        "xdf",
+        Some("sha_xdf_1".to_string()),
+        true,
+    );
+    let meta_blind_inc =
+        ImportSourceMeta::new("blind_v3:abc", "Blind Auto V3", "blind_v3", None, false);
+
+    let s1 = reconcile_workspace_maps(
+        Vec::new(),
+        vec![xdf],
+        &meta_xdf,
+        Some(&rom),
+        0,
+        ReconcileMode::Merge,
+    );
+    let s2 = reconcile_workspace_maps(
+        s1.maps,
+        vec![blind_match.clone()],
+        &meta_blind_inc,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    assert_eq!(s2.maps.len(), 1);
+    assert_eq!(s2.maps[0].id, "map_1000");
+    assert_eq!(s2.maps[0].source_records.len(), 2);
+    assert!(s2.maps[0]
+        .source_records
+        .iter()
+        .any(|r| r.source_id == "xdf:main.xdf" && r.is_active));
+
+    // Re-adding the exact same Blind V3 card must stay idempotent with zero duplicates.
+    let s3 = reconcile_workspace_maps(
+        s2.maps,
+        vec![blind_match],
+        &meta_blind_inc,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    assert_eq!(s3.maps.len(), 1);
+
+    // Clicking Add Map on two separate Blind V3 cards sequentially must keep BOTH cards.
+    let s4 = reconcile_workspace_maps(
+        s3.maps,
+        vec![blind_other_1],
+        &meta_blind_inc,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    let s5 = reconcile_workspace_maps(
+        s4.maps,
+        vec![blind_other_2],
+        &meta_blind_inc,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    assert_eq!(s5.maps.len(), 3);
+    assert!(s5.maps.iter().any(|m| m.address == 0x2000));
+    assert!(s5.maps.iter().any(|m| m.address == 0x3000));
+
+    // Following up with Load All (ReconcileMode::Merge with sha256) merges cleanly,
+    // and subsequent MergeIncremental does not wipe the recorded source_sha256.
+    let meta_blind_full = ImportSourceMeta::new(
+        "blind_v3:abc",
+        "Blind Auto V3",
+        "blind_v3",
+        Some("rom_sha_full".to_string()),
+        false,
+    );
+    let s6 = reconcile_workspace_maps(
+        s5.maps,
+        vec![
+            mk_map(
+                "blind_v3_001000_8x8_u16_le",
+                "Auto Table @0x1000",
+                0x1000,
+                8,
+                8,
+                DType::U16,
+                Endian::Little,
+                Some("blind_v3"),
+            ),
+            mk_map(
+                "blind_v3_002000_4x4_u16_le",
+                "Auto Table @0x2000",
+                0x2000,
+                4,
+                4,
+                DType::U16,
+                Endian::Little,
+                Some("blind_v3"),
+            ),
+            mk_map(
+                "blind_v3_003000_4x4_u16_le",
+                "Auto Table @0x3000",
+                0x3000,
+                4,
+                4,
+                DType::U16,
+                Endian::Little,
+                Some("blind_v3"),
+            ),
+        ],
+        &meta_blind_full,
+        Some(&rom),
+        0,
+        ReconcileMode::Merge,
+    );
+    assert_eq!(s6.maps.len(), 3);
+    let blind_src_sha = s6.maps[0]
+        .source_records
+        .iter()
+        .find(|r| r.source_id == "blind_v3:abc")
+        .and_then(|r| r.source_sha256.as_deref());
+    assert_eq!(blind_src_sha, Some("rom_sha_full"));
+
+    let s7 = reconcile_workspace_maps(
+        s6.maps,
+        vec![mk_map(
+            "blind_v3_001000_8x8_u16_le",
+            "Auto Table @0x1000",
+            0x1000,
+            8,
+            8,
+            DType::U16,
+            Endian::Little,
+            Some("blind_v3"),
+        )],
+        &meta_blind_inc,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    assert_eq!(s7.maps.len(), 3);
+    let preserved_sha = s7.maps[0]
+        .source_records
+        .iter()
+        .find(|r| r.source_id == "blind_v3:abc")
+        .and_then(|r| r.source_sha256.as_deref());
+    assert_eq!(preserved_sha, Some("rom_sha_full"));
+}
+
+#[test]
+fn wr_11_merge_incremental_attaches_symmetric_conflicts_for_mismatched_endian() {
+    let rom = rom_sample();
+    let xdf = mk_map(
+        "map_1000",
+        "Main Spark Advance",
+        0x1000,
+        8,
+        8,
+        DType::U16,
+        Endian::Little,
+        Some("definition"),
+    );
+    let blind_be = mk_map(
+        "blind_v3_001000_8x8_u16_be",
+        "Auto Table BE @0x1000",
+        0x1000,
+        8,
+        8,
+        DType::U16,
+        Endian::Big,
+        Some("blind_v3"),
+    );
+    let meta_xdf = ImportSourceMeta::new("xdf:main.xdf", "main.xdf", "xdf", None, true);
+    let meta_blind = ImportSourceMeta::new("blind_v3:abc", "Blind Auto V3", "blind_v3", None, false);
+
+    let s1 = reconcile_workspace_maps(
+        Vec::new(),
+        vec![xdf],
+        &meta_xdf,
+        Some(&rom),
+        0,
+        ReconcileMode::Merge,
+    );
+    let s2 = reconcile_workspace_maps(
+        s1.maps,
+        vec![blind_be],
+        &meta_blind,
+        Some(&rom),
+        0,
+        ReconcileMode::MergeIncremental,
+    );
+    assert_eq!(s2.maps.len(), 2);
+    assert!(!s2.maps[0].conflict_records.is_empty());
+    assert!(!s2.maps[1].conflict_records.is_empty());
+    assert_eq!(s2.maps[0].conflict_records[0].other_map_id, s2.maps[1].id);
+    assert_eq!(s2.maps[1].conflict_records[0].other_map_id, s2.maps[0].id);
+}

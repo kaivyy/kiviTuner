@@ -71,7 +71,7 @@ export interface BlindTable {
   minor_stride_bits: number;
   raw_min: number;
   raw_max: number;
-  matrix: number[][];
+  matrix?: number[][];
   x_axis: BlindAxis | null;
   y_axis: BlindAxis | null;
   suggested_scaling: SuggestedScaling;

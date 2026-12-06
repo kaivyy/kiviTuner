@@ -45,7 +45,11 @@ import {
   type XdfFullDefinitions,
 } from '../../lib/workbenchBridge.ts';
 import type { MapConfirmationReport } from '../../lib/confidenceProvenanceContract.ts';
-import { bridgeBlindV3ScanWorkspaceStream } from '../../lib/bridge/scannerV3Bridge.ts';
+import {
+  bridgeBlindV3ScanWorkspaceStream,
+  type BlindAutoWorkspaceReport,
+  type BlindV3TableEntry,
+} from '../../lib/bridge/scannerV3Bridge.ts';
 import type { DType, Endian, MapDef } from '../../types/kivi.ts';
 import {
   type ClassificationEpoch,
@@ -132,7 +136,7 @@ export async function runBlindV2WithClassification(
   classifyFn: typeof bridgeClassifyBlindTables = bridgeClassifyBlindTables,
   workspaceLoaded = false,
   isEpochStillCurrent?: () => boolean
-): Promise<WorkbenchState<ClassifiedBlindEntry[]>> {
+): Promise<WorkbenchState<BlindV3TableEntry[]>> {
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
   }
@@ -161,7 +165,7 @@ export async function runBlindV2WithClassification(
     if (isEpochStillCurrent && !isEpochStillCurrent()) {
       return { kind: 'error', message: STALE_BLIND_SCAN_MSG };
     }
-    const paired: ClassifiedBlindEntry[] = tables.map((table, idx) => ({
+    const paired: BlindV3TableEntry[] = tables.map((table, idx) => ({
       table,
       classification: classifications ? classifications[idx] ?? null : null,
     }));
@@ -183,8 +187,9 @@ export async function runBlindAutoScanWithV3AndConfirmation(
   blindFn: typeof bridgeBlindAutomapV2 = bridgeBlindAutomapV2,
   classifyFn: typeof bridgeClassifyBlindTables = bridgeClassifyBlindTables,
   workspaceLoaded = false,
-  isEpochStillCurrent?: () => boolean
-): Promise<WorkbenchState<ClassifiedBlindEntry[]>> {
+  isEpochStillCurrent?: () => boolean,
+  onV3Report?: (report: BlindAutoWorkspaceReport) => void
+): Promise<WorkbenchState<BlindV3TableEntry[]>> {
   if ((!rom || rom.length === 0) && !workspaceLoaded) {
     return { kind: 'error', message: NO_ROM_MSG };
   }
@@ -211,7 +216,8 @@ export async function runBlindAutoScanWithV3AndConfirmation(
         return { kind: 'error', message: STALE_BLIND_SCAN_MSG };
       }
       if (report !== null) {
-        const mapped: ClassifiedBlindEntry[] = report.core.tables.map((entry) => ({
+        onV3Report?.(report);
+        const mapped: BlindV3TableEntry[] = report.core.tables.map((entry) => ({
           table: entry.table,
           classification: entry.classification ?? null,
           confirmation: entry.confirmation ?? null,
@@ -259,15 +265,22 @@ export function blindTableToMapDef(
     : table.is_signed
       ? `${table.cell_bits}-bit Signed`
       : `${table.cell_bits}-bit`;
+  const normalizedFolderGroup = entry.normalized_label?.folder_group?.trim();
   const category = table.is_flat
     ? 'Auto-Detected / Unused & Flat'
-    : accepted
-      ? accepted.category.startsWith('Auto-Detected')
-        ? accepted.category
-        : `Auto-Detected / ${accepted.category}`
-      : isCurve
-        ? `Auto-Detected / 1D Curves (${widthLabel})`
-        : `Auto-Detected / 2D Tables (${widthLabel})`;
+    : normalizedFolderGroup
+      ? normalizedFolderGroup
+      : accepted
+        ? accepted.category.startsWith('Auto-Detected')
+          ? accepted.category
+          : `Auto-Detected / ${accepted.category}`
+        : isCurve
+          ? `Auto-Detected / 1D Curves (${widthLabel})`
+          : `Auto-Detected / 2D Tables (${widthLabel})`;
+  const origin =
+    entry.confirmation || entry.canonical_identity || entry.normalized_label
+      ? 'blind_v3'
+      : 'blind_scan';
   const scaling = accepted
     ? {
         equation: accepted.equation,
@@ -299,7 +312,10 @@ export function blindTableToMapDef(
     ),
     name,
     category,
-    origin: 'blind_scan',
+    origin,
+    ...(entry.canonical_identity?.canonical_key
+      ? { canonical_key: entry.canonical_identity.canonical_key }
+      : {}),
     address: table.address,
     rows: table.rows,
     cols: table.cols,

@@ -10,7 +10,7 @@ use kivituner::commands::{
     create_savepoint_inner, get_workspace_maps_inner, import_a2l_definitions_inner,
     import_files_batch_smart_inner, load_bin_data_inner, load_blind_v3_into_workspace_inner,
     open_rom_document_bytes_inner, parse_xdf_content_checked_inner, parse_xdf_content_inner,
-    patch_map_cells_inner, resolve_map_conflict_inner, restore_savepoint_inner,
+    patch_map_cells_inner, reconcile_workspace_maps_inner, resolve_map_conflict_inner, restore_savepoint_inner,
     switch_rom_document_inner, sync_workspace_maps_inner, undo_rom_edit_inner,
     unload_workspace_definitions_inner, verify_workspace_definitions_inner,
     BlindAutoWorkspaceReport, BlindV3ScanWorkspaceRequest, CellWriteInput,
@@ -347,6 +347,7 @@ async fn kivi_json_v2_draft_is_scoped_per_document_and_persists_across_session_r
             file_name: "draft_a.kivi.json".to_string(),
             path: None,
             bytes: Some(draft_json.into_bytes()),
+            bytes_b64: None,
             force_apply: true,
             base_address: None,
             decryption_key_hex: None,
@@ -447,4 +448,73 @@ fn savepoint_restore_is_undoable_and_edits_invalidate_verification_stamps() {
     sync_workspace_maps_inner(edited, &state).expect("sync edited scaling");
     let after_field = get_workspace_maps_inner(&state).unwrap();
     assert!(after_field[0].verification_stamp.as_ref().unwrap().stale);
+}
+
+#[test]
+fn reconcile_workspace_maps_merges_incremental_blind_card_into_loaded_xdf_without_duplicate() {
+    let rom = make_smooth_rom();
+    let xdf = simple_xdf("Main XDF", "Fuel Main", "0x1000", "X * 0.5", "mg");
+    let state = AppState::default();
+    load_bin_data_inner(&rom, &state).expect("load rom");
+    parse_xdf_content_checked_inner(&xdf, Some("main.xdf"), true, &state).expect("load xdf");
+
+    let blind_same = kivi_defs::model::MapDef {
+        id: "blind_v3_001000_4x4_u16_le".to_string(),
+        name: "Fuel Role (0x001000)".to_string(),
+        category: "Auto-Detected / Fuel".to_string(),
+        address: 0x1000,
+        rows: 4,
+        cols: 4,
+        dtype: kivi_core::types::DType::U16,
+        endian: kivi_core::types::Endian::Little,
+        scaling: Scaling {
+            equation: "X".to_string(),
+            unit: "raw".to_string(),
+            decimals: 1,
+        },
+        origin: Some("blind_v3".to_string()),
+        ..Default::default()
+    };
+    let blind_new = kivi_defs::model::MapDef {
+        id: "blind_v3_002000_4x4_u16_le".to_string(),
+        name: "Spark Role (0x002000)".to_string(),
+        category: "Auto-Detected / Ignition".to_string(),
+        address: 0x2000,
+        rows: 4,
+        cols: 4,
+        dtype: kivi_core::types::DType::U16,
+        endian: kivi_core::types::Endian::Little,
+        scaling: Scaling {
+            equation: "X".to_string(),
+            unit: "raw".to_string(),
+            decimals: 1,
+        },
+        origin: Some("blind_v3".to_string()),
+        ..Default::default()
+    };
+
+    let after_first = reconcile_workspace_maps_inner(
+        vec![blind_same],
+        None,
+        None,
+        None,
+        None,
+        &state,
+    )
+    .expect("reconcile matching blind map");
+    assert_eq!(after_first.len(), 1);
+    assert_eq!(after_first[0].name, "Fuel Main");
+    assert_eq!(after_first[0].source_records.len(), 2);
+
+    let after_second = reconcile_workspace_maps_inner(
+        vec![blind_new],
+        None,
+        None,
+        None,
+        None,
+        &state,
+    )
+    .expect("reconcile second blind map");
+    assert_eq!(after_second.len(), 2);
+    assert!(after_second.iter().any(|m| m.address == 0x2000));
 }

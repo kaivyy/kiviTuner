@@ -166,9 +166,10 @@ export function useAppScannerActions({
       endian: waveformIsBigEndian ? 'big' : 'little',
       scaling: { equation: 'X', unit: 'raw', decimals: 0 },
     };
-    addMaps([newMap]);
-    selectMap(newMapId);
-    syncMapTab(newMap, 'map-table');
+    const resolved = addMaps([newMap]);
+    const target = resolved[0] ?? newMap;
+    selectMap(target.id);
+    syncMapTab(target, 'map-table');
     setLayoutPreset('standard');
   };
 
@@ -178,9 +179,10 @@ export function useAppScannerActions({
         ...(await bridgeConvertDiffToMap(region)),
         origin: 'custom',
       };
-      addMaps([mapDef]);
-      selectMap(mapDef.id);
-      syncMapTab(mapDef, 'map-table');
+      const resolved = addMaps([mapDef]);
+      const target = resolved[0] ?? mapDef;
+      selectMap(target.id);
+      syncMapTab(target, 'map-table');
       setLayoutPreset('standard');
     },
     [addMaps, selectMap, setLayoutPreset, syncMapTab]
@@ -195,10 +197,11 @@ export function useAppScannerActions({
           origin: 'custom',
         });
       }
-      addMaps(newMaps);
-      if (newMaps.length > 0) {
-        selectMap(newMaps[0].id);
-        syncMapTab(newMaps[0], 'map-table');
+      const resolved = addMaps(newMaps);
+      const target = resolved[0] ?? newMaps[0];
+      if (target) {
+        selectMap(target.id);
+        syncMapTab(target, 'map-table');
         setLayoutPreset('standard');
       }
     },
@@ -321,9 +324,10 @@ export function useAppScannerActions({
         endian: candidate.endian,
         scaling: { equation: 'X', unit: 'raw', decimals: 1 },
       };
-      addMaps([mapDef]);
-      selectMap(mapDef.id);
-      syncMapTab(mapDef, 'map-table');
+      const resolved = addMaps([mapDef]);
+      const target = resolved[0] ?? mapDef;
+      selectMap(target.id);
+      syncMapTab(target, 'map-table');
       setLayoutPreset('standard');
     },
     [addMaps, selectMap, setLayoutPreset, syncMapTab]

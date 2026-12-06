@@ -1,35 +1,26 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus, Radar, Search, X } from 'lucide-react';
+import {
+  findMatchingWorkspaceMap,
+  matchBlindCandidateToDefinitions,
+} from '../../lib/blindDefinitionMatch';
 import type {
   DetectedMapCandidate,
   DiscoveredWindowMap,
   ScanProgressEvent,
 } from '../../lib/tauriBridge';
 import {
-  type BlindTable,
-  type MapClassification,
-} from '../../lib/workbenchBridge';
-import {
   blindExportToDownloadSpec,
-  bridgeBlindV3ScanWorkspaceStream,
-  bridgeCancelBlindV3Scan,
-  bridgeClearCustomBlindRules,
   bridgeExportBlindV3Definition,
-  bridgeGetBlindRulepackSummary,
   bridgeLoadBlindV3IntoWorkspace,
   bridgeTrainBlindRulesFromDefs,
-  type BlindAutoWorkspaceReport,
   type BlindExportFormat,
-  type BlindStructureDiagnostics,
-  type CanonicalMapIdentity,
+  type BlindV3TableEntry,
   type MapRelationshipRecord,
-  type NormalizedMapLabel,
-  type RulepackSummaryDto,
   type TrainRulesPairInput,
 } from '../../lib/bridge/scannerV3Bridge';
 import { bridgeGetWorkspaceMaps } from '../../lib/bridge/windowBridge';
 import { downloadBlob, downloadTextFile } from '../../lib/exportHelpers';
-import type { MapConfirmationReport } from '../../lib/confidenceProvenanceContract.ts';
 import {
   isAcceptedClassification,
   isConflictOrAmbiguousClassification,
@@ -51,18 +42,12 @@ import { BlindDefinitionDraftPanel } from './BlindDefinitionDraftPanel';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../common/EvidenceProvenanceDrawer';
 import { filterBlindScanResults } from './scannerBlindFilter.ts';
 import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
+import { useBlindScanStore } from '../../stores/useBlindScanStore';
 import { useMapStore } from '../../stores/useMapStore';
 
 type ScannerTab = 'blind_v2' | 'heuristics' | 'window';
 
-interface ClassifiedBlindResult {
-  table: BlindTable;
-  classification: MapClassification | null;
-  confirmation?: MapConfirmationReport | null;
-  structure_diagnostics?: BlindStructureDiagnostics | null;
-  canonical_identity?: CanonicalMapIdentity | null;
-  normalized_label?: NormalizedMapLabel | null;
-}
+type ClassifiedBlindResult = BlindV3TableEntry;
 
 interface ScannerDrawerProps {
   isOpen?: boolean;
@@ -83,6 +68,7 @@ interface ScannerDrawerProps {
   detectedCandidates: DetectedMapCandidate[];
   onLoadCandidate: (candidate: DetectedMapCandidate) => void;
   onAddMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
+  onSelectMap?: (mapId: string) => void;
   onSyncBackendMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
   desktopWidth?: number;
@@ -96,7 +82,7 @@ interface ScannerResultsListProps {
   blindResults: ClassifiedBlindResult[];
   filteredBlindResults: ClassifiedBlindResult[];
   visibleBlindCount: number;
-  setVisibleBlindCount: React.Dispatch<React.SetStateAction<number>>;
+  setVisibleBlindCount: (updater: number | ((prev: number) => number)) => void;
   blindReviews: ReturnType<typeof useMapStore.getState>['blindReviews'];
   romShaCandidates: ReturnType<typeof resolveStoreRomShaCandidates>;
   isReportRevisionStale: boolean;
@@ -108,10 +94,12 @@ interface ScannerResultsListProps {
   visibleHeuristicCount: number;
   setVisibleHeuristicCount: React.Dispatch<React.SetStateAction<number>>;
   onAddMaps?: (maps: MapDef[], selectFirst?: boolean) => void;
+  onSelectMap?: (mapId: string) => void;
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
   onLoadCandidate: (candidate: DetectedMapCandidate) => void;
   onBlindError: (msg: string) => void;
   onToggleExpandedBlind: (key: string) => void;
+  workspaceMaps: MapDef[];
 }
 
 const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
@@ -132,10 +120,12 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
     visibleHeuristicCount,
     setVisibleHeuristicCount,
     onAddMaps,
+    onSelectMap,
     onJumpToWaveform,
     onLoadCandidate,
     onBlindError,
     onToggleExpandedBlind,
+    workspaceMaps,
   }) => {
     if (activeTab === 'blind_v2') {
       if (blindResults.length === 0) {
@@ -203,19 +193,26 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
               seenRowKeys,
               entry.canonical_identity?.canonical_key ?? null
             );
+            const defMatch = matchBlindCandidateToDefinitions(entry, workspaceMaps);
+            const existingWsMap = findMatchingWorkspaceMap(entry, workspaceMaps);
             return (
               <div
                 key={itemKey}
-                className="rounded-md border border-kiviBorder/80 bg-kiviBg p-2.5 text-xs transition-colors hover:border-kiviBorderStrong"
+                className="w-full min-w-0 max-w-full overflow-hidden rounded-md border border-kiviBorder/80 bg-kiviBg p-2.5 text-xs transition-colors hover:border-kiviBorderStrong"
               >
-                <div className="mb-1 flex items-start justify-between gap-1">
-                  <span
-                    className="truncate text-[11px] font-semibold text-kiviInk"
-                    title={conflictTip ?? acceptedCls?.rationale}
-                  >
-                    {label}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-1">
+                <div className="mb-1.5 space-y-1">
+                  <div className="flex items-start justify-between gap-1.5">
+                    <span
+                      className="min-w-0 flex-1 break-words text-[11px] font-semibold leading-snug text-kiviInk"
+                      title={conflictTip ?? acceptedCls?.rationale}
+                    >
+                      {label}
+                    </span>
+                    <span className="shrink-0 rounded border border-kiviGreen/30 bg-kiviGreen/12 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen tabular-nums">
+                      {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1">
                     {isConflictOrAmbig && (
                       <span
                         className={
@@ -242,9 +239,6 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                     <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
                       {srcTag}
                     </span>
-                    <span className="rounded border border-kiviGreen/30 bg-kiviGreen/12 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen tabular-nums">
-                      {t.is_curve || t.rows <= 1 ? '1D' : '2D'}
-                    </span>
                   </div>
                 </div>
                 <div className="mb-2 text-[10px] text-kiviMuted tabular-nums">
@@ -266,21 +260,66 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                   }
                   majorStrideBits={t.major_stride_bits}
                 />
-                <div className="flex gap-1.5">
-                  {onAddMaps && (
+                {defMatch && (
+                  <div className="mb-1.5 flex flex-wrap items-center gap-1">
                     <button
                       type="button"
-                      disabled={isReportRevisionStale}
+                      data-testid={`btn-blind-def-match-${idx}`}
+                      onClick={() => onSelectMap?.(defMatch.map.id)}
+                      title={
+                        defMatch.kind === 'exact'
+                          ? `Matches loaded definition "${defMatch.map.name}". Click to open map.`
+                          : defMatch.kind === 'diff_layout'
+                            ? `Same address as "${defMatch.map.name}" (${defMatch.diffs.join(', ')}). Click to open definition map.`
+                            : `Overlaps loaded definition "${defMatch.map.name}" (${defMatch.overlapPct}%). Click to open definition map.`
+                      }
+                      className={`inline-flex max-w-full cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+                        defMatch.kind === 'exact'
+                          ? 'border-kiviGreen/45 bg-kiviGreen/10 text-kiviGreen hover:bg-kiviGreen/20'
+                          : defMatch.kind === 'diff_layout'
+                            ? 'border-kiviRed/45 bg-kiviRed/10 text-kiviRed hover:bg-kiviRed/20'
+                            : 'border-kiviWarn/45 bg-kiviWarn/10 text-kiviWarn hover:bg-kiviWarn/20'
+                      }`}
+                    >
+                      <span className="truncate">
+                        {defMatch.kind === 'exact'
+                          ? `Matches Def: ${defMatch.map.name}${defMatch.isAlreadyLinked ? ' (2src)' : ''}`
+                          : defMatch.kind === 'diff_layout'
+                            ? `Differs from Def: ${defMatch.map.name} (${defMatch.diffs.join(', ')})`
+                            : `Overlaps Def: ${defMatch.map.name} (${defMatch.overlapPct}%)`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+                <div className="flex gap-1.5">
+                  {(onAddMaps || (defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) || existingWsMap) && (
+                    <button
+                      type="button"
+                      disabled={isReportRevisionStale && !(defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) && !existingWsMap}
                       onClick={() => {
+                        if (defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) {
+                          onSelectMap?.(defMatch.map.id);
+                          return;
+                        }
+                        if (existingWsMap && !defMatch) {
+                          onSelectMap?.(existingWsMap.id);
+                          return;
+                        }
                         if (isReportRevisionStale) {
                           onBlindError('ROM changed after this scan completed. Run Blind V3 again before adding maps.');
                           return;
                         }
-                        onAddMaps([blindTableToMapDef(entry, idx)], true);
+                        onAddMaps?.([blindTableToMapDef(entry, idx)], true);
                       }}
-                      className="flex-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex-1 cursor-pointer rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1 text-[10px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                     >
-                      Add Map
+                      {defMatch?.kind === 'exact'
+                        ? defMatch.isAlreadyLinked
+                          ? 'Open Def'
+                          : 'Link & Open'
+                        : existingWsMap
+                          ? 'Open Map'
+                          : 'Add Map'}
                     </button>
                   )}
                   <button
@@ -314,6 +353,7 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                     review={manualReview}
                     disabled={isReportRevisionStale}
                     compact
+                    layout="grid"
                     onError={onBlindError}
                   />
                 </div>
@@ -504,6 +544,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   detectedCandidates,
   onLoadCandidate,
   onAddMaps,
+  onSelectMap,
   onSyncBackendMaps,
   onJumpToWaveform,
   desktopWidth = 312,
@@ -512,6 +553,18 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   collapsePreview = false,
 }) => {
   const activeDocId = useMapStore((s) => s.activeDocId);
+  const workspaceMaps = useMapStore((s) => s.maps);
+  const storeSelectMap = useMapStore((s) => s.selectMap);
+  const handleSelectWorkspaceMap = useCallback(
+    (mapId: string) => {
+      if (onSelectMap) {
+        onSelectMap(mapId);
+      } else {
+        storeSelectMap(mapId);
+      }
+    },
+    [onSelectMap, storeSelectMap]
+  );
   const romSize = useMapStore((s) => s.romSize);
   const romRevision = useMapStore((s) => s.romRevision);
   const executionMode = useMapStore((s) => s.executionMode);
@@ -519,28 +572,36 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   const originalRomData = useMapStore((s) => s.originalRomData);
   const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
   const blindReviews = useMapStore((s) => s.blindReviews);
-  const [activeTab, setActiveTab] = useState<ScannerTab>(isDesktop ? 'blind_v2' : 'heuristics');
-  const [isBlindRunning, setIsBlindRunning] = useState(false);
-  const [blindProgress, setBlindProgress] = useState<ScanProgressEvent | null>(null);
-  const [blindResults, setBlindResults] = useState<ClassifiedBlindResult[]>([]);
-  const [blindV3Report, setBlindV3Report] = useState<BlindAutoWorkspaceReport | null>(null);
-  const [scanSnapshotRev, setScanSnapshotRev] = useState<{
-    docId: string | null;
-    romRevision: number;
-  } | null>(null);
-  const [rulepackSummary, setRulepackSummary] = useState<RulepackSummaryDto | null>(null);
-  const [blindNotice, setBlindNotice] = useState<string | null>(null);
-  const [blindError, setBlindError] = useState<string | null>(null);
-  const [includeFlatBlind, setIncludeFlatBlind] = useState(false);
-  const [blindDimFilter, setBlindDimFilter] = useState<'all' | '2d' | '1d'>('all');
-  const [blindSearchQuery, setBlindSearchQuery] = useState('');
-  const [visibleBlindCount, setVisibleBlindCount] = useState(80);
+  const activeTab = useBlindScanStore((s) => s.activeTab);
+  const setActiveTab = useBlindScanStore((s) => s.setActiveTab);
+  const ensureDefaultTab = useBlindScanStore((s) => s.ensureDefaultTab);
+  const syncBlindRomContext = useBlindScanStore((s) => s.syncRomContext);
+  const isBlindRunning = useBlindScanStore((s) => s.isRunning);
+  const blindProgress = useBlindScanStore((s) => s.progress);
+  const blindResults = useBlindScanStore((s) => s.results);
+  const blindV3Report = useBlindScanStore((s) => s.report);
+  const scanSnapshotRev = useBlindScanStore((s) => s.snapshotRev);
+  const rulepackSummary = useBlindScanStore((s) => s.rulepackSummary);
+  const setRulepackSummary = useBlindScanStore((s) => s.setRulepackSummary);
+  const loadRulepackSummaryIfNeeded = useBlindScanStore((s) => s.loadRulepackSummaryIfNeeded);
+  const blindNotice = useBlindScanStore((s) => s.notice);
+  const setBlindNotice = useBlindScanStore((s) => s.setNotice);
+  const blindError = useBlindScanStore((s) => s.error);
+  const setBlindError = useBlindScanStore((s) => s.setError);
+  const includeFlatBlind = useBlindScanStore((s) => s.includeFlat);
+  const setIncludeFlatBlind = useBlindScanStore((s) => s.setIncludeFlat);
+  const blindDimFilter = useBlindScanStore((s) => s.dimFilter);
+  const setBlindDimFilter = useBlindScanStore((s) => s.setDimFilter);
+  const blindSearchQuery = useBlindScanStore((s) => s.searchQuery);
+  const setBlindSearchQuery = useBlindScanStore((s) => s.setSearchQuery);
+  const visibleBlindCount = useBlindScanStore((s) => s.visibleCount);
+  const setVisibleBlindCount = useBlindScanStore((s) => s.setVisibleCount);
+  const expandedBlindKey = useBlindScanStore((s) => s.expandedKey);
+  const handleToggleExpandedBlind = useBlindScanStore((s) => s.toggleExpandedKey);
+  const runBlindV3Scan = useBlindScanStore((s) => s.runBlindV3Scan);
+  const clearCustomRules = useBlindScanStore((s) => s.clearCustomRules);
+  const cancelBlindV3Scan = useBlindScanStore((s) => s.cancelBlindV3Scan);
   const [visibleHeuristicCount, setVisibleHeuristicCount] = useState(60);
-  const [expandedBlindKey, setExpandedBlindKey] = useState<string | null>(null);
-  const handleToggleExpandedBlind = useCallback((key: string) => {
-    setExpandedBlindKey((prev) => (prev === key ? null : key));
-  }, []);
-  const blindSeqRef = useRef(0);
   const blindRomRef = useRef({ activeDocId, romSize, romRevision });
   blindRomRef.current = { activeDocId, romSize, romRevision };
 
@@ -557,22 +618,12 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   const reviewCounts = useMemo(() => countBlindReviews(blindReviews), [blindReviews]);
 
   useEffect(() => {
-    blindSeqRef.current += 1;
-    void bridgeCancelBlindV3Scan();
-    setIsBlindRunning(false);
-    setBlindProgress(null);
-    setBlindResults([]);
-    setBlindV3Report(null);
-    setScanSnapshotRev(null);
-    setBlindNotice(null);
-    setBlindError(null);
-    setVisibleBlindCount(150);
-    setExpandedBlindKey(null);
-  }, [activeDocId, romSize, romRevision, hasRomData]);
+    ensureDefaultTab(isDesktop);
+  }, [isDesktop, ensureDefaultTab]);
 
   useEffect(() => {
-    setVisibleBlindCount(150);
-  }, [blindDimFilter, blindSearchQuery]);
+    syncBlindRomContext(activeDocId, romSize, romRevision, hasRomData);
+  }, [activeDocId, romSize, romRevision, hasRomData, syncBlindRomContext]);
 
   const isReportRevisionStale =
     blindV3Report !== null &&
@@ -588,22 +639,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
 
   useEffect(() => {
     if (!isDesktop || !isOpen) return;
-    let cancelled = false;
-    void bridgeGetBlindRulepackSummary()
-      .then((res) => {
-        if (!cancelled && res) setRulepackSummary(res);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          const msg = err instanceof Error ? err.message : String(err);
-          console.warn('Failed to load Blind V3 rulepack summary:', msg);
-          setBlindNotice(`Rulepack metadata unavailable: ${msg}`);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [isDesktop, isOpen]);
+    void loadRulepackSummaryIfNeeded(isDesktop);
+  }, [isDesktop, isOpen, loadRulepackSummaryIfNeeded]);
 
   useEffect(() => {
     if (!isOpen || animState === 'closing') return;
@@ -617,85 +654,10 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, animState, onClose]);
 
-  const handleRunBlindV3 = async () => {
-    if (!hasRomData) return;
-    if (!isDesktop) {
-      setBlindError('Blind Auto V3 runs in the desktop Rust backend.');
-      return;
-    }
-    const seq = ++blindSeqRef.current;
-    const expectedDoc = activeDocId;
-    const expectedSize = romSize;
-    const expectedRevision = romRevision;
-    let abortedStale = false;
-    setIsBlindRunning(true);
-    setBlindError(null);
-    setBlindNotice(null);
-    setVisibleBlindCount(150);
-    setBlindProgress({ stage: 'starting', percent: 5, message: 'Running dynamic Blind Auto V3...' });
-
-    try {
-      const report = await bridgeBlindV3ScanWorkspaceStream(
-        {
-          include_curves: true,
-          include_flat: includeFlatBlind,
-          dtc_min_entries: 10,
-          run_checksum_sweep: true,
-        },
-        (ev) => {
-          if (seq !== blindSeqRef.current) return;
-          if (ev.stage === 'stale') {
-            abortedStale = true;
-            blindSeqRef.current += 1;
-            setIsBlindRunning(false);
-            setBlindProgress(null);
-            setBlindError(ev.message || 'ROM changed during V3 scan. Please re-run Auto-Scan.');
-            return;
-          }
-          setBlindProgress(ev);
-        }
-      );
-      if (
-        abortedStale ||
-        seq !== blindSeqRef.current ||
-        blindRomRef.current.activeDocId !== expectedDoc ||
-        blindRomRef.current.romSize !== expectedSize ||
-        blindRomRef.current.romRevision !== expectedRevision
-      ) {
-        return;
-      }
-      if (!report) {
-        setBlindError('Blind Auto V3 returned no result.');
-        setBlindResults([]);
-        setBlindV3Report(null);
-        return;
-      }
-      if (report.is_stale) {
-        setBlindError('ROM changed while Blind V3 was running; results belong to the previous ROM.');
-      }
-      setBlindV3Report(report);
-      setScanSnapshotRev({ docId: expectedDoc, romRevision: expectedRevision });
-      setBlindResults(report.core.tables);
-      setBlindProgress({
-        stage: 'complete',
-        percent: 100,
-        message: `Blind V3: ${report.core.tables.length} maps (${report.core.classified_count} cls)`,
-      });
-    } catch (err) {
-      if (seq === blindSeqRef.current) {
-        setBlindError(err instanceof Error ? err.message : String(err));
-      }
-    } finally {
-      if (seq === blindSeqRef.current) setIsBlindRunning(false);
-    }
-  };
+  const handleRunBlindV3 = () => runBlindV3Scan({ isDesktop });
 
   const handleCancelBlindScan = () => {
-    blindSeqRef.current += 1;
-    void bridgeCancelBlindV3Scan();
-    setIsBlindRunning(false);
-    setBlindProgress(null);
-    setBlindNotice('Blind V3 scan cancelled.');
+    cancelBlindV3Scan();
   };
 
   const handleLoadFullBlindProject = async () => {
@@ -704,14 +666,14 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
       setBlindError('ROM changed after this scan completed. Run Blind V3 again before loading into Map Explorer.');
       return;
     }
-    const seq = blindSeqRef.current;
+    const seq = useBlindScanStore.getState().scanSeq;
     const expectedDoc = activeDocId;
     setBlindError(null);
     try {
       const added = await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
-      if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
+      if (seq !== useBlindScanStore.getState().scanSeq || blindRomRef.current.activeDocId !== expectedDoc) return;
       const wsMaps = added !== null ? await bridgeGetWorkspaceMaps() : null;
-      if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
+      if (seq !== useBlindScanStore.getState().scanSeq || blindRomRef.current.activeDocId !== expectedDoc) return;
       if (wsMaps && wsMaps.length > 0) {
         if (onSyncBackendMaps) {
           onSyncBackendMaps(wsMaps, true);
@@ -721,7 +683,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
         }
         await useMapStore.getState().refreshSafetyOverview();
         void useMapStore.getState().verifyChecksum();
-        if (seq !== blindSeqRef.current || blindRomRef.current.activeDocId !== expectedDoc) return;
+        if (seq !== useBlindScanStore.getState().scanSeq || blindRomRef.current.activeDocId !== expectedDoc) return;
         setBlindNotice(
           `Synced ${added ?? wsMaps.length} Blind V3 item(s) (${wsMaps.length} total in Map Explorer, incl. limiters/DTCs).`
         );
@@ -731,7 +693,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
       onAddMaps(mapped, true);
       setBlindNotice(`Loaded ${mapped.length} Blind V3 map(s) into Map Explorer.`);
     } catch (err) {
-      if (seq === blindSeqRef.current) {
+      if (seq === useBlindScanStore.getState().scanSeq) {
         setBlindError(err instanceof Error ? err.message : String(err));
       }
     }
@@ -793,18 +755,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
     }
   };
 
-  const handleClearCustomRules = async () => {
-    setBlindError(null);
-    try {
-      const res = await bridgeClearCustomBlindRules();
-      if (res) {
-        setRulepackSummary(res);
-        setBlindNotice('Cleared custom local rulepack; using bundled Blind V3 + starter rules.');
-      }
-    } catch (err) {
-      setBlindError(err instanceof Error ? err.message : String(err));
-    }
-  };
+  const handleClearCustomRules = () => clearCustomRules();
 
   const animClass = useDrawerAnimClass(animState, suppressAnimation, 'right');
 
@@ -1034,6 +985,9 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
                         }
                         const mapped = filteredBlindResults.map((r, i) => blindTableToMapDef(r, i));
                         onAddMaps(mapped, true);
+                        setBlindNotice(
+                          `Reconciled ${mapped.length} filtered Blind V3 table(s) into Map Explorer.`
+                        );
                       }}
                       className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -1111,6 +1065,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
           visibleHeuristicCount={visibleHeuristicCount}
           setVisibleHeuristicCount={setVisibleHeuristicCount}
           onAddMaps={onAddMaps}
+          onSelectMap={handleSelectWorkspaceMap}
+          workspaceMaps={workspaceMaps}
           onJumpToWaveform={onJumpToWaveform}
           onLoadCandidate={onLoadCandidate}
           onBlindError={setBlindError}

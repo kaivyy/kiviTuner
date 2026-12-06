@@ -980,7 +980,7 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
         }
     }
 
-    const TILE_BYTES: usize = 256 * 1024;
+    const TILE_BYTES: usize = 128 * 1024;
     let max_shape_bytes = valid_shapes
         .iter()
         .chain(dom_i16_shapes.iter())
@@ -1023,16 +1023,11 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
             kinds.push(IntKind::I8);
         }
 
-        let indexes: Vec<(IntKind, IntPrefixIndex)> = kinds
-            .into_par_iter()
-            .map(|k| {
-                let step = if k.elem_bytes() == 1 { 45 } else { 4500 };
-                (k, IntPrefixIndex::build_from_rom(rom, start, end, k, step))
-            })
-            .collect();
-
-        let mut jobs: Vec<(usize, (usize, usize))> = Vec::new();
-        for (ki, (kind, ref idx)) in indexes.iter().enumerate() {
+        // Build and scan one prefix index at a time so at most one tile index
+        // resides in memory instead of all 6 simultaneously.
+        for kind in kinds {
+            let step = if kind.elem_bytes() == 1 { 45 } else { 4500 };
+            let idx = IntPrefixIndex::build_from_rom(rom, start, end, kind, step);
             let is_dom = match dom_endian {
                 None => true,
                 Some(crate::zero_xdf_scan::Endianness::LittleEndian) => kind.little_endian(),
@@ -1064,20 +1059,17 @@ pub(super) fn scan_prefiltered_8_and_16_v2(
                     &i8_shapes
                 }
             };
-            for &sh in shape_slice {
-                jobs.push((ki, sh));
+            if shape_slice.is_empty() {
+                continue;
             }
+            let kind_hits: Vec<BlindV2Candidate> = shape_slice
+                .par_iter()
+                .flat_map_iter(|&(rows, cols)| {
+                    scan_int_index_shape(&idx, start, main_end, end, kind, rows, cols)
+                })
+                .collect();
+            out.extend(kind_hits);
         }
-
-        let range_hits: Vec<BlindV2Candidate> = jobs
-            .par_iter()
-            .flat_map_iter(|&(ki, (rows, cols))| {
-                let (kind, ref idx) = indexes[ki];
-                scan_int_index_shape(idx, start, main_end, end, kind, rows, cols)
-            })
-            .collect();
-
-        out.extend(range_hits);
     }
     out
 }

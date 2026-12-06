@@ -180,7 +180,25 @@ pub fn maybe_trim_allocator_heap(min_interval_ms: u64) -> bool {
         let rc = unsafe { malloc_trim(0) };
         rc == 1
     }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    #[cfg(target_os = "windows")]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetProcessHeap() -> *mut core::ffi::c_void;
+            fn HeapCompact(h_heap: *mut core::ffi::c_void, dw_flags: u32) -> usize;
+            fn GetCurrentProcess() -> *mut core::ffi::c_void;
+            fn K32EmptyWorkingSet(h_process: *mut core::ffi::c_void) -> i32;
+        }
+        // SAFETY: `GetProcessHeap`, `HeapCompact`, `GetCurrentProcess`, and `K32EmptyWorkingSet`
+        // operate on the current process handle/default heap via kernel32 without transferring ownership.
+        unsafe {
+            let heap = GetProcessHeap();
+            let compacted = !heap.is_null() && HeapCompact(heap, 0) != 0;
+            let trimmed = K32EmptyWorkingSet(GetCurrentProcess()) != 0;
+            compacted || trimmed
+        }
+    }
+    #[cfg(not(any(all(target_os = "linux", target_env = "gnu"), target_os = "windows")))]
     {
         false
     }

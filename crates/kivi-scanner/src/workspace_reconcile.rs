@@ -79,6 +79,8 @@ impl ImportSourceMeta {
 pub enum ReconcileMode {
     /// Merge non-destructively across XDF, A2L, DAMOS, KP, XML, INI, `.kivi.json`, Blind V3, and Custom.
     Merge,
+    /// Incrementally merge or deduplicate incoming maps (e.g. per-card Add Map or Import Filtered) without evicting existing items sharing the same source_id.
+    MergeIncremental,
     /// Replace prior `definition`-origin maps (XDF lens reload) while retaining blind/custom maps and tracking IDs.
     ReplaceDefinitionOrigin,
     /// Replace entire workspace map list cleanly with fresh canonical identity metadata.
@@ -754,7 +756,11 @@ fn merge_compatible_map(
     if target.source_records.iter().any(|r| r.source_id == meta.source_id) {
         for rec in &mut target.source_records {
             if rec.source_id == meta.source_id {
-                *rec = build_source_record(incoming, meta, incoming_wins || rec.is_active);
+                let mut next_rec = build_source_record(incoming, meta, incoming_wins || rec.is_active);
+                if next_rec.source_sha256.is_none() && rec.source_sha256.is_some() {
+                    next_rec.source_sha256 = rec.source_sha256.clone();
+                }
+                *rec = next_rec;
             }
         }
     } else {
@@ -886,7 +892,7 @@ pub fn reconcile_workspace_maps(
             existing.retain(is_non_definition_origin);
             removed_stale_count += before.saturating_sub(existing.len());
         }
-        ReconcileMode::Merge => {}
+        ReconcileMode::Merge | ReconcileMode::MergeIncremental => {}
     }
 
     for m in &mut existing {
@@ -896,66 +902,68 @@ pub fn reconcile_workspace_maps(
         ensure_default_source_record(m);
     }
 
-    // Handle re-import of same source_id (exact idempotency vs modified content refresh).
-    let matching_shas: Vec<Option<String>> = existing
-        .iter()
-        .flat_map(|m| m.source_records.iter())
-        .filter(|r| r.source_id == source.source_id)
-        .map(|r| r.source_sha256.clone())
-        .collect();
+    if !matches!(mode, ReconcileMode::MergeIncremental) {
+        // Handle re-import of same source_id (exact idempotency vs modified content refresh).
+        let matching_shas: Vec<Option<String>> = existing
+            .iter()
+            .flat_map(|m| m.source_records.iter())
+            .filter(|r| r.source_id == source.source_id)
+            .map(|r| r.source_sha256.clone())
+            .collect();
 
-    if !matching_shas.is_empty() {
-        let same_hash = source.source_sha256.is_some()
-            && matching_shas
-                .iter()
-                .all(|s| s.as_ref() == source.source_sha256.as_ref());
-        if same_hash {
-            idempotent_count = incoming.len();
-            conflict_count = existing
-                .iter()
-                .filter(|m| m.conflict_records.iter().any(|c| !c.resolved))
-                .count();
-            return WorkspaceReconcileOutcome {
-                maps: existing,
-                merged_count,
-                added_count,
-                conflict_count,
-                idempotent_count,
-                removed_stale_count,
-            };
-        }
-        // Modified re-import of this source: remove exclusive stale maps and strip old source records.
-        let mut retained = Vec::with_capacity(existing.len());
-        let mut removed_ids = HashSet::new();
-        for mut m in existing {
-            let had_source = m.source_records.iter().any(|r| r.source_id == source.source_id);
-            if had_source {
-                m.source_records.retain(|r| r.source_id != source.source_id);
-                if m.source_records.is_empty() {
-                    removed_stale_count += 1;
-                    removed_ids.insert(m.id.clone());
-                    continue;
-                }
-                if !m.source_records.iter().any(|r| r.is_active) {
-                    if let Some(best) = m.source_records.first_mut() {
-                        best.is_active = true;
+        if !matching_shas.is_empty() {
+            let same_hash = source.source_sha256.is_some()
+                && matching_shas
+                    .iter()
+                    .all(|s| s.as_ref() == source.source_sha256.as_ref());
+            if same_hash {
+                idempotent_count = incoming.len();
+                conflict_count = existing
+                    .iter()
+                    .filter(|m| m.conflict_records.iter().any(|c| !c.resolved))
+                    .count();
+                return WorkspaceReconcileOutcome {
+                    maps: existing,
+                    merged_count,
+                    added_count,
+                    conflict_count,
+                    idempotent_count,
+                    removed_stale_count,
+                };
+            }
+            // Modified re-import of this source: remove exclusive stale maps and strip old source records.
+            let mut retained = Vec::with_capacity(existing.len());
+            let mut removed_ids = HashSet::new();
+            for mut m in existing {
+                let had_source = m.source_records.iter().any(|r| r.source_id == source.source_id);
+                if had_source {
+                    m.source_records.retain(|r| r.source_id != source.source_id);
+                    if m.source_records.is_empty() {
+                        removed_stale_count += 1;
+                        removed_ids.insert(m.id.clone());
+                        continue;
+                    }
+                    if !m.source_records.iter().any(|r| r.is_active) {
+                        if let Some(best) = m.source_records.first_mut() {
+                            best.is_active = true;
+                        }
+                    }
+                    if let Some(ref mut stamp) = m.verification_stamp {
+                        push_stamp_history(stamp);
+                        stamp.stale = true;
+                        stamp.status = "stale".to_string();
                     }
                 }
-                if let Some(ref mut stamp) = m.verification_stamp {
-                    push_stamp_history(stamp);
-                    stamp.stale = true;
-                    stamp.status = "stale".to_string();
+                retained.push(m);
+            }
+            if !removed_ids.is_empty() {
+                for m in &mut retained {
+                    m.conflict_records
+                        .retain(|c| !removed_ids.contains(&c.other_map_id));
                 }
             }
-            retained.push(m);
+            existing = retained;
         }
-        if !removed_ids.is_empty() {
-            for m in &mut retained {
-                m.conflict_records
-                    .retain(|c| !removed_ids.contains(&c.other_map_id));
-            }
-        }
-        existing = retained;
     }
 
     let mut used_ids: HashSet<String> = existing.iter().map(|m| m.id.clone()).collect();

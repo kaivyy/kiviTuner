@@ -163,6 +163,8 @@ export function formatDimensionLabel(dim: ConfidenceDimension): string {
       return 'Conversion Scaling';
     case 'semantic_classification':
       return 'Semantic Role';
+    default:
+      return String(dim);
   }
 }
 
@@ -174,6 +176,8 @@ export function formatSourceTierLabel(tier: SourceAuthorityTier): string {
       return 'Tier B (Factory Format / ISA)';
     case 'tier_c':
       return 'Tier C (Community / Unverified)';
+    default:
+      return String(tier);
   }
 }
 

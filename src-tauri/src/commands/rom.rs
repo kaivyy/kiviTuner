@@ -59,8 +59,8 @@ pub(crate) use rom_xdf_safety_gate::{
 };
 pub use rom_xdf_workspace::{
     hydrate_workspace_axes_inner, load_xdf_workspace_checked_inner, load_xdf_workspace_inner,
-    parse_xdf_content_checked_inner, parse_xdf_content_inner, resolve_map_conflict_inner,
-    unload_workspace_definitions_inner, XdfWorkspacePayload,
+    parse_xdf_content_checked_inner, parse_xdf_content_inner, reconcile_workspace_maps_inner,
+    resolve_map_conflict_inner, unload_workspace_definitions_inner, XdfWorkspacePayload,
 };
 #[allow(unused_imports)]
 pub(crate) use rom_xdf_workspace::{
@@ -91,6 +91,25 @@ pub fn resolve_map_conflict_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<MapDef>, String> {
     resolve_map_conflict_inner(&target_map_id, &chosen_source_id, keep_alternate, &state)
+}
+
+#[tauri::command]
+pub fn reconcile_workspace_maps_cmd(
+    incoming: Vec<MapDef>,
+    source_id: Option<String>,
+    source_name: Option<String>,
+    source_format: Option<String>,
+    authoritative: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Vec<MapDef>, String> {
+    reconcile_workspace_maps_inner(
+        incoming,
+        source_id.as_deref(),
+        source_name.as_deref(),
+        source_format.as_deref(),
+        authoritative,
+        &state,
+    )
 }
 
 #[tauri::command]

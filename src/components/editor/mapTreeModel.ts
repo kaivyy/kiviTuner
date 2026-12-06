@@ -356,13 +356,50 @@ export interface MapSourceSection {
   totalCount: number;
 }
 
+/**
+ * Strips the redundant leading `Auto-Detected` segment when displaying Blind Scan maps
+ * inside Map Explorer (which already groups them under the `Blind Scan` source).
+ */
+export function stripRedundantBlindCategoryPrefix(category: string): string {
+  const segments = splitCategoryPath(category);
+  if (segments.length > 0 && segments[0].toLowerCase() === 'auto-detected') {
+    const rest = segments.slice(1);
+    return rest.length > 0 ? rest.join(' / ') : 'Unclassified';
+  }
+  return segments.join(' / ');
+}
+
+function buildSourceFolderTree(
+  groups: MapTreeGroup[],
+  source: Exclude<MapSourceFilter, 'all'>
+): MapFolderNode[] {
+  if (source !== 'blind_scan') {
+    return buildMapFolderTree(groups);
+  }
+  const normalized = new Map<string, MapDef[]>();
+  for (const g of groups) {
+    const cleanCat = stripRedundantBlindCategoryPrefix(g.category);
+    const bucket = normalized.get(cleanCat);
+    if (bucket) {
+      bucket.push(...g.maps);
+    } else {
+      normalized.set(cleanCat, [...g.maps]);
+    }
+  }
+  const cleanGroups: MapTreeGroup[] = [];
+  for (const [category, maps] of normalized) {
+    cleanGroups.push({ category, maps });
+  }
+  return buildMapFolderTree(cleanGroups);
+}
+
 /** Builds independent folder trees per origin (`definition`, `blind_scan`, `custom`) so categories never collide. */
 export function groupFolderTreesBySource(groups: MapTreeGroup[]): MapSourceSection[] {
   const sections: MapSourceSection[] = [];
   for (const source of SOURCE_ORDER) {
     const sourceGroups = filterMapTreeBySource(groups, source);
     if (sourceGroups.length === 0) continue;
-    const folders = buildMapFolderTree(sourceGroups);
+    const folders = buildSourceFolderTree(sourceGroups, source);
     const totalCount = folders.reduce((sum, f) => sum + f.totalCount, 0);
     sections.push({
       source,
@@ -486,7 +523,7 @@ export function computeSidebarTreeModel(
     for (const src of SOURCE_ORDER) {
       const srcGroups = groupsBySource[src];
       if (srcGroups.length === 0) continue;
-      const folders = buildMapFolderTree(srcGroups);
+      const folders = buildSourceFolderTree(srcGroups, src);
       const totalCount = folders.reduce((sum, f) => sum + f.totalCount, 0);
       sourceSections.push({
         source: src,
@@ -507,6 +544,13 @@ export function computeSidebarTreeModel(
     };
   }
 
+  const singleBlindSource =
+    sourceFilter === 'blind_scan' ||
+    (sourceFilter === 'all' &&
+      groupsBySource.blind_scan.length > 0 &&
+      groupsBySource.definition.length === 0 &&
+      groupsBySource.custom.length === 0);
+
   return {
     sourceCounts,
     typeCounts,
@@ -514,7 +558,9 @@ export function computeSidebarTreeModel(
     activeMap,
     activeMapSource,
     showSeparatedSections: false,
-    folderTree: buildMapFolderTree(mergedGroups),
+    folderTree: singleBlindSource
+      ? buildSourceFolderTree(mergedGroups, 'blind_scan')
+      : buildMapFolderTree(mergedGroups),
     sourceSections: [],
   };
 }

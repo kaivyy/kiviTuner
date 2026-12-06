@@ -292,15 +292,15 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
     return (
       <div
         data-testid="blind-definition-draft-panel"
-        className="space-y-2 rounded border border-kiviBorder bg-kiviSurface/70 p-2 text-[11px]"
+        className="min-w-0 space-y-2 rounded border border-kiviBorder bg-kiviSurface/70 p-2 text-[11px]"
       >
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             disabled={busyAction !== null || isStale}
             data-testid="btn-generate-definition-draft"
             onClick={() => void handleGenerate()}
-            className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-1 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-7 cursor-pointer items-center gap-1 whitespace-nowrap rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
           >
             <FileCode2 className="h-3 w-3 shrink-0" aria-hidden="true" />
             <span>
@@ -316,7 +316,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
               type="button"
               onClick={() => setIsExpanded((v) => !v)}
               aria-expanded={isExpanded}
-              className="cursor-pointer rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-[11px] text-kiviSecondary hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
+              className="inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2.5 text-[11px] text-kiviSecondary hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
             >
               {isExpanded ? 'Hide Draft' : `Show Draft (${draft.maps.length})`}
             </button>
@@ -348,74 +348,84 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1">
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                data-testid="btn-verify-draft-offline"
-                onClick={() => void handleVerifyOffline()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+            <div className="space-y-1.5">
+              <div
+                data-testid="draft-workflow-actions"
+                className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,136px),1fr))] gap-1.5"
               >
-                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>Verify Offline</span>
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null || !isDesktop}
-                data-testid="btn-corroborate-telemetry"
-                title="Compare draft axes/ranges strictly read-only against recorded non-simulated datalog channels"
-                onClick={() => void handleCorroborateTelemetry()}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Activity className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>Corroborate RO Log</span>
-              </button>
-              {onLoadDraftMaps && (
                 <button
                   type="button"
-                  disabled={busyAction !== null || draft.workspace_maps.length === 0}
-                  onClick={() => onLoadDraftMaps(draft.workspace_maps)}
-                  className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={busyAction !== null}
+                  data-testid="btn-verify-draft-offline"
+                  onClick={() => void handleVerifyOffline()}
+                  className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <FolderPlus className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  <span>Load Draft Maps</span>
+                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Verify Offline</span>
                 </button>
-              )}
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                data-testid="btn-export-draft-kivi-json"
-                onClick={() => void handleExportDraft('kivi_json')}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                <button
+                  type="button"
+                  disabled={busyAction !== null || !isDesktop}
+                  data-testid="btn-corroborate-telemetry"
+                  title="Compare draft axes/ranges strictly read-only against recorded non-simulated datalog channels"
+                  onClick={() => void handleCorroborateTelemetry()}
+                  className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Activity className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">Corroborate RO Log</span>
+                </button>
+                {onLoadDraftMaps && (
+                  <button
+                    type="button"
+                    disabled={busyAction !== null || draft.workspace_maps.length === 0}
+                    onClick={() => onLoadDraftMaps(draft.workspace_maps)}
+                    className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <FolderPlus className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="truncate">Load Draft Maps</span>
+                  </button>
+                )}
+              </div>
+              <div
+                data-testid="draft-export-actions"
+                className="grid grid-cols-3 gap-1.5"
               >
-                <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>.kivi.json</span>
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null}
-                data-testid="btn-export-draft-xdf"
-                onClick={() => void handleExportDraft('xdf')}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>.xdf</span>
-              </button>
-              <button
-                type="button"
-                disabled={busyAction !== null || !isDesktop}
-                data-testid="btn-export-draft-a2l"
-                title={
-                  isDesktop
-                    ? 'Export limited ASAP2 A2L draft (includes loss report)'
-                    : 'A2L export requires the desktop backend'
-                }
-                onClick={() => void handleExportDraft('a2l_draft')}
-                className="inline-flex cursor-pointer items-center gap-1 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>.a2l Draft</span>
-              </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  data-testid="btn-export-draft-kivi-json"
+                  onClick={() => void handleExportDraft('kivi_json')}
+                  className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-1.5 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">.kivi.json</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null}
+                  data-testid="btn-export-draft-xdf"
+                  onClick={() => void handleExportDraft('xdf')}
+                  className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-1.5 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">.xdf</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={busyAction !== null || !isDesktop}
+                  data-testid="btn-export-draft-a2l"
+                  title={
+                    isDesktop
+                      ? 'Export limited ASAP2 A2L draft (includes loss report)'
+                      : 'A2L export requires the desktop backend'
+                  }
+                  onClick={() => void handleExportDraft('a2l_draft')}
+                  className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-1.5 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Download className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">.a2l Draft</span>
+                </button>
+              </div>
             </div>
 
             {verification && (
@@ -427,7 +437,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                     : 'border-kiviWarn/50 bg-kiviWarn/15 text-kiviInk'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 font-semibold">
+                <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
                   <span>
                     Verification: {verification.passed_count}/{verification.total_maps} passed
                   </span>
@@ -490,7 +500,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                       >
                         {badge.label}
                       </span>
-                      <span className="text-[11px] text-kiviMuted tabular-nums">
+                      <span className="break-words text-[11px] text-kiviMuted tabular-nums">
                         0x{item.map_def.address.toString(16).toUpperCase()} ({item.map_def.rows}x
                         {item.map_def.cols}) | Eq: {item.scaling_inference.equation}{' '}
                         {item.scaling_inference.unit
@@ -498,7 +508,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                           : '[unit uncorroborated]'}
                       </span>
                     </div>
-                    <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,165px),1fr))] gap-1.5">
                       <div className="min-w-0">
                         <label htmlFor={nameId} className="block text-[11px] text-kiviMuted">
                           Draft Label

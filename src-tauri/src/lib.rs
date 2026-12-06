@@ -25,6 +25,7 @@ pub use flash_commands::FlashEngineState;
 pub use telemetry_manager::TelemetryManager;
 
 pub fn run() {
+    kivi_scanner::configure_scanner_thread_pool(4);
     let context = tauri::generate_context!();
     let enable_signed_updater = context
         .config()
@@ -295,6 +296,7 @@ pub fn run() {
             commands::load_xdf_workspace,
             commands::unload_workspace_definitions,
             commands::resolve_map_conflict_cmd,
+            commands::reconcile_workspace_maps_cmd,
             commands::hydrate_workspace_axes,
             commands::extract_map_raw_matrix,
             commands::patch_map_cells,

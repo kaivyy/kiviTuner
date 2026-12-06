@@ -565,8 +565,12 @@ export function useAppDocumentActions({
           notify('No map definitions found in JSON file.');
           return;
         }
-        addMaps(incoming);
-        syncMapTab(incoming[0], 'map-table');
+        const resolved = addMaps(incoming);
+        const target = resolved[0] ?? incoming[0];
+        if (target) {
+          selectMap(target.id);
+          syncMapTab(target, 'map-table');
+        }
         notify(`Imported ${incoming.length} definition(s) from ${file.name}`);
       }
     } catch (err) {

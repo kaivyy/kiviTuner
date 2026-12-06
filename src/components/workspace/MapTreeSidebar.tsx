@@ -264,7 +264,7 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
   return (
     <div
       style={{ height: `${VIRTUAL_ROW_HEIGHT}px`, paddingLeft: `${indentPx}px` }}
-      className="group relative flex items-center"
+      className="group flex items-center gap-0.5 pr-1"
     >
       <button
         type="button"
@@ -314,12 +314,18 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
           {sourceCount > 1 && (
             <span
               title={`Reconciled from ${sourceCount} sources`}
-              className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[11px] leading-none text-kiviSecondary tabular-nums"
+              className={`rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[11px] leading-none text-kiviSecondary tabular-nums ${
+                hasActions ? 'group-hover:hidden' : ''
+              }`}
             >
               {sourceCount}src
             </span>
           )}
-          <span className="font-sans text-[11px] text-kiviMuted tabular-nums">
+          <span
+            className={`font-sans text-[11px] text-kiviMuted tabular-nums ${
+              hasActions ? 'group-hover:hidden' : ''
+            }`}
+          >
             {map.rows}&times;{map.cols}
           </span>
         </span>
@@ -327,16 +333,17 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
 
       {hasActions && (
         <div
-          className="pointer-events-none absolute right-1 top-1/2 flex -translate-y-1/2 items-center gap-0.5 rounded border border-kiviBorder/80 bg-kiviSurface/95 px-1 py-0.5 opacity-0 shadow-sm transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+          data-testid={`map-row-actions-${map.id}`}
+          className="flex w-0 shrink-0 items-center gap-0.5 overflow-hidden opacity-0 transition-opacity group-hover:w-auto group-hover:overflow-visible group-hover:opacity-100 focus-within:w-auto focus-within:overflow-visible focus-within:opacity-100"
         >
           {onOpenMapInSplit && (
             <button
               type="button"
-              tabIndex={-1}
+              tabIndex={isSelected ? 0 : -1}
               onClick={() => onOpenMapInSplit(map.id)}
               aria-label={`Open ${map.name} in split pane`}
               title="Open in split pane"
-              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk"
+              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
             >
               <Columns className="h-3 w-3" aria-hidden="true" />
             </button>
@@ -344,11 +351,11 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
           {onEditMap && (
             <button
               type="button"
-              tabIndex={-1}
+              tabIndex={isSelected ? 0 : -1}
               onClick={() => onEditMap(map)}
               aria-label={`Edit properties for ${map.name}`}
               title="Edit map properties"
-              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk"
+              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-kiviAccent"
             >
               <Pencil className="h-3 w-3" aria-hidden="true" />
             </button>
@@ -356,11 +363,11 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
           {onDeleteMap && (
             <button
               type="button"
-              tabIndex={-1}
+              tabIndex={isSelected ? 0 : -1}
               onClick={() => onDeleteMap(map.id)}
               aria-label={`Remove ${map.name} from workspace`}
               title="Remove map"
-              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviRed"
+              className="cursor-pointer rounded p-1 text-kiviMuted hover:bg-kiviElevated hover:text-kiviRed focus-visible:outline-2 focus-visible:outline-kiviAccent"
             >
               <Trash2 className="h-3 w-3" aria-hidden="true" />
             </button>

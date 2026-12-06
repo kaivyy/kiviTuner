@@ -37,13 +37,13 @@ import {
   buildMatrixCacheKey,
   clearMatrixCache,
   diffByteSlices,
+  enqueueMapReconcile,
   enqueueMapSync,
   enqueueWrite,
   extractExtendedXdfMeta,
   extractXdfPayloadFields,
   getActiveBrowserSlot,
   getCachedMatrix,
-  mergeMapsById,
   mergePreservingNonDefinitionMaps,
   nextMonotonicWorkspaceRevision,
   pushBrowserUndo,
@@ -61,6 +61,7 @@ import {
   type StoreSet,
 } from '../mapStoreState.ts';
 import { extractStatusAndRawForMap } from './mapCellEditsSlice.ts';
+import { reconcileWorkspaceMapsLocal } from '../../lib/workspaceReconcileLocal.ts';
 
 function commitChecksumOutcome(
   set: StoreSet,
@@ -345,15 +346,21 @@ export function createDefsAndRomSlice(
     return res.report;
   },
 
-  addMaps: (newMaps) => {
-    if (newMaps.length === 0) return;
+  addMaps: (newMaps, sourceMeta) => {
+    if (newMaps.length === 0) return [];
+    const myDocId = get().activeDocId;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = ++rt.defOpSeq;
     rt.extractSeq += 1;
     rt.verifySeq += 1;
     const state = get();
-    const merged = mergeMapsById(state.maps, newMaps);
-    const nextSelected = state.selectedMapId ?? newMaps[0]?.id ?? null;
+    const outcome = reconcileWorkspaceMapsLocal(state.maps, newMaps, sourceMeta);
+    const merged = outcome.maps;
+    const resolvedFirstId = outcome.resolvedIncoming[0]?.id ?? null;
+    const nextSelected =
+      state.selectedMapId && merged.some((m) => m.id === state.selectedMapId)
+        ? state.selectedMapId
+        : resolvedFirstId;
     const activeSlot = getActiveBrowserSlot(state.activeDocId);
     if (activeSlot) {
       activeSlot.maps = merged;
@@ -369,11 +376,52 @@ export function createDefsAndRomSlice(
     }));
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
-      enqueueMapSync(myDocSeq, myDefSeq, merged);
+      enqueueMapReconcile(
+        myDocSeq,
+        myDefSeq,
+        newMaps,
+        merged,
+        (rustMaps) => {
+          if (
+            rt.docOpSeq !== myDocSeq ||
+            rt.defOpSeq !== myDefSeq ||
+            get().activeDocId !== myDocId
+          ) {
+            return;
+          }
+          const cur = get();
+          const keptSelection =
+            cur.selectedMapId && rustMaps.some((m) => m.id === cur.selectedMapId)
+              ? cur.selectedMapId
+              : cur.selectedMapId
+                ? (outcome.resolvedIncoming[0]?.id &&
+                  rustMaps.some((m) => m.id === outcome.resolvedIncoming[0]?.id)
+                    ? outcome.resolvedIncoming[0].id
+                    : rustMaps[0]?.id ?? null)
+                : rustMaps[0]?.id ?? null;
+          const slot = getActiveBrowserSlot(cur.activeDocId);
+          if (slot) {
+            slot.maps = rustMaps;
+            slot.selectedMapId = keptSelection;
+          }
+          set((s) => ({
+            maps: rustMaps,
+            selectedMapId: keptSelection,
+            mapsRevision: s.mapsRevision + 1,
+            workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
+          }));
+          saveDesktopDocMeta(get());
+          if (cur.romLoaded || cur.romData) {
+            void get().verifyWorkspaceDefinitions();
+          }
+        },
+        sourceMeta
+      );
     }
     if (get().romLoaded || get().romData) {
       void get().verifyWorkspaceDefinitions();
     }
+    return outcome.resolvedIncoming;
   },
 
   updateMapDef: async (mapDef) => {

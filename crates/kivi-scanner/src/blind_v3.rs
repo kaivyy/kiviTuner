@@ -20,7 +20,7 @@ use crate::map_classifier::{
 };
 use crate::map_confirmation::{
     build_rule_mcu_index, evaluate_blind_table_confirmation_with_rule_index,
-    summarize_confirmation_counts, BlindTableConfirmationContext, MapConfirmationCounts,
+    record_confirmation_outcome, BlindTableConfirmationContext, MapConfirmationCounts,
     MapConfirmationReport,
 };
 use crate::mcu_arch::{detect_mcu_arch, McuArch};
@@ -29,7 +29,8 @@ use crate::mcu_verification::{
 };
 use crate::rom_memory_map::{analyze_code_xrefs_for_rom, analyze_rom_memory_map_from_stats_and_xref};
 use crate::rule_distiller::{
-    load_merged_v3_db_with_diagnostics, summarize_classifier_db, RulepackSummary,
+    default_v3_db_ref, load_merged_v3_db_with_diagnostics, summarize_classifier_db,
+    RulepackSummary,
 };
 use crate::confidence_provenance::EvidenceOrigin;
 use serde::{Deserialize, Serialize};
@@ -489,7 +490,7 @@ pub fn discover_blind_v3_with_db(
     };
 
     let mut classified_count = 0usize;
-    let mut confirm_reports = Vec::with_capacity(classified_tables.len());
+    let mut confirmation_summary = MapConfirmationCounts::default();
     let mut all_identities = Vec::with_capacity(classified_tables.len());
     let mut all_labels = Vec::with_capacity(classified_tables.len());
     let entries: Vec<BlindV3TableEntry> = classified_tables
@@ -508,7 +509,7 @@ pub fn discover_blind_v3_with_db(
                 Some(&struct_diag),
                 Some(&rule_mcu_index),
             );
-            confirm_reports.push(confirm_rep.clone());
+            record_confirmation_outcome(&mut confirmation_summary, confirm_rep.outcome);
             let canon_id = crate::map_identity::build_canonical_map_identity(
                 rom,
                 Some(&rom_sha),
@@ -537,7 +538,6 @@ pub fn discover_blind_v3_with_db(
             }
         })
         .collect();
-    let confirmation_summary = summarize_confirmation_counts(&confirm_reports);
     let (relationships, duplicate_summary) =
         crate::map_identity::analyze_candidate_relationships(&all_identities, &all_labels);
 
@@ -564,7 +564,15 @@ pub fn discover_blind_v3_with_db(
 
 /// Runs Blind Auto V3 discovery using the merged V3 rulepack (`custom > bundled_v3 > starter`).
 pub fn discover_blind_v3(rom: &[u8], opts: &BlindV3ScanOptions) -> BlindAutoCoreReport {
-    let (db, custom_err) = load_merged_v3_db_with_diagnostics(opts.custom_rules_json.as_deref());
+    let custom_raw = opts
+        .custom_rules_json
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if custom_raw.is_none() {
+        return discover_blind_v3_with_db(rom, opts, default_v3_db_ref());
+    }
+    let (db, custom_err) = load_merged_v3_db_with_diagnostics(custom_raw);
     let mut rep = discover_blind_v3_with_db(rom, opts, &db);
     rep.rulepack.custom_rules_error = custom_err;
     rep

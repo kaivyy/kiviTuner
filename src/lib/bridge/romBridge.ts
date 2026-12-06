@@ -16,6 +16,7 @@ import {
 import { verifyTablesDetailedLocal } from '../pairVerifyLocal.ts';
 import { compareIdentityDetailedLocal } from '../romIdentityLocal.ts';
 import { matchDefaultDefSignaturesTs } from '../xdfChecksumPatch.ts';
+import type { ReconcileSourceMetaInput } from '../workspaceReconcileLocal.ts';
 
 /**
  * Checks whether the application is running inside a Tauri desktop container.
@@ -301,6 +302,32 @@ export async function bridgeResolveMapConflict(
     return maps.filter((m) => m.id === targetMapId || !otherIds.has(m.id));
   }
   return maps;
+}
+
+/**
+ * Incrementally reconciles newly added maps on desktop backend against active workspace maps
+ * without evicting sibling items from the same source.
+ */
+export async function bridgeReconcileWorkspaceMaps(
+  incoming: MapDef[],
+  sourceMeta?: ReconcileSourceMetaInput
+): Promise<MapDef[] | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await invoke<MapDef[]>('reconcile_workspace_maps_cmd', {
+      incoming,
+      sourceId: sourceMeta?.sourceId ?? null,
+      sourceName: sourceMeta?.sourceName ?? null,
+      sourceFormat: sourceMeta?.sourceFormat ?? null,
+      authoritative: sourceMeta?.authoritative ?? null,
+    });
+  } catch (err) {
+    if (isMissingTauriHandlerError(err)) {
+      console.warn('Tauri reconcile_workspace_maps_cmd handler unavailable, falling back:', err);
+      return null;
+    }
+    throw err instanceof Error ? err : new Error(String(err));
+  }
 }
 
 /**

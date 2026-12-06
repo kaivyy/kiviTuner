@@ -2,6 +2,22 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [0.1.10] - 2026-12-06
+
+Persisted Blind Auto V3 discovery state across panel toggles and Workbench sessions, unified zero-duplicate incremental reconciliation across definitions and Blind scans, reduced desktop IPC and Blind scanner peak memory allocations, and polished narrow-width layouts in Map Explorer, Provenance drawers, and Calibration Workbench ([v0.1.10 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.10)).
+
+### Added & Changed
+- **Persistent Blind Auto V3 Cache (`useBlindScanStore`) & Workbench Sync:** Moved Blind V3 progress, reports, discovered tables, active tab, and filter state out of `ScannerDrawer` local component state into a single-active-ROM Zustand store (`src/stores/useBlindScanStore.ts`) shared with `CalibrationWorkbenchModal`, retaining scan progress and results across panel closes/reopens while automatically cancelling and clearing cache on ROM switch or unload.
+- **Zero-Duplicate Incremental Reconciliation (`ReconcileMode::MergeIncremental`) & Definition Cross-Match:** Added incremental merge reconciliation across Rust (`workspace_reconcile.rs`, `rom_xdf_workspace.rs`, `rom.rs`) and browser fallback parity (`workspaceReconcileLocal.ts`), plus Blind-to-Definition cross-match indicators (`blindDefinitionMatch.ts`) linking discovered candidates directly to matching loaded definitions without nested `Auto-Detected` folder duplicates.
+- **Low-Memory Desktop IPC, Rulepack Caching & Heap Compaction:** Switched desktop Smart Import payloads to chunked base64 (`bytes_b64` with `bytes: null` in `smartImport.ts` / `smart_import.rs`), reused shared `Arc<[u8]>` ROM snapshots (`shared_rom_snapshot()`), omitted empty `BlindTable.matrix` buffers from Blind V3 IPC responses, cached `rulepack_v3_distilled.json` via `OnceLock` (`default_v3_db_ref`), tallied `MapConfirmationCounts` via `record_confirmation_outcome` without cloning full reports, shrunk Blind V2 prefix-index tiles to `128 KiB` with sequential per-kind and per-endian lifetimes, capped Rayon scanner workers (`configure_scanner_thread_pool(4)`), and added Windows `HeapCompact`/`K32EmptyWorkingSet` calls in `src-tauri/src/procwatch.rs` unlocked after ROM loads, Smart Imports, and Blind V3 scans.
+
+### Fixed
+- **Map Explorer Conflict/Action Collisions & Category Placement:** Resolved horizontal overlap between conflict status pills and Split/Edit/Delete controls in `MapTreeSidebar`, and imported Blind V3 tables cleanly into unified category groups without redundant nested `Auto-Detected` folders.
+- **12-Dimension Confidence Profile & Workbench Responsive Alignment:** Wrapped long target keys and fixed grid overflow inside `EvidenceProvenanceDrawer`, and aligned Calibration Workbench Blind V3 action bars (`Provenance`, review actions, import, draft actions) cleanly across `520 px` to `960 px` viewports (`BlindScanTab.tsx`, `BlindDefinitionDraftPanel.tsx`, `BlindReviewActionControls.tsx`).
+
+### Security & Safety
+- **Offline Workbench Scope & Live Hardware Fail-Closed Posture:** Preserved `verified_for_live_hardware: false` across all `12/12` registered Seed-Key engines and unconditional hard-blocking on `AFR Auto-Tune Apply` across all 6 compatibility grades.
+
 ## [0.1.9] - 2026-12-06
 
 Unified and hardened `Map Explorer` with beginner-friendly `Simple`/`Adv` modes and Rust-authoritative canonical definition reconciliation, fixed startup and transition `ActivityRail` active-state synchronization, compacted the bottom `StatusBar` from `34 px` to `26 px`, introduced restrained `--kivi-border-subtle` shell separators across dark and light themes, eliminated drawer resize animation flicker, and sanitized repository paths and docs for clean portable distribution ([v0.1.9 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.9)).

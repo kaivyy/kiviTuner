@@ -61,7 +61,8 @@ pub struct BlindTable {
     /// Smallest and largest raw cell value.
     pub raw_min: f64,
     pub raw_max: f64,
-    /// Decoded cells, row-major.
+    /// Decoded cells, row-major. Omitted over IPC when cleared after scanning.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub matrix: Vec<Vec<f64>>,
     /// X axis breakpoints when a monotonic run was found next to the table.
     pub x_axis: Option<BlindAxis>,

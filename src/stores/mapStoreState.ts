@@ -21,7 +21,8 @@ import type {
   XdfIncludeDef,
   XdfMergeDef,
 } from '../types/kivi.ts';
-import { isDesktopApp } from '../lib/tauriBridge.ts';
+import { isDesktopApp, bridgeReconcileWorkspaceMaps } from '../lib/tauriBridge.ts';
+import type { ReconcileSourceMetaInput } from '../lib/workspaceReconcileLocal.ts';
 import { effectiveAxisProvenance } from '../lib/xdf/xdfHelpers.ts';
 import {
   bridgeSyncWorkspaceMaps,
@@ -509,6 +510,33 @@ export function enqueueMapSync(targetDocSeq: number, targetDefSeq: number, maps:
   });
 }
 
+export function enqueueMapReconcile(
+  targetDocSeq: number,
+  targetDefSeq: number,
+  incomingMaps: MapDef[],
+  fallbackMergedMaps: MapDef[],
+  onReconciled: (maps: MapDef[]) => void,
+  sourceMeta?: ReconcileSourceMetaInput
+): void {
+  if (!isDesktopApp()) return;
+  const run = async () => {
+    if (targetDocSeq !== rt.docOpSeq) return;
+    const reconciled = await bridgeReconcileWorkspaceMaps(incomingMaps, sourceMeta);
+    if (reconciled !== null) {
+      if (targetDocSeq === rt.docOpSeq && targetDefSeq === rt.defOpSeq) {
+        onReconciled(reconciled);
+      }
+      return;
+    }
+    if (targetDocSeq === rt.docOpSeq && targetDefSeq === rt.defOpSeq) {
+      await bridgeSyncWorkspaceMaps(fallbackMergedMaps);
+    }
+  };
+  mapSyncQueue = mapSyncQueue.then(run, run).catch((err) => {
+    console.warn('Background workspace map reconciliation failed:', err);
+  });
+}
+
 export function recordRecentRom(
   prev: RecentRomEntry[],
   entry: Omit<RecentRomEntry, 'id'>
@@ -869,7 +897,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
     op: BulkEditOp,
     forceReadOnly?: boolean
   ) => Promise<BulkEditReport>;
-  addMaps: (newMaps: MapDef[]) => void;
+  addMaps: (newMaps: MapDef[], sourceMeta?: ReconcileSourceMetaInput) => MapDef[];
   updateMapDef: (mapDef: MapDef) => Promise<void>;
   deleteMapDef: (mapId: string) => void;
   clearMapsBySource: (source: Exclude<MapSourceFilter, 'all'>) => void;

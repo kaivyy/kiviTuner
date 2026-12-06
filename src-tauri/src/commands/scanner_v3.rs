@@ -39,9 +39,9 @@ use kivi_scanner::telemetry_corroboration::{
     TelemetryCorroborationReport,
 };
 use kivi_scanner::rule_distiller::{
-    a2l_to_definitions, damos_to_definitions, distill_rules_from_definitions, kp_to_definitions,
-    load_merged_v3_db_with_diagnostics, merge_classifier_dbs, summarize_classifier_db,
-    DistillOptions, DistillReport, RulepackSummary,
+    a2l_to_definitions, damos_to_definitions, default_v3_db_ref, distill_rules_from_definitions,
+    kp_to_definitions, load_merged_v3_db_with_diagnostics, merge_classifier_dbs,
+    summarize_classifier_db, DistillOptions, DistillReport, RulepackSummary,
 };
 use kivi_scanner::xdf_export::{blind_v3_to_definitions, BlindXdfExportChecksum};
 use serde::{Deserialize, Serialize};
@@ -591,33 +591,29 @@ fn parse_training_pair(
 }
 
 pub fn summarize_rulepack_at(custom_path: Option<&Path>) -> RulepackSummaryDto {
-    let (db, custom_err) = match custom_path.filter(|p| p.is_file()) {
+    let (mut summary, custom_err) = match custom_path.filter(|p| p.is_file()) {
         Some(path) => match std::fs::read_to_string(path) {
-            Ok(raw) if raw.trim().is_empty() => {
-                let db = load_merged_v3_db_with_diagnostics(None).0;
-                (
-                    db,
-                    Some(format!(
-                        "Ignored empty custom rulepack file '{}'",
-                        path.display()
-                    )),
-                )
+            Ok(raw) if raw.trim().is_empty() => (
+                summarize_classifier_db(default_v3_db_ref()),
+                Some(format!(
+                    "Ignored empty custom rulepack file '{}'",
+                    path.display()
+                )),
+            ),
+            Ok(raw) => {
+                let (db, err) = load_merged_v3_db_with_diagnostics(Some(&raw));
+                (summarize_classifier_db(&db), err)
             }
-            Ok(raw) => load_merged_v3_db_with_diagnostics(Some(&raw)),
-            Err(e) => {
-                let db = load_merged_v3_db_with_diagnostics(None).0;
-                (
-                    db,
-                    Some(format!(
-                        "Failed to read custom rulepack file '{}': {e}",
-                        path.display()
-                    )),
-                )
-            }
+            Err(e) => (
+                summarize_classifier_db(default_v3_db_ref()),
+                Some(format!(
+                    "Failed to read custom rulepack file '{}': {e}",
+                    path.display()
+                )),
+            ),
         },
-        None => load_merged_v3_db_with_diagnostics(None),
+        None => (summarize_classifier_db(default_v3_db_ref()), None),
     };
-    let mut summary = summarize_classifier_db(&db);
     summary.custom_rules_error = custom_err;
     RulepackSummaryDto {
         summary,
@@ -747,7 +743,11 @@ pub async fn blind_v3_scan_workspace_stream(
     let worker_res = pool
         .run_latest(&scan_seq_ref, scan_gen, None, move || {
             let opts = build_v3_scan_options(&req, snapshot.len(), custom_json);
-            let core = discover_blind_v3(&snapshot, &opts);
+            let mut core = discover_blind_v3(&snapshot, &opts);
+            for entry in &mut core.tables {
+                entry.table.matrix.clear();
+                entry.table.matrix.shrink_to_fit();
+            }
             let live_state = app_for_worker.state::<AppState>();
             let still_current = live_state.current_scan_generation() == scan_gen
                 && live_state.revisions().rom_revision == start_rev;
@@ -763,6 +763,7 @@ pub async fn blind_v3_scan_workspace_stream(
             }
             let checksum_summary =
                 build_checksum_advisory(&snapshot, req.run_checksum_sweep.unwrap_or(true));
+            drop(snapshot);
             BlindAutoWorkspaceReport {
                 rom_revision: start_rev,
                 core,
@@ -771,6 +772,7 @@ pub async fn blind_v3_scan_workspace_stream(
             }
         })
         .await?;
+    crate::procwatch::maybe_trim_allocator_heap(2_000);
 
     let mut report = match worker_res {
         Some(r) => r,
@@ -1467,5 +1469,53 @@ mod tests {
         assert!(outcome.summary.summary.custom_rules >= 1);
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_v3_db_ref_caches_singleton_instance() {
+        let a = default_v3_db_ref() as *const _;
+        let b = default_v3_db_ref() as *const _;
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn stripped_blind_table_matrix_omits_json_and_preserves_exports_and_workspace_load() {
+        let rom = synthetic_v3_rom();
+        let state = AppState::default();
+        load_bin_data_inner(&rom, &state).expect("load bin");
+        let rev = state.revisions().rom_revision;
+        let mut report = blind_v3_scan_rom_inner(
+            &rom,
+            &BlindV3ScanWorkspaceRequest::default(),
+            None,
+            rev,
+            false,
+        )
+        .expect("v3 scan");
+        assert!(!report.core.tables.is_empty());
+
+        for entry in &mut report.core.tables {
+            entry.table.matrix.clear();
+            entry.table.matrix.shrink_to_fit();
+        }
+        let encoded = serde_json::to_string(&report).expect("serialize stripped report");
+        assert!(
+            !encoded.contains("\"matrix\""),
+            "stripped matrix vectors should be omitted from IPC payload"
+        );
+        let decoded: BlindAutoWorkspaceReport =
+            serde_json::from_str(&encoded).expect("round-trip stripped report");
+
+        let xdf = export_blind_v3_definition_inner(&decoded, BlindExportFormat::Xdf, Some("Test"), &rom)
+            .expect("xdf export with stripped matrix");
+        assert!(parse_xdf_full_bytes(xdf.text_payload.as_ref().unwrap().as_bytes()).is_ok());
+
+        let ols = export_blind_v3_definition_inner(&decoded, BlindExportFormat::Ols, Some("Test"), &rom)
+            .expect("ols export with stripped matrix");
+        assert!(parse_ols(ols.bytes.as_ref().unwrap()).is_ok());
+
+        let loaded =
+            load_blind_v3_into_workspace_inner(&decoded, true, &state).expect("load stripped report");
+        assert_eq!(loaded, state.maps.lock().unwrap().len());
     }
 }

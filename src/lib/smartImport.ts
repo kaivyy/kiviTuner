@@ -84,10 +84,31 @@ export interface SmartImportFileInput {
   file_name: string;
   path?: string | null;
   bytes?: Uint8Array | number[] | null;
+  bytes_b64?: string | null;
   force_apply?: boolean;
   base_address?: number | null;
   decryption_key_hex?: string | null;
   password?: string | null;
+}
+
+export function encodeUint8ArrayToBase64(bytes: Uint8Array): string {
+  if (bytes.length === 0) return '';
+  if (typeof btoa === 'function') {
+    const CHUNK = 0x8000;
+    let bin = '';
+    for (let i = 0; i < bytes.length; i += CHUNK) {
+      const slice = bytes.subarray(i, Math.min(i + CHUNK, bytes.length));
+      bin += String.fromCharCode(...slice);
+    }
+    return btoa(bin);
+  }
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+}
+
+function inputBytesToBase64(b: Uint8Array | number[] | null | undefined): string | null {
+  if (!b) return null;
+  const u8 = b instanceof Uint8Array ? b : new Uint8Array(b);
+  return encodeUint8ArrayToBase64(u8);
 }
 
 export interface SmartBatchImportOutcome {
@@ -656,7 +677,8 @@ export async function bridgeInspectFileSmart(
     const res = await invoke<SmartFileInspection>('inspect_file_smart_cmd', {
       fileName,
       path,
-      bytes: bytes ? Array.from(bytes) : null,
+      bytes: null,
+      bytesB64: inputBytesToBase64(bytes),
     });
     return {
       ...res,
@@ -742,7 +764,8 @@ export async function bridgeImportFilesBatchSmart(
       files: files.map((f) => ({
         file_name: f.file_name,
         path: f.path ?? null,
-        bytes: f.bytes ? Array.from(f.bytes) : null,
+        bytes: null,
+        bytes_b64: f.bytes_b64 ?? inputBytesToBase64(f.bytes),
         force_apply: Boolean(f.force_apply),
         base_address: f.base_address ?? null,
         decryption_key_hex: f.decryption_key_hex ?? null,

@@ -39,6 +39,7 @@ let EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps>;
 let SmartImportConfirmationModal: React.FC<SmartImportConfirmationModalProps>;
 let AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps>;
 let BlindV3SummaryBar: React.FC<Record<string, unknown>>;
+let BlindDefinitionDraftPanel: React.FC<Record<string, unknown>>;
 let BlindScanTab: React.FC<BlindScanTabProps>;
 let MapPropertiesModal: React.FC<MapPropertiesModalProps>;
 let useMapStore: {
@@ -61,6 +62,8 @@ before(async () => {
   AutoTuneReviewModal = (await import('../../../components/autotune/AutoTuneReviewModal.tsx')).AutoTuneReviewModal;
   BlindV3SummaryBar = (await import('../../../components/workspace/BlindV3SummaryBar.tsx'))
     .BlindV3SummaryBar as unknown as React.FC<Record<string, unknown>>;
+  BlindDefinitionDraftPanel = (await import('../../../components/workspace/BlindDefinitionDraftPanel.tsx'))
+    .BlindDefinitionDraftPanel as unknown as React.FC<Record<string, unknown>>;
   BlindScanTab = (await import('../../../components/modals/workbench/BlindScanTab.tsx')).BlindScanTab;
   MapPropertiesModal = (await import('../../../components/modals/MapPropertiesModal.tsx')).MapPropertiesModal;
 });
@@ -599,6 +602,16 @@ test('BlindV3SummaryBar, BlindScanTab, and MapPropertiesModal expose confirmatio
             is_curve: false,
             raw_min: 10,
             raw_max: 240,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            suggested_scaling: {
+              equation: 'X',
+              factor: 1,
+              offset: 0,
+              unit: '',
+              decimals: 0,
+              rationale: 'test',
+            },
             label: 'Primary Ignition',
           } as unknown as BlindScanTabProps['blindResults'][number]['table'],
           classification: null,
@@ -782,4 +795,164 @@ test('ECU identity UI formatting & BlindV3SummaryBar never promote Conflict or U
     conflictBlind.container.querySelector('[data-testid="blind-v3-ecu-identity"]')?.textContent ?? '';
   assert.ok(ecuText.includes('Conflict'));
   assert.ok(!ecuText.includes('ME9'));
+});
+
+test('EvidenceProvenanceDrawer wraps 12-Dimension Confidence Profile header and grid for narrow drawers with long target_key', async () => {
+  const longKey = `wmap:${'a1b2c3d4e5f6'.repeat(8)}`;
+  const compat = buildCompatReport('exact_verified_match', false);
+  compat.confidence_profile.target_key = longKey;
+
+  const { container } = await mountTracked(
+    ReactMod.createElement(EvidenceProvenanceDrawer, {
+      title: 'Very Long Map Name That Must Wrap Cleanly Inside Narrow Drawer',
+      subtitle: '0x040000 (16x16)',
+      compatibilityReport: compat,
+      executionMode: 'desktop_ipc',
+    })
+  );
+
+  const root = container.querySelector('[data-testid="evidence-provenance-drawer"]');
+  assert.ok(root);
+  assert.ok(root.className.includes('min-w-0'));
+  assert.ok(root.className.includes('max-w-full'));
+  assert.ok(root.className.includes('overflow-hidden'));
+
+  const targetKeyEl = container.querySelector('[title="' + longKey + '"]');
+  assert.ok(targetKeyEl, 'target_key should render on a truncated subline with title tooltip');
+  assert.ok(targetKeyEl.className.includes('truncate'));
+  assert.ok((container.innerHTML ?? '').includes('minmax(min(100%,240px),1fr)'));
+});
+
+test('BlindScanTab compact card mode and BlindDefinitionDraftPanel render structured action grids without table overflow', async () => {
+  const rep = buildMapReport('confirmed_match');
+  const rom = new Uint8Array(0x6000).fill(0x55);
+  await useMapStore.getState().loadRomBuffer(rom, undefined, { label: 'compact.bin' });
+
+  const compactMount = await mountTracked(
+    ReactMod.createElement(BlindScanTab, {
+      busy: false,
+      forceCompact: true,
+      includeCurves: true,
+      include8bit: true,
+      include32bit: true,
+      includeFlat: false,
+      maxTables: 100,
+      blindResults: [
+        {
+          table: {
+            address: 0x4000,
+            rows: 16,
+            cols: 16,
+            cell_bits: 16,
+            is_signed: false,
+            little_endian: false,
+            is_float: false,
+            is_curve: false,
+            raw_min: 10,
+            raw_max: 240,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            suggested_scaling: {
+              equation: 'X',
+              factor: 1,
+              offset: 0,
+              unit: '',
+              decimals: 0,
+              rationale: 'test',
+            },
+            label: 'Primary Ignition',
+          } as unknown as BlindScanTabProps['blindResults'][number]['table'],
+          classification: null,
+          confirmation: rep,
+        },
+      ],
+      onSetIncludeCurves: () => {},
+      onSetInclude8bit: () => {},
+      onSetInclude32bit: () => {},
+      onSetIncludeFlat: () => {},
+      onSetMaxTables: () => {},
+      onRunScan: () => {},
+      onAddMaps: () => {},
+      onSelectMap: () => {},
+      onInfo: () => {},
+    })
+  );
+
+  assert.ok(compactMount.container.querySelector('[data-testid="workbench-blind-action-bar"]'));
+  assert.ok(compactMount.container.querySelector('[data-testid="workbench-blind-compact-list"]'));
+  assert.strictEqual(compactMount.container.querySelector('table'), null, 'compact mode must replace table with card list');
+
+  const provBtn = compactMount.container.querySelector(
+    '[data-testid="btn-workbench-blind-provenance-0"]'
+  ) as HTMLButtonElement;
+  assert.ok(provBtn);
+  await flushAct(async () => {
+    provBtn.click();
+  });
+  assert.ok(compactMount.container.querySelector('[data-testid="evidence-provenance-drawer"]'));
+
+  const confirmBtn = compactMount.container.querySelector(
+    '[data-testid="btn-blind-confirm-0"]'
+  ) as HTMLButtonElement;
+  assert.ok(confirmBtn);
+  await flushAct(async () => {
+    confirmBtn.click();
+  });
+  assert.ok(compactMount.container.querySelector('[data-testid="badge-blind-manual-reviewed-0"]'));
+  assert.ok(compactMount.container.querySelector('[data-testid="btn-blind-review-clear-0"]'));
+
+  const draftGenBtn = compactMount.container.querySelector(
+    '[data-testid="btn-generate-definition-draft"]'
+  ) as HTMLButtonElement;
+  assert.ok(draftGenBtn);
+  await flushAct(async () => {
+    draftGenBtn.click();
+  });
+  assert.ok(compactMount.container.querySelector('[data-testid="draft-workflow-actions"]'));
+  const exportActions = compactMount.container.querySelector('[data-testid="draft-export-actions"]');
+  assert.ok(exportActions);
+  assert.ok(exportActions.className.includes('grid-cols-3'));
+
+  // Direct mount smoke check for BlindDefinitionDraftPanel export/workflow grids
+  const draftMount = await mountTracked(
+    ReactMod.createElement(BlindDefinitionDraftPanel, {
+      isDesktop: false,
+      fallbackEntries: [
+        {
+          table: {
+            address: 0x4000,
+            rows: 16,
+            cols: 16,
+            cell_bits: 16,
+            is_signed: false,
+            little_endian: false,
+            is_float: false,
+            is_curve: false,
+            raw_min: 10,
+            raw_max: 240,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            suggested_scaling: {
+              equation: 'X',
+              factor: 1,
+              offset: 0,
+              unit: '',
+              decimals: 0,
+              rationale: 'test',
+            },
+            label: 'Primary Ignition',
+          },
+          classification: null,
+        },
+      ],
+      romSha256: 'abc123',
+      romSize: 0x6000,
+    })
+  );
+  const directGen = draftMount.container.querySelector('[data-testid="btn-generate-definition-draft"]') as HTMLButtonElement;
+  await flushAct(async () => {
+    directGen.click();
+  });
+  assert.ok(draftMount.container.querySelector('[data-testid="draft-workflow-actions"]'));
+  assert.ok(draftMount.container.querySelector('[data-testid="draft-export-actions"]'));
 });

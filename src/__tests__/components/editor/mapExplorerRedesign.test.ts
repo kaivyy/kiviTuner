@@ -416,3 +416,56 @@ test('useMapStore unifies filter state and resolves map conflicts in standalone 
   assert.strictEqual(resolved[0].conflict_records?.every((c) => c.resolved), true);
   assert.strictEqual(resolved[0].verification_stamp?.stale, true);
 });
+
+test('useMapStore.addMaps reconciles matching Blind V3 tables into existing XDF maps without creating duplicates', () => {
+  useMapStore.getState().reset();
+  const xdfMap = makeMap({
+    id: 'xdf_fuel_target',
+    name: 'Main Fuel Target',
+    category: 'Fuel',
+    address: 0x3000,
+    rows: 8,
+    cols: 8,
+    dtype: 'u16',
+    endian: 'little',
+    origin: 'definition',
+  });
+  useMapStore.getState().setMaps([xdfMap], false);
+
+  const blindMatch = makeMap({
+    id: 'blind_v3_003000_8x8_u16_le',
+    name: 'Suspected Fuel (0x003000)',
+    category: 'Auto-Detected / Fuel & Injection',
+    address: 0x3000,
+    rows: 8,
+    cols: 8,
+    dtype: 'u16',
+    endian: 'little',
+    origin: 'blind_v3',
+    source_records: [],
+  });
+  const blindExtra = makeMap({
+    id: 'blind_v3_004000_6x6_u16_le',
+    name: 'Boost Limit (0x004000)',
+    category: 'Auto-Detected / Boost & Torque',
+    address: 0x4000,
+    rows: 6,
+    cols: 6,
+    dtype: 'u16',
+    endian: 'little',
+    origin: 'blind_v3',
+    source_records: [],
+  });
+
+  const resolved = useMapStore.getState().addMaps([blindMatch, blindExtra]);
+  assert.strictEqual(resolved[0]?.id, 'xdf_fuel_target');
+  assert.strictEqual(resolved[1]?.id, 'blind_v3_004000_6x6_u16_le');
+
+  const storedMaps = useMapStore.getState().maps;
+  assert.strictEqual(storedMaps.length, 2);
+  assert.strictEqual(storedMaps[0].source_records?.length, 2);
+  assert.strictEqual(
+    storedMaps[0].source_records?.some((r) => r.source_format === 'blind_v3'),
+    true
+  );
+});

@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { Activity, Calculator, Cpu, FileCode, GitCompare, ShieldCheck, Sliders } from 'lucide-react';
-import { FloatingWindow } from '../layout/FloatingWindow';
+import { FloatingWindow, useFloatingWindowContext } from '../layout/FloatingWindow';
 import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import type { SelectionRange } from '../editor';
@@ -35,10 +35,15 @@ import {
 } from '../../lib/workbenchBridge';
 import {
   bridgeBlindV3ScanWorkspaceStream,
+  bridgeLoadBlindV3IntoWorkspace,
   recommendedBlindV3MaxTables,
+  type BlindAutoWorkspaceReport,
 } from '../../lib/bridge/scannerV3Bridge';
+import { bridgeGetWorkspaceMaps } from '../../lib/bridge/windowBridge';
+import { useBlindScanStore } from '../../stores/useBlindScanStore';
 import { useMapStore } from '../../stores/useMapStore';
 import {
+  blindTableToMapDef,
   isBlindEpochCurrent,
   parseAddressInput,
   runAutoDetectChecksums,
@@ -53,7 +58,6 @@ import {
   runSelectionEdit,
   runSimilaritySearch,
   runXdfPatchToggle,
-  type ClassifiedBlindEntry,
   type WorkbenchState,
 } from './calibrationWorkbenchController';
 import { BlindScanTab } from './workbench/BlindScanTab';
@@ -92,21 +96,21 @@ function FeedbackBanner({
 }) {
   if (state?.kind === 'no-backend') {
     return (
-      <div className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-3 py-1.5 text-[11px] text-kiviWarn">
+      <div className="break-words rounded border border-kiviWarn/40 bg-kiviWarn/10 px-3 py-1.5 text-[11px] text-kiviWarn">
         {state.message}
       </div>
     );
   }
   if (state?.kind === 'error') {
     return (
-      <div className="rounded border border-kiviRed/40 bg-kiviRed/10 px-3 py-1.5 text-[11px] text-kiviRed">
+      <div className="break-words rounded border border-kiviRed/40 bg-kiviRed/10 px-3 py-1.5 text-[11px] text-kiviRed">
         {state.message}
       </div>
     );
   }
   if (infoMessage) {
     return (
-      <div className="rounded border border-kiviGreen/40 bg-kiviGreen/10 px-3 py-1.5 text-[11px] text-kiviGreen">
+      <div className="break-words rounded border border-kiviGreen/40 bg-kiviGreen/10 px-3 py-1.5 text-[11px] text-kiviGreen">
         {infoMessage}
       </div>
     );
@@ -114,13 +118,27 @@ function FeedbackBanner({
   return null;
 }
 
+const WorkbenchBodyContainer: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { isCompact } = useFloatingWindowContext();
+  return (
+    <div
+      data-testid="workbench-body-scroll"
+      className={`min-w-0 flex-1 space-y-3 overflow-y-auto overflow-x-hidden text-xs ${
+        isCompact ? 'p-2.5' : 'p-4'
+      }`}
+    >
+      {children}
+    </div>
+  );
+};
+
 export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps> = React.memo(({
   isOpen,
   onClose,
   rom,
   romLoaded: propRomLoaded,
   romSize: propRomSize,
-  maps: _maps,
+  maps,
   selectedMap,
   activeMatrix,
   selection,
@@ -154,7 +172,11 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const [maxTables, setMaxTables] = useState<number | undefined>(() =>
     recommendedBlindV3MaxTables(effectiveRomSize, 'balanced')
   );
-  const [blindResults, setBlindResults] = useState<ClassifiedBlindEntry[]>([]);
+  const blindResults = useBlindScanStore((s) => s.results);
+  const blindV3Report = useBlindScanStore((s) => s.report);
+  const syncBlindRomContext = useBlindScanStore((s) => s.syncRomContext);
+  const setBlindWorkbenchResult = useBlindScanStore((s) => s.setWorkbenchResult);
+  const syncedRomSize = storeRomLoaded ? storeRomSize : effectiveRomSize;
 
   useEffect(() => {
     setMaxTables(recommendedBlindV3MaxTables(effectiveRomSize, 'balanced'));
@@ -162,10 +184,10 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
 
   useEffect(() => {
     opSeqRef.current += 1;
-    setBlindResults([]);
+    syncBlindRomContext(activeDocId, syncedRomSize, romRevision, hasRom);
     setBannerState(null);
     setInfoMessage(null);
-  }, [activeDocId, romRevision, effectiveRomSize, hasRom]);
+  }, [activeDocId, romRevision, syncedRomSize, hasRom, syncBlindRomContext]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
   const [defText, setDefText] = useState('');
@@ -253,6 +275,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
     setBannerState(null);
     setInfoMessage(null);
     try {
+      let capturedV3Report: BlindAutoWorkspaceReport | null = null;
       const res = await runBlindAutoScanWithV3AndConfirmation(
         rom,
         {
@@ -266,17 +289,61 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         bridgeBlindAutomapV2,
         bridgeClassifyBlindTables,
         hasRom,
-        () => seq === opSeqRef.current && isBlindEpochCurrent(expectedEpoch, romEpochRef.current)
+        () => seq === opSeqRef.current && isBlindEpochCurrent(expectedEpoch, romEpochRef.current),
+        (report) => {
+          capturedV3Report = report;
+        }
       );
       if (seq !== opSeqRef.current || !isBlindEpochCurrent(expectedEpoch, romEpochRef.current)) return;
       setBannerState(res);
       if (res.kind === 'ok') {
-        setBlindResults(res.data);
+        setBlindWorkbenchResult({
+          docId: activeDocId,
+          romSize: syncedRomSize,
+          romRevision,
+          hasRomData: hasRom,
+          results: res.data,
+          report: capturedV3Report,
+        });
         const hasV3 = res.data.some((entry) => entry.confirmation != null);
         setInfoMessage(
           `Blind ${hasV3 ? 'V3' : 'V2'} scan completed: ${res.data.length} non-overlapping candidates found.`
         );
       }
+    } finally {
+      if (seq === opSeqRef.current) setBusy(false);
+    }
+  };
+
+  const handleLoadFullBlindProject = async () => {
+    if (!blindV3Report) return;
+    const seq = ++opSeqRef.current;
+    const expectedEpoch = { activeDocId, romRevision, effectiveRomSize, hasRom };
+    setBusy(true);
+    setBannerState(null);
+    setInfoMessage(null);
+    try {
+      const added = await bridgeLoadBlindV3IntoWorkspace(blindV3Report, false);
+      if (seq !== opSeqRef.current || !isBlindEpochCurrent(expectedEpoch, romEpochRef.current)) return;
+      const wsMaps = added !== null ? await bridgeGetWorkspaceMaps() : null;
+      if (seq !== opSeqRef.current || !isBlindEpochCurrent(expectedEpoch, romEpochRef.current)) return;
+      if (wsMaps && wsMaps.length > 0) {
+        useMapStore.getState().setMaps(wsMaps, false);
+        onSelectMap(wsMaps[0].id);
+        await useMapStore.getState().refreshSafetyOverview();
+        void useMapStore.getState().verifyChecksum();
+        if (seq !== opSeqRef.current || !isBlindEpochCurrent(expectedEpoch, romEpochRef.current)) return;
+        setInfoMessage(
+          `Synced ${added ?? wsMaps.length} Blind V3 item(s) (${wsMaps.length} total in Map Explorer, incl. limiters/DTCs).`
+        );
+        return;
+      }
+      const mapped = blindResults.map((entry, i) => blindTableToMapDef(entry, i));
+      onAddMaps(mapped, true);
+      setInfoMessage(`Reconciled ${mapped.length} Blind V3 map(s) into Map Explorer.`);
+    } catch (err) {
+      if (seq !== opSeqRef.current) return;
+      setBannerState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
     } finally {
       if (seq === opSeqRef.current) setBusy(false);
     }
@@ -657,7 +724,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         ))}
       </HorizontalScrollStrip>
 
-        <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs">
+        <WorkbenchBodyContainer>
           <FeedbackBanner state={bannerState} infoMessage={infoMessage} />
 
           {tab === 'blind' && (
@@ -669,12 +736,15 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
               includeFlat={includeFlat}
               maxTables={maxTables}
               blindResults={blindResults}
+              blindV3Report={blindV3Report}
+              workspaceMaps={maps}
               onSetIncludeCurves={setIncludeCurves}
               onSetInclude8bit={setInclude8bit}
               onSetInclude32bit={setInclude32bit}
               onSetIncludeFlat={setIncludeFlat}
               onSetMaxTables={setMaxTables}
               onRunScan={() => void handleRunBlindV2()}
+              onLoadFullProject={blindV3Report ? () => void handleLoadFullBlindProject() : undefined}
               onAddMaps={onAddMaps}
               onSelectMap={onSelectMap}
               onInfo={setInfoMessage}
@@ -795,7 +865,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
               onInfo={setInfoMessage}
             />
           )}
-        </div>
+        </WorkbenchBodyContainer>
     </FloatingWindow>
   );
 });

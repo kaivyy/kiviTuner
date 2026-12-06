@@ -64,7 +64,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
   onSelectTargetRom,
   onRunSimilarity,
   onAddMaps,
-  onSelectMap,
+  onSelectMap: _onSelectMap,
   onInfo,
 }) => {
   const activeDocId = useMapStore((s) => s.activeDocId);
@@ -282,7 +282,6 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
                       onClick={() => {
                         const m = similarHitToMapDef(hit, i, 'sim');
                         onAddMaps([m], true);
-                        onSelectMap(m.id);
                       }}
                       className="rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px]"
                     >

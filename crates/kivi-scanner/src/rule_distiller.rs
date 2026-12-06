@@ -967,11 +967,31 @@ pub fn merge_classifier_dbs(
     MapClassifierDb { schema_version: 1, groups }
 }
 
+static BUILTIN_V3_DISTILLED_DB: std::sync::OnceLock<MapClassifierDb> = std::sync::OnceLock::new();
+static DEFAULT_V3_MERGED_DB: std::sync::OnceLock<MapClassifierDb> = std::sync::OnceLock::new();
+
+pub fn builtin_v3_distilled_db_ref() -> &'static MapClassifierDb {
+    BUILTIN_V3_DISTILLED_DB.get_or_init(|| {
+        MapClassifierDb::from_json_str(include_str!("../data/rulepack_v3_distilled.json")).unwrap_or(
+            MapClassifierDb {
+                schema_version: 1,
+                groups: Vec::new(),
+            },
+        )
+    })
+}
+
+pub fn default_v3_db_ref() -> &'static MapClassifierDb {
+    DEFAULT_V3_MERGED_DB.get_or_init(|| {
+        let starter = MapClassifierDb::builtin_starter_db();
+        let bundled = builtin_v3_distilled_db_ref();
+        merge_classifier_dbs(&starter, Some(bundled), None)
+    })
+}
+
 pub fn load_merged_v3_db_with_diagnostics(
     custom_rules_json: Option<&str>,
 ) -> (MapClassifierDb, Option<String>) {
-    let starter = MapClassifierDb::builtin_starter_db();
-    let bundled = MapClassifierDb::builtin_v3_distilled_db();
     let mut custom_err: Option<String> = None;
     let custom = match custom_rules_json.map(str::trim).filter(|s| !s.is_empty()) {
         Some(raw) => match MapClassifierDb::from_json_str(raw) {
@@ -1007,8 +1027,13 @@ pub fn load_merged_v3_db_with_diagnostics(
         },
         None => None,
     };
+    if custom.is_none() {
+        return (default_v3_db_ref().clone(), custom_err);
+    }
+    let starter = MapClassifierDb::builtin_starter_db();
+    let bundled = builtin_v3_distilled_db_ref();
     (
-        merge_classifier_dbs(&starter, Some(&bundled), custom.as_ref()),
+        merge_classifier_dbs(&starter, Some(bundled), custom.as_ref()),
         custom_err,
     )
 }
@@ -1049,16 +1074,11 @@ pub fn summarize_classifier_db(db: &MapClassifierDb) -> RulepackSummary {
 
 impl MapClassifierDb {
     pub fn builtin_v3_distilled_db() -> Self {
-        Self::from_json_str(include_str!("../data/rulepack_v3_distilled.json")).unwrap_or(
-            MapClassifierDb {
-                schema_version: 1,
-                groups: Vec::new(),
-            },
-        )
+        builtin_v3_distilled_db_ref().clone()
     }
 
     pub fn default_v3_db() -> Self {
-        load_merged_v3_db(None)
+        default_v3_db_ref().clone()
     }
 }
 

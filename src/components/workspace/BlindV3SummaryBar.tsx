@@ -84,34 +84,38 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
 
       {report && ecuIdDisplay && (
         <>
-          <div className="grid grid-cols-2 gap-1 text-[9px] text-kiviMuted tabular-nums">
-            <span
-              data-testid="blind-v3-ecu-identity"
-              className={`truncate ${
-                ecuIdDisplay.state === 'contradicted'
-                  ? 'font-semibold text-kiviRed'
-                  : ecuIdDisplay.state === 'unknown'
-                    ? 'text-kiviMuted'
-                    : 'text-kiviInk'
-              }`}
-              title={
-                ecuIdDisplay.rawCandidateLabel && ecuIdDisplay.state === 'contradicted'
-                  ? `${ecuIdDisplay.reconciledLabel} (raw: ${ecuIdDisplay.rawCandidateLabel})`
-                  : ecuIdDisplay.reconciledLabel
-              }
-            >
-              ECU: {ecuIdDisplay.reconciledLabel}
-              {ecuIdDisplay.state !== 'confirmed' ? ` [${ecuIdDisplay.badgeLabel}]` : ''}
-            </span>
-            <span className="truncate text-right">
-              Arch: {report.core.priors.arch}
-            </span>
-            <span>
-              Maps: <strong className="text-kiviInk">{totalTables}</strong> ({clsPct}% cls)
-            </span>
-            <span className="text-right">
-              Lim:{report.core.limiters.length} | DTC:{report.core.dtc_tables.length}
-            </span>
+          <div className="space-y-0.5 text-[9.5px] text-kiviMuted tabular-nums">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+              <span
+                data-testid="blind-v3-ecu-identity"
+                className={`min-w-0 break-words ${
+                  ecuIdDisplay.state === 'contradicted'
+                    ? 'font-semibold text-kiviRed'
+                    : ecuIdDisplay.state === 'unknown'
+                      ? 'text-kiviMuted'
+                      : 'text-kiviInk'
+                }`}
+                title={
+                  ecuIdDisplay.rawCandidateLabel && ecuIdDisplay.state === 'contradicted'
+                    ? `${ecuIdDisplay.reconciledLabel} (raw: ${ecuIdDisplay.rawCandidateLabel})`
+                    : ecuIdDisplay.reconciledLabel
+                }
+              >
+                ECU: {ecuIdDisplay.reconciledLabel}
+                {ecuIdDisplay.state !== 'confirmed' ? ` [${ecuIdDisplay.badgeLabel}]` : ''}
+              </span>
+              <span className="shrink-0">
+                Arch: {report.core.priors.arch}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <span>
+                Maps: <strong className="text-kiviInk">{totalTables}</strong> ({clsPct}% cls)
+              </span>
+              <span>
+                Lim:{report.core.limiters.length} | DTC:{report.core.dtc_tables.length}
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center gap-1 text-[9px] text-kiviSecondary">
@@ -180,35 +184,35 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
           )}
 
           {totalTables > 0 && (
-            <div className="grid grid-cols-3 gap-1 pt-0.5">
+            <div className="flex flex-wrap gap-1 pt-0.5">
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={onLoadFullProject}
-                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 px-1.5 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
               >
                 <FolderPlus className="h-3 w-3 shrink-0" />
-                <span className="truncate">Load All</span>
+                <span>Load All</span>
               </button>
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onExport('xdf')}
                 title="Export discovered Blind V3 tables to a new .xdf definition file (does not import definitions)"
-                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span className="truncate">Save .xdf</span>
+                <span>Save .xdf</span>
               </button>
               <button
                 type="button"
                 disabled={isBusy}
                 onClick={() => onExport('ols')}
                 title="Export discovered Blind V3 tables to a WinOLS .ols project file"
-                className="flex min-w-0 items-center justify-center gap-1 rounded border border-kiviBorder bg-kiviSurface px-1.5 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
-                <span className="truncate">Save .ols</span>
+                <span>Save .ols</span>
               </button>
             </div>
           )}

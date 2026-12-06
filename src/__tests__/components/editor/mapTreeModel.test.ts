@@ -21,6 +21,7 @@ import {
   groupFolderTreesBySource,
   groupMapsByCategory,
   splitCategoryPath,
+  stripRedundantBlindCategoryPrefix,
 } from '../../../components/editor/mapTreeModel.ts';
 import type { MapDef } from '../../../types/kivi';
 
@@ -229,7 +230,18 @@ test('classifyMapSource, countMapsBySource, filterMapTreeBySource, and groupFold
     ]
   );
   assert.equal(sections[0].folders[0].name, 'Fuel');
-  assert.equal(sections[1].folders[0].name, 'Auto-Detected');
+  assert.equal(sections[1].folders[0].name, 'Fuel');
+  assert.equal(stripRedundantBlindCategoryPrefix('Auto-Detected / Fuel & Injection'), 'Fuel & Injection');
+  assert.equal(stripRedundantBlindCategoryPrefix('Auto-Detected'), 'Unclassified');
+
+  // Blind-Scan-only workspace also strips the redundant leading Auto-Detected folder.
+  const blindOnlyTree = groupMapsByCategory([blindFuel, legacyBlind]);
+  const blindOnlyModel = computeSidebarTreeModel(blindOnlyTree, 'all', 'all', 'all', 0, null);
+  assert.equal(blindOnlyModel.showSeparatedSections, false);
+  assert.deepEqual(
+    blindOnlyModel.folderTree.map((f) => f.name),
+    ['Fuel', 'Ignition']
+  );
 });
 
 test('filterMapTree supports boolean expressions and filterMapTreeByVisibility filters vis_level cleanly', () => {

@@ -469,10 +469,11 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = React.memo(({
   );
   const onAddScannerMapsCb = React.useCallback(
     (newMaps: MapDef[], selectFirst?: boolean) => {
-      addMaps(newMaps);
-      if (selectFirst && newMaps.length > 0) {
-        selectMap(newMaps[0].id);
-        syncMapTab(newMaps[0], 'map-table');
+      const resolved = addMaps(newMaps);
+      const target = resolved[0] ?? newMaps[0];
+      if (selectFirst && target) {
+        selectMap(target.id);
+        syncMapTab(target, 'map-table');
       }
     },
     [addMaps, selectMap, syncMapTab]
@@ -484,6 +485,15 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = React.memo(({
         selectMap(wsMaps[0].id);
         syncMapTab(wsMaps[0], 'map-table');
       }
+    },
+    [selectMap, syncMapTab]
+  );
+  const onSelectScannerMapCb = React.useCallback(
+    (mapId: string) => {
+      const target = useMapStore.getState().maps.find((m) => m.id === mapId);
+      if (!target) return;
+      selectMap(target.id);
+      syncMapTab(target, 'map-table');
     },
     [selectMap, syncMapTab]
   );
@@ -584,6 +594,7 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = React.memo(({
             detectedCandidates={detectedCandidates}
             onLoadCandidate={handleLoadCandidate}
             onAddMaps={onAddScannerMapsCb}
+            onSelectMap={onSelectScannerMapCb}
             onSyncBackendMaps={onSyncBackendMapsCb}
             onJumpToWaveform={handleJumpToWaveform}
           />

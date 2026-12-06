@@ -55,7 +55,7 @@ export const DimensionConfidenceBadge: React.FC<{
   const meta = getDimensionConfidenceMeta(confidence);
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border font-semibold ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border font-semibold ${
         compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
       } ${meta.toneClasses}`}
     >
@@ -72,7 +72,7 @@ export const CompatibilityGradeBadge: React.FC<{
   return (
     <span
       data-testid="compat-grade-badge"
-      className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-xs font-semibold ${meta.toneClasses}`}
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-0.5 text-xs font-semibold ${meta.toneClasses}`}
     >
       {renderToneIcon(meta)}
       <span>{meta.label}</span>
@@ -88,7 +88,7 @@ export const MapConfirmationBadge: React.FC<{
   return (
     <span
       data-testid={`map-confirm-badge-${outcome}`}
-      className={`inline-flex items-center gap-1 rounded border font-semibold ${
+      className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border font-semibold ${
         compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
       } ${meta.toneClasses}`}
     >
@@ -108,23 +108,23 @@ export const McuAssessmentPanel: React.FC<{
   return (
     <div
       data-testid="mcu-assessment-panel"
-      className="space-y-2 rounded-lg border border-kiviBorder bg-kiviBg p-2.5 text-[11px]"
+      className="w-full min-w-0 max-w-full space-y-2 overflow-hidden rounded-lg border border-kiviBorder bg-kiviBg p-2.5 text-[11px]"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 font-semibold text-kiviInk">
-          <Cpu className="h-3.5 w-3.5 text-kiviAccent" aria-hidden="true" />
-          <span>Non-Circular MCU Architecture Assessment</span>
+        <div className="flex min-w-0 items-center gap-1.5 font-semibold text-kiviInk">
+          <Cpu className="h-3.5 w-3.5 shrink-0 text-kiviAccent" aria-hidden="true" />
+          <span className="truncate">Non-Circular MCU Architecture Assessment</span>
         </div>
         <DimensionConfidenceBadge confidence={act.state} compact />
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-1.5">
-        <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,180px),1fr))] gap-1.5">
+        <div className="min-w-0 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
           <div className="text-[11px] text-kiviMuted">Actual MCU Architecture</div>
-          <div className="font-semibold text-kiviInk">
+          <div className="break-words font-semibold text-kiviInk">
             {act.inferred_arch ? act.inferred_arch : 'Unknown (Unconfirmed)'}
           </div>
-          <div className="text-[11px] text-kiviSecondary">
+          <div className="break-words text-[11px] text-kiviSecondary">
             Direct ISA sources: {act.direct_isa_source_count}
             {act.derived_only ? ' / Derived prior only' : ''}
             {' / '}
@@ -132,12 +132,12 @@ export const McuAssessmentPanel: React.FC<{
           </div>
         </div>
 
-        <div className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
+        <div className="min-w-0 rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1.5">
           <div className="text-[11px] text-kiviMuted">Physical Silicon / PCB Marking</div>
-          <div className="font-semibold text-kiviInk">
+          <div className="break-words font-semibold text-kiviInk">
             {silicon.inspected ? `Inspected: ${silicon.chip_marking ?? 'Recorded'}` : 'Not Inspected'}
           </div>
-          <div className="text-[11px] text-kiviSecondary">{silicon.note}</div>
+          <div className="break-words text-[11px] text-kiviSecondary">{silicon.note}</div>
         </div>
       </div>
 
@@ -172,7 +172,7 @@ export const McuAssessmentPanel: React.FC<{
                     )}
                     <span className="text-[11px] text-kiviMuted">[{hyp.producer_id}]</span>
                   </div>
-                  <p className="text-[11px] text-kiviSecondary">{hyp.rationale}</p>
+                  <p className="break-words text-[11px] text-kiviSecondary">{hyp.rationale}</p>
                 </div>
                 <span
                   className={`inline-flex shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-semibold ${hMeta.toneClasses}`}
@@ -259,18 +259,18 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
   const body = (
     <div
       data-testid="evidence-provenance-drawer"
-      className="flex flex-col gap-3 rounded-lg border border-kiviBorder bg-kiviSurface p-3 text-xs text-kiviInk"
+      className="flex w-full min-w-0 max-w-full flex-col gap-3 overflow-hidden rounded-lg border border-kiviBorder bg-kiviSurface p-3 text-xs text-kiviInk"
     >
       <div className="flex items-start justify-between gap-2 border-b border-kiviBorder pb-2">
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-xs font-semibold text-kiviInk">{title}</h3>
+            <h3 className="break-words text-xs font-semibold text-kiviInk">{title}</h3>
             {mapReport && <MapConfirmationBadge outcome={mapReport.outcome} compact />}
             {compatibilityReport && (
               <CompatibilityGradeBadge grade={compatibilityReport.grade} />
             )}
           </div>
-          {subtitle && <p className="text-[11px] text-kiviSecondary">{subtitle}</p>}
+          {subtitle && <p className="break-words text-[11px] text-kiviSecondary">{subtitle}</p>}
         </div>
         {onClose && (
           <button
@@ -287,10 +287,10 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       {snap.executionNotice && (
         <div
           data-testid="provenance-browser-fallback-notice"
-          className="flex items-start gap-2 rounded border border-kiviWarn/50 bg-kiviWarn/10 p-2 text-[11px] text-kiviWarn"
+          className="flex min-w-0 items-start gap-2 rounded border border-kiviWarn/50 bg-kiviWarn/10 p-2 text-[11px] text-kiviWarn"
         >
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>{snap.executionNotice}</span>
+          <span className="min-w-0 break-words">{snap.executionNotice}</span>
         </div>
       )}
 
@@ -298,12 +298,12 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
         <div
           data-testid="provenance-contradiction-alert"
           role="alert"
-          className="flex items-start gap-2 rounded border border-kiviRed/50 bg-kiviRed/10 p-2 text-[11px] text-kiviRed"
+          className="flex min-w-0 items-start gap-2 rounded border border-kiviRed/50 bg-kiviRed/10 p-2 text-[11px] text-kiviRed"
         >
           <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <div>
+          <div className="min-w-0 flex-1">
             <div className="font-semibold">Active Evidence Contradiction Detected</div>
-            <div className="text-kiviInk">
+            <div className="break-words text-kiviInk">
               {snap.contradictedDimensions.length > 0
                 ? `Contradicted dimensions: ${snap.contradictedDimensions.map(formatDimensionLabel).join(', ')}.`
                 : 'Raw MCU detector hypothesis contradicts confirmed ECU family.'}{' '}
@@ -314,28 +314,30 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       )}
 
       {compatibilityReport && (
-        <div className="space-y-1.5 rounded border border-kiviBorder/80 bg-kiviBg p-2 text-[11px]">
+        <div className="min-w-0 space-y-1.5 rounded border border-kiviBorder/80 bg-kiviBg p-2 text-[11px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-kiviSecondary">
               Precedence Rule {compatibilityReport.winning_rule_id}
             </span>
-            <span className="text-[11px] text-kiviMuted">
+            <span className="min-w-0 break-words text-[11px] text-kiviMuted">
               Auto-Tune Apply: Blocked (Phase 1D.3)
             </span>
           </div>
-          <p className="text-kiviInk">{compatibilityReport.winning_reason}</p>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] gap-1 pt-1 text-[11px] text-kiviSecondary">
-            <div>
+          <p className="break-words text-kiviInk">{compatibilityReport.winning_reason}</p>
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,160px),1fr))] gap-1 pt-1 text-[11px] text-kiviSecondary">
+            <div className="min-w-0 break-words">
               Flash in ROM: {compatibilityReport.metrics.tables_in_rom}/
               {compatibilityReport.metrics.n_flash_expected} (excluded non-flash:{' '}
               {compatibilityReport.metrics.n_excluded_non_flash})
             </div>
-            <div>Axes: {formatAxisSummaryDisclosure(compatibilityReport.axis_summary)}</div>
-            <div>
+            <div className="min-w-0 break-words">
+              Axes: {formatAxisSummaryDisclosure(compatibilityReport.axis_summary)}
+            </div>
+            <div className="min-w-0 break-words">
               Signature: {compatibilityReport.signature.requirement ?? 'absent'} /{' '}
               {compatibilityReport.signature.evaluation ?? 'not_applicable'}
             </div>
-            <div>
+            <div className="min-w-0 break-words">
               Flash Policy: {compatibilityReport.action_matrix.hardware_flash_policy}
             </div>
           </div>
@@ -343,19 +345,19 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       )}
 
       {mapReport && (
-        <div className="space-y-1 rounded border border-kiviBorder/80 bg-kiviBg p-2 text-[11px]">
+        <div className="min-w-0 space-y-1 rounded border border-kiviBorder/80 bg-kiviBg p-2 text-[11px]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-semibold text-kiviSecondary">
               Map Rule {mapReport.decision_rule_id}
             </span>
-            <span className="text-[11px] text-kiviMuted">
+            <span className="min-w-0 break-words text-[11px] text-kiviMuted">
               {formatSourceTierLabel(mapReport.source_tier)} / Direct ROM Addr Sources:{' '}
               {mapReport.direct_rom_address_sources}
             </span>
           </div>
-          <p className="text-kiviInk">{mapReport.rationale}</p>
+          <p className="break-words text-kiviInk">{mapReport.rationale}</p>
           {mapReport.xref_evidence?.xref_class && (
-            <div className="text-[11px] text-kiviSecondary">
+            <div className="break-words text-[11px] text-kiviSecondary">
               XREF Class: <strong className="text-kiviInk">{mapReport.xref_evidence.xref_class}</strong>{' '}
               ({mapReport.xref_evidence.rationale})
             </div>
@@ -366,29 +368,40 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       {mcuAssessment && <McuAssessmentPanel assessment={mcuAssessment} />}
 
       {effectiveProfile ? (
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
-              12-Dimension Confidence Profile ({effectiveProfile.target_key})
-            </span>
-            <span className="text-[11px] text-kiviMuted">
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+            <div className="min-w-[180px] flex-1">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+                12-Dimension Confidence Profile
+              </div>
+              {effectiveProfile.target_key && (
+                <div
+                  className="truncate font-mono text-[10px] text-kiviSecondary"
+                  title={effectiveProfile.target_key}
+                >
+                  {effectiveProfile.target_key}
+                </div>
+              )}
+            </div>
+            <span className="shrink-0 text-[10px] text-kiviMuted">
               Independent counts per dimension
             </span>
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-1">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,240px),1fr))] gap-1.5">
             {ALL_CONFIDENCE_DIMENSIONS.map((dim) => {
               const entry = effectiveProfile.dimensions[dim];
               if (!entry) return null;
+              const dimLabel = formatDimensionLabel(dim);
               return (
                 <div
                   key={dim}
-                  className="flex items-center justify-between gap-2 rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1"
+                  className="flex min-w-0 items-center justify-between gap-2 rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5"
                 >
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-kiviInk">
-                      {formatDimensionLabel(dim)}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-kiviInk" title={dimLabel}>
+                      {dimLabel}
                     </div>
-                    <div className="text-[11px] text-kiviMuted">
+                    <div className="break-words text-[10px] leading-tight text-kiviMuted tabular-nums">
                       Direct sources: {entry.direct_independent_source_count}
                       {entry.corroborating_disjoint_priors > 0
                         ? ` (+${entry.corroborating_disjoint_priors} prior)`
@@ -415,18 +428,18 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       )}
 
       {mergedRecords.length > 0 && (
-        <div className="space-y-1.5">
+        <div className="min-w-0 space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
+            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Evidence Records ({filteredRecords.length}/{mergedRecords.length})
             </span>
-            <div className="flex gap-1">
+            <div className="flex min-w-0 flex-1 basis-[320px] flex-wrap justify-end gap-1">
               {(['all', 'supports', 'contradicts', 'unverified'] as const).map((mode) => (
                 <button
                   key={mode}
                   type="button"
                   onClick={() => setFilterMode(mode)}
-                  className={`cursor-pointer rounded border px-1.5 py-0.5 text-[11px] font-medium capitalize focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+                  className={`min-w-[74px] max-w-[110px] flex-1 cursor-pointer whitespace-nowrap rounded border px-1.5 py-0.5 text-center text-[11px] font-medium capitalize focus-visible:outline-2 focus-visible:outline-kiviAccent ${
                     filterMode === mode
                       ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
                       : 'border-kiviBorder bg-kiviBg text-kiviSecondary hover:text-kiviInk'
@@ -441,13 +454,13 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
             {filteredRecords.map((rec) => (
               <div
                 key={rec.evidence_id}
-                className="rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 text-[11px]"
+                className="min-w-0 rounded border border-kiviBorder/70 bg-kiviBg px-2 py-1.5 text-[11px]"
               >
                 <div className="flex flex-wrap items-center justify-between gap-1">
-                  <span className="font-semibold text-kiviInk">
+                  <span className="min-w-0 break-words font-semibold text-kiviInk">
                     {formatDimensionLabel(rec.dimension)} / {rec.producer_id}
                   </span>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {rec.origin === 'manual_reviewed' && (
                       <span
                         data-testid="evidence-origin-manual-reviewed"
@@ -462,8 +475,8 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
                     </span>
                   </div>
                 </div>
-                <div className="mt-0.5 text-kiviSecondary">{rec.summary}</div>
-                <div className="mt-0.5 text-[11px] text-kiviMuted">
+                <div className="mt-0.5 break-words text-kiviSecondary">{rec.summary}</div>
+                <div className="mt-0.5 break-all text-[11px] text-kiviMuted">
                   Source: {rec.source_ref} | Roots: {(rec.signal_roots ?? []).map((r) => r.kind).join(', ')}
                   {rec.relations && rec.relations.length > 0
                     ? ` | Relations: ${rec.relations.map((rel) => rel.kind).join(', ')}`
@@ -488,7 +501,7 @@ export const EvidenceProvenanceDrawer: React.FC<EvidenceProvenanceDrawerProps> =
       aria-modal="true"
       aria-label={title}
     >
-      <div className="max-h-[86vh] w-full max-w-3xl overflow-y-auto shadow-2xl">{body}</div>
+      <div className="max-h-[86vh] w-full max-w-3xl overflow-y-auto overflow-x-hidden shadow-2xl">{body}</div>
     </div>
   );
 };

@@ -389,10 +389,11 @@ export function useAppWorkspaceNavigation({
           },
         });
       } else if (ev.type === 'add-maps') {
-        addMaps(ev.maps);
-        if (ev.selectFirst && ev.maps.length > 0) {
-          selectMap(ev.maps[0].id);
-          syncMapTab(ev.maps[0], 'map-table');
+        const resolved = addMaps(ev.maps);
+        const target = resolved[0] ?? ev.maps[0];
+        if (ev.selectFirst && target) {
+          selectMap(target.id);
+          syncMapTab(target, 'map-table');
         }
       } else if (ev.type === 'select-map') {
         selectMap(ev.mapId);

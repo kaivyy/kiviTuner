@@ -163,20 +163,26 @@ pub fn evaluate_xdf_workspace_confirmations(
     evaluate_definition_workspace_confirmations(&items, &ctx)
 }
 
+/// Tallies one confirmation outcome into [`MapConfirmationCounts`].
+pub fn record_confirmation_outcome(
+    counts: &mut MapConfirmationCounts,
+    outcome: MapConfirmationOutcome,
+) {
+    counts.total_maps += 1;
+    match outcome {
+        MapConfirmationOutcome::ConfirmedMatch => counts.confirmed_count += 1,
+        MapConfirmationOutcome::Probable => counts.probable_count += 1,
+        MapConfirmationOutcome::Ambiguous => counts.ambiguous_count += 1,
+        MapConfirmationOutcome::Unknown => counts.unknown_count += 1,
+        MapConfirmationOutcome::Contradicted => counts.contradicted_count += 1,
+    }
+}
+
 /// Counts [`MapConfirmationReport`] outcomes cleanly across any collection.
 pub fn summarize_confirmation_counts(reports: &[MapConfirmationReport]) -> MapConfirmationCounts {
-    let mut counts = MapConfirmationCounts {
-        total_maps: reports.len(),
-        ..MapConfirmationCounts::default()
-    };
+    let mut counts = MapConfirmationCounts::default();
     for r in reports {
-        match r.outcome {
-            MapConfirmationOutcome::ConfirmedMatch => counts.confirmed_count += 1,
-            MapConfirmationOutcome::Probable => counts.probable_count += 1,
-            MapConfirmationOutcome::Ambiguous => counts.ambiguous_count += 1,
-            MapConfirmationOutcome::Unknown => counts.unknown_count += 1,
-            MapConfirmationOutcome::Contradicted => counts.contradicted_count += 1,
-        }
+        record_confirmation_outcome(&mut counts, r.outcome);
     }
     counts
 }

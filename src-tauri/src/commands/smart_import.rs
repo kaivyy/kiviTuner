@@ -103,6 +103,8 @@ pub struct SmartImportFileInput {
     #[serde(default)]
     pub bytes: Option<Vec<u8>>,
     #[serde(default)]
+    pub bytes_b64: Option<String>,
+    #[serde(default)]
     pub force_apply: bool,
     #[serde(default)]
     pub base_address: Option<u32>,
@@ -247,7 +249,78 @@ fn assemble_sparse_segments(
     }
 }
 
+#[inline]
+fn decode_b64_val(b: u8) -> Option<u8> {
+    match b {
+        b'A'..=b'Z' => Some(b - b'A'),
+        b'a'..=b'z' => Some(b - b'a' + 26),
+        b'0'..=b'9' => Some(b - b'0' + 52),
+        b'+' => Some(62),
+        b'/' => Some(63),
+        _ => None,
+    }
+}
+
+pub(crate) fn decode_base64_bytes(input: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let raw = input.trim();
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bytes = raw.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return Err("Invalid base64 payload length".to_string());
+    }
+    let pad = if bytes.ends_with(b"==") {
+        2
+    } else if bytes.ends_with(b"=") {
+        1
+    } else {
+        0
+    };
+    let est_len = (bytes.len() / 4) * 3 - pad;
+    if est_len > max_bytes {
+        return Err(format!(
+            "Decoded payload ({est_len} bytes) exceeds maximum allowed size ({max_bytes} bytes)"
+        ));
+    }
+    let mut out = Vec::with_capacity(est_len);
+    let last_chunk_start = bytes.len() - 4;
+    for (offset, chunk) in bytes.as_chunks::<4>().0.iter().enumerate() {
+        let idx = offset * 4;
+        let is_last = idx == last_chunk_start;
+        let a = decode_b64_val(chunk[0]).ok_or_else(|| "Invalid base64 character".to_string())?;
+        let b = decode_b64_val(chunk[1]).ok_or_else(|| "Invalid base64 character".to_string())?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] == b'=' {
+            if !is_last || chunk[3] != b'=' {
+                return Err("Invalid base64 padding".to_string());
+            }
+            continue;
+        }
+        let c = decode_b64_val(chunk[2]).ok_or_else(|| "Invalid base64 character".to_string())?;
+        out.push((b << 4) | (c >> 2));
+        if chunk[3] == b'=' {
+            if !is_last {
+                return Err("Invalid base64 padding".to_string());
+            }
+            continue;
+        }
+        let d = decode_b64_val(chunk[3]).ok_or_else(|| "Invalid base64 character".to_string())?;
+        out.push((c << 6) | d);
+    }
+    if out.len() > max_bytes {
+        return Err(format!(
+            "Decoded payload ({} bytes) exceeds maximum allowed size ({max_bytes} bytes)",
+            out.len()
+        ));
+    }
+    Ok(out)
+}
+
 fn resolve_input_bytes(file: &SmartImportFileInput) -> Result<Vec<u8>, String> {
+    if let Some(ref b64) = file.bytes_b64 {
+        return decode_base64_bytes(b64, MAX_FILE_READ_BYTES as usize);
+    }
     if let Some(ref raw) = file.bytes {
         return Ok(raw.clone());
     }
@@ -530,9 +603,10 @@ pub async fn import_files_batch_smart_inner(
             }
             SmartFileCategory::Definition => {
                 let (rom_snap, rom_sha_snap, base_opt) = {
+                    let snap = state.shared_rom_snapshot().ok().map(|(bytes, _)| bytes);
                     let g = lock_or_err(&state.memory, "memory")?;
                     (
-                        g.as_ref().map(|m| m.as_slice().to_vec()),
+                        snap,
                         g.as_ref().map(|m| m.hashes().sha256.clone()),
                         item.input
                             .base_address
@@ -792,7 +866,7 @@ pub async fn import_files_batch_smart_inner(
                                             mem.as_slice(),
                                             &defs,
                                             &item.input.file_name,
-                                            item.input.bytes.as_deref().unwrap_or(&[]),
+                                            &item.bytes,
                                             compat,
                                             kivi_scanner::confidence_provenance::SourceAuthorityTier::TierC,
                                         )
@@ -968,6 +1042,7 @@ pub async fn import_files_batch_smart_inner(
             }
         }
     }
+    drop(resolved);
 
     if final_verification.is_none() {
         if let Ok(v) = verify_workspace_definitions_inner(state) {
@@ -980,6 +1055,7 @@ pub async fn import_files_batch_smart_inner(
     let blind_reviews = lock_or_err(&state.blind_reviews, "blind_reviews")?.clone();
     let generated_definition_draft =
         lock_or_err(&state.generated_definition_draft, "generated_definition_draft")?.clone();
+    crate::procwatch::maybe_trim_allocator_heap(2_000);
 
     Ok(SmartBatchImportOutcome {
         loaded_rom,
@@ -1035,15 +1111,14 @@ pub(crate) fn verify_map_defs_against_rom(
 pub fn verify_workspace_definitions_inner(
     state: &AppState,
 ) -> Result<DetailedContentVerdict, String> {
-    let (rom_bytes, rom_sha, rom_rev, maps_rev, maps) = {
+    let (rom_bytes, rom_rev) = state.shared_rom_snapshot()?;
+    let (rom_sha, maps_rev, maps) = {
         let mem_guard = lock_or_err(&state.memory, "memory")?;
         let maps_guard = lock_or_err(&state.maps, "maps")?;
         let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
         let revs = state.revisions();
         (
-            mem.as_slice().to_vec(),
             mem.hashes().sha256.clone(),
-            revs.rom_revision,
             revs.maps_revision,
             maps_guard.clone(),
         )
@@ -1120,9 +1195,8 @@ pub(crate) fn analyze_rom_memory_map_with_maps(
 pub(crate) fn snapshot_doc_rom_and_maps(
     doc_id: Option<&str>,
     state: &AppState,
-) -> Result<(Vec<u8>, Vec<MapDef>), String> {
+) -> Result<(std::sync::Arc<[u8]>, Vec<MapDef>), String> {
     let docs_guard = lock_or_err(&state.documents, "documents")?;
-    let mem_guard = lock_or_err(&state.memory, "memory")?;
     let maps_guard = lock_or_err(&state.maps, "maps")?;
 
     match doc_id {
@@ -1136,11 +1210,13 @@ pub(crate) fn snapshot_doc_rom_and_maps(
                 .memory
                 .as_ref()
                 .ok_or_else(|| format!("ROM document '{id}' has no binary loaded"))?;
-            Ok((mem.as_slice().to_vec(), doc.maps.clone()))
+            Ok((std::sync::Arc::from(mem.as_slice()), doc.maps.clone()))
         }
         _ => {
-            let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-            Ok((mem.as_slice().to_vec(), maps_guard.clone()))
+            let maps = maps_guard.clone();
+            drop((maps_guard, docs_guard));
+            let (rom, _) = state.shared_rom_snapshot()?;
+            Ok((rom, maps))
         }
     }
 }
@@ -1344,3 +1420,65 @@ mod sniff;
 use sniff::file_extension_lower;
 pub use sniff::sniff_file_kind;
 pub(crate) use sniff::{category_for_kind, decode_utf8_or_latin1};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_encode_base64(input: &[u8]) -> String {
+        const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut out = String::with_capacity(input.len().div_ceil(3) * 4);
+        for chunk in input.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+            let triple = (b0 << 16) | (b1 << 8) | b2;
+            out.push(TABLE[(triple >> 18) & 0x3F] as char);
+            out.push(TABLE[(triple >> 12) & 0x3F] as char);
+            out.push(if chunk.len() > 1 {
+                TABLE[(triple >> 6) & 0x3F] as char
+            } else {
+                '='
+            });
+            out.push(if chunk.len() > 2 {
+                TABLE[triple & 0x3F] as char
+            } else {
+                '='
+            });
+        }
+        out
+    }
+
+    #[test]
+    fn decode_base64_bytes_roundtrips_and_rejects_malformed_or_oversized() {
+        assert_eq!(decode_base64_bytes("", 1024).unwrap(), Vec::<u8>::new());
+        for len in [1usize, 2, 3, 17, 256, 4099] {
+            let data: Vec<u8> = (0..len).map(|i| ((i * 31 + 7) & 0xFF) as u8).collect();
+            let enc = test_encode_base64(&data);
+            assert_eq!(decode_base64_bytes(&enc, 8192).unwrap(), data);
+        }
+        assert!(decode_base64_bytes("YWJj", 2).is_err());
+        assert!(decode_base64_bytes("abc", 1024).is_err());
+        assert!(decode_base64_bytes("ab=d", 1024).is_err());
+        assert!(decode_base64_bytes("ab?d", 1024).is_err());
+    }
+
+    #[tokio::test]
+    async fn smart_import_batch_accepts_bytes_b64_rom_without_number_array() {
+        let rom: Vec<u8> = (0..2048usize).map(|i| (i & 0xFF) as u8).collect();
+        let b64 = test_encode_base64(&rom);
+        let state = AppState::default();
+        let input = SmartImportFileInput {
+            file_name: "compact.bin".to_string(),
+            bytes: None,
+            bytes_b64: Some(b64),
+            ..Default::default()
+        };
+        let outcome = import_files_batch_smart_inner(&[input], None, &state)
+            .await
+            .expect("import via bytes_b64");
+        assert!(outcome.loaded_rom);
+        assert_eq!(outcome.session.size, 2048);
+        assert_eq!(state.memory.lock().unwrap().as_ref().unwrap().as_slice(), rom.as_slice());
+    }
+}

@@ -76,6 +76,19 @@ pub use xdf_export::*;
 pub use xdf_parse::*;
 pub use zero_xdf_scan::*;
 
+/// Caps Rayon's global worker pool so desktop scans do not spin up 16+ worker
+/// stacks and per-thread arenas on high-core-count CPUs. Safe to call
+/// multiple times; only the first initialization takes effect.
+pub fn configure_scanner_thread_pool(max_threads: usize) {
+    let clamped = max_threads.clamp(1, 8);
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get().min(clamped))
+        .unwrap_or(clamped);
+    let _ = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global();
+}
+
 pub fn scan_rom(rom: &[u8], sensitivity: ScannerSensitivity) -> Vec<DetectedMapCandidate> {
     scan_rom_with_options(rom, sensitivity.min_confidence(), None)
 }

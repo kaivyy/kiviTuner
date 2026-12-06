@@ -463,7 +463,7 @@ export function prepareClassifierLocal(
   const romCache: RomEvalCache = { rom, tokens, runs };
 
   const classifyDetailed = (table: BlindTable): ClassificationDecision => {
-    const [minReg, maxReg] = classifyExtremaRegions(table.matrix);
+    const [minReg, maxReg] = classifyExtremaRegions(table.matrix ?? []);
     if (ctx.identity_state === 'conflict') {
       return {
         outcome: 'conflict',
