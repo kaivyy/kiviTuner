@@ -121,6 +121,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const hasMeasuredRef = useRef(false);
   const userInteractedRef = useRef(Boolean(initialCached));
   const theme = useThemeStore((s) => s.theme);
+  const activeDocId = useMapStore((s) => s.activeDocId);
   const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
   const workspaceMaps = useMapStore((s) => s.maps);
   const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
@@ -191,7 +192,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     setSyncConfirmed(false);
     setPendingSyncAction(null);
     setWriteError(null);
-  }, [tableId]);
+    setDragPreview(null);
+  }, [tableId, activeDocId]);
 
   const runObservedSurfaceWrite = useCallback((fn: () => HeatmapWriteOutcome) => {
     const seq = ++writeOpSeqRef.current;
@@ -901,6 +903,17 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     }
   };
 
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    vertexDragRef.current = null;
+    setDragPreview(null);
+    isDraggingRef.current = false;
+    try {
+      (e.target as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore if pointer capture already released.
+    }
+  };
+
   const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     if (e.key === 'Escape' && vertexDragRef.current) {
       e.preventDefault();
@@ -1081,11 +1094,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
-          onPointerCancel={() => {
-            vertexDragRef.current = null;
-            setDragPreview(null);
-            isDraggingRef.current = false;
-          }}
+          onPointerCancel={handlePointerCancel}
           onPointerLeave={() => setHoveredCell(null)}
           onAuxClick={(e) => {
             if (e.button === 1) e.preventDefault();

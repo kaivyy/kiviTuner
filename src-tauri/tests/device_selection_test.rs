@@ -102,3 +102,31 @@ fn the_transport_choice_is_serialisable_for_the_ui() {
     assert_eq!(TransportChoice::DoIp.as_str(), "doip");
     assert_eq!(TransportChoice::SocketCan.as_str(), "socketcan");
 }
+
+#[test]
+fn transport_choice_deserializes_snake_case_and_pascal_case_aliases() {
+    for (wire, expected) in [
+        ("\"elm_wifi\"", TransportChoice::ElmWifi),
+        ("\"ElmWifi\"", TransportChoice::ElmWifi),
+        ("\"kline_serial\"", TransportChoice::KLineSerial),
+        ("\"KLineSerial\"", TransportChoice::KLineSerial),
+        ("\"openport2\"", TransportChoice::OpenPort2),
+        ("\"OpenPort2\"", TransportChoice::OpenPort2),
+        ("\"j2534\"", TransportChoice::J2534),
+        ("\"J2534\"", TransportChoice::J2534),
+        ("\"serial\"", TransportChoice::Serial),
+        ("\"Serial\"", TransportChoice::Serial),
+        ("\"doip\"", TransportChoice::DoIp),
+        ("\"DoIp\"", TransportChoice::DoIp),
+        ("\"socketcan\"", TransportChoice::SocketCan),
+        ("\"SocketCan\"", TransportChoice::SocketCan),
+    ] {
+        let parsed: TransportChoice = serde_json::from_str(wire)
+            .unwrap_or_else(|e| panic!("failed parsing {wire}: {e}"));
+        assert_eq!(parsed, expected);
+        assert_eq!(
+            serde_json::to_string(&parsed).unwrap(),
+            format!("\"{}\"", expected.as_str())
+        );
+    }
+}

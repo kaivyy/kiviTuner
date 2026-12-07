@@ -50,7 +50,7 @@ export function useAppRomSyncEffects({
   activeDocId,
   romDocuments,
   selectedMap,
-  activeMatrix,
+  activeMatrix: _activeMatrix,
   crosshairSync,
   setTableSelection,
   setHexJumpAddress,
@@ -178,7 +178,7 @@ export function useAppRomSyncEffects({
   );
   useEffect(() => {
     if (selectedMap && hasRom) {
-      if (currentExtractFingerprintRef.current !== extractFingerprint || !activeMatrix) {
+      if (currentExtractFingerprintRef.current !== extractFingerprint) {
         currentExtractFingerprintRef.current = extractFingerprint;
         void extractMatrix(selectedMap);
       }
@@ -186,7 +186,7 @@ export function useAppRomSyncEffects({
       currentExtractFingerprintRef.current = null;
       setActiveMatrix(null);
     }
-  }, [selectedMap, hasRom, extractFingerprint, activeMatrix, extractMatrix, setActiveMatrix]);
+  }, [selectedMap, hasRom, extractFingerprint, extractMatrix, setActiveMatrix]);
 
   const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
   const sourceEpoch = useTelemetryStore((s) => s.sourceEpoch);

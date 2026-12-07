@@ -73,6 +73,22 @@ export function decodeBitmask(value: number, bitWidth: 8 | 16 | 32 = 8): BitFlag
   return items;
 }
 
+/** Converts an unsigned bit pattern (`0..2^width-1`) into the signed/unsigned raw number for `dtype`. */
+export function unsignedBitsToDtypeRaw(value: number | bigint, dtype: DType): number {
+  if (dtype === 'f32') {
+    return typeof value === 'bigint' ? Number(value) : Number(value);
+  }
+  const bits = dtypeBitWidth(dtype);
+  const rawBig =
+    typeof value === 'bigint'
+      ? value
+      : BigInt(Number.isFinite(value) ? Math.trunc(value) : 0);
+  if (dtype === 'i8' || dtype === 'i16' || dtype === 'i32') {
+    return Number(BigInt.asIntN(bits, rawBig));
+  }
+  return Number(BigInt.asUintN(bits, rawBig));
+}
+
 /** Toggles bit `bitIndex` on `value` within an unsigned 8-, 16-, or 32-bit bitmask. */
 export function toggleBitValue(value: number, bitIndex: number, bitWidth: 8 | 16 | 32 = 8): number {
   const baseBig = BigInt.asUintN(bitWidth, BigInt(Number.isFinite(value) ? Math.trunc(value) : 0));

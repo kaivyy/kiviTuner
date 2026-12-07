@@ -45,11 +45,15 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
   const [showPinouts, setShowPinouts] = useState(true);
 
   useEffect(() => {
+    let cancelled = false;
     void runMotoListPinouts().then((res) => {
-      if (res.kind === 'ok') {
+      if (!cancelled && res.kind === 'ok') {
         setPinouts(res.data);
       }
     });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const busy = isBusy || working;
@@ -130,7 +134,10 @@ export const MotoDiagnosticsSubtab: React.FC<MotoDiagnosticsSubtabProps> = ({
           <select
             aria-label="Motorcycle protocol family"
             value={family}
-            onChange={(e) => setFamily(e.target.value as MotoProtocolFamily)}
+            onChange={(e) => {
+              setConfirmClear(false);
+              setFamily(e.target.value as MotoProtocolFamily);
+            }}
             className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
           >
             {MOTO_PROTOCOLS.map((p) => (

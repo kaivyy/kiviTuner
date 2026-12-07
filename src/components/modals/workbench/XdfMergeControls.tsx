@@ -76,11 +76,18 @@ export const XdfMergeControls: React.FC<XdfMergeControlsProps> = ({
       }
     );
     if (isDesktopApp()) {
-      useMapStore.getState().setMaps(finalMaps, false);
-      if (finalMaps.length > 0) {
-        useMapStore.getState().selectMap(finalMaps[0].id);
-      }
-      void useMapStore.getState().refreshSafetyOverview();
+      void useMapStore
+        .getState()
+        .refreshRomSession()
+        .then(() => {
+          const st = useMapStore.getState();
+          if (st.maps.length > 0 && !st.selectedMapId) {
+            st.selectMap(st.maps[0].id);
+          }
+        })
+        .catch(() => {
+          useMapStore.getState().setMaps(finalMaps, false);
+        });
     } else {
       onAddMaps(finalMaps, true);
     }

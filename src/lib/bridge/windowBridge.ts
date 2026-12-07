@@ -32,6 +32,7 @@ export interface PatchCommitOutcome {
   applied_cells: number;
   changed_bytes: number;
   undo: UndoStatus;
+  rom_revision?: number;
 }
 
 export interface UndoRedoOutcome {
@@ -40,6 +41,7 @@ export interface UndoRedoOutcome {
   changed_offsets: number[];
   hashes: BinaryHashes;
   undo: UndoStatus;
+  rom_revision?: number;
 }
 
 export interface RomSearchResult {
@@ -561,13 +563,15 @@ export interface CoupledSlaveInput {
 export async function bridgePatchMapCells(
   mapDef: MapDef,
   edits: CellWriteInput[],
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('patch_map_cells', {
     mapDef,
     edits,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -575,7 +579,8 @@ export async function bridgePatchCoupledMapCells(
   masterMap: MapDef,
   edits: CellWriteInput[],
   slaves: CoupledSlaveInput[],
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('patch_coupled_map_cells', {
@@ -583,6 +588,7 @@ export async function bridgePatchCoupledMapCells(
     edits,
     slaves,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -602,7 +608,8 @@ export async function bridgeCopyMapCellsFromDocument(
   sourceMap: MapDef,
   targetMap: MapDef,
   cells?: Array<[number, number]> | null,
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('copy_map_cells_from_document', {
@@ -611,19 +618,22 @@ export async function bridgeCopyMapCellsFromDocument(
     targetMap,
     cells: cells ?? null,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
 export async function bridgePatchMapRawCells(
   mapDef: MapDef,
   edits: CellWriteInput[],
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('patch_map_raw_cells', {
     mapDef,
     edits,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -632,7 +642,8 @@ export async function bridgePatchMapAxisAndResample(
   axisKind: 'x' | 'y',
   newBreakpoints: number[],
   resampleZ: boolean,
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('patch_map_axis_and_resample', {
@@ -641,41 +652,56 @@ export async function bridgePatchMapAxisAndResample(
     newBreakpoints,
     resampleZ,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
 export async function bridgeRevertMapCellsToOriginal(
   mapDef: MapDef,
   cells?: Array<[number, number]> | null,
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('revert_map_cells_to_original', {
     mapDef,
     cells: cells ?? null,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
 export async function bridgePatchRomBytes(
   writes: ByteWriteInput[],
-  label?: string
+  label?: string,
+  expectedDocId?: string | null
 ): Promise<PatchCommitOutcome | null> {
   if (!isDesktopApp()) return null;
   return await invoke<PatchCommitOutcome>('patch_rom_bytes', {
     writes,
     label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
-export async function bridgeUndoRomEdit(): Promise<UndoRedoOutcome | null> {
+export async function bridgeUndoRomEdit(
+  expectedDocId?: string | null
+): Promise<UndoRedoOutcome | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<UndoRedoOutcome>('undo_rom_edit');
+  return await invoke<UndoRedoOutcome>(
+    'undo_rom_edit',
+    expectedDocId != null ? { expectedDocId } : undefined
+  );
 }
 
-export async function bridgeRedoRomEdit(): Promise<UndoRedoOutcome | null> {
+export async function bridgeRedoRomEdit(
+  expectedDocId?: string | null
+): Promise<UndoRedoOutcome | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<UndoRedoOutcome>('redo_rom_edit');
+  return await invoke<UndoRedoOutcome>(
+    'redo_rom_edit',
+    expectedDocId != null ? { expectedDocId } : undefined
+  );
 }
 
 export async function bridgeGetUndoStatus(): Promise<UndoStatus> {

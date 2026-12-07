@@ -302,7 +302,12 @@ export function getWindowZIndex(id: string): number {
 }
 
 export function getTopFloatingWindowId(): string | null {
-  return stackOrder.length > 0 ? stackOrder[stackOrder.length - 1] : null;
+  for (let i = stackOrder.length - 1; i >= 0; i -= 1) {
+    if (!minimizedMap.has(stackOrder[i])) {
+      return stackOrder[i];
+    }
+  }
+  return null;
 }
 
 export function getOpenFloatingWindowCount(): number {

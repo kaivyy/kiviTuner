@@ -45,7 +45,7 @@ export function useHeatmapTelemetryHistogram({
     createZHistogramState(numRows, numCols)
   );
   const lastHistFrameRef = useRef<TelemetryFrameItem | null>(null);
-  const lastHistHistoryRef = useRef<number>(0);
+  const lastHistHistorySigRef = useRef<string | null>(null);
   const histSeqRef = useRef<number>(0);
 
   useEffect(() => {
@@ -53,7 +53,7 @@ export function useHeatmapTelemetryHistogram({
     setHitTracer(createHitTracerState());
     setHistogramState(createZHistogramState(numRows, numCols));
     lastHistFrameRef.current = null;
-    lastHistHistoryRef.current = 0;
+    lastHistHistorySigRef.current = null;
   }, [tableId, numRows, numCols, histogramChannel]);
 
   useEffect(() => {
@@ -66,12 +66,14 @@ export function useHeatmapTelemetryHistogram({
   useEffect(() => {
     if (histogramMode === 'off') {
       histSeqRef.current += 1;
+      lastHistHistorySigRef.current = null;
       return;
     }
     if (telemetryHistory.length === 0) return;
-    if (lastHistHistoryRef.current === telemetryHistory.length) return;
+    const tail = telemetryHistory[telemetryHistory.length - 1];
+    const sig = `${histogramMode}:${telemetryHistory.length}:${tail?.timestamp_ms ?? ''}:${telemetryHistory === undefined ? '' : telemetryHistory[0]?.timestamp_ms ?? ''}`;
+    if (lastHistHistorySigRef.current === sig) return;
     const mySeq = ++histSeqRef.current;
-    const expectedLen = telemetryHistory.length;
     void computeZHistogramUnified({
       rowAxis: interpYValues,
       colAxis: interpXValues,
@@ -82,7 +84,7 @@ export function useHeatmapTelemetryHistogram({
     })
       .then((nextState) => {
         if (mySeq !== histSeqRef.current) return;
-        lastHistHistoryRef.current = expectedLen;
+        lastHistHistorySigRef.current = sig;
         setHistogramState(nextState);
       })
       .catch((err) => {
@@ -118,6 +120,16 @@ export function useHeatmapTelemetryHistogram({
     numCols,
   ]);
 
+  const clearHistogram = () => {
+    histSeqRef.current += 1;
+    setHistogramState(createZHistogramState(numRows, numCols));
+    const tail = telemetryHistory[telemetryHistory.length - 1];
+    lastHistHistorySigRef.current =
+      telemetryHistory.length > 0
+        ? `${histogramMode}:${telemetryHistory.length}:${tail?.timestamp_ms ?? ''}:${telemetryHistory[0]?.timestamp_ms ?? ''}`
+        : null;
+  };
+
   return {
     showSliceChart,
     setShowSliceChart,
@@ -131,6 +143,6 @@ export function useHeatmapTelemetryHistogram({
     setHistogramChannel,
     histogramState,
     setHistogramState,
-    lastHistHistoryRef,
+    clearHistogram,
   };
 }

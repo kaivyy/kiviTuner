@@ -5,6 +5,21 @@ use std::collections::VecDeque;
 
 /// Default maximum number of undoable transactions retained per document.
 pub const DEFAULT_MAX_UNDO_DEPTH: usize = 256;
+/// Default byte budget for in-memory undo patch history per document (64 MiB).
+pub const DEFAULT_MAX_UNDO_BYTES: usize = 64 * 1024 * 1024;
+
+fn default_max_undo_bytes() -> usize {
+    DEFAULT_MAX_UNDO_BYTES
+}
+
+fn tx_byte_footprint(tx: &EditTransaction) -> usize {
+    tx.label.len().saturating_add(
+        tx.patches
+            .iter()
+            .map(|p| p.old_bytes.len().saturating_add(p.new_bytes.len()))
+            .sum::<usize>(),
+    )
+}
 
 /// Single contiguous byte patch at `offset` inside a ROM buffer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,6 +66,8 @@ pub struct UndoHistory {
     next_id: u64,
     revision: u64,
     max_depth: usize,
+    #[serde(default = "default_max_undo_bytes")]
+    max_bytes: usize,
 }
 
 impl Default for UndoHistory {
@@ -61,12 +78,17 @@ impl Default for UndoHistory {
 
 impl UndoHistory {
     pub fn with_capacity(max_depth: usize) -> Self {
+        Self::with_limits(max_depth, DEFAULT_MAX_UNDO_BYTES)
+    }
+
+    pub fn with_limits(max_depth: usize, max_bytes: usize) -> Self {
         Self {
             undo_stack: VecDeque::with_capacity(max_depth.min(256)),
             redo_stack: Vec::new(),
             next_id: 1,
             revision: 0,
             max_depth: max_depth.max(1),
+            max_bytes: max_bytes.max(1),
         }
     }
 
@@ -137,15 +159,28 @@ impl UndoHistory {
         }
         let id = self.next_id;
         self.next_id += 1;
-        if self.undo_stack.len() >= self.max_depth {
-            self.undo_stack.pop_front();
-        }
         self.undo_stack.push_back(EditTransaction {
             id,
             label: label.into(),
             timestamp_ms,
             patches: effective,
         });
+        while self.undo_stack.len() > self.max_depth.max(1) {
+            self.undo_stack.pop_front();
+        }
+        let max_bytes = if self.max_bytes == 0 {
+            DEFAULT_MAX_UNDO_BYTES
+        } else {
+            self.max_bytes
+        };
+        let mut total_bytes: usize = self.undo_stack.iter().map(tx_byte_footprint).sum();
+        while self.undo_stack.len() > 1 && total_bytes > max_bytes {
+            if let Some(evicted) = self.undo_stack.pop_front() {
+                total_bytes = total_bytes.saturating_sub(tx_byte_footprint(&evicted));
+            } else {
+                break;
+            }
+        }
         self.redo_stack.clear();
         self.revision = self.revision.saturating_add(1);
     }
@@ -284,6 +319,11 @@ impl UndoHistory {
             next_id: self.next_id,
             revision: self.revision,
             max_depth: self.max_depth.max(1),
+            max_bytes: if self.max_bytes == 0 {
+                DEFAULT_MAX_UNDO_BYTES
+            } else {
+                self.max_bytes
+            },
         }
     }
 
@@ -291,6 +331,9 @@ impl UndoHistory {
     pub fn restore_validated(mut snapshot: Self, current_rom: &[u8]) -> Result<Self, &'static str> {
         if snapshot.max_depth == 0 {
             snapshot.max_depth = 128;
+        }
+        if snapshot.max_bytes == 0 {
+            snapshot.max_bytes = DEFAULT_MAX_UNDO_BYTES;
         }
         if snapshot.undo_stack.len() > Self::DEFAULT_PERSISTED_MAX_STEPS * 4
             || snapshot.redo_stack.len() > Self::DEFAULT_PERSISTED_MAX_STEPS * 4
@@ -510,5 +553,44 @@ mod tests {
         let mut tampered_rom = mem.as_slice().to_vec();
         tampered_rom[4] = 0xFE;
         assert!(UndoHistory::restore_validated(restored, &tampered_rom).is_err());
+    }
+
+    #[test]
+    fn undo_byte_budget_evicts_oldest_while_retaining_newest() {
+        let mut mem = MemoryMap::new(vec![0u8; 64]);
+        let mut hist = UndoHistory::with_limits(16, 40);
+
+        for i in 1u8..=3 {
+            let off = ((i as usize) - 1) * 16;
+            let next = vec![i; 12];
+            let (old_bytes, new_bytes) = mem.write_slice_deferred_hash(off, &next).unwrap();
+            hist.push(
+                format!("s{i}"),
+                i as u64,
+                vec![BytePatch {
+                    offset: off,
+                    old_bytes,
+                    new_bytes,
+                }],
+            );
+        }
+        // Each tx footprint is ~26 bytes (label len 2 + 12 old + 12 new), so only 1 fits in 40B.
+        assert_eq!(hist.status().undo_count, 1);
+        assert_eq!(hist.status().last_label.as_deref(), Some("s3"));
+
+        // Pushing a single tx larger than max_bytes still retains at least that newest tx.
+        let mut tight = UndoHistory::with_limits(16, 4);
+        let (old_b, new_b) = mem.write_slice_deferred_hash(0, &[99u8; 8]).unwrap();
+        tight.push(
+            "oversize",
+            99,
+            vec![BytePatch {
+                offset: 0,
+                old_bytes: old_b,
+                new_bytes: new_b,
+            }],
+        );
+        assert_eq!(tight.status().undo_count, 1);
+        assert_eq!(tight.status().last_label.as_deref(), Some("oversize"));
     }
 }

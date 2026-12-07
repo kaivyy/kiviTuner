@@ -44,9 +44,17 @@ export type ToolkitState<T> =
 const NO_BACKEND =
   'This calculation requires the desktop application. It is not available in the browser build.';
 
-function wrap<T>(value: T | null): ToolkitState<T> {
-  if (value === null) return { kind: 'no-backend', message: NO_BACKEND };
-  return { kind: 'ok', data: value };
+export async function wrapToolkitCall<T>(
+  fn: () => Promise<T | null>,
+  noBackendMessage = NO_BACKEND
+): Promise<ToolkitState<T>> {
+  try {
+    const value = await fn();
+    if (value === null) return { kind: 'no-backend', message: noBackendMessage };
+    return { kind: 'ok', data: value };
+  } catch (err) {
+    return { kind: 'error', message: err instanceof Error ? err.message : String(err) };
+  }
 }
 
 /** Rejects non-finite numbers before they reach the backend. */
@@ -75,7 +83,7 @@ export async function runFuelPulse(
   if (req.air_mass_g < 0) {
     return { kind: 'error', message: 'Air mass cannot be negative.' };
   }
-  return wrap(await bridgeComputeFuelPulse(req));
+  return wrapToolkitCall(() => bridgeComputeFuelPulse(req));
 }
 
 // ---------------------------------------------------------------------------
@@ -99,8 +107,8 @@ export async function runAirMass(
   if (rpm <= 0) return { kind: 'error', message: 'RPM must be positive.' };
   if (mapKpa <= 0) return { kind: 'error', message: 'MAP must be positive.' };
 
-  return wrap(
-    await bridgeComputeAirMass(displacementCc, cylinders, mapKpa, veRatio, iatC, ectC, rpm)
+  return wrapToolkitCall(() =>
+    bridgeComputeAirMass(displacementCc, cylinders, mapKpa, veRatio, iatC, ectC, rpm)
   );
 }
 
@@ -118,8 +126,8 @@ export async function runSparkTiming(
   if (knockRetardDeg < 0) {
     return { kind: 'error', message: 'Knock retard cannot be negative.' };
   }
-  return wrap(
-    await bridgeComputeSparkTiming(baseBtdc, ectCorrection, iatCorrection, knockRetardDeg)
+  return wrapToolkitCall(() =>
+    bridgeComputeSparkTiming(baseBtdc, ectCorrection, iatCorrection, knockRetardDeg)
   );
 }
 
@@ -140,8 +148,8 @@ export async function runTorque(
     return { kind: 'error', message: 'Pedal percent must be between 0 and 100.' };
   }
   if (rpm < 0) return { kind: 'error', message: 'RPM cannot be negative.' };
-  return wrap(
-    await bridgeComputeTorque(pedalPercent, rpm, mapKpa, ectC, accessoryLoadNm, targetTorqueNm)
+  return wrapToolkitCall(() =>
+    bridgeComputeTorque(pedalPercent, rpm, mapKpa, ectC, accessoryLoadNm, targetTorqueNm)
   );
 }
 
@@ -156,7 +164,7 @@ export async function runSensorDecode(
 ): Promise<ToolkitState<SensorDecodeResult>> {
   const err = requireFinite('Raw value', raw);
   if (err) return { kind: 'error', message: err };
-  return wrap(await bridgeDecodeSensor(kind, raw));
+  return wrapToolkitCall(() => bridgeDecodeSensor(kind, raw));
 }
 
 // ---------------------------------------------------------------------------
@@ -170,7 +178,7 @@ export async function runDescribeFlashTarget(
   if (!Number.isInteger(chipId) || chipId < 0) {
     return { kind: 'error', message: 'Chip id must be a non-negative integer.' };
   }
-  return wrap(await bridgeDescribeFlashTargetView(chipId));
+  return wrapToolkitCall(() => bridgeDescribeFlashTargetView(chipId));
 }
 
 /**
@@ -221,5 +229,5 @@ export async function runHistogram(
   if (points.length === 0) {
     return { kind: 'error', message: 'Supply at least one operating point.' };
   }
-  return wrap(await bridgeComputeHistogram(rowAxis, colAxis, points));
+  return wrapToolkitCall(() => bridgeComputeHistogram(rowAxis, colAxis, points));
 }

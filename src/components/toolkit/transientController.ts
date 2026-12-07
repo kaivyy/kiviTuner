@@ -23,23 +23,9 @@ import {
   type RescaleResult,
   type TransientResult,
 } from '../../lib/tauriBridge.ts';
+import { wrapToolkitCall, type ToolkitState } from './toolkitController.ts';
 
-export type { RescaleResult, TransientResult };
-
-/** Common result wrapper so the UI has one shape to render. */
-export type ToolkitState<T> =
-  | { kind: 'ok'; data: T }
-  | { kind: 'no-backend'; message: string }
-  | { kind: 'error'; message: string };
-
-/** The backend is desktop-only for these calculations. */
-const NO_BACKEND =
-  'This calculation requires the desktop application. It is not available in the browser build.';
-
-function wrap<T>(value: T | null): ToolkitState<T> {
-  if (value === null) return { kind: 'no-backend', message: NO_BACKEND };
-  return { kind: 'ok', data: value };
-}
+export type { RescaleResult, ToolkitState, TransientResult };
 
 /** Rejects non-finite numbers before they reach the backend. */
 function requireFinite(name: string, value: number): string | null {
@@ -97,8 +83,8 @@ export async function runTransient(
   if (input.mafVolts < 0) {
     return { kind: 'error', message: 'MAF voltage cannot be negative.' };
   }
-  return wrap(
-    await bridgeComputeTransient(
+  return wrapToolkitCall(() =>
+    bridgeComputeTransient(
       input.rpm,
       input.tpsPct,
       input.speedKph,
@@ -136,8 +122,8 @@ export async function runInjectorRescale(
   if (input.flowNewCc <= 0) {
     return { kind: 'error', message: 'New injector flow must be greater than zero.' };
   }
-  return wrap(
-    await bridgeRescaleInjector(
+  return wrapToolkitCall(() =>
+    bridgeRescaleInjector(
       input.pwOldMs,
       input.deadOldMs,
       input.flowOldCc,
@@ -185,5 +171,5 @@ export async function runAxisResample(
       if (err) return { kind: 'error', message: err };
     }
   }
-  return wrap(await bridgeResampleAxis(oldAxis, oldValues, newAxis));
+  return wrapToolkitCall(() => bridgeResampleAxis(oldAxis, oldValues, newAxis));
 }

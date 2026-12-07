@@ -1,4 +1,4 @@
-import React, { useCallback, useRef } from 'react';
+import React, { useCallback, useEffect, useRef } from 'react';
 import type { HexCreateMapHint } from '../components/editor';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import type { RightDockPanel } from '../components/workspace/rightDockModel';
@@ -92,6 +92,14 @@ export function useAppScannerActions({
 }: UseAppScannerActionsParams) {
   const windowScannerOpSeqRef = useRef(0);
 
+  useEffect(() => {
+    scannerOpSeqRef.current += 1;
+    windowScannerOpSeqRef.current += 1;
+    setIsScanning(false);
+    setScanProgress(null);
+    setIsWindowScanning(false);
+  }, [activeDocId, scannerOpSeqRef, setIsScanning, setScanProgress, setIsWindowScanning]);
+
   const handleJumpToHex = useCallback(
     (address: number) => {
       setHexJumpAddress(address);
@@ -175,8 +183,16 @@ export function useAppScannerActions({
 
   const handleExtractDiffRegion = useCallback(
     async (region: DiffRegion) => {
+      const startState = useMapStore.getState();
+      const startDocId = startState.activeDocId;
+      const startRev = startState.romRevision;
+      const converted = await bridgeConvertDiffToMap(region);
+      const curState = useMapStore.getState();
+      if (curState.activeDocId !== startDocId || curState.romRevision !== startRev) {
+        return;
+      }
       const mapDef: MapDef = {
-        ...(await bridgeConvertDiffToMap(region)),
+        ...converted,
         origin: 'custom',
       };
       const resolved = addMaps([mapDef]);
@@ -190,10 +206,18 @@ export function useAppScannerActions({
 
   const handleExtractAllDiffTables = useCallback(
     async (regions: DiffRegion[]) => {
+      const startState = useMapStore.getState();
+      const startDocId = startState.activeDocId;
+      const startRev = startState.romRevision;
       const newMaps: MapDef[] = [];
       for (const r of regions) {
+        const converted = await bridgeConvertDiffToMap(r);
+        const curState = useMapStore.getState();
+        if (curState.activeDocId !== startDocId || curState.romRevision !== startRev) {
+          return;
+        }
         newMaps.push({
-          ...(await bridgeConvertDiffToMap(r)),
+          ...converted,
           origin: 'custom',
         });
       }
@@ -265,8 +289,12 @@ export function useAppScannerActions({
 
   const handleVbfLoadRom = useCallback(
     async (bytes: Uint8Array, baseAddress: number) => {
-      await loadRomBuffer(bytes, undefined, { label: 'VBF Segment' });
-      await useMapStore.getState().setRomBaseAddress(baseAddress);
+      const loadedHashes = await loadRomBuffer(bytes, undefined, { label: 'VBF Segment' });
+      const curState = useMapStore.getState();
+      if (curState.hashes?.sha256 !== loadedHashes.sha256) {
+        return;
+      }
+      await curState.setRomBaseAddress(baseAddress);
     },
     [loadRomBuffer]
   );

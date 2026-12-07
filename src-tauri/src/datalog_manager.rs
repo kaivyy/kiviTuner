@@ -557,8 +557,33 @@ impl DatalogManager {
 
     /// Seeks playback cursor to a specific timestamp in milliseconds.
     pub async fn seek_playback(&self, target_ms: u64) -> Result<(), String> {
-        self.with_playback_engine(|engine| engine.seek_ms(target_ms).map_err(|e| e.to_string()))
-            .await
+        let (status, paused_frame) = {
+            let playback_guard = self.playback.lock().await;
+            let engine = playback_guard
+                .as_ref()
+                .ok_or_else(|| "No datalog playback session loaded".to_string())?;
+            engine.seek_ms(target_ms).map_err(|e| e.to_string())?;
+            let status = engine.status();
+            let has_forward_task = self
+                .playback_forward_task
+                .lock()
+                .map(|g| g.is_some())
+                .unwrap_or(false);
+            let frame = if !status.state.is_playing() || !has_forward_task {
+                engine.current_frame()
+            } else {
+                None
+            };
+            (status, frame)
+        };
+
+        if let Some(ref a) = self.resolve_app_handle(None).await {
+            if let Some(frame) = paused_frame {
+                let _ = a.emit("kivi://telemetry", &frame);
+            }
+            let _ = a.emit("kivi://playback-status", &status);
+        }
+        Ok(())
     }
 
     /// Sets playback speed multiplier.

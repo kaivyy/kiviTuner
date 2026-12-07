@@ -532,6 +532,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 </div>
               </div>
             )}
+            {renderBannerError(dtcLookupState)}
           </section>
 
           {/* Card 3: I/M Readiness & Mode 02 Freeze Frame */}
@@ -574,6 +575,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 </div>
               </div>
             )}
+            {renderBannerError(imReadinessState)}
             {freezeFrameState?.kind === 'ok' && (
               <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px]">
                 <div className="text-kiviInk">
@@ -593,6 +595,7 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 )}
               </div>
             )}
+            {renderBannerError(freezeFrameState)}
           </section>
 
           {/* Card 4: ECU Reset (UDS 0x11) */}
@@ -735,6 +738,12 @@ export const FlashDiagnosticsSection: React.FC<FlashDiagnosticsSectionProps> = (
                 ))}
               </div>
             )}
+            {mode06State?.kind === 'ok' && mode06State.data.length === 0 && (
+              <p className="border-t border-kiviBorder pt-2 font-sans text-[10px] text-kiviMuted">
+                Mode 06 returned 0 on-board monitor records for this ECU.
+              </p>
+            )}
+            {renderBannerError(mode06State)}
           </section>
         </div>
       )}

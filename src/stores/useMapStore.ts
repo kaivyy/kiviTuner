@@ -5,9 +5,11 @@ import {
   bridgeHydrateWorkspaceAxes,
   bridgeSetRomBaseAddress,
   bridgeUpdateMapMatrix,
+  bridgeUpdateMapMatrixWithOutcome,
 } from '../lib/tauriBridge.ts';
 import {
   bridgeGetUndoStatus,
+  bridgeGetWorkspaceMaps,
   bridgePatchCoupledMapCells,
   computeHashesLocal,
   type CoupledSlaveInput,
@@ -55,12 +57,38 @@ async function hydrateAndSyncMaps(
   romData: Uint8Array | null,
   targetDocId: string | null,
   targetDocSeq: number,
-  targetDefSeq: number = rt.defOpSeq
+  targetDefSeq: number = rt.defOpSeq,
+  pushDefsToBackend = false
 ): Promise<MapDef[]> {
   if (maps.length === 0 || !mapsNeedAxisHydration(maps)) return maps;
   const myHydrateSeq = ++rt.hydrateSeq;
   const capturedRomRev = useMapStore.getState().romRevision;
   const capturedMapsRev = useMapStore.getState().mapsRevision;
+  if (isDesktopApp() && !pushDefsToBackend) {
+    let backendMaps: MapDef[] | null;
+    try {
+      backendMaps = await bridgeGetWorkspaceMaps();
+    } catch (err) {
+      console.warn('hydrateAndSyncMaps failed:', err);
+      return useMapStore.getState().maps;
+    }
+    const cur = useMapStore.getState();
+    if (
+      myHydrateSeq !== rt.hydrateSeq ||
+      targetDocSeq !== rt.docOpSeq ||
+      targetDefSeq !== rt.defOpSeq ||
+      cur.activeDocId !== targetDocId ||
+      cur.romRevision !== capturedRomRev ||
+      cur.mapsRevision !== capturedMapsRev ||
+      !Array.isArray(backendMaps) ||
+      backendMaps.length === 0
+    ) {
+      return cur.maps;
+    }
+    useMapStore.setState({ maps: backendMaps });
+    saveDesktopDocMeta(useMapStore.getState());
+    return backendMaps;
+  }
   let hydrated: MapDef[];
   try {
     hydrated = await bridgeHydrateWorkspaceAxes(maps, romData);
@@ -182,9 +210,10 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
             : null;
         const diffEdits = beforeMatrix ? computeMatrixCellDiffs(beforeMatrix, matrix) : [];
 
+        let mutationOutcome: Awaited<ReturnType<typeof bridgePatchCoupledMapCells>> = null;
         if (desktop) {
           if (coupledTargets.length > 0 && diffEdits.length > 0) {
-            await bridgePatchCoupledMapCells(
+            mutationOutcome = await bridgePatchCoupledMapCells(
               mapDef,
               diffEdits,
               coupledTargets.map(
@@ -193,27 +222,37 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
                   mode: link.mode,
                 })
               ),
-              `Edit ${mapDef.name}`
+              `Edit ${mapDef.name}`,
+              targetDocId
             );
           } else {
-            await bridgeUpdateMapMatrix(mapDef, matrix, prevRom);
+            mutationOutcome = await bridgeUpdateMapMatrixWithOutcome(mapDef, matrix, targetDocId);
           }
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
-          const undoStatus = await bridgeGetUndoStatus();
+          const undoStatus = mutationOutcome?.undo ?? (await bridgeGetUndoStatus());
+          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           const refreshedSnap =
             get().selectedMapId === mapDef.id
               ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
               : undefined;
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           rt.extractSeq += 1;
+          rt.checksumSeq += 1;
           clearMatrixCache();
           set((s) => ({
             checksumStatus: null,
+            checksumNotice: null,
+            ...(mutationOutcome?.hashes ? { hashes: mutationOutcome.hashes } : {}),
             undoStatus,
-            romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, undefined, undoStatus),
-            romRevision: s.romRevision + 1,
+            romDocuments: syncActiveRomDocumentSummary(
+              s.romDocuments,
+              s.activeDocId,
+              mutationOutcome?.hashes,
+              undoStatus
+            ),
+            romRevision: mutationOutcome?.rom_revision ?? s.romRevision + 1,
             workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-            ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
               ? {
                   activeMatrix: refreshedSnap.activeMatrix,
                   engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -239,7 +278,7 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
                 })),
                 state.maps
               )
-            : await bridgeUpdateMapMatrix(mapDef, matrix, prevRom);
+            : await bridgeUpdateMapMatrix(mapDef, matrix, prevRom, undefined, state.maps);
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
 
         if (nextRom) {
@@ -251,21 +290,26 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
             get().selectedMapId === mapDef.id
               ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
               : undefined;
+          if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+          rt.checksumSeq += 1;
           const slot = getActiveBrowserSlot(targetDocId);
           if (slot && prevRom) {
             pushBrowserUndo(slot, `Edit ${mapDef.name}`, diffByteSlices(prevRom, nextRom));
             slot.romData = nextRom;
             slot.hashes = hashes;
+            slot.checksumStatus = null;
+            slot.checksumNotice = null;
           }
           set((s) => ({
             romData: nextRom,
             hashes,
             checksumStatus: null,
+            checksumNotice: null,
             romRevision: rt.browserRevision,
             workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
             undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
             romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-            ...(refreshedSnap && s.selectedMapId === mapDef.id
+            ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
               ? {
                   activeMatrix: refreshedSnap.activeMatrix,
                   engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -306,6 +350,9 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
     rt.extractSeq += 1;
     rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     rt.browserDocs = [];
     rt.browserRevision = 0;

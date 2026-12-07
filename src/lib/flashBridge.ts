@@ -6,7 +6,24 @@
  */
 
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { isMissingTauriHandlerError } from './bridge/romBridge.ts';
 import { isDesktopApp } from './tauriBridge.ts';
+
+async function invokeDesktopOrNull<T>(
+  label: string,
+  fn: () => Promise<T>
+): Promise<T | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await fn();
+  } catch (err) {
+    console.warn(`Tauri ${label} IPC error:`, err);
+    if (!isMissingTauriHandlerError(err)) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    return null;
+  }
+}
 
 export interface FlashDeviceDescriptor {
   id: string;
@@ -92,50 +109,47 @@ export interface ElmCapabilityReport {
   warnings: string[];
 }
 
-function normalizeTransportChoice(raw: string | null): TransportChoice | null {
+export function normalizeTransportChoice(raw: string | null): TransportChoice | null {
   if (!raw) return null;
-  const lowered = raw.toLowerCase();
-  if (
-    lowered === 'j2534' ||
-    lowered === 'openport2' ||
-    lowered === 'serial' ||
-    lowered === 'elm_wifi' ||
-    lowered === 'kline_serial' ||
-    lowered === 'doip' ||
-    lowered === 'socketcan'
-  ) {
-    return lowered;
+  const lowered = raw.trim().toLowerCase();
+  const compact = lowered.replace(/_/g, '');
+  switch (compact) {
+    case 'j2534':
+      return 'j2534';
+    case 'openport2':
+      return 'openport2';
+    case 'serial':
+      return 'serial';
+    case 'elmwifi':
+      return 'elm_wifi';
+    case 'klineserial':
+      return 'kline_serial';
+    case 'doip':
+      return 'doip';
+    case 'socketcan':
+      return 'socketcan';
+    default:
+      return null;
   }
-  return null;
 }
 
 export async function bridgeListFlashDevices(): Promise<FlashDeviceDescriptor[] | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<Array<Record<string, unknown>>>('list_flash_devices');
-      return raw.map((d) => ({
-        id: String(d.id ?? ''),
-        name: String(d.name ?? ''),
-        kind: String(d.kind ?? ''),
-        transport: String(d.transport ?? ''),
-        isMock: Boolean(d.is_mock ?? d.isMock ?? false),
-      }));
-    } catch (err) {
-      console.warn('Tauri list_flash_devices IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('list_flash_devices', async () => {
+    const raw = await invoke<Array<Record<string, unknown>>>('list_flash_devices');
+    return raw.map((d) => ({
+      id: String(d.id ?? ''),
+      name: String(d.name ?? ''),
+      kind: String(d.kind ?? ''),
+      transport: String(d.transport ?? ''),
+      isMock: Boolean(d.is_mock ?? d.isMock ?? false),
+    }));
+  });
 }
 
 export async function bridgeListSerialPorts(): Promise<SerialPortRow[] | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<SerialPortRow[]>('list_serial_ports');
-    } catch (err) {
-      console.warn('Tauri list_serial_ports IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('list_serial_ports', () =>
+    invoke<SerialPortRow[]>('list_serial_ports')
+  );
 }
 
 export async function bridgeDumpEcu(
@@ -143,23 +157,18 @@ export async function bridgeDumpEcu(
   length: number,
   blockSize: number
 ): Promise<DumpResultPayload | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<Record<string, unknown>>('dump_ecu', {
-        address,
-        length,
-        blockSize,
-      });
-      return {
-        baseAddress: Number(raw.base_address ?? raw.baseAddress ?? 0),
-        bytes: (raw.bytes as number[]) ?? [],
-        blocksRead: Number(raw.blocks_read ?? raw.blocksRead ?? 0),
-      };
-    } catch (err) {
-      console.warn('Tauri dump_ecu IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('dump_ecu', async () => {
+    const raw = await invoke<Record<string, unknown>>('dump_ecu', {
+      address,
+      length,
+      blockSize,
+    });
+    return {
+      baseAddress: Number(raw.base_address ?? raw.baseAddress ?? 0),
+      bytes: (raw.bytes as number[]) ?? [],
+      blocksRead: Number(raw.blocks_read ?? raw.blocksRead ?? 0),
+    };
+  });
 }
 
 export async function bridgeFlashEcu(
@@ -167,34 +176,24 @@ export async function bridgeFlashEcu(
   image: Uint8Array,
   blockSize: number
 ): Promise<FlashResultPayload | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<Record<string, unknown>>('flash_ecu', {
-        address,
-        image: Array.from(image),
-        blockSize,
-      });
-      return {
-        verified: Boolean(raw.verified),
-        bytesWritten: Number(raw.bytes_written ?? raw.bytesWritten ?? 0),
-        blocksWritten: Number(raw.blocks_written ?? raw.blocksWritten ?? 0),
-      };
-    } catch (err) {
-      console.warn('Tauri flash_ecu IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('flash_ecu', async () => {
+    const raw = await invoke<Record<string, unknown>>('flash_ecu', {
+      address,
+      image: Array.from(image),
+      blockSize,
+    });
+    return {
+      verified: Boolean(raw.verified),
+      bytesWritten: Number(raw.bytes_written ?? raw.bytesWritten ?? 0),
+      blocksWritten: Number(raw.blocks_written ?? raw.blocksWritten ?? 0),
+    };
+  });
 }
 
 export async function bridgeListJ2534Drivers(): Promise<DiscoveredDriver[] | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<DiscoveredDriver[]>('list_j2534_drivers');
-    } catch (err) {
-      console.warn('Tauri list_j2534_drivers IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('list_j2534_drivers', () =>
+    invoke<DiscoveredDriver[]>('list_j2534_drivers')
+  );
 }
 
 export async function bridgeAttachJ2534Transport(path: string): Promise<string | null> {
@@ -346,35 +345,25 @@ export async function bridgeDetachTransport(): Promise<string | null> {
 }
 
 export async function bridgeSelectedTransport(): Promise<TransportChoice | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<string | null>('selected_transport');
-      return normalizeTransportChoice(raw);
-    } catch (err) {
-      console.warn('Tauri selected_transport IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('selected_transport', async () => {
+    const raw = await invoke<string | null>('selected_transport');
+    return normalizeTransportChoice(raw);
+  });
 }
 
 export async function bridgeAutoConnectFlashTransport(): Promise<AutoConnectOutcome | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<Record<string, unknown>>('auto_connect_flash_transport');
-      return {
-        connected: Boolean(raw.connected),
-        transport: normalizeTransportChoice(
-          typeof raw.transport === 'string' ? raw.transport : null
-        ),
-        device_name: typeof raw.device_name === 'string' ? raw.device_name : null,
-        target: typeof raw.target === 'string' ? raw.target : null,
-        attempts: Array.isArray(raw.attempts) ? raw.attempts.map(String) : [],
-      };
-    } catch (err) {
-      console.warn('Tauri auto_connect_flash_transport IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('auto_connect_flash_transport', async () => {
+    const raw = await invoke<Record<string, unknown>>('auto_connect_flash_transport');
+    return {
+      connected: Boolean(raw.connected),
+      transport: normalizeTransportChoice(
+        typeof raw.transport === 'string' ? raw.transport : null
+      ),
+      device_name: typeof raw.device_name === 'string' ? raw.device_name : null,
+      target: typeof raw.target === 'string' ? raw.target : null,
+      attempts: Array.isArray(raw.attempts) ? raw.attempts.map(String) : [],
+    };
+  });
 }
 
 export interface UdsDumpPayload {
@@ -390,24 +379,19 @@ export async function bridgeDumpEcuUds23(
   length: number,
   blockSize: number
 ): Promise<UdsDumpPayload | null> {
-  if (isDesktopApp()) {
-    try {
-      const raw = await invoke<Record<string, unknown>>('dump_ecu_uds23', {
-        address,
-        length,
-        blockSize,
-      });
-      return {
-        baseAddress: Number(raw.base_address ?? raw.baseAddress ?? 0),
-        bytes: (raw.bytes as number[]) ?? [],
-        blocksRead: Number(raw.blocks_read ?? raw.blocksRead ?? 0),
-        pendingRetries: Number(raw.pending_retries ?? raw.pendingRetries ?? 0),
-      };
-    } catch (err) {
-      console.warn('Tauri dump_ecu_uds23 IPC error:', err);
-    }
-  }
-  return null;
+  return invokeDesktopOrNull('dump_ecu_uds23', async () => {
+    const raw = await invoke<Record<string, unknown>>('dump_ecu_uds23', {
+      address,
+      length,
+      blockSize,
+    });
+    return {
+      baseAddress: Number(raw.base_address ?? raw.baseAddress ?? 0),
+      bytes: (raw.bytes as number[]) ?? [],
+      blocksRead: Number(raw.blocks_read ?? raw.blocksRead ?? 0),
+      pendingRetries: Number(raw.pending_retries ?? raw.pendingRetries ?? 0),
+    };
+  });
 }
 
 export type SessionProtocolChoice =

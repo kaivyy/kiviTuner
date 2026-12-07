@@ -1128,7 +1128,11 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
                     {unresolvedConflicts.length > 0 && (
                       <div className="space-y-1.5">
                         {unresolvedConflicts.map((conflict) => {
-                          const busy = resolvingConflictId === conflict.other_source_id;
+                          const busy = resolvingConflictId === conflict.conflict_id;
+                          const activeSourceId =
+                            selectedMap.source_records?.find((r) => r.is_active)?.source_id ??
+                            selectedMap.source_records?.[0]?.source_id ??
+                            '';
                           return (
                             <div
                               key={conflict.conflict_id}
@@ -1158,7 +1162,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
                                   disabled={busy || resolvingConflictId !== null}
                                   title={`Activate ${conflict.other_source_name} as primary definition`}
                                   onClick={() => {
-                                    setResolvingConflictId(conflict.other_source_id);
+                                    setResolvingConflictId(conflict.conflict_id);
                                     setConflictError(null);
                                     void resolveMapConflict(
                                       selectedMap.id,
@@ -1177,14 +1181,15 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
                                 <button
                                   type="button"
                                   data-testid={`btn-resolve-conflict-keep-${conflict.other_source_id}`}
-                                  disabled={busy || resolvingConflictId !== null}
+                                  disabled={!activeSourceId || busy || resolvingConflictId !== null}
                                   title="Keep current active source and mark conflict reviewed"
                                   onClick={() => {
-                                    setResolvingConflictId(conflict.other_source_id);
+                                    if (!activeSourceId) return;
+                                    setResolvingConflictId(conflict.conflict_id);
                                     setConflictError(null);
                                     void resolveMapConflict(
                                       selectedMap.id,
-                                      conflict.other_source_id,
+                                      activeSourceId,
                                       true
                                     )
                                       .catch((err) =>
@@ -1194,7 +1199,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
                                   }}
                                   className="min-w-0 max-w-full flex-1 truncate rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-40"
                                 >
-                                  Keep Alternate
+                                  Keep Current
                                 </button>
                               </div>
                             </div>

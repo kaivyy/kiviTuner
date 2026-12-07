@@ -110,7 +110,7 @@ export function useMapMatrix(mapDef: MapDef | undefined): UseMapMatrixResult {
   }, [docMapKey]);
 
   const extractKey = mapDef
-    ? `${buildMatrixCacheKey(activeDocId, romRevision, mapDef)}:m${mapsRevision}`
+    ? buildMatrixCacheKey(activeDocId, romRevision, mapDef, mapsRevision)
     : '';
 
   useEffect(() => {

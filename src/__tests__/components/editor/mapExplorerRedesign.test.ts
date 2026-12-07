@@ -469,3 +469,64 @@ test('useMapStore.addMaps reconciles matching Blind V3 tables into existing XDF 
     true
   );
 });
+
+test('searchSyntax simple mode matches literal -40, OR, and colons while advanced supports status:verified', () => {
+  const partMap = makeMap({
+    id: 'm_32990',
+    name: '32990-40L20 OR Idle: Target',
+    category: 'Scalars',
+    verification_stamp: {
+      rom_revision: 1,
+      maps_revision: 1,
+      status: 'smooth',
+      stale: false,
+      stale_reasons: [],
+      invalidated_dimensions: [],
+      verified_at_ms: 100,
+      history: [],
+    },
+  });
+  const otherMap = makeMap({
+    id: 'm_other',
+    name: 'Boost Limit',
+    category: 'Turbo',
+  });
+  const list = [partMap, otherMap];
+
+  assert.deepStrictEqual(
+    list.filter(buildMapDefSearchPredicate('-40', 'simple')).map((m) => m.id),
+    ['m_32990']
+  );
+  assert.deepStrictEqual(
+    list.filter(buildMapDefSearchPredicate('OR Idle:', 'simple')).map((m) => m.id),
+    ['m_32990']
+  );
+  assert.deepStrictEqual(
+    list.filter(buildMapDefSearchPredicate('status:verified', 'advanced')).map((m) => m.id),
+    ['m_32990']
+  );
+});
+
+test('useMapStore.selectMap clears stale active/base/raw matrices when selecting a map without cache', () => {
+  useMapStore.getState().reset();
+  const mapA = makeMap({ id: 'map_a', name: 'Fuel A' });
+  const mapB = makeMap({ id: 'map_b', name: 'Spark B' });
+  useMapStore.setState({
+    maps: [mapA, mapB],
+    romLoaded: true,
+    romData: new Uint8Array(0x4000),
+    selectedMapId: 'map_a',
+    activeMatrix: [[1, 2]],
+    engineeringMatrix: [[1, 2]],
+    baseMatrix: [[0, 0]],
+    rawMatrix: [[1, 2]],
+  });
+
+  useMapStore.getState().selectMap('map_b');
+  const st = useMapStore.getState();
+  assert.strictEqual(st.selectedMapId, 'map_b');
+  assert.strictEqual(st.activeMatrix, null);
+  assert.strictEqual(st.engineeringMatrix, null);
+  assert.strictEqual(st.baseMatrix, null);
+  assert.strictEqual(st.rawMatrix, null);
+});

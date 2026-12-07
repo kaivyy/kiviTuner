@@ -324,6 +324,9 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
                     );
                   }
                 })
+                .catch((err) => {
+                  setExportGuardError(err instanceof Error ? err.message : String(err));
+                })
                 .finally(() => setExportBusyAction(null));
             }}
             onFixAndExport={(opts) => {

@@ -49,10 +49,23 @@ pub(crate) fn load_bin_data_with_meta(
             let a2l_defs = a2l_doc.to_definitions(translator.as_ref());
             let mut a2l_maps = kivi_defs::xdf::definitions_to_workspace_maps(&a2l_defs);
             hydrate_maps_axes_from_rom(&mut a2l_maps, mem.as_slice());
-            let mut retained: Vec<_> = maps_guard
-                .drain(..)
-                .filter(|m| !m.source_records.iter().any(|r| r.source_id == pending.source_id))
-                .collect();
+            let mut retained = Vec::with_capacity(maps_guard.len());
+            for mut m in maps_guard.drain(..) {
+                let had_pending = m.source_records.iter().any(|r| r.source_id == pending.source_id);
+                if had_pending {
+                    m.source_records.retain(|r| r.source_id != pending.source_id);
+                    if m.source_records.is_empty() {
+                        continue;
+                    }
+                    if m.source_records.iter().all(|r| !r.is_active) {
+                        if let Some(first) = m.source_records.first_mut() {
+                            first.is_active = true;
+                        }
+                    }
+                }
+                retained.push(m);
+            }
+            kivi_scanner::workspace_reconcile::sanitize_restored_workspace_conflicts(&mut retained);
             let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
                 pending.source_id,
                 pending.source_name,

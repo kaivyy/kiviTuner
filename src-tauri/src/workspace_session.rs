@@ -866,13 +866,15 @@ pub fn restore_workspace_session_in_dir(
         if let Some(n) = parse_doc_seq(&doc.id) {
             max_parsed_seq = max_parsed_seq.max(n);
         }
+        let mut restored_maps = doc.maps;
+        kivi_scanner::workspace_reconcile::sanitize_restored_workspace_conflicts(&mut restored_maps);
         restored_entries.push(RomDocumentEntry {
             id: doc.id,
             label: doc.label,
             file_path: doc.file_path,
             memory: cur_mem,
             original_memory: orig_mem,
-            maps: doc.maps,
+            maps: restored_maps,
             xdf_definitions: doc.xdf_definitions,
             undo,
             project_commits: doc.project_commits,

@@ -1,7 +1,8 @@
 //! Streaming progress channels and async workspace dump/flash commands.
 
 use crate::commands::{
-    load_bin_data_with_meta, lock_or_err, window_io::apply_repaired_slice_if_unchanged, AppState,
+    load_bin_data_with_meta, lock_or_err, set_rom_base_address_inner,
+    window_io::apply_repaired_slice_if_unchanged, AppState,
 };
 use crate::flash_commands::{
     dump_ecu_inner_with_progress, dump_ecu_uds23_inner_with_progress,
@@ -128,12 +129,16 @@ fn finalize_streamed_dump(
             },
             || "Indexing dumped ROM into active Rust workspace".to_string(),
         );
-        Some(load_bin_data_with_meta(
+        let hashes = load_bin_data_with_meta(
             bytes,
             Some(&format!("{label_prefix} @ 0x{address:06X}")),
             None,
             app_state,
-        )?)
+        )?;
+        if address != 0 {
+            set_rom_base_address_inner(Some(address), app_state)?;
+        }
+        Some(hashes)
     } else {
         None
     };
@@ -356,14 +361,13 @@ pub async fn flash_ecu_workspace_stream(
     let total = image.len();
     let flash_handle = flash_state.inner().clone_handle();
     let worker_channel = on_progress.clone();
-    let worker_image = image.clone();
 
     let (outcome, prepared) = tauri::async_runtime::spawn_blocking(move || {
         let mut worker_throttler = FlashProgressThrottler::new(worker_channel);
         let mut prep_step = 0u8;
         flash_ecu_prepared_inner_with_progress(
             address,
-            &worker_image,
+            &image,
             block_size,
             &flash_handle,
             |phase, done, needed, blocks| match phase {
@@ -434,7 +438,7 @@ pub async fn flash_ecu_workspace_stream(
         "Flash verified ({} bytes, {} blocks)",
         outcome.bytes_written, outcome.blocks_written
     );
-    if prepared != image {
+    if kivi_core::hash::compute_hashes(&prepared).sha256 != pre_flash_sha256 {
         let applied = apply_repaired_slice_if_unchanged(
             &app_state,
             &prepared,

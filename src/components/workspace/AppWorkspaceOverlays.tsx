@@ -266,6 +266,8 @@ export interface AppDetachedWindowsProps {
   detectedCandidates: DetectedMapCandidate[];
   handleSelectRange: (start: number, end: number) => void;
   handleJumpToWaveform: (startAddr: number, endAddr: number) => void;
+  handleJumpToHex?: (address: number) => void;
+  handleRunScanner?: () => void;
   revertMapToOriginal: MapStoreState['revertMapToOriginal'];
   setMapPropsModal: React.Dispatch<
     React.SetStateAction<{
@@ -301,6 +303,8 @@ export const AppDetachedWindows: React.FC<AppDetachedWindowsProps> = ({
   detectedCandidates,
   handleSelectRange,
   handleJumpToWaveform,
+  handleJumpToHex,
+  handleRunScanner,
   revertMapToOriginal,
   setMapPropsModal,
   setDetachedTabKind,
@@ -334,6 +338,9 @@ export const AppDetachedWindows: React.FC<AppDetachedWindowsProps> = ({
           detectedCandidates={detectedCandidates}
           onSelectWaveformRange={handleSelectRange}
           onJumpToWaveform={handleJumpToWaveform}
+          onJumpToHex={handleJumpToHex}
+          onRunScanner={handleRunScanner}
+          onSelectMap={selectMap}
           onRevertToOriginal={async (targetMap, sel) => {
             await revertMapToOriginal(targetMap, sel ?? null);
           }}
@@ -355,6 +362,10 @@ export const AppDetachedWindows: React.FC<AppDetachedWindowsProps> = ({
               if (docked.mapId) selectMap(docked.mapId);
             } else if (docked?.kind === 'waveform') {
               setLayoutPreset('full_waveform');
+            } else if (docked?.kind === 'memory-map') {
+              setLayoutPreset('memory_map');
+            } else if (docked?.kind === 'hex') {
+              setLayoutPreset('standard');
             }
           }}
           onClose={closeDetachedTab}

@@ -22,6 +22,7 @@ function mkMap(
     conflict_records: overrides.conflict_records,
     x_axis: overrides.x_axis ?? null,
     y_axis: overrides.y_axis ?? null,
+    bit_mask: overrides.bit_mask,
     column_major: overrides.column_major,
     major_stride_bits: overrides.major_stride_bits,
     minor_stride_bits: overrides.minor_stride_bits,
@@ -174,4 +175,149 @@ test('reconcileWorkspaceMapsLocal records symmetric conflicts for same-address e
     afterOverlap.maps[1].conflict_records?.[0].relationship_kind,
     'OverlappingCandidate'
   );
+});
+
+test('reconcileWorkspaceMapsLocal never self-conflicts overlapping maps from the same XDF source and distinguishes dtype/endian keys', () => {
+  const wide = mkMap({
+    id: 'xdf_wide',
+    name: 'Fuel Wide',
+    address: 0x1000,
+    rows: 8,
+    cols: 8,
+    dtype: 'u16',
+    endian: 'little',
+    origin: 'definition',
+    source_records: [
+      {
+        source_id: 'xdf:single.xdf',
+        source_name: 'single.xdf',
+        source_format: 'xdf',
+        imported_at_ms: 1,
+        original_id: 'xdf_wide',
+        original_name: 'Fuel Wide',
+        category: 'Fuel',
+        address: 0x1000,
+        rows: 8,
+        cols: 8,
+        dtype: 'u16',
+        endian: 'little',
+        column_major: false,
+        major_stride_bits: 0,
+        minor_stride_bits: 0,
+        equation: 'X',
+        unit: 'mg',
+        is_active: true,
+      },
+    ],
+  });
+  const scalarInside = mkMap({
+    id: 'xdf_scalar_inside',
+    name: 'Idle Scalar',
+    address: 0x1004,
+    rows: 1,
+    cols: 1,
+    kind: 'constant',
+    dtype: 'u16',
+    endian: 'big',
+    origin: 'definition',
+    source_records: [
+      {
+        source_id: 'xdf:single.xdf',
+        source_name: 'single.xdf',
+        source_format: 'xdf',
+        imported_at_ms: 1,
+        original_id: 'xdf_scalar_inside',
+        original_name: 'Idle Scalar',
+        category: 'Fuel',
+        address: 0x1004,
+        rows: 1,
+        cols: 1,
+        dtype: 'u16',
+        endian: 'big',
+        column_major: false,
+        major_stride_bits: 0,
+        minor_stride_bits: 0,
+        equation: 'X',
+        unit: 'mg',
+        is_active: true,
+      },
+    ],
+  });
+
+  const singleRes = reconcileWorkspaceMapsLocal([wide], [scalarInside]);
+  assert.equal(singleRes.maps.length, 2);
+  assert.equal(singleRes.maps[0].conflict_records?.length ?? 0, 0);
+  assert.equal(singleRes.maps[1].conflict_records?.length ?? 0, 0);
+  assert.notEqual(singleRes.maps[0].canonical_key, singleRes.maps[1].canonical_key);
+
+  // Orthogonal XDFFLAG bitmasks on the same byte from two distinct XDF sources must not conflict
+  const flagA = mkMap({
+    id: 'flag_a',
+    name: 'Flag Bit 0',
+    address: 0x2000,
+    rows: 1,
+    cols: 1,
+    kind: 'flag',
+    dtype: 'u8',
+    bit_mask: 0x01,
+    source_records: [
+      {
+        source_id: 'xdf:pack_a.xdf',
+        source_name: 'pack_a.xdf',
+        source_format: 'xdf',
+        imported_at_ms: 1,
+        original_id: 'flag_a',
+        original_name: 'Flag Bit 0',
+        category: 'Flags',
+        address: 0x2000,
+        rows: 1,
+        cols: 1,
+        dtype: 'u8',
+        endian: 'little',
+        column_major: false,
+        major_stride_bits: 0,
+        minor_stride_bits: 0,
+        equation: 'X',
+        unit: '',
+        is_active: true,
+      },
+    ],
+  });
+  const flagB = mkMap({
+    id: 'flag_b',
+    name: 'Flag Bit 1',
+    address: 0x2000,
+    rows: 1,
+    cols: 1,
+    kind: 'flag',
+    dtype: 'u8',
+    bit_mask: 0x02,
+    source_records: [
+      {
+        source_id: 'xdf:pack_b.xdf',
+        source_name: 'pack_b.xdf',
+        source_format: 'xdf',
+        imported_at_ms: 1,
+        original_id: 'flag_b',
+        original_name: 'Flag Bit 1',
+        category: 'Flags',
+        address: 0x2000,
+        rows: 1,
+        cols: 1,
+        dtype: 'u8',
+        endian: 'little',
+        column_major: false,
+        major_stride_bits: 0,
+        minor_stride_bits: 0,
+        equation: 'X',
+        unit: '',
+        is_active: true,
+      },
+    ],
+  });
+
+  const flagRes = reconcileWorkspaceMapsLocal([flagA], [flagB]);
+  assert.equal(flagRes.maps.length, 2);
+  assert.equal(flagRes.maps[0].conflict_records?.length ?? 0, 0);
+  assert.equal(flagRes.maps[1].conflict_records?.length ?? 0, 0);
 });

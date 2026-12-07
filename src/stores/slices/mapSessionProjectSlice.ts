@@ -57,11 +57,12 @@ import {
   bridgeVerifyWorkspaceDefinitions,
   extractOutcomeCompatibilityReport,
 } from '../../lib/smartImport.ts';
-import { extractStatusAndRawForMap } from './mapCellEditsSlice.ts';
+import { extractMatrixWithStockForMap, extractStatusAndRawForMap } from './mapCellEditsSlice.ts';
 import {
   EMPTY_ROM_FIELDS,
   EMPTY_XDF_EXTENDED_META,
   applySessionSummaryState,
+  assertWritableMap,
   buildKiviProjectXdfMeta,
   clearMatrixCache,
   desktopDocMeta,
@@ -162,6 +163,7 @@ export function createSessionAndProjectSlice(
       ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
       : undefined;
     if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+    rt.checksumSeq += 1;
     set((s) => ({
       hashes,
       undoStatus,
@@ -171,7 +173,7 @@ export function createSessionAndProjectSlice(
       ...(commits ? { projectCommits: commits } : {}),
       checksumStatus: null,
       checksumNotice: null,
-      romRevision: Math.max(s.romRevision + 1, sessionSummary?.rom_revision ?? 0),
+      romRevision: sessionSummary?.rom_revision ?? s.romRevision + 1,
       workspaceRevision: nextMonotonicWorkspaceRevision(
         s.workspaceRevision,
         sessionSummary?.workspace_revision
@@ -219,16 +221,23 @@ export function createSessionAndProjectSlice(
     rt.defOpSeq += 1;
     rt.extractSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
       const summary = await bridgeOpenRomDocumentRaw(data, meta);
       if (myDocSeq !== rt.docOpSeq || !summary) return;
+      const validIds = new Set(summary.documents.map((d) => d.id));
+      for (const key of desktopDocMeta.keys()) {
+        if (!validIds.has(key)) desktopDocMeta.delete(key);
+      }
       const activeDoc = summary.documents.find((d) => d.id === summary.active_doc_id) ?? null;
       set((s) => ({
         ...EMPTY_ROM_FIELDS,
         ...applySessionSummaryState(summary, null, s.workspaceRevision),
-        romRevision: s.romRevision + 1,
+        romRevision: summary.rom_revision ?? s.romRevision + 1,
         recentRoms: recordRecentRom(s.recentRoms, {
           label: meta?.label ?? activeDoc?.label ?? 'ROM',
           filePath: meta?.path ?? activeDoc?.file_path ?? null,
@@ -280,6 +289,7 @@ export function createSessionAndProjectSlice(
       projectCommits: [],
       blindReviews: [],
       generatedDefinitionDraft: null,
+      baselineSha256: hashes.sha256,
     };
     rt.browserDocs = [...rt.browserDocs.filter((d) => d.id !== id), slot];
     set((s) => ({
@@ -289,6 +299,7 @@ export function createSessionAndProjectSlice(
       romData: data,
       originalRomData: originalSnap,
       hashes,
+      baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
@@ -307,21 +318,28 @@ export function createSessionAndProjectSlice(
   },
 
   openRomDocumentFile: async (path, meta) => {
-    if (!isDesktopApp()) return;
+    if (!isDesktopApp()) return false;
     clearMatrixCache();
     const myDocSeq = ++rt.docOpSeq;
     rt.defOpSeq += 1;
     rt.extractSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     saveDesktopDocMeta(get());
     const summary = await bridgeOpenRomDocumentFile(path, meta);
-    if (myDocSeq !== rt.docOpSeq || !summary) return;
+    if (myDocSeq !== rt.docOpSeq || !summary) return false;
+    const validIds = new Set(summary.documents.map((d) => d.id));
+    for (const key of desktopDocMeta.keys()) {
+      if (!validIds.has(key)) desktopDocMeta.delete(key);
+    }
     const activeDoc = summary.documents.find((d) => d.id === summary.active_doc_id) ?? null;
     set((s) => ({
       ...EMPTY_ROM_FIELDS,
       ...applySessionSummaryState(summary, null, s.workspaceRevision),
-      romRevision: s.romRevision + 1,
+      romRevision: summary.rom_revision ?? s.romRevision + 1,
       recentRoms: recordRecentRom(s.recentRoms, {
         label: meta?.label ?? activeDoc?.label ?? path.split(/[\\/]/).pop() ?? 'ROM',
         filePath: path,
@@ -332,6 +350,7 @@ export function createSessionAndProjectSlice(
     }));
     useWorkspaceTabsStore.getState().syncActiveDocument(summary.active_doc_id ?? activeDoc?.id ?? null);
     void get().refreshSafetyOverview();
+    return true;
   },
 
   switchRomDocument: async (docId) => {
@@ -341,6 +360,9 @@ export function createSessionAndProjectSlice(
     rt.extractSeq += 1;
     rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
@@ -356,7 +378,7 @@ export function createSessionAndProjectSlice(
         ...applySessionSummaryState(summary, selectedId, s.workspaceRevision),
         ...metaPatch,
         maps: resolvedMaps,
-        romRevision: Math.max(s.romRevision + 1, summary.rom_revision ?? 0),
+        romRevision: summary.rom_revision ?? s.romRevision + 1,
       }));
       saveDesktopDocMeta(get());
       useWorkspaceTabsStore.getState().syncActiveDocument(summary.active_doc_id ?? docId);
@@ -369,6 +391,11 @@ export function createSessionAndProjectSlice(
       void get().refreshSafetyOverview();
       syncDesktopBlindReviews(summary.active_doc_id, myDocSeq);
       return;
+    }
+    const prevSlot = getActiveBrowserSlot(get().activeDocId);
+    if (prevSlot) {
+      prevSlot.generatedDefinitionDraft = get().generatedDefinitionDraft;
+      prevSlot.baselineSha256 = get().baselineRomSha256 ?? prevSlot.baselineSha256 ?? prevSlot.hashes.sha256;
     }
     const slot = rt.browserDocs.find((d) => d.id === docId);
     if (!slot) return;
@@ -400,6 +427,8 @@ export function createSessionAndProjectSlice(
       coupledLinks: slot.coupledLinks,
       projectCommits: summarizeProjectCommits(slot.projectCommits),
       blindReviews: slot.blindReviews ?? [],
+      generatedDefinitionDraft: slot.generatedDefinitionDraft ?? null,
+      baselineRomSha256: slot.baselineSha256 ?? slot.hashes.sha256,
       romBaseAddress: slot.baseAddress,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
@@ -420,10 +449,14 @@ export function createSessionAndProjectSlice(
     const isClosingActive = activeBefore === docId;
     if (isDesktopApp()) {
       if (!isClosingActive) {
-        const myDocSeq = ++rt.docOpSeq;
+        const myListSeq = ++rt.docListSeq;
+        const myDocSeq = rt.docOpSeq;
         const summary = await bridgeCloseRomDocument(docId);
-        if (myDocSeq !== rt.docOpSeq || !summary) return;
-        desktopDocMeta.delete(docId);
+        if (myListSeq !== rt.docListSeq || myDocSeq !== rt.docOpSeq || !summary) return;
+        const validIds = new Set(summary.documents.map((d) => d.id));
+        for (const key of desktopDocMeta.keys()) {
+          if (!validIds.has(key)) desktopDocMeta.delete(key);
+        }
         useWorkspaceTabsStore.getState().removeDocumentTabs(docId, summary.active_doc_id ?? null);
         if (summary.active_doc_id !== get().activeDocId) {
           await get().refreshRomSession();
@@ -444,10 +477,16 @@ export function createSessionAndProjectSlice(
       rt.extractSeq += 1;
       rt.hydrateSeq += 1;
       rt.checksumSeq += 1;
+      rt.fixChecksumSeq += 1;
+      rt.docListSeq += 1;
+      rt.safetySeq += 1;
       rt.verifySeq += 1;
       const summary = await bridgeCloseRomDocument(docId);
       if (myDocSeq !== rt.docOpSeq || !summary) return;
-      desktopDocMeta.delete(docId);
+      const validIds = new Set(summary.documents.map((d) => d.id));
+      for (const key of desktopDocMeta.keys()) {
+        if (!validIds.has(key)) desktopDocMeta.delete(key);
+      }
       const savedMeta = summary.active_doc_id ? desktopDocMeta.get(summary.active_doc_id) : undefined;
       const resolvedMaps = await resolveAuthoritativeDesktopMaps(summary, savedMeta, myDocSeq);
       if (resolvedMaps === null || myDocSeq !== rt.docOpSeq) return;
@@ -464,7 +503,7 @@ export function createSessionAndProjectSlice(
         checksumCoverage: metaPatch.checksumCoverage ?? 'unverified',
         flasherMayBeRequired: metaPatch.flasherMayBeRequired ?? false,
         maps: resolvedMaps,
-        romRevision: Math.max(s.romRevision + 1, summary.rom_revision ?? 0),
+        romRevision: summary.rom_revision ?? s.romRevision + 1,
       }));
       saveDesktopDocMeta(get());
       useWorkspaceTabsStore.getState().removeDocumentTabs(docId, summary.active_doc_id ?? null);
@@ -497,6 +536,9 @@ export function createSessionAndProjectSlice(
     rt.extractSeq += 1;
     rt.hydrateSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     if (rt.browserDocs.length === 0) {
       set((s) => ({
@@ -536,6 +578,8 @@ export function createSessionAndProjectSlice(
       coupledLinks: next.coupledLinks,
       projectCommits: summarizeProjectCommits(next.projectCommits),
       blindReviews: next.blindReviews ?? [],
+      generatedDefinitionDraft: next.generatedDefinitionDraft ?? null,
+      baselineRomSha256: next.baselineSha256 ?? next.hashes.sha256,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(next, rt.browserRevision),
@@ -561,6 +605,9 @@ export function createSessionAndProjectSlice(
     rt.defOpSeq += 1;
     rt.extractSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     set((s) => ({
       ...EMPTY_ROM_FIELDS,
@@ -572,8 +619,10 @@ export function createSessionAndProjectSlice(
 
   renameRomDocument: async (docId, label) => {
     if (isDesktopApp()) {
+      const myListSeq = ++rt.docListSeq;
+      const myDocSeq = rt.docOpSeq;
       const summary = await bridgeRenameRomDocument(docId, label);
-      if (summary) {
+      if (summary && myListSeq === rt.docListSeq && myDocSeq === rt.docOpSeq) {
         set((s) => ({
           romDocuments: summary.documents,
           workspaceRevision: nextMonotonicWorkspaceRevision(
@@ -583,6 +632,11 @@ export function createSessionAndProjectSlice(
         }));
       }
       return;
+    }
+    const prevSlot = getActiveBrowserSlot(get().activeDocId);
+    if (prevSlot) {
+      prevSlot.generatedDefinitionDraft = get().generatedDefinitionDraft;
+      prevSlot.baselineSha256 = get().baselineRomSha256 ?? prevSlot.baselineSha256 ?? prevSlot.hashes.sha256;
     }
     const slot = rt.browserDocs.find((d) => d.id === docId);
     if (!slot) return;
@@ -595,17 +649,31 @@ export function createSessionAndProjectSlice(
 
   refreshRomSession: async () => {
     if (!isDesktopApp()) return;
-    clearMatrixCache();
     const myDocSeq = rt.docOpSeq;
+    const myDefSeq = rt.defOpSeq;
     const summary = await bridgeGetRomSessionSummary();
-    if (myDocSeq !== rt.docOpSeq || !summary) return;
+    if (myDocSeq !== rt.docOpSeq || myDefSeq !== rt.defOpSeq || !summary) return;
     const curState = get();
+    if (
+      summary.active_doc_id === curState.activeDocId &&
+      summary.rom_revision !== undefined &&
+      summary.rom_revision < curState.romRevision
+    ) {
+      return;
+    }
+    const validIds = new Set(summary.documents.map((d) => d.id));
+    for (const key of desktopDocMeta.keys()) {
+      if (!validIds.has(key)) desktopDocMeta.delete(key);
+    }
     const docChangedBefore = summary.active_doc_id !== curState.activeDocId;
     if (docChangedBefore) {
       saveDesktopDocMeta(curState);
     }
     const hashChangedBefore =
       Boolean(summary.hashes?.sha256) && summary.hashes?.sha256 !== curState.hashes?.sha256;
+    if (docChangedBefore || hashChangedBefore) {
+      clearMatrixCache();
+    }
     let backendMaps: MapDef[] | null = null;
     if (
       summary.map_count > 0 &&
@@ -616,7 +684,7 @@ export function createSessionAndProjectSlice(
       } catch (err) {
         console.warn('Failed to refresh workspace maps from desktop backend:', err);
       }
-      if (myDocSeq !== rt.docOpSeq) return;
+      if (myDocSeq !== rt.docOpSeq || myDefSeq !== rt.defOpSeq) return;
     }
     const savedMeta =
       docChangedBefore && summary.active_doc_id
@@ -637,12 +705,44 @@ export function createSessionAndProjectSlice(
     const selectedMap = nextSelectedMapId
       ? resolvedMaps.find((m) => m.id === nextSelectedMapId) ?? null
       : null;
-    const refreshedSnap =
-      summary.loaded && (docChangedBefore || hashChangedBefore) && selectedMap
-        ? await extractStatusAndRawForMap(selectedMap, null, resolvedMaps, true).catch(() => undefined)
-        : undefined;
-    if (myDocSeq !== rt.docOpSeq) return;
+    let refreshedSnap: Awaited<ReturnType<typeof extractStatusAndRawForMap>> | undefined;
+    let refreshedStock: number[][] | null = null;
+    if (summary.loaded && docChangedBefore && selectedMap) {
+      const withStock = await extractMatrixWithStockForMap(
+        selectedMap,
+        null,
+        null,
+        resolvedMaps,
+        true
+      ).catch(() => null);
+      if (withStock) {
+        refreshedSnap = withStock.snapshot;
+        refreshedStock = withStock.stock;
+      }
+    } else if (summary.loaded && hashChangedBefore && selectedMap) {
+      refreshedSnap = await extractStatusAndRawForMap(selectedMap, null, resolvedMaps, true).catch(
+        () => undefined
+      );
+    }
+    if (myDocSeq !== rt.docOpSeq || myDefSeq !== rt.defOpSeq) return;
+    const postCheck = get();
+    if (
+      summary.active_doc_id === postCheck.activeDocId &&
+      summary.rom_revision !== undefined &&
+      summary.rom_revision < postCheck.romRevision
+    ) {
+      return;
+    }
     set((s) => {
+      if (
+        myDocSeq !== rt.docOpSeq ||
+        myDefSeq !== rt.defOpSeq ||
+        (summary.active_doc_id === s.activeDocId &&
+          summary.rom_revision !== undefined &&
+          summary.rom_revision < s.romRevision)
+      ) {
+        return s;
+      }
       const stillSameDoc = summary.active_doc_id === s.activeDocId;
       const sameHash =
         Boolean(summary.hashes?.sha256) && summary.hashes?.sha256 === s.hashes?.sha256;
@@ -658,6 +758,12 @@ export function createSessionAndProjectSlice(
       const finalSelected = stillSameDoc
         ? s.selectedMapId
         : savedMeta?.selectedMapId ?? finalMaps[0]?.id ?? null;
+      const resolvedBase =
+        refreshedSnap && docChangedBefore
+          ? refreshedStock && refreshedStock.length > 0
+            ? refreshedStock
+            : refreshedSnap.activeMatrix.map((r) => [...r])
+          : undefined;
       return {
         ...(!stillSameDoc ? EMPTY_ROM_FIELDS : {}),
         ...(!stillSameDoc && savedMeta ? buildSavedDesktopMetaPatch(savedMeta) : {}),
@@ -667,6 +773,7 @@ export function createSessionAndProjectSlice(
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
+              ...(resolvedBase !== undefined ? { baseMatrix: resolvedBase } : {}),
               rawMatrix: refreshedSnap.rawMatrix,
               matrixFailedCells: refreshedSnap.matrixFailedCells,
               matrixConversionError: refreshedSnap.matrixConversionError,
@@ -699,9 +806,7 @@ export function createSessionAndProjectSlice(
                 flasherMayBeRequired: false,
               }),
         romRevision:
-          stillSameDoc && sameHash
-            ? Math.max(s.romRevision, summary.rom_revision ?? 0)
-            : Math.max(s.romRevision + 1, summary.rom_revision ?? 0),
+          summary.rom_revision ?? (stillSameDoc && sameHash ? s.romRevision : s.romRevision + 1),
       };
     });
     if (docChangedBefore || useWorkspaceTabsStore.getState().activeDocKey !== (summary.active_doc_id ?? null)) {
@@ -750,7 +855,7 @@ export function createSessionAndProjectSlice(
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return null;
       const state = get();
       if (isDesktopApp()) {
-        const res = await bridgeProjectCommitSnapshot(trimmed);
+        const res = await bridgeProjectCommitSnapshot(trimmed, targetDocId);
         if (!res || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return null;
         set({ projectCommits: res.commits });
         saveDesktopDocMeta(get());
@@ -780,7 +885,7 @@ export function createSessionAndProjectSlice(
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       const state = get();
       if (isDesktopApp()) {
-        const res = await bridgeProjectCheckoutSnapshot(commitId);
+        const res = await bridgeProjectCheckoutSnapshot(commitId, targetDocId);
         if (!res || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         return await applyDesktopRestoredSnapshotState(
           res.hashes,
@@ -797,8 +902,14 @@ export function createSessionAndProjectSlice(
       const nextRom = reconstructRomAtCommit(state.originalRomData, commits, commitId);
       const patches = diffByteSlices(state.romData, nextRom);
       const hashes = computeHashesLocal(nextRom);
+      const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
+        : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       if (slot && patches.length > 0) {
         pushBrowserUndo(
@@ -813,11 +924,6 @@ export function createSessionAndProjectSlice(
         slot.checksumStatus = null;
         slot.checksumNotice = null;
       }
-      const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
-      const refreshedSnap = selectedMap
-        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
-        : undefined;
-      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       set((s) => ({
         romData: nextRom,
         hashes,
@@ -852,7 +958,7 @@ export function createSessionAndProjectSlice(
 
     return await enqueueWrite(async () => {
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
-      const res = await bridgeRestoreSavepoint(trimmed);
+      const res = await bridgeRestoreSavepoint(trimmed, targetDocId);
       if (!res || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       const [undo, sessionSummary] = await Promise.all([
         bridgeGetUndoStatus(),
@@ -927,6 +1033,7 @@ export function createSessionAndProjectSlice(
     const parsed = parseKiviProjectBundleJson(jsonStr);
     const xdfMeta = parsed.xdfMeta;
     const hashes = computeHashesLocal(parsed.currentRom);
+    const baselineHashes = computeHashesLocal(parsed.originalRom);
     rt.browserRevision += 1;
     rt.hydrateSeq += 1;
     rt.browserDocSeq += 1;
@@ -963,6 +1070,7 @@ export function createSessionAndProjectSlice(
       projectCommits: parsed.commits,
       blindReviews: parsed.blindReviews,
       generatedDefinitionDraft: null,
+      baselineSha256: baselineHashes.sha256,
     };
     rt.browserDocs = [...rt.browserDocs, slot];
     set((s) => ({
@@ -978,6 +1086,7 @@ export function createSessionAndProjectSlice(
       romData: slot.romData,
       originalRomData: slot.originalRomData,
       hashes,
+      baselineRomSha256: baselineHashes.sha256,
       romBaseAddress: slot.baseAddress,
       coupledLinks: slot.coupledLinks,
       projectCommits: summarizeProjectCommits(slot.projectCommits),
@@ -999,19 +1108,31 @@ export function createSessionAndProjectSlice(
       if (mat) return mat;
       throw new Error(`Unable to extract map from document ${docId}`);
     }
+    const prevSlot = getActiveBrowserSlot(get().activeDocId);
+    if (prevSlot) {
+      prevSlot.generatedDefinitionDraft = get().generatedDefinitionDraft;
+      prevSlot.baselineSha256 = get().baselineRomSha256 ?? prevSlot.baselineSha256 ?? prevSlot.hashes.sha256;
+    }
     const slot = rt.browserDocs.find((d) => d.id === docId);
     if (!slot) {
       throw new Error(`ROM document not found: ${docId}`);
     }
-    return extractMatrixFromRom(slot.romData, mapDef, get().maps);
+    return extractMatrixFromRom(slot.romData, mapDef, slot.maps);
   },
 
   copyMapCellsFromDocument: async (sourceDocId, sourceMap, targetMap, cells, label) => {
+    assertWritableMap(targetMap);
+    if (sourceMap.rows !== targetMap.rows || sourceMap.cols !== targetMap.cols) {
+      throw new Error(
+        `Source map "${sourceMap.name}" (${sourceMap.rows}x${sourceMap.cols}) dimensions do not match target "${targetMap.name}" (${targetMap.rows}x${targetMap.cols})`
+      );
+    }
     clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
     return await enqueueWrite(async () => {
+      assertWritableMap(targetMap);
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       const state = get();
       if (isDesktopApp()) {
@@ -1020,7 +1141,8 @@ export function createSessionAndProjectSlice(
           sourceMap,
           targetMap,
           cells ?? null,
-          label
+          label,
+          targetDocId
         );
         if (!outcome || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
@@ -1032,15 +1154,16 @@ export function createSessionAndProjectSlice(
           ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        rt.checksumSeq += 1;
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: s.romRevision + 1,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-          ...(refreshedSnap
+          ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1059,7 +1182,7 @@ export function createSessionAndProjectSlice(
       const sourceSlot = rt.browserDocs.find((d) => d.id === sourceDocId);
       const activeSlot = getActiveBrowserSlot(targetDocId);
       if (!sourceSlot || !state.romData) return false;
-      const sourceMat = extractMatrixFromRom(sourceSlot.romData, sourceMap, state.maps);
+      const sourceMat = extractMatrixFromRom(sourceSlot.romData, sourceMap, sourceSlot.maps);
       const coords: Array<[number, number]> =
         cells && cells.length > 0
           ? cells
@@ -1081,6 +1204,7 @@ export function createSessionAndProjectSlice(
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       if (activeSlot && patches.length > 0) {
         pushBrowserUndo(
@@ -1104,7 +1228,7 @@ export function createSessionAndProjectSlice(
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(activeSlot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(refreshedSnap
+        ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1210,7 +1334,7 @@ export function createSessionAndProjectSlice(
                 ? null
                 : s.mapConfirmations,
           executionMode: outcome.analysis_mode ?? 'desktop_ipc',
-          romRevision: s.romRevision + 1,
+          romRevision: outcome.session.rom_revision ?? s.romRevision + 1,
           mapsRevision: s.mapsRevision + (outcome.loaded_definitions ? 1 : 0),
           workspaceRevision: nextMonotonicWorkspaceRevision(
             s.workspaceRevision,
@@ -1356,27 +1480,39 @@ export function createSessionAndProjectSlice(
   },
 
   refreshSafetyOverview: async () => {
-    const mySeq = ++rt.verifySeq;
+    const mySeq = ++rt.safetySeq;
     const myDocSeq = rt.docOpSeq;
     const myDefSeq = rt.defOpSeq;
-    const myDocId = get().activeDocId;
     const state = get();
+    const myDocId = state.activeDocId;
+    const myRomRev = state.romRevision;
     if (!state.romLoaded && !state.romData) return;
 
     const overview = await bridgeGetWorkspaceSafetyOverview(state.romData, state.maps);
+    const curAfterOverview = get();
     if (
       !overview ||
-      mySeq !== rt.verifySeq ||
+      mySeq !== rt.safetySeq ||
       myDocSeq !== rt.docOpSeq ||
       myDefSeq !== rt.defOpSeq ||
-      get().activeDocId !== myDocId
+      curAfterOverview.activeDocId !== myDocId ||
+      curAfterOverview.romRevision !== myRomRev
     ) {
       return;
     }
     const memMap =
       overview.memory_map ??
-      (await bridgeAnalyzeWorkspaceMemoryMap(myDocId, get().romData, get().maps));
-    if (mySeq !== rt.verifySeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId) return;
+      (await bridgeAnalyzeWorkspaceMemoryMap(myDocId, curAfterOverview.romData, curAfterOverview.maps));
+    const curAfterMemMap = get();
+    if (
+      mySeq !== rt.safetySeq ||
+      myDocSeq !== rt.docOpSeq ||
+      myDefSeq !== rt.defOpSeq ||
+      curAfterMemMap.activeDocId !== myDocId ||
+      curAfterMemMap.romRevision !== myRomRev
+    ) {
+      return;
+    }
 
     const slot = getActiveBrowserSlot(myDocId);
     if (slot) {

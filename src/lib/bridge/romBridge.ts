@@ -217,28 +217,44 @@ export async function bridgeResolveMapConflict(
   fallbackMaps?: MapDef[]
 ): Promise<MapDef[]> {
   if (isDesktopApp()) {
-    return await invoke<MapDef[]>('resolve_map_conflict_cmd', {
-      targetMapId,
-      chosenSourceId,
-      keepAlternate,
-    });
+    try {
+      return await invoke<MapDef[]>('resolve_map_conflict_cmd', {
+        targetMapId,
+        chosenSourceId,
+        keepAlternate,
+      });
+    } catch (err) {
+      if (!isMissingTauriHandlerError(err)) throw err;
+    }
   }
   const maps: MapDef[] = (fallbackMaps ?? []).map((m) => ({
     ...m,
     source_records: (m.source_records ?? []).map((s) => ({ ...s })),
     conflict_records: (m.conflict_records ?? []).map((c) => ({ ...c })),
-    verification_stamp: m.verification_stamp ? { ...m.verification_stamp } : m.verification_stamp,
+    verification_stamp: m.verification_stamp
+      ? {
+          ...m.verification_stamp,
+          stale_reasons: [...(m.verification_stamp.stale_reasons ?? [])],
+          invalidated_dimensions: [...(m.verification_stamp.invalidated_dimensions ?? [])],
+          history: [...(m.verification_stamp.history ?? [])],
+        }
+      : m.verification_stamp,
   }));
   const targetIdx = maps.findIndex((m) => m.id === targetMapId);
   if (targetIdx < 0) return maps;
   const target = maps[targetIdx];
-  const otherIds = new Set((target.conflict_records ?? []).map((c) => c.other_map_id));
-  const altIdx = maps.findIndex(
-    (m, idx) =>
-      idx !== targetIdx &&
-      otherIds.has(m.id) &&
-      (m.source_records ?? []).some((s) => s.source_id === chosenSourceId)
+  const otherIds = new Set(
+    (target.conflict_records ?? []).map((c) => c.other_map_id).filter((id) => id !== targetMapId)
   );
+  const targetHasSource = (target.source_records ?? []).some((s) => s.source_id === chosenSourceId);
+  const altIdx = !targetHasSource
+    ? maps.findIndex(
+        (m, idx) =>
+          idx !== targetIdx &&
+          otherIds.has(m.id) &&
+          (m.source_records ?? []).some((s) => s.source_id === chosenSourceId)
+      )
+    : -1;
 
   if (altIdx >= 0) {
     const chosen = maps[altIdx];
@@ -252,30 +268,48 @@ export async function bridgeResolveMapConflict(
       if (existingIdx >= 0) combinedSources[existingIdx] = next;
       else combinedSources.push(next);
     }
+    const prevStamp = target.verification_stamp;
+    const prevHist = prevStamp?.history ? [...prevStamp.history] : [];
+    if (prevStamp && !prevStamp.stale && prevStamp.status) {
+      prevHist.push({
+        rom_revision: prevStamp.rom_revision,
+        maps_revision: prevStamp.maps_revision,
+        status: prevStamp.status,
+        reason: prevStamp.reason ?? '',
+        verified_at_ms: prevStamp.verified_at_ms,
+      });
+    }
     const updated: MapDef = {
       ...chosen,
       id: target.id,
+      canonical_key: undefined,
       source_records: combinedSources,
       conflict_records: (target.conflict_records ?? []).map((c) =>
         c.other_map_id === chosen.id
           ? { ...c, resolved: true, resolved_source_id: chosenSourceId }
           : c
       ),
-      verification_stamp: target.verification_stamp
+      verification_stamp: prevStamp
         ? {
-            ...target.verification_stamp,
+            ...prevStamp,
             stale: true,
             status: 'stale',
-            stale_reasons: [
-              ...(target.verification_stamp.stale_reasons ?? []),
-              'conflict_resolved',
-            ],
+            history: prevHist.slice(-10),
+            stale_reasons: Array.from(
+              new Set([...(prevStamp.stale_reasons ?? []), 'conflict_resolved'])
+            ),
           }
-        : target.verification_stamp,
+        : prevStamp,
     };
     maps[targetIdx] = updated;
     if (!keepAlternate) {
+      const deletedId = chosen.id;
       maps.splice(altIdx, 1);
+      for (const m of maps) {
+        if (m.id !== updated.id && m.conflict_records) {
+          m.conflict_records = m.conflict_records.filter((c) => c.other_map_id !== deletedId);
+        }
+      }
     } else {
       maps[altIdx] = {
         ...maps[altIdx],
@@ -289,6 +323,10 @@ export async function bridgeResolveMapConflict(
     return maps;
   }
 
+  if (!targetHasSource) {
+    throw new Error(`Source '${chosenSourceId}' not found on map '${targetMapId}' or its conflicts`);
+  }
+
   target.source_records = (target.source_records ?? []).map((s) => ({
     ...s,
     is_active: s.source_id === chosenSourceId,
@@ -299,7 +337,37 @@ export async function bridgeResolveMapConflict(
     resolved_source_id: chosenSourceId,
   }));
   if (!keepAlternate && otherIds.size > 0) {
-    return maps.filter((m) => m.id === targetMapId || !otherIds.has(m.id));
+    const altSources: NonNullable<MapDef['source_records']> = [];
+    for (const m of maps) {
+      if (otherIds.has(m.id) && m.id !== targetMapId) {
+        for (const r of m.source_records ?? []) {
+          altSources.push({ ...r, is_active: false });
+        }
+      }
+    }
+    for (const r of altSources) {
+      if (!(target.source_records ?? []).some((x) => x.source_id === r.source_id)) {
+        target.source_records.push(r);
+      }
+    }
+    const filtered = maps.filter((m) => m.id === targetMapId || !otherIds.has(m.id));
+    for (const m of filtered) {
+      if (m.id !== targetMapId && m.conflict_records) {
+        m.conflict_records = m.conflict_records.filter((c) => !otherIds.has(c.other_map_id));
+      }
+    }
+    return filtered;
+  }
+  if (keepAlternate && otherIds.size > 0) {
+    for (const m of maps) {
+      if (otherIds.has(m.id) && m.conflict_records) {
+        m.conflict_records = m.conflict_records.map((c) =>
+          c.other_map_id === targetMapId
+            ? { ...c, resolved: true, resolved_source_id: chosenSourceId }
+            : c
+        );
+      }
+    }
   }
   return maps;
 }
@@ -526,7 +594,8 @@ export async function bridgeExtractMapMatrixWithStatus(
  */
 export async function bridgeExtractOriginalMapMatrix(
   mapDef: MapDef,
-  originalRomData: Uint8Array | null
+  originalRomData: Uint8Array | null,
+  allMaps?: MapDef[]
 ): Promise<number[][]> {
   if (isDesktopApp()) {
     try {
@@ -538,7 +607,24 @@ export async function bridgeExtractOriginalMapMatrix(
       console.warn('Tauri extract_original_map_matrix handler unavailable, falling back:', err);
     }
   }
-  return originalRomData ? extractMatrixFromRom(originalRomData, mapDef) : [];
+  return originalRomData ? extractMatrixFromRom(originalRomData, mapDef, allMaps) : [];
+}
+
+/**
+ * Writes updated 2D matrix back into ROM on desktop and returns the mutation outcome.
+ */
+export async function bridgeUpdateMapMatrixWithOutcome(
+  mapDef: MapDef,
+  matrix: number[][],
+  expectedDocId?: string | null
+): Promise<import('./windowBridge.ts').PatchCommitOutcome | null> {
+  if (!isDesktopApp()) return null;
+  const raw = await invoke('update_map_matrix', {
+    mapDef,
+    matrix,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
+  });
+  return (raw as import('./windowBridge.ts').PatchCommitOutcome | null) ?? null;
 }
 
 /**
@@ -547,11 +633,16 @@ export async function bridgeExtractOriginalMapMatrix(
 export async function bridgeUpdateMapMatrix(
   mapDef: MapDef,
   matrix: number[][],
-  romData: Uint8Array | null
+  romData: Uint8Array | null,
+  expectedDocId?: string | null,
+  allMaps?: MapDef[]
 ): Promise<Uint8Array | null> {
   if (isDesktopApp()) {
-    await invoke('update_map_matrix', { mapDef, matrix });
+    await bridgeUpdateMapMatrixWithOutcome(mapDef, matrix, expectedDocId);
     return null;
+  }
+  if (allMaps) {
+    return romData ? writeMatrixToRom(romData, mapDef, matrix, allMaps) : null;
   }
   return romData ? writeMatrixToRom(romData, mapDef, matrix) : null;
 }

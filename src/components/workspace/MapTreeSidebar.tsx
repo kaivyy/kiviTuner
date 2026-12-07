@@ -21,6 +21,7 @@ import {
 import {
   collectFolderPaths,
   computeSidebarTreeModel,
+  countMapsBySource,
   findFolderPathsForMap,
   flattenVisibleTreeRows,
   type FlatSidebarRow,
@@ -37,7 +38,8 @@ import {
   resolveMapStatusPresentation,
 } from '../common/mapStatusModel';
 import type { DetailedContentVerdict, TableVerifyDiagnostic } from '../../lib/pairVerifyLocal';
-import type { ScanProgressEvent } from '../../lib/tauriBridge';
+import { bridgeGetRomDeltaLedger } from '../../lib/bridge/windowBridge';
+import { isDesktopApp, type ScanProgressEvent } from '../../lib/tauriBridge';
 import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
 import { useMapStore } from '../../stores/useMapStore';
 import type { DetectedMapCandidate, MapDef } from '../../types/kivi';
@@ -71,9 +73,9 @@ function lookupTableDiag(
 function isMapRomModified(
   map: MapDef,
   romData: Uint8Array | null,
-  originalRomData: Uint8Array | null
+  originalRomData: Uint8Array | null,
+  desktopClusters?: ReadonlyArray<{ start: number; end: number }>
 ): boolean {
-  if (!romData || !originalRomData) return false;
   const elem =
     map.dtype === 'u8' || map.dtype === 'i8'
       ? 1
@@ -82,6 +84,11 @@ function isMapRomModified(
         : 4;
   const totalBytes = Math.max(1, map.rows) * Math.max(1, map.cols) * elem;
   const start = map.address;
+  if (!romData || !originalRomData) {
+    if (start < 0 || !desktopClusters || desktopClusters.length === 0) return false;
+    const end = start + totalBytes;
+    return desktopClusters.some((c) => c.start < end && c.end > start);
+  }
   const end = Math.min(start + totalBytes, romData.length, originalRomData.length);
   if (start < 0 || start >= end) return false;
   for (let i = start; i < end; i += 1) {
@@ -93,6 +100,7 @@ function isMapRomModified(
 interface MapTreeSidebarProps {
   totalMaps: number;
   mapsCount: number;
+  allMaps?: MapDef[];
   mapFilter?: string;
   onChangeMapFilter?: (value: string) => void;
   mapTree: MapTreeGroup[];
@@ -134,6 +142,7 @@ interface VirtualizedRowViewProps {
   verificationVerdict: DetailedContentVerdict | null;
   romData: Uint8Array | null;
   originalRomData: Uint8Array | null;
+  desktopClusters?: ReadonlyArray<{ start: number; end: number }>;
   onToggleSection: (source: string) => void;
   onToggleFolder: (path: string) => void;
   onSelectMap: (id: string) => void;
@@ -151,6 +160,7 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
   verificationVerdict,
   romData,
   originalRomData,
+  desktopClusters,
   onToggleSection,
   onToggleFolder,
   onSelectMap,
@@ -250,7 +260,7 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
   const { map, depth } = row;
   const addrHex = `0x${map.address.toString(16).toUpperCase()}`;
   const diag = lookupTableDiag(verificationVerdict, map.id);
-  const modified = isMapRomModified(map, romData, originalRomData);
+  const modified = isMapRomModified(map, romData, originalRomData, desktopClusters);
   const statusMeta = resolveMapStatusPresentation(map, {
     diagStatus: diag?.status ?? null,
     diagReason: diag?.reason ?? null,
@@ -382,6 +392,7 @@ VirtualizedRowView.displayName = 'VirtualizedRowView';
 export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   totalMaps,
   mapsCount,
+  allMaps: propAllMaps,
   mapFilter: propMapFilter,
   onChangeMapFilter,
   mapTree,
@@ -432,10 +443,38 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   const verificationVerdict = useMapStore((s) => s.verificationVerdict);
   const verifyWorkspaceDefinitions = useMapStore((s) => s.verifyWorkspaceDefinitions);
   const xdfSignatureMatch = useMapStore((s) => s.xdfSignatureMatch);
+  const storeMaps = useMapStore((s) => s.maps);
+  const resolvedAllMaps = propAllMaps ?? storeMaps;
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
+  const undoCount = useMapStore((s) => s.undoStatus?.undo_count ?? 0);
   const romLoaded = useMapStore((s) => s.romLoaded);
   const romData = useMapStore((s) => s.romData);
   const originalRomData = useMapStore((s) => s.originalRomData);
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
+  const [desktopClusters, setDesktopClusters] = useState<Array<{ start: number; end: number }>>([]);
+
+  useEffect(() => {
+    if (!isDesktopApp() || !romLoaded || romData) {
+      setDesktopClusters([]);
+      return;
+    }
+    let cancelled = false;
+    void bridgeGetRomDeltaLedger(512, null, null)
+      .then((ledger) => {
+        if (!cancelled) {
+          setDesktopClusters(
+            ledger.clusters.map((c) => ({ start: c.start, end: c.end }))
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setDesktopClusters([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [romLoaded, romData, activeDocId, romRevision, undoCount]);
 
   const effectiveQuery = propMapFilter ?? storeMapFilter;
   const handleQueryChange = useCallback(
@@ -462,12 +501,12 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     const out: MapTreeGroup[] = [];
     for (const group of mapTree) {
       const hits = group.maps.filter((m) => {
-        if (modifiedOnly && !isMapRomModified(m, romData, originalRomData)) {
+        if (modifiedOnly && !isMapRomModified(m, romData, originalRomData, desktopClusters)) {
           return false;
         }
         return matchesMapExplorerStatus(m, statusFilter, {
           lookupDiagStatus: (cand) => lookupTableDiag(verificationVerdict, cand.id)?.status ?? null,
-          isMapModified: (cand) => isMapRomModified(cand, romData, originalRomData),
+          isMapModified: (cand) => isMapRomModified(cand, romData, originalRomData, desktopClusters),
         });
       });
       if (hits.length > 0) {
@@ -475,7 +514,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
       }
     }
     return out;
-  }, [mapTree, statusFilter, modifiedOnly, verificationVerdict, romData, originalRomData]);
+  }, [mapTree, statusFilter, modifiedOnly, verificationVerdict, romData, originalRomData, desktopClusters]);
 
   const treeModel = useMemo(
     () =>
@@ -520,31 +559,43 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     [filterStateObj]
   );
 
+  const unfilteredMapsList = useMemo(
+    () => (resolvedAllMaps.length > 0 ? resolvedAllMaps : mapTree.flatMap((g) => g.maps)),
+    [resolvedAllMaps, mapTree]
+  );
+
+  const unfilteredSourceCounts = useMemo(
+    () => (resolvedAllMaps.length > 0 ? countMapsBySource(resolvedAllMaps) : sourceCounts),
+    [resolvedAllMaps, sourceCounts]
+  );
+
   const unresolvedConflictCount = useMemo(() => {
     let count = 0;
-    for (const g of mapTree) {
-      for (const m of g.maps) {
-        if (hasUnresolvedMapConflict(m)) count += 1;
-      }
+    for (const m of unfilteredMapsList) {
+      if (hasUnresolvedMapConflict(m)) count += 1;
     }
     return count;
-  }, [mapTree]);
+  }, [unfilteredMapsList]);
 
   const staleStampCount = useMemo(() => {
     let count = 0;
-    for (const g of mapTree) {
-      for (const m of g.maps) {
-        if (m.verification_stamp?.stale) count += 1;
-      }
+    for (const m of unfilteredMapsList) {
+      if (m.verification_stamp?.stale) count += 1;
     }
     return count;
-  }, [mapTree]);
+  }, [unfilteredMapsList]);
 
   useEffect(() => {
-    if (sourceFilter !== 'all' && sourceCounts[sourceFilter] === 0 && statusFilter === 'all' && !modifiedOnly) {
+    if (
+      sourceFilter !== 'all' &&
+      unfilteredSourceCounts[sourceFilter] === 0 &&
+      effectiveQuery.trim().length === 0 &&
+      statusFilter === 'all' &&
+      !modifiedOnly
+    ) {
       setSourceFilter('all');
     }
-  }, [sourceFilter, sourceCounts, statusFilter, modifiedOnly, setSourceFilter]);
+  }, [sourceFilter, unfilteredSourceCounts, effectiveQuery, statusFilter, modifiedOnly, setSourceFilter]);
 
   const folderSignature = useMemo(
     () => folderTree.map((f) => f.path).join('|'),
@@ -747,9 +798,19 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
 
   const totalFlatHeight = visibleRows.length * VIRTUAL_ROW_HEIGHT;
   const effectiveViewport = viewportHeight > 0 ? viewportHeight : 520;
+  const maxScrollTop = Math.max(0, totalFlatHeight - effectiveViewport);
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+  useEffect(() => {
+    if (scrollTop > maxScrollTop) {
+      setScrollTop(maxScrollTop);
+      if (scrollContainerRef.current) {
+        scrollContainerRef.current.scrollTop = maxScrollTop;
+      }
+    }
+  }, [scrollTop, maxScrollTop]);
   const shouldVirtualize = viewportHeight > 0 || visibleRows.length > 60;
   const startIndex = shouldVirtualize
-    ? Math.max(0, Math.floor(scrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN)
+    ? Math.max(0, Math.floor(clampedScrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN)
     : 0;
   const visibleCapacity = Math.ceil(effectiveViewport / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
   const endIndex = shouldVirtualize
@@ -1037,7 +1098,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           onClose={() => setFiltersOpen(false)}
           sourceFilter={sourceFilter}
           onChangeSource={setSourceFilter}
-          sourceCounts={sourceCounts}
+          sourceCounts={unfilteredSourceCounts}
           paramTypeFilter={paramTypeFilter}
           onChangeParamType={setParamTypeFilter}
           typeCounts={typeCounts}
@@ -1055,8 +1116,8 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
 
       {(potentialMaps.length > 0 ||
         (hasRom && mapsCount > 0) ||
-        (sourceFilter === 'definition' && sourceCounts.definition > 0 && onUnloadDefinitions) ||
-        (sourceFilter === 'blind_scan' && sourceCounts.blind_scan > 0 && onClearBlindMaps)) && (
+        (unfilteredSourceCounts.definition > 0 && onUnloadDefinitions) ||
+        (unfilteredSourceCounts.blind_scan > 0 && onClearBlindMaps)) && (
         <div className="shrink-0 space-y-1.5 border-b border-kiviBorder/40 px-2.5 py-2">
           {potentialMaps.length > 0 && (
             <div
@@ -1152,9 +1213,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                   >
                     {verificationVerdict ? 'Re-verify' : 'Verify'}
                   </button>
-                  {sourceFilter === 'definition' &&
-                    sourceCounts.definition > 0 &&
-                    onUnloadDefinitions && (
+                  {unfilteredSourceCounts.definition > 0 && onUnloadDefinitions && (
                       <button
                         type="button"
                         data-testid="btn-unload-definitions"
@@ -1165,9 +1224,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                         Unload
                       </button>
                     )}
-                  {sourceFilter === 'blind_scan' &&
-                    sourceCounts.blind_scan > 0 &&
-                    onClearBlindMaps && (
+                  {unfilteredSourceCounts.blind_scan > 0 && onClearBlindMaps && (
                       <button
                         type="button"
                         data-testid="btn-clear-blind-maps"
@@ -1207,12 +1264,11 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           )}
 
           {(!hasRom || mapsCount === 0) &&
-            sourceFilter === 'definition' &&
-            sourceCounts.definition > 0 &&
+            unfilteredSourceCounts.definition > 0 &&
             onUnloadDefinitions && (
               <div className="flex items-center justify-between gap-2 rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-[11px]">
                 <span className="truncate font-semibold text-kiviInk">
-                  Definition Lens ({sourceCounts.definition})
+                  Definition Lens ({unfilteredSourceCounts.definition})
                 </span>
                 <button
                   type="button"
@@ -1288,6 +1344,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                   verificationVerdict={verificationVerdict}
                   romData={romData}
                   originalRomData={originalRomData}
+                  desktopClusters={desktopClusters}
                   onToggleSection={toggleSection}
                   onToggleFolder={handleToggleFolder}
                   onSelectMap={onSelectMap}
@@ -1311,6 +1368,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
                 verificationVerdict={verificationVerdict}
                 romData={romData}
                 originalRomData={originalRomData}
+                desktopClusters={desktopClusters}
                 onToggleSection={toggleSection}
                 onToggleFolder={handleToggleFolder}
                 onSelectMap={onSelectMap}

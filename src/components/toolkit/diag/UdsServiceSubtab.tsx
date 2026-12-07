@@ -67,6 +67,7 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
   const [activeIoControls, setActiveIoControls] = useState<
     Array<{ did: number; txCanId: number; startedAt: number }>
   >([]);
+  const [ioLeaseBump, setIoLeaseBump] = useState(0);
   const [ioReturnSecondsLeft, setIoReturnSecondsLeft] = useState<number>(0);
   const activeIoRef = useRef(activeIoControls);
   activeIoRef.current = activeIoControls;
@@ -100,21 +101,22 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
       setIoReturnSecondsLeft(0);
       return;
     }
-    setIoReturnSecondsLeft(30);
+    let remaining = 30;
+    setIoReturnSecondsLeft(remaining);
     const interval = window.setInterval(() => {
-      setIoReturnSecondsLeft((prev) => {
-        if (prev <= 1) {
-          window.clearInterval(interval);
-          void returnAllActiveIoControls('30s auto-return lease elapsed');
-          return 0;
-        }
-        return prev - 1;
-      });
+      remaining -= 1;
+      if (remaining <= 0) {
+        window.clearInterval(interval);
+        setIoReturnSecondsLeft(0);
+        void returnAllActiveIoControls('30s auto-return lease elapsed');
+        return;
+      }
+      setIoReturnSecondsLeft(remaining);
     }, 1000);
     return () => {
       window.clearInterval(interval);
     };
-  }, [activeIoControls.length, returnAllActiveIoControls]);
+  }, [activeIoControls.length, ioLeaseBump, returnAllActiveIoControls]);
 
   useEffect(() => {
     const onPageHide = () => {
@@ -133,10 +135,15 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
 
   useEffect(() => {
     if (prevHasDeviceRef.current && !hasDevice && activeIoRef.current.length > 0) {
-      void returnAllActiveIoControls('transport disconnected');
+      setActiveIoControls([]);
+      setIoReturnSecondsLeft(0);
+      onLog(
+        'warn',
+        'Transport disconnected with active 0x2F IO controls; cleared local lease tracker (reconnect and verify actuator state).'
+      );
     }
     prevHasDeviceRef.current = hasDevice;
-  }, [hasDevice, returnAllActiveIoControls]);
+  }, [hasDevice, onLog]);
 
   useEffect(() => {
     if (prevTxCanIdRef.current !== txCanId && activeIoRef.current.length > 0) {
@@ -230,6 +237,7 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
             next.push({ did, txCanId, startedAt: Date.now() });
             return next;
           });
+          setIoLeaseBump((n) => n + 1);
         } else if (param === 0) {
           setActiveIoControls((prev) =>
             prev.filter((item) => !(item.did === did && item.txCanId === txCanId))
@@ -356,6 +364,13 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
             onChange={(e) => setRoutineIdInput(e.target.value)}
             className="rounded border border-kiviBorder/70 bg-kiviSurface px-2 py-1 font-sans text-[11px] text-kiviInk focus-visible:ring-2 focus-visible:ring-kiviAccent"
           >
+            {!ROUTINE_PRESETS.some(
+              (p) => p.idHex.toLowerCase() === routineIdInput.trim().toLowerCase()
+            ) && (
+              <option value={routineIdInput}>
+                Custom ({routineIdInput.trim() || 'empty'})
+              </option>
+            )}
             {ROUTINE_PRESETS.map((p) => (
               <option key={p.idHex} value={p.idHex}>
                 {p.label}

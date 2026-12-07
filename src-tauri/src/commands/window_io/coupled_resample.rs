@@ -404,6 +404,7 @@ pub fn patch_map_axis_and_resample_inner(
         applied_cells,
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 
@@ -445,6 +446,7 @@ pub fn patch_coupled_map_cells_inner(
             applied_cells: 0,
             changed_bytes: 0,
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
@@ -593,16 +595,18 @@ pub fn patch_coupled_map_cells_inner(
         applied_cells,
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 
 
-pub fn copy_map_cells_from_document_inner(
+pub fn copy_map_cells_from_document_checked_inner(
     source_doc_id: &str,
     source_map: &MapDef,
     target_map: &MapDef,
     cells: Option<&[(usize, usize)]>,
     label: Option<&str>,
+    expected_doc_id: Option<&str>,
     state: &AppState,
 ) -> Result<PatchCommitOutcome, String> {
     crate::commands::rom::ensure_writable_map(target_map)?;
@@ -614,6 +618,7 @@ pub fn copy_map_cells_from_document_inner(
     }
 
     let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
+    docs_guard.check_expected_active(expected_doc_id)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
     let base_offset = base_offset_from_xdf(state)?;
@@ -677,6 +682,7 @@ pub fn copy_map_cells_from_document_inner(
                 applied_cells: 0,
                 changed_bytes: 0,
                 undo: undo_guard.status(),
+                rom_revision: state.revisions().rom_revision,
             });
         }
         None => {
@@ -759,6 +765,26 @@ pub fn copy_map_cells_from_document_inner(
         applied_cells: coords.len(),
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
+}
+
+pub fn copy_map_cells_from_document_inner(
+    source_doc_id: &str,
+    source_map: &MapDef,
+    target_map: &MapDef,
+    cells: Option<&[(usize, usize)]>,
+    label: Option<&str>,
+    state: &AppState,
+) -> Result<PatchCommitOutcome, String> {
+    copy_map_cells_from_document_checked_inner(
+        source_doc_id,
+        source_map,
+        target_map,
+        cells,
+        label,
+        None,
+        state,
+    )
 }
 

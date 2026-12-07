@@ -8,6 +8,7 @@ import {
   resolveStoreRomShaCandidates,
 } from '../../../lib/blindReviewModel';
 import { isAcceptedClassification } from '../../../lib/ruleMatchingContract';
+import { useBlindScanStore } from '../../../stores/useBlindScanStore';
 import { useMapStore } from '../../../stores/useMapStore';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../../common/EvidenceProvenanceDrawer';
 import { useFloatingWindowContext } from '../../layout/FloatingWindow';
@@ -73,7 +74,17 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   const compactMode = forceCompact ?? (isCompact || windowWidth < 760);
   const executionMode = useMapStore((s) => s.executionMode);
   const romData = useMapStore((s) => s.romData);
+  const romSize = useMapStore((s) => s.romSize);
+  const romRevision = useMapStore((s) => s.romRevision);
+  const activeDocId = useMapStore((s) => s.activeDocId);
   const originalRomData = useMapStore((s) => s.originalRomData);
+  const scanSnapshotRev = useBlindScanStore((s) => s.snapshotRev);
+  const isReportRevisionStale =
+    blindV3Report !== null &&
+    (blindV3Report.is_stale ||
+      (scanSnapshotRev !== null
+        ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
+        : blindV3Report.rom_revision !== romRevision));
   const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
   const hashes = useMapStore((s) => s.hashes);
   const blindReviews = useMapStore((s) => s.blindReviews);
@@ -532,10 +543,11 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
       <div className="min-w-0 space-y-2">
         <BlindDefinitionDraftPanel
           isDesktop={isDesktopApp()}
+          isStale={isReportRevisionStale}
           report={blindV3Report}
           fallbackEntries={blindResults}
           romSha256={romShaCandidates?.[0] ?? ''}
-          romSize={romData?.length ?? 0}
+          romSize={romSize > 0 ? romSize : romData?.length ?? 0}
           onNotice={onInfo}
           onError={onInfo}
           onLoadDraftMaps={(maps) => onAddMaps(maps, true)}

@@ -956,12 +956,13 @@ pub async fn import_files_batch_smart_inner(
                                 }
                                 let sha =
                                     kivi_scanner::confidence_provenance::sha256_hex(&item.bytes);
+                                let is_blind_draft = parsed_draft.is_some();
                                 let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
                                     format!("kivi_json:{}", item.input.file_name),
                                     &item.input.file_name,
-                                    "kivi_json",
+                                    if is_blind_draft { "blind_draft" } else { "kivi_json" },
                                     Some(sha),
-                                    true,
+                                    !is_blind_draft,
                                 );
                                 *maps_guard = super::rom::reconcile_maps_with_source(
                                     maps_guard.clone(),
@@ -1332,11 +1333,12 @@ pub fn port_definitions_across_roms_inner(
         let mem_guard = lock_or_err(&state.memory, "memory")?;
         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        let port_sha = kivi_scanner::workspace_reconcile::compute_maps_content_sha256(&ported_maps);
         let port_meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
             format!("ported:{}", &target_info.sha256[..12.min(target_info.sha256.len())]),
             "Cross-ROM Ported Definitions",
             "ported",
-            Some(target_info.sha256.clone()),
+            Some(port_sha),
             true,
         );
 

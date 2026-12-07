@@ -141,15 +141,30 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
 
   const restoreRectRef = useRef<WindowRect | null>(null);
   const exitTimerRef = useRef<number | null>(null);
+  const activePointerCleanupRef = useRef<(() => void) | null>(null);
   const prevOpenRef = useRef(false);
   const rectRef = useRef(rect);
   rectRef.current = rect;
+  const defaultWidthRef = useRef(defaultWidth);
+  defaultWidthRef.current = defaultWidth;
+  const defaultHeightRef = useRef(defaultHeight);
+  defaultHeightRef.current = defaultHeight;
+  const minWidthRef = useRef(minWidth);
+  minWidthRef.current = minWidth;
+  const minHeightRef = useRef(minHeight);
+  minHeightRef.current = minHeight;
+  const cascadeIndexRef = useRef(cascadeIndex);
+  cascadeIndexRef.current = cascadeIndex;
+  const dockRef = useRef(dock);
+  dockRef.current = dock;
 
   useEffect(() => {
     return () => {
       if (exitTimerRef.current !== null) {
         window.clearTimeout(exitTimerRef.current);
       }
+      activePointerCleanupRef.current?.();
+      activePointerCleanupRef.current = null;
     };
   }, []);
 
@@ -174,7 +189,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
     setViewportSize({ w: vw, h: vh });
 
     if (!prevOpenRef.current) {
-      const effectiveCascade = cascadeIndex ?? getOpenFloatingWindowCount();
+      const effectiveCascade = cascadeIndexRef.current ?? getOpenFloatingWindowCount();
       setIsMinimized(false);
       setIsMaximized(false);
       restoreRectRef.current = null;
@@ -182,12 +197,12 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         computeInitialRect(
           vw,
           vh,
-          defaultWidth,
-          defaultHeight,
-          minWidth,
-          minHeight,
+          defaultWidthRef.current,
+          defaultHeightRef.current,
+          minWidthRef.current,
+          minHeightRef.current,
           effectiveCascade,
-          dock
+          dockRef.current
         )
       );
     }
@@ -211,17 +226,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
       unsubRestore();
       unregisterFloatingWindow(windowId);
     };
-  }, [
-    standalone,
-    isOpen,
-    windowId,
-    defaultWidth,
-    defaultHeight,
-    minWidth,
-    minHeight,
-    cascadeIndex,
-    dock,
-  ]);
+  }, [standalone, isOpen, windowId]);
 
   const requestClose = useCallback(() => {
     if (exitAction !== 'none') return;
@@ -299,10 +304,13 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         setRect(next);
       };
 
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
+        if (activePointerCleanupRef.current === cleanup) {
+          activePointerCleanupRef.current = null;
+        }
         if (typeof el.releasePointerCapture === 'function') {
           try {
             el.releasePointerCapture(pointerId);
@@ -312,6 +320,10 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         }
       };
 
+      const onUp = () => cleanup();
+
+      activePointerCleanupRef.current?.();
+      activePointerCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);
@@ -342,12 +354,19 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         setRect(next);
       };
 
-      const onUp = () => {
+      const cleanup = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);
+        if (activePointerCleanupRef.current === cleanup) {
+          activePointerCleanupRef.current = null;
+        }
       };
 
+      const onUp = () => cleanup();
+
+      activePointerCleanupRef.current?.();
+      activePointerCleanupRef.current = cleanup;
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
       window.addEventListener('pointercancel', onUp);

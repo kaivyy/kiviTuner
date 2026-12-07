@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef } from 'react';
 import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
-import { focusFloatingWindow } from '../components/layout/floatingWindowModel';
+import { requestRestoreFloatingWindow } from '../components/layout/floatingWindowModel';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import { toggleRightDockPanel, type RightDockPanel } from '../components/workspace/rightDockModel';
 import { isDesktopApp, type DiffRegion } from '../lib/tauriBridge';
@@ -150,7 +150,7 @@ export function useAppWorkspaceNavigation({
       if (mapDef) {
         const detachedId = `map:${mapDef.id}`;
         if (detachedTabs.some((d) => d.id === detachedId)) {
-          focusFloatingWindow(`tab-${detachedId}`);
+          requestRestoreFloatingWindow(`tab-${detachedId}`);
         } else {
           syncMapTab(
             mapDef,
@@ -298,14 +298,18 @@ export function useAppWorkspaceNavigation({
   const xdfPatches = useMapStore((s) => s.xdfPatches);
   const xdfFunctions = useMapStore((s) => s.xdfFunctions);
 
+  const hasEmittedSnapshotRef = useRef(false);
   useEffect(() => {
     if (!isDesktop) return;
-    if (maps.length === 0 && diffRegions.length === 0 && selectedMapId === null) return;
+    if (!hasEmittedSnapshotRef.current && maps.length === 0 && diffRegions.length === 0) {
+      return;
+    }
+    hasEmittedSnapshotRef.current = true;
     const st = useMapStore.getState();
     void emitWorkspaceSyncEvent({
       type: 'workspace-snapshot',
       maps,
-      selectedMapId,
+      selectedMapId: st.selectedMapId,
       diffs: diffRegions,
       xdfMeta: {
         headerMeta: st.xdfHeaderMeta,
@@ -322,7 +326,6 @@ export function useAppWorkspaceNavigation({
   }, [
     isDesktop,
     maps,
-    selectedMapId,
     diffRegions,
     xdfHeaderMeta,
     xdfLookupTables,
@@ -332,7 +335,17 @@ export function useAppWorkspaceNavigation({
     xdfFunctions,
   ]);
 
-  const isRefreshingRemoteRomRef = useRef(false);
+  useEffect(() => {
+    if (!isDesktop || !hasEmittedSnapshotRef.current) return;
+    void emitWorkspaceSyncEvent({
+      type: 'select-map',
+      mapId: selectedMapId ?? '',
+    });
+  }, [isDesktop, selectedMapId]);
+
+  const remoteRefreshCountRef = useRef(0);
+  const diffRegionsRef = useRef(diffRegions);
+  diffRegionsRef.current = diffRegions;
   const prevNavActiveDocRef = useRef<string | null>(activeDocId);
 
   useEffect(() => {
@@ -356,7 +369,7 @@ export function useAppWorkspaceNavigation({
 
   useEffect(() => {
     if (!isDesktop || romRevision === 0) return;
-    if (isRefreshingRemoteRomRef.current) return;
+    if (remoteRefreshCountRef.current > 0) return;
     if (remoteRomSyncRef.current !== null && romRevision <= remoteRomSyncRef.current) {
       return;
     }
@@ -375,7 +388,7 @@ export function useAppWorkspaceNavigation({
           type: 'workspace-snapshot',
           maps: st.maps,
           selectedMapId: st.selectedMapId,
-          diffs: diffRegions,
+          diffs: diffRegionsRef.current,
           xdfMeta: {
             headerMeta: st.xdfHeaderMeta,
             lookupTables: st.xdfLookupTables,
@@ -396,6 +409,10 @@ export function useAppWorkspaceNavigation({
           syncMapTab(target, 'map-table');
         }
       } else if (ev.type === 'select-map') {
+        if (!ev.mapId) {
+          selectMap(null);
+          return;
+        }
         selectMap(ev.mapId);
         const found = useMapStore.getState().maps.find((m) => m.id === ev.mapId);
         if (found) syncMapTab(found, 'map-table');
@@ -410,28 +427,36 @@ export function useAppWorkspaceNavigation({
         setDiffRegions(ev.diffs);
       } else if (ev.type === 'rom-updated') {
         if (isDesktopApp()) {
-          isRefreshingRemoteRomRef.current = true;
+          remoteRefreshCountRef.current += 1;
           void refreshRomSession()
             .then(() => {
               remoteRomSyncRef.current = Math.max(
                 remoteRomSyncRef.current ?? 0,
                 useMapStore.getState().romRevision
               );
+              if (
+                ev.checksumOk !== undefined &&
+                (ev.activeDocId === undefined || useMapStore.getState().activeDocId === ev.activeDocId)
+              ) {
+                useMapStore.getState().setChecksumStatus(ev.checksumOk ? 'valid' : 'invalid');
+              }
             })
             .catch((err) => {
               console.warn('Failed to refresh ROM session from workspace sync:', err);
             })
             .finally(() => {
-              isRefreshingRemoteRomRef.current = false;
+              remoteRefreshCountRef.current = Math.max(0, remoteRefreshCountRef.current - 1);
             });
-        }
-        if (ev.checksumOk !== undefined) {
+        } else if (
+          ev.checksumOk !== undefined &&
+          (ev.activeDocId === undefined || useMapStore.getState().activeDocId === ev.activeDocId)
+        ) {
           useMapStore.getState().setChecksumStatus(ev.checksumOk ? 'valid' : 'invalid');
         }
       }
     });
     return unsub;
-  }, [addMaps, selectMap, syncMapTab, updateMapDef, handleJumpToWaveform, diffRegions, refreshRomSession]);
+  }, [addMaps, selectMap, syncMapTab, updateMapDef, handleJumpToWaveform, refreshRomSession]);
 
   return {
     closeOverlayDrawersIfCompact,

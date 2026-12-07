@@ -70,6 +70,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
 
   const toY = useCallback(
     (val: number) => {
+      if (!Number.isFinite(val)) return padTop + plotH / 2;
       const ratio = (val - minY) / Math.max(1e-9, maxY - minY);
       return padTop + (1 - Math.max(0, Math.min(1, ratio))) * plotH;
     },
@@ -99,16 +100,34 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
 
   const livePath = useMemo(() => {
     if (displayValues.length === 0) return '';
-    return displayValues
-      .map((v, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(idx).toFixed(1)} ${toY(v).toFixed(1)}`)
-      .join(' ');
+    const cmds: string[] = [];
+    let drawing = false;
+    for (let idx = 0; idx < displayValues.length; idx += 1) {
+      const v = displayValues[idx];
+      if (!Number.isFinite(v)) {
+        drawing = false;
+        continue;
+      }
+      cmds.push(`${drawing ? 'L' : 'M'} ${toX(idx).toFixed(1)} ${toY(v).toFixed(1)}`);
+      drawing = true;
+    }
+    return cmds.join(' ');
   }, [displayValues, toX, toY]);
 
   const basePath = useMemo(() => {
     if (!baseValues || baseValues.length === 0) return '';
-    return baseValues
-      .map((v, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(idx).toFixed(1)} ${toY(v).toFixed(1)}`)
-      .join(' ');
+    const cmds: string[] = [];
+    let drawing = false;
+    for (let idx = 0; idx < baseValues.length; idx += 1) {
+      const v = baseValues[idx];
+      if (!Number.isFinite(v)) {
+        drawing = false;
+        continue;
+      }
+      cmds.push(`${drawing ? 'L' : 'M'} ${toX(idx).toFixed(1)} ${toY(v).toFixed(1)}`);
+      drawing = true;
+    }
+    return cmds.join(' ');
   }, [baseValues, toX, toY]);
 
   const activeIdx = dragIndex ?? hoverIndex;
@@ -169,13 +188,19 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
           setDragIndex(null);
           setDragVal(null);
         }}
-        onPointerLeave={() => {
-          if (dragIndex !== null && dragVal !== null && !readOnly) {
-            onPatchPoint?.(dragIndex, dragVal);
-          }
-          setDragIndex(null);
-          setDragVal(null);
+        onPointerLeave={(e) => {
           setHoverIndex(null);
+          if (dragIndex !== null) {
+            const target = e.target as Element | null;
+            if (target && typeof target.hasPointerCapture === 'function' && target.hasPointerCapture(e.pointerId)) {
+              return;
+            }
+            if (dragVal !== null && !readOnly) {
+              onPatchPoint?.(dragIndex, dragVal);
+            }
+            setDragIndex(null);
+            setDragVal(null);
+          }
         }}
       >
         {[0, 0.25, 0.5, 0.75, 1].map((frac) => {
@@ -225,6 +250,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
         )}
 
         {displayValues.map((v, idx) => {
+          if (!Number.isFinite(v)) return null;
           const cx = toX(idx);
           const cy = toY(v);
           const isHot = activeIdx === idx;

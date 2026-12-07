@@ -36,6 +36,8 @@ pub struct PatchCommitOutcome {
     pub applied_cells: usize,
     pub changed_bytes: usize,
     pub undo: UndoStatus,
+    #[serde(default)]
+    pub rom_revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -45,6 +47,8 @@ pub struct UndoRedoOutcome {
     pub changed_offsets: Vec<usize>,
     pub hashes: BinaryHashes,
     pub undo: UndoStatus,
+    #[serde(default)]
+    pub rom_revision: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -135,6 +139,18 @@ pub struct RomDocumentStore {
 }
 
 impl RomDocumentStore {
+    pub fn check_expected_active(&self, expected_doc_id: Option<&str>) -> Result<(), String> {
+        if let Some(exp) = expected_doc_id {
+            if self.active_id.as_deref() != Some(exp) {
+                return Err(format!(
+                    "Stale document write rejected: expected active document '{exp}', actual '{:?}'",
+                    self.active_id
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn alloc_doc_id(&mut self) -> String {
         self.next_seq += 1;
         format!("rom-{}", self.next_seq)

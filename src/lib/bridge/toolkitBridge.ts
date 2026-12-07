@@ -1,6 +1,22 @@
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktopApp, isMissingTauriHandlerError } from './romBridge.ts';
 
+async function invokeToolkitDesktopOrNull<T>(
+  label: string,
+  fn: () => Promise<T>
+): Promise<T | null> {
+  if (!isDesktopApp()) return null;
+  try {
+    return await fn();
+  } catch (err) {
+    console.warn(`Tauri ${label} IPC error:`, err);
+    if (!isMissingTauriHandlerError(err)) {
+      throw err instanceof Error ? err : new Error(String(err));
+    }
+    return null;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Wave 8: engineering toolkit
 // ---------------------------------------------------------------------------
@@ -106,14 +122,9 @@ export interface CompressorResult {
 export async function bridgeComputeFuelPulse(
   req: FuelPulseRequest
 ): Promise<FuelPulseResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<FuelPulseResult>('compute_fuel_pulse', { req });
-    } catch (err) {
-      console.warn('Tauri compute_fuel_pulse IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_fuel_pulse', () =>
+    invoke<FuelPulseResult>('compute_fuel_pulse', { req })
+  );
 }
 
 /** Estimates air mass and charge temperature for one cylinder. */
@@ -126,22 +137,17 @@ export async function bridgeComputeAirMass(
   ectC: number,
   rpm: number
 ): Promise<AirMassResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<AirMassResult>('compute_air_mass', {
-        displacementCc,
-        cylinders,
-        mapKpa,
-        veRatio,
-        iatC,
-        ectC,
-        rpm,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_air_mass IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_air_mass', () =>
+    invoke<AirMassResult>('compute_air_mass', {
+      displacementCc,
+      cylinders,
+      mapKpa,
+      veRatio,
+      iatC,
+      ectC,
+      rpm,
+    })
+  );
 }
 
 /** Computes commanded spark timing with knock retard applied. */
@@ -151,19 +157,14 @@ export async function bridgeComputeSparkTiming(
   iatCorrection: number,
   knockRetardDeg: number
 ): Promise<SparkTimingResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<SparkTimingResult>('compute_spark_timing', {
-        baseBtdc,
-        ectCorrection,
-        iatCorrection,
-        knockRetardDeg,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_spark_timing IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_spark_timing', () =>
+    invoke<SparkTimingResult>('compute_spark_timing', {
+      baseBtdc,
+      ectCorrection,
+      iatCorrection,
+      knockRetardDeg,
+    })
+  );
 }
 
 /**
@@ -175,14 +176,9 @@ export async function bridgeComputeSparkTiming(
 export async function bridgeDescribeFlashTargetView(
   chipId: number
 ): Promise<FlashTargetView | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<FlashTargetView>('describe_flash_target_view', { chipId });
-    } catch (err) {
-      console.warn('Tauri describe_flash_target_view IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('describe_flash_target_view', () =>
+    invoke<FlashTargetView>('describe_flash_target_view', { chipId })
+  );
 }
 
 /** Builds a hit histogram from operating points. */
@@ -191,18 +187,13 @@ export async function bridgeComputeHistogram(
   colAxis: number[],
   points: Array<[number, number]>
 ): Promise<HistogramResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<HistogramResult>('compute_histogram', {
-        rowAxis,
-        colAxis,
-        points,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_histogram IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_histogram', () =>
+    invoke<HistogramResult>('compute_histogram', {
+      rowAxis,
+      colAxis,
+      points,
+    })
+  );
 }
 
 /** Computes the torque structure for an operating point. */
@@ -214,21 +205,16 @@ export async function bridgeComputeTorque(
   accessoryLoadNm: number,
   targetTorqueNm: number
 ): Promise<TorqueResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<TorqueResult>('compute_torque', {
-        pedalPercent,
-        rpm,
-        mapKpa,
-        ectC,
-        accessoryLoadNm,
-        targetTorqueNm,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_torque IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_torque', () =>
+    invoke<TorqueResult>('compute_torque', {
+      pedalPercent,
+      rpm,
+      mapKpa,
+      ectC,
+      accessoryLoadNm,
+      targetTorqueNm,
+    })
+  );
 }
 
 /** Decodes a raw sensor reading into engineering units. */
@@ -236,28 +222,18 @@ export async function bridgeDecodeSensor(
   kind: string,
   raw: number
 ): Promise<SensorDecodeResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<SensorDecodeResult>('decode_sensor', { kind, raw });
-    } catch (err) {
-      console.warn('Tauri decode_sensor IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('decode_sensor', () =>
+    invoke<SensorDecodeResult>('decode_sensor', { kind, raw })
+  );
 }
 
 /** Computes flex-fuel blend properties for an ethanol percentage. */
 export async function bridgeComputeBlend(
   ethanolPercent: number
 ): Promise<BlendResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<BlendResult>('compute_blend', { ethanolPercent });
-    } catch (err) {
-      console.warn('Tauri compute_blend IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_blend', () =>
+    invoke<BlendResult>('compute_blend', { ethanolPercent })
+  );
 }
 
 /** Computes compressor discharge, intercooler outlet, and EGT. */
@@ -270,22 +246,17 @@ export async function bridgeComputeCompressor(
   lambda: number,
   sparkRetardDeg: number
 ): Promise<CompressorResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<CompressorResult>('compute_compressor', {
-        tInC,
-        pressureRatio,
-        isentropicEfficiency,
-        intercoolerEfficiency,
-        ambientC,
-        lambda,
-        sparkRetardDeg,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_compressor IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_compressor', () =>
+    invoke<CompressorResult>('compute_compressor', {
+      tInC,
+      pressureRatio,
+      isentropicEfficiency,
+      intercoolerEfficiency,
+      ambientC,
+      lambda,
+      sparkRetardDeg,
+    })
+  );
 }
 
 /** A parsed diagnostic trouble code. */
@@ -297,14 +268,9 @@ export interface DtcView {
 
 /** Parses and normalises a 5-character DTC. */
 export async function bridgeParseDtc(text: string): Promise<DtcView | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<DtcView>('parse_dtc', { text });
-    } catch (err) {
-      console.warn('Tauri parse_dtc IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('parse_dtc', () =>
+    invoke<DtcView>('parse_dtc', { text })
+  );
 }
 
 /**
@@ -316,18 +282,13 @@ export async function bridgePatchDtcDisable(
   rom: Uint8Array,
   switchAddress: number
 ): Promise<Uint8Array | null> {
-  if (isDesktopApp()) {
-    try {
-      const bytes = await invoke<number[]>('patch_dtc_disable', {
-        rom: Array.from(rom),
-        switchAddress,
-      });
-      return new Uint8Array(bytes);
-    } catch (err) {
-      console.warn('Tauri patch_dtc_disable IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('patch_dtc_disable', async () => {
+    const bytes = await invoke<number[]>('patch_dtc_disable', {
+      rom: Array.from(rom),
+      switchAddress,
+    });
+    return new Uint8Array(bytes);
+  });
 }
 
 /** Result of a transient-state evaluation (DFCO, anti-stall, MAF). */
@@ -351,21 +312,16 @@ export async function bridgeComputeTransient(
   targetIdleRpm: number,
   mafVolts: number
 ): Promise<TransientResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<TransientResult>('compute_transient', {
-        rpm,
-        tpsPct,
-        speedKph,
-        ectC,
-        targetIdleRpm,
-        mafVolts,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_transient IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_transient', () =>
+    invoke<TransientResult>('compute_transient', {
+      rpm,
+      tpsPct,
+      speedKph,
+      ectC,
+      targetIdleRpm,
+      mafVolts,
+    })
+  );
 }
 
 /** Rescales a pulse width for a different injector flow rate. */
@@ -376,20 +332,15 @@ export async function bridgeRescaleInjector(
   flowNewCc: number,
   deadNewMs: number
 ): Promise<RescaleResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<RescaleResult>('rescale_injector', {
-        pwOldMs,
-        deadOldMs,
-        flowOldCc,
-        flowNewCc,
-        deadNewMs,
-      });
-    } catch (err) {
-      console.warn('Tauri rescale_injector IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('rescale_injector', () =>
+    invoke<RescaleResult>('rescale_injector', {
+      pwOldMs,
+      deadOldMs,
+      flowOldCc,
+      flowNewCc,
+      deadNewMs,
+    })
+  );
 }
 
 /** Resamples a 1D curve onto a new axis. */
@@ -398,14 +349,9 @@ export async function bridgeResampleAxis(
   oldValues: number[],
   newAxis: number[]
 ): Promise<number[] | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<number[]>('resample_axis', { oldAxis, oldValues, newAxis });
-    } catch (err) {
-      console.warn('Tauri resample_axis IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('resample_axis', () =>
+    invoke<number[]>('resample_axis', { oldAxis, oldValues, newAxis })
+  );
 }
 
 /** Result of a compressible throttle-flow calculation. */
@@ -423,19 +369,14 @@ export async function bridgeComputeThrottleFlow(
   ambientK: number,
   manifoldPa: number
 ): Promise<ThrottleFlowResult | null> {
-  if (isDesktopApp()) {
-    try {
-      return await invoke<ThrottleFlowResult>('compute_throttle_flow', {
-        effectiveAreaM2,
-        ambientPa,
-        ambientK,
-        manifoldPa,
-      });
-    } catch (err) {
-      console.warn('Tauri compute_throttle_flow IPC error:', err);
-    }
-  }
-  return null;
+  return invokeToolkitDesktopOrNull('compute_throttle_flow', () =>
+    invoke<ThrottleFlowResult>('compute_throttle_flow', {
+      effectiveAreaM2,
+      ambientPa,
+      ambientK,
+      manifoldPa,
+    })
+  );
 }
 
 export interface ZHistogramCell {

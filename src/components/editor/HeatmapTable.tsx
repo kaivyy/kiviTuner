@@ -29,7 +29,6 @@ import {
 import { effectiveAxisProvenance } from '../../lib/xdf/xdfHelpers';
 import { isAxisRomWithinBounds } from '../../lib/matrixRom';
 import { getLinkedSlavesForMaster } from '../../lib/coupledMaps';
-import { createZHistogramState } from '../../lib/telemetryHistogram';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
 import { useMapStore } from '../../stores/useMapStore';
 import { useTelemetryStore } from '../../stores/useTelemetryStore';
@@ -178,6 +177,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   const activeCorrelation = useCorrelationStore((s) => s.activeCorrelation);
   const targetTableId = useCorrelationStore((s) => s.targetTableId);
   const workspaceRomLoaded = useMapStore((s) => s.romLoaded);
+  const activeDocId = useMapStore((s) => s.activeDocId);
   const coupledLinks = useMapStore((s) => s.coupledLinks);
   const workspaceMaps = useMapStore((s) => s.maps);
   const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
@@ -295,13 +295,13 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     previewRequestRef.current += 1;
     setSyncConfirmed(false);
     setPendingSyncAction(null);
-  }, [tableId]);
+  }, [tableId, activeDocId]);
 
   useEffect(() => {
     checksumRequestRef.current += 1;
     setChecksumState(null);
     setChecksumPending(false);
-  }, [checksumRom, workspaceRomLoaded, tableId]);
+  }, [checksumRom, workspaceRomLoaded, tableId, activeDocId]);
 
   const [interpX, setInterpX] = useState<string>('');
   const [interpY, setInterpY] = useState<string>('');
@@ -320,7 +320,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     setAnchorCell(null);
     setCursorCell(null);
     setSelection(null);
-  }, [tableId, setSelection]);
+  }, [tableId, activeDocId, setSelection]);
 
   const [editingCell, setEditingCell] = useState<{ r: number; c: number; value: string } | null>(null);
   const [isPercentModalOpen, setIsPercentModalOpen] = useState<boolean>(false);
@@ -456,8 +456,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     histogramChannel,
     setHistogramChannel,
     histogramState,
-    setHistogramState,
-    lastHistHistoryRef,
+    clearHistogram,
   } = useHeatmapTelemetryHistogram({
     tableId,
     numRows,
@@ -798,6 +797,13 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   const [tableViewportH, setTableViewportH] = useState(500);
 
   useEffect(() => {
+    setTableScrollTop(0);
+    if (tableScrollRef.current) {
+      tableScrollRef.current.scrollTop = 0;
+    }
+  }, [tableId, viewTransposed, activeDocId]);
+
+  useEffect(() => {
     const el = tableScrollRef.current;
     if (!el) return;
     const syncH = () => {
@@ -897,10 +903,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         histogramTotalSamples={histogramState.totalSamples}
         onChangeHistogramMode={setHistogramMode}
         onChangeHistogramChannel={setHistogramChannel}
-        onClearHistogram={() => {
-          setHistogramState(createZHistogramState(numRows, numCols));
-          lastHistHistoryRef.current = telemetryHistory.length;
-        }}
+        onClearHistogram={clearHistogram}
         stepSize={activeStepSize}
         stepMode={stepMode}
         canUseLsbStep={canUseLsbStep}

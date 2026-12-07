@@ -184,9 +184,15 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
 
   useEffect(() => {
     opSeqRef.current += 1;
-    syncBlindRomContext(activeDocId, syncedRomSize, romRevision, hasRom);
+    setBusy(false);
+    setChecksumMatches([]);
+    setSimHits([]);
     setBannerState(null);
     setInfoMessage(null);
+  }, [activeDocId]);
+
+  useEffect(() => {
+    syncBlindRomContext(activeDocId, syncedRomSize, romRevision, hasRom);
   }, [activeDocId, romRevision, syncedRomSize, hasRom, syncBlindRomContext]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
@@ -411,7 +417,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
     setInfoMessage(null);
     try {
       if (!rom && romLoaded) {
-        const res = await bridgeApplyXdfPatchWorkspace(patch, revert);
+        const res = await bridgeApplyXdfPatchWorkspace(patch, revert, expectedDoc);
         if (seq !== opSeqRef.current || romEpochRef.current.activeDocId !== expectedDoc) return;
         if (!res) {
           setBannerState({ kind: 'no-backend', message: 'Requires the kiviTuner desktop application.' });
@@ -538,18 +544,24 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
     algorithmId: string,
     mode: 'UpdateChecksum' | 'CompensateKeepCrc'
   ) => {
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
       if (!rom && romLoaded) {
-        const wsRes = await bridgeRepairChecksumWorkspace(algorithmId, mode);
+        const wsRes = await bridgeRepairChecksumWorkspace(algorithmId, mode, expectedDoc);
+        if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
         if (!wsRes) {
           setBannerState({ kind: 'no-backend', message: 'Requires the kiviTuner desktop application.' });
           return;
         }
         await refreshRomSession();
-        useMapStore.getState().setChecksumStatus(wsRes.match_info.all_ok ? 'valid' : 'invalid');
+        if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
+        if (useMapStore.getState().hashes?.sha256 === wsRes.sha256) {
+          useMapStore.getState().setChecksumStatus(wsRes.match_info.all_ok ? 'valid' : 'invalid');
+        }
         setChecksumMatches((prev) =>
           prev.map((m) => (m.algorithm_id === algorithmId ? wsRes.match_info : m))
         );
@@ -561,9 +573,11 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         return;
       }
       const res = await runRepairChecksum(rom, algorithmId, mode);
+      if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         await onRomUpdated(new Uint8Array(res.data.rom), res.data.match_info.all_ok);
+        if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
         setChecksumMatches((prev) =>
           prev.map((m) => (m.algorithm_id === algorithmId ? res.data.match_info : m))
         );
@@ -574,9 +588,11 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         );
       }
     } catch (err) {
-      setBannerState({ kind: 'error', message: String(err) });
+      if (seq === opSeqRef.current && useMapStore.getState().activeDocId === expectedDoc) {
+        setBannerState({ kind: 'error', message: String(err) });
+      }
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -596,18 +612,27 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         : editOpKind === 'ScalePercent'
         ? { ScalePercent: v }
         : { ClampRange: { min, max } };
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
     try {
       const res = await runSelectionEdit(activeMatrix, currentSelectionBox(), op);
+      if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         await onMatrixUpdated(selectedMap, res.data);
-        setInfoMessage(`Applied ${editOpKind} to selected cells of ${selectedMap.name}.`);
+        if (seq === opSeqRef.current && useMapStore.getState().activeDocId === expectedDoc) {
+          setInfoMessage(`Applied ${editOpKind} to selected cells of ${selectedMap.name}.`);
+        }
+      }
+    } catch (err) {
+      if (seq === opSeqRef.current && useMapStore.getState().activeDocId === expectedDoc) {
+        setBannerState({ kind: 'error', message: String(err) });
       }
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -616,6 +641,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
       setBannerState({ kind: 'error', message: 'Select a map in the sidebar first.' });
       return;
     }
+    const seq = ++opSeqRef.current;
+    const expectedDoc = activeDocId;
     setBusy(true);
     setBannerState(null);
     setInfoMessage(null);
@@ -626,17 +653,24 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         allow_extrapolation: allowExtrapolation,
         fallback_all_sides: true,
       });
+      if (seq !== opSeqRef.current || useMapStore.getState().activeDocId !== expectedDoc) return;
       setBannerState(res);
       if (res.kind === 'ok') {
         await onMatrixUpdated(selectedMap, res.data.matrix);
-        setInfoMessage(
-          `Interpolated (${res.data.applied_mode}, ${res.data.applied_axes}${
-            res.data.used_extrapolation ? ', extrapolated' : ''
-          }).`
-        );
+        if (seq === opSeqRef.current && useMapStore.getState().activeDocId === expectedDoc) {
+          setInfoMessage(
+            `Interpolated (${res.data.applied_mode}, ${res.data.applied_axes}${
+              res.data.used_extrapolation ? ', extrapolated' : ''
+            }).`
+          );
+        }
+      }
+    } catch (err) {
+      if (seq === opSeqRef.current && useMapStore.getState().activeDocId === expectedDoc) {
+        setBannerState({ kind: 'error', message: String(err) });
       }
     } finally {
-      setBusy(false);
+      if (seq === opSeqRef.current) setBusy(false);
     }
   };
 
@@ -784,6 +818,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
               simCols={simCols}
               simBits={simBits}
               simLittleEndian={simLittleEndian}
+              simSigned={simSigned}
               minPearsonR={minPearsonR}
               maxNrmse={maxNrmse}
               targetRomName={targetRomName}

@@ -28,17 +28,25 @@ export interface ImportedKiviProjectResult {
 }
 
 export async function bridgeProjectCommitSnapshot(
-  message: string
+  message: string,
+  expectedDocId?: string | null
 ): Promise<ProjectSnapshotResult | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<ProjectSnapshotResult>('project_commit_snapshot', { message });
+  return await invoke<ProjectSnapshotResult>('project_commit_snapshot', {
+    message,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
+  });
 }
 
 export async function bridgeProjectCheckoutSnapshot(
-  commitId: number
+  commitId: number,
+  expectedDocId?: string | null
 ): Promise<ProjectCheckoutResult | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<ProjectCheckoutResult>('project_checkout_snapshot', { commitId });
+  return await invoke<ProjectCheckoutResult>('project_checkout_snapshot', {
+    commitId,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
+  });
 }
 
 export async function bridgeExportKiviProjectBundle(
@@ -91,10 +99,14 @@ export async function bridgeListSavepoints(): Promise<SavepointMeta[] | null> {
 }
 
 export async function bridgeRestoreSavepoint(
-  id: string
+  id: string,
+  expectedDocId?: string | null
 ): Promise<RestoreSavepointResult | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<RestoreSavepointResult>('restore_savepoint_cmd', { id });
+  return await invoke<RestoreSavepointResult>('restore_savepoint_cmd', {
+    id,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
+  });
 }
 
 export async function bridgeSetMapAnnotation(

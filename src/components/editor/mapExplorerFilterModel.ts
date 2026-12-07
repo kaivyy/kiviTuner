@@ -180,7 +180,7 @@ export function matchesMapExplorerFilters(
   }
   const trimmedQuery = filterState.query.trim();
   if (trimmedQuery.length > 0) {
-    const pred = ctx.queryPredicate ?? buildMapDefSearchPredicate(trimmedQuery);
+    const pred = ctx.queryPredicate ?? buildMapDefSearchPredicate(trimmedQuery, filterState.mode);
     if (!pred(map)) return false;
   }
   return true;
@@ -192,7 +192,8 @@ export function filterMapsWithExplorerState(
   ctx: Omit<MapFilterMatchContext, 'queryPredicate'> = {}
 ): MapDef[] {
   const trimmed = filterState.query.trim();
-  const queryPredicate = trimmed.length > 0 ? buildMapDefSearchPredicate(trimmed) : undefined;
+  const queryPredicate =
+    trimmed.length > 0 ? buildMapDefSearchPredicate(trimmed, filterState.mode) : undefined;
   const fullCtx: MapFilterMatchContext = { ...ctx, queryPredicate };
   return maps.filter((m) => matchesMapExplorerFilters(m, filterState, fullCtx));
 }

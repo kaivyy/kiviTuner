@@ -217,26 +217,34 @@ pub fn diag_uds_return_all_io_controls_inner(
         return Ok(Vec::new());
     }
     let mut outcomes = Vec::with_capacity(active.len());
-    let mut remaining = Vec::new();
-    let res = state.with_attached_device(|dev| {
+    let mut failed: Vec<(u32, u16, String)> = Vec::new();
+    let dev_res = state.with_attached_device(|dev| {
         for &(tx_id, did) in &active {
             match uds_io_control(dev, tx_id, did, 0x00, &[]) {
                 Ok(out) => outcomes.push(out),
-                Err(e) => {
-                    remaining.push((tx_id, did));
-                    if remaining.len() == 1 {
-                        return Err(e.to_string());
-                    }
-                }
+                Err(e) => failed.push((tx_id, did, e.to_string())),
             }
         }
         Ok(())
     });
-    if let Err(err) = res {
-        for (tx_id, did) in remaining {
+    if let Err(err) = dev_res {
+        for (tx_id, did) in active {
             state.record_active_io_control(tx_id, did);
         }
         return Err(err);
+    }
+    if !failed.is_empty() {
+        let mut details = Vec::with_capacity(failed.len());
+        for (tx_id, did, msg) in failed {
+            state.record_active_io_control(tx_id, did);
+            details.push(format!("0x{:X}/0x{:04X}: {}", tx_id, did, msg));
+        }
+        return Err(format!(
+            "Failed returning {} of {} active 0x2F IO control(s) ({})",
+            details.len(),
+            active.len(),
+            details.join("; ")
+        ));
     }
     Ok(outcomes)
 }
@@ -863,5 +871,40 @@ mod tests {
 
         // Second call is an idempotent empty list once all tracked overrides were returned.
         assert!(diag_uds_return_all_io_controls_inner(&state).unwrap().is_empty());
+    }
+
+    #[test]
+    fn uds_return_all_io_controls_preserves_pairs_when_detached_or_partially_failed() {
+        let state = attach_scripted_elm(vec![
+            reply(vec![0x6F, 0x12, 0x34, 0x03]),
+            reply(vec![0x6F, 0x56, 0x78, 0x03]),
+            // Return attempt 1: first succeeds, second returns NRC 0x22 (conditions not correct)
+            reply(vec![0x6F, 0x12, 0x34, 0x00]),
+            reply(vec![0x7F, 0x2F, 0x22]),
+            // Return attempt 2 after fixing failure: only failed DID 0x5678 remains!
+            reply(vec![0x6F, 0x56, 0x78, 0x00]),
+        ]);
+
+        diag_uds_io_control_inner(Some(0x7E0), 0x1234, 0x03, Some(vec![0x01]), &state)
+            .expect("start 0x1234");
+        diag_uds_io_control_inner(Some(0x7E0), 0x5678, 0x03, Some(vec![0x02]), &state)
+            .expect("start 0x5678");
+
+        let partial_err = diag_uds_return_all_io_controls_inner(&state)
+            .expect_err("partial failure should surface failed DID");
+        assert!(partial_err.contains("0x5678"), "got: {partial_err}");
+
+        let retry = diag_uds_return_all_io_controls_inner(&state)
+            .expect("retry returns remaining failed DID only");
+        assert_eq!(retry.len(), 1);
+        assert_eq!(retry[0].did, 0x5678);
+
+        assert!(diag_uds_return_all_io_controls_inner(&state).unwrap().is_empty());
+
+        // Also verify detached device keeps active IO controls tracked for reconnect.
+        let detached = FlashEngineState::default();
+        detached.record_active_io_control(0x7E0, 0xABCD);
+        assert!(diag_uds_return_all_io_controls_inner(&detached).is_err());
+        assert_eq!(detached.take_active_io_controls(), vec![(0x7E0, 0xABCD)]);
     }
 }

@@ -383,9 +383,25 @@ pub fn search_rom_masked_pattern_inner(
     })
 }
 
+pub fn with_expected_doc_guard<T>(
+    state: &AppState,
+    expected_doc_id: Option<&str>,
+    f: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let _docs_guard = if expected_doc_id.is_some() {
+        let g = crate::commands::lock_or_err(&state.documents, "documents")?;
+        g.check_expected_active(expected_doc_id)?;
+        Some(g)
+    } else {
+        None
+    };
+    f()
+}
+
 pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -398,10 +414,10 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
             changed_offsets: Vec::new(),
             hashes: mem.hashes().clone(),
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
-    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let changed_ranges = undo_guard.next_undo_ranges();
     let outcome = undo_guard.undo(mem).map_err(|e| e.to_string())?;
     kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
@@ -422,12 +438,14 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         changed_offsets: outcome.changed_offsets,
         hashes: outcome.hashes,
         undo: outcome.undo,
+        rom_revision: rev.rom_revision,
     })
 }
 
 pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -440,10 +458,10 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
             changed_offsets: Vec::new(),
             hashes: mem.hashes().clone(),
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
-    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let changed_ranges = undo_guard.next_redo_ranges();
     let outcome = undo_guard.redo(mem).map_err(|e| e.to_string())?;
     kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
@@ -464,6 +482,7 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         changed_offsets: outcome.changed_offsets,
         hashes: outcome.hashes,
         undo: outcome.undo,
+        rom_revision: rev.rom_revision,
     })
 }
 

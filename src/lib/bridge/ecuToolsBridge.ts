@@ -322,13 +322,15 @@ export async function bridgeVerifyOemChecksum(
 export async function bridgeRepairOemChecksum(
   algorithmId: string,
   data?: Uint8Array | null,
-  applyToLoaded = true
+  applyToLoaded = true,
+  expectedDocId?: string | null
 ): Promise<OemRepairPayload | null> {
   if (!isDesktopApp()) return null;
   return await invoke<OemRepairPayload>('repair_oem_checksum_cmd', {
     algorithmId,
     data: data ? Array.from(data) : null,
     applyToLoaded,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -359,7 +361,8 @@ export async function bridgeVerifyXdfChecksums(
 export async function bridgeRepairXdfChecksums(
   xml: string,
   data?: Uint8Array | null,
-  applyToLoaded = true
+  applyToLoaded = true,
+  expectedDocId?: string | null
 ): Promise<XdfRepairPayload | null> {
   if (!isDesktopApp()) {
     if (!data) return null;
@@ -375,6 +378,7 @@ export async function bridgeRepairXdfChecksums(
     xml,
     data: data ? Array.from(data) : null,
     applyToLoaded,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -396,7 +400,8 @@ export async function bridgeVerifyXdfChecksumSpecs(
 export async function bridgeRepairXdfChecksumSpecs(
   specs: XdfChecksumDef[],
   data?: Uint8Array | null,
-  applyToLoaded = true
+  applyToLoaded = true,
+  expectedDocId?: string | null
 ): Promise<XdfRepairPayload | null> {
   if (specs.length === 0) return null;
   if (!isDesktopApp()) {
@@ -412,6 +417,7 @@ export async function bridgeRepairXdfChecksumSpecs(
     specs,
     data: data ? Array.from(data) : null,
     applyToLoaded,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 

@@ -8,8 +8,9 @@ use kivituner::commands::{
     load_bin_data_inner, open_rom_document_bytes_inner, parse_xdf_content_inner,
     patch_map_cells_inner, port_definitions_across_roms_inner, sniff_file_kind,
     switch_rom_document_inner, sync_workspace_maps_inner, undo_rom_edit_inner,
-    unload_workspace_definitions_inner, verify_workspace_definitions_inner, CellWriteInput, CorrelateTelemetryRequest,
-    PortAcrossRomsRequest, SmartFileKind, SmartImportFileInput,
+    unload_workspace_definitions_inner, update_map_matrix_inner,
+    verify_workspace_definitions_inner, with_expected_doc_guard, CellWriteInput,
+    CorrelateTelemetryRequest, PortAcrossRomsRequest, SmartFileKind, SmartImportFileInput,
 };
 use kivituner::AppState;
 
@@ -784,5 +785,81 @@ async fn smart_import_discloses_sparse_vbf_segment_gaps_and_huge_span() {
             .any(|w| w.contains("exceeds 32 MiB flat assembly cap")),
         "expected wide sparse truncation warning, got: {:?}",
         out_wide.warnings
+    );
+}
+
+#[test]
+fn update_map_matrix_returns_outcome_and_expected_doc_guard_blocks_stale_doc() {
+    let state = AppState::default();
+    let rom_a = vec![0x10u8; 512];
+    let rom_b = vec![0x20u8; 512];
+    let sum_a = open_rom_document_bytes_inner(
+        Some("doc-a"),
+        Some("DocA"),
+        None,
+        &rom_a,
+        &state,
+    )
+    .expect("open doc A");
+    let doc_a_id = sum_a.active_doc_id.expect("doc-a id");
+
+    let map_def = MapDef {
+        id: "m_test".to_string(),
+        name: "Test Table".to_string(),
+        category: "Fuel".to_string(),
+        address: 0x40,
+        rows: 1,
+        cols: 2,
+        dtype: DType::U8,
+        endian: Endian::Little,
+        scaling: Scaling {
+            equation: "X".to_string(),
+            unit: "raw".to_string(),
+            decimals: 0,
+        },
+        kind: MapKind::Table,
+        ..MapDef::default()
+    };
+    sync_workspace_maps_inner(vec![map_def.clone()], &state).expect("sync map on doc A");
+
+    let outcome = with_expected_doc_guard(&state, Some(&doc_a_id), || {
+        update_map_matrix_inner(&map_def, &[vec![42.0, 43.0]], &state)
+    })
+    .expect("update_map_matrix on active doc-a");
+    assert_eq!(outcome.applied_cells, 2);
+    assert_eq!(outcome.changed_bytes, 2);
+    assert!(outcome.undo.can_undo);
+    assert!(outcome.rom_revision >= 1);
+
+    // Switch to Doc B, then try mutating with stale expected_doc_id = doc-a -> rejected before mutation!
+    let sum_b = open_rom_document_bytes_inner(
+        Some("doc-b"),
+        Some("DocB"),
+        None,
+        &rom_b,
+        &state,
+    )
+    .expect("open doc B");
+    let doc_b_id = sum_b.active_doc_id.expect("doc-b id");
+    let doc_b_sha_before = get_rom_session_summary_inner(&state)
+        .expect("summary B")
+        .hashes
+        .expect("hashes B")
+        .sha256;
+
+    let stale_err = with_expected_doc_guard(&state, Some(&doc_a_id), || {
+        update_map_matrix_inner(&map_def, &[vec![99.0, 99.0]], &state)
+    })
+    .expect_err("stale doc-a write must be blocked while doc-b is active");
+    assert!(stale_err.contains(&doc_a_id) || stale_err.contains(&doc_b_id));
+
+    let doc_b_sha_after = get_rom_session_summary_inner(&state)
+        .expect("summary B after")
+        .hashes
+        .expect("hashes B after")
+        .sha256;
+    assert_eq!(
+        doc_b_sha_before, doc_b_sha_after,
+        "rejected stale cross-doc write must not mutate doc-b"
     );
 }

@@ -36,6 +36,7 @@ import {
   EMPTY_XDF_EXTENDED_META,
   buildMatrixCacheKey,
   clearMatrixCache,
+  desktopDocMeta,
   diffByteSlices,
   enqueueMapReconcile,
   enqueueMapSync,
@@ -281,20 +282,30 @@ export function createDefsAndRomSlice(
     if (rt.docOpSeq !== myDocSeq || rt.defOpSeq !== myDefSeq || get().activeDocId !== myDocId) {
       return nextMaps;
     }
+    const nextIds = new Set(nextMaps.map((m) => m.id));
     const activeSlot = getActiveBrowserSlot(myDocId);
     if (activeSlot) {
       activeSlot.maps = nextMaps;
+      activeSlot.coupledLinks = activeSlot.coupledLinks.filter(
+        (l) => nextIds.has(l.masterMapId) && nextIds.has(l.slaveMapId)
+      );
+      activeSlot.verificationVerdict = null;
     }
     set((s) => ({
       maps: nextMaps,
+      coupledLinks: s.coupledLinks.filter(
+        (l) => nextIds.has(l.masterMapId) && nextIds.has(l.slaveMapId)
+      ),
+      verificationVerdict: null,
       mapsRevision: s.mapsRevision + 1,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
     }));
+    useWorkspaceTabsStore.getState().pruneMissingMapTabs(nextIds);
     if (isDesktopApp()) {
       saveDesktopDocMeta(get());
     }
     if (get().romLoaded || get().romData) {
-      void hydrateAndSyncMaps(nextMaps, get().romData, myDocId, myDocSeq, myDefSeq);
+      void hydrateAndSyncMaps(nextMaps, get().romData, myDocId, myDocSeq, myDefSeq, true);
     }
     return nextMaps;
   },
@@ -309,7 +320,11 @@ export function createDefsAndRomSlice(
     rt.extractSeq += 1;
     rt.verifySeq += 1;
     const res = await bridgeBulkEditMaps(get().maps, targetIds, op, forceReadOnly);
-    if (rt.docOpSeq !== myDocSeq || get().activeDocId !== targetDocId) {
+    if (
+      rt.docOpSeq !== myDocSeq ||
+      rt.defOpSeq !== myDefSeq ||
+      get().activeDocId !== targetDocId
+    ) {
       return res.report;
     }
     const activeSlot = getActiveBrowserSlot(targetDocId);
@@ -330,7 +345,7 @@ export function createDefsAndRomSlice(
     }
     if (get().romLoaded || get().romData) {
       const selectedAfter = res.maps.find((m) => m.id === get().selectedMapId) ?? null;
-      void hydrateAndSyncMaps(res.maps, get().romData, targetDocId, myDocSeq, myDefSeq).then(
+      void hydrateAndSyncMaps(res.maps, get().romData, targetDocId, myDocSeq, myDefSeq, true).then(
         (hydrated) => {
           if (rt.docOpSeq !== myDocSeq || rt.defOpSeq !== myDefSeq || get().activeDocId !== targetDocId) {
             return;
@@ -456,7 +471,8 @@ export function createDefsAndRomSlice(
         get().romData,
         state.activeDocId,
         myDocSeq,
-        myDefSeq
+        myDefSeq,
+        true
       );
       if (
         rt.docOpSeq !== myDocSeq ||
@@ -563,12 +579,18 @@ export function createDefsAndRomSlice(
   },
 
   selectMap: (id) => {
+    rt.extractSeq += 1;
     const state = get();
     const activeSlot = getActiveBrowserSlot(state.activeDocId);
     if (activeSlot) activeSlot.selectedMapId = id;
     const targetMap = id ? state.maps.find((m) => m.id === id) : undefined;
     if (targetMap && (state.romLoaded || state.romData)) {
-      const key = buildMatrixCacheKey(state.activeDocId, state.romRevision, targetMap);
+      const key = buildMatrixCacheKey(
+        state.activeDocId,
+        state.romRevision,
+        targetMap,
+        state.mapsRevision
+      );
       const cached = getCachedMatrix(key);
       if (cached) {
         set({
@@ -586,7 +608,10 @@ export function createDefsAndRomSlice(
     }
     set({
       selectedMapId: id,
+      activeMatrix: null,
       engineeringMatrix: null,
+      baseMatrix: null,
+      rawMatrix: null,
       matrixFailedCells: [],
       matrixConversionError: null,
     });
@@ -615,6 +640,9 @@ export function createDefsAndRomSlice(
     rt.defOpSeq += 1;
     rt.extractSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     const hashes = computeHashesLocal(data);
     const originalSnap = new Uint8Array(data);
@@ -637,6 +665,7 @@ export function createDefsAndRomSlice(
       romData: data,
       originalRomData: originalSnap,
       hashes,
+      baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
@@ -662,6 +691,9 @@ export function createDefsAndRomSlice(
     const myDefSeq = ++rt.defOpSeq;
     rt.extractSeq += 1;
     rt.checksumSeq += 1;
+    rt.fixChecksumSeq += 1;
+    rt.docListSeq += 1;
+    rt.safetySeq += 1;
     rt.verifySeq += 1;
     const desktop = isDesktopApp();
     const hashes = desktop
@@ -669,6 +701,7 @@ export function createDefsAndRomSlice(
         ? await bridgeLoadBinRaw(data, meta.label, meta.path)
         : await bridgeLoadBinData(data, fallbackHashes)
       : await bridgeLoadBinData(data, fallbackHashes);
+    if (myDocSeq !== rt.docOpSeq) return hashes;
 
     if (desktop) {
       const prevMaps = get().maps;
@@ -683,6 +716,12 @@ export function createDefsAndRomSlice(
         ? (summary.base_address ?? null)
         : await bridgeGetRomBaseAddress();
       if (myDocSeq !== rt.docOpSeq) return hashes;
+      if (summary?.documents) {
+        const validIds = new Set(summary.documents.map((d) => d.id));
+        for (const key of desktopDocMeta.keys()) {
+          if (!validIds.has(key)) desktopDocMeta.delete(key);
+        }
+      }
       const activeDoc = summary?.documents.find((d) => d.is_active) ?? null;
       const label = meta?.label ?? activeDoc?.label ?? 'Primary ROM';
       const nextDocId = summary?.active_doc_id ?? activeDoc?.id ?? null;
@@ -700,8 +739,9 @@ export function createDefsAndRomSlice(
         romData: null,
         originalRomData: null,
         hashes,
+        baselineRomSha256: summary?.baseline_sha256 ?? hashes.sha256,
         romBaseAddress: syncedBase,
-        romRevision: state.romRevision + 1,
+        romRevision: summary?.rom_revision ?? state.romRevision + 1,
         workspaceRevision: nextMonotonicWorkspaceRevision(
           state.workspaceRevision,
           summary?.workspace_revision
@@ -748,6 +788,7 @@ export function createDefsAndRomSlice(
     slot.xdfPatches = get().xdfPatches;
     slot.xdfChecksums = get().xdfChecksums;
     slot.xdfFunctions = get().xdfFunctions;
+    slot.baselineSha256 = hashes.sha256;
     Object.assign(slot, {
       ...prevExt,
       xdfSignatureMatch:
@@ -766,6 +807,7 @@ export function createDefsAndRomSlice(
       romData: data,
       originalRomData: originalSnap,
       hashes,
+      baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,
       workspaceRevision: nextMonotonicWorkspaceRevision(state.workspaceRevision),
       undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
@@ -961,8 +1003,18 @@ export function createDefsAndRomSlice(
     const mySeq = ++rt.checksumSeq;
     const myDocId = state.activeDocId;
     const myDocSeq = rt.docOpSeq;
-    const isStale = () =>
-      mySeq !== rt.checksumSeq || myDocSeq !== rt.docOpSeq || get().activeDocId !== myDocId;
+    const myRomRev = state.romRevision;
+    const myDefSeq = rt.defOpSeq;
+    const isStale = () => {
+      const cur = get();
+      return (
+        mySeq !== rt.checksumSeq ||
+        myDocSeq !== rt.docOpSeq ||
+        myDefSeq !== rt.defOpSeq ||
+        cur.activeDocId !== myDocId ||
+        cur.romRevision !== myRomRev
+      );
+    };
 
     if (state.xdfChecksums.length > 0) {
       try {
@@ -1075,9 +1127,12 @@ export function createDefsAndRomSlice(
   fixChecksum: async () => {
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
-    const mySeq = ++rt.checksumSeq;
+    const myFixSeq = ++rt.fixChecksumSeq;
+    rt.checksumSeq += 1;
     const isStaleChecksumOp = () =>
-      mySeq !== rt.checksumSeq || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
+      myFixSeq !== rt.fixChecksumSeq ||
+      rt.docOpSeq !== targetDocSeq ||
+      get().activeDocId !== targetDocId;
 
     return await enqueueWrite(async () => {
       if (isStaleChecksumOp()) return false;
@@ -1092,7 +1147,8 @@ export function createDefsAndRomSlice(
           const xdfRes = await bridgeRepairXdfChecksumSpecs(
             state.xdfChecksums,
             workingBuffer,
-            applyWorkspace
+            applyWorkspace,
+            applyWorkspace ? targetDocId : null
           );
           if (isStaleChecksumOp()) {
             return false;
@@ -1130,12 +1186,12 @@ export function createDefsAndRomSlice(
                   undoStatus,
                   hashes: summary?.hashes ?? s.hashes,
                   romDocuments: summary?.documents ?? s.romDocuments,
-                  romRevision: s.romRevision + 1,
+                  romRevision: summary?.rom_revision ?? s.romRevision + 1,
                   workspaceRevision: nextMonotonicWorkspaceRevision(
                     s.workspaceRevision,
                     summary?.workspace_revision
                   ),
-                  ...(refreshedSnap
+                  ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
                     ? {
                         activeMatrix: refreshedSnap.activeMatrix,
                         engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1183,19 +1239,17 @@ export function createDefsAndRomSlice(
                 ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
                 : undefined;
               if (isStaleChecksumOp()) return false;
-              commitChecksumOutcome(
-                set,
-                get,
-                targetDocId,
-                outcome.meta,
-                (s) => ({
+              rt.checksumSeq += 1;
+              commitChecksumOutcome(set, get, targetDocId, outcome.meta, (s) => ({
                   romData: nextRom,
                   hashes,
                   undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
-                  romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
+                  romDocuments: isDesktopApp()
+                    ? s.romDocuments
+                    : toBrowserSummaries(targetDocId, rt.browserRevision),
                   romRevision: rt.browserRevision || s.romRevision + 1,
                   workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-                  ...(refreshedSnap
+                  ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
                     ? {
                         activeMatrix: refreshedSnap.activeMatrix,
                         engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1316,7 +1370,8 @@ export function createDefsAndRomSlice(
               const payload = await bridgeRepairOemChecksum(
                 targetAlgId,
                 workingRom,
-                oemApplyWorkspace
+                oemApplyWorkspace,
+                oemApplyWorkspace ? targetDocId : null
               );
               if (isStaleChecksumOp()) {
                 return false;
@@ -1397,12 +1452,12 @@ export function createDefsAndRomSlice(
                 undoStatus,
                 hashes: summary?.hashes ?? s.hashes,
                 romDocuments: summary?.documents ?? s.romDocuments,
-                romRevision: s.romRevision + 1,
+                romRevision: summary?.rom_revision ?? s.romRevision + 1,
                 workspaceRevision: nextMonotonicWorkspaceRevision(
                   s.workspaceRevision,
                   summary?.workspace_revision
                 ),
-                ...(refreshedSnap
+                ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
                   ? {
                       activeMatrix: refreshedSnap.activeMatrix,
                       engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1440,10 +1495,12 @@ export function createDefsAndRomSlice(
                 romData: workingRom,
                 hashes,
                 undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
-                romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
+                romDocuments: isDesktopApp()
+                  ? s.romDocuments
+                  : toBrowserSummaries(targetDocId, rt.browserRevision),
                 romRevision: rt.browserRevision || s.romRevision + 1,
                 workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-                ...(refreshedSnap
+                ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
                   ? {
                       activeMatrix: refreshedSnap.activeMatrix,
                       engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1522,12 +1579,12 @@ export function createDefsAndRomSlice(
               undoStatus,
               hashes: summary?.hashes ?? s.hashes,
               romDocuments: summary?.documents ?? s.romDocuments,
-              romRevision: s.romRevision + 1,
+              romRevision: summary?.rom_revision ?? s.romRevision + 1,
               workspaceRevision: nextMonotonicWorkspaceRevision(
                 s.workspaceRevision,
                 summary?.workspace_revision
               ),
-              ...(refreshedSnap
+              ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
                 ? {
                     activeMatrix: refreshedSnap.activeMatrix,
                     engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1579,10 +1636,12 @@ export function createDefsAndRomSlice(
           (s) => ({
             ...(nextRom ? { romData: nextRom, hashes } : {}),
             undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
-            romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
+            romDocuments: isDesktopApp()
+              ? s.romDocuments
+              : toBrowserSummaries(targetDocId, rt.browserRevision),
             romRevision: nextRom ? rt.browserRevision : s.romRevision,
             workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-            ...(refreshedSnap
+            ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
               ? {
                   activeMatrix: refreshedSnap.activeMatrix,
                   engineeringMatrix: refreshedSnap.engineeringMatrix,

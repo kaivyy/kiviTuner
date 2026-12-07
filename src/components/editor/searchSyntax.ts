@@ -242,9 +242,19 @@ export function buildSearchPredicate(query: string): (item: SearchableItem) => b
 }
 
 /** Fast cached search predicate directly evaluating pre-normalized MapDef haystacks. */
-export function buildMapDefSearchPredicate(query: string): (map: MapDef) => boolean {
+export function buildMapDefSearchPredicate(
+  query: string,
+  mode: 'simple' | 'advanced' = 'advanced'
+): (map: MapDef) => boolean {
   const trimmed = query.trim();
   if (!trimmed) return () => true;
+  if (mode === 'simple') {
+    const terms = trimmed.toLowerCase().split(/\s+/).filter(Boolean);
+    return (map: MapDef) => {
+      const { haystackLower } = getCachedMapSearchEntry(map);
+      return terms.every((term) => haystackLower.includes(term));
+    };
+  }
   const ast = new SearchParser(tokenizeSearchQuery(trimmed)).parse();
   if (!ast) return () => true;
 
@@ -280,9 +290,19 @@ export function mapToSearchableItem(m: MapDef): SearchableItem {
     new Set([origin, ...sourceAliases, ...sourceFormats].filter(Boolean))
   ).join(' ');
   const statusTokens: string[] = [];
-  if ((m.conflict_records ?? []).some((c) => !c.resolved)) statusTokens.push('conflict');
+  const hasConflict = (m.conflict_records ?? []).some((c) => !c.resolved);
+  if (hasConflict) statusTokens.push('conflict');
   if (m.verification_stamp?.stale) statusTokens.push('stale');
   if (m.verification_stamp?.status) statusTokens.push(m.verification_stamp.status);
+  if (
+    m.verification_stamp &&
+    !m.verification_stamp.stale &&
+    !hasConflict &&
+    m.verification_stamp.status !== 'axis_invalid' &&
+    m.verification_stamp.status !== 'out_of_range'
+  ) {
+    statusTokens.push('verified');
+  }
   if (m.read_only) statusTokens.push('readonly');
 
   return {

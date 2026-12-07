@@ -11,6 +11,7 @@ import {
   smooth3x3,
   transposeSelectionSquare,
 } from '../../../lib/interpolation';
+import { dtypeNumericBounds } from '../../../lib/equationEval';
 import { bridgeInterpolateMapRegion } from '../../../lib/workbenchBridge';
 import type { DType } from '../../../types/kivi';
 import type { CellDisplayMode, SelectionRange } from '../HeatmapTable';
@@ -239,12 +240,17 @@ export function useHeatmapActions({
       const sel = activeSelection;
       if (stepMode === 'lsb' && canUseLsbStep && onPatchRawCells && rawMatrix) {
         const rawDelta = direction * Math.max(1, Math.round(lsbStep)) * multiplier;
+        const bounds = dtype ? dtypeNumericBounds(dtype) : null;
         const edits: Array<{ row: number; col: number; value: number }> = [];
         for (let r = sel.minR; r <= sel.maxR; r++) {
           for (let c = sel.minC; c <= sel.maxC; c++) {
             const curRaw = rawMatrix[r]?.[c];
             if (curRaw !== undefined && Number.isFinite(curRaw)) {
-              edits.push({ row: r, col: c, value: curRaw + rawDelta });
+              const rawTarget = curRaw + rawDelta;
+              const nextVal = bounds ? Math.max(bounds.min, Math.min(bounds.max, rawTarget)) : rawTarget;
+              if (nextVal !== curRaw) {
+                edits.push({ row: r, col: c, value: nextVal });
+              }
             }
           }
         }
@@ -344,10 +350,22 @@ export function useHeatmapActions({
     [readOnly, guardEngineeringWrite, viewTransposed, emitMatrixDiff, title]
   );
 
+  const resolveDispRange = useCallback((): SelectionRange => {
+    if (dispSelection) return dispSelection;
+    if (!viewTransposed) return activeSelection;
+    const c1 = toCanon(activeSelection.minR, activeSelection.minC);
+    const c2 = toCanon(activeSelection.maxR, activeSelection.maxC);
+    return {
+      minR: Math.min(c1.r, c2.r),
+      maxR: Math.max(c1.r, c2.r),
+      minC: Math.min(c1.c, c2.c),
+      maxC: Math.max(c1.c, c2.c),
+    };
+  }, [dispSelection, viewTransposed, activeSelection, toCanon]);
+
   const handleFlipH = useCallback(() => {
     if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
+    const range = resolveDispRange();
     const nextDisp = flipSelectionHorizontal(
       dispMatrix,
       range.minR,
@@ -356,12 +374,11 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Flip Horizontal');
-  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, resolveDispRange, dispMatrix, emitTransformedDispMatrix]);
 
   const handleFlipV = useCallback(() => {
     if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
+    const range = resolveDispRange();
     const nextDisp = flipSelectionVertical(
       dispMatrix,
       range.minR,
@@ -370,12 +387,11 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Flip Vertical');
-  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, resolveDispRange, dispMatrix, emitTransformedDispMatrix]);
 
   const handleMirrorLR = useCallback(() => {
     if (readOnly || dispRows === 0 || dispCols === 0 || guardEngineeringWrite()) return;
-    const sel = dispSelection ?? toCanon(activeSelection.minR, activeSelection.minC);
-    const range = 'minR' in sel ? sel : { minR: sel.r, maxR: sel.r, minC: sel.c, maxC: sel.c };
+    const range = resolveDispRange();
     const nextDisp = mirrorSelectionLeftToRight(
       dispMatrix,
       range.minR,
@@ -384,7 +400,7 @@ export function useHeatmapActions({
       range.maxC
     );
     emitTransformedDispMatrix(nextDisp, 'Mirror L->R');
-  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, dispSelection, toCanon, activeSelection, dispMatrix, emitTransformedDispMatrix]);
+  }, [readOnly, dispRows, dispCols, guardEngineeringWrite, resolveDispRange, dispMatrix, emitTransformedDispMatrix]);
 
   const canTransposeSelection = useMemo(() => {
     const sel = activeSelection;
@@ -417,22 +433,28 @@ export function useHeatmapActions({
   const handleInterpolateHorizontal = useCallback(() => {
     if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
+    const next = viewTransposed
+      ? interpolateVertical(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC)
+      : interpolateHorizontal(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC);
     emitMatrixDiff(
-      interpolateHorizontal(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
+      next,
       `Interpolate Horizontal ${title}`,
       'Horizontal interpolated rows'
     );
-  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, viewTransposed, activeSelection, matrix, emitMatrixDiff, title]);
 
   const handleInterpolateVertical = useCallback(() => {
     if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;
     const sel = activeSelection;
+    const next = viewTransposed
+      ? interpolateHorizontal(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC)
+      : interpolateVertical(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC);
     emitMatrixDiff(
-      interpolateVertical(matrix, sel.minR, sel.maxR, sel.minC, sel.maxC),
+      next,
       `Interpolate Vertical ${title}`,
       'Vertical interpolated columns'
     );
-  }, [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, emitMatrixDiff, title]);
+  }, [readOnly, numRows, numCols, guardEngineeringWrite, viewTransposed, activeSelection, matrix, emitMatrixDiff, title]);
 
   const handleSmooth3x3 = useCallback(() => {
     if (readOnly || numRows === 0 || numCols === 0 || guardEngineeringWrite()) return;

@@ -684,3 +684,50 @@ test('summariseUdsDump uses size field for workspace-streamed dumps and parseOpt
   const outOfRange = parseOptionalCanId('0x20000000', 'RX');
   assert.ok(outOfRange.error);
 });
+
+test('normalizeTransportChoice accepts snake_case, lowercase, and PascalCase variants and desktop bridges propagate real errors', async () => {
+  const { bridgeListFlashDevices, normalizeTransportChoice } = await import(
+    '../../../lib/flashBridge.ts'
+  );
+
+  assert.equal(normalizeTransportChoice('elm_wifi'), 'elm_wifi');
+  assert.equal(normalizeTransportChoice('ElmWifi'), 'elm_wifi');
+  assert.equal(normalizeTransportChoice('KLineSerial'), 'kline_serial');
+  assert.equal(normalizeTransportChoice('kline_serial'), 'kline_serial');
+  assert.equal(normalizeTransportChoice('OpenPort2'), 'openport2');
+  assert.equal(normalizeTransportChoice('SocketCan'), 'socketcan');
+  assert.equal(normalizeTransportChoice('DoIp'), 'doip');
+  assert.equal(normalizeTransportChoice('J2534'), 'j2534');
+  assert.equal(normalizeTransportChoice('Serial'), 'serial');
+  assert.equal(normalizeTransportChoice(''), null);
+
+  const g = globalThis as unknown as {
+    isTauri?: boolean;
+    window?: { __TAURI_INTERNALS__?: { invoke?: (cmd: string) => Promise<unknown> } };
+  };
+  const prevIsTauri = g.isTauri;
+  const prevWindow = g.window;
+  try {
+    g.isTauri = true;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async () => {
+          throw new Error('USB bulk timeout on adapter');
+        },
+      },
+    };
+    await assert.rejects(() => bridgeListFlashDevices(), /USB bulk timeout/);
+
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async () => {
+          throw new Error('Command list_flash_devices not found');
+        },
+      },
+    };
+    assert.equal(await bridgeListFlashDevices(), null);
+  } finally {
+    g.isTauri = prevIsTauri;
+    g.window = prevWindow;
+  }
+});

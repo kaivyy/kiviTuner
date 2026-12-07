@@ -104,7 +104,11 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
   useEffect(() => {
     const el = tabStrip.ref.current;
     if (!el || !activeTabId) return;
-    const activeEl = el.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`);
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(activeTabId)
+        : activeTabId.replace(/["\\]/g, '\\$&');
+    const activeEl = el.querySelector<HTMLElement>(`[data-tab-id="${escapedId}"]`);
     if (activeEl && typeof activeEl.scrollIntoView === 'function') {
       activeEl.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     }

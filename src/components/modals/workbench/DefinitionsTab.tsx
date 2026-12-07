@@ -124,6 +124,14 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
     setExtraError(null);
   }, [activeDocId]);
 
+  const clearExtendedSummaries = () => {
+    setCsvXdfMaps(null);
+    setAdxSummary(null);
+    setExtraDefSummary(null);
+    setIniSummary(null);
+    setOlsSummary(null);
+  };
+
   const isExtendedFormat =
     defFormat === 'csv_xdf' ||
     defFormat === 'adx' ||
@@ -134,6 +142,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
 
   const handleParseAction = async () => {
     if (!isExtendedFormat) {
+      clearExtendedSummaries();
       onParseDef();
       return;
     }
@@ -305,54 +314,65 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
               disabled={extraBusy || storeMaps.length === 0}
               onClick={() =>
                 void (async () => {
-                  let text =
-                    fmt === 'xdf'
-                      ? await bridgeExportXdfXml('kiviTuner Calibration Export', storeMaps)
-                      : fmt === 'xml'
-                      ? await bridgeExportEcuXml('KIVITUNER_ROM', storeMaps)
-                      : fmt === 'ini'
-                      ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
-                      : await bridgeExportKpAr('kiviTuner', storeMaps);
-                  if (!text) {
-                    const effectiveRom = rom ?? useMapStore.getState().romData;
-                    const effectiveRomSize = romSize || effectiveRom?.length || 0;
-                    const exportMaps =
-                      fmt === 'xdf' && !isDesktopApp() && effectiveRom
-                        ? hydrateMapsAxesFromRom(storeMaps, effectiveRom)
-                        : storeMaps;
-                    text = exportDefinitions(
-                      exportMaps,
-                      fmt,
-                      effectiveRomSize,
+                  const seq = ++opSeqRef.current;
+                  setExtraBusy(true);
+                  setExtraError(null);
+                  try {
+                    let text =
                       fmt === 'xdf'
-                        ? {
-                            header: xdfHeaderMeta ?? undefined,
-                            lookupTables: xdfLookupTables,
-                            syncGroups: xdfSyncGroups,
-                          }
-                        : undefined
-                    ).content;
+                        ? await bridgeExportXdfXml('kiviTuner Calibration Export', storeMaps)
+                        : fmt === 'xml'
+                        ? await bridgeExportEcuXml('KIVITUNER_ROM', storeMaps)
+                        : fmt === 'ini'
+                        ? await bridgeExportEcuIni('kiviTuner Export 1.0', undefined, storeMaps)
+                        : await bridgeExportKpAr('kiviTuner', storeMaps);
+                    if (seq !== opSeqRef.current) return;
+                    if (!text) {
+                      const effectiveRom = rom ?? useMapStore.getState().romData;
+                      const effectiveRomSize = romSize || effectiveRom?.length || 0;
+                      const exportMaps =
+                        fmt === 'xdf' && !isDesktopApp() && effectiveRom
+                          ? hydrateMapsAxesFromRom(storeMaps, effectiveRom)
+                          : storeMaps;
+                      text = exportDefinitions(
+                        exportMaps,
+                        fmt,
+                        effectiveRomSize,
+                        fmt === 'xdf'
+                          ? {
+                              header: xdfHeaderMeta ?? undefined,
+                              lookupTables: xdfLookupTables,
+                              syncGroups: xdfSyncGroups,
+                            }
+                          : undefined
+                      ).content;
+                    }
+                    const blob = new Blob([text], {
+                      type:
+                        fmt === 'xdf' || fmt === 'xml'
+                          ? 'application/xml;charset=utf-8'
+                          : 'text/plain;charset=utf-8',
+                    });
+                    const url = URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.href = url;
+                    a.download =
+                      fmt === 'xdf'
+                        ? 'kivituner_export.xdf'
+                        : fmt === 'xml'
+                        ? 'kivituner_ecu.xml'
+                        : fmt === 'ini'
+                        ? 'kivituner_export.ini'
+                        : 'kivituner_export.kp.txt';
+                    a.click();
+                    URL.revokeObjectURL(url);
+                    onInfo(`Exported ${storeMaps.length} map definitions as ${fmt.toUpperCase()}.`);
+                  } catch (err) {
+                    if (seq !== opSeqRef.current) return;
+                    setExtraError(err instanceof Error ? err.message : String(err));
+                  } finally {
+                    if (seq === opSeqRef.current) setExtraBusy(false);
                   }
-                  const blob = new Blob([text], {
-                    type:
-                      fmt === 'xdf' || fmt === 'xml'
-                        ? 'application/xml;charset=utf-8'
-                        : 'text/plain;charset=utf-8',
-                  });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download =
-                    fmt === 'xdf'
-                      ? 'kivituner_export.xdf'
-                      : fmt === 'xml'
-                      ? 'kivituner_ecu.xml'
-                      : fmt === 'ini'
-                      ? 'kivituner_export.ini'
-                      : 'kivituner_export.kp.txt';
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  onInfo(`Exported ${storeMaps.length} map definitions as ${fmt.toUpperCase()}.`);
                 })()
               }
               className="flex items-center gap-1 rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-1 text-[10px] font-medium text-kiviInk hover:border-kiviAccent disabled:opacity-40"
@@ -473,7 +493,11 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         <select
           aria-label="Definition format"
           value={defFormat}
-          onChange={(e) => onSetDefFormat(e.target.value as DefFormat)}
+          onChange={(e) => {
+            clearExtendedSummaries();
+            setExtraError(null);
+            onSetDefFormat(e.target.value as DefFormat);
+          }}
           className="rounded border border-kiviBorder bg-kiviBg px-2 py-1 text-kiviInk"
         >
           <option value="a2l">ASAP2 / A2L</option>
@@ -555,7 +579,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         />
       )}
 
-      {a2lSummary && (() => {
+      {defFormat === 'a2l' && a2lSummary && (() => {
         const filteredA2l = a2lSummary.entries.filter((e) =>
           e.name.toLowerCase().includes(filterLower)
         );
@@ -725,7 +749,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
         );
       })()}
 
-      {xdfSummary && (
+      {defFormat === 'xdf' && xdfSummary && (
         <div className="space-y-3">
           <div className="flex items-center justify-between text-kiviSecondary">
             <span>
@@ -742,7 +766,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                 onClick={() => {
                   const seq = ++opSeqRef.current;
                   setExtraError(null);
-                  if (isDesktopApp() && useMapStore.getState().romLoaded && defText.trim()) {
+                  if (isDesktopApp() && useMapStore.getState().romLoaded && defText.trim() && defFormat === 'xdf') {
                     setExtraBusy(true);
                     void useMapStore
                       .getState()

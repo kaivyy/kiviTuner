@@ -25,31 +25,9 @@ import {
   type BlendResult,
   type CompressorResult,
 } from '../../lib/tauriBridge.ts';
+import { wrapToolkitCall, type ToolkitState } from './toolkitController.ts';
 
-export type { BlendResult, CompressorResult };
-
-/** Common result wrapper so the UI has one shape to render. */
-export type ToolkitState<T> =
-  | { kind: 'ok'; data: T }
-  | { kind: 'no-backend'; message: string }
-  | { kind: 'error'; message: string };
-
-/** The backend is desktop-only for these calculations. */
-const NO_BACKEND =
-  'This calculation requires the desktop application. It is not available in the browser build.';
-
-/**
- * The throttle-flow backend command is not yet exposed.
- *
- * The Rust side has no `compute_throttle_flow` command, so there is nothing to
- * invoke. This controller reports that honestly rather than inventing a
- * command name the backend would reject.
- */
-
-function wrap<T>(value: T | null): ToolkitState<T> {
-  if (value === null) return { kind: 'no-backend', message: NO_BACKEND };
-  return { kind: 'ok', data: value };
-}
+export type { BlendResult, CompressorResult, ToolkitState };
 
 /** Rejects non-finite numbers before they reach the backend. */
 function requireFinite(name: string, value: number): string | null {
@@ -88,7 +66,7 @@ export async function runBlend(
   const range = requireRange('Ethanol percent', ethanolPercent, 0, 100);
   if (range) return { kind: 'error', message: range };
 
-  return wrap(await bridgeComputeBlend(ethanolPercent));
+  return wrapToolkitCall(() => bridgeComputeBlend(ethanolPercent));
 }
 
 // ---------------------------------------------------------------------------
@@ -149,8 +127,8 @@ export async function runCompressor(
   );
   if (intercooler) return { kind: 'error', message: intercooler };
 
-  return wrap(
-    await bridgeComputeCompressor(
+  return wrapToolkitCall(() =>
+    bridgeComputeCompressor(
       input.tInC,
       input.pressureRatio,
       input.isentropicEfficiency,
@@ -203,7 +181,7 @@ export type ThrottleFlowResult = {
  * * plate area = a 50 mm bore circle, scaled by `sin(angle)` (the effective
  *   open area of a butterfly), with a small idle-bypass floor so a closed plate
  *   still flows something;
- * * ambient = 101 325 Pa, 300 K (the backend takes absolute values);
+ * * ambient = 101 325 Pa, `iatC + 273.15` K (the backend takes absolute values);
  * * manifold = `mapKpa * 1000` Pa.
  */
 export async function runThrottleFlow(
@@ -228,6 +206,10 @@ export async function runThrottleFlow(
   if (input.mapKpa < 0) {
     return { kind: 'error', message: 'MAP cannot be negative.' };
   }
+  const ambientK = input.iatC + 273.15;
+  if (ambientK < 200) {
+    return { kind: 'error', message: 'IAT must be at least -73.15 °C (200 K).' };
+  }
 
   const BORE_M = 0.050;
   const boreArea = Math.PI * (BORE_M / 2) ** 2;
@@ -235,10 +217,9 @@ export async function runThrottleFlow(
   const effectiveAreaM2 = Math.max(boreArea * openFraction, 1e-6);
 
   const AMBIENT_PA = 101325;
-  const AMBIENT_K = 300;
   const manifoldPa = input.mapKpa * 1000;
 
-  return wrap(
-    await bridgeComputeThrottleFlow(effectiveAreaM2, AMBIENT_PA, AMBIENT_K, manifoldPa)
+  return wrapToolkitCall(() =>
+    bridgeComputeThrottleFlow(effectiveAreaM2, AMBIENT_PA, ambientK, manifoldPa)
   );
 }

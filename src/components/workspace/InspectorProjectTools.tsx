@@ -32,20 +32,27 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState<string | null>(null);
   const opSeqRef = useRef(0);
+  const listSeqRef = useRef(0);
   const desktop = isDesktopApp();
+
+  useEffect(() => {
+    opSeqRef.current += 1;
+    setBusy(false);
+    setStatus(null);
+  }, [desktop, romLoaded, activeDocId]);
 
   useEffect(() => {
     if (!desktop || !romLoaded) {
       setSavepoints([]);
       return;
     }
-    const seq = ++opSeqRef.current;
+    const seq = ++listSeqRef.current;
     void bridgeListSavepoints()
       .then((rows) => {
-        if (seq === opSeqRef.current && rows) setSavepoints(rows);
+        if (seq === listSeqRef.current && rows) setSavepoints(rows);
       })
       .catch((err) => {
-        if (seq === opSeqRef.current) {
+        if (seq === listSeqRef.current) {
           setStatus(err instanceof Error ? err.message : String(err));
         }
       });
@@ -213,13 +220,14 @@ export const InspectorMapAnnotationSection: React.FC<InspectorMapAnnotationSecti
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
+    const seq = ++reqSeqRef.current;
+    setBusy(false);
     setNotice(null);
     if (!desktop) {
       setAnnotations([]);
       setDraft('');
       return;
     }
-    const seq = ++reqSeqRef.current;
     void bridgeListMapAnnotations()
       .then((rows) => {
         if (seq !== reqSeqRef.current || !rows) return;

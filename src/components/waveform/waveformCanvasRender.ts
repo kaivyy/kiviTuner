@@ -28,11 +28,14 @@ export function buildWaveformStaticKey(params: RenderWaveformFrameParams, dpr: n
     dpr,
     params.theme,
     params.is16Bit ? 1 : 0,
+    params.isBigEndian ? 1 : 0,
     params.totalSamples,
     params.zoom,
     params.pitch,
     params.viewOffset,
     params.stepBytes,
+    params.zoomSlice ? `${params.zoomSlice.start}:${params.zoomSlice.bytes.length}` : 'none',
+    getWaveformObjId(params.zoomSlice?.bytes ?? null),
     getWaveformObjId(params.data),
     getWaveformObjId(params.windowBuckets),
     getWaveformObjId(params.detectedCandidates),
@@ -46,11 +49,13 @@ export interface RenderWaveformFrameParams {
   height: number;
   theme: string;
   is16Bit: boolean;
+  isBigEndian?: boolean;
   totalSamples: number;
   zoom: number;
   pitch: number;
   viewOffset: number;
   windowBuckets: WaveformBuckets | null;
+  zoomSlice?: { start: number; bytes: Uint8Array } | null;
   data: Uint8Array | null;
   getSample: (sampleIdx: number) => number;
   detectedCandidates?: DetectedMapCandidate[];

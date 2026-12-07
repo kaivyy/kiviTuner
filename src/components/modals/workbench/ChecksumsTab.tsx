@@ -139,6 +139,7 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
   // Reset ROM-scoped verification state whenever the active document changes.
   useEffect(() => {
     opSeqRef.current += 1;
+    setLocalBusy(false);
     setOemReports([]);
     setSweepMatches([]);
     setSweepProgress(null);
@@ -262,7 +263,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
     runLocal(async (isStale) => {
       if (!hasRom) return;
       const applyWorkspace = !rom && romLoaded;
-      const res = await bridgeRepairOemChecksum(algorithmId, rom, applyWorkspace);
+      const expectedDoc = applyWorkspace ? activeDocId : null;
+      const res = await bridgeRepairOemChecksum(algorithmId, rom, applyWorkspace, expectedDoc);
       if (isStale()) return;
       if (!res) {
         setLocalError('Requires the kiviTuner desktop application.');
@@ -355,7 +357,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       }
       if (repair) {
         const applyWorkspace = !rom && romLoaded;
-        const res = await bridgeRepairXdfChecksums(xdfXml, rom, applyWorkspace);
+        const expectedDoc = applyWorkspace ? activeDocId : null;
+        const res = await bridgeRepairXdfChecksums(xdfXml, rom, applyWorkspace, expectedDoc);
         if (isStale()) return;
         if (!res) {
           setLocalError('Requires the kiviTuner desktop application.');
@@ -386,7 +389,8 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       }
       if (repair) {
         const applyWorkspace = !rom && romLoaded;
-        const res = await bridgeRepairXdfChecksumSpecs(xdfChecksums, rom, applyWorkspace);
+        const expectedDoc = applyWorkspace ? activeDocId : null;
+        const res = await bridgeRepairXdfChecksumSpecs(xdfChecksums, rom, applyWorkspace, expectedDoc);
         if (isStale()) return;
         if (!res) {
           setLocalError('Unable to repair loaded XDF checksums.');

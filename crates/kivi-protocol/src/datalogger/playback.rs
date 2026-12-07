@@ -284,6 +284,16 @@ impl PlaybackEngine {
         Ok(())
     }
 
+    /// Returns a clone of the frame at the current playback cursor, if any.
+    pub fn current_frame(&self) -> Option<TelemetryFrame> {
+        if self.inner.session.is_empty() {
+            return None;
+        }
+        let st = self.inner.state.lock().unwrap_or_else(|e| e.into_inner());
+        let idx = st.current_index.min(self.inner.session.frames.len() - 1);
+        Some(self.inner.session.frames[idx].clone())
+    }
+
     /// Adjusts playback speed multiplier, clamped between 0.1x and 10.0x.
     /// Re-anchors the virtual clock smoothly to prevent discontinuous time jumping.
     pub fn set_speed(&self, speed: f32) -> Result<(), ProtocolError> {

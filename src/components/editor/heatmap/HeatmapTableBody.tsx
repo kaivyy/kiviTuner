@@ -335,6 +335,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
                 correlatedCol={dispCorrelatedCell?.r === rIdx ? dispCorrelatedCell.c : null}
                 hitTraceEnabled={hitTraceEnabled}
                 hitTracer={hitTracer}
+                toCanon={toCanon}
                 minVal={minVal}
                 maxVal={maxVal}
                 palette={palette}

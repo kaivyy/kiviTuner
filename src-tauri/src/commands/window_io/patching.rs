@@ -33,6 +33,7 @@ pub fn patch_map_cells_inner(
             applied_cells: 0,
             changed_bytes: 0,
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
@@ -101,6 +102,7 @@ pub fn patch_map_cells_inner(
         applied_cells: edits.len(),
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 
@@ -122,6 +124,7 @@ pub fn patch_rom_bytes_inner(
             applied_cells: 0,
             changed_bytes: 0,
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
@@ -186,6 +189,7 @@ pub fn patch_rom_bytes_inner(
         applied_cells: writes.len(),
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 
@@ -213,6 +217,7 @@ pub fn patch_map_raw_cells_inner(
             applied_cells: 0,
             changed_bytes: 0,
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
@@ -285,6 +290,7 @@ pub fn patch_map_raw_cells_inner(
         applied_cells: edits.len(),
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 
@@ -359,6 +365,7 @@ pub fn revert_map_cells_to_original_inner(
             applied_cells: 0,
             changed_bytes: 0,
             undo: undo_guard.status(),
+            rom_revision: state.revisions().rom_revision,
         });
     }
 
@@ -425,6 +432,7 @@ pub fn revert_map_cells_to_original_inner(
         applied_cells,
         changed_bytes,
         undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
     })
 }
 

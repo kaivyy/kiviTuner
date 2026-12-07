@@ -48,6 +48,34 @@ pub fn compute_diff(before: &[u8], after: &[u8]) -> Vec<CellDelta> {
     deltas
 }
 
+/// Reconstruct the ROM snapshot at `commit_id` directly from `original_rom` and `history`
+/// without cloning `ProjectSession`.
+pub fn reconstruct_rom_at_commit(
+    original_rom: &[u8],
+    history: &[Commit],
+    commit_id: usize,
+) -> Result<Vec<u8>, ProjectError> {
+    if commit_id == 0 {
+        return Ok(original_rom.to_vec());
+    }
+
+    let target_idx = history
+        .iter()
+        .position(|c| c.id == commit_id)
+        .ok_or(ProjectError::CommitNotFound(commit_id))?;
+
+    let mut rom = original_rom.to_vec();
+    for commit in &history[0..=target_idx] {
+        for delta in &commit.deltas {
+            if delta.address < rom.len() {
+                rom[delta.address] = delta.new_raw;
+            }
+        }
+    }
+
+    Ok(rom)
+}
+
 impl ProjectSession {
     pub fn new(rom: Vec<u8>) -> Self {
         let current = rom.clone();
@@ -76,26 +104,7 @@ impl ProjectSession {
     /// Reconstruct the ROM snapshot at a given `commit_id`.
     /// `commit_id = 0` corresponds to the original ROM.
     pub fn rom_at_commit(&self, commit_id: usize) -> Result<Vec<u8>, ProjectError> {
-        if commit_id == 0 {
-            return Ok(self.original_rom.clone());
-        }
-
-        let target_idx = self
-            .history
-            .iter()
-            .position(|c| c.id == commit_id)
-            .ok_or(ProjectError::CommitNotFound(commit_id))?;
-
-        let mut rom = self.original_rom.clone();
-        for commit in &self.history[0..=target_idx] {
-            for delta in &commit.deltas {
-                if delta.address < rom.len() {
-                    rom[delta.address] = delta.new_raw;
-                }
-            }
-        }
-
-        Ok(rom)
+        reconstruct_rom_at_commit(&self.original_rom, &self.history, commit_id)
     }
 
     /// Return the ROM state as of the most recent commit, or `original_rom` if no commits.
@@ -190,4 +199,36 @@ pub fn commit_changes(session: &mut ProjectSession, message: &str, timestamp: u6
 /// Standalone helper to rollback a project session to a specific commit.
 pub fn rollback(session: &mut ProjectSession, commit_id: usize) -> Result<(), ProjectError> {
     session.rollback(commit_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reconstruct_rom_at_commit_matches_project_session() {
+        let orig = vec![10u8, 20, 30, 40];
+        let mut session = ProjectSession::new(orig.clone());
+        session.current_rom[1] = 25;
+        let c1 = session.commit("Edit byte 1", 1);
+        session.current_rom[3] = 99;
+        let c2 = session.commit("Edit byte 3", 2);
+
+        assert_eq!(
+            reconstruct_rom_at_commit(&orig, &session.history, 0).unwrap(),
+            session.rom_at_commit(0).unwrap()
+        );
+        assert_eq!(
+            reconstruct_rom_at_commit(&orig, &session.history, c1).unwrap(),
+            vec![10, 25, 30, 40]
+        );
+        assert_eq!(
+            reconstruct_rom_at_commit(&orig, &session.history, c2).unwrap(),
+            session.rom_at_commit(c2).unwrap()
+        );
+        assert_eq!(
+            reconstruct_rom_at_commit(&orig, &session.history, 999),
+            Err(ProjectError::CommitNotFound(999))
+        );
+    }
 }

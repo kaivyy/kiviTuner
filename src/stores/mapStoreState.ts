@@ -23,7 +23,7 @@ import type {
 } from '../types/kivi.ts';
 import { isDesktopApp, bridgeReconcileWorkspaceMaps } from '../lib/tauriBridge.ts';
 import type { ReconcileSourceMetaInput } from '../lib/workspaceReconcileLocal.ts';
-import { effectiveAxisProvenance } from '../lib/xdf/xdfHelpers.ts';
+import { effectiveAxisProvenance, normalizeUniqueId } from '../lib/xdf/xdfHelpers.ts';
 import {
   bridgeSyncWorkspaceMaps,
   emptyUndoStatus,
@@ -206,6 +206,7 @@ export interface BrowserDocSlot extends XdfExtendedDocMeta {
   projectCommits: ProjectCommitRecord[];
   blindReviews: BlindCandidateReviewRecord[];
   generatedDefinitionDraft: KiviNativeDefinitionDocument | null;
+  baselineSha256?: string | null;
 }
 
 export interface DesktopDocMeta extends XdfExtendedDocMeta {
@@ -231,8 +232,10 @@ export interface DesktopDocMeta extends XdfExtendedDocMeta {
 }
 
 export const MAX_BROWSER_UNDO = 128;
+export const MAX_BROWSER_UNDO_BYTES = 64 * 1024 * 1024;
 export const MAX_RECENT_ROMS = 10;
 export const MAX_MATRIX_CACHE = 16;
+export const MAX_MATRIX_CACHE_CELLS = 262_144;
 
 export interface CachedMatrixEntry {
   active: number[][];
@@ -269,7 +272,12 @@ function axisCacheKey(axis: AxisDef | null | undefined): string {
  * affects raw decoding, address layout, unit scaling, axis provenance/hydration
  * state, cell equations, or linked/math variables.
  */
-export function buildMatrixCacheKey(docId: string | null, revision: number, mapDef: MapDef): string {
+export function buildMatrixCacheKey(
+  docId: string | null,
+  revision: number,
+  mapDef: MapDef,
+  mapsRevision = 0
+): string {
   const mathVarsKey = (mapDef.math_vars ?? [])
     .map((v) =>
       [
@@ -289,6 +297,7 @@ export function buildMatrixCacheKey(docId: string | null, revision: number, mapD
   return [
     docId ?? 'none',
     revision,
+    `m${mapsRevision}`,
     mapDef.id,
     mapDef.unique_id ?? '',
     mapDef.kind ?? 'table',
@@ -317,7 +326,7 @@ export function buildSelectedMapSyncFingerprint(
   selectedMap: MapDef | undefined
 ): string | null {
   if (!selectedMap) return null;
-  return `${buildMatrixCacheKey(activeDocId, romRevision, selectedMap)}:m${mapsRevision}`;
+  return buildMatrixCacheKey(activeDocId, romRevision, selectedMap, mapsRevision);
 }
 
 export function getCachedMatrix(key: string): CachedMatrixEntry | undefined {
@@ -326,6 +335,12 @@ export function getCachedMatrix(key: string): CachedMatrixEntry | undefined {
   matrixCache.delete(key);
   matrixCache.set(key, hit);
   return hit;
+}
+
+function matrixCellCount(matrix: number[][]): number {
+  let cells = 0;
+  for (const row of matrix) cells += row.length;
+  return cells;
 }
 
 export function putCachedMatrix(
@@ -339,9 +354,24 @@ export function putCachedMatrix(
 ): void {
   if (matrixCache.has(key)) {
     matrixCache.delete(key);
-  } else if (matrixCache.size >= MAX_MATRIX_CACHE) {
+  }
+  const entryCells = matrixCellCount(active);
+  if (entryCells > MAX_MATRIX_CACHE_CELLS) {
+    return;
+  }
+  let totalCells = 0;
+  for (const cached of matrixCache.values()) {
+    totalCells += matrixCellCount(cached.active);
+  }
+  while (
+    matrixCache.size > 0 &&
+    (matrixCache.size >= MAX_MATRIX_CACHE || totalCells + entryCells > MAX_MATRIX_CACHE_CELLS)
+  ) {
     const oldest = matrixCache.keys().next().value;
-    if (oldest !== undefined) matrixCache.delete(oldest);
+    if (oldest === undefined) break;
+    const evicted = matrixCache.get(oldest);
+    if (evicted) totalCells -= matrixCellCount(evicted.active);
+    matrixCache.delete(oldest);
   }
   const resolvedEngineering =
     engineeringMatrix ??
@@ -367,7 +397,7 @@ export function assertWritableMap(mapDef: MapDef): void {
 }
 
 export function normalizeUid(id: string | null | undefined): string {
-  return (id ?? '').trim().toLowerCase();
+  return normalizeUniqueId(id ?? '');
 }
 
 export function collectSyncTargets(
@@ -388,14 +418,14 @@ export function collectSyncTargets(
 
   const byUid = new Map<string, MapDef>();
   for (const m of maps) {
-    if (m.unique_id) byUid.set(normalizeUid(m.unique_id), m);
-    byUid.set(normalizeUid(m.id), m);
+    if (m.unique_id) byUid.set(normalizeUniqueId(m.unique_id), m);
+    byUid.set(normalizeUniqueId(m.id), m);
   }
 
   const combined = [...manual];
   for (const { peerIds } of peerGroups) {
     for (const pid of peerIds) {
-      const peer = byUid.get(normalizeUid(pid));
+      const peer = byUid.get(normalizeUniqueId(pid));
       if (!peer || peer.id === mapDef.id || peer.read_only || seen.has(peer.id)) continue;
       if (!isEligibleCoupledSlave(mapDef, peer)) continue;
       seen.add(peer.id);
@@ -468,6 +498,9 @@ export const rt = {
   extractSeq: 0,
   hydrateSeq: 0,
   checksumSeq: 0,
+  fixChecksumSeq: 0,
+  docListSeq: 0,
+  safetySeq: 0,
   verifySeq: 0,
   browserDocSeq: 0,
   browserDocs: [] as BrowserDocSlot[],
@@ -655,11 +688,28 @@ export function diffByteSlices(before: Uint8Array, after: Uint8Array): BrowserBy
   return patches;
 }
 
+function browserUndoEntryBytes(entry: BrowserUndoEntry): number {
+  let bytes = entry.label.length;
+  for (const p of entry.patches) {
+    bytes += p.oldBytes.length + p.newBytes.length;
+  }
+  return bytes;
+}
+
 export function pushBrowserUndo(slot: BrowserDocSlot, label: string, patches: BrowserBytePatch[]): void {
   if (patches.length === 0) return;
   slot.undoStack.push({ label, patches });
-  if (slot.undoStack.length > MAX_BROWSER_UNDO) {
+  while (slot.undoStack.length > MAX_BROWSER_UNDO) {
     slot.undoStack.shift();
+  }
+  let totalBytes = 0;
+  for (const entry of slot.undoStack) {
+    totalBytes += browserUndoEntryBytes(entry);
+  }
+  while (slot.undoStack.length > 1 && totalBytes > MAX_BROWSER_UNDO_BYTES) {
+    const evicted = slot.undoStack.shift();
+    if (!evicted) break;
+    totalBytes -= browserUndoEntryBytes(evicted);
   }
   slot.redoStack = [];
 }
@@ -805,6 +855,7 @@ export function applySessionSummaryState(
     ...(summary.workspace_revision !== undefined
       ? { workspaceRevision: Math.max(currentWorkspaceRevision, summary.workspace_revision) }
       : {}),
+    ...(summary.rom_revision !== undefined ? { romRevision: summary.rom_revision } : {}),
     ...(summary.maps_revision !== undefined ? { mapsRevision: summary.maps_revision } : {}),
   };
 }
@@ -959,7 +1010,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
     data: Uint8Array,
     meta?: { docId?: string; label?: string; path?: string }
   ) => Promise<void>;
-  openRomDocumentFile: (path: string, meta?: { docId?: string; label?: string }) => Promise<void>;
+  openRomDocumentFile: (path: string, meta?: { docId?: string; label?: string }) => Promise<boolean>;
   switchRomDocument: (docId: string) => Promise<void>;
   closeRomDocument: (docId: string) => Promise<void>;
   closeActiveRom: () => Promise<void>;
@@ -1005,5 +1056,6 @@ export type HydrateAndSyncFn = (
   romData: Uint8Array | null,
   targetDocId: string | null,
   targetDocSeq: number,
-  targetDefSeq?: number
+  targetDefSeq?: number,
+  pushDefsToBackend?: boolean
 ) => Promise<MapDef[]>;

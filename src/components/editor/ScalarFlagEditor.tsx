@@ -16,6 +16,7 @@ import {
   parseFlexibleNumericInput,
   toggleBitValue,
   toggleMaskBits,
+  unsignedBitsToDtypeRaw,
 } from './scalarFlagModel';
 
 function encodeKeyStr(value: string | null | undefined): string {
@@ -599,8 +600,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
             aria-pressed={maskFlagActive}
             data-testid="flag-mask-toggle"
             onClick={() => {
-              const nextRaw = toggleMaskBits(effectiveRaw, mapDef.bit_mask!, flagWidth);
-              commitRawOrScaled(nextRaw);
+              const nextRawBits = toggleMaskBits(effectiveRaw, mapDef.bit_mask!, flagWidth);
+              commitRawOrScaled(unsignedBitsToDtypeRaw(nextRawBits, mapDef.dtype));
             }}
             className={`inline-flex items-center gap-2 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors disabled:opacity-40 ${
               maskFlagActive
@@ -639,7 +640,7 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
               <select
                 aria-label="Lookup value option"
                 data-testid="scalar-lookup-select"
-                disabled={engineeringLocked}
+                disabled={effectiveReadOnly || hasConversionError}
                 value={matchedLookupEntry && hasValidEng ? matchedLookupEntry.input : ''}
                 onChange={(e) => {
                   const num = parseFlexibleNumericInput(e.target.value);
@@ -812,8 +813,8 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
                   aria-pressed={item.enabled}
                   aria-label={`Bit ${item.bit} (${item.maskHex})`}
                   onClick={() => {
-                    const nextInt = toggleBitValue(effectiveRaw, item.bit, flagWidth);
-                    commitRawOrScaled(nextInt);
+                    const nextIntBits = toggleBitValue(effectiveRaw, item.bit, flagWidth);
+                    commitRawOrScaled(unsignedBitsToDtypeRaw(nextIntBits, mapDef.dtype));
                   }}
                   className={`flex items-center justify-between rounded border px-2.5 py-2 text-[11px] transition-colors disabled:opacity-40 ${
                     item.enabled

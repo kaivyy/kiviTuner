@@ -521,7 +521,12 @@ export async function runSimilaritySearch(
   }
 }
 
-export function similarHitToMapDef(hit: SimilarMapHit, idx: number, prefix: string): MapDef {
+export function similarHitToMapDef(
+  hit: SimilarMapHit,
+  idx: number,
+  prefix: string,
+  signed = false
+): MapDef {
   return {
     id: `${prefix}_${hit.address.toString(16)}_${idx}`,
     name: `${prefix.toUpperCase()} @ 0x${hit.address.toString(16).toUpperCase()} (r=${hit.pearson_r.toFixed(3)})`,
@@ -530,7 +535,7 @@ export function similarHitToMapDef(hit: SimilarMapHit, idx: number, prefix: stri
     address: hit.address,
     rows: hit.rows,
     cols: hit.cols,
-    dtype: bitsSignedToDtype(hit.cell_bits, false),
+    dtype: bitsSignedToDtype(hit.cell_bits, signed),
     endian: littleBoolToEndian(hit.little_endian),
     scaling: { equation: 'X', unit: '', decimals: 2 },
     x_axis: null,

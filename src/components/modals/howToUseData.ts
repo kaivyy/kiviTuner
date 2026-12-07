@@ -64,7 +64,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       {
         pin: 1,
         label: 'Menu Bar, Checksum & Update Pill',
-        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.11.',
+        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.12.',
       },
       {
         pin: 2,

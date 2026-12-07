@@ -1,4 +1,6 @@
 import { classifyMapSource } from '../components/editor/mapTreeModel.ts';
+import { cellByteOffset } from './matrixRom.ts';
+import { effectiveAxisProvenance } from './xdf/xdfHelpers.ts';
 import type {
   AxisDef,
   DType,
@@ -53,22 +55,79 @@ export function tableByteSpan(map: Pick<
   const elemBytes = Math.max(1, dtypeByteSize(map.dtype));
   const rows = Math.max(1, map.rows || 1);
   const cols = Math.max(1, map.cols || 1);
-  const colMajor = Boolean(map.column_major);
-  const minorBits = map.minor_stride_bits ?? 0;
-  const majorBits = map.major_stride_bits ?? 0;
-  const minorStep =
-    minorBits !== 0 ? Math.floor(Math.abs(minorBits) / 8) : elemBytes;
-  const majorStep =
-    majorBits !== 0
-      ? Math.floor(Math.abs(majorBits) / 8)
-      : (colMajor ? rows : cols) * minorStep;
-  const majorCnt = colMajor ? cols : rows;
-  const minorCnt = colMajor ? rows : cols;
-  const total =
-    Math.max(0, majorCnt - 1) * majorStep +
-    Math.max(0, minorCnt - 1) * minorStep +
-    elemBytes;
-  return [map.address, map.address + total];
+  if (!(map.major_stride_bits ?? 0) && !(map.minor_stride_bits ?? 0)) {
+    const total = rows * cols * elemBytes;
+    return [map.address, map.address + total];
+  }
+  const mapLike = map as MapDef;
+  const corners: Array<[number, number]> = [
+    [0, 0],
+    [0, cols - 1],
+    [rows - 1, 0],
+    [rows - 1, cols - 1],
+  ];
+  let minOff = Number.POSITIVE_INFINITY;
+  let maxEnd = 0;
+  for (const [r, c] of corners) {
+    const off = Math.max(0, cellByteOffset(mapLike, r, c, elemBytes));
+    minOff = Math.min(minOff, off);
+    maxEnd = Math.max(maxEnd, off + elemBytes);
+  }
+  if (!Number.isFinite(minOff) || maxEnd <= minOff) {
+    return [map.address, map.address + elemBytes];
+  }
+  return [minOff, maxEnd];
+}
+
+const SPATIAL_BUCKET_BYTES = 4096;
+const MAX_BUCKETS_PER_MAP = 256;
+
+class SpatialMapIndex {
+  private buckets = new Map<string, number[]>();
+  private wideByKind = new Map<string, number[]>();
+
+  insert(idx: number, kind: string, span: [number, number]): void {
+    const startB = Math.floor(Math.max(0, span[0]) / SPATIAL_BUCKET_BYTES);
+    const endB = Math.floor(Math.max(span[0], span[1] - 1) / SPATIAL_BUCKET_BYTES);
+    if (endB - startB > MAX_BUCKETS_PER_MAP) {
+      const list = this.wideByKind.get(kind);
+      if (list) list.push(idx);
+      else this.wideByKind.set(kind, [idx]);
+      return;
+    }
+    for (let b = startB; b <= endB; b++) {
+      const key = `${kind}:${b}`;
+      const list = this.buckets.get(key);
+      if (list) list.push(idx);
+      else this.buckets.set(key, [idx]);
+    }
+  }
+
+  query(kind: string, span: [number, number]): number[] {
+    const startB = Math.floor(Math.max(0, span[0]) / SPATIAL_BUCKET_BYTES);
+    const endB = Math.floor(Math.max(span[0], span[1] - 1) / SPATIAL_BUCKET_BYTES);
+    const seen = new Set<number>();
+    if (endB - startB > MAX_BUCKETS_PER_MAP) {
+      const prefix = `${kind}:`;
+      for (const [k, ids] of this.buckets) {
+        if (k.startsWith(prefix)) {
+          for (const id of ids) seen.add(id);
+        }
+      }
+    } else {
+      for (let b = startB; b <= endB; b++) {
+        const ids = this.buckets.get(`${kind}:${b}`);
+        if (ids) {
+          for (const id of ids) seen.add(id);
+        }
+      }
+    }
+    const wide = this.wideByKind.get(kind);
+    if (wide) {
+      for (const id of wide) seen.add(id);
+    }
+    return Array.from(seen).sort((a, b) => a - b);
+  }
 }
 
 function endianLabel(endian: Endian): string {
@@ -76,11 +135,34 @@ function endianLabel(endian: Endian): string {
 }
 
 function effectiveProvenance(ax: AxisDef): string {
-  if (ax.provenance) return ax.provenance;
+  if (ax.provenance) return effectiveAxisProvenance(ax);
   if (ax.source === 'external' || ax.source === 'linked_table' || ax.source === 'linked_function') {
     return ax.address > 0 ? 'rom_backed' : 'missing';
   }
-  return 'fixed';
+  return ax.address > 0 ? 'rom_backed' : 'fixed';
+}
+
+function isWeakProvenance(prov: string): boolean {
+  return prov === 'missing' || prov === 'virtual' || prov === 'inferred' || prov === 'unsupported';
+}
+
+function shouldUpgradeAxis(existing: AxisDef | null | undefined, incoming: AxisDef | null | undefined): boolean {
+  if (!incoming) return false;
+  const incP = effectiveProvenance(incoming);
+  if (!existing) return true;
+  const exP = effectiveProvenance(existing);
+  return (exP === 'missing' || exP === 'virtual' || exP === 'inferred') && (incP === 'rom_backed' || incP === 'fixed');
+}
+
+function orthogonalFlagBitmasks(a: MapDef, b: MapDef): boolean {
+  if ((a.kind ?? 'table') === 'flag' && (b.kind ?? 'table') === 'flag') {
+    const m1 = a.bit_mask ?? null;
+    const m2 = b.bit_mask ?? null;
+    if (m1 !== null && m2 !== null && m1 !== 0 && m2 !== 0 && (m1 & m2) === 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function axisSummary(ax: AxisDef | null | undefined): string | null {
@@ -106,6 +188,9 @@ function axesCompatible(a: AxisDef | null | undefined, b: AxisDef | null | undef
   if (a.length !== b.length && a.length > 0 && b.length > 0) return false;
   const p1 = effectiveProvenance(a);
   const p2 = effectiveProvenance(b);
+  if (isWeakProvenance(p1) || isWeakProvenance(p2)) {
+    return true;
+  }
   if (p1 === 'rom_backed' && p2 === 'rom_backed') {
     return a.address === b.address;
   }
@@ -132,6 +217,9 @@ function axesExplicitlyConflict(
   if (a.length !== b.length && a.length > 0 && b.length > 0) return true;
   const p1 = effectiveProvenance(a);
   const p2 = effectiveProvenance(b);
+  if (isWeakProvenance(p1) || isWeakProvenance(p2)) {
+    return false;
+  }
   if (p1 === 'rom_backed' && p2 === 'rom_backed' && a.address !== b.address) {
     return true;
   }
@@ -234,6 +322,15 @@ function computeFieldDiffs(a: MapDef, b: MapDef): MapFieldDiff[] {
       other_value: `${b.major_stride_bits ?? 0}/${b.minor_stride_bits ?? 0}`,
     });
   }
+  if ((a.bit_mask ?? null) !== (b.bit_mask ?? null)) {
+    diffs.push({
+      field: 'bit_mask',
+      active_value:
+        a.bit_mask !== null && a.bit_mask !== undefined ? `0x${a.bit_mask.toString(16).toUpperCase()}` : 'none',
+      other_value:
+        b.bit_mask !== null && b.bit_mask !== undefined ? `0x${b.bit_mask.toString(16).toUpperCase()}` : 'none',
+    });
+  }
   const axX1 = axisSummary(a.x_axis) ?? 'none';
   const axX2 = axisSummary(b.x_axis) ?? 'none';
   if (axX1 !== axX2) {
@@ -274,19 +371,31 @@ function resolveDefaultSourceForMap(map: MapDef): ResolvedSourceMeta {
       return {
         sourceId: 'blind_draft',
         sourceName: 'Blind V3 Draft',
-        sourceFormat: 'kivi_json',
+        sourceFormat: 'blind_draft',
         authoritative: false,
       };
     case 'blind_scan':
-    case 'zero_xdf':
       return {
         sourceId: 'blind_scan',
         sourceName: 'Blind Scan',
         sourceFormat: 'blind_scan',
         authoritative: false,
       };
-    case 'custom':
+    case 'zero_xdf':
+      return {
+        sourceId: 'blind_scan',
+        sourceName: 'Zero-XDF Scan',
+        sourceFormat: 'zero_xdf',
+        authoritative: false,
+      };
     case 'diff_inferred':
+      return {
+        sourceId: 'diff_inferred',
+        sourceName: 'Diff Inferred',
+        sourceFormat: 'diff_inferred',
+        authoritative: false,
+      };
+    case 'custom':
       return {
         sourceId: 'custom',
         sourceName: 'Custom Map',
@@ -368,6 +477,8 @@ function isMapAuthoritative(map: MapDef): boolean {
     map.origin !== 'blind_v3' &&
     map.origin !== 'blind_draft' &&
     map.origin !== 'blind_scan' &&
+    map.origin !== 'zero_xdf' &&
+    map.origin !== 'diff_inferred' &&
     classifyMapSource(map) !== 'blind_scan'
   );
 }
@@ -406,7 +517,11 @@ function computeLocalCanonicalKey(map: MapDef): string {
   const addrHex = Math.max(0, Math.trunc(map.address)).toString(16).padStart(6, '0');
   const endTag = map.endian === 'little' ? 'le' : 'be';
   const cm = map.column_major ? '_cm' : '';
-  return `local:${kindTag}:${addrHex}:${Math.max(1, map.rows || 1)}x${Math.max(1, map.cols || 1)}:${map.dtype}:${endTag}${cm}`;
+  const mask =
+    map.bit_mask !== null && map.bit_mask !== undefined ? `:m${map.bit_mask.toString(16)}` : '';
+  const maj = map.major_stride_bits ? `_ms${map.major_stride_bits}` : '';
+  const minr = map.minor_stride_bits ? `_ns${map.minor_stride_bits}` : '';
+  return `local:${kindTag}:${addrHex}:${Math.max(1, map.rows || 1)}x${Math.max(1, map.cols || 1)}:${map.dtype}:${endTag}${cm}${maj}${minr}${mask}`;
 }
 
 function ensureUniqueMapId(
@@ -454,11 +569,36 @@ function cloneMapDef(map: MapDef): MapDef {
 }
 
 function normalizeNameStem(name: string): string {
-  return name
+  let s = name.trim();
+  const atIdx = s.indexOf('@0x');
+  if (atIdx >= 0) s = s.slice(0, atIdx);
+  while (true) {
+    const openIdx = s.lastIndexOf('(');
+    if (openIdx < 0) break;
+    const tail = s.slice(openIdx);
+    if (tail.includes('0x') || (tail.endsWith(')') && tail.includes('x'))) {
+      s = s.slice(0, openIdx);
+    } else {
+      break;
+    }
+  }
+  const stem = s
     .toLowerCase()
     .replace(/0x[0-9a-f]+/g, ' ')
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
+  if (
+    !stem ||
+    stem === 'unknown' ||
+    stem === 'scalar' ||
+    stem === 'flag' ||
+    stem === 'map' ||
+    stem === 'table' ||
+    stem === 'curve'
+  ) {
+    return '';
+  }
+  return stem;
 }
 
 /**
@@ -468,7 +608,8 @@ function normalizeNameStem(name: string): string {
 export function reconcileWorkspaceMapsLocal(
   existing: MapDef[],
   incoming: MapDef[],
-  sourceOverride?: ReconcileSourceMetaInput
+  sourceOverride?: ReconcileSourceMetaInput,
+  mode: 'merge' | 'merge_incremental' | string = 'merge'
 ): LocalReconcileResult {
   const result = existing.map((m) => {
     const cloned = cloneMapDef(m);
@@ -483,16 +624,22 @@ export function reconcileWorkspaceMapsLocal(
   });
 
   const usedIds = new Set(result.map((m) => m.id));
+  const spatial = new SpatialMapIndex();
+  const spans: Array<[number, number]> = result.map((m) => tableByteSpan(m));
+  for (let i = 0; i < result.length; i++) {
+    spatial.insert(i, result[i].kind ?? 'table', spans[i]);
+  }
   const resolvedIncoming: MapDef[] = [];
   let mergedCount = 0;
   let addedCount = 0;
-  let conflictCount = 0;
 
   for (const rawInc of incoming) {
     const inc = cloneMapDef(rawInc);
     const incMeta = resolveMetaForIncoming(inc, sourceOverride);
     const canonicalKey = inc.canonical_key ?? computeLocalCanonicalKey(inc);
     const incSpan = tableByteSpan(inc);
+    const incKind = inc.kind ?? 'table';
+    const indexIncomingInBatch = !incMeta.authoritative || mode === 'merge_incremental';
 
     let compatibleIdx: number | null = null;
     const conflictIndices: Array<{
@@ -500,14 +647,20 @@ export function reconcileWorkspaceMapsLocal(
       relKind: string;
       diffs: MapFieldDiff[];
     }> = [];
+    const candidateIndices = spatial.query(incKind, incSpan);
 
-    for (let idx = 0; idx < result.length; idx++) {
+    for (const idx of candidateIndices) {
       const ex = result[idx];
+      if (orthogonalFlagBitmasks(ex, inc)) {
+        continue;
+      }
+      const sameSource = (ex.source_records ?? []).some((r) => r.source_id === incMeta.sourceId);
       const exactLayout = mapsStructurallyCompatible(ex, inc);
       const exAuth = isMapAuthoritative(ex);
 
       if (exactLayout) {
         if (
+          !sameSource &&
           exAuth &&
           incMeta.authoritative &&
           scalingConflictsBetweenAuthoritative(ex, inc)
@@ -518,14 +671,21 @@ export function reconcileWorkspaceMapsLocal(
             relKind: 'SameMapConflictingScaling',
             diffs,
           });
-        } else if (compatibleIdx === null) {
+        } else if (
+          !(sameSource && incMeta.authoritative && mode !== 'merge_incremental') &&
+          compatibleIdx === null
+        ) {
           compatibleIdx = idx;
         }
         continue;
       }
 
+      if (sameSource) {
+        continue;
+      }
+
       if (
-        (ex.kind ?? 'table') === (inc.kind ?? 'table') &&
+        (ex.kind ?? 'table') === incKind &&
         ex.address === inc.address &&
         Math.max(1, ex.rows || 1) === Math.max(1, inc.rows || 1) &&
         Math.max(1, ex.cols || 1) === Math.max(1, inc.cols || 1)
@@ -540,9 +700,11 @@ export function reconcileWorkspaceMapsLocal(
         continue;
       }
 
-      const exSpan = tableByteSpan(ex);
+      const exSpan = spans[idx];
       if (
-        (ex.kind ?? 'table') === (inc.kind ?? 'table') &&
+        (ex.kind ?? 'table') === incKind &&
+        ex.address > 0 &&
+        inc.address > 0 &&
         incSpan[1] > incSpan[0] &&
         exSpan[1] > exSpan[0] &&
         incSpan[0] < exSpan[1] &&
@@ -554,11 +716,11 @@ export function reconcileWorkspaceMapsLocal(
           1,
           Math.min(exSpan[1] - exSpan[0], incSpan[1] - incSpan[0])
         );
-        const diffs = computeFieldDiffs(ex, inc);
-        const sameStem =
-          normalizeNameStem(ex.name) !== '' &&
-          normalizeNameStem(ex.name) === normalizeNameStem(inc.name);
+        const stemEx = normalizeNameStem(ex.name);
+        const stemInc = normalizeNameStem(inc.name);
+        const sameStem = stemEx !== '' && stemEx === stemInc;
         if (overlapLen * 2 >= minLen || sameStem) {
+          const diffs = computeFieldDiffs(ex, inc);
           conflictIndices.push({
             idx,
             relKind: 'OverlappingCandidate',
@@ -573,8 +735,8 @@ export function reconcileWorkspaceMapsLocal(
       const targetAuth = isMapAuthoritative(target);
       const incomingWins = !targetAuth && incMeta.authoritative;
 
-      if (!target.x_axis && inc.x_axis) target.x_axis = inc.x_axis;
-      if (!target.y_axis && inc.y_axis) target.y_axis = inc.y_axis;
+      if (shouldUpgradeAxis(target.x_axis, inc.x_axis)) target.x_axis = inc.x_axis;
+      if (shouldUpgradeAxis(target.y_axis, inc.y_axis)) target.y_axis = inc.y_axis;
 
       if (incomingWins) {
         const savedX = target.x_axis;
@@ -585,11 +747,21 @@ export function reconcileWorkspaceMapsLocal(
         }));
         const savedConflicts = target.conflict_records ?? [];
         const savedStamp = target.verification_stamp;
+        const prevHistory = savedStamp?.history ? [...savedStamp.history] : [];
+        if (savedStamp && !savedStamp.stale && savedStamp.status) {
+          prevHistory.push({
+            rom_revision: savedStamp.rom_revision,
+            maps_revision: savedStamp.maps_revision,
+            status: savedStamp.status,
+            reason: savedStamp.reason ?? '',
+            verified_at_ms: savedStamp.verified_at_ms,
+          });
+        }
         const mergedTarget: MapDef = {
           ...inc,
           id: target.id,
-          x_axis: inc.x_axis ?? savedX,
-          y_axis: inc.y_axis ?? savedY,
+          x_axis: shouldUpgradeAxis(inc.x_axis, savedX) ? savedX : (inc.x_axis ?? savedX),
+          y_axis: shouldUpgradeAxis(inc.y_axis, savedY) ? savedY : (inc.y_axis ?? savedY),
           canonical_key: canonicalKey,
           source_records: savedSources,
           conflict_records: savedConflicts,
@@ -598,6 +770,7 @@ export function reconcileWorkspaceMapsLocal(
                 ...savedStamp,
                 stale: true,
                 status: 'stale',
+                history: prevHistory.slice(-10),
                 stale_reasons: Array.from(
                   new Set([
                     ...(savedStamp.stale_reasons ?? []),
@@ -642,6 +815,8 @@ export function reconcileWorkspaceMapsLocal(
     inc.id = ensureUniqueMapId(inc.id, usedIds, incMeta.sourceId);
     if (!inc.source_records || inc.source_records.length === 0) {
       inc.source_records = [buildSourceRecord(inc, incMeta, true)];
+    } else if (!inc.source_records.some((r) => r.source_id === incMeta.sourceId)) {
+      inc.source_records.push(buildSourceRecord(inc, incMeta, false));
     }
 
     for (const c of conflictIndices) {
@@ -690,10 +865,14 @@ export function reconcileWorkspaceMapsLocal(
         resolved_source_id: null,
       });
       inc.conflict_records = incConflicts;
-      conflictCount += 1;
     }
 
+    const newIdx = result.length;
     result.push(inc);
+    spans.push(incSpan);
+    if (indexIncomingInBatch) {
+      spatial.insert(newIdx, incKind, incSpan);
+    }
     resolvedIncoming.push(inc);
     addedCount += 1;
   }
@@ -707,6 +886,6 @@ export function reconcileWorkspaceMapsLocal(
     resolvedIncoming,
     mergedCount,
     addedCount,
-    conflictCount: Math.max(conflictCount, activeConflicts),
+    conflictCount: activeConflicts,
   };
 }

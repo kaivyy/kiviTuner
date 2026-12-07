@@ -1,5 +1,6 @@
 import type { AxisDef, AxisProvenance, MapDef, DType, Endian } from '../types/kivi.ts';
 import {
+  dtypeNumericBounds,
   evalEquation,
   invertEquation,
   invertEquationStrict,
@@ -231,7 +232,8 @@ export function writeAxisAndResampleToRom(
   map: MapDef,
   axisKind: 'x' | 'y',
   newBreakpoints: number[],
-  resampleZ: boolean
+  resampleZ: boolean,
+  allMaps?: MapDef[]
 ): Uint8Array {
   const axis = axisKind === 'x' ? map.x_axis : map.y_axis;
   if (!axis || axis.address <= 0 || !isAxisRomEditable(axis, rom.length)) {
@@ -244,25 +246,65 @@ export function writeAxisAndResampleToRom(
     throw new Error('Axis breakpoints must be finite numbers');
   }
 
-  const axisBytes = dtypeByteSize(axis.dtype);
-  const zBytes = dtypeByteSize(map.dtype);
+  const axisBytes = checkedDtypeByteSize(axis.dtype);
+  if (axisBytes === null) {
+    throw new Error(`Invalid axis dtype '${String(axis.dtype)}' on '${map.name}'`);
+  }
+  const axisRanges: Array<[number, number]> = [];
   for (let i = 0; i < axis.length; i++) {
-    const off = axisElementByteOffset(axis, i);
-    if (off < 0 || off + axisBytes > rom.length) {
-      throw new Error(`Axis offset 0x${off.toString(16).toUpperCase()} out of ROM bounds`);
+    const off = checkedAxisElementByteOffset(axis, i, rom.length);
+    if (off === null) {
+      throw new Error(`Axis point ${i} exceeds ROM bounds (${rom.length} B) or has invalid stride`);
     }
+    axisRanges.push([off, off + axisBytes]);
   }
 
   let resampledZ: number[][] | null = null;
   if (resampleZ) {
+    if (newBreakpoints.length >= 2) {
+      let strictlyAsc = true;
+      let strictlyDesc = true;
+      for (let i = 1; i < newBreakpoints.length; i++) {
+        if (!(newBreakpoints[i] > newBreakpoints[i - 1])) strictlyAsc = false;
+        if (!(newBreakpoints[i] < newBreakpoints[i - 1])) strictlyDesc = false;
+      }
+      if (!strictlyAsc && !strictlyDesc) {
+        throw new Error('New axis breakpoints must be strictly monotonic when resampling Z values');
+      }
+    }
     if (axisKind === 'x' && map.cols !== axis.length) {
       throw new Error(`Cannot resample Z along X: map cols ${map.cols} != axis length ${axis.length}`);
     }
     if (axisKind === 'y' && map.rows !== axis.length) {
       throw new Error(`Cannot resample Z along Y: map rows ${map.rows} != axis length ${axis.length}`);
     }
+    const zBytes = checkedDtypeByteSize(map.dtype);
+    if (zBytes === null) {
+      throw new Error(`Invalid map dtype '${String(map.dtype)}' on '${map.name}'`);
+    }
+    const zRanges: Array<[number, number]> = [];
+    for (let r = 0; r < map.rows; r++) {
+      for (let c = 0; c < map.cols; c++) {
+        const off = checkedCellByteOffset(map, r, c, rom.length);
+        if (off === null) {
+          throw new Error(
+            `Cell (${r},${c}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`
+          );
+        }
+        zRanges.push([off, off + zBytes]);
+      }
+    }
+    const overlaps = axisRanges.some(([aStart, aEnd]) =>
+      zRanges.some(([zStart, zEnd]) => aStart < zEnd && zStart < aEnd)
+    );
+    if (overlaps) {
+      throw new Error(
+        'Axis write byte range overlaps Z table byte range; refusing overlapping axis/Z resample'
+      );
+    }
+
     const oldBreakpoints = readAxisValuesFromRom(rom, axis);
-    const curZStatus = extractMatrixWithStatusFromRom(rom, map);
+    const curZStatus = extractMatrixWithStatusFromRom(rom, map, allMaps);
     if (curZStatus.conversionError) {
       throw new Error(
         `Cannot resample Z table '${map.name}' while engineering conversion fails: ${curZStatus.conversionError}`
@@ -276,20 +318,12 @@ export function writeAxisAndResampleToRom(
       newBreakpoints,
       map.scaling.decimals
     );
-    for (let r = 0; r < map.rows; r++) {
-      for (let c = 0; c < map.cols; c++) {
-        const off = cellByteOffset(map, r, c, zBytes);
-        if (off < 0 || off + zBytes > rom.length) {
-          throw new Error(`Cell (${r},${c}) offset 0x${off.toString(16).toUpperCase()} out of ROM bounds`);
-        }
-      }
-    }
   }
 
   const nextRom = new Uint8Array(rom);
   const preserveAxisFloat = axis.dtype === 'f32';
   for (let i = 0; i < axis.length; i++) {
-    const off = axisElementByteOffset(axis, i);
+    const off = axisRanges[i][0];
     const raw = invertScaling(
       newBreakpoints[i],
       axis.scaling?.equation,
@@ -306,7 +340,7 @@ export function writeAxisAndResampleToRom(
         edits.push({ row: r, col: c, value: resampledZ[r][c] });
       }
     }
-    return writeCellsToRom(nextRom, map, edits);
+    return writeCellsToRom(nextRom, map, edits, allMaps);
   }
   return nextRom;
 }
@@ -600,7 +634,8 @@ function buildCellEvalContextTs(
   r: number,
   c: number,
   cellAddress: number,
-  depth = 0
+  depth = 0,
+  baseOffset = 0
 ): EquationContext {
   const romReader = makeRomReaderTs(rom);
   const thatReader = (uidOrName: string, tr: number, tc: number, precalc: boolean, nextDepth: number): number | null => {
@@ -615,7 +650,17 @@ function buildCellEvalContextTs(
     const raw = readRawValue(rom, tOff, target.dtype, target.endian);
     if (precalc) return raw;
     const targetVars = resolveAddressMathVarsTs(target, rom);
-    const targetCtx = buildCellEvalContextTs(rom, target, allMaps, targetVars, rr, cc, tOff, nextDepth);
+    const targetCtx = buildCellEvalContextTs(
+      rom,
+      target,
+      allMaps,
+      targetVars,
+      rr,
+      cc,
+      tOff,
+      nextDepth,
+      baseOffset
+    );
     return tryEvalEquation(resolveCellEquationTs(target, rr, cc), raw, targetCtx);
   };
 
@@ -640,7 +685,17 @@ function buildCellEvalContextTs(
     if (off < 0 || off + elemBytes > rom.length) return null;
     const raw = readRawValue(rom, off, map.dtype, map.endian);
     if (useRaw) return raw;
-    const subCtx = buildCellEvalContextTs(rom, map, allMaps, addrVars, rr, cc, off, depth + 1);
+    const subCtx = buildCellEvalContextTs(
+      rom,
+      map,
+      allMaps,
+      addrVars,
+      rr,
+      cc,
+      off,
+      depth + 1,
+      baseOffset
+    );
     return tryEvalEquation(resolveCellEquationTs(map, rr, cc), raw, subCtx);
   };
 
@@ -650,6 +705,7 @@ function buildCellEvalContextTs(
     rows: map.rows,
     cols: map.cols,
     cellAddress,
+    baseOffset,
     evalDepth: depth,
     vars,
     cellReader,
@@ -789,12 +845,16 @@ export function writeMatrixToRom(
  * Extracts raw unscaled ROM integers / f32 values for each cell of `map`.
  */
 export function extractRawMatrixFromRom(rom: Uint8Array, map: MapDef): number[][] {
-  const bytesPerElem = dtypeByteSize(map.dtype);
   const matrix: number[][] = [];
   for (let r = 0; r < map.rows; r++) {
     const row: number[] = [];
     for (let c = 0; c < map.cols; c++) {
-      const offset = cellByteOffset(map, r, c, bytesPerElem);
+      const offset = checkedCellByteOffset(map, r, c, rom.length);
+      if (offset === null) {
+        throw new Error(
+          `Cell (${r},${c}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`
+        );
+      }
       row.push(readRawValue(rom, offset, map.dtype, map.endian));
     }
     matrix.push(row);
@@ -815,7 +875,18 @@ export function writeCellsToRom(
   const addrVars = resolveAddressMathVarsTs(map, rom);
 
   for (const edit of edits) {
-    if (edit.row < 0 || edit.row >= map.rows || edit.col < 0 || edit.col >= map.cols) continue;
+    if (
+      !Number.isInteger(edit.row) ||
+      !Number.isInteger(edit.col) ||
+      edit.row < 0 ||
+      edit.row >= map.rows ||
+      edit.col < 0 ||
+      edit.col >= map.cols
+    ) {
+      throw new Error(
+        `Cell (${edit.row},${edit.col}) is outside map bounds (${map.rows}x${map.cols})`
+      );
+    }
     if (!Number.isFinite(edit.value)) {
       throw new Error(`Cell (${edit.row},${edit.col}) value must be finite`);
     }
@@ -841,11 +912,29 @@ export function writeRawCellsToRom(
   map: MapDef,
   edits: Array<{ row: number; col: number; value: number }>
 ): Uint8Array {
+  const bounds = dtypeNumericBounds(map.dtype);
   const nextRom = new Uint8Array(rom);
   for (const edit of edits) {
-    if (edit.row < 0 || edit.row >= map.rows || edit.col < 0 || edit.col >= map.cols) continue;
+    if (
+      !Number.isInteger(edit.row) ||
+      !Number.isInteger(edit.col) ||
+      edit.row < 0 ||
+      edit.row >= map.rows ||
+      edit.col < 0 ||
+      edit.col >= map.cols
+    ) {
+      throw new Error(
+        `Cell (${edit.row},${edit.col}) is outside map bounds (${map.rows}x${map.cols})`
+      );
+    }
     if (!Number.isFinite(edit.value)) {
       throw new Error(`Cell (${edit.row},${edit.col}) raw value must be finite`);
+    }
+    const rawVal = bounds.isInteger ? Math.round(edit.value) : edit.value;
+    if (!Number.isFinite(rawVal) || rawVal < bounds.min || rawVal > bounds.max) {
+      throw new Error(
+        `Cell (${edit.row},${edit.col}) raw value ${edit.value} is outside ${map.dtype} bounds [${bounds.min}, ${bounds.max}]`
+      );
     }
     const offset = checkedCellByteOffset(map, edit.row, edit.col, rom.length);
     if (offset === null) {
@@ -853,7 +942,7 @@ export function writeRawCellsToRom(
         `Cell (${edit.row},${edit.col}) resolves outside ROM bounds (${rom.length} B) or has invalid stride`
       );
     }
-    writeRawValue(nextRom, offset, edit.value, map.dtype, map.endian);
+    writeRawValue(nextRom, offset, rawVal, map.dtype, map.endian);
   }
   return nextRom;
 }

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{AxisDef, AxisProvenance, MapDef, Scaling};
+use kivi_defs::model::{AxisDef, AxisProvenance, MapDef, MapKind, Scaling};
 use kivi_scanner::workspace_reconcile::{
     apply_field_edit_invalidation, compute_map_field_invalidations,
     compute_workspace_canonical_key, invalidate_verification_for_rom_edits,
@@ -798,4 +798,183 @@ fn wr_11_merge_incremental_attaches_symmetric_conflicts_for_mismatched_endian() 
     assert!(!s2.maps[1].conflict_records.is_empty());
     assert_eq!(s2.maps[0].conflict_records[0].other_map_id, s2.maps[1].id);
     assert_eq!(s2.maps[1].conflict_records[0].other_map_id, s2.maps[0].id);
+}
+
+#[test]
+fn wr_12_single_xdf_overlapping_maps_never_self_conflict_or_drop() {
+    let rom = rom_sample();
+    let table_wide = mk_map(
+        "xdf_table_main",
+        "Main Spark Table",
+        0x1000,
+        8,
+        8,
+        DType::U16,
+        Endian::Little,
+        Some("definition"),
+    );
+    let mut scalar_alias = mk_map(
+        "xdf_scalar_cell",
+        "Base Idle Spark Scalar",
+        0x1004,
+        1,
+        1,
+        DType::U16,
+        Endian::Little,
+        Some("definition"),
+    );
+    scalar_alias.kind = MapKind::Constant;
+
+    let mut flag_bit = mk_map(
+        "xdf_flag_bit",
+        "Idle Advance Enable Flag",
+        0x1000,
+        1,
+        1,
+        DType::U8,
+        Endian::Little,
+        Some("definition"),
+    );
+    flag_bit.kind = MapKind::Flag;
+    flag_bit.bit_mask = Some(0x01);
+
+    let meta_xdf = ImportSourceMeta::new(
+        "xdf:32990-test.xdf",
+        "32990-test.xdf",
+        "xdf",
+        Some("sha_single_xdf".into()),
+        true,
+    );
+    let out = reconcile_workspace_maps(
+        Vec::new(),
+        vec![table_wide, scalar_alias, flag_bit],
+        &meta_xdf,
+        Some(&rom),
+        0,
+        ReconcileMode::Merge,
+    );
+
+    assert_eq!(out.maps.len(), 3);
+    assert_eq!(out.conflict_count, 0);
+    assert!(out.maps.iter().all(|m| m.conflict_records.is_empty()));
+}
+
+#[test]
+fn wr_13_canonical_key_distinguishes_dtype_and_endian_without_bool_rotation_collision() {
+    let rom = rom_sample();
+    let mut keys = std::collections::BTreeSet::new();
+    for dtype in [DType::U8, DType::I8, DType::U16, DType::I16, DType::U32, DType::F32] {
+        for endian in [Endian::Little, Endian::Big] {
+            let m = mk_map("id", "Map", 0x1000, 4, 4, dtype, endian, Some("definition"));
+            let key = compute_workspace_canonical_key(&m, Some(&rom), 0);
+            assert!(keys.insert(key.clone()), "duplicate canonical key: {key}");
+        }
+    }
+    assert_eq!(keys.len(), 12);
+}
+
+#[test]
+fn wr_14_blind_inferred_axis_upgrades_without_conflict_into_rom_backed_xdf() {
+    let rom = rom_sample();
+    let mut xdf = mk_map(
+        "xdf_fuel",
+        "Fuel Target",
+        0x1000,
+        4,
+        4,
+        DType::U16,
+        Endian::Little,
+        Some("definition"),
+    );
+    xdf.x_axis = Some(AxisDef {
+        length: 4,
+        address: 0x0400,
+        dtype: DType::U16,
+        endian: Endian::Little,
+        provenance: AxisProvenance::RomBacked,
+        ..Default::default()
+    });
+
+    let mut blind = mk_map(
+        "blind_v3_001000_4x4_u16_le",
+        "Auto Fuel @0x1000",
+        0x1000,
+        4,
+        4,
+        DType::U16,
+        Endian::Little,
+        Some("blind_v3"),
+    );
+    blind.x_axis = Some(AxisDef {
+        length: 4,
+        address: 0x0520,
+        dtype: DType::U16,
+        endian: Endian::Little,
+        provenance: AxisProvenance::Inferred,
+        ..Default::default()
+    });
+
+    let m_xdf = ImportSourceMeta::new("xdf:main.xdf", "main.xdf", "xdf", Some("sx".into()), true);
+    let m_blind = ImportSourceMeta::new("blind_v3:abc", "Blind V3", "blind_v3", None, false);
+
+    let s1 = reconcile_workspace_maps(Vec::new(), vec![xdf], &m_xdf, Some(&rom), 0, ReconcileMode::Merge);
+    let s2 = reconcile_workspace_maps(s1.maps, vec![blind], &m_blind, Some(&rom), 0, ReconcileMode::Merge);
+
+    assert_eq!(s2.maps.len(), 1);
+    assert_eq!(s2.conflict_count, 0);
+    assert!(s2.maps[0].conflict_records.is_empty());
+    assert_eq!(s2.maps[0].source_records.len(), 2);
+}
+
+#[test]
+fn wr_15_orthogonal_flag_bitmasks_on_same_byte_do_not_conflict() {
+    let rom = rom_sample();
+    let mut flag_a = mk_map("flag_a", "Feature Flag Bit 0", 0x1800, 1, 1, DType::U8, Endian::Little, Some("definition"));
+    flag_a.kind = MapKind::Flag;
+    flag_a.bit_mask = Some(0x01);
+
+    let mut flag_b = mk_map("flag_b", "Feature Flag Bit 1", 0x1800, 1, 1, DType::U8, Endian::Little, Some("definition"));
+    flag_b.kind = MapKind::Flag;
+    flag_b.bit_mask = Some(0x02);
+
+    let m_a = ImportSourceMeta::new("xdf:a.xdf", "a.xdf", "xdf", Some("sa".into()), true);
+    let m_b = ImportSourceMeta::new("xdf:b.xdf", "b.xdf", "xdf", Some("sb".into()), true);
+
+    let r1 = reconcile_workspace_maps(Vec::new(), vec![flag_a], &m_a, Some(&rom), 0, ReconcileMode::Merge);
+    let r2 = reconcile_workspace_maps(r1.maps, vec![flag_b], &m_b, Some(&rom), 0, ReconcileMode::Merge);
+
+    assert_eq!(r2.maps.len(), 2);
+    assert_eq!(r2.conflict_count, 0);
+    assert!(r2.maps.iter().all(|m| m.conflict_records.is_empty()));
+}
+
+#[test]
+fn wr_16_resolve_map_conflict_keep_current_scrubs_three_way_and_rejects_unknown_source() {
+    let rom = rom_sample();
+    let m1 = mk_map("m1", "Fuel A", 0x1200, 4, 4, DType::U16, Endian::Little, Some("definition"));
+    let mut m2 = mk_map("m2", "Fuel B", 0x1200, 4, 4, DType::U16, Endian::Big, Some("definition"));
+    m2.scaling.equation = "X * 0.25".to_string();
+    let mut m3 = mk_map("m3", "Fuel C", 0x1204, 4, 4, DType::U16, Endian::Little, Some("definition"));
+    m3.scaling.equation = "X * 0.75".to_string();
+
+    let meta_1 = ImportSourceMeta::new("xdf:a.xdf", "a.xdf", "xdf", Some("s1".into()), true);
+    let meta_2 = ImportSourceMeta::new("xdf:b.xdf", "b.xdf", "xdf", Some("s2".into()), true);
+    let meta_3 = ImportSourceMeta::new("xdf:c.xdf", "c.xdf", "xdf", Some("s3".into()), true);
+
+    let r1 = reconcile_workspace_maps(Vec::new(), vec![m1], &meta_1, Some(&rom), 0, ReconcileMode::Merge);
+    let r2 = reconcile_workspace_maps(r1.maps, vec![m2], &meta_2, Some(&rom), 0, ReconcileMode::Merge);
+    let r3 = reconcile_workspace_maps(r2.maps, vec![m3], &meta_3, Some(&rom), 0, ReconcileMode::Merge);
+    assert!(r3.maps[0].conflict_records.len() >= 2);
+
+    let mut maps = r3.maps;
+    let target_id = maps[0].id.clone();
+
+    let err = resolve_map_conflict(&mut maps, &target_id, "xdf:nonexistent.xdf", false, Some(&rom), 0, 1, 2)
+        .expect_err("unknown source must error");
+    assert!(err.contains("nonexistent"));
+
+    resolve_map_conflict(&mut maps, &target_id, "xdf:a.xdf", false, Some(&rom), 0, 1, 2)
+        .expect("keep current active source resolves all peers");
+    assert_eq!(maps.iter().find(|m| m.id == target_id).unwrap().endian, Endian::Little);
+    assert!(maps.iter().all(|m| m.conflict_records.iter().all(|c| c.resolved)));
 }

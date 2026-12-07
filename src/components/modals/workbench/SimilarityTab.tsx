@@ -21,6 +21,7 @@ export interface SimilarityTabProps {
   simCols: number;
   simBits: number;
   simLittleEndian: boolean;
+  simSigned?: boolean;
   minPearsonR: number;
   maxNrmse: number;
   targetRomName: string | null;
@@ -49,6 +50,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
   simCols,
   simBits,
   simLittleEndian,
+  simSigned = false,
   minPearsonR,
   maxNrmse,
   targetRomName,
@@ -280,7 +282,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const m = similarHitToMapDef(hit, i, 'sim');
+                        const m = similarHitToMapDef(hit, i, 'sim', simSigned);
                         onAddMaps([m], true);
                       }}
                       className="rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 text-[10px]"
@@ -432,7 +434,7 @@ export const SimilarityTab: React.FC<SimilarityTabProps> = ({
                       </td>
                       <td className="px-2 py-1 tabular-nums">
                         {entry.ported
-                          ? `${entry.shift_bytes >= 0 ? '+' : ''}0x${Math.abs(entry.shift_bytes)
+                          ? `${entry.shift_bytes >= 0 ? '+' : '-'}0x${Math.abs(entry.shift_bytes)
                               .toString(16)
                               .toUpperCase()}`
                           : '-'}

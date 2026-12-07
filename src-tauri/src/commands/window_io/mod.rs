@@ -7,8 +7,8 @@ pub(crate) mod types;
 mod tests;
 
 pub use coupled_resample::{
-    copy_map_cells_from_document_inner, patch_coupled_map_cells_inner,
-    patch_map_axis_and_resample_inner,
+    copy_map_cells_from_document_checked_inner, copy_map_cells_from_document_inner,
+    patch_coupled_map_cells_inner, patch_map_axis_and_resample_inner,
 };
 pub use patching::{
     patch_map_cells_inner, patch_map_raw_cells_inner, patch_rom_bytes_inner,
@@ -25,7 +25,7 @@ pub use session::{
     read_original_rom_window_inner, read_rom_window_inner, redo_rom_edit_inner,
     rename_rom_document_inner, save_bin_file_inner, search_rom_masked_pattern_inner,
     search_rom_pattern_inner, switch_rom_document_inner, sync_workspace_maps_inner,
-    undo_rom_edit_inner,
+    undo_rom_edit_inner, with_expected_doc_guard,
 };
 pub(crate) use types::now_epoch_ms;
 pub use types::{
@@ -273,9 +273,12 @@ pub fn patch_map_cells(
     map_def: MapDef,
     edits: Vec<CellWriteInput>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    patch_map_cells_inner(&map_def, &edits, label.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        patch_map_cells_inner(&map_def, &edits, label.as_deref(), &state)
+    })
 }
 
 #[tauri::command]
@@ -283,9 +286,12 @@ pub fn patch_map_raw_cells(
     map_def: MapDef,
     edits: Vec<CellWriteInput>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    patch_map_raw_cells_inner(&map_def, &edits, label.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        patch_map_raw_cells_inner(&map_def, &edits, label.as_deref(), &state)
+    })
 }
 
 #[tauri::command]
@@ -295,16 +301,19 @@ pub fn patch_map_axis_and_resample(
     new_breakpoints: Vec<f64>,
     resample_z: bool,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    patch_map_axis_and_resample_inner(
-        &map_def,
-        &axis_kind,
-        &new_breakpoints,
-        resample_z,
-        label.as_deref(),
-        &state,
-    )
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        patch_map_axis_and_resample_inner(
+            &map_def,
+            &axis_kind,
+            &new_breakpoints,
+            resample_z,
+            label.as_deref(),
+            &state,
+        )
+    })
 }
 
 #[tauri::command]
@@ -313,9 +322,12 @@ pub fn patch_coupled_map_cells(
     edits: Vec<CellWriteInput>,
     slaves: Vec<CoupledSlaveInput>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    patch_coupled_map_cells_inner(&master_map, &edits, &slaves, label.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        patch_coupled_map_cells_inner(&master_map, &edits, &slaves, label.as_deref(), &state)
+    })
 }
 
 /// Extracts an engineering matrix for `map_def` from any loaded ROM document tab.
@@ -337,14 +349,16 @@ pub fn copy_map_cells_from_document(
     target_map: MapDef,
     cells: Option<Vec<(usize, usize)>>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    copy_map_cells_from_document_inner(
+    copy_map_cells_from_document_checked_inner(
         &source_doc_id,
         &source_map,
         &target_map,
         cells.as_deref(),
         label.as_deref(),
+        expected_doc_id.as_deref(),
         &state,
     )
 }
@@ -355,28 +369,44 @@ pub fn revert_map_cells_to_original(
     map_def: MapDef,
     cells: Option<Vec<(usize, usize)>>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    revert_map_cells_to_original_inner(&map_def, cells.as_deref(), label.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        revert_map_cells_to_original_inner(&map_def, cells.as_deref(), label.as_deref(), &state)
+    })
 }
 
 #[tauri::command]
 pub fn patch_rom_bytes(
     writes: Vec<ByteWriteInput>,
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<PatchCommitOutcome, String> {
-    patch_rom_bytes_inner(&writes, label.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        patch_rom_bytes_inner(&writes, label.as_deref(), &state)
+    })
 }
 
 #[tauri::command]
-pub fn undo_rom_edit(state: State<'_, AppState>) -> Result<UndoRedoOutcome, String> {
-    undo_rom_edit_inner(&state)
+pub fn undo_rom_edit(
+    expected_doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<UndoRedoOutcome, String> {
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        undo_rom_edit_inner(&state)
+    })
 }
 
 #[tauri::command]
-pub fn redo_rom_edit(state: State<'_, AppState>) -> Result<UndoRedoOutcome, String> {
-    redo_rom_edit_inner(&state)
+pub fn redo_rom_edit(
+    expected_doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<UndoRedoOutcome, String> {
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        redo_rom_edit_inner(&state)
+    })
 }
 
 #[tauri::command]

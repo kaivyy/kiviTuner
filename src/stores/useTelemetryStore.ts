@@ -79,7 +79,13 @@ let unlistenTelemetry: (() => void) | null = null;
 let unlistenStatus: (() => void) | null = null;
 let unlistenDatalogStatus: (() => void) | null = null;
 let unlistenPlaybackStatus: (() => void) | null = null;
+let connectionEpoch = 0;
 let sourceEpoch = 0;
+
+function bumpConnectionEpoch(): number {
+  connectionEpoch++;
+  return connectionEpoch;
+}
 
 function bumpEpoch(): number {
   sourceEpoch++;
@@ -92,6 +98,7 @@ function bumpEpoch(): number {
 }
 
 function cleanupSubscriptions() {
+  bumpConnectionEpoch();
   bumpEpoch();
   if (unlistenTelemetry) {
     unlistenTelemetry();
@@ -202,7 +209,8 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
   connect: async (driverId?: string) => {
     cleanupSubscriptions();
-    const currentEpoch = bumpEpoch();
+    const currentConnEpoch = bumpConnectionEpoch();
+    bumpEpoch();
 
     const targetDriver = driverId || get().selectedDriverId;
     if (!targetDriver) {
@@ -222,7 +230,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     // Wire up status listener
     unlistenStatus = bridgeSubscribeEcuStatus((status) => {
-      if (currentEpoch !== sourceEpoch) return;
+      if (currentConnEpoch !== connectionEpoch) return;
       set((state) => {
         let identity = state.identity;
         if (status.state === 'Connected') {
@@ -239,7 +247,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     // Wire up datalog recorder status listener
     unlistenDatalogStatus = bridgeSubscribeDatalogStatus((status) => {
-      if (currentEpoch !== sourceEpoch) return;
+      if (currentConnEpoch !== connectionEpoch) return;
       set({
         recordingStatus: status,
         isRecording: status.state.state === 'Recording',
@@ -248,13 +256,13 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     try {
       const identity = await bridgeConnectEcu(targetDriver);
-      if (currentEpoch !== sourceEpoch) return;
+      if (currentConnEpoch !== connectionEpoch) return;
       set({
         identity,
         connectionState: { state: 'Connected', details: { identity } },
       });
     } catch (err) {
-      if (currentEpoch !== sourceEpoch) {
+      if (currentConnEpoch !== connectionEpoch) {
         throw err;
       }
       cleanupSubscriptions();
@@ -407,13 +415,13 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   },
 
   unloadPlayback: async () => {
+    const prevEpoch = sourceEpoch;
     await bridgeUnloadDatalogPlayback();
     if (unlistenPlaybackStatus) {
       unlistenPlaybackStatus();
       unlistenPlaybackStatus = null;
     }
-    if (get().connectionState.state === 'Connected') {
-      bumpEpoch();
+    if (get().connectionState.state === 'Connected' && prevEpoch === sourceEpoch) {
       set({
         playbackStatus: null,
         playbackSession: null,
@@ -421,7 +429,7 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
         telemetrySource: 'live',
       });
       subscribeLiveTelemetry();
-    } else {
+    } else if (get().connectionState.state !== 'Connected') {
       bumpEpoch();
       if (unlistenTelemetry) {
         unlistenTelemetry();
@@ -432,6 +440,12 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
         playbackSession: null,
         isPlaybackActive: false,
         telemetrySource: 'none',
+      });
+    } else {
+      set({
+        playbackStatus: null,
+        playbackSession: null,
+        isPlaybackActive: false,
       });
     }
   },

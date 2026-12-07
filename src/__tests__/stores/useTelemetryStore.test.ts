@@ -368,3 +368,63 @@ test('useTelemetryStore: stale importDatalogCsv resolving after epoch change doe
     }
   );
 });
+
+test('useTelemetryStore: connectionEpoch stays isolated across playback import and unloadPlayback restores live mode when connected', async () => {
+  const ecuLive: EcuIdentity = {
+    ecu_id: 'ECU-EPOCH',
+    software_version: '1.0',
+    hardware_version: 'rev1',
+    protocol_name: 'OBD2',
+    is_simulated: false,
+  };
+  const meta: SessionMetadata = {
+    session_id: 'pb-session',
+    schema_version: 1,
+    started_at_iso: '2026-12-07T00:00:00.000Z',
+    sample_rate_hz: 20,
+    total_samples_recorded: 1,
+    dropped_samples_count: 0,
+    notes: '',
+  };
+  const status: PlaybackStatus = {
+    state: 'Stopped',
+    current_time_ms: 0,
+    total_duration_ms: 50,
+    current_index: 0,
+    total_samples: 1,
+    speed: 1,
+    loop_playback: false,
+  };
+
+  await withMockTauriDesktop(
+    async (cmd) => {
+      if (cmd === 'connect_ecu') return ecuLive;
+      if (cmd === 'load_datalog_playback') return meta;
+      if (cmd === 'get_playback_status') return status;
+      if (cmd === 'unload_datalog_playback') return undefined;
+      return undefined;
+    },
+    async (harness) => {
+      await useTelemetryStore.getState().connect('obd2:/dev/ttyUSB0');
+      await useTelemetryStore.getState().importDatalogCsv('timestamp_ms,rpm\n0,1500\n');
+      assert.strictEqual(useTelemetryStore.getState().telemetrySource, 'playback');
+
+      // Playback import must NOT silence live ECU status listener (`connectionEpoch` stayed untouched).
+      harness.emitEvent('kivi://ecu-status', { state: 'Disconnected' });
+      assert.strictEqual(useTelemetryStore.getState().connectionState.state, 'Disconnected');
+
+      harness.emitEvent('kivi://ecu-status', {
+        state: 'Connected',
+        details: { identity: ecuLive },
+      });
+      assert.strictEqual(useTelemetryStore.getState().connectionState.state, 'Connected');
+
+      await useTelemetryStore.getState().unloadPlayback();
+      const afterUnload = useTelemetryStore.getState();
+      assert.strictEqual(afterUnload.telemetrySource, 'live');
+      assert.strictEqual(afterUnload.playbackSession, null);
+      assert.strictEqual(afterUnload.playbackStatus, null);
+      assert.strictEqual(afterUnload.isPlaybackActive, false);
+    }
+  );
+});

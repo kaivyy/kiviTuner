@@ -154,6 +154,16 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   }, [data, romRevision, activeDocId, effectiveLength]);
 
   useEffect(() => {
+    const nextCap = Math.max(0, totalRows * ROW_HEIGHT - viewportHeight);
+    if (scrollRef.current && scrollRef.current.scrollTop > nextCap) {
+      scrollRef.current.scrollTop = nextCap;
+    }
+    setScrollTop((prev) => (prev > nextCap ? nextCap : prev));
+  }, [effectiveLength, totalRows, viewportHeight]);
+
+  const lastJumpedRef = useRef<{ docId: string | null; addr: number } | null>(null);
+
+  useEffect(() => {
     searchSeqRef.current += 1;
     setSearchHits([]);
     setSearchHitIdx(0);
@@ -161,6 +171,16 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     setEditingCell(null);
     setSelectionRange(null);
   }, [activeDocId, effectiveLength]);
+
+  useEffect(() => {
+    setScrollTop(0);
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    setCursorOffset(0);
+    setJumpText('0x000000');
+    lastJumpedRef.current = null;
+  }, [activeDocId]);
 
   const firstVisibleRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
   const visibleRowCount = Math.max(1, Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN_ROWS * 2);
@@ -366,10 +386,18 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   );
 
   useEffect(() => {
-    if (jumpAddress !== null && jumpAddress !== undefined && effectiveLength > 0) {
-      jumpToOffset(jumpAddress);
+    if (jumpAddress === null || jumpAddress === undefined) {
+      lastJumpedRef.current = null;
+      return;
     }
-  }, [jumpAddress, effectiveLength, jumpToOffset]);
+    if (effectiveLength <= 0) return;
+    const prev = lastJumpedRef.current;
+    if (prev && prev.docId === activeDocId && prev.addr === jumpAddress) {
+      return;
+    }
+    lastJumpedRef.current = { docId: activeDocId, addr: jumpAddress };
+    jumpToOffset(jumpAddress);
+  }, [jumpAddress, activeDocId, effectiveLength, jumpToOffset]);
 
   const handleJump = () => {
     const addr = parseAddress(jumpText);

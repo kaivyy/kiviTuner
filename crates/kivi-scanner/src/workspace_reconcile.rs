@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use kivi_core::types::{DType, Endian};
 use kivi_defs::model::{
-    AxisDef, AxisProvenance, MapConflictRecord, MapDef, MapFieldDiff, MapKind, MapSourceRecord,
-    MapVerificationHistoryEntry, MapVerificationStamp,
+    cell_byte_offset, AxisDef, AxisProvenance, MapConflictRecord, MapDef, MapFieldDiff, MapKind,
+    MapSourceRecord, MapVerificationHistoryEntry, MapVerificationStamp,
 };
 
 use crate::confidence_provenance::sha256_hex;
@@ -19,25 +19,80 @@ fn table_byte_span(map: &MapDef) -> (usize, usize) {
     let elem_bytes = map.dtype.byte_size().max(1);
     let rows = map.rows.max(1);
     let cols = map.cols.max(1);
-    let minor_step = if map.minor_stride_bits != 0 {
-        (map.minor_stride_bits.unsigned_abs() as usize) / 8
+    if map.major_stride_bits == 0 && map.minor_stride_bits == 0 {
+        let total = rows.saturating_mul(cols).saturating_mul(elem_bytes);
+        return (map.address, map.address.saturating_add(total));
+    }
+    let corners = [(0, 0), (0, cols - 1), (rows - 1, 0), (rows - 1, cols - 1)];
+    let mut min_off = usize::MAX;
+    let mut max_end = 0usize;
+    for (r, c) in corners {
+        let off = cell_byte_offset(map, r, c, elem_bytes).max(0) as usize;
+        min_off = min_off.min(off);
+        max_end = max_end.max(off.saturating_add(elem_bytes));
+    }
+    if min_off == usize::MAX || max_end <= min_off {
+        (map.address, map.address.saturating_add(elem_bytes))
     } else {
-        elem_bytes
-    };
-    let major_step = if map.major_stride_bits != 0 {
-        (map.major_stride_bits.unsigned_abs() as usize) / 8
-    } else if map.column_major {
-        rows.saturating_mul(minor_step)
-    } else {
-        cols.saturating_mul(minor_step)
-    };
-    let major_cnt = if map.column_major { cols } else { rows };
-    let minor_cnt = if map.column_major { rows } else { cols };
-    let total = (major_cnt.saturating_sub(1))
-        .saturating_mul(major_step)
-        .saturating_add((minor_cnt.saturating_sub(1)).saturating_mul(minor_step))
-        .saturating_add(elem_bytes);
-    (map.address, map.address.saturating_add(total))
+        (min_off, max_end)
+    }
+}
+
+const SPATIAL_BUCKET_BYTES: usize = 4096;
+const MAX_BUCKETS_PER_MAP: usize = 256;
+
+fn kind_bucket_tag(kind: MapKind) -> u8 {
+    match kind {
+        MapKind::Table => 0,
+        MapKind::Constant => 1,
+        MapKind::Flag => 2,
+        MapKind::Function => 3,
+    }
+}
+
+#[derive(Default)]
+struct SpatialMapIndex {
+    buckets: std::collections::HashMap<(u8, usize), Vec<usize>>,
+    wide_by_kind: [Vec<usize>; 4],
+}
+
+impl SpatialMapIndex {
+    fn insert(&mut self, idx: usize, kind: MapKind, span: (usize, usize)) {
+        let k = kind_bucket_tag(kind);
+        let start_b = span.0 / SPATIAL_BUCKET_BYTES;
+        let end_b = span.1.saturating_sub(1).max(span.0) / SPATIAL_BUCKET_BYTES;
+        if end_b.saturating_sub(start_b) > MAX_BUCKETS_PER_MAP {
+            self.wide_by_kind[k as usize].push(idx);
+            return;
+        }
+        for b in start_b..=end_b {
+            self.buckets.entry((k, b)).or_default().push(idx);
+        }
+    }
+
+    fn query(&self, kind: MapKind, span: (usize, usize)) -> Vec<usize> {
+        let k = kind_bucket_tag(kind);
+        let start_b = span.0 / SPATIAL_BUCKET_BYTES;
+        let end_b = span.1.saturating_sub(1).max(span.0) / SPATIAL_BUCKET_BYTES;
+        let mut out = Vec::new();
+        if end_b.saturating_sub(start_b) > MAX_BUCKETS_PER_MAP {
+            for ((bk, _), ids) in &self.buckets {
+                if *bk == k {
+                    out.extend_from_slice(ids);
+                }
+            }
+        } else {
+            for b in start_b..=end_b {
+                if let Some(ids) = self.buckets.get(&(k, b)) {
+                    out.extend_from_slice(ids);
+                }
+            }
+        }
+        out.extend_from_slice(&self.wide_by_kind[k as usize]);
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 const MAX_VERIFY_HISTORY: usize = 10;
@@ -166,6 +221,21 @@ fn axes_compatible(a: Option<&AxisDef>, b: Option<&AxisDef>) -> bool {
             }
             let p1 = ax1.effective_provenance();
             let p2 = ax2.effective_provenance();
+            if matches!(
+                p1,
+                AxisProvenance::Missing
+                    | AxisProvenance::Virtual
+                    | AxisProvenance::Inferred
+                    | AxisProvenance::Unsupported
+            ) || matches!(
+                p2,
+                AxisProvenance::Missing
+                    | AxisProvenance::Virtual
+                    | AxisProvenance::Inferred
+                    | AxisProvenance::Unsupported
+            ) {
+                return true;
+            }
             if p1 == AxisProvenance::RomBacked && p2 == AxisProvenance::RomBacked {
                 return ax1.address == ax2.address;
             }
@@ -194,6 +264,21 @@ fn axes_explicitly_conflict(a: Option<&AxisDef>, b: Option<&AxisDef>) -> bool {
             }
             let p1 = ax1.effective_provenance();
             let p2 = ax2.effective_provenance();
+            if matches!(
+                p1,
+                AxisProvenance::Missing
+                    | AxisProvenance::Virtual
+                    | AxisProvenance::Inferred
+                    | AxisProvenance::Unsupported
+            ) || matches!(
+                p2,
+                AxisProvenance::Missing
+                    | AxisProvenance::Virtual
+                    | AxisProvenance::Inferred
+                    | AxisProvenance::Unsupported
+            ) {
+                return false;
+            }
             if p1 == AxisProvenance::RomBacked
                 && p2 == AxisProvenance::RomBacked
                 && ax1.address != ax2.address
@@ -270,9 +355,9 @@ pub fn compute_workspace_canonical_key(
         map.rows,
         map.cols,
         bits,
-        map.endian == Endian::Little,
         is_signed,
         is_float,
+        map.endian == Endian::Little,
         map.column_major,
         map.major_stride_bits,
         map.minor_stride_bits,
@@ -524,13 +609,25 @@ fn infer_fallback_source_from_map(map: &MapDef) -> (String, String, String, bool
         Some("blind_draft") => (
             "blind_draft".to_string(),
             "Blind V3 Draft".to_string(),
-            "kivi_json".to_string(),
+            "blind_draft".to_string(),
             false,
         ),
         Some("blind_scan") => (
             "blind_scan".to_string(),
             "Blind Scan".to_string(),
             "blind_v2".to_string(),
+            false,
+        ),
+        Some("zero_xdf") => (
+            "zero_xdf".to_string(),
+            "Zero-XDF Scan".to_string(),
+            "zero_xdf".to_string(),
+            false,
+        ),
+        Some("diff_inferred") => (
+            "diff_inferred".to_string(),
+            "Diff Inferred".to_string(),
+            "diff_inferred".to_string(),
             false,
         ),
         Some("custom") => (
@@ -592,8 +689,56 @@ fn ensure_default_source_record(map: &mut MapDef) {
 fn is_source_record_authoritative(rec: &MapSourceRecord) -> bool {
     !matches!(
         rec.source_format.as_str(),
-        "blind_v3" | "blind_v2" | "blind_scan" | "blind_draft"
+        "blind_v3" | "blind_v2" | "blind_scan" | "blind_draft" | "zero_xdf" | "diff_inferred"
     )
+}
+
+fn is_map_authoritative(map: &MapDef) -> bool {
+    let active: Vec<&MapSourceRecord> =
+        map.source_records.iter().filter(|r| r.is_active).collect();
+    if !active.is_empty() {
+        return active.into_iter().any(|r| {
+            if r.source_format == "kivi_json" {
+                map.origin.as_deref() != Some("blind_draft")
+            } else {
+                is_source_record_authoritative(r)
+            }
+        });
+    }
+    !matches!(
+        map.origin.as_deref(),
+        Some("blind_v3")
+            | Some("blind_draft")
+            | Some("blind_scan")
+            | Some("zero_xdf")
+            | Some("diff_inferred")
+    )
+}
+
+fn should_upgrade_axis(existing: Option<&AxisDef>, incoming: Option<&AxisDef>) -> bool {
+    let Some(inc) = incoming else {
+        return false;
+    };
+    let inc_p = inc.effective_provenance();
+    match existing {
+        None => true,
+        Some(ex) => {
+            let ex_p = ex.effective_provenance();
+            matches!(
+                ex_p,
+                AxisProvenance::Missing | AxisProvenance::Virtual | AxisProvenance::Inferred
+            ) && matches!(inc_p, AxisProvenance::RomBacked | AxisProvenance::Fixed)
+        }
+    }
+}
+
+fn orthogonal_flag_bitmasks(a: &MapDef, b: &MapDef) -> bool {
+    if a.kind == MapKind::Flag && b.kind == MapKind::Flag {
+        if let (Some(m1), Some(m2)) = (a.bit_mask, b.bit_mask) {
+            return m1 != 0 && m2 != 0 && (m1 & m2) == 0;
+        }
+    }
+    false
 }
 
 fn compute_field_diffs(a: &MapDef, b: &MapDef) -> Vec<MapFieldDiff> {
@@ -638,6 +783,19 @@ fn compute_field_diffs(a: &MapDef, b: &MapDef) -> Vec<MapFieldDiff> {
             field: "strides".to_string(),
             active_value: format!("{}/{}", a.major_stride_bits, a.minor_stride_bits),
             other_value: format!("{}/{}", b.major_stride_bits, b.minor_stride_bits),
+        });
+    }
+    if a.bit_mask != b.bit_mask {
+        diffs.push(MapFieldDiff {
+            field: "bit_mask".to_string(),
+            active_value: a
+                .bit_mask
+                .map(|m| format!("0x{m:X}"))
+                .unwrap_or_else(|| "none".to_string()),
+            other_value: b
+                .bit_mask
+                .map(|m| format!("0x{m:X}"))
+                .unwrap_or_else(|| "none".to_string()),
         });
     }
     let ax_x1 = axis_summary(a.x_axis.as_ref()).unwrap_or_else(|| "none".to_string());
@@ -705,37 +863,39 @@ fn merge_compatible_map(
     incoming: &MapDef,
     meta: &ImportSourceMeta,
     canonical_key: String,
-) {
-    let target_auth = target
-        .source_records
-        .iter()
-        .filter(|r| r.is_active)
-        .any(is_source_record_authoritative)
-        || !matches!(
-            target.origin.as_deref(),
-            Some("blind_v3") | Some("blind_draft") | Some("blind_scan")
-        );
+    used_ids: &mut HashSet<String>,
+) -> Option<(String, String)> {
+    let target_auth = is_map_authoritative(target);
 
     let incoming_wins = !target_auth && meta.authoritative;
 
-    if target.x_axis.is_none() && incoming.x_axis.is_some() {
+    if should_upgrade_axis(target.x_axis.as_ref(), incoming.x_axis.as_ref()) {
         target.x_axis = incoming.x_axis.clone();
     }
-    if target.y_axis.is_none() && incoming.y_axis.is_some() {
+    if should_upgrade_axis(target.y_axis.as_ref(), incoming.y_axis.as_ref()) {
         target.y_axis = incoming.y_axis.clone();
     }
 
+    let mut id_change: Option<(String, String)> = None;
     if incoming_wins {
+        let old_id = target.id.clone();
         let saved_x_axis = target.x_axis.take();
         let saved_y_axis = target.y_axis.take();
         let saved_sources = std::mem::take(&mut target.source_records);
         let saved_conflicts = std::mem::take(&mut target.conflict_records);
         let saved_stamp = target.verification_stamp.take();
         *target = incoming.clone();
-        if target.x_axis.is_none() {
+        if target.id != old_id {
+            used_ids.remove(&old_id);
+            target.id = ensure_unique_map_id(&target.id, used_ids, &meta.source_id);
+            if target.id != old_id {
+                id_change = Some((old_id, target.id.clone()));
+            }
+        }
+        if should_upgrade_axis(target.x_axis.as_ref(), saved_x_axis.as_ref()) {
             target.x_axis = saved_x_axis;
         }
-        if target.y_axis.is_none() {
+        if should_upgrade_axis(target.y_axis.as_ref(), saved_y_axis.as_ref()) {
             target.y_axis = saved_y_axis;
         }
         target.canonical_key = Some(canonical_key);
@@ -788,6 +948,7 @@ fn merge_compatible_map(
             }
         }
     }
+    id_change
 }
 
 fn is_non_definition_origin(map: &MapDef) -> bool {
@@ -967,6 +1128,15 @@ pub fn reconcile_workspace_maps(
     }
 
     let mut used_ids: HashSet<String> = existing.iter().map(|m| m.id.clone()).collect();
+    let mut spatial = SpatialMapIndex::default();
+    let mut spans: Vec<(usize, usize)> = existing.iter().map(table_byte_span).collect();
+    for (idx, (m, &sp)) in existing.iter().zip(spans.iter()).enumerate() {
+        spatial.insert(idx, m.kind, sp);
+    }
+    // Authoritative full-definition loads never compare against sibling maps inside the same batch
+    // so multi-view scalars/sub-tables in a single XDF/A2L never self-conflict or silently drop.
+    let index_new_incoming =
+        !source.authoritative || matches!(mode, ReconcileMode::MergeIncremental);
 
     for mut inc in incoming {
         let ckey = compute_workspace_canonical_key(&inc, rom, base_address);
@@ -974,26 +1144,39 @@ pub fn reconcile_workspace_maps(
 
         let mut compatible_idx: Option<usize> = None;
         let mut conflict_indices: Vec<(usize, &'static str, Vec<MapFieldDiff>)> = Vec::new();
+        let candidate_indices = spatial.query(inc.kind, inc_span);
 
-        for (idx, ex) in existing.iter().enumerate() {
-            let exact_layout = maps_structurally_identical_and_compatible(ex, &inc);
-            let ex_auth = ex
+        for idx in candidate_indices {
+            let ex = &existing[idx];
+            if orthogonal_flag_bitmasks(ex, &inc) {
+                continue;
+            }
+            let same_source = ex
                 .source_records
                 .iter()
-                .filter(|r| r.is_active)
-                .any(is_source_record_authoritative)
-                || !matches!(
-                    ex.origin.as_deref(),
-                    Some("blind_v3") | Some("blind_draft") | Some("blind_scan")
-                );
+                .any(|r| r.source_id == source.source_id);
+            let exact_layout = maps_structurally_identical_and_compatible(ex, &inc);
+            let ex_auth = is_map_authoritative(ex);
 
             if exact_layout {
-                if ex_auth && source.authoritative && scaling_conflicts_between_authoritative(ex, &inc) {
+                if !same_source
+                    && ex_auth
+                    && source.authoritative
+                    && scaling_conflicts_between_authoritative(ex, &inc)
+                {
                     let diffs = compute_field_diffs(ex, &inc);
                     conflict_indices.push((idx, "SameMapConflictingScaling", diffs));
-                } else if compatible_idx.is_none() {
+                } else if !(same_source
+                    && source.authoritative
+                    && !matches!(mode, ReconcileMode::MergeIncremental))
+                    && compatible_idx.is_none()
+                {
                     compatible_idx = Some(idx);
                 }
+                continue;
+            }
+
+            if same_source {
                 continue;
             }
 
@@ -1010,22 +1193,40 @@ pub fn reconcile_workspace_maps(
                 continue;
             }
 
-            let ex_span = table_byte_span(ex);
-            if ex.kind == inc.kind && inc_span.1 > inc_span.0 && ex_span.1 > ex_span.0 && range_overlaps(ex_span, inc_span)
+            let ex_span = spans[idx];
+            if ex.kind == inc.kind
+                && ex.address > 0
+                && inc.address > 0
+                && inc_span.1 > inc_span.0
+                && ex_span.1 > ex_span.0
+                && range_overlaps(ex_span, inc_span)
             {
                 let overlap_len = ex_span.1.min(inc_span.1).saturating_sub(ex_span.0.max(inc_span.0));
                 let min_len = (ex_span.1 - ex_span.0).min(inc_span.1 - inc_span.0).max(1);
-                // Partial overlaps or same-name structural conflicts are retained separately with explicit metadata.
-                let diffs = compute_field_diffs(ex, &inc);
-                if overlap_len * 2 >= min_len || normalize_map_name_stem(&ex.name) == normalize_map_name_stem(&inc.name)
-                {
+                let stem_ex = normalize_map_name_stem(&ex.name);
+                let stem_inc = normalize_map_name_stem(&inc.name);
+                let same_meaningful_stem = !stem_ex.is_empty()
+                    && !matches!(stem_ex.as_str(), "unknown" | "scalar" | "flag")
+                    && stem_ex == stem_inc;
+                if overlap_len * 2 >= min_len || same_meaningful_stem {
+                    let diffs = compute_field_diffs(ex, &inc);
                     conflict_indices.push((idx, "OverlappingCandidate", diffs));
                 }
             }
         }
 
         if let Some(m_idx) = compatible_idx {
-            merge_compatible_map(&mut existing[m_idx], &inc, source, ckey);
+            if let Some((old_id, new_id)) =
+                merge_compatible_map(&mut existing[m_idx], &inc, source, ckey, &mut used_ids)
+            {
+                for m in &mut existing {
+                    for c in &mut m.conflict_records {
+                        if c.other_map_id == old_id {
+                            c.other_map_id = new_id.clone();
+                        }
+                    }
+                }
+            }
             merged_count += 1;
             continue;
         }
@@ -1034,6 +1235,12 @@ pub fn reconcile_workspace_maps(
         inc.id = ensure_unique_map_id(&inc.id, &mut used_ids, &source.source_id);
         if inc.source_records.is_empty() {
             inc.source_records.push(build_source_record(&inc, source, true));
+        } else if !inc
+            .source_records
+            .iter()
+            .any(|r| r.source_id == source.source_id)
+        {
+            inc.source_records.push(build_source_record(&inc, source, false));
         }
 
         for (c_idx, rel_kind, diffs) in conflict_indices {
@@ -1105,7 +1312,13 @@ pub fn reconcile_workspace_maps(
             conflict_count += 1;
         }
 
+        let inc_kind = inc.kind;
+        let new_idx = existing.len();
         existing.push(inc);
+        spans.push(inc_span);
+        if index_new_incoming {
+            spatial.insert(new_idx, inc_kind, inc_span);
+        }
         added_count += 1;
     }
 
@@ -1115,12 +1328,13 @@ pub fn reconcile_workspace_maps(
         .iter()
         .filter(|m| m.conflict_records.iter().any(|c| !c.resolved))
         .count();
+    let _ = conflict_count;
 
     WorkspaceReconcileOutcome {
         maps: existing,
         merged_count,
         added_count,
-        conflict_count: conflict_count.max(active_conflicts),
+        conflict_count: active_conflicts,
         idempotent_count,
         removed_stale_count,
     }
@@ -1204,7 +1418,13 @@ pub fn resolve_map_conflict(
         maps[target_idx] = updated.clone();
 
         if !keep_alternate {
+            let deleted_id = chosen_map.id.clone();
             maps.remove(other_idx);
+            for m in maps.iter_mut() {
+                if m.id != updated.id {
+                    m.conflict_records.retain(|c| c.other_map_id != deleted_id);
+                }
+            }
         } else {
             for c in &mut maps[other_idx].conflict_records {
                 if c.other_map_id == old_target.id {
@@ -1216,6 +1436,16 @@ pub fn resolve_map_conflict(
         return Ok(updated);
     }
 
+    let has_target_source = maps[target_idx]
+        .source_records
+        .iter()
+        .any(|r| r.source_id == chosen_source_id);
+    if !has_target_source {
+        return Err(format!(
+            "Source '{chosen_source_id}' not found on map '{target_map_id}' or its conflicts"
+        ));
+    }
+
     for r in &mut maps[target_idx].source_records {
         r.is_active = r.source_id == chosen_source_id;
     }
@@ -1223,6 +1453,7 @@ pub fn resolve_map_conflict(
         .conflict_records
         .iter()
         .map(|c| c.other_map_id.clone())
+        .filter(|id| id != target_map_id)
         .collect();
     for c in &mut maps[target_idx].conflict_records {
         c.resolved = true;
@@ -1240,6 +1471,12 @@ pub fn resolve_map_conflict(
             }
         }
         maps.retain(|m| m.id == target_map_id || !other_ids.contains(&m.id));
+        for m in maps.iter_mut() {
+            if m.id != target_map_id {
+                m.conflict_records
+                    .retain(|c| !other_ids.contains(&c.other_map_id));
+            }
+        }
         if let Some(t) = maps.iter_mut().find(|m| m.id == target_map_id) {
             for r in alt_sources {
                 if !t.source_records.iter().any(|x| x.source_id == r.source_id) {
@@ -1248,6 +1485,79 @@ pub fn resolve_map_conflict(
             }
             return Ok(t.clone());
         }
+    } else if keep_alternate && !other_ids.is_empty() {
+        for m in maps.iter_mut() {
+            if other_ids.contains(&m.id) {
+                for c in &mut m.conflict_records {
+                    if c.other_map_id == target_map_id {
+                        c.resolved = true;
+                        c.resolved_source_id = Some(chosen_source_id.to_string());
+                    }
+                }
+            }
+        }
     }
     Ok(result)
+}
+
+/// Computes a deterministic SHA-256 over discovered or ported workspace map geometry/metadata
+/// so re-scans or cross-ROM ports with changed options never collide with a cached ROM hash.
+pub fn compute_maps_content_sha256(maps: &[MapDef]) -> String {
+    let mut parts: Vec<String> = maps
+        .iter()
+        .map(|m| {
+            format!(
+                "{}:{:?}:{:x}:{}x{}:{}:{}:{}:{}",
+                m.id,
+                m.kind,
+                m.address,
+                m.rows,
+                m.cols,
+                dtype_str(m.dtype),
+                endian_str(m.endian),
+                m.name.trim(),
+                m.scaling.equation.trim(),
+            )
+        })
+        .collect();
+    parts.sort();
+    sha256_hex(parts.join("\n").as_bytes())
+}
+
+/// Scrubs dangling conflict pointers (missing peer IDs) and legacy intra-source self-conflicts
+/// when loading persisted sessions or mutating workspace map lists.
+pub fn sanitize_restored_workspace_conflicts(maps: &mut [MapDef]) {
+    let mut active_by_id: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::with_capacity(maps.len());
+    for m in maps.iter() {
+        let active_sid = m
+            .source_records
+            .iter()
+            .find(|r| r.is_active)
+            .or_else(|| m.source_records.first())
+            .map(|r| r.source_id.clone());
+        active_by_id.insert(m.id.clone(), active_sid);
+    }
+
+    for m in maps.iter_mut() {
+        let my_id = m.id.clone();
+        let my_sid = active_by_id.get(&my_id).and_then(|s| s.as_ref()).cloned();
+        m.conflict_records.retain(|c| {
+            if c.other_map_id == my_id {
+                return false;
+            }
+            let Some(peer_sid) = active_by_id.get(&c.other_map_id) else {
+                return false;
+            };
+            if let Some(ref own) = my_sid {
+                if !c.resolved
+                    && (c.other_source_id == *own
+                        || peer_sid.as_deref() == Some(own.as_str()))
+                {
+                    return false;
+                }
+            }
+            true
+        });
+    }
 }

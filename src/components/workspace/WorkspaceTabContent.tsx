@@ -205,7 +205,11 @@ export const WorkspaceTabContent: React.FC<WorkspaceTabContentProps> = ({
   if (!hasRom || !mapDef || !matrix) {
     return (
       <div className="flex h-full min-h-[180px] flex-1 items-center justify-center p-4 text-xs text-kiviMuted">
-        {hasRom ? 'Extracting map data...' : 'Load a ROM to inspect this tab.'}
+        {!hasRom
+          ? 'Load a ROM to inspect this tab.'
+          : !mapDef
+            ? 'Map definition is no longer loaded in this workspace.'
+            : 'Extracting map data...'}
       </div>
     );
   }

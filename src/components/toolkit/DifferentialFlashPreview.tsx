@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, Cpu, Layers, ShieldAlert, Upload } from 'lucide-react';
 import {
   bridgeDescribeFlashTarget,
@@ -30,6 +30,8 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
   const storeRomData = useMapStore((s) => s.romData);
   const storeOriginalRom = useMapStore((s) => s.originalRomData);
   const romLoaded = useMapStore((s) => s.romLoaded);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const effectiveBase = propBaseRom ?? storeOriginalRom ?? storeRomData;
 
   const [open, setOpen] = useState(defaultOpen);
@@ -41,20 +43,32 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
   const [planReport, setPlanReport] = useState<DifferentialPlanReport | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const siliconSeqRef = useRef(0);
+  const planSeqRef = useRef(0);
 
   const activeTunedBytes = propTunedRom ?? pickedTuned?.bytes ?? null;
   const activeTunedName = propTunedLabel ?? pickedTuned?.name ?? null;
 
+  useEffect(() => {
+    planSeqRef.current += 1;
+    setPlanReport(null);
+    setPlanError(null);
+  }, [activeDocId, romRevision]);
+
   const lookupSilicon = async (hexIdStr: string) => {
+    const seq = ++siliconSeqRef.current;
     const parsed = parseJedecChipIdHex(hexIdStr);
     if (parsed === null) {
-      setSiliconReport(null);
-      setSiliconError('Enter a valid 32-bit JEDEC hex chip ID (e.g. 0x00894471).');
+      if (siliconSeqRef.current === seq) {
+        setSiliconReport(null);
+        setSiliconError('Enter a valid 32-bit JEDEC hex chip ID (e.g. 0x00894471).');
+      }
       return null;
     }
     setSiliconError(null);
     try {
       const rep = await bridgeDescribeFlashTarget(parsed);
+      if (siliconSeqRef.current !== seq) return null;
       if (!rep) {
         setSiliconReport(null);
         setSiliconError(`Unknown JEDEC flash target 0x${parsed.toString(16).toUpperCase()}.`);
@@ -63,6 +77,7 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
       setSiliconReport(rep);
       return rep;
     } catch (err) {
+      if (siliconSeqRef.current !== seq) return null;
       setSiliconReport(null);
       setSiliconError(err instanceof Error ? err.message : String(err));
       return null;
@@ -81,6 +96,7 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
 
   const runDiffPlan = async () => {
     if (busy) return;
+    const seq = ++planSeqRef.current;
     setPlanError(null);
     setPlanReport(null);
     if (!romLoaded && !effectiveBase) {
@@ -94,6 +110,7 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
     setBusy(true);
     try {
       const silicon = siliconReport ?? (await lookupSilicon(chipIdText));
+      if (planSeqRef.current !== seq) return;
       if (!silicon) {
         setPlanError('Select or look up a valid JEDEC flash target first.');
         return;
@@ -104,13 +121,16 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
         effectiveBase ?? null,
         sectorSizes
       );
+      if (planSeqRef.current !== seq) return;
       if (!report) {
         setPlanError('Stock and tuned ROM lengths must match to compute a differential sector plan.');
         return;
       }
       setPlanReport(report);
     } catch (err) {
-      setPlanError(err instanceof Error ? err.message : String(err));
+      if (planSeqRef.current === seq) {
+        setPlanError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setBusy(false);
     }

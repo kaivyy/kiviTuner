@@ -42,6 +42,7 @@ export interface WorkspaceTabsState {
 
   openTab: (tab: WorkspaceTab) => void;
   activateTab: (id: string) => void;
+  setActiveTab: (id: string | null) => void;
   closeTab: (id: string) => void;
   togglePinTab: (id: string) => void;
   setTabKind: (id: string, kind: WorkspaceTabKind) => void;
@@ -210,6 +211,32 @@ export const useWorkspaceTabsStore = create<WorkspaceTabsState>((rawSet, get) =>
         activeTabId: id,
         splitTabId: state.splitTabId === id ? state.activeTabId : state.splitTabId,
       };
+    }),
+
+  setActiveTab: (id) =>
+    rawSet((state) => {
+      if (id !== null && !state.tabs.some((t) => t.id === id)) return state;
+      const splitTabId =
+        id !== null && state.splitTabId === id ? state.activeTabId : state.splitTabId;
+      if (state.activeDocKey) {
+        const key = resolveDocKey(state.activeDocKey);
+        const snapped: DocumentTabsSnapshot = {
+          tabs: state.tabs,
+          detachedTabs: state.detachedTabs,
+          activeTabId: id,
+          splitTabId,
+          splitRatio: state.splitRatio,
+        };
+        return {
+          activeTabId: id,
+          splitTabId,
+          tabsByDocId: {
+            ...state.tabsByDocId,
+            [key]: snapped,
+          },
+        };
+      }
+      return { activeTabId: id, splitTabId };
     }),
 
   closeTab: (id) =>

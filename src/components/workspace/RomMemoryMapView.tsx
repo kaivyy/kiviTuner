@@ -187,7 +187,7 @@ export const RomMemoryMapView: React.FC<RomMemoryMapViewProps> = ({
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [hasRom]);
+  }, [hasRom, Boolean(memoryMap)]);
 
   const paginatedRegions = useMemo(
     () => filteredRegions.slice(startIdx, endIdx),

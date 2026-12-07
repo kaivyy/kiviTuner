@@ -33,6 +33,7 @@ export interface HeatmapRowProps {
   correlatedCol: number | null;
   hitTraceEnabled?: boolean;
   hitTracer?: HitTracerState;
+  toCanon?: (dr: number, dc: number) => { r: number; c: number };
   minVal: number;
   maxVal: number;
   palette: ColorPalette;
@@ -77,6 +78,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   correlatedCol,
   hitTraceEnabled = false,
   hitTracer,
+  toCanon,
   minVal,
   maxVal,
   palette,
@@ -191,8 +193,9 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           engRow?.[cIdx]
         );
         const previewVal = previewRow?.[cIdx];
+        const canonCoord = toCanon ? toCanon(rIdx, cIdx) : { r: rIdx, c: cIdx };
         const hitVisual =
-          hitTraceEnabled && hitTracer ? getCellHitVisual(hitTracer, rIdx, cIdx) : null;
+          hitTraceEnabled && hitTracer ? getCellHitVisual(hitTracer, canonCoord.r, canonCoord.c) : null;
         const histStats = histogramMode !== 'off' ? histogramRow?.[cIdx] ?? null : null;
         const histOverlayStr = histStats
           ? formatHistogramOverlayValue(histStats, val, histogramMode, decimals)
@@ -334,6 +337,7 @@ export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
     prev.canEditYHeader === next.canEditYHeader &&
     prev.editingYHeader === next.editingYHeader &&
     (!next.editingYHeader || prev.editingYHeaderValue === next.editingYHeaderValue) &&
+    prev.toCanon === next.toCanon &&
     areHeatmapRowCallbacksEqual(prev, next)
   );
 });

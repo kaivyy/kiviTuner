@@ -43,6 +43,9 @@ export interface DetachedWorkspaceWindowProps {
   detectedCandidates: DetectedMapCandidate[];
   onSelectWaveformRange: (start: number, end: number) => void;
   onJumpToWaveform: (startAddr: number, endAddr: number) => void;
+  onJumpToHex?: (address: number) => void;
+  onRunScanner?: () => void;
+  onSelectMap?: (mapId: string) => void;
   onRevertToOriginal: (mapDef: MapDef, selection?: SelectionRange | null) => HeatmapWriteOutcome;
   onEditMapProperties: (mapDef: MapDef) => void;
   onSetKind: (id: string, kind: WorkspaceTabKind) => void;
@@ -85,6 +88,9 @@ export const DetachedWorkspaceWindow: React.FC<DetachedWorkspaceWindowProps> = (
   detectedCandidates,
   onSelectWaveformRange,
   onJumpToWaveform,
+  onJumpToHex,
+  onRunScanner,
+  onSelectMap,
   onRevertToOriginal,
   onEditMapProperties,
   onSetKind,
@@ -188,6 +194,9 @@ export const DetachedWorkspaceWindow: React.FC<DetachedWorkspaceWindowProps> = (
           detectedCandidates={detectedCandidates}
           onSelectWaveformRange={onSelectWaveformRange}
           onJumpToWaveform={onJumpToWaveform}
+          onJumpToHex={onJumpToHex}
+          onRunScanner={onRunScanner}
+          onSelectMap={onSelectMap}
           onRevertToOriginal={onRevertToOriginal}
           onEditMapProperties={onEditMapProperties}
         />

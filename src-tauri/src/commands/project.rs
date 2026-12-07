@@ -12,7 +12,7 @@ use kivi_core::undo_history::{UndoHistory, UndoStatus};
 use kivi_defs::model::{Definitions, MapDef};
 use kivi_defs::patch::match_default_def_signatures;
 use kivi_defs::xdf::hydrate_definitions_axes_from_rom;
-use kivi_project::delta::{Commit, ProjectSession};
+use kivi_project::delta::{compute_diff, reconstruct_rom_at_commit, Commit, ProjectSession};
 use kivi_scanner::blind_v3::{validate_blind_review_record, BlindCandidateReviewRecord};
 use kivi_scanner::definition_generator::KiviNativeDefinitionDocument;
 use serde::{Deserialize, Serialize};
@@ -196,32 +196,33 @@ pub fn project_commit_snapshot_inner(
         ));
     }
 
-    let original_rom = orig_guard
-        .as_ref()
-        .unwrap_or(mem)
-        .as_slice()
-        .to_vec();
-    let mut session = ProjectSession {
-        original_rom,
-        current_rom: mem.as_slice().to_vec(),
-        history: commits_guard.clone(),
+    let orig_slice = orig_guard.as_ref().unwrap_or(mem).as_slice();
+    let deltas = if let Some(last_commit) = commits_guard.last() {
+        let base_rom = reconstruct_rom_at_commit(orig_slice, &commits_guard, last_commit.id)
+            .map_err(|e| e.to_string())?;
+        compute_diff(&base_rom, mem.as_slice())
+    } else {
+        compute_diff(orig_slice, mem.as_slice())
     };
-    let commit_id = session.commit(trimmed, now_epoch_ms());
-    let created = session
-        .history
-        .last()
-        .cloned()
-        .ok_or_else(|| "Failed to append commit".to_string())?;
-    *commits_guard = session.history;
+    let commit_id = commits_guard.len() + 1;
+    let timestamp = now_epoch_ms();
+    let commit = Commit {
+        id: commit_id,
+        message: trimmed.to_string(),
+        timestamp,
+        deltas,
+    };
+    let summary = ProjectCommitSummary {
+        id: commit.id,
+        message: commit.message.clone(),
+        timestamp: commit.timestamp,
+        delta_count: commit.deltas.len(),
+    };
+    commits_guard.push(commit);
 
     let commits = summarize_commits(&commits_guard);
     Ok(ProjectSnapshotOutcome {
-        commit: ProjectCommitSummary {
-            id: commit_id,
-            message: created.message,
-            timestamp: created.timestamp,
-            delta_count: created.deltas.len(),
-        },
+        commit: summary,
         commits,
     })
 }
@@ -242,25 +243,28 @@ pub fn project_checkout_snapshot_inner(
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let commits_guard = lock_or_err(&state.project_commits, "project_commits")?;
 
+    let patches = {
+        let mem_ref = mem_guard
+            .as_ref()
+            .ok_or_else(|| "No binary loaded".to_string())?;
+        let orig_slice = orig_guard.as_ref().unwrap_or(mem_ref).as_slice();
+        if commit_id == 0 {
+            if orig_slice.len() != mem_ref.len() {
+                return Err("Snapshot ROM size mismatch".to_string());
+            }
+            compute_diff_patches(mem_ref.as_slice(), orig_slice)
+        } else {
+            let target_bytes = reconstruct_rom_at_commit(orig_slice, &commits_guard, commit_id)
+                .map_err(|e| e.to_string())?;
+            if target_bytes.len() != mem_ref.len() {
+                return Err("Snapshot ROM size mismatch".to_string());
+            }
+            compute_diff_patches(mem_ref.as_slice(), &target_bytes)
+        }
+    };
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    let original_rom = orig_guard
-        .as_ref()
-        .map(|m| m.as_slice().to_vec())
-        .unwrap_or_else(|| mem.as_slice().to_vec());
-    let session = ProjectSession {
-        original_rom,
-        current_rom: mem.as_slice().to_vec(),
-        history: commits_guard.clone(),
-    };
-    let target_bytes = session
-        .rom_at_commit(commit_id)
-        .map_err(|e| e.to_string())?;
-    if target_bytes.len() != mem.len() {
-        return Err("Snapshot ROM size mismatch".to_string());
-    }
-    let patches = compute_diff_patches(mem.as_slice(), &target_bytes);
     let mut changed_bytes = 0usize;
     let hashes = if patches.is_empty() {
         mem.hashes().clone()
@@ -532,9 +536,12 @@ pub fn import_kiviproj_bundle_inner(
 #[tauri::command]
 pub fn project_commit_snapshot(
     message: String,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProjectSnapshotOutcome, String> {
-    project_commit_snapshot_inner(&message, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        project_commit_snapshot_inner(&message, &state)
+    })
 }
 
 #[tauri::command]
@@ -547,9 +554,12 @@ pub fn project_list_snapshots(
 #[tauri::command]
 pub fn project_checkout_snapshot(
     commit_id: usize,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ProjectCheckoutOutcome, String> {
-    project_checkout_snapshot_inner(commit_id, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        project_checkout_snapshot_inner(commit_id, &state)
+    })
 }
 
 #[tauri::command]
@@ -678,9 +688,12 @@ pub fn restore_savepoint_inner(
 #[tauri::command]
 pub fn restore_savepoint_cmd(
     id: String,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<RestoreSavepointOutcome, String> {
-    restore_savepoint_inner(&id, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        restore_savepoint_inner(&id, &state)
+    })
 }
 
 pub fn set_map_annotation_inner(

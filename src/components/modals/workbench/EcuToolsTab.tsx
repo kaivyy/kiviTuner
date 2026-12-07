@@ -84,6 +84,8 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
     setSeedKeyResult(null);
     setBoundaryStatus(null);
     setTricoreReport(null);
+    setOstrichTx(null);
+    setOstrichVerify(null);
     setShowMcuProvenance(false);
   }, [activeDocId]);
 
@@ -200,10 +202,13 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         setError('Load a ROM binary first.');
         return;
       }
+      const seq = actionSeqRef.current;
+      const expectedDoc = epochRef.current.activeDocId;
       const [sh, dtcs] = await Promise.all([
         bridgeScanDensoShDescriptors(rom),
         bridgeScanDtcTables(6, rom),
       ]);
+      if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       if (!sh || !dtcs) {
         setError('Requires the kiviTuner desktop application.');
         return;
@@ -296,10 +301,13 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
         setError('Load a ROM binary first.');
         return;
       }
+      const seq = actionSeqRef.current;
+      const expectedDoc = epochRef.current.activeDocId;
       const report = await bridgeMatchStockRomRegistry(
         stockPackJson.trim() ? stockPackJson : null,
         rom
       );
+      if (seq !== actionSeqRef.current || epochRef.current.activeDocId !== expectedDoc) return;
       if (!report) {
         setError('Requires the kiviTuner desktop application.');
         return;
@@ -391,6 +399,12 @@ export const EcuToolsTab: React.FC<EcuToolsTabProps> = ({ rom, onInfo }) => {
       p.mcu.toLowerCase().includes(q)
     );
   });
+
+  useEffect(() => {
+    if (filteredMoto.length > 0 && !filteredMoto.some((p) => p.id === selectedProfileId)) {
+      setSelectedProfileId(filteredMoto[0].id);
+    }
+  }, [filteredMoto, selectedProfileId]);
 
   return (
     <div className="space-y-3">

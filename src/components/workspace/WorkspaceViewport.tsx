@@ -238,8 +238,13 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
 
   const renderSplitPane = () => {
     if (!splitTab) return null;
-    const splitTargetMap =
-      (splitTab.mapId ? maps.find((m) => m.id === splitTab.mapId) : undefined) ?? selectedMap;
+    const isMapSplitKind =
+      splitTab.kind === 'map-table' ||
+      splitTab.kind === 'map-3d' ||
+      splitTab.kind === 'map-split';
+    const splitTargetMap = isMapSplitKind
+      ? (splitTab.mapId ? maps.find((m) => m.id === splitTab.mapId) : undefined) ?? selectedMap
+      : undefined;
     return (
       <section
         data-testid="workspace-split-pane"
@@ -285,6 +290,9 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
             detectedCandidates={detectedCandidates}
             onSelectWaveformRange={onSelectRange}
             onJumpToWaveform={onJumpToWaveform}
+            onJumpToHex={onJumpToHex}
+            onRunScanner={onRunScanner}
+            onSelectMap={onSelectMap}
             onRevertToOriginal={onRevertMapToOriginal}
             onEditMapProperties={onEditTargetMapProperties}
           />
@@ -776,6 +784,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                     romRevision={romRevision}
                     activeDocId={activeDocId}
                     pitch={waveformPitch}
+                    onPitchChange={setWaveformPitch}
                     is16Bit={waveformIs16Bit}
                     isBigEndian={waveformIsBigEndian}
                     height={220}

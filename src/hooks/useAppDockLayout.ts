@@ -8,6 +8,7 @@ import { clampDockedPanelWidths } from '../components/layout/resizeModel';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import type { RightDockPanel } from '../components/workspace/rightDockModel';
 import { useAnimatedPresence } from './useAnimatedPresence';
+import { useMapStore } from '../stores/useMapStore';
 import type { MapDef } from '../types/kivi';
 import type { LayoutPreset } from '../App';
 
@@ -21,7 +22,13 @@ export const RIGHT_DOCK_MIN_W = 220;
 export const RIGHT_DOCK_MAX_W = 480;
 export const RIGHT_DOCK_COLLAPSE_THRESHOLD = 160;
 
-export function useAppDockLayout(maps: MapDef[], mapFilter: string) {
+export function useAppDockLayout(
+  maps: MapDef[],
+  mapFilter: string,
+  explorerModeOverride?: 'simple' | 'advanced'
+) {
+  const storeExplorerMode = useMapStore((s) => s.explorerMode);
+  const explorerMode = explorerModeOverride ?? storeExplorerMode;
   const workspaceRowRef = useRef<HTMLDivElement | null>(null);
   const explorerOriginXRef = useRef<number>(44);
   const rightDockOriginXRef = useRef<number>(1440);
@@ -101,7 +108,10 @@ export function useAppDockLayout(maps: MapDef[], mapFilter: string) {
   }, [setRightPanel]);
 
   const groupedMaps = useMemo(() => groupMapsByCategory(maps), [maps]);
-  const mapTree = useMemo(() => filterMapTree(groupedMaps, mapFilter), [groupedMaps, mapFilter]);
+  const mapTree = useMemo(
+    () => filterMapTree(groupedMaps, mapFilter, explorerMode),
+    [groupedMaps, mapFilter, explorerMode]
+  );
   const totalMaps = useMemo(() => countMaps(groupedMaps), [groupedMaps]);
 
   const presenceExitMs = isViewportResizing ? 0 : 120;

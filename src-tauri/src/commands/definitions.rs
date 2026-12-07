@@ -525,17 +525,20 @@ pub fn repair_checksum(
 pub fn repair_checksum_workspace(
     algorithm_id: String,
     mode: kivi_checksum::multi_ecu::ChecksumRepairMode,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<RepairChecksumWorkspaceResult, String> {
-    let (_fixed, hashes, undo, match_info) = mutate_active_rom_with_undo(
-        &state,
-        &format!("Repair checksum ({algorithm_id})"),
-        |bytes| kivi_checksum::multi_ecu::repair_checksum_by_id(bytes, &algorithm_id, mode),
-    )?;
-    Ok(RepairChecksumWorkspaceResult {
-        sha256: hashes.sha256,
-        match_info,
-        undo,
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        let (_fixed, hashes, undo, match_info) = mutate_active_rom_with_undo(
+            &state,
+            &format!("Repair checksum ({algorithm_id})"),
+            |bytes| kivi_checksum::multi_ecu::repair_checksum_by_id(bytes, &algorithm_id, mode),
+        )?;
+        Ok(RepairChecksumWorkspaceResult {
+            sha256: hashes.sha256,
+            match_info,
+            undo,
+        })
     })
 }
 
@@ -642,22 +645,25 @@ pub fn apply_xdf_patch(
 pub fn apply_xdf_patch_workspace(
     patch: kivi_defs::model::PatchDef,
     revert: bool,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ApplyXdfPatchWorkspaceResult, String> {
-    let action = if revert { "Revert" } else { "Apply" };
-    let (_fixed, hashes, undo, status_after) = mutate_active_rom_with_undo(
-        &state,
-        &format!("{action} XDF patch {}", patch.name),
-        |bytes| {
-            let fixed = kivi_defs::patch::apply_patch_safe(bytes, &patch, revert)?;
-            let status_after = kivi_defs::patch::inspect_patch_status(&fixed, &patch);
-            Ok((fixed, status_after))
-        },
-    )?;
-    Ok(ApplyXdfPatchWorkspaceResult {
-        sha256: hashes.sha256,
-        status_after,
-        undo,
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        let action = if revert { "Revert" } else { "Apply" };
+        let (_fixed, hashes, undo, status_after) = mutate_active_rom_with_undo(
+            &state,
+            &format!("{action} XDF patch {}", patch.name),
+            |bytes| {
+                let fixed = kivi_defs::patch::apply_patch_safe(bytes, &patch, revert)?;
+                let status_after = kivi_defs::patch::inspect_patch_status(&fixed, &patch);
+                Ok((fixed, status_after))
+            },
+        )?;
+        Ok(ApplyXdfPatchWorkspaceResult {
+            sha256: hashes.sha256,
+            status_after,
+            undo,
+        })
     })
 }
 
@@ -884,12 +890,14 @@ pub fn resolve_xdf_includes_cmd(
         .transpose()
         .map_err(|e| format!("Invalid include base directory: {e}"))?;
 
+    let resolved_includes = std::cell::RefCell::new(Vec::<(String, String)>::new());
     let (mut defs, warnings) = kivi_defs::xdf::resolve_xdf_includes(&root_xml, |inc_path| {
         if let Some(ref inline_map) = include_files {
             if let Some(xml) = inline_map.get(inc_path).or_else(|| {
                 let norm = inc_path.replace('\\', "/");
                 inline_map.iter().find(|(k, _)| k.replace('\\', "/").eq_ignore_ascii_case(&norm)).map(|(_, v)| v)
             }) {
+                resolved_includes.borrow_mut().push((inc_path.to_string(), xml.clone()));
                 return Ok(xml.clone());
             }
         }
@@ -901,7 +909,9 @@ pub fn resolve_xdf_includes_cmd(
         if !joined.starts_with(root) {
             return Err(format!("Blocked path traversal outside base directory: '{}'", inc_path));
         }
-        super::read_bounded_file_string(&joined.to_string_lossy(), super::MAX_FILE_READ_BYTES)
+        let inc_xml = super::read_bounded_file_string(&joined.to_string_lossy(), super::MAX_FILE_READ_BYTES)?;
+        resolved_includes.borrow_mut().push((inc_path.to_string(), inc_xml.clone()));
+        Ok(inc_xml)
     })
     .map_err(|e| e.to_string())?;
 
@@ -920,8 +930,15 @@ pub fn resolve_xdf_includes_cmd(
     }
     let mut payload = payload_from_definitions(&mut defs, mem_guard.as_ref());
     if apply_to_workspace {
+        let mut combined_src = root_xml.clone();
+        for (p, inc_xml) in resolved_includes.borrow().iter() {
+            combined_src.push('\n');
+            combined_src.push_str(p);
+            combined_src.push('\n');
+            combined_src.push_str(inc_xml);
+        }
         let src_meta =
-            super::rom::xdf_import_source_meta(&defs, None, "xdf", root_xml.as_bytes());
+            super::rom::xdf_import_source_meta(&defs, None, "xdf", combined_src.as_bytes());
         payload.maps = super::rom::reconcile_maps_with_source(
             maps_guard.clone(),
             payload.maps,
@@ -980,6 +997,55 @@ pub fn apply_xdf_merge_inner(
         kivi_defs::xdf::maps_to_definitions(maps_guard.clone())
     };
 
+    let allow_selected = |uid: &str, id: &str| {
+        selected_ids.is_none_or(|list| list.iter().any(|s| s == uid || s == id))
+    };
+    let mut selected_incoming = kivi_defs::model::Definitions::default();
+    selected_incoming.header = incoming.header.clone();
+    selected_incoming.lookup_tables = incoming.lookup_tables.clone();
+    selected_incoming.maps = incoming
+        .maps
+        .iter()
+        .filter(|m| {
+            let uid = m.unique_id.as_deref().unwrap_or(&m.id);
+            allow_selected(uid, &m.id)
+                && (overwrite_existing
+                    || !target
+                        .maps
+                        .iter()
+                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == m.id))
+        })
+        .cloned()
+        .collect();
+    selected_incoming.constants = incoming
+        .constants
+        .iter()
+        .filter(|c| {
+            let uid = c.unique_id.as_deref().unwrap_or(&c.id);
+            allow_selected(uid, &c.id)
+                && (overwrite_existing
+                    || !target
+                        .constants
+                        .iter()
+                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == c.id))
+        })
+        .cloned()
+        .collect();
+    selected_incoming.flags = incoming
+        .flags
+        .iter()
+        .filter(|f| {
+            let uid = f.unique_id.as_deref().unwrap_or(&f.id);
+            allow_selected(uid, &f.id)
+                && (overwrite_existing
+                    || !target
+                        .flags
+                        .iter()
+                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == f.id))
+        })
+        .cloned()
+        .collect();
+
     let merged_count = kivi_defs::xdf::apply_xdf_merge(
         &mut target,
         &incoming,
@@ -988,7 +1054,8 @@ pub fn apply_xdf_merge_inner(
         overwrite_existing,
     );
     let mut payload = payload_from_definitions(&mut target, mem_guard.as_ref());
-    let incoming_flat = payload.maps.clone();
+    let incoming_payload = payload_from_definitions(&mut selected_incoming, mem_guard.as_ref());
+    let incoming_flat = incoming_payload.maps;
     let src_meta =
         super::rom::xdf_import_source_meta(&incoming, Some(source_file), "xdf", incoming_xml.as_bytes());
     let base_maps: Vec<_> = if overwrite_existing {

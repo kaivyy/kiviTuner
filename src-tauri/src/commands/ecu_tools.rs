@@ -236,9 +236,18 @@ pub fn repair_oem_checksum_cmd(
     algorithm_id: String,
     data: Option<Vec<u8>>,
     apply_to_loaded: Option<bool>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OemRepairPayload, String> {
-    repair_oem_checksum_inner(&algorithm_id, data, apply_to_loaded.unwrap_or(true), &state)
+    let apply = apply_to_loaded.unwrap_or(true);
+    if apply && data.is_none() {
+        return super::window_io::with_expected_doc_guard(
+            &state,
+            expected_doc_id.as_deref(),
+            || repair_oem_checksum_inner(&algorithm_id, None, true, &state),
+        );
+    }
+    repair_oem_checksum_inner(&algorithm_id, data, apply, &state)
 }
 
 #[tauri::command]
@@ -388,9 +397,18 @@ pub fn repair_xdf_checksums_cmd(
     xml: String,
     apply_to_loaded: Option<bool>,
     data: Option<Vec<u8>>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<XdfRepairPayload, String> {
-    repair_xdf_checksums_inner(&xml, apply_to_loaded.unwrap_or(true), data, &state)
+    let apply = apply_to_loaded.unwrap_or(true);
+    if apply && data.is_none() {
+        return super::window_io::with_expected_doc_guard(
+            &state,
+            expected_doc_id.as_deref(),
+            || repair_xdf_checksums_inner(&xml, true, None, &state),
+        );
+    }
+    repair_xdf_checksums_inner(&xml, apply, data, &state)
 }
 
 pub fn verify_xdf_checksum_specs_inner(
@@ -446,9 +464,18 @@ pub fn repair_xdf_checksum_specs_cmd(
     specs: Vec<XdfChecksumSpec>,
     apply_to_loaded: Option<bool>,
     data: Option<Vec<u8>>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<XdfRepairPayload, String> {
-    repair_xdf_checksum_specs_inner(&specs, apply_to_loaded.unwrap_or(true), data, &state)
+    let apply = apply_to_loaded.unwrap_or(true);
+    if apply && data.is_none() {
+        return super::window_io::with_expected_doc_guard(
+            &state,
+            expected_doc_id.as_deref(),
+            || repair_xdf_checksum_specs_inner(&specs, true, None, &state),
+        );
+    }
+    repair_xdf_checksum_specs_inner(&specs, apply, data, &state)
 }
 
 pub fn inspect_xdf_patches_inner(

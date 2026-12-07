@@ -38,7 +38,12 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
     [selectedMap, romSize]
   );
 
-  const visibleDocs = useMemo(() => romDocuments.slice(0, 4), [romDocuments]);
+  const visibleDocs = useMemo(() => {
+    if (!activeDocId) return romDocuments.slice(0, 4);
+    const active = romDocuments.find((d) => d.id === activeDocId);
+    if (!active) return romDocuments.slice(0, 4);
+    return [active, ...romDocuments.filter((d) => d.id !== activeDocId).slice(0, 3)];
+  }, [romDocuments, activeDocId]);
   const donorCandidates = useMemo(
     () => visibleDocs.filter((d) => d.id !== activeDocId && d.loaded),
     [visibleDocs, activeDocId]
@@ -64,28 +69,35 @@ export const MultiRomCompareModal: React.FC<MultiRomCompareModalProps> = ({
     setErrorMsg(null);
     setSelectedCells(new Set());
 
-    Promise.all(
-      visibleDocs
-        .filter((d) => d.loaded)
-        .map(async (doc) => {
-          const mat =
-            doc.id === activeDocId && activeMatrix
-              ? activeMatrix
-              : await extractMapFromDocument(doc.id, selectedMap);
-          return [doc.id, mat] as const;
-        })
+    const loadedDocs = visibleDocs.filter((d) => d.loaded);
+    Promise.allSettled(
+      loadedDocs.map(async (doc) => {
+        const mat =
+          doc.id === activeDocId && activeMatrix
+            ? activeMatrix
+            : await extractMapFromDocument(doc.id, selectedMap);
+        return [doc.id, mat] as const;
+      })
     )
-      .then((entries) => {
+      .then((results) => {
         if (cancelled) return;
         const mapObj: Record<string, number[][]> = {};
-        for (const [id, mat] of entries) {
-          mapObj[id] = mat;
-        }
+        const failures: string[] = [];
+        results.forEach((res, idx) => {
+          if (res.status === 'fulfilled') {
+            const [id, mat] = res.value;
+            mapObj[id] = mat;
+          } else {
+            const docLabel = loadedDocs[idx]?.label ?? 'ROM';
+            const reason = res.reason instanceof Error ? res.reason.message : String(res.reason);
+            failures.push(`${docLabel}: ${reason}`);
+          }
+        });
         setMatricesByDoc(mapObj);
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setErrorMsg(err instanceof Error ? err.message : String(err));
+        if (failures.length > 0 && Object.keys(mapObj).length === 0) {
+          setErrorMsg(failures[0]);
+        } else if (failures.length > 0) {
+          setErrorMsg(`Partial compare (${failures.join('; ')})`);
         }
       })
       .finally(() => {

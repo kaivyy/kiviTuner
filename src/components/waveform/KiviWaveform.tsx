@@ -214,6 +214,15 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
   // Selection state (sample indices)
   const [selectedRange, setSelectedRange] = useState<{ start: number; end: number } | null>(null);
 
+  // Reset ROM-scoped zoom/offset/bucket/selection state whenever the active document changes.
+  useEffect(() => {
+    setSelectedRange(null);
+    setViewOffset(0);
+    setZoom(Math.min(1024, Math.max(16, totalSamples || 1024)));
+    setWindowBuckets(null);
+    setZoomSlice(null);
+  }, [activeDocId]);
+
   // Mouse interaction state
   const [dragState, setDragState] = useState<{
     isDragging: boolean;
@@ -378,11 +387,13 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       height: canvasDimensions.height,
       theme,
       is16Bit,
+      isBigEndian,
       totalSamples,
       zoom,
       pitch,
       viewOffset,
       windowBuckets,
+      zoomSlice,
       data,
       getSample,
       detectedCandidates,
@@ -398,6 +409,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     dragState,
     getSample,
     is16Bit,
+    isBigEndian,
     pitch,
     selectedRange,
     snapToPitch,

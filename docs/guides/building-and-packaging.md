@@ -94,7 +94,7 @@ Workstation installer (`kivi-win-setup`) & non-destructive upgrades:
 2. Build the `kivituner.exe` application binary without legacy bundles, pack the `KIVIPKG1` payload, and compile `kivi-win-setup`:
    ```powershell
    npx --yes @tauri-apps/cli@2 build --target x86_64-pc-windows-msvc --config src-tauri/tauri.windows-x64.conf.json --no-bundle
-   python scripts/packaging/build_win_payload.py --version 0.1.11 --arch x64 --exe target/x86_64-pc-windows-msvc/release/kivituner.exe --bridge src-tauri/binaries/kivi-j2534-bridge-x86.exe --license LICENSE --out target/x86_64-pc-windows-msvc/release/win-payload.kivipkg
+   python scripts/packaging/build_win_payload.py --version 0.1.12 --arch x64 --exe target/x86_64-pc-windows-msvc/release/kivituner.exe --bridge src-tauri/binaries/kivi-j2534-bridge-x86.exe --license LICENSE --out target/x86_64-pc-windows-msvc/release/win-payload.kivipkg
    $env:KIVI_WIN_PAYLOAD = (Resolve-Path target/x86_64-pc-windows-msvc/release/win-payload.kivipkg).Path
    cargo build --release --target x86_64-pc-windows-msvc -p kivi-win-setup
    ```
@@ -106,7 +106,7 @@ Output installer binary: `target/x86_64-pc-windows-msvc/release/kivi-win-setup.e
 ```powershell
 rustup target add i686-pc-windows-msvc
 npx --yes @tauri-apps/cli@2 build --target i686-pc-windows-msvc --no-bundle
-python scripts/packaging/build_win_payload.py --version 0.1.11 --arch x86 --exe target/i686-pc-windows-msvc/release/kivituner.exe --license LICENSE --out target/i686-pc-windows-msvc/release/win-payload.kivipkg
+python scripts/packaging/build_win_payload.py --version 0.1.12 --arch x86 --exe target/i686-pc-windows-msvc/release/kivituner.exe --license LICENSE --out target/i686-pc-windows-msvc/release/win-payload.kivipkg
 $env:KIVI_WIN_PAYLOAD = (Resolve-Path target/i686-pc-windows-msvc/release/win-payload.kivipkg).Path
 cargo build --release --target i686-pc-windows-msvc -p kivi-win-setup
 ```

@@ -3,6 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 const MAX_SAVEPOINTS: usize = 64;
+pub const MAX_SAVEPOINTS_BYTES: usize = 64 * 1024 * 1024;
+
+fn default_max_savepoints() -> usize {
+    MAX_SAVEPOINTS
+}
+
+fn default_max_savepoints_bytes() -> usize {
+    MAX_SAVEPOINTS_BYTES
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavepointMeta {
@@ -43,14 +52,56 @@ pub struct MapAnnotation {
     pub updated_at_ms: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavepointManager {
     next_seq: u64,
     savepoints: Vec<SavepointRecord>,
     annotations: BTreeMap<String, MapAnnotation>,
+    #[serde(default = "default_max_savepoints")]
+    max_entries: usize,
+    #[serde(default = "default_max_savepoints_bytes")]
+    max_bytes: usize,
+}
+
+impl Default for SavepointManager {
+    fn default() -> Self {
+        Self::with_limits(MAX_SAVEPOINTS, MAX_SAVEPOINTS_BYTES)
+    }
 }
 
 impl SavepointManager {
+    pub fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            next_seq: 0,
+            savepoints: Vec::new(),
+            annotations: BTreeMap::new(),
+            max_entries: max_entries.max(1),
+            max_bytes: max_bytes.max(1),
+        }
+    }
+
+    fn enforce_budget(&mut self) {
+        let max_entries = if self.max_entries == 0 {
+            MAX_SAVEPOINTS
+        } else {
+            self.max_entries
+        };
+        let max_bytes = if self.max_bytes == 0 {
+            MAX_SAVEPOINTS_BYTES
+        } else {
+            self.max_bytes
+        };
+        if self.savepoints.len() > max_entries {
+            let drain_count = self.savepoints.len() - max_entries;
+            self.savepoints.drain(..drain_count);
+        }
+        let mut total_bytes: usize = self.savepoints.iter().map(|s| s.rom_bytes.len()).sum();
+        while self.savepoints.len() > 1 && total_bytes > max_bytes {
+            let removed = self.savepoints.remove(0);
+            total_bytes = total_bytes.saturating_sub(removed.rom_bytes.len());
+        }
+    }
+
     pub fn create_savepoint(
         &mut self,
         label: &str,
@@ -74,10 +125,8 @@ impl SavepointManager {
             rom_bytes: rom.to_vec(),
         };
         let meta = record.meta();
-        while self.savepoints.len() >= MAX_SAVEPOINTS {
-            self.savepoints.remove(0);
-        }
         self.savepoints.push(record);
+        self.enforce_budget();
         meta
     }
 
@@ -161,13 +210,9 @@ impl SavepointManager {
 
     pub fn restore_raw(
         &mut self,
-        mut savepoints: Vec<SavepointRecord>,
+        savepoints: Vec<SavepointRecord>,
         annotations: BTreeMap<String, MapAnnotation>,
     ) {
-        if savepoints.len() > MAX_SAVEPOINTS {
-            let drain_count = savepoints.len() - MAX_SAVEPOINTS;
-            savepoints.drain(..drain_count);
-        }
         let max_seq = savepoints
             .iter()
             .filter_map(|sp| sp.id.rsplit('-').next()?.parse::<u64>().ok())
@@ -176,6 +221,7 @@ impl SavepointManager {
         self.next_seq = max_seq.max(savepoints.len() as u64);
         self.savepoints = savepoints;
         self.annotations = annotations;
+        self.enforce_budget();
     }
 
     pub fn export_json(&self) -> Result<String, String> {
@@ -185,10 +231,7 @@ impl SavepointManager {
     pub fn import_json(raw: &str) -> Result<Self, String> {
         let mut mgr: Self = serde_json::from_str(raw)
             .map_err(|e| format!("Invalid savepoint bundle JSON: {e}"))?;
-        if mgr.savepoints.len() > MAX_SAVEPOINTS {
-            let drain_count = mgr.savepoints.len() - MAX_SAVEPOINTS;
-            mgr.savepoints.drain(..drain_count);
-        }
+        mgr.enforce_budget();
         for rec in &mgr.savepoints {
             let actual = compute_hashes(&rec.rom_bytes).sha256;
             if actual != rec.rom_sha256 {

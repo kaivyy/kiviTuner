@@ -930,6 +930,8 @@ export const App: React.FC = () => {
         detectedCandidates={detectedCandidates}
         handleSelectRange={handleSelectRange}
         handleJumpToWaveform={handleJumpToWaveform}
+        handleJumpToHex={handleJumpToHex}
+        handleRunScanner={handleRunScanner}
         revertMapToOriginal={revertMapToOriginal}
         setMapPropsModal={setMapPropsModal}
         setDetachedTabKind={setDetachedTabKind}

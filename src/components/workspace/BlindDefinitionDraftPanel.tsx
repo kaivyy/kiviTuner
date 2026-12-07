@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import { Activity, CheckCircle2, Download, FileCode2, FolderPlus, ShieldAlert } from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
 import {
@@ -57,6 +57,12 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
     const telemetryHistory = useTelemetryStore((s) => s.history);
     const telemetrySessionId = useTelemetryStore((s) => s.playbackSession?.session_id ?? null);
 
+    useEffect(() => {
+      setDraft(null);
+      setVerification(null);
+      setLossReport(null);
+    }, [report, romSha256]);
+
     const hasCandidates = Boolean(report && report.core.tables.length > 0) || fallbackEntries.length > 0;
     if (!hasCandidates) {
       return null;
@@ -101,6 +107,10 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
 
     const handleVerifyOffline = async () => {
       if (!draft) return;
+      if (isStale) {
+        onError?.('ROM changed after this scan completed. Re-run Blind V3 before verifying this draft.');
+        return;
+      }
       setBusyAction('verify');
       try {
         if (isDesktop) {
@@ -131,6 +141,10 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
 
     const handleCorroborateTelemetry = async () => {
       if (!draft) return;
+      if (isStale) {
+        onError?.('ROM changed after this scan completed. Re-run Blind V3 before corroborating this draft.');
+        return;
+      }
       const inputs = summarizeTelemetryHistoryForCorroboration(
         telemetryHistory,
         telemetrySessionId
@@ -161,6 +175,10 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
 
     const handleExportDraft = async (format: BlindExportFormat) => {
       if (!draft) return;
+      if (isStale) {
+        onError?.('ROM changed after this scan completed. Re-run Blind V3 before exporting this draft.');
+        return;
+      }
       setBusyAction(`export:${format}`);
       try {
         if (isDesktop) {
@@ -355,7 +373,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
               >
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || isStale}
                   data-testid="btn-verify-draft-offline"
                   onClick={() => void handleVerifyOffline()}
                   className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
@@ -365,7 +383,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null || !isDesktop}
+                  disabled={busyAction !== null || !isDesktop || isStale}
                   data-testid="btn-corroborate-telemetry"
                   title="Compare draft axes/ranges strictly read-only against recorded non-simulated datalog channels"
                   onClick={() => void handleCorroborateTelemetry()}
@@ -377,7 +395,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                 {onLoadDraftMaps && (
                   <button
                     type="button"
-                    disabled={busyAction !== null || draft.workspace_maps.length === 0}
+                    disabled={busyAction !== null || isStale || draft.workspace_maps.length === 0}
                     onClick={() => onLoadDraftMaps(draft.workspace_maps)}
                     className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-2 text-[11px] font-medium text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -392,7 +410,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
               >
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || isStale}
                   data-testid="btn-export-draft-kivi-json"
                   onClick={() => void handleExportDraft('kivi_json')}
                   className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-1.5 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
@@ -402,7 +420,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null}
+                  disabled={busyAction !== null || isStale}
                   data-testid="btn-export-draft-xdf"
                   onClick={() => void handleExportDraft('xdf')}
                   className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviBg px-1.5 text-[11px] text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
@@ -412,7 +430,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
                 </button>
                 <button
                   type="button"
-                  disabled={busyAction !== null || !isDesktop}
+                  disabled={busyAction !== null || !isDesktop || isStale}
                   data-testid="btn-export-draft-a2l"
                   title={
                     isDesktop

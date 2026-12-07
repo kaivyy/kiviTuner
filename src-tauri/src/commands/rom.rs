@@ -1,5 +1,5 @@
 use super::lock_or_err;
-use super::window_io::now_epoch_ms;
+use super::window_io::{now_epoch_ms, with_expected_doc_guard, PatchCommitOutcome};
 use super::AppState;
 use kivi_core::undo_history::BytePatch;
 use kivi_defs::model::MapDef;
@@ -137,38 +137,37 @@ pub fn extract_original_map_matrix(
     extract_original_map_matrix_inner(&map_def, &state)
 }
 
+fn xdf_base_offset(defs: Option<&kivi_defs::model::Definitions>) -> i64 {
+    defs.map(|d| if d.header.base_subtract { -d.header.base_offset } else { d.header.base_offset })
+        .unwrap_or(0)
+}
+
 pub fn update_map_matrix_inner(
     map_def: &MapDef,
     matrix: &[Vec<f64>],
     state: &AppState,
-) -> Result<(), String> {
+) -> Result<PatchCommitOutcome, String> {
     ensure_writable_map(map_def)?;
     let mut mem_guard = lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-    let base_offset = xdf_defs_guard
-        .as_ref()
-        .map(|d| {
-            if d.header.base_subtract {
-                -d.header.base_offset
-            } else {
-                d.header.base_offset
-            }
-        })
-        .unwrap_or(0);
+    let base_offset = xdf_base_offset(xdf_defs_guard.as_ref());
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
-    let all_maps = maps_guard.clone();
-    let mem = mem_guard
-        .as_mut()
-        .ok_or_else(|| "No binary loaded".to_string())?;
-    let auth_map = resolve_authoritative_map_for_mutation(map_def, &all_maps, mem.len(), None)?;
-    let planned = plan_matrix_writes(&auth_map, matrix, mem, &all_maps, base_offset)?;
+    let (auth_name, auth_dtype, auth_endian, applied_cells, planned) = {
+        let m = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+        let auth = resolve_authoritative_map_for_mutation(map_def, &maps_guard, m.len(), None)?;
+        let planned = plan_matrix_writes(&auth, matrix, m, &maps_guard, base_offset)?;
+        (auth.name.clone(), auth.dtype, auth.endian, auth.rows.saturating_mul(auth.cols), planned)
+    };
+    let mem = mem_guard.as_mut().ok_or_else(|| "No binary loaded".to_string())?;
 
     let mut patches = Vec::new();
+    let mut changed_bytes = 0usize;
     for (off, raw) in planned {
-        match mem.write_value_deferred_hash(off, raw, auth_map.dtype, auth_map.endian) {
+        match mem.write_value_deferred_hash(off, raw, auth_dtype, auth_endian) {
             Ok((written_off, old_bytes, new_bytes)) => {
                 if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
                     patches.push(BytePatch {
                         offset: written_off,
                         old_bytes,
@@ -182,17 +181,19 @@ pub fn update_map_matrix_inner(
             }
         }
     }
-    if !patches.is_empty() {
+    let hashes = if patches.is_empty() {
+        mem.hashes().clone()
+    } else {
         let changed_ranges: Vec<(usize, usize)> = patches
             .iter()
             .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
             .collect();
         undo_guard.push(
-            format!("Edit {} matrix", auth_map.name),
+            format!("Edit {auth_name} matrix"),
             now_epoch_ms(),
             patches,
         );
-        let new_sha = mem.recompute_hashes().sha256.clone();
+        let new_hashes = mem.recompute_hashes().clone();
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         if let Some(ref mut defs) = *xdf_defs_guard {
             kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
@@ -202,20 +203,30 @@ pub fn update_map_matrix_inner(
             &mut maps_guard,
             &changed_ranges,
             rev.rom_revision,
-            Some(&new_sha),
+            Some(&new_hashes.sha256),
             rev.maps_revision,
         );
-    }
-    Ok(())
+        new_hashes
+    };
+    Ok(PatchCommitOutcome {
+        hashes,
+        applied_cells,
+        changed_bytes,
+        undo: undo_guard.status(),
+        rom_revision: state.revisions().rom_revision,
+    })
 }
 
 #[tauri::command]
 pub fn update_map_matrix(
     map_def: MapDef,
     matrix: Vec<Vec<f64>>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
-) -> Result<(), String> {
-    update_map_matrix_inner(&map_def, &matrix, &state)
+) -> Result<PatchCommitOutcome, String> {
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        update_map_matrix_inner(&map_def, &matrix, &state)
+    })
 }
 
 #[tauri::command]

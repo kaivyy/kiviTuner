@@ -80,7 +80,7 @@ test('preview invalidates when the table changes', () => {
   const src = read('src/components/editor/HeatmapTable.tsx');
   const idx = src.indexOf('useEffect(');
   const guard = src.slice(idx, idx + 400);
-  assert.match(guard, /\[tableId\]/, 'preview must reset when tableId changes');
+  assert.match(guard, /\[[^\]]*\btableId\b[^\]]*\]/, 'preview must reset when tableId changes');
   assert.match(guard, /setPreviewState\(null\)/);
 });
 

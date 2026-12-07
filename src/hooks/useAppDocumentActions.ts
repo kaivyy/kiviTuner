@@ -250,6 +250,7 @@ export function useAppDocumentActions({
   exportDatalogCsv,
 }: UseAppDocumentActionsParams) {
   const [isLoadingDefinitions, setIsLoadingDefinitions] = useState(false);
+  const defLoadSeqRef = useRef(0);
 
   const handleApplySmartImportOutcome = useCallback(
     async (outcome: SmartBatchImportOutcome, inputs: SmartImportFileInput[]) => {
@@ -321,6 +322,7 @@ export function useAppDocumentActions({
     async (inputs: SmartImportFileInput[]) => {
       if (inputs.length === 0) return;
       const seq = ++smartImportSeqRef.current;
+      const loadSeq = ++defLoadSeqRef.current;
       setIsLoadingDefinitions(true);
       try {
         const outcome = await importSmartFiles(inputs);
@@ -333,7 +335,7 @@ export function useAppDocumentActions({
           'warning'
         );
       } finally {
-        if (seq === smartImportSeqRef.current) setIsLoadingDefinitions(false);
+        if (loadSeq === defLoadSeqRef.current) setIsLoadingDefinitions(false);
       }
     },
     [importSmartFiles, handleApplySmartImportOutcome, notify]
@@ -529,10 +531,12 @@ export function useAppDocumentActions({
     const file = e.target.files?.[0];
     if (!file) return;
     const revBefore = useMapStore.getState().romRevision;
+    const loadSeq = ++defLoadSeqRef.current;
     setIsLoadingDefinitions(true);
     try {
       const text = await file.text();
       const ok = await importKiviProject(text);
+      if (loadSeq !== defLoadSeqRef.current) return;
       if (ok) {
         const st = useMapStore.getState();
         if (st.romRevision !== revBefore) {
@@ -542,9 +546,11 @@ export function useAppDocumentActions({
         notify(`Imported project bundle ${file.name}`);
       }
     } catch (err) {
-      notify(`Failed to load .kiviproj: ${err instanceof Error ? err.message : String(err)}`);
+      if (loadSeq === defLoadSeqRef.current) {
+        notify(`Failed to load .kiviproj: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      setIsLoadingDefinitions(false);
+      if (loadSeq === defLoadSeqRef.current) setIsLoadingDefinitions(false);
       e.target.value = '';
     }
   };
@@ -552,9 +558,11 @@ export function useAppDocumentActions({
   const handleImportDefFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const loadSeq = ++defLoadSeqRef.current;
     setIsLoadingDefinitions(true);
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (loadSeq !== defLoadSeqRef.current) return;
       if (file.name.toLowerCase().endsWith('.xdf')) {
         await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
         return;
@@ -578,9 +586,11 @@ export function useAppDocumentActions({
         notify(`Imported ${incoming.length} definition(s) from ${file.name}`);
       }
     } catch (err) {
-      notify(`Definition import failed: ${err instanceof Error ? err.message : String(err)}`);
+      if (loadSeq === defLoadSeqRef.current) {
+        notify(`Definition import failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
     } finally {
-      setIsLoadingDefinitions(false);
+      if (loadSeq === defLoadSeqRef.current) setIsLoadingDefinitions(false);
       e.target.value = '';
     }
   };
@@ -922,6 +932,8 @@ export function useAppDocumentActions({
         if (mapTab) {
           setTabKind(mapTab.id, targetMapKind);
           activateTab(mapTab.id);
+        } else if (liveActive.pinned) {
+          useWorkspaceTabsStore.getState().setActiveTab(null);
         } else {
           closeTab(liveActive.id);
         }
@@ -993,7 +1005,8 @@ export function useAppDocumentActions({
         return;
       }
       if (isDesktopApp() && rec.filePath) {
-        await openRomDocumentFile(rec.filePath, { label: rec.label });
+        const opened = await openRomDocumentFile(rec.filePath, { label: rec.label });
+        if (!opened) return;
         if (useWorkspaceTabsStore.getState().tabs.length === 0) {
           handleOpenWaveformTab();
         }

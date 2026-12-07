@@ -114,3 +114,58 @@ test('a valid throttle flow request reaches the bridge (absent here)', async () 
   const s = await runThrottleFlow({ throttleDeg: 30, rpm: 3000, mapKpa: 50, iatC: 30 });
   assert.strictEqual(s.kind, 'no-backend');
 });
+
+test('throttle flow rejects IAT below 200 K and converts iatC to Kelvin plus propagates desktop IPC errors', async () => {
+  const tooCold = await runThrottleFlow({ throttleDeg: 30, rpm: 3000, mapKpa: 50, iatC: -80 });
+  assert.strictEqual(tooCold.kind, 'error');
+  if (tooCold.kind === 'error') {
+    assert.match(tooCold.message, /200 K/);
+  }
+
+  const g = globalThis as unknown as {
+    isTauri?: boolean;
+    window?: {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    };
+  };
+  const prevIsTauri = g.isTauri;
+  const prevWindow = g.window;
+  let capturedAmbientK: number | undefined;
+  try {
+    g.isTauri = true;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+          capturedAmbientK = Number(args?.ambientK);
+          return {
+            mass_flow_kg_s: 0.042,
+            pressure_ratio: 0.5,
+            is_choked: true,
+            critical_ratio: 0.528,
+          };
+        },
+      },
+    };
+    const ok = await runThrottleFlow({ throttleDeg: 45, rpm: 4000, mapKpa: 50, iatC: 40 });
+    assert.strictEqual(ok.kind, 'ok');
+    assert.ok(Math.abs((capturedAmbientK ?? 0) - 313.15) < 1e-6);
+
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async () => {
+          throw new Error('backend valve model fault');
+        },
+      },
+    };
+    const err = await runThrottleFlow({ throttleDeg: 45, rpm: 4000, mapKpa: 50, iatC: 40 });
+    assert.strictEqual(err.kind, 'error');
+    if (err.kind === 'error') {
+      assert.match(err.message, /backend valve model fault/);
+    }
+  } finally {
+    g.isTauri = prevIsTauri;
+    g.window = prevWindow;
+  }
+});

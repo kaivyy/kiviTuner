@@ -55,7 +55,7 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 
 ## Bagian H: Batas Keamanan Operasional & Glosarium ECU Tuning
 
-### Matriks Batas Keamanan Fitur (`v0.1.11`)
+### Matriks Batas Keamanan Fitur (`v0.1.12`)
 
 | Sub-Sistem | Status Implementasi Saat Ini | Ketentuan Keselamatan Wajib |
 | --- | --- | --- |

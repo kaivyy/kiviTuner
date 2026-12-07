@@ -469,11 +469,12 @@ pub fn load_blind_v3_into_workspace_inner(
     let mut ws_maps = definitions_to_workspace_maps(&defs);
     hydrate_maps_axes_from_rom(&mut ws_maps, mem.as_slice());
     let rom_sha = mem.hashes().sha256.clone();
+    let maps_sha = kivi_scanner::workspace_reconcile::compute_maps_content_sha256(&ws_maps);
     let meta = kivi_scanner::workspace_reconcile::ImportSourceMeta::new(
         format!("blind_v3:{}", &rom_sha[..12.min(rom_sha.len())]),
         "Blind Auto V3",
         "blind_v3",
-        Some(rom_sha),
+        Some(maps_sha),
         false,
     );
 

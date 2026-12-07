@@ -17,19 +17,12 @@ import {
   type DtcTsvLookupDescription,
   type DtcView,
 } from '../../lib/tauriBridge.ts';
+import { wrapToolkitCall, type ToolkitState } from './toolkitController.ts';
 
-export type ToolkitState<T> =
-  | { kind: 'ok'; data: T }
-  | { kind: 'no-backend'; message: string }
-  | { kind: 'error'; message: string };
+export type { ToolkitState };
 
 const NO_BACKEND =
   'This requires the desktop application. It is not available in the browser build.';
-
-function wrap<T>(value: T | null): ToolkitState<T> {
-  if (value === null) return { kind: 'no-backend', message: NO_BACKEND };
-  return { kind: 'ok', data: value };
-}
 
 function validateFiveCharDtc(text: string): { trimmed: string } | ToolkitState<never> {
   const trimmed = text.trim();
@@ -54,7 +47,7 @@ function validateFiveCharDtc(text: string): { trimmed: string } | ToolkitState<n
 export async function runDtcParse(text: string): Promise<ToolkitState<DtcView>> {
   const check = validateFiveCharDtc(text);
   if ('kind' in check) return check;
-  return wrap(await bridgeParseDtc(check.trimmed));
+  return wrapToolkitCall(() => bridgeParseDtc(check.trimmed), NO_BACKEND);
 }
 
 /**
@@ -67,7 +60,7 @@ export async function runDtcLookupWithTsv(
   const check = validateFiveCharDtc(code);
   if ('kind' in check) return check;
   const tsv = customTsv?.trim() ? customTsv : null;
-  return wrap(await bridgeLookupDtcWithTsv(check.trimmed, tsv));
+  return wrapToolkitCall(() => bridgeLookupDtcWithTsv(check.trimmed, tsv), NO_BACKEND);
 }
 
 /**
@@ -95,8 +88,7 @@ export async function runDtcPatch(
     };
   }
 
-  const patched = await bridgePatchDtcDisable(rom, switchAddress);
-  return wrap(patched);
+  return wrapToolkitCall(() => bridgePatchDtcDisable(rom, switchAddress), NO_BACKEND);
 }
 
 /** The byte value written by a DTC-disable patch. */

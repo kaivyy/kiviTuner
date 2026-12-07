@@ -137,6 +137,8 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
         useMapStore.getState().selectMap(ev.selectedMapId);
         applySnapshotXdfMeta(ev.xdfMeta);
         setSyncedDiffs(ev.diffs);
+      } else if (ev.type === 'select-map') {
+        useMapStore.getState().selectMap(ev.mapId || null);
       } else if (ev.type === 'diffs-updated') {
         setSyncedDiffs(ev.diffs);
       } else if (
@@ -200,9 +202,11 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
               ...(await bridgeConvertDiffToMap(region)),
               origin: 'custom',
             };
-            const resolved = useMapStore.getState().addMaps([mapDef]);
-            const target = resolved[0] ?? mapDef;
-            useMapStore.getState().selectMap(target.id);
+            if (!isDesktopApp()) {
+              const resolved = useMapStore.getState().addMaps([mapDef]);
+              const target = resolved[0] ?? mapDef;
+              useMapStore.getState().selectMap(target.id);
+            }
             emitSyncFromWindow({ type: 'add-maps', maps: [mapDef], selectFirst: true });
           }}
           onExtractAllTables={async (regions) => {
@@ -214,9 +218,11 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
               });
             }
             if (extracted.length > 0) {
-              const resolved = useMapStore.getState().addMaps(extracted);
-              const target = resolved[0] ?? extracted[0];
-              useMapStore.getState().selectMap(target.id);
+              if (!isDesktopApp()) {
+                const resolved = useMapStore.getState().addMaps(extracted);
+                const target = resolved[0] ?? extracted[0];
+                useMapStore.getState().selectMap(target.id);
+              }
               emitSyncFromWindow({
                 type: 'add-maps',
                 maps: extracted,
@@ -249,10 +255,12 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
           activeMatrix={activeMatrix}
           selection={null}
           onAddMaps={(newMaps, selectFirst) => {
-            const resolved = useMapStore.getState().addMaps(newMaps);
-            const target = resolved[0] ?? newMaps[0];
-            if (selectFirst && target) {
-              useMapStore.getState().selectMap(target.id);
+            if (!isDesktopApp()) {
+              const resolved = useMapStore.getState().addMaps(newMaps);
+              const target = resolved[0] ?? newMaps[0];
+              if (selectFirst && target) {
+                useMapStore.getState().selectMap(target.id);
+              }
             }
             emitSyncFromWindow({
               type: 'add-maps',
@@ -284,11 +292,13 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             });
           }}
           onUpdateMapScaling={(mapId, equation) => {
-            const target = useMapStore.getState().maps.find((m) => m.id === mapId);
-            if (target) {
-              void useMapStore
-                .getState()
-                .updateMapDef({ ...target, scaling: { ...target.scaling, equation } });
+            if (!isDesktopApp()) {
+              const target = useMapStore.getState().maps.find((m) => m.id === mapId);
+              if (target) {
+                void useMapStore
+                  .getState()
+                  .updateMapDef({ ...target, scaling: { ...target.scaling, equation } });
+              }
             }
             emitSyncFromWindow({ type: 'update-map-scaling', mapId, equation });
           }}

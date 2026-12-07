@@ -170,6 +170,7 @@ async function propagateDesktopCoupledSlaves(
   coupledTargets: ReturnType<typeof collectSyncTargets>,
   label: string | undefined,
   initialOutcome: PatchCommitOutcome,
+  expectedDocId: string | null,
   isStaleDoc: () => boolean
 ): Promise<PatchCommitOutcome | null> {
   if (isStaleDoc()) return null;
@@ -189,7 +190,7 @@ async function propagateDesktopCoupledSlaves(
       link.mode
     );
     if (slaveEdits.length > 0) {
-      outcome = (await bridgePatchMapCells(target, slaveEdits, label)) ?? outcome;
+      outcome = (await bridgePatchMapCells(target, slaveEdits, label, expectedDocId)) ?? outcome;
       if (isStaleDoc()) return null;
     }
   }
@@ -207,16 +208,18 @@ export function createCellEditsSlice(
     const myDocId = state.activeDocId;
     const rev = state.romRevision;
     const myMapsRev = state.mapsRevision;
-    const cacheKey = buildMatrixCacheKey(myDocId, rev, mapDef);
+    const cacheKey = buildMatrixCacheKey(myDocId, rev, mapDef, myMapsRev);
     const cached = getCachedMatrix(cacheKey);
     if (cached) {
+      rt.extractSeq += 1;
       if (
-        state.selectedMapId !== mapDef.id ||
-        state.activeMatrix !== cached.active ||
-        state.engineeringMatrix !== cached.engineeringMatrix ||
-        state.baseMatrix !== cached.base ||
-        state.rawMatrix !== cached.raw ||
-        state.matrixConversionError !== cached.conversionError
+        state.selectedMapId === mapDef.id &&
+        state.activeDocId === myDocId &&
+        (state.activeMatrix !== cached.active ||
+          state.engineeringMatrix !== cached.engineeringMatrix ||
+          state.baseMatrix !== cached.base ||
+          state.rawMatrix !== cached.raw ||
+          state.matrixConversionError !== cached.conversionError)
       ) {
         set({
           activeMatrix: cached.active,
@@ -239,6 +242,7 @@ export function createCellEditsSlice(
         seq !== rt.extractSeq ||
         myDocSeq !== rt.docOpSeq ||
         cur.activeDocId !== myDocId ||
+        cur.selectedMapId !== mapDef.id ||
         cur.romRevision !== rev ||
         cur.mapsRevision !== myMapsRev
       );
@@ -367,9 +371,10 @@ export function createCellEditsSlice(
                       mode: link.mode,
                     })
                   ),
-                  label
+                  label,
+                  targetDocId
                 )
-              : await bridgePatchMapCells(mapDef, edits, label);
+              : await bridgePatchMapCells(mapDef, edits, label, targetDocId);
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           const refreshedSnap =
             get().selectedMapId === mapDef.id
@@ -378,13 +383,15 @@ export function createCellEditsSlice(
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           if (outcome) {
             rt.extractSeq += 1;
+            rt.checksumSeq += 1;
             clearMatrixCache();
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
               romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
-              romRevision: s.romRevision + 1,
+              checksumNotice: null,
+              romRevision: outcome.rom_revision ?? s.romRevision + 1,
               workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
               ...(refreshedSnap && s.selectedMapId === mapDef.id
                 ? {
@@ -420,8 +427,10 @@ export function createCellEditsSlice(
           get().selectedMapId === mapDef.id
             ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
             : undefined;
+        if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
         rt.browserRevision += 1;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
@@ -432,16 +441,19 @@ export function createCellEditsSlice(
           pushBrowserUndo(slot, label ?? defaultLabel, diffByteSlices(state.romData, nextRom));
           slot.romData = nextRom;
           slot.hashes = hashes;
+          slot.checksumStatus = null;
+          slot.checksumNotice = null;
         }
         set((s) => ({
           romData: nextRom,
           hashes,
           checksumStatus: null,
+          checksumNotice: null,
           romRevision: rt.browserRevision,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-          ...(refreshedSnap && s.selectedMapId === mapDef.id
+          ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -506,9 +518,11 @@ export function createCellEditsSlice(
         if (isDesktopApp()) {
           const isStaleDoc = () => rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
           const masterBefore =
-            coupledTargets.length > 0 ? await bridgeExtractMapMatrix(mapDef, null) : null;
+            coupledTargets.length > 0
+              ? await bridgeExtractMapMatrix(mapDef, null).catch(() => null)
+              : null;
           if (isStaleDoc()) return;
-          let outcome = await bridgePatchMapRawCells(mapDef, edits, label);
+          let outcome = await bridgePatchMapRawCells(mapDef, edits, label, targetDocId);
           if (isStaleDoc()) return;
           if (outcome && coupledTargets.length > 0 && masterBefore) {
             const propagated = await propagateDesktopCoupledSlaves(
@@ -517,6 +531,7 @@ export function createCellEditsSlice(
               coupledTargets,
               label,
               outcome,
+              targetDocId,
               isStaleDoc
             );
             if (!propagated) return;
@@ -529,13 +544,15 @@ export function createCellEditsSlice(
           if (isStaleDoc()) return;
           if (outcome) {
             rt.extractSeq += 1;
+            rt.checksumSeq += 1;
             clearMatrixCache();
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
               romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
-              romRevision: s.romRevision + 1,
+              checksumNotice: null,
+              romRevision: outcome.rom_revision ?? s.romRevision + 1,
               workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
               ...(refreshedSnap && s.selectedMapId === mapDef.id
                 ? {
@@ -566,8 +583,10 @@ export function createCellEditsSlice(
           get().selectedMapId === mapDef.id
             ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
             : undefined;
+        if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
         rt.browserRevision += 1;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
@@ -578,16 +597,19 @@ export function createCellEditsSlice(
           );
           slot.romData = nextRom;
           slot.hashes = hashes;
+          slot.checksumStatus = null;
+          slot.checksumNotice = null;
         }
         set((s) => ({
           romData: nextRom,
           hashes,
           checksumStatus: null,
+          checksumNotice: null,
           romRevision: rt.browserRevision,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-          ...(refreshedSnap && s.selectedMapId === mapDef.id
+          ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -629,7 +651,8 @@ export function createCellEditsSlice(
           axisKind,
           newBreakpoints,
           resampleZ,
-          label
+          label,
+          targetDocId
         );
         if (!outcome || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
@@ -640,13 +663,15 @@ export function createCellEditsSlice(
             : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
-          romRevision: s.romRevision + 1,
+          checksumNotice: null,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === mapDef.id
             ? {
@@ -668,19 +693,23 @@ export function createCellEditsSlice(
         mapDef,
         axisKind,
         newBreakpoints,
-        resampleZ
+        resampleZ,
+        state.maps
       );
       const patches = diffByteSlices(state.romData, nextRom);
+      if (patches.length === 0) return true;
       const hashes = computeHashesLocal(nextRom);
       const refreshedSnap =
         get().selectedMapId === mapDef.id
           ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
           : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
-      if (slot && patches.length > 0) {
+      if (slot) {
         const txLabel =
           label ??
           (resampleZ
@@ -689,16 +718,19 @@ export function createCellEditsSlice(
         pushBrowserUndo(slot, txLabel, patches);
         slot.romData = nextRom;
         slot.hashes = hashes;
+        slot.checksumStatus = null;
+        slot.checksumNotice = null;
       }
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(refreshedSnap && s.selectedMapId === mapDef.id
+        ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -724,7 +756,7 @@ export function createCellEditsSlice(
       const state = get();
 
       if (isDesktopApp()) {
-        const outcome = await bridgePatchRomBytes(writes, label);
+        const outcome = await bridgePatchRomBytes(writes, label, targetDocId);
         if (!outcome || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
@@ -734,15 +766,17 @@ export function createCellEditsSlice(
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
-          romRevision: s.romRevision + 1,
+          checksumNotice: null,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-          ...(refreshedSnap
+          ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -759,8 +793,14 @@ export function createCellEditsSlice(
       if (!state.romData) return false;
       const nextRom = new Uint8Array(state.romData);
       for (const w of writes) {
-        if (w.offset < 0 || w.offset + w.bytes.length > nextRom.length) {
-          return false;
+        if (
+          !Number.isInteger(w.offset) ||
+          w.offset < 0 ||
+          w.offset + w.bytes.length > nextRom.length
+        ) {
+          throw new Error(
+            `Byte write at offset 0x${Number.isFinite(w.offset) ? w.offset.toString(16) : String(w.offset)} (${w.bytes.length} B) is outside ROM bounds (0x${nextRom.length.toString(16)})`
+          );
         }
       }
       for (const w of writes) {
@@ -769,28 +809,33 @@ export function createCellEditsSlice(
         }
       }
       const hashes = computeHashesLocal(nextRom);
+      const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
+        : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         pushBrowserUndo(slot, label ?? 'Hex Edit', diffByteSlices(state.romData, nextRom));
         slot.romData = nextRom;
         slot.hashes = hashes;
+        slot.checksumStatus = null;
+        slot.checksumNotice = null;
       }
-      const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
-      const refreshedSnap = selectedMap
-        ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
-        : undefined;
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(refreshedSnap
+        ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -864,9 +909,11 @@ export function createCellEditsSlice(
       if (desktop) {
         const isStaleDoc = () => rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId;
         const masterBefore =
-          coupledTargets.length > 0 ? await bridgeExtractMapMatrix(mapDef, null) : null;
+          coupledTargets.length > 0
+            ? await bridgeExtractMapMatrix(mapDef, null).catch(() => null)
+            : null;
         if (isStaleDoc()) return false;
-        let outcome = await bridgeRevertMapCellsToOriginal(mapDef, cells, label);
+        let outcome = await bridgeRevertMapCellsToOriginal(mapDef, cells, label, targetDocId);
         if (!outcome || isStaleDoc()) {
           return false;
         }
@@ -878,6 +925,7 @@ export function createCellEditsSlice(
             coupledTargets,
             label,
             outcome,
+            targetDocId,
             isStaleDoc
           );
           if (!propagated) return false;
@@ -891,6 +939,7 @@ export function createCellEditsSlice(
         const stockMatrix = refreshResult?.stock;
         if (isStaleDoc()) return false;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         const resolvedBase =
           refreshedSnap && stockMatrix && stockMatrix.length > 0
@@ -901,7 +950,8 @@ export function createCellEditsSlice(
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
-          romRevision: s.romRevision + 1,
+          checksumNotice: null,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === mapDef.id
             ? {
@@ -934,6 +984,7 @@ export function createCellEditsSlice(
         state.selectedMapId === mapDef.id
           ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
           : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       const stockStatus =
         state.selectedMapId === mapDef.id
           ? extractMatrixWithStatusFromRom(state.originalRomData, mapDef, state.maps)
@@ -941,22 +992,26 @@ export function createCellEditsSlice(
       const hashes = computeHashesLocal(nextRom);
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         pushBrowserUndo(slot, label, patches);
         slot.romData = nextRom;
         slot.hashes = hashes;
+        slot.checksumStatus = null;
+        slot.checksumNotice = null;
       }
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
-        ...(refreshedSnap && s.selectedMapId === mapDef.id
+        ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -985,7 +1040,7 @@ export function createCellEditsSlice(
       const state = get();
 
       if (isDesktopApp()) {
-        const outcome = await bridgeUndoRomEdit();
+        const outcome = await bridgeUndoRomEdit(targetDocId);
         if (!outcome?.applied || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
@@ -995,15 +1050,17 @@ export function createCellEditsSlice(
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
-          romRevision: s.romRevision + 1,
+          checksumNotice: null,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-          ...(refreshedSnap
+          ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1019,31 +1076,38 @@ export function createCellEditsSlice(
 
       const slot = getActiveBrowserSlot(targetDocId);
       if (!slot || slot.undoStack.length === 0) return false;
-      const tx = slot.undoStack.pop()!;
+      const tx = slot.undoStack[slot.undoStack.length - 1];
       const nextRom = new Uint8Array(slot.romData);
       for (let i = tx.patches.length - 1; i >= 0; i--) {
         const p = tx.patches[i];
         nextRom.set(p.oldBytes, p.offset);
       }
-      slot.redoStack.push(tx);
-      slot.romData = nextRom;
-      slot.hashes = computeHashesLocal(nextRom);
-      rt.browserRevision += 1;
-      rt.extractSeq += 1;
-      clearMatrixCache();
+      const nextHashes = computeHashesLocal(nextRom);
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
       const refreshedSnap = selectedMap
         ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
         : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+      slot.undoStack.pop();
+      slot.redoStack.push(tx);
+      slot.romData = nextRom;
+      slot.hashes = nextHashes;
+      slot.checksumStatus = null;
+      slot.checksumNotice = null;
+      rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
+      rt.checksumSeq += 1;
       set((s) => ({
         romData: nextRom,
         hashes: slot.hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
-        ...(refreshedSnap
+        ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1073,7 +1137,7 @@ export function createCellEditsSlice(
       const state = get();
 
       if (isDesktopApp()) {
-        const outcome = await bridgeRedoRomEdit();
+        const outcome = await bridgeRedoRomEdit(targetDocId);
         if (!outcome?.applied || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
@@ -1083,15 +1147,17 @@ export function createCellEditsSlice(
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
-          romRevision: s.romRevision + 1,
+          checksumNotice: null,
+          romRevision: outcome.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-          ...(refreshedSnap
+          ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1107,30 +1173,37 @@ export function createCellEditsSlice(
 
       const slot = getActiveBrowserSlot(targetDocId);
       if (!slot || slot.redoStack.length === 0) return false;
-      const tx = slot.redoStack.pop()!;
+      const tx = slot.redoStack[slot.redoStack.length - 1];
       const nextRom = new Uint8Array(slot.romData);
       for (const p of tx.patches) {
         nextRom.set(p.newBytes, p.offset);
       }
-      slot.undoStack.push(tx);
-      slot.romData = nextRom;
-      slot.hashes = computeHashesLocal(nextRom);
-      rt.browserRevision += 1;
-      rt.extractSeq += 1;
-      clearMatrixCache();
+      const nextHashes = computeHashesLocal(nextRom);
       const selectedMap = state.maps.find((m) => m.id === state.selectedMapId);
       const refreshedSnap = selectedMap
         ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
         : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+      slot.redoStack.pop();
+      slot.undoStack.push(tx);
+      slot.romData = nextRom;
+      slot.hashes = nextHashes;
+      slot.checksumStatus = null;
+      slot.checksumNotice = null;
+      rt.browserRevision += 1;
+      rt.extractSeq += 1;
+      clearMatrixCache();
+      rt.checksumSeq += 1;
       set((s) => ({
         romData: nextRom,
         hashes: slot.hashes,
         checksumStatus: null,
+        checksumNotice: null,
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
-        ...(refreshedSnap
+        ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1160,11 +1233,12 @@ export function createCellEditsSlice(
       if (!state.romLoaded && !state.romData) return false;
 
       if (isDesktopApp() && !state.romData) {
-        const res = await bridgeApplyXdfPatchWorkspace(patch, revert);
+        const res = await bridgeApplyXdfPatchWorkspace(patch, revert, targetDocId);
         if (!res || rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) {
           return false;
         }
         rt.extractSeq += 1;
+        rt.checksumSeq += 1;
         clearMatrixCache();
         const undoStatus = await bridgeGetUndoStatus();
         const summary = await bridgeGetRomSessionSummary();
@@ -1177,13 +1251,14 @@ export function createCellEditsSlice(
           undoStatus,
           hashes: summary?.hashes ?? s.hashes,
           romDocuments: summary?.documents ?? s.romDocuments,
-          romRevision: s.romRevision + 1,
+          romRevision: summary?.rom_revision ?? s.romRevision + 1,
           workspaceRevision: nextMonotonicWorkspaceRevision(
             s.workspaceRevision,
             summary?.workspace_revision
           ),
           checksumStatus: null,
-          ...(refreshedSnap
+          checksumNotice: null,
+          ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
                 activeMatrix: refreshedSnap.activeMatrix,
                 engineeringMatrix: refreshedSnap.engineeringMatrix,
@@ -1206,8 +1281,14 @@ export function createCellEditsSlice(
       const nextRom = new Uint8Array(res.rom);
       const hashes = computeHashesLocal(nextRom);
       const slot = getActiveBrowserSlot(targetDocId);
+      const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
+      const refreshedSnap = selectedMap
+        ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
+        : undefined;
+      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
+      rt.checksumSeq += 1;
       clearMatrixCache();
       if (slot) {
         pushBrowserUndo(
@@ -1217,21 +1298,21 @@ export function createCellEditsSlice(
         );
         slot.romData = nextRom;
         slot.hashes = hashes;
+        slot.checksumStatus = null;
+        slot.checksumNotice = null;
       }
-      const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
-      const refreshedSnap = selectedMap
-        ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
-        : undefined;
-      if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
       set((s) => ({
         romData: nextRom,
         hashes,
         checksumStatus: null,
+        checksumNotice: null,
         undoStatus: slot ? toBrowserUndoStatus(slot, rt.browserRevision) : s.undoStatus,
-        romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
+        romDocuments: isDesktopApp()
+          ? s.romDocuments
+          : toBrowserSummaries(targetDocId, rt.browserRevision),
         romRevision: rt.browserRevision,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
-        ...(refreshedSnap
+        ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {
               activeMatrix: refreshedSnap.activeMatrix,
               engineeringMatrix: refreshedSnap.engineeringMatrix,

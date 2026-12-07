@@ -94,43 +94,59 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
   }, [refreshStatus]);
 
   const handleToggleUnlock = async (next: boolean) => {
-    const res = await bridgeSetExperimentalWriteUnlock(next);
-    if (res === null) {
-      onLog?.('warn', 'Expert hardware write unlock requires the kiviTuner desktop backend.');
-      return;
+    try {
+      const res = await bridgeSetExperimentalWriteUnlock(next);
+      if (res === null) {
+        onLog?.('warn', 'Expert hardware write unlock requires the kiviTuner desktop backend.');
+        return;
+      }
+      setWriteUnlocked(res);
+      onLog?.(
+        res ? 'warn' : 'info',
+        res
+          ? 'Expert / Bench Write Unlock enabled for ExperimentalUntested real hardware. Ensure stabilized >=12.5V power and stock backup.'
+          : 'Live hardware write lock restored (ExperimentalUntested writes blocked).'
+      );
+    } catch (err) {
+      onLog?.('error', err instanceof Error ? err.message : String(err));
     }
-    setWriteUnlocked(res);
-    onLog?.(
-      res ? 'warn' : 'info',
-      res
-        ? 'Expert / Bench Write Unlock enabled for ExperimentalUntested real hardware. Ensure stabilized >=12.5V power and stock backup.'
-        : 'Live hardware write lock restored (ExperimentalUntested writes blocked).'
-    );
   };
 
   const handleExportAsc = async () => {
-    const asc = await bridgeExportBusFlightLogAsc();
-    if (!asc) return;
-    downloadTextFile(`kivituner-bus-trace-${Date.now()}.asc`, asc);
-    onLog?.('ok', `Exported ${frames.length} bus trace records as CAN .ASC.`);
+    try {
+      const asc = await bridgeExportBusFlightLogAsc();
+      if (!asc) return;
+      downloadTextFile(`kivituner-bus-trace-${Date.now()}.asc`, asc);
+      onLog?.('ok', `Exported ${frames.length} bus trace records as CAN .ASC.`);
+    } catch (err) {
+      onLog?.('error', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleExportJsonl = async () => {
-    const jsonl = await bridgeExportBusFlightLogJsonl();
-    if (!jsonl) return;
-    downloadTextFile(
-      `kivituner-bus-trace-${Date.now()}.jsonl`,
-      jsonl,
-      'application/x-ndjson;charset=utf-8'
-    );
-    onLog?.('ok', `Exported ${frames.length} bus trace records as JSONL.`);
+    try {
+      const jsonl = await bridgeExportBusFlightLogJsonl();
+      if (!jsonl) return;
+      downloadTextFile(
+        `kivituner-bus-trace-${Date.now()}.jsonl`,
+        jsonl,
+        'application/x-ndjson;charset=utf-8'
+      );
+      onLog?.('ok', `Exported ${frames.length} bus trace records as JSONL.`);
+    } catch (err) {
+      onLog?.('error', err instanceof Error ? err.message : String(err));
+    }
   };
 
   const handleClearLog = async () => {
-    const cleared = await bridgeClearBusFlightLog();
-    if (cleared !== null) {
-      setFrames([]);
-      onLog?.('info', `Cleared ${cleared} bus flight recorder frame(s).`);
+    try {
+      const cleared = await bridgeClearBusFlightLog();
+      if (cleared !== null) {
+        setFrames([]);
+        onLog?.('info', `Cleared ${cleared} bus flight recorder frame(s).`);
+      }
+    } catch (err) {
+      onLog?.('error', err instanceof Error ? err.message : String(err));
     }
   };
 

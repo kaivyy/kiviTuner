@@ -111,3 +111,17 @@ test('fitRectToViewport keeps shrunk desktop windows inside narrow viewports bel
   assert.ok(fitted.x >= 8 && fitted.x + fitted.width <= 632);
   assert.ok(fitted.y >= 34 && fitted.y + fitted.height <= 512);
 });
+
+test('getTopFloatingWindowId skips minimized windows and selects highest non-minimized window', () => {
+  resetWindowStackForTests();
+  registerFloatingWindow('telemetry');
+  registerFloatingWindow('flash');
+  assert.equal(getTopFloatingWindowId(), 'flash');
+
+  setFloatingWindowMinimized('flash', 'Flash Panel', true);
+  assert.equal(getTopFloatingWindowId(), 'telemetry');
+
+  setFloatingWindowMinimized('flash', 'Flash Panel', false);
+  focusFloatingWindow('flash');
+  assert.equal(getTopFloatingWindowId(), 'flash');
+});

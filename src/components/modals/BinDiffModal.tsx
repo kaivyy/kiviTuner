@@ -99,6 +99,8 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   const storedBase = useMapStore((s) => s.romBaseAddress);
   const setStoredBase = useMapStore((s) => s.setRomBaseAddress);
   const romLoaded = useMapStore((s) => s.romLoaded);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
   const romSize = useMapStore((s) => s.romSize);
   const hasBaseRom = romLoaded || Boolean(baseRom && baseRom.length > 0);
 
@@ -124,7 +126,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   useEffect(() => {
     setBaseAddrError(null);
     setBaseAddrText(storedBase === null ? '' : `0x${storedBase.toString(16).toUpperCase()}`);
-  }, [storedBase, baseRom]);
+  }, [storedBase, baseRom, activeDocId]);
 
   const handleApplyBaseAddress = () => {
     const parsed = parseBaseAddressInput(baseAddrText);
@@ -180,18 +182,33 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
 
   const handleExportVbf = async () => {
     const reqId = ++vbfRequestRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     const expectedRom = baseRom;
     let romForExport: Uint8Array | null = baseRom;
     if (!romForExport && romLoaded) {
       try {
         romForExport = await bridgeSaveBinRaw(null);
       } catch (err) {
-        if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
+        if (
+          reqId !== vbfRequestRef.current ||
+          baseRom !== expectedRom ||
+          useMapStore.getState().activeDocId !== expectedDoc
+        ) {
+          return;
+        }
         setVbfNotice(err instanceof Error ? err.message : String(err));
         return;
       }
     }
-    if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
+    if (
+      reqId !== vbfRequestRef.current ||
+      baseRom !== expectedRom ||
+      useMapStore.getState().activeDocId !== expectedDoc ||
+      useMapStore.getState().romRevision !== expectedRev
+    ) {
+      return;
+    }
     const state = await exportRomAsVbf(romForExport, storedBase, 'KIVITUNER');
     if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
     if (state.kind === 'ok') {
@@ -211,9 +228,10 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   // A reference belongs to the ROM it was chosen for. If the base ROM changes,
   // the previous comparison no longer describes anything on screen.
   useEffect(() => {
-    setVerifyState(null);
     verifyRequestRef.current += 1;
-  }, [baseRom]);
+    setVerifyState(null);
+    setVerifyPending(false);
+  }, [baseRom, activeDocId, romRevision]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -409,21 +427,39 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
   const handleReverify = async () => {
     if (!referenceRom) return;
     const requestId = ++verifyRequestRef.current;
+    const expectedDoc = activeDocId;
+    const expectedRev = romRevision;
     setVerifyPending(true);
-    let result: RomVerificationState;
-    if (baseRom && baseRom.length > 0) {
-      result = await runRomVerification(baseRom, referenceRom);
-    } else if (romLoaded) {
-      const rep = await bridgeVerifyRomAgainstReference(referenceRom, null, 32);
-      result = rep
-        ? { kind: 'ok', report: rep }
-        : { kind: 'error', message: 'ROM verification unavailable.' };
-    } else {
-      result = await runRomVerification(null, referenceRom);
+    try {
+      let result: RomVerificationState;
+      if (baseRom && baseRom.length > 0) {
+        result = await runRomVerification(baseRom, referenceRom);
+      } else if (romLoaded) {
+        const rep = await bridgeVerifyRomAgainstReference(referenceRom, null, 32);
+        result = rep
+          ? { kind: 'ok', report: rep }
+          : { kind: 'error', message: 'ROM verification unavailable.' };
+      } else {
+        result = await runRomVerification(null, referenceRom);
+      }
+      if (
+        requestId !== verifyRequestRef.current ||
+        useMapStore.getState().activeDocId !== expectedDoc ||
+        useMapStore.getState().romRevision !== expectedRev
+      ) {
+        return;
+      }
+      setVerifyState(result);
+    } catch (err) {
+      if (requestId === verifyRequestRef.current) {
+        setVerifyState({
+          kind: 'error',
+          message: err instanceof Error ? err.message : String(err),
+        });
+      }
+    } finally {
+      if (requestId === verifyRequestRef.current) setVerifyPending(false);
     }
-    if (requestId !== verifyRequestRef.current) return;
-    setVerifyState(result);
-    setVerifyPending(false);
   };
 
   // Batch extract all 2D tables to maps

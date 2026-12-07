@@ -456,7 +456,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           kind: 'ok',
           data: {
             baseAddress: streamed.base_address,
-            bytes: streamed.bytes ?? [],
+            bytes: [],
             blocksRead: streamed.blocks_read,
             size: streamed.size,
           },
@@ -469,21 +469,31 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         return;
       }
       const state = await runDumpEcu(undefined, address, length, block);
-      setDumpState(state);
       if (state.kind === 'ok') {
+        const dumpedLen = state.data.bytes.length;
+        await onDumped(new Uint8Array(state.data.bytes), state.data.baseAddress);
+        setDumpState({
+          kind: 'ok',
+          data: {
+            baseAddress: state.data.baseAddress,
+            bytes: [],
+            blocksRead: state.data.blocksRead,
+            size: dumpedLen,
+          },
+        });
         setStreamProgress({
           stage: 'complete',
           percent: 100,
-          bytes_done: state.data.bytes.length,
-          bytes_total: state.data.bytes.length,
+          bytes_done: dumpedLen,
+          bytes_total: dumpedLen,
           message: `Dump finished (${state.data.blocksRead} blocks)`,
         });
         pushLog(
           'ok',
-          `Read completed: ${formatByteSize(state.data.bytes.length)} in ${state.data.blocksRead} blocks.`
+          `Read completed: ${formatByteSize(dumpedLen)} in ${state.data.blocksRead} blocks.`
         );
-        onDumped(new Uint8Array(state.data.bytes), state.data.baseAddress);
       } else {
+        setDumpState(state);
         setStreamProgress(null);
         pushLog(state.kind === 'no-backend' ? 'warn' : 'error', state.message);
       }
@@ -553,7 +563,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           kind: 'ok',
           data: {
             baseAddress: streamed.base_address,
-            bytes: streamed.bytes ?? [],
+            bytes: [],
             blocksRead: streamed.blocks_read,
             pendingRetries: streamed.pending_retries,
             size: streamed.size,
@@ -567,18 +577,30 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         return;
       }
       const state = await runDumpUds23(undefined, address, length, block);
-      setUdsDumpState(state);
       if (state.kind === 'ok') {
+        const dumpedLen = state.data.bytes.length;
+        const summaryMsg = summariseUdsDump(state.data);
+        await onDumped(new Uint8Array(state.data.bytes), state.data.baseAddress);
+        setUdsDumpState({
+          kind: 'ok',
+          data: {
+            baseAddress: state.data.baseAddress,
+            bytes: [],
+            blocksRead: state.data.blocksRead,
+            pendingRetries: state.data.pendingRetries,
+            size: dumpedLen,
+          },
+        });
         setStreamProgress({
           stage: 'complete',
           percent: 100,
-          bytes_done: state.data.bytes.length,
-          bytes_total: state.data.bytes.length,
-          message: summariseUdsDump(state.data),
+          bytes_done: dumpedLen,
+          bytes_total: dumpedLen,
+          message: summaryMsg,
         });
-        pushLog('ok', summariseUdsDump(state.data));
-        onDumped(new Uint8Array(state.data.bytes), state.data.baseAddress);
+        pushLog('ok', summaryMsg);
       } else {
+        setUdsDumpState(state);
         setStreamProgress(null);
         pushLog(state.kind === 'no-backend' ? 'warn' : 'error', state.message);
       }
@@ -694,7 +716,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         }
         setSafetyContextError(null);
       }
-      if (!rom && romLoaded) {
+      if (isDesktopApp() && romLoaded) {
         setStreamProgress({
           stage: 'preparing',
           percent: 5,

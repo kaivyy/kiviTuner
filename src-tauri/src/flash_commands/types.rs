@@ -68,18 +68,25 @@ impl From<SerialPortDescriptor> for SerialPortRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TransportChoice {
     /// A SAE J2534 pass-thru interface loaded from a vendor DLL / shared library.
+    #[serde(rename = "j2534", alias = "J2534")]
     J2534,
     /// Native Tactrix OpenPort 2.0 USB-CDC (`at...` firmware protocol).
+    #[serde(rename = "openport2", alias = "OpenPort2", alias = "open_port2")]
     OpenPort2,
     /// Serial / USB / Bluetooth SPP ELM327 / STN1110 / OBDLink adapter.
+    #[serde(rename = "serial", alias = "Serial")]
     Serial,
     /// Wi-Fi TCP ELM327 / STN1110 adapter (`192.168.0.10:35000`).
+    #[serde(rename = "elm_wifi", alias = "ElmWifi")]
     ElmWifi,
     /// Raw USB-UART K-Line cable (FTDI / CH340 KKL 409.1).
+    #[serde(rename = "kline_serial", alias = "KLineSerial", alias = "k_line_serial")]
     KLineSerial,
     /// ISO 13400 Diagnostics over IP (DoIP) Ethernet gateway.
+    #[serde(rename = "doip", alias = "DoIp", alias = "do_ip")]
     DoIp,
     /// Linux SocketCAN (`AF_CAN` raw CAN/ISO-TP interface).
+    #[serde(rename = "socketcan", alias = "SocketCan", alias = "socket_can")]
     SocketCan,
 }
 

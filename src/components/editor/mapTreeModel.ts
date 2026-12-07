@@ -153,11 +153,15 @@ export function groupMapsByCategory(maps: MapDef[]): MapTreeGroup[] {
  * Matches the map name case-insensitively. A group with no surviving map is
  * dropped so the tree does not show empty branches.
  */
-export function filterMapTree(groups: MapTreeGroup[], query: string): MapTreeGroup[] {
+export function filterMapTree(
+  groups: MapTreeGroup[],
+  query: string,
+  mode: 'simple' | 'advanced' = 'advanced'
+): MapTreeGroup[] {
   const trimmed = query.trim();
   if (trimmed === '') return groups;
 
-  const matches = buildMapDefSearchPredicate(trimmed);
+  const matches = buildMapDefSearchPredicate(trimmed, mode);
   const out: MapTreeGroup[] = [];
   for (const g of groups) {
     const hits = g.maps.filter(matches);

@@ -301,7 +301,7 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                           onSelectMap?.(defMatch.map.id);
                           return;
                         }
-                        if (existingWsMap && !defMatch) {
+                        if (existingWsMap && defMatch?.kind !== 'exact') {
                           onSelectMap?.(existingWsMap.id);
                           return;
                         }
@@ -904,7 +904,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
                   report={blindV3Report}
                   fallbackEntries={blindResults}
                   romSha256={romShaCandidates?.[0] ?? ''}
-                  romSize={romData?.length ?? 0}
+                  romSize={romSize > 0 ? romSize : romData?.length ?? 0}
                   onNotice={setBlindNotice}
                   onError={setBlindError}
                   onLoadDraftMaps={onAddMaps ? (maps) => onAddMaps(maps, true) : undefined}

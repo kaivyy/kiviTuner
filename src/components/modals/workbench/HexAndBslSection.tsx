@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowLeftRight, Binary, FileCode2, Layers } from 'lucide-react';
+import { useMapStore } from '../../../stores/useMapStore';
 import {
   bridgeTranslateAddress,
   type AddressTranslationReport,
@@ -19,7 +20,7 @@ import {
   type BslLayout,
   type HexDocumentSummary,
 } from '../../../lib/bridge/ecuToolsBridge';
-import { downloadBlob } from '../../../lib/exportHelpers';
+import { downloadBlob, downloadTextFile } from '../../../lib/exportHelpers';
 
 interface HexAndBslSectionProps {
   rom: Uint8Array | null;
@@ -47,10 +48,17 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
   onError,
   onInfo,
 }) => {
+  const activeDocId = useMapStore((s) => s.activeDocId);
   const [exportBaseHex, setExportBaseHex] = useState('0x0');
   const [exportedPreview, setExportedPreview] = useState<string | null>(null);
   const [parsedHexSummary, setParsedHexSummary] = useState<HexDocumentSummary | null>(null);
   const [eofCrcReport, setEofCrcReport] = useState<BinEofCrc32Report | null>(null);
+
+  useEffect(() => {
+    setEofCrcReport(null);
+    setExportedPreview(null);
+    setTranslateResult(null);
+  }, [activeDocId]);
 
   const [bslText, setBslText] = useState(DEFAULT_BSL_SAMPLE);
   const [bslLayout, setBslLayout] = useState<BslLayout | null>(null);
@@ -209,6 +217,10 @@ export const HexAndBslSection: React.FC<HexAndBslSectionProps> = ({
         return;
       }
       setExportedPreview(text.split('\n').slice(0, 12).join('\n'));
+      downloadTextFile(
+        text,
+        kind === 'ihex' ? 'kivituner_export.hex' : 'kivituner_export.s37'
+      );
       onInfo(`Exported ${kind.toUpperCase()} (${text.length} chars).`);
     });
 

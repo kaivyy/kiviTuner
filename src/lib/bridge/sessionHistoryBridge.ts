@@ -230,6 +230,11 @@ export function buildUiSessionSnapshot(
     const slim = { ...(meta as unknown as Record<string, unknown>) };
     delete slim.maps;
     delete slim.blindReviews;
+    delete slim.generatedDefinitionDraft;
+    delete slim.compatibilityReport;
+    delete slim.mapConfirmations;
+    delete slim.memoryMap;
+    delete slim.xdfLookupTables;
     docMetaRecord[docId] = slim;
   }
   return {
@@ -394,6 +399,6 @@ export function applyRestoredSessionToStores(
     ),
     generatedDefinitionDraft: restored.generated_definition_draft ?? null,
     recentRoms: mergedRecent,
-    romRevision: Math.max(s.romRevision + 1, restored.session.rom_revision ?? 0),
+    romRevision: restored.session.rom_revision ?? s.romRevision + 1,
   }));
 }

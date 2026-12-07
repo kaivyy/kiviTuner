@@ -212,7 +212,9 @@ export const DefinitionsExtraSummaries: React.FC<DefinitionsExtraSummariesProps>
                         }
                         await useMapStore.getState().refreshRomSession();
                         if (seq !== opSeqRef.current) return;
-                        onAddMaps(res.maps, true);
+                        if (res.maps.length > 0 && !useMapStore.getState().selectedMapId) {
+                          useMapStore.getState().selectMap(res.maps[0].id);
+                        }
                         onInfo(
                           `Loaded OLS ROM (${res.loaded_rom_len ?? 0} B) & ${res.maps.length} map(s).`
                         );

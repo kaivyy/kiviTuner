@@ -154,13 +154,16 @@ pub(crate) fn is_non_definition_map(map: &MapDef) -> bool {
 fn is_non_definition_source_format(fmt: &str) -> bool {
     matches!(
         fmt,
-        "blind_v3" | "blind_v2" | "blind_scan" | "kivi_json" | "custom" | "zero_xdf" | "diff_inferred"
+        "blind_v3" | "blind_v2" | "blind_scan" | "blind_draft" | "custom" | "zero_xdf" | "diff_inferred"
     )
 }
 
 pub fn unload_workspace_definitions_inner(state: &AppState) -> Result<Vec<MapDef>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = lock_or_err(&state.maps, "maps")?;
     let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
     let mut surviving: Vec<MapDef> = Vec::with_capacity(maps_guard.len());
     for mut m in maps_guard.iter().cloned() {
         if is_non_definition_map(&m) {
@@ -196,18 +199,30 @@ pub fn unload_workspace_definitions_inner(state: &AppState) -> Result<Vec<MapDef
             }
             m.scaling.unit = first.unit.clone();
             m.origin = Some(match first.source_format.as_str() {
-                "kivi_json" => "blind_draft".to_string(),
+                "kivi_json" | "blind_draft" => "blind_draft".to_string(),
                 "blind_v2" => "blind_scan".to_string(),
                 other => other.to_string(),
             });
+            m.read_only = false;
+            m.base_flags = 0;
+            m.lookup_ref_id = None;
+            m.inline_lookup = None;
+            m.da_link_id = None;
+            m.disable_arbitrary_input = false;
             m.source_records = non_def_sources;
             if let Some(active) = m.source_records.first_mut() {
                 active.is_active = true;
             }
+            m.canonical_key = Some(
+                kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
+                    &m, rom_slice, base_addr,
+                ),
+            );
             m.conflict_records.clear();
             surviving.push(m);
         }
     }
+    kivi_scanner::workspace_reconcile::sanitize_restored_workspace_conflicts(&mut surviving);
     *maps_guard = surviving.clone();
     *xdf_defs_guard = None;
     state.bump_maps();

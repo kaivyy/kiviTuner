@@ -548,12 +548,14 @@ export async function bridgeSolveFactorOffset(
 
 export async function bridgeApplyXdfPatchWorkspace(
   patch: PatchDef,
-  revert: boolean
+  revert: boolean,
+  expectedDocId?: string | null
 ): Promise<ApplyXdfPatchWorkspaceResult | null> {
   if (!isDesktopApp()) return null;
   return await invoke<ApplyXdfPatchWorkspaceResult>('apply_xdf_patch_workspace', {
     patch,
     revert,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 
@@ -575,12 +577,14 @@ export async function bridgeFindMigratedMapsWorkspaceRaw(
 
 export async function bridgeRepairChecksumWorkspace(
   algorithmId: string,
-  mode: ChecksumRepairMode
+  mode: ChecksumRepairMode,
+  expectedDocId?: string | null
 ): Promise<RepairChecksumWorkspaceResult | null> {
   if (!isDesktopApp()) return null;
   return await invoke<RepairChecksumWorkspaceResult>('repair_checksum_workspace', {
     algorithmId,
     mode,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
   });
 }
 

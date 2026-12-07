@@ -10,8 +10,9 @@ use kivituner::commands::{
     create_savepoint_inner, get_workspace_maps_inner, import_a2l_definitions_inner,
     import_files_batch_smart_inner, load_bin_data_inner, load_blind_v3_into_workspace_inner,
     open_rom_document_bytes_inner, parse_xdf_content_checked_inner, parse_xdf_content_inner,
-    patch_map_cells_inner, reconcile_workspace_maps_inner, resolve_map_conflict_inner, restore_savepoint_inner,
-    switch_rom_document_inner, sync_workspace_maps_inner, undo_rom_edit_inner,
+    patch_map_cells_inner, reconcile_workspace_maps_inner, redo_rom_edit_inner,
+    resolve_map_conflict_inner, restore_savepoint_inner, switch_rom_document_inner,
+    sync_workspace_maps_inner, undo_rom_edit_inner,
     unload_workspace_definitions_inner, verify_workspace_definitions_inner,
     BlindAutoWorkspaceReport, BlindV3ScanWorkspaceRequest, CellWriteInput,
     ChecksumAdvisorySummary, SmartImportFileInput,
@@ -517,4 +518,195 @@ fn reconcile_workspace_maps_merges_incremental_blind_card_into_loaded_xdf_withou
     .expect("reconcile second blind map");
     assert_eq!(after_second.len(), 2);
     assert!(after_second.iter().any(|m| m.address == 0x2000));
+}
+
+#[test]
+fn blind_v3_expanded_rescan_on_same_rom_sha_is_not_dropped_as_idempotent() {
+    let rom = make_smooth_rom();
+    let state = AppState::default();
+    load_bin_data_inner(&rom, &state).expect("load rom");
+    let rev = state.revisions().rom_revision;
+
+    let first_table = BlindV3TableEntry {
+        table: BlindTable {
+            label: "Auto Table 0x1000".to_string(),
+            address: 0x1000,
+            rows: 4,
+            cols: 4,
+            cell_bits: 16,
+            little_endian: true,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            raw_min: 200.0,
+            raw_max: 350.0,
+            matrix: vec![vec![250.0; 4]; 4],
+            is_signed: false,
+            is_float: false,
+            x_axis: None,
+            y_axis: None,
+            suggested_scaling: SuggestedScaling {
+                equation: "X".to_string(),
+                unit: "".to_string(),
+                decimals: 1,
+                rationale: "raw".to_string(),
+            },
+            is_curve: false,
+            is_flat: false,
+            detector_source: "test".to_string(),
+            quality_score: 0.9,
+        },
+        classification: None,
+        confirmation: None,
+        structure_diagnostics: None,
+        canonical_identity: None,
+        normalized_label: None,
+    };
+    let mut second_table = first_table.clone();
+    second_table.table.label = "Auto Table 0x2000".to_string();
+    second_table.table.address = 0x2000;
+
+    let report1 = BlindAutoWorkspaceReport {
+        rom_revision: rev,
+        core: BlindAutoCoreReport {
+            priors: BlindV3Priors {
+                fingerprint: EcuFingerprint {
+                    manufacturer: "Suzuki".to_string(),
+                    family: "Denso".to_string(),
+                    variant: None,
+                    cal_ids: Vec::new(),
+                    hw_numbers: Vec::new(),
+                    sw_numbers: Vec::new(),
+                    part_numbers: Vec::new(),
+                    confidence: 0.9,
+                    evidence: Vec::new(),
+                    identity_status: EcuIdentityStatus::Tentative,
+                    secondary_part_numbers: Vec::new(),
+                    conflicts: Vec::new(),
+                },
+                arch: CpuArch::SuperH,
+                inferred_flash_base: 0,
+                code_xref_count: 4,
+                is_bike: true,
+                prefer_little_endian: true,
+                preferred_include_8bit: false,
+                preferred_include_32bit: false,
+                preferred_shapes: vec![(4, 4)],
+            },
+            tables: vec![first_table],
+            classified_count: 0,
+            limiters: Vec::new(),
+            dtc_tables: Vec::new(),
+            rulepack: RulepackSummary {
+                total_groups: 0,
+                total_rules: 0,
+                bundled_v3_rules: 0,
+                custom_rules: 0,
+                starter_rules: 0,
+                group_names: Vec::new(),
+                custom_rules_error: None,
+            },
+            mcu_assessment: None,
+            confirmation_summary: None,
+            relationships: Vec::new(),
+            duplicate_summary: None,
+        },
+        checksum_summary: ChecksumAdvisorySummary {
+            oem_reports: Vec::new(),
+            sweep_matches: Vec::new(),
+            rsa_tprot_warning: false,
+            tprot_zones: Vec::new(),
+            status_label: "None".to_string(),
+        },
+        is_stale: false,
+    };
+
+    let mut report2 = report1.clone();
+    report2.core.tables.push(second_table);
+
+    assert_eq!(load_blind_v3_into_workspace_inner(&report1, true, &state).unwrap(), 1);
+    assert_eq!(load_blind_v3_into_workspace_inner(&report2, true, &state).unwrap(), 2);
+}
+
+#[test]
+fn patch_undo_and_redo_outcomes_report_authoritative_rom_revision() {
+    let rom = make_smooth_rom();
+    let xdf = simple_xdf("Rev XDF", "Fuel Main", "0x1000", "X", "raw");
+    let state = AppState::default();
+    load_bin_data_inner(&rom, &state).expect("load rom");
+    let maps = parse_xdf_content_inner(&xdf, &state).expect("parse xdf");
+    let map = maps[0].clone();
+
+    let patched = patch_map_cells_inner(
+        &map,
+        &[CellWriteInput {
+            row: 0,
+            col: 0,
+            value: 555.0,
+        }],
+        Some("Test edit"),
+        &state,
+    )
+    .expect("patch cell");
+    assert_eq!(patched.rom_revision, state.revisions().rom_revision);
+    assert!(patched.rom_revision > 0);
+
+    let undone = undo_rom_edit_inner(&state).expect("undo edit");
+    assert_eq!(undone.rom_revision, state.revisions().rom_revision);
+    assert!(undone.rom_revision > patched.rom_revision);
+
+    let redone = redo_rom_edit_inner(&state).expect("redo edit");
+    assert_eq!(redone.rom_revision, state.revisions().rom_revision);
+    assert!(redone.rom_revision > undone.rom_revision);
+}
+
+#[test]
+fn real_32990_48l20_eu_bin_and_xdf_load_with_zero_conflicts() {
+    let corpus_root = match kivi_core::corpus_test_support::resolve_ecu_master_db_strict() {
+        kivi_core::corpus_test_support::CorpusResolution::Available(root) => root,
+        kivi_core::corpus_test_support::CorpusResolution::NotConfigured => {
+            eprintln!("Skipping real_32990 test: ECU_MASTER_DB is not configured.");
+            return;
+        }
+    };
+    let bin_path = kivi_core::corpus_test_support::resolve_corpus_rel_path(
+        &corpus_root,
+        "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.bin",
+    );
+    let xdf_path = kivi_core::corpus_test_support::resolve_corpus_rel_path(
+        &corpus_root,
+        "01_MOTORCYCLES/SUZUKI/BIG_BIKE_GSXR_HAYABUSA/32990-48L20-EU.xdf",
+    );
+    if !bin_path.exists() || !xdf_path.exists() {
+        eprintln!("Skipping real_32990 test: corpus files not present on this host.");
+        return;
+    }
+
+    let bin_bytes = std::fs::read(bin_path).expect("read 32990-48L20-EU.bin");
+    let xdf_text = std::fs::read_to_string(xdf_path).expect("read 32990-48L20-EU.xdf");
+
+    let start = std::time::Instant::now();
+    let state = AppState::default();
+    load_bin_data_inner(&bin_bytes, &state).expect("load 32990 bin");
+    let maps = parse_xdf_content_checked_inner(&xdf_text, Some("32990-48L20-EU.xdf"), true, &state)
+        .expect("parse and reconcile 32990-48L20-EU.xdf");
+    let elapsed = start.elapsed();
+
+    let conflict_maps: Vec<_> = maps
+        .iter()
+        .filter(|m| !m.conflict_records.is_empty())
+        .map(|m| (&m.name, m.conflict_records.len()))
+        .collect();
+
+    eprintln!(
+        "real_32990: loaded {} maps, {} maps with conflicts, elapsed {:.2?}",
+        maps.len(),
+        conflict_maps.len(),
+        elapsed
+    );
+    assert_eq!(maps.len(), 4084, "all 4084 XDF definitions must load");
+    assert!(
+        conflict_maps.is_empty(),
+        "expected 0 conflicts on single 32990 XDF, found: {:?}",
+        &conflict_maps[..conflict_maps.len().min(10)]
+    );
 }
