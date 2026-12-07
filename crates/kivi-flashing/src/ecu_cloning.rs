@@ -322,31 +322,23 @@ impl EcuCloneSession {
 }
 
 /// Foreign Tool Watermark Poisoning Guard.
-/// Detects anti-read / lock poison tags that cause intentional checksum corruption when flashed.
+/// Delegates watermark checks to canonical [`kivi_checksum::oem::diagnostics`].
 pub struct ForeignWatermarkGuard;
 
 impl ForeignWatermarkGuard {
-    pub const CMD_MDC_MARKER: &'static [u8] = b"CMD-MDC";
-    pub const NOREAD_MARKER: &'static [u8] = b"NOREAD";
+    pub const CMD_MDC_MARKER: &'static [u8] =
+        kivi_checksum::oem::diagnostics::CMD_MDC_WATERMARK_MARKER;
+    pub const NOREAD_MARKER: &'static [u8] =
+        kivi_checksum::oem::diagnostics::NOREAD_WATERMARK_MARKER;
 
     /// Scan binary buffer for foreign poison watermark.
     pub fn validate_safe_for_checksum_and_write(rom_bytes: &[u8]) -> Result<(), &'static str> {
-        if Self::contains_subslice(rom_bytes, Self::CMD_MDC_MARKER) {
-            return Err("POISON_TAG_DETECTED: Cannot calculate checksum or write a binary containing a foreign lock tag (CMD-MDC)");
-        }
-        Ok(())
+        kivi_checksum::oem::diagnostics::check_foreign_watermark(rom_bytes)
     }
 
     /// Check if binary contains an obfuscation `"NOREAD"` marker.
     pub fn has_noread_watermark(rom_bytes: &[u8]) -> bool {
-        Self::contains_subslice(rom_bytes, Self::NOREAD_MARKER)
-    }
-
-    fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
-        if needle.is_empty() || haystack.len() < needle.len() {
-            return false;
-        }
-        haystack.windows(needle.len()).any(|w| w == needle)
+        kivi_checksum::oem::diagnostics::has_noread_watermark(rom_bytes)
     }
 }
 

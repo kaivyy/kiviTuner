@@ -57,6 +57,49 @@ fn ms41_cal_walk(rom: &[u8], start: usize) -> (Vec<Ms41CalEntry>, bool) {
     (entries, false)
 }
 
+fn ms41_program_native_endpoints(rom: &[u8]) -> Option<(usize, usize, usize)> {
+    if rom.len() != MS41_FULL_SIZE {
+        return None;
+    }
+    let end_a = u32_le(rom, 0x634E) as usize;
+    let end_b = u32_le(rom, 0x6352) as usize;
+    let end_c = u32_le(rom, 0x6356) as usize;
+    if (0x2100 < end_a && end_a <= 0x4000)
+        && (0x4000 < end_b && end_b <= 0x8000)
+        && (0x20000 < end_c && end_c <= MS41_FULL_SIZE)
+    {
+        Some((end_a, end_b, end_c))
+    } else {
+        None
+    }
+}
+
+fn ms41_program_computed_with_endpoints(
+    rom: &[u8],
+    end_a: usize,
+    end_b: usize,
+    end_c: usize,
+) -> u16 {
+    let init = u16_be(rom, 0x6066);
+    let mut s = crc16_arc(&rom[0x6100..0x4000 + end_a], init);
+    s = crc16_arc(&rom[0x0000..end_b - 0x4000], s);
+    let mut buf = vec![0u8; 0x20000];
+    let banks = [
+        (0x24000usize, 0x00000usize),
+        (0x20000, 0x04000),
+        (0x2C000, 0x08000),
+        (0x28000, 0x0C000),
+        (0x34000, 0x10000),
+        (0x30000, 0x14000),
+        (0x3C000, 0x18000),
+        (0x38000, 0x1C000),
+    ];
+    for (src, dst) in banks {
+        buf[dst..dst + 0x4000].copy_from_slice(&rom[src..src + 0x4000]);
+    }
+    crc16_arc(&buf[..end_c - 0x20000], s)
+}
+
 fn ms41_program_computed(rom: &[u8]) -> u16 {
     let init = u16_be(rom, 0x6066);
     let end1 = ms41_trim_end(rom, 0x7FFF).max(0x6100);
@@ -90,6 +133,7 @@ pub fn verify_ms41(rom: &[u8]) -> Option<OemChecksumReport> {
     if !terminated || entries.len() < 4 {
         return None;
     }
+    let native_bounds = ms41_program_native_endpoints(rom);
     let mut blocks = Vec::new();
     let mut notes = Vec::new();
     if rom.len() == MS41_FULL_SIZE {
@@ -107,22 +151,47 @@ pub fn verify_ms41(rom: &[u8]) -> Option<OemChecksumReport> {
             ok: boot_stored == boot_calc,
             status: if boot_stored == boot_calc { "ok" } else { "stale" }.to_string(),
         });
-        let prog_calc = ms41_program_computed(rom);
+        let (prog_label, prog_calc, prog_correctable) =
+            if let Some((end_a, end_b, end_c)) = native_bounds {
+                (
+                    "Program (native 0x634E..0x635A)".to_string(),
+                    ms41_program_computed_with_endpoints(rom, end_a, end_b, end_c),
+                    true,
+                )
+            } else {
+                (
+                    "Program (report-only)".to_string(),
+                    ms41_program_computed(rom),
+                    false,
+                )
+            };
         let prog_stored = u16_le(rom, 0x6050);
         blocks.push(OemChecksumBlock {
-            label: "Program (report-only)".to_string(),
+            label: prog_label,
             start: 0x0000,
             end: 0x3FFFF,
             store_offset: Some(0x6050),
             stored: Some(prog_stored as u32),
             computed: Some(prog_calc as u32),
             width_bits: 16,
-            correctable: false,
+            correctable: prog_correctable,
             ok: prog_stored == prog_calc,
             status: if prog_stored == prog_calc { "ok" } else { "stale" }.to_string(),
         });
+        if rom[0x605C] == 0xFF {
+            notes.push(
+                "Note: Program checksum-enable switch @0x605C is 0xFF (disabled); preserved unmodified."
+                    .to_string(),
+            );
+        }
     } else {
         notes.push("24 KiB calibration partial: boot and program live outside partial read.".to_string());
+    }
+    if (rom[cal_start + 7] & 0x10) != 0 {
+        notes.push(
+            "Note: Calibration header flag bit 0x10 (CRC disable) is set; preserved unmodified."
+                .to_string(),
+        );
     }
     for (idx, e) in entries.iter().enumerate() {
         let stored = u16_le(rom, e.store);
@@ -140,6 +209,7 @@ pub fn verify_ms41(rom: &[u8]) -> Option<OemChecksumReport> {
         });
     }
     let all_ok = blocks.iter().all(|b| b.ok);
+    let full_native = rom.len() == MS41_FULL_SIZE && native_bounds.is_some();
     Some(OemChecksumReport {
         algorithm_id: "bmw_ms41".to_string(),
         algorithm_name: "BMW Siemens MS41 (CRC-16/ARC)".to_string(),
@@ -148,8 +218,12 @@ pub fn verify_ms41(rom: &[u8]) -> Option<OemChecksumReport> {
         blocks,
         all_ok,
         notes,
-        coverage: ChecksumCoverage::Partial,
-        flasher_may_be_required: true,
+        coverage: if full_native {
+            ChecksumCoverage::Full
+        } else {
+            ChecksumCoverage::Partial
+        },
+        flasher_may_be_required: !full_native,
     })
 }
 
@@ -161,6 +235,10 @@ pub fn repair_ms41(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
     if out.len() == MS41_FULL_SIZE {
         let boot_calc = crc16_arc(&out[0x4000..0x5C14], 0x4711);
         write_u16_le(&mut out, 0x5C80, boot_calc);
+        if let Some((end_a, end_b, end_c)) = ms41_program_native_endpoints(&out) {
+            let prog_calc = ms41_program_computed_with_endpoints(&out, end_a, end_b, end_c);
+            write_u16_le(&mut out, 0x6050, prog_calc);
+        }
     }
     let cal_start = find_subslice(&out, &MS41_CAL_MAGIC, 0)
         .ok_or_else(|| "MS41 calibration table disappeared".to_string())?;
@@ -1081,4 +1159,42 @@ pub fn repair_mss60(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> 
     write_u32_be(&mut out, layout.store_off, layout.computed);
     let rep = verify_mss60(&out).ok_or_else(|| "MSS60 post-repair verify failed".to_string())?;
     Ok((out, rep))
+}
+
+#[cfg(test)]
+mod ms41_native_tests {
+    use super::*;
+
+    #[test]
+    fn ms41_native_program_endpoints_repair_0x6050_without_touching_0x605c() {
+        let mut rom = vec![0xAAu8; MS41_FULL_SIZE];
+        rom[0x605C] = 0xFF;
+        // Native program descriptor endpoints at 0x634E..0x635A (LE32)
+        rom[0x634E..0x6352].copy_from_slice(&0x3F00u32.to_le_bytes());
+        rom[0x6352..0x6356].copy_from_slice(&0x7E00u32.to_le_bytes());
+        rom[0x6356..0x635A].copy_from_slice(&0x3FF00u32.to_le_bytes());
+        rom[0x6066..0x6068].copy_from_slice(&0x1234u16.to_be_bytes());
+
+        // Valid calibration table at 0x14000
+        let cal_start = 0x14000;
+        rom[cal_start..cal_start + 4].copy_from_slice(&MS41_CAL_MAGIC);
+        rom[cal_start + 7] = 0x10;
+        rom[cal_start + 0x0E..cal_start + 0x10].copy_from_slice(&0x5678u16.to_be_bytes());
+        let mut cur = cal_start + 0x50;
+        for step in 1usize..=4 {
+            let store_rel = ((step + 1) * 0x50 - 2) as u16;
+            rom[cur..cur + 2].copy_from_slice(&store_rel.to_le_bytes());
+            cur = cal_start + (step + 1) * 0x50;
+        }
+        rom[cur..cur + 2].copy_from_slice(&0xFFFFu16.to_le_bytes());
+
+        let pre = verify_ms41(&rom).expect("verify_ms41");
+        assert_eq!(pre.coverage, ChecksumCoverage::Full);
+        assert!(pre.notes.iter().any(|n| n.contains("0x605C")));
+        assert!(pre.notes.iter().any(|n| n.contains("0x10")));
+
+        let (repaired, post) = repair_ms41(&rom).expect("repair_ms41");
+        assert!(post.all_ok, "expected all MS41 blocks ok after repair: {post:?}");
+        assert_eq!(repaired[0x605C], 0xFF, "0x605C switch must remain untouched");
+    }
 }

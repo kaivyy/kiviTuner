@@ -445,3 +445,78 @@ impl<T: Device + ?Sized> Device for Box<T> {
         (**self).send_raw_command(cmd)
     }
 }
+
+/// Shared TCP `host:port` endpoint normalizer (supports IPv4, hostnames, bracketed/raw IPv6).
+pub fn normalize_tcp_endpoint(raw: &str, default_endpoint: &str, default_port: u16) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return default_endpoint.to_string();
+    }
+    if trimmed.starts_with('[') || trimmed.matches(':').count() == 1 {
+        trimmed.to_string()
+    } else if trimmed.matches(':').count() > 1 {
+        format!("[{trimmed}]:{default_port}")
+    } else {
+        format!("{trimmed}:{default_port}")
+    }
+}
+
+/// Shared standard 11-bit (`+8`, `0x7DF -> 0x7E8`) and 29-bit (`0x18DA` target/source swap) RX CAN ID derivation.
+pub fn derive_standard_rx_can_id(tx_id: u32) -> u32 {
+    if tx_id == 0x7DF {
+        0x7E8
+    } else if (tx_id >> 16) == 0x18DA {
+        (tx_id & 0xFFFF_0000) | ((tx_id & 0xFF) << 8) | ((tx_id >> 8) & 0xFF)
+    } else {
+        tx_id.wrapping_add(8)
+    }
+}
+
+/// Returns `true` when `reply_can_id` is an expected diagnostic reply for `tx_can_id`.
+///
+/// Uses `explicit_rx_can_id` when configured; otherwise handles standard 11-bit physical
+/// (`tx + 8`), 11-bit functional (`0x7DF` -> `0x7E8..=0x7EF`), 29-bit ISO-TP physical
+/// (`0x18DA_TT_SS` -> `0x18DA_SS_TT`), and 29-bit functional (`0x18DB_XX_SS` -> `0x18DA_SS_XX`).
+pub fn rx_can_id_matches(
+    reply_can_id: u32,
+    tx_can_id: u32,
+    explicit_rx_can_id: Option<u32>,
+) -> bool {
+    if let Some(expected) = explicit_rx_can_id {
+        return reply_can_id == expected;
+    }
+    if tx_can_id == 0x7DF {
+        return (0x7E8..=0x7EF).contains(&reply_can_id);
+    }
+    if (tx_can_id >> 16) == 0x18DB {
+        return (reply_can_id >> 16) == 0x18DA
+            && ((reply_can_id >> 8) & 0xFF) == (tx_can_id & 0xFF);
+    }
+    reply_can_id == derive_standard_rx_can_id(tx_can_id)
+}
+
+#[cfg(test)]
+mod rx_match_tests {
+    use super::*;
+
+    #[test]
+    fn rx_can_id_matches_covers_11bit_29bit_functional_and_explicit_overrides() {
+        assert!(rx_can_id_matches(0x07E8, 0x07E0, None));
+        assert!(!rx_can_id_matches(0x07E0, 0x07E0, None));
+        assert!(!rx_can_id_matches(0x07E9, 0x07E0, None));
+
+        assert!(rx_can_id_matches(0x07E8, 0x07DF, None));
+        assert!(rx_can_id_matches(0x07EF, 0x07DF, None));
+        assert!(!rx_can_id_matches(0x07DF, 0x07DF, None));
+        assert!(!rx_can_id_matches(0x0200, 0x07DF, None));
+
+        assert!(rx_can_id_matches(0x18DA_F110, 0x18DA_10F1, None));
+        assert!(!rx_can_id_matches(0x18DA_F118, 0x18DA_10F1, None));
+
+        assert!(rx_can_id_matches(0x18DA_F110, 0x18DB_33F1, None));
+        assert!(!rx_can_id_matches(0x18DA_10F1, 0x18DB_33F1, None));
+
+        assert!(rx_can_id_matches(0x0768, 0x0700, Some(0x0768)));
+        assert!(!rx_can_id_matches(0x0708, 0x0700, Some(0x0768)));
+    }
+}

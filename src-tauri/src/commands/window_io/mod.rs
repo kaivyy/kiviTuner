@@ -20,17 +20,19 @@ pub(crate) use session::{
 };
 pub use session::{
     build_waveform_buckets_bytes, close_rom_document_inner, extract_map_from_document_inner,
-    get_rom_delta_ledger_inner, get_rom_session_summary_inner, get_undo_status_inner,
-    get_workspace_maps_inner, open_rom_document_bytes_inner, read_original_rom_window_inner,
-    read_rom_window_inner, redo_rom_edit_inner, rename_rom_document_inner, save_bin_file_inner,
-    search_rom_masked_pattern_inner, search_rom_pattern_inner, switch_rom_document_inner,
-    sync_workspace_maps_inner, undo_rom_edit_inner,
+    get_rom_delta_ledger_inner, get_rom_export_preflight_inner, get_rom_session_summary_inner,
+    get_undo_status_inner, get_workspace_maps_inner, open_rom_document_bytes_inner,
+    read_original_rom_window_inner, read_rom_window_inner, redo_rom_edit_inner,
+    rename_rom_document_inner, save_bin_file_inner, search_rom_masked_pattern_inner,
+    search_rom_pattern_inner, switch_rom_document_inner, sync_workspace_maps_inner,
+    undo_rom_edit_inner,
 };
 pub(crate) use types::now_epoch_ms;
 pub use types::{
     ByteWriteInput, CellWriteInput, CoupledSlaveInput, MapCouplingModeInput, PatchCommitOutcome,
     RomDeltaCluster, RomDeltaLedgerSummary, RomDocumentEntry, RomDocumentStore,
-    RomDocumentSummary, RomSearchResult, RomSessionSummary, ScanProgressEvent, UndoRedoOutcome,
+    RomDocumentSummary, RomExportPreflightReport, RomSearchResult, RomSessionSummary,
+    ScanProgressEvent, UndoRedoOutcome,
 };
 
 use crate::commands::rom::load_bin_data_with_meta;
@@ -174,9 +176,22 @@ pub fn save_bin_raw(state: State<'_, AppState>) -> Result<tauri::ipc::Response, 
 pub fn save_bin_file(
     path: String,
     fix_keihin: Option<bool>,
+    create_backup: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<BinaryHashes, String> {
-    save_bin_file_inner(&path, fix_keihin.unwrap_or(false), &state)
+    save_bin_file_inner(
+        &path,
+        fix_keihin.unwrap_or(false),
+        create_backup.unwrap_or(false),
+        &state,
+    )
+}
+
+#[tauri::command]
+pub fn get_rom_export_preflight(
+    state: State<'_, AppState>,
+) -> Result<RomExportPreflightReport, String> {
+    get_rom_export_preflight_inner(&state)
 }
 
 #[tauri::command]

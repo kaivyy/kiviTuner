@@ -657,3 +657,30 @@ test('Phase 2 and Phase 3 diagnostic controller helpers validate and forward dat
   assert.equal((await runMotoClearDtcs('yamaha_kline', async () => null)).kind, 'no-backend');
   assert.equal((await runMotoHondaEcmId(async () => null)).kind, 'no-backend');
 });
+
+test('summariseUdsDump uses size field for workspace-streamed dumps and parseOptionalCanId validates strictly', async () => {
+  const { summariseUdsDump, parseOptionalCanId } = await import(
+    '../../../components/toolkit/flashController.ts'
+  );
+
+  const msg = summariseUdsDump({
+    baseAddress: 0x0000,
+    bytes: [],
+    size: 524288,
+    blocksRead: 1024,
+    pendingRetries: 2,
+  });
+  assert.match(msg, /Read 524288 bytes/);
+  assert.match(msg, /2 pending retries/);
+
+  assert.deepEqual(parseOptionalCanId('   ', 'TX'), {});
+  assert.deepEqual(parseOptionalCanId('0x7E0', 'TX'), { id: 0x7e0 });
+  assert.deepEqual(parseOptionalCanId('0x18DA10F1', 'TX'), { id: 0x18da10f1 });
+
+  const badHex = parseOptionalCanId('not_hex', 'TX');
+  assert.ok(badHex.error && !Number.isNaN(badHex.id));
+  assert.equal(badHex.id, undefined);
+
+  const outOfRange = parseOptionalCanId('0x20000000', 'RX');
+  assert.ok(outOfRange.error);
+});

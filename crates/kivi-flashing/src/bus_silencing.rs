@@ -89,22 +89,7 @@ impl BusSilencingInterlock {
             let b1 = chunk[1];
             let _b2 = chunk[2];
             let status = chunk[3];
-
-            let prefix = match b0 >> 6 {
-                0 => 'P',
-                1 => 'C',
-                2 => 'B',
-                3 => 'U',
-                _ => 'P',
-            };
-            let code_str = format!(
-                "{}{:01X}{:01X}{:01X}{:01X}",
-                prefix,
-                (b0 >> 4) & 0x03,
-                b0 & 0x0F,
-                (b1 >> 4) & 0x0F,
-                b1 & 0x0F
-            );
+            let code_str = kivi_core::dtc::DtcCode::from_be_bytes(b0, b1).to_string();
             results.push((code_str, status));
         }
 

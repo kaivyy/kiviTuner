@@ -4,10 +4,12 @@ import {
   detectCircularReferencesTs,
   evalEquation,
   invertEquation,
+  invertEquationStrict,
   MAX_EQUATION_DEPTH,
   MAX_EQUATION_TOKENS,
   tryEvalEquation,
   tryInvertEquation,
+  tryInvertEquationStrict,
   validateFloatRoundtripTs,
 } from '../../lib/equationEval.ts';
 
@@ -115,4 +117,8 @@ test('equationEval extended parity: LOG=ln, LOG10, SQR, TRUE/FALSE, non-finite b
   assert.strictEqual(tryInvertEquation('1 / 0', 10), null);
   assert.strictEqual(tryInvertEquation('X * 2', Number.NaN), null);
   assert.throws(() => invertEquation('X * 0 + 10', 25), /Failed to invert equation/);
+  assert.strictEqual(invertEquationStrict('X', 255, 'u8'), 255);
+  assert.strictEqual(tryInvertEquationStrict('X * 2', 600, 'u8'), null);
+  assert.throws(() => invertEquationStrict('X', 300, 'u8'), /outside U8 range/);
+  assert.throws(() => invertEquationStrict('X', -5, 'u8'), /outside U8 range/);
 });

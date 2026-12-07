@@ -247,3 +247,25 @@ impl<'a> Sa2SeedKey<'a> {
 pub fn compute_sa2_key(tape: &[u8], seed: u32) -> Result<u32, Sa2Error> {
     Sa2SeedKey::new(tape, seed).execute()
 }
+
+/// Scan a CBOOT or Flash binary for an embedded VAG SA2 bytecode script.
+/// Looks for canonical SA2 header `0x68` (FOR loop) followed by shift/arithmetic ops and terminated by `0x49 0x4C`.
+pub fn extract_sa2_bytecode_from_cboot(binary: &[u8]) -> Option<(usize, Vec<u8>)> {
+    if binary.len() < 8 {
+        return None;
+    }
+    for i in 0..(binary.len() - 8) {
+        if binary[i] == 0x68 && (1..=32).contains(&binary[i + 1]) {
+            let next_op = binary[i + 2];
+            if matches!(next_op, 0x81 | 0x82 | 0x93 | 0x84 | 0x87 | 0x4A | 0x6B) {
+                let max_end = (i + 96).min(binary.len());
+                for end in (i + 4)..max_end {
+                    if binary[end - 1] == 0x49 && binary[end] == 0x4C {
+                        return Some((i, binary[i..=end].to_vec()));
+                    }
+                }
+            }
+        }
+    }
+    None
+}

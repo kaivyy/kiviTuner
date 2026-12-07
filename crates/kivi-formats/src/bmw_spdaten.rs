@@ -258,21 +258,6 @@ pub fn parse_hex_or_srec(text: &str) -> Result<HexImageDocument, String> {
     Ok(doc)
 }
 
-fn push_ihex_record(out: &mut String, addr16: u16, rec_type: u8, data: &[u8]) {
-    let mut sum = (data.len() as u8)
-        .wrapping_add((addr16 >> 8) as u8)
-        .wrapping_add(addr16 as u8)
-        .wrapping_add(rec_type);
-    out.push(':');
-    out.push_str(&format!("{:02X}{:04X}{:02X}", data.len(), addr16, rec_type));
-    for &b in data {
-        sum = sum.wrapping_add(b);
-        out.push_str(&format!("{:02X}", b));
-    }
-    let csum = (!sum).wrapping_add(1);
-    out.push_str(&format!("{:02X}\r\n", csum));
-}
-
 /// Serializes segments (with optional BMW `$$` SP-Daten header comments) to extended-linear Intel HEX.
 pub fn export_intel_hex(
     segments: &[HexSegment],
@@ -286,62 +271,48 @@ pub fn export_intel_hex(
         }
     }
     let chunk_size = bytes_per_line.clamp(1, 32);
-    let mut cur_upper: Option<u16> = None;
-
     for seg in segments {
-        let mut off = 0usize;
-        while off < seg.data.len() {
-            let abs_addr = seg.address + off as u32;
-            let upper = (abs_addr >> 16) as u16;
-            if cur_upper != Some(upper) {
-                push_ihex_record(&mut out, 0, 0x04, &upper.to_be_bytes());
-                cur_upper = Some(upper);
+        if let Ok(encoded) = kivi_core::hex_export::serialize_to_i32hex(seg.address, &seg.data, chunk_size) {
+            let body = encoded.strip_suffix(":00000001FF\n").unwrap_or(&encoded);
+            for line in body.lines() {
+                out.push_str(line);
+                out.push_str("\r\n");
             }
-            let low = abs_addr as u16;
-            let to_page_end = (0x10000usize - low as usize).min(chunk_size);
-            let end = (off + to_page_end).min(seg.data.len());
-            push_ihex_record(&mut out, low, 0x00, &seg.data[off..end]);
-            off = end;
         }
     }
-    push_ihex_record(&mut out, 0, 0x01, &[]);
+    out.push_str(":00000001FF\r\n");
     out
 }
 
 /// Serializes segments to Motorola S3 S-Record (32-bit addresses).
 pub fn export_motorola_s3(segments: &[HexSegment], header: Option<&str>, bytes_per_line: usize) -> String {
     let mut out = String::new();
-    let emit = |out: &mut String, kind: char, body: &[u8]| {
-        let count = (body.len() + 1) as u8;
-        let sum = body
-            .iter()
-            .fold(count, |acc, &b| acc.wrapping_add(b));
-        let csum = !sum;
-        out.push('S');
-        out.push(kind);
-        out.push_str(&format!("{:02X}", count));
-        for &b in body {
-            out.push_str(&format!("{:02X}", b));
-        }
-        out.push_str(&format!("{:02X}\r\n", csum));
-    };
-
     if let Some(h) = header {
         let mut s0 = vec![0u8, 0u8];
         s0.extend_from_slice(h.as_bytes());
-        emit(&mut out, '0', &s0);
+        let count = (s0.len() + 1) as u8;
+        let sum = s0.iter().fold(count, |acc, &b| acc.wrapping_add(b));
+        let csum = !sum;
+        out.push_str(&format!("S0{:02X}", count));
+        for &b in &s0 {
+            out.push_str(&format!("{:02X}", b));
+        }
+        out.push_str(&format!("{:02X}\r\n", csum));
     }
 
     let chunk_size = bytes_per_line.clamp(1, 32);
     for seg in segments {
-        for (idx, chunk) in seg.data.chunks(chunk_size).enumerate() {
-            let addr = seg.address + (idx * chunk_size) as u32;
-            let mut body = Vec::with_capacity(4 + chunk.len());
-            body.extend_from_slice(&addr.to_be_bytes());
-            body.extend_from_slice(chunk);
-            emit(&mut out, '3', &body);
+        if let Ok(encoded) = kivi_core::hex_export::serialize_to_s37(seg.address, &seg.data, chunk_size) {
+            let body = encoded
+                .strip_prefix("S00600004844521B\n")
+                .unwrap_or(&encoded);
+            let body = body.strip_suffix("S70500000000FA\n").unwrap_or(body);
+            for line in body.lines() {
+                out.push_str(line);
+                out.push_str("\r\n");
+            }
         }
     }
-    emit(&mut out, '7', &[0, 0, 0, 0]);
+    out.push_str("S70500000000FA\r\n");
     out
 }

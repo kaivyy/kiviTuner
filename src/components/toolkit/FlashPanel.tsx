@@ -56,17 +56,21 @@ import { useFlashTransportHandlers } from './useFlashTransportHandlers';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
+  bridgeClearFlashRecoveryJournal,
   bridgeConfirmFlashSafetyContext,
   bridgeConfigureFlashSession,
   bridgeDumpEcuStream,
   bridgeDumpEcuUds23Stream,
   bridgeFlashEcuWorkspaceStream,
+  bridgeGetFlashRecoveryStatus,
   type DumpResultPayload,
   type FlashProgressEvent,
+  type FlashRecoveryStatusPayload,
   type FlashResultPayload,
   type SessionProtocolChoice,
   type UdsDumpPayload,
 } from '../../lib/flashBridge';
+import type { FlashExtendedSafetyUi } from './FlashSafetyChecklist';
 import {
   bridgeCheckMotoWriteBoundaries,
   bridgeListMotoEcuProfiles,
@@ -162,6 +166,15 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   const [safetyStockBackup, setSafetyStockBackup] = useState(false);
   const [safetyChecksumEnabled, setSafetyChecksumEnabled] = useState(true);
   const [safetyContextError, setSafetyContextError] = useState<string | null>(null);
+  const [extendedSafety, setExtendedSafety] = useState<FlashExtendedSafetyUi>({
+    allowUnreadableVoltage: false,
+    allowUnrecognizedChecksum: false,
+    allowPartialChecksum: false,
+    expectedVin: '',
+    preferDifferential: false,
+    skipBlankErase: false,
+  });
+  const [recoveryStatus, setRecoveryStatus] = useState<FlashRecoveryStatusPayload | null>(null);
   const [protocolKind, setProtocolKind] = useState<SessionProtocolChoice['kind']>('uds_standard');
   const [klineFastBaud, setKlineFastBaud] = useState(true);
   const [sessionStatus, setSessionStatus] = useState<string | null>(null);
@@ -194,7 +207,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   );
 
   const refreshDevices = useCallback(async () => {
-    const [state, driverState, ports, selected, profiles] = await Promise.all([
+    const [state, driverState, ports, selected, profiles, recStatus] = await Promise.all([
       runListFlashDevices(),
       runListJ2534Drivers(),
       runListSerialPorts(),
@@ -203,7 +216,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         console.warn('Moto ECU profiles unavailable:', err);
         return null;
       }),
+      bridgeGetFlashRecoveryStatus().catch(() => null),
     ]);
+    setRecoveryStatus(recStatus);
     setDeviceState(state);
     setDevices(state.kind === 'ok' ? state.data : null);
     setDrivers(driverState);
@@ -441,8 +456,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           kind: 'ok',
           data: {
             baseAddress: streamed.base_address,
-            bytes: streamed.bytes ?? new Array(streamed.size).fill(0),
+            bytes: streamed.bytes ?? [],
             blocksRead: streamed.blocks_read,
+            size: streamed.size,
           },
         });
         const hashNote = streamed.hashes ? `, SHA-256 ${streamed.hashes.sha256.slice(0, 12)}...` : '';
@@ -479,6 +495,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     } finally {
       busyRef.current = false;
       setActiveOp('idle');
+      if (isDesktopApp()) {
+        void bridgeGetFlashRecoveryStatus().then(setRecoveryStatus).catch(() => {});
+      }
     }
   }, [startAddr, readLen, blockSize, onDumped, refreshRomSession, pushLog, recordStreamProgress]);
 
@@ -534,9 +553,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           kind: 'ok',
           data: {
             baseAddress: streamed.base_address,
-            bytes: streamed.bytes ?? new Array(streamed.size).fill(0),
+            bytes: streamed.bytes ?? [],
             blocksRead: streamed.blocks_read,
             pendingRetries: streamed.pending_retries,
+            size: streamed.size,
           },
         });
         const hashNote = streamed.hashes ? `, SHA-256 ${streamed.hashes.sha256.slice(0, 12)}...` : '';
@@ -570,6 +590,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     } finally {
       busyRef.current = false;
       setActiveOp('idle');
+      if (isDesktopApp()) {
+        void bridgeGetFlashRecoveryStatus().then(setRecoveryStatus).catch(() => {});
+      }
     }
   }, [startAddr, readLen, blockSize, onDumped, refreshRomSession, pushLog, recordStreamProgress]);
 
@@ -587,6 +610,13 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         stockWrittenFirst: stock,
         expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
         checksumCorrectionEnabled: checksum,
+        allowUnreadableVoltage: extendedSafety.allowUnreadableVoltage,
+        allowUnrecognizedChecksum: extendedSafety.allowUnrecognizedChecksum,
+        allowPartialChecksum: extendedSafety.allowPartialChecksum,
+        expectedVin: extendedSafety.expectedVin.trim() || null,
+        preferDifferential: extendedSafety.preferDifferential,
+        skipBlankErase: extendedSafety.skipBlankErase,
+        ecmProfileId: selectedMotoProfile?.id ?? null,
       });
       setSafetyContextError(err);
       if (err) {
@@ -599,8 +629,21 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       );
       return true;
     },
-    [activeRomBytes, pushLog]
+    [activeRomBytes, extendedSafety, selectedMotoProfile, pushLog]
   );
+
+  const handleClearRecoveryJournal = useCallback(async () => {
+    try {
+      const ok = await bridgeClearFlashRecoveryJournal();
+      if (ok) {
+        pushLog('info', 'Cleared flash recovery journal state.');
+        const nextStatus = await bridgeGetFlashRecoveryStatus().catch(() => null);
+        setRecoveryStatus(nextStatus);
+      }
+    } catch (err) {
+      pushLog('warn', `Failed clearing recovery journal: ${String(err)}`);
+    }
+  }, [pushLog]);
 
   const handleFlash = useCallback(async () => {
     const tState = useTelemetryStore.getState();
@@ -635,6 +678,13 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           stockWrittenFirst: safetyStockBackup,
           expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
           checksumCorrectionEnabled: safetyChecksumEnabled,
+          allowUnreadableVoltage: extendedSafety.allowUnreadableVoltage,
+          allowUnrecognizedChecksum: extendedSafety.allowUnrecognizedChecksum,
+          allowPartialChecksum: extendedSafety.allowPartialChecksum,
+          expectedVin: extendedSafety.expectedVin.trim() || null,
+          preferDifferential: extendedSafety.preferDifferential,
+          skipBlankErase: extendedSafety.skipBlankErase,
+          ecmProfileId: selectedMotoProfile?.id ?? null,
         });
         if (safetyErr) {
           setSafetyContextError(safetyErr);
@@ -661,6 +711,8 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
           setFlashState({ kind: 'ok', data: outcome });
           setConfirmText('');
           pushLog(outcome.verified ? 'ok' : 'error', summariseFlashResult(outcome));
+          await refreshRomSession();
+          void useMapStore.getState().verifyChecksum();
           return;
         }
       }
@@ -695,6 +747,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     } finally {
       busyRef.current = false;
       setActiveOp('idle');
+      if (isDesktopApp()) {
+        void bridgeGetFlashRecoveryStatus().then(setRecoveryStatus).catch(() => {});
+      }
     }
   }, [
     hasRom,
@@ -702,12 +757,15 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     safetyKnownEcu,
     safetyStockBackup,
     safetyChecksumEnabled,
+    extendedSafety,
+    selectedMotoProfile,
     startAddr,
     blockSize,
     activeRomBytes,
     rom,
     romLoaded,
     romSize,
+    refreshRomSession,
     pushLog,
     recordStreamProgress,
   ]);
@@ -729,6 +787,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     identity: telemetryIdentity,
     latestFrame: telemetryFrame,
   });
+  const isBusBlocked =
+    isSimulatorBlocked ||
+    Boolean(recoveryStatus?.telemetry_bus_active) ||
+    telemetryConnectionState.state === 'Connected';
   const computedEnd =
     Number.isInteger(parsedStart) && Number.isInteger(parsedLen) && parsedLen > 0
       ? parsedStart + parsedLen - 1
@@ -737,6 +799,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   const canFlash =
     !isBusy &&
     !isSimulatorBlocked &&
+    !isBusBlocked &&
     transportCanFlash(transport) &&
     activeDevice !== null &&
     hasRom &&
@@ -883,6 +946,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
               handleConfigureSession={handleConfigureSession}
               isBusy={isBusy}
               isSimulatorBlocked={isSimulatorBlocked}
+              isBusBlocked={isBusBlocked}
+              recoveryStatus={recoveryStatus}
+              onClearRecoveryJournal={handleClearRecoveryJournal}
               activeOp={activeOp}
               handleDump={handleDump}
               handleDumpUds23={handleDumpUds23}
@@ -894,6 +960,8 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
               safetyChecksumEnabled={safetyChecksumEnabled}
               safetyContextError={safetyContextError}
               syncSafetyContext={syncSafetyContext}
+              extendedSafety={extendedSafety}
+              onUpdateExtendedSafety={setExtendedSafety}
               confirmText={confirmText}
               setConfirmText={setConfirmText}
               canFlash={canFlash}

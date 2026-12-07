@@ -1,18 +1,24 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, ShieldAlert, ShieldCheck, Wrench, X } from 'lucide-react';
 import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
+import {
+  bridgeGetRomExportPreflight,
+  type RomExportPreflightReport,
+} from '../../lib/bridge/windowBridge';
+import { isDesktopApp } from '../../lib/tauriBridge';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 
 interface ExportChecksumModalProps {
   isOpen: boolean;
   filename: string;
+  hasActiveFilePath?: boolean;
   assessment: ExportChecksumAssessment;
   busyAction: 'verify' | 'fix' | null;
   errorMsg: string | null;
   onVerifyChecksum: () => void;
-  onFixAndExport: () => void;
-  onExportAnyway: () => void;
+  onFixAndExport: (opts?: { createBackup?: boolean }) => void;
+  onExportAnyway: (opts?: { createBackup?: boolean }) => void;
   onOpenChecksumsWorkbench: () => void;
   onCancel: () => void;
 }
@@ -20,6 +26,7 @@ interface ExportChecksumModalProps {
 export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
   isOpen,
   filename,
+  hasActiveFilePath = false,
   assessment,
   busyAction,
   errorMsg,
@@ -32,16 +39,41 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
   const { mounted, state: animState } = useAnimatedPresence(isOpen, 140);
   const modalCardRef = useRef<HTMLDivElement>(null);
   const primaryBtnRef = useRef<HTMLButtonElement>(null);
+  const [preflight, setPreflight] = useState<RomExportPreflightReport | null>(null);
+  const [preflightLoading, setPreflightLoading] = useState(false);
+  const [preflightError, setPreflightError] = useState<string | null>(null);
+  const [createBackup, setCreateBackup] = useState(true);
 
   useDialogFocusTrap(modalCardRef, isOpen, onCancel, !busyAction);
 
   useEffect(() => {
     if (!isOpen) return;
     const t = window.setTimeout(() => primaryBtnRef.current?.focus(), 20);
+    let cancelled = false;
+    if (isDesktopApp()) {
+      setPreflightLoading(true);
+      setPreflightError(null);
+      void bridgeGetRomExportPreflight()
+        .then((report) => {
+          if (!cancelled) setPreflight(report);
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            setPreflightError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setPreflightLoading(false);
+        });
+    } else {
+      setPreflight(null);
+      setPreflightError(null);
+    }
     return () => {
+      cancelled = true;
       window.clearTimeout(t);
     };
-  }, [isOpen]);
+  }, [isOpen, assessment.state]);
 
   if (!mounted) return null;
 
@@ -135,10 +167,56 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
                 onClick={onOpenChecksumsWorkbench}
                 className="mt-2 font-semibold text-kiviAccent underline hover:text-kiviInk disabled:opacity-40"
               >
-                Buka Checksums Workbench (55 OEM Engines / Plugins)
+                Buka Checksums Workbench (56 OEM Engines / Plugins)
               </button>
             )}
           </div>
+
+          {(preflightLoading || preflightError || preflight) && (
+            <div
+              data-testid="export-preflight-summary"
+              className="space-y-1.5 rounded-md border border-kiviBorder/80 bg-kiviBg px-3 py-2 text-[11px] text-kiviSecondary"
+            >
+              <div className="flex items-center justify-between gap-2 font-semibold text-kiviInk">
+                <span>Export Preflight Report</span>
+                {preflight && (
+                  <span className="tabular-nums text-[10px] text-kiviMuted">
+                    {preflight.modified_byte_count} modified byte(s) / {preflight.modified_cluster_count}{' '}
+                    cluster(s)
+                  </span>
+                )}
+              </div>
+              {preflightLoading && <p className="text-[10px] text-kiviMuted">Checking ROM delta and checksum coverage...</p>}
+              {preflightError && <p className="text-[10px] text-kiviRed">{preflightError}</p>}
+              {preflight && !preflightLoading && (
+                <>
+                  <div className="text-[10px] text-kiviMuted">
+                    Coverage: {preflight.coverage}
+                    {preflight.detected_checksum_families.length > 0
+                      ? ` (${preflight.detected_checksum_families.join(', ')})`
+                      : ''}
+                  </div>
+                  {preflight.warnings.map((w, idx) => (
+                    <p key={idx} className="text-[10px] text-kiviWarn">
+                      {w}
+                    </p>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+
+          {hasActiveFilePath && (
+            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-kiviBorder/70 bg-kiviBg/70 px-3 py-2 text-[11px] text-kiviInk">
+              <input
+                type="checkbox"
+                checked={createBackup}
+                onChange={(e) => setCreateBackup(e.target.checked)}
+                className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-kiviAccent"
+              />
+              <span>Buat backup .bak sebelum menimpa file tujuan di disk</span>
+            </label>
+          )}
 
           {errorMsg && (
             <div
@@ -166,8 +244,8 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
               type="button"
               data-testid="btn-export-anyway"
               disabled={Boolean(busyAction)}
-              onClick={onExportAnyway}
-              className="h-8 rounded-md border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 text-[11px] font-medium text-kiviWarn hover:bg-kiviWarn/20 disabled:opacity-40"
+              onClick={() => onExportAnyway({ createBackup })}
+              className="h-8 cursor-pointer rounded-md border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 text-[11px] font-medium text-kiviWarn hover:bg-kiviWarn/20 disabled:cursor-not-allowed disabled:opacity-40"
             >
               Export Tanpa Perbaiki
             </button>
@@ -179,7 +257,7 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
               data-testid="btn-export-cancel"
               disabled={Boolean(busyAction)}
               onClick={onCancel}
-              className="h-8 rounded-md border border-kiviBorder bg-kiviBg px-3 text-[11px] text-kiviSecondary hover:text-kiviInk disabled:opacity-40"
+              className="h-8 cursor-pointer rounded-md border border-kiviBorder bg-kiviBg px-3 text-[11px] text-kiviSecondary hover:text-kiviInk disabled:cursor-not-allowed disabled:opacity-40"
             >
               Batal
             </button>
@@ -188,8 +266,8 @@ export const ExportChecksumModal: React.FC<ExportChecksumModalProps> = ({
               type="button"
               data-testid="btn-export-fix-and-save"
               disabled={Boolean(busyAction)}
-              onClick={onFixAndExport}
-              className="flex h-8 items-center gap-1.5 rounded-md bg-kiviAccent px-3 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 disabled:opacity-40"
+              onClick={() => onFixAndExport({ createBackup })}
+              className="flex h-8 cursor-pointer items-center gap-1.5 rounded-md bg-kiviAccent px-3 text-[11px] font-semibold text-kiviAccentFg hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Wrench className="h-3.5 w-3.5" />
               <span>

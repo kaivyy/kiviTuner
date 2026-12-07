@@ -61,30 +61,15 @@ impl VagSa2BytecodeVm {
     }
 
     /// Scan a CBOOT or Flash binary for an embedded VAG SA2 bytecode script.
-    /// Looks for canonical SA2 header `0x68` (FOR loop) followed by shift/arithmetic ops and terminated by `0x49 0x4C`.
+    /// Delegates to canonical [`crate::sa2_seed_key::extract_sa2_bytecode_from_cboot`].
     pub fn extract_sa2_bytecode_from_cboot(binary: &[u8]) -> Option<(usize, Vec<u8>)> {
-        if binary.len() < 8 {
-            return None;
-        }
-        for i in 0..(binary.len() - 8) {
-            if binary[i] == 0x68 && (1..=32).contains(&binary[i + 1]) {
-                let next_op = binary[i + 2];
-                if matches!(next_op, 0x81 | 0x82 | 0x93 | 0x84 | 0x87 | 0x4A | 0x6B) {
-                    let max_end = (i + 96).min(binary.len());
-                    for end in (i + 4)..max_end {
-                        if binary[end - 1] == 0x49 && binary[end] == 0x4C {
-                            return Some((i, binary[i..=end].to_vec()));
-                        }
-                    }
-                }
-            }
-        }
-        None
+        crate::sa2_seed_key::extract_sa2_bytecode_from_cboot(binary)
     }
 }
 
 /// GM 256-Algorithm Seed-Key Bytecode Virtual Machine (Multi-Algorithm Seed-Key Engine).
-/// Executes a 3-byte instruction tuple `[opcode, ll, hh]` aligned with `crate::gm_seed_key_tables`.
+/// Delegates directly to [`crate::gm_seed_key_tables::run_can_key_program_slice`] so
+/// `0xFFFF -> 0xFFFF`, 13-byte table rows, and rotation bitmasks never diverge.
 pub struct GmSeedKeyBytecodeVm;
 
 impl GmSeedKeyBytecodeVm {
@@ -101,71 +86,8 @@ impl GmSeedKeyBytecodeVm {
     pub const OP_SUB_WORD_LE: u8 = 0xF8;
     pub const OP_TERM: u8 = 0xFF;
 
-    /// Execute GM CAN Seed-Key bytecode array on a 16-bit seed.
-    /// Each instruction is 3 bytes `[opcode, ll, hh]`. Execution stops at end of slice or `0xFF`.
-    pub fn compute_key_u16(seed: u16, bytecode: &[u8]) -> Result<u16, &'static str> {
-        let mut acc = seed;
-        let mut idx = 0;
-
-        while idx < bytecode.len() {
-            let op = bytecode[idx];
-            if op == Self::OP_TERM {
-                break;
-            }
-            if idx + 2 >= bytecode.len() {
-                return Err("Truncated GM Seed-Key 3-byte instruction tuple");
-            }
-            let ll = bytecode[idx + 1];
-            let hh = bytecode[idx + 2];
-            let hhll = ((hh as u16) << 8) | (ll as u16);
-            let llhh = ((ll as u16) << 8) | (hh as u16);
-
-            match op {
-                Self::OP_SWAP_BYTES => {
-                    acc = acc.swap_bytes();
-                }
-                Self::OP_ADD_WORD => {
-                    acc = acc.wrapping_add(llhh);
-                }
-                Self::OP_COMPLEMENT => {
-                    acc = if ll < hh {
-                        (!acc).wrapping_add(1)
-                    } else {
-                        !acc
-                    };
-                }
-                Self::OP_AND_WORD => {
-                    acc &= hhll;
-                }
-                Self::OP_ROL_BITS => {
-                    acc = acc.rotate_left((ll & 15) as u32);
-                }
-                Self::OP_OR_WORD => {
-                    acc |= hhll;
-                }
-                Self::OP_ROR_BITS => {
-                    acc = acc.rotate_right((hh & 15) as u32);
-                }
-                Self::OP_ADD_WORD_LE => {
-                    acc = acc.wrapping_add(hhll);
-                }
-                Self::OP_SWAP_ADD => {
-                    let swapped = acc.swap_bytes();
-                    let operand = if ll >= hh { llhh } else { hhll };
-                    acc = swapped.wrapping_add(operand);
-                }
-                Self::OP_SUB_WORD => {
-                    acc = acc.wrapping_sub(llhh);
-                }
-                Self::OP_SUB_WORD_LE => {
-                    acc = acc.wrapping_sub(hhll);
-                }
-                _ => return Err("Unsupported GM Seed-Key opcode"),
-            }
-
-            idx += 3;
-        }
-
-        Ok(acc)
+    /// Execute GM CAN Seed-Key bytecode array on a 16-bit seed via canonical table runner.
+    pub fn compute_key_u16(seed: u16, bytecode: &[u8]) -> Result<u16, String> {
+        crate::gm_seed_key_tables::run_can_key_program_slice(bytecode, seed)
     }
 }

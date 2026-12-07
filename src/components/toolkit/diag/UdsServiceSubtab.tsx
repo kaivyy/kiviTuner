@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Cpu, Loader2, Play, PowerOff, RotateCcw, ShieldAlert } from 'lucide-react';
 import {
   runUdsEnterSession,
   runUdsIoControl,
   runUdsReadDids,
+  runUdsReturnAllIoControls,
   runUdsRoutineControl,
   type FlashState,
   type UdsDidValue,
@@ -63,8 +64,86 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
   const [ioStateHex, setIoStateHex] = useState('64');
   const [confirmIo, setConfirmIo] = useState(false);
   const [ioResultState, setIoResultState] = useState<FlashState<UdsIoControlOutcome> | null>(null);
+  const [activeIoControls, setActiveIoControls] = useState<
+    Array<{ did: number; txCanId: number; startedAt: number }>
+  >([]);
+  const [ioReturnSecondsLeft, setIoReturnSecondsLeft] = useState<number>(0);
+  const activeIoRef = useRef(activeIoControls);
+  activeIoRef.current = activeIoControls;
+  const prevTxCanIdRef = useRef(txCanId);
+  const prevHasDeviceRef = useRef(hasDevice);
 
   const busy = isBusy || working;
+
+  const returnAllActiveIoControls = useCallback(
+    async (reason: string) => {
+      if (activeIoRef.current.length === 0) return;
+      const res = await runUdsReturnAllIoControls();
+      if (res.kind === 'ok') {
+        setActiveIoControls([]);
+        setIoReturnSecondsLeft(0);
+        if (res.data.length > 0) {
+          onLog(
+            'ok',
+            `Returned ${res.data.length} active 0x2F IO control(s) to ECU (${reason}).`
+          );
+        }
+      } else {
+        onLog('warn', `Failed auto-returning 0x2F controls (${reason}): ${res.message}`);
+      }
+    },
+    [onLog]
+  );
+
+  useEffect(() => {
+    if (activeIoControls.length === 0) {
+      setIoReturnSecondsLeft(0);
+      return;
+    }
+    setIoReturnSecondsLeft(30);
+    const interval = window.setInterval(() => {
+      setIoReturnSecondsLeft((prev) => {
+        if (prev <= 1) {
+          window.clearInterval(interval);
+          void returnAllActiveIoControls('30s auto-return lease elapsed');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => {
+      window.clearInterval(interval);
+    };
+  }, [activeIoControls.length, returnAllActiveIoControls]);
+
+  useEffect(() => {
+    const onPageHide = () => {
+      if (activeIoRef.current.length > 0) {
+        void runUdsReturnAllIoControls();
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      if (activeIoRef.current.length > 0) {
+        void runUdsReturnAllIoControls();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevHasDeviceRef.current && !hasDevice && activeIoRef.current.length > 0) {
+      void returnAllActiveIoControls('transport disconnected');
+    }
+    prevHasDeviceRef.current = hasDevice;
+  }, [hasDevice, returnAllActiveIoControls]);
+
+  useEffect(() => {
+    if (prevTxCanIdRef.current !== txCanId && activeIoRef.current.length > 0) {
+      void returnAllActiveIoControls('ECU TX CAN ID changed');
+    }
+    prevTxCanIdRef.current = txCanId;
+  }, [txCanId, returnAllActiveIoControls]);
 
   const switchSession = async (subfunc: number, label: string) => {
     setWorking(true);
@@ -144,6 +223,19 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
         txCanId
       );
       setIoResultState(res);
+      if (res.kind === 'ok' && res.data.acknowledged) {
+        if (param === 2 || param === 3) {
+          setActiveIoControls((prev) => {
+            const next = prev.filter((item) => !(item.did === did && item.txCanId === txCanId));
+            next.push({ did, txCanId, startedAt: Date.now() });
+            return next;
+          });
+        } else if (param === 0) {
+          setActiveIoControls((prev) =>
+            prev.filter((item) => !(item.did === did && item.txCanId === txCanId))
+          );
+        }
+      }
       onLog(
         res.kind === 'ok' ? 'ok' : 'error',
         res.kind === 'ok' ? `UDS 0x2F reply: ${res.data.response_hex}` : res.message
@@ -353,12 +445,35 @@ export const UdsServiceSubtab: React.FC<UdsServiceSubtabProps> = ({
             type="button"
             disabled={busy || !hasDevice}
             onClick={() => void sendIoControl(0)}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded border border-kiviGreen/40 bg-kiviGreen/15 px-2.5 py-1 font-sans text-[11px] font-semibold text-kiviGreen hover:bg-kiviGreen/25 focus-visible:ring-2 focus-visible:ring-kiviGreen disabled:opacity-50"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded border border-kiviGreen/40 bg-kiviGreen/15 px-2.5 py-1 font-sans text-[11px] font-semibold text-kiviGreen hover:bg-kiviGreen/25 focus-visible:ring-2 focus-visible:ring-kiviGreen disabled:cursor-not-allowed disabled:opacity-50"
           >
             <PowerOff className="h-3 w-3" />
             <span>Return Control to ECU (0x00)</span>
           </button>
         </div>
+        {activeIoControls.length > 0 && (
+          <div
+            data-testid="active-io-controls-banner"
+            className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2.5 py-2 font-sans text-[11px] text-kiviInk"
+          >
+            <span>
+              Active 0x2F override(s):{' '}
+              {activeIoControls
+                .map((c) => `0x${c.did.toString(16).toUpperCase().padStart(4, '0')}`)
+                .join(', ')}{' '}
+              | Auto-return in {ioReturnSecondsLeft}s
+            </span>
+            <button
+              type="button"
+              data-testid="btn-return-all-io-controls"
+              disabled={busy || !hasDevice}
+              onClick={() => void returnAllActiveIoControls('manual return-all button')}
+              className="min-h-[30px] cursor-pointer rounded border border-kiviWarn/60 bg-kiviSurface px-2.5 py-1 text-[10px] font-semibold text-kiviWarn hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviWarn disabled:opacity-50"
+            >
+              Return All Controls to ECU
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
           <input
             type="text"

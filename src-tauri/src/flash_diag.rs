@@ -195,9 +195,50 @@ pub fn diag_uds_io_control_inner(
 ) -> Result<UdsIoControlOutcome, String> {
     let target = tx_can_id.unwrap_or(0x0000_07E0);
     let st = control_state.unwrap_or_default();
-    state.with_attached_device(|dev| {
+    let outcome = state.with_attached_device(|dev| {
         uds_io_control(dev, target, did, control_param, &st).map_err(|e| e.to_string())
-    })
+    })?;
+    if outcome.acknowledged {
+        if matches!(control_param, 0x02 | 0x03) {
+            state.record_active_io_control(target, did);
+        } else if control_param == 0x00 {
+            state.clear_active_io_control(target, did);
+        }
+    }
+    Ok(outcome)
+}
+
+/// Issues UDS `0x2F ReturnControlToECU` (`0x00`) for all currently active IO controls.
+pub fn diag_uds_return_all_io_controls_inner(
+    state: &FlashEngineState,
+) -> Result<Vec<UdsIoControlOutcome>, String> {
+    let active = state.take_active_io_controls();
+    if active.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut outcomes = Vec::with_capacity(active.len());
+    let mut remaining = Vec::new();
+    let res = state.with_attached_device(|dev| {
+        for &(tx_id, did) in &active {
+            match uds_io_control(dev, tx_id, did, 0x00, &[]) {
+                Ok(out) => outcomes.push(out),
+                Err(e) => {
+                    remaining.push((tx_id, did));
+                    if remaining.len() == 1 {
+                        return Err(e.to_string());
+                    }
+                }
+            }
+        }
+        Ok(())
+    });
+    if let Err(err) = res {
+        for (tx_id, did) in remaining {
+            state.record_active_io_control(tx_id, did);
+        }
+        return Err(err);
+    }
+    Ok(outcomes)
 }
 
 /// Lists modified motorcycle-to-OBD16 DLC pinout guides.
@@ -241,15 +282,85 @@ pub fn diag_probe_elm_capabilities_inner(
     state.with_attached_device(|dev| probe_elm_capabilities(dev).map_err(|e| e.to_string()))
 }
 
-/// Sends a raw ASCII AT / OBD / K-Line text command on an attached ELM327 bridge.
-pub fn diag_send_raw_command_inner(
+/// Protocol firewall checking raw ELM / K-Line / UDS terminal commands.
+pub fn validate_raw_diag_command(cmd: &str) -> Result<(), String> {
+    let trimmed = cmd.trim();
+    if trimmed.is_empty() {
+        return Err("Raw command must not be empty".to_string());
+    }
+    let upper = trimmed.to_ascii_uppercase();
+    if upper.starts_with("ATPP") {
+        return Err(
+            "Blocked by Protocol Firewall: AT Programmable Parameter (ATPP) commands are disabled in safe mode."
+                .to_string(),
+        );
+    }
+
+    let payload_slice = if upper.starts_with("ATAL") {
+        trimmed[4..].trim()
+    } else if upper.starts_with("AT") || upper.starts_with("ST") {
+        return Ok(());
+    } else {
+        trimmed
+    };
+
+    if payload_slice.is_empty() {
+        return Ok(());
+    }
+
+    let tokens: Vec<String> = payload_slice
+        .split_whitespace()
+        .map(|t| t.to_ascii_uppercase())
+        .collect();
+    if tokens.is_empty() {
+        return Ok(());
+    }
+
+    let sid_token = if (tokens[0].len() == 3 || tokens[0].len() == 8)
+        && tokens[0].chars().all(|c| c.is_ascii_hexdigit())
+        && tokens.get(1).is_some_and(|t| t.len() >= 2)
+    {
+        &tokens[1][..2]
+    } else if tokens[0].len() >= 2 && tokens[0].chars().all(|c| c.is_ascii_hexdigit()) {
+        &tokens[0][..2]
+    } else {
+        return Ok(());
+    };
+
+    if matches!(
+        sid_token,
+        "27" | "2E" | "31" | "34" | "35" | "36" | "37" | "3D"
+    ) {
+        return Err(format!(
+            "Blocked by Protocol Firewall: raw UDS service 0x{sid_token} requires Expert Write Unlock and explicit unsafe override."
+        ));
+    }
+
+    Ok(())
+}
+
+/// Sends a raw ASCII AT / OBD / K-Line text command with Protocol Firewall enforcement.
+pub fn diag_send_raw_command_checked_inner(
     command: &str,
+    allow_unsafe: bool,
     state: &FlashEngineState,
 ) -> Result<String, String> {
     if command.trim().is_empty() {
         return Err("Raw command must not be empty".to_string());
     }
+    let bypass = allow_unsafe && state.is_experimental_write_unlocked();
+    if !bypass {
+        validate_raw_diag_command(command)?;
+    }
     state.with_attached_device(|dev| dev.send_raw_command(command).map_err(|e| e.to_string()))
+}
+
+/// Sends a raw ASCII AT / OBD / K-Line text command on an attached ELM327 bridge.
+pub fn diag_send_raw_command_inner(
+    command: &str,
+    state: &FlashEngineState,
+) -> Result<String, String> {
+    diag_send_raw_command_checked_inner(command, false, state)
 }
 
 #[tauri::command]
@@ -378,6 +489,13 @@ pub fn diag_uds_io_control(
 }
 
 #[tauri::command]
+pub fn diag_uds_return_all_io_controls(
+    state: State<'_, FlashEngineState>,
+) -> Result<Vec<UdsIoControlOutcome>, String> {
+    diag_uds_return_all_io_controls_inner(&state)
+}
+
+#[tauri::command]
 pub fn diag_moto_list_pinouts() -> Vec<MotoCablePinout> {
     diag_moto_list_pinouts_inner()
 }
@@ -421,9 +539,10 @@ pub fn diag_probe_elm_capabilities(
 #[tauri::command]
 pub fn diag_send_raw_command(
     command: String,
+    allow_unsafe: Option<bool>,
     state: State<'_, FlashEngineState>,
 ) -> Result<String, String> {
-    diag_send_raw_command_inner(&command, &state)
+    diag_send_raw_command_checked_inner(&command, allow_unsafe.unwrap_or(false), &state)
 }
 
 #[tauri::command]
@@ -700,5 +819,49 @@ mod tests {
         let sl = diag_parse_slcan_line_inner("t7E83410C1AF8").expect("slcan parse");
         assert_eq!(sl.id, 0x7E8);
         assert_eq!(sl.data, vec![0x41, 0x0C, 0x1A]);
+    }
+
+    #[test]
+    fn raw_command_firewall_blocks_destructive_frames_unless_unlocked_and_overridden() {
+        assert!(validate_raw_diag_command("0100").is_ok());
+        assert!(validate_raw_diag_command("ATI").is_ok());
+        assert!(validate_raw_diag_command("27 01").is_err());
+        assert!(validate_raw_diag_command("7E0 2E F1 90 41").is_err());
+        assert!(validate_raw_diag_command("31 01 FF 00").is_err());
+        assert!(validate_raw_diag_command("34 00 44").is_err());
+        assert!(validate_raw_diag_command("ATPP 0C SV 01").is_err());
+
+        let dev = MockDevice::new(DeviceKind::Mock, "Mock ELM", TransportKind::Serial);
+        let dummy = MockDevice::new(DeviceKind::Mock, "Dummy", TransportKind::Serial);
+        let sess = UdsHardwareKernelSession::new(SharedDevice::new(Box::new(dummy)), 0x10_000);
+        let state = FlashEngineState::default();
+        state.attach_custom_transport(Box::new(dev), Box::new(sess), TransportChoice::Serial);
+
+        // Even with allow_unsafe=true, locked state must reject raw SID 0x2E.
+        assert!(diag_send_raw_command_checked_inner("2E F1 90 41", true, &state).is_err());
+        state.set_experimental_write_unlocked(true);
+        // Once unlocked and allow_unsafe=false, still blocked; allow_unsafe=true passes firewall (MockDevice lacks raw UART bridge).
+        assert!(diag_send_raw_command_checked_inner("2E F1 90 41", false, &state).is_err());
+        let unlocked_err = diag_send_raw_command_checked_inner("2E F1 90 41", true, &state).unwrap_err();
+        assert!(!unlocked_err.contains("Protocol Firewall"), "got: {unlocked_err}");
+    }
+
+    #[test]
+    fn uds_io_control_tracks_active_overrides_and_returns_all() {
+        let state = attach_scripted_elm(vec![
+            reply(vec![0x6F, 0x12, 0x34, 0x03]),
+            reply(vec![0x6F, 0x12, 0x34, 0x00]),
+        ]);
+        let start = diag_uds_io_control_inner(Some(0x7E0), 0x1234, 0x03, Some(vec![0x01]), &state)
+            .expect("start io control");
+        assert!(start.acknowledged);
+
+        let returned = diag_uds_return_all_io_controls_inner(&state).expect("return all io controls");
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0].did, 0x1234);
+        assert_eq!(returned[0].control_param, 0x00);
+
+        // Second call is an idempotent empty list once all tracked overrides were returned.
+        assert!(diag_uds_return_all_io_controls_inner(&state).unwrap().is_empty());
     }
 }

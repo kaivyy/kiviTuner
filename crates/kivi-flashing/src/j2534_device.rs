@@ -32,7 +32,7 @@
 
 use crate::device::{Device, DeviceError, DeviceInfo, DeviceKind, TransportKind};
 use crate::j2534_abi::PassthruMsgAbi;
-use crate::j2534_ffi::{FfiError, J2534EntryPoints};
+use crate::j2534_ffi::{sconfig_param, FfiError, J2534EntryPoints};
 use crate::j2534_types::{
     connect_flags, filter_type, rx_status, tx_flags, J2534Error, PassThruMsg, ProtocolId,
 };
@@ -82,6 +82,52 @@ pub fn j2534_connect_flags(protocol: ProtocolId, is_29bit: bool, kline_no_checks
     }
 }
 
+use std::collections::VecDeque;
+
+/// Maximum concurrent SAE J2534 ISO-15765 hardware flow-control filters per channel
+/// (many OEM J2534 drivers like OpenPort 2.0 / Scanmatik cap active filters at 10).
+pub const MAX_J2534_FLOW_FILTERS: usize = 10;
+
+/// Bounded FIFO cache mapping CAN `(tx_id, rx_id)` pairs to J2534 hardware `filter_id`s.
+#[derive(Debug, Default, Clone)]
+pub struct Iso15765FlowFilterCache {
+    entries: VecDeque<((u32, u32), u32)>,
+}
+
+impl Iso15765FlowFilterCache {
+    pub fn contains(&self, tx_id: u32, rx_id: u32) -> bool {
+        self.entries.iter().any(|&(pair, _)| pair == (tx_id, rx_id))
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Records a newly started hardware filter ID and returns an evicted `filter_id` if full.
+    pub fn insert(&mut self, tx_id: u32, rx_id: u32, filter_id: u32) -> Option<u32> {
+        if let Some((_, existing)) = self.entries.iter_mut().find(|(p, _)| *p == (tx_id, rx_id)) {
+            let old = *existing;
+            *existing = filter_id;
+            return (old != filter_id).then_some(old);
+        }
+        let evicted = if self.entries.len() >= MAX_J2534_FLOW_FILTERS {
+            self.entries.pop_front().map(|(_, fid)| fid)
+        } else {
+            None
+        };
+        self.entries.push_back(((tx_id, rx_id), filter_id));
+        evicted
+    }
+
+    pub fn drain_all(&mut self) -> Vec<u32> {
+        self.entries.drain(..).map(|(_, fid)| fid).collect()
+    }
+}
+
 /// A real J2534 interface presented through the [`Device`] trait.
 ///
 /// Construct with [`J2534Device::unloaded`] and call [`Device::open`] to load
@@ -99,6 +145,7 @@ pub struct J2534Device {
     read_timeout_ms: u32,
     tx_can_id: u32,
     rx_can_id: u32,
+    flow_filters: Iso15765FlowFilterCache,
     firmware_version: Option<String>,
     dll_version: Option<String>,
 }
@@ -130,9 +177,51 @@ impl J2534Device {
             read_timeout_ms: 1000,
             tx_can_id: 0x07E0,
             rx_can_id: 0x07E8,
+            flow_filters: Iso15765FlowFilterCache::default(),
             firmware_version: None,
             dll_version: None,
         }
+    }
+
+    fn start_iso15765_flow_filter(
+        entry: &J2534EntryPoints,
+        channel: u32,
+        tx_id: u32,
+        rx_id: u32,
+        flow_filters: &mut Iso15765FlowFilterCache,
+    ) -> Result<(), FfiError> {
+        if flow_filters.contains(tx_id, rx_id) {
+            return Ok(());
+        }
+        let is_29bit = tx_id > 0x7FF || rx_id > 0x7FF;
+        let flags = tx_flags::ISO15765_FRAME_PAD
+            | if is_29bit { tx_flags::CAN_29BIT_ID } else { 0 };
+        let mask = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
+            ProtocolId::Iso15765,
+            flags,
+            vec![0xFF, 0xFF, 0xFF, 0xFF],
+        ));
+        let pattern = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
+            ProtocolId::Iso15765,
+            flags,
+            rx_id.to_be_bytes().to_vec(),
+        ));
+        let flow = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
+            ProtocolId::Iso15765,
+            flags,
+            tx_id.to_be_bytes().to_vec(),
+        ));
+        let fid = entry.start_msg_filter(
+            channel,
+            filter_type::FLOW_CONTROL_FILTER,
+            Some(&mask),
+            Some(&pattern),
+            Some(&flow),
+        )?;
+        if let Some(evicted) = flow_filters.insert(tx_id, rx_id, fid) {
+            let _ = entry.stop_msg_filter(channel, evicted);
+        }
+        Ok(())
     }
 
     /// Override default ISO-TP CAN arbitration IDs (`tx_id` default `0x7E0`, `rx_id` default `0x7E8`).
@@ -198,9 +287,14 @@ impl Device for J2534Device {
         let mut first_error = None;
 
         if let (Some(entry), Some(channel)) = (self.entry.as_ref(), self.channel_id) {
+            for fid in self.flow_filters.drain_all() {
+                let _ = entry.stop_msg_filter(channel, fid);
+            }
             if let Err(e) = entry.disconnect(channel) {
                 first_error = Some(map_ffi_error(e));
             }
+        } else {
+            self.flow_filters.drain_all();
         }
         self.channel_id = None;
         self.protocol = None;
@@ -229,9 +323,13 @@ impl Device for J2534Device {
         let device_id = self.device_id.ok_or(DeviceError::NotOpen)?;
         let entry = self.entry.as_ref().ok_or(DeviceError::NotOpen)?;
         if let Some(old_channel) = self.channel_id.take() {
+            for fid in self.flow_filters.drain_all() {
+                let _ = entry.stop_msg_filter(old_channel, fid);
+            }
             let _ = entry.disconnect(old_channel);
             self.protocol = None;
         }
+        self.flow_filters.drain_all();
 
         let is_29bit = self.tx_can_id > 0x7FF || self.rx_can_id > 0x7FF;
         let conn_flags = j2534_connect_flags(protocol, is_29bit, self.kline_no_checksum);
@@ -246,29 +344,12 @@ impl Device for J2534Device {
         // ISO 15765-2 needs a flow-control filter; raw CAN and K-Line/VPW/PWM need
         // a permissive pass-all filter so ECUs can respond without dropping frames.
         let filter_res = if protocol.is_iso15765() {
-            let flags = tx_flags::ISO15765_FRAME_PAD
-                | if is_29bit { tx_flags::CAN_29BIT_ID } else { 0 };
-            let mask = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
-                ProtocolId::Iso15765,
-                flags,
-                vec![0xFF, 0xFF, 0xFF, 0xFF],
-            ));
-            let pattern = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
-                ProtocolId::Iso15765,
-                flags,
-                self.rx_can_id.to_be_bytes().to_vec(),
-            ));
-            let flow = PassthruMsgAbi::from_msg(&PassThruMsg::with_flags(
-                ProtocolId::Iso15765,
-                flags,
-                self.tx_can_id.to_be_bytes().to_vec(),
-            ));
-            entry.start_msg_filter(
+            Self::start_iso15765_flow_filter(
+                entry,
                 channel,
-                filter_type::FLOW_CONTROL_FILTER,
-                Some(&mask),
-                Some(&pattern),
-                Some(&flow),
+                self.tx_can_id,
+                self.rx_can_id,
+                &mut self.flow_filters,
             )
         } else if protocol == ProtocolId::Can {
             let can_flags = if is_29bit { tx_flags::CAN_29BIT_ID } else { 0 };
@@ -282,23 +363,27 @@ impl Device for J2534Device {
                 can_flags,
                 vec![0, 0, 0, 0],
             ));
-            entry.start_msg_filter(
-                channel,
-                filter_type::PASS_FILTER,
-                Some(&mask),
-                Some(&pattern),
-                None,
-            )
+            entry
+                .start_msg_filter(
+                    channel,
+                    filter_type::PASS_FILTER,
+                    Some(&mask),
+                    Some(&pattern),
+                    None,
+                )
+                .map(|_| ())
         } else {
             let mask = PassthruMsgAbi::from_msg(&PassThruMsg::new(protocol, vec![0]));
             let pattern = PassthruMsgAbi::from_msg(&PassThruMsg::new(protocol, vec![0]));
-            entry.start_msg_filter(
-                channel,
-                filter_type::PASS_FILTER,
-                Some(&mask),
-                Some(&pattern),
-                None,
-            )
+            entry
+                .start_msg_filter(
+                    channel,
+                    filter_type::PASS_FILTER,
+                    Some(&mask),
+                    Some(&pattern),
+                    None,
+                )
+                .map(|_| ())
         };
 
         if let Err(e) = filter_res {
@@ -309,12 +394,28 @@ impl Device for J2534Device {
             return Err(map_ffi_error(e));
         }
 
+        let _ = entry.clear_rx_buffer(channel);
+        let _ = entry.clear_tx_buffer(channel);
+        if protocol.is_iso15765() {
+            // Best-effort zero block-size / STmin hints for faster multi-frame ISO-TP block transfers.
+            let _ = entry.set_config(
+                channel,
+                &[
+                    (sconfig_param::ISO15765_BS, 0),
+                    (sconfig_param::ISO15765_STMIN, 0),
+                ],
+            );
+        }
+
         Ok(())
     }
 
     fn disconnect(&mut self) -> Result<(), DeviceError> {
         let entry = self.entry.as_ref().ok_or(DeviceError::NotOpen)?;
         let channel = self.channel_id.ok_or(DeviceError::NotConnected)?;
+        for fid in self.flow_filters.drain_all() {
+            let _ = entry.stop_msg_filter(channel, fid);
+        }
         let result = entry.disconnect(channel).map_err(map_ffi_error);
         self.channel_id = None;
         self.protocol = None;
@@ -327,7 +428,7 @@ impl Device for J2534Device {
         let proto = self.protocol.unwrap_or(msg.protocol_id);
         let eff_flags = effective_j2534_tx_flags(proto, msg.tx_flags, &msg.data);
         let normalized = PassThruMsg {
-            protocol_id: msg.protocol_id,
+            protocol_id: proto,
             rx_status: msg.rx_status,
             tx_flags: eff_flags,
             timestamp: msg.timestamp,
@@ -355,8 +456,10 @@ impl Device for J2534Device {
                 .min(u32::MAX as u128) as u32;
             match entry.read_msg(channel, rem_ms) {
                 Ok(abi) => {
-                    let skip_flags =
-                        rx_status::TX_MSG_TYPE | rx_status::START_OF_MESSAGE | rx_status::TX_DONE;
+                    let skip_flags = rx_status::TX_MSG_TYPE
+                        | rx_status::START_OF_MESSAGE
+                        | rx_status::RX_BREAK
+                        | rx_status::TX_DONE;
                     if (abi.rx_status & skip_flags) != 0 || abi.data_size == 0 {
                         if std::time::Instant::now() >= deadline {
                             return Err(DeviceError::Timeout);
@@ -417,11 +520,25 @@ impl Device for J2534Device {
     }
 
     fn configure_can_ids(&mut self, tx_id: u32, rx_id: u32) -> Result<(), DeviceError> {
+        let prev_29 = self.tx_can_id > 0x7FF || self.rx_can_id > 0x7FF;
+        let next_29 = tx_id > 0x7FF || rx_id > 0x7FF;
         let changed = self.tx_can_id != tx_id || self.rx_can_id != rx_id;
         self.tx_can_id = tx_id;
         self.rx_can_id = rx_id;
         if changed {
-            if let Some(proto) = self.protocol {
+            if let (Some(proto), Some(entry), Some(channel)) =
+                (self.protocol, self.entry.as_ref(), self.channel_id)
+            {
+                if proto.is_iso15765() && prev_29 == next_29 {
+                    return Self::start_iso15765_flow_filter(
+                        entry,
+                        channel,
+                        tx_id,
+                        rx_id,
+                        &mut self.flow_filters,
+                    )
+                    .map_err(map_ffi_error);
+                }
                 if proto.is_iso15765() || proto == ProtocolId::Can {
                     let baud = self.baud_rate;
                     self.connect(proto, baud)?;

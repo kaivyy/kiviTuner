@@ -6,6 +6,12 @@
 //! Verified by unit tests with hand-derived expectations. **Not** validated
 //! against a physical ECU; no such claim is made.
 
+/// Canonical Honda K-Line wake-up / TesterPresent frame (`[0xFE, 0x04, 0x72, 0x8C]`).
+pub const HONDA_KLINE_WAKEUP_FRAME: [u8; 4] = [0xFE, 0x04, 0x72, 0x8C];
+
+/// Canonical Honda `"PGM"` bootloader entry frame (`[0x7D, 0x08, 0x01, 0x02, 'P', 'G', 'M', 0x94]`).
+pub const HONDA_PGM_BOOT_FRAME: [u8; 8] = [0x7D, 0x08, 0x01, 0x02, 0x50, 0x47, 0x4D, 0x94];
+
 /// ECU Vendor & Architecture Family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HondaEcuVendor {
@@ -49,9 +55,9 @@ impl HondaProtocolFraming {
         packet
     }
 
-    /// Verify received packet checksum.
+    /// Verify received packet header length byte and 8-bit two's-complement checksum.
     pub fn verify_packet(packet: &[u8]) -> bool {
-        if packet.len() < 4 {
+        if packet.len() < 4 || packet[1] as usize != packet.len() {
             return false;
         }
         let len = packet.len();
@@ -170,7 +176,7 @@ impl HondaKLineSession {
 
     /// Build Wake-Up / Tester Present packet.
     pub fn build_wakeup_packet() -> Vec<u8> {
-        vec![0xFE, 0x04, 0x72, 0x8C]
+        HONDA_KLINE_WAKEUP_FRAME.to_vec()
     }
 
     /// Build Fast Baud Switch command (shifts K-Line from 10,400 to 62,500 bps).

@@ -687,3 +687,31 @@ export async function bridgeGetUndoStatus(): Promise<UndoStatus> {
     return emptyUndoStatus();
   }
 }
+
+export interface RomExportPreflightReport {
+  rom_size: number;
+  modified_byte_count: number;
+  modified_cluster_count: number;
+  detected_checksum_families: string[];
+  all_checksums_valid: boolean;
+  coverage: string;
+  flasher_may_be_required: boolean;
+  warnings: string[];
+}
+
+export async function bridgeGetRomExportPreflight(): Promise<RomExportPreflightReport | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<RomExportPreflightReport>('get_rom_export_preflight');
+}
+
+export async function bridgeSaveBinFile(
+  path: string,
+  opts?: { fixKeihin?: boolean; createBackup?: boolean }
+): Promise<BinaryHashes | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<BinaryHashes>('save_bin_file', {
+    path,
+    fixKeihin: opts?.fixKeihin ?? false,
+    createBackup: opts?.createBackup ?? false,
+  });
+}

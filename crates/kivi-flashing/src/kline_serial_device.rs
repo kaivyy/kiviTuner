@@ -18,6 +18,22 @@ pub const DEFAULT_KLINE_BAUD: u32 = 10_400;
 /// Legacy Yamaha YDT K-Line diagnostic bitrate.
 pub const YAMAHA_YDT_KLINE_BAUD: u32 = 15_625;
 
+/// Minimum inter-frame P3 idle floor (`10 ms`) before transmitting a new K-Line request.
+/// Prevents ECU frame drops when ECUs advertise `p3_min == 0` yet miss rapid UART back-to-back TX.
+pub const KLINE_P3_MIN_FLOOR_MS: u64 = 10;
+
+/// Encodes one ECU target byte into 5-baud ISO 9141 / 14230 8N1 serial line levels
+/// (`[start=false, d0..d6, d7 (0 for standard 8N1 ECU address), stop=true]`).
+pub fn encode_five_baud_8n1_bits(addr: u8) -> [bool; 10] {
+    let mut bits = [true; 10];
+    bits[0] = false; // start bit LOW
+    for bit_idx in 0..8 {
+        bits[1 + bit_idx] = ((addr >> bit_idx) & 1) != 0;
+    }
+    bits[9] = true; // stop bit HIGH
+    bits
+}
+
 /// Strips the single-wire half-duplex K-Line TX echo prefix from `rx` when present.
 pub fn strip_kline_tx_echo(rx: &[u8], tx: &[u8]) -> Vec<u8> {
     if !tx.is_empty() && rx.len() >= tx.len() && rx[..tx.len()] == *tx {
@@ -25,6 +41,14 @@ pub fn strip_kline_tx_echo(rx: &[u8], tx: &[u8]) -> Vec<u8> {
     } else {
         rx.to_vec()
     }
+}
+
+/// Computes dynamic K-Line single-wire TX echo drain timeout in ms based on wire time + USB latency margin.
+pub fn compute_kline_echo_timeout_ms(frame_len: usize, baud_rate: u32) -> u64 {
+    let baud = baud_rate.max(1200) as u64;
+    // 10 bits/byte (8N1) -> frame_len * 10_000 / baud ms wire time, plus 180ms FTDI/CH340 USB latency margin.
+    let wire_ms = (frame_len as u64).saturating_mul(10_000).div_ceil(baud);
+    wire_ms.saturating_add(180).clamp(200, 4_000)
 }
 
 /// Validates whether a `ProtocolId` uses single-wire K-Line signaling.
@@ -39,6 +63,7 @@ pub struct RawKLineDevice {
     port: Option<Box<dyn SerialPort>>,
     protocol: Option<ProtocolId>,
     kline_no_checksum: bool,
+    last_rx_complete: Option<Instant>,
     rx_acc: Vec<u8>,
     rx_queue: VecDeque<PassThruMsg>,
 }
@@ -62,6 +87,7 @@ impl RawKLineDevice {
             port: None,
             protocol: None,
             kline_no_checksum: false,
+            last_rx_complete: None,
             rx_acc: Vec::with_capacity(256),
             rx_queue: VecDeque::with_capacity(16),
         }
@@ -69,6 +95,34 @@ impl RawKLineDevice {
 
     pub fn baud_rate(&self) -> u32 {
         self.baud_rate
+    }
+
+    /// Executes bit-banged 5-baud slow initialization (`200 ms` per bit in 8N1 framing)
+    /// over serial BREAK control, leaving bit-7 unmodified for ISO 9141 / KWP2000 ECUs.
+    pub fn five_baud_slow_init(&mut self, ecu_addr: u8) -> Result<(), DeviceError> {
+        let Some(port) = self.port.as_mut() else {
+            return Err(DeviceError::NotOpen);
+        };
+        let _ = port.clear(ClearBuffer::All);
+        self.rx_acc.clear();
+        self.rx_queue.clear();
+
+        for bit_high in encode_five_baud_8n1_bits(ecu_addr) {
+            if bit_high {
+                port.clear_break().map_err(|e| {
+                    DeviceError::Transport(format!("K-Line 5-baud clear_break failed: {e}"))
+                })?;
+            } else {
+                port.set_break().map_err(|e| {
+                    DeviceError::Transport(format!("K-Line 5-baud set_break failed: {e}"))
+                })?;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let _ = port.clear_break();
+        let _ = port.clear(ClearBuffer::Input);
+        self.last_rx_complete = Some(Instant::now());
+        Ok(())
     }
 }
 
@@ -95,6 +149,7 @@ impl Device for RawKLineDevice {
     fn close(&mut self) -> Result<(), DeviceError> {
         self.port = None;
         self.protocol = None;
+        self.last_rx_complete = None;
         self.rx_acc.clear();
         self.rx_queue.clear();
         Ok(())
@@ -163,6 +218,15 @@ impl Device for RawKLineDevice {
     }
 
     fn send(&mut self, msg: &PassThruMsg) -> Result<(), DeviceError> {
+        // K-Line TransferData MUST NEVER be silently retried inside the transport layer:
+        // KWP without block counters advances the flash write cursor even when ACK is lost.
+        if let Some(prev_rx) = self.last_rx_complete {
+            let elapsed = prev_rx.elapsed();
+            let floor = Duration::from_millis(KLINE_P3_MIN_FLOOR_MS);
+            if elapsed < floor {
+                std::thread::sleep(floor - elapsed);
+            }
+        }
         let Some(port) = self.port.as_mut() else {
             return Err(DeviceError::NotOpen);
         };
@@ -176,7 +240,8 @@ impl Device for RawKLineDevice {
         let _ = port.flush();
 
         // Drain expected single-wire echo while preserving any immediate ECU reply bytes.
-        let echo_deadline = Instant::now() + Duration::from_millis(140);
+        let echo_timeout_ms = compute_kline_echo_timeout_ms(msg.data.len(), self.baud_rate);
+        let echo_deadline = Instant::now() + Duration::from_millis(echo_timeout_ms);
         let mut raw = Vec::with_capacity(msg.data.len() + 32);
         let mut tmp = [0u8; 64];
         while Instant::now() < echo_deadline && raw.len() < msg.data.len() {
@@ -208,7 +273,7 @@ impl Device for RawKLineDevice {
             return Ok(msg);
         }
 
-        let deadline = Instant::now() + Duration::from_millis(1200);
+        let deadline = Instant::now() + Duration::from_millis(5_000);
         let mut last_rx: Option<Instant> = (!self.rx_acc.is_empty()).then(Instant::now);
         let mut tmp = [0u8; 128];
 
@@ -219,8 +284,10 @@ impl Device for RawKLineDevice {
                     last_rx = Some(Instant::now());
                 }
                 Ok(_) => {
-                    if !self.rx_acc.is_empty() {
-                        break;
+                    if let Some(ts) = last_rx {
+                        if ts.elapsed() >= Duration::from_millis(40) && !self.rx_acc.is_empty() {
+                            break;
+                        }
                     }
                 }
                 Err(ref e)
@@ -241,6 +308,7 @@ impl Device for RawKLineDevice {
             return Err(DeviceError::Timeout);
         }
         let packet = std::mem::take(&mut self.rx_acc);
+        self.last_rx_complete = Some(Instant::now());
         Ok(PassThruMsg::new(proto, packet))
     }
 
@@ -323,5 +391,23 @@ mod tests {
         assert_eq!(dev.info().kind, DeviceKind::KLineSerial);
         assert!(!dev.uses_can_id_prefix());
         assert!(dev.supports_flashing());
+    }
+
+    #[test]
+    fn five_baud_8n1_encoder_emits_start_lsb_bits_and_stop() {
+        // 0x33 = 0b0011_0011 -> start(0), 1,1,0,0,1,1,0,0, stop(1)
+        let bits = encode_five_baud_8n1_bits(0x33);
+        assert_eq!(
+            bits,
+            [false, true, true, false, false, true, true, false, false, true]
+        );
+        assert_eq!(KLINE_P3_MIN_FLOOR_MS, 10);
+    }
+
+    #[test]
+    fn dynamic_kline_echo_timeout_exceeds_10400_bps_wire_time_for_large_frames() {
+        // 136 bytes @ 10,400 bps (~131 ms wire time) plus USB latency margin must exceed 300 ms.
+        assert!(compute_kline_echo_timeout_ms(136, 10_400) > 300);
+        assert!(compute_kline_echo_timeout_ms(8, 62_500) >= 200);
     }
 }

@@ -25,7 +25,8 @@ import {
   STANDARD_ROM_PRESETS,
   type FlashLogLevel,
 } from './flashPresets';
-import { FlashSafetyChecklist } from './FlashSafetyChecklist';
+import type { FlashRecoveryStatusPayload } from '../../lib/flashBridge';
+import { FlashSafetyChecklist, type FlashExtendedSafetyUi } from './FlashSafetyChecklist';
 import { DifferentialFlashPreview } from './DifferentialFlashPreview';
 
 const MOTO_PRESET_PREFIX = 'moto:';
@@ -96,6 +97,9 @@ export interface FlashReadWriteTabProps {
   handleConfigureSession: () => Promise<void>;
   isBusy: boolean;
   isSimulatorBlocked?: boolean;
+  isBusBlocked?: boolean;
+  recoveryStatus?: FlashRecoveryStatusPayload | null;
+  onClearRecoveryJournal?: () => Promise<void>;
   activeOp: 'idle' | 'dump' | 'uds23' | 'flash' | 'diag';
   handleDump: () => Promise<void>;
   handleDumpUds23: () => Promise<void>;
@@ -107,6 +111,8 @@ export interface FlashReadWriteTabProps {
   safetyChecksumEnabled: boolean;
   safetyContextError: string | null;
   syncSafetyContext: (known: boolean, stock: boolean, checksum: boolean) => Promise<boolean>;
+  extendedSafety?: FlashExtendedSafetyUi;
+  onUpdateExtendedSafety?: (next: FlashExtendedSafetyUi) => void;
   confirmText: string;
   setConfirmText: React.Dispatch<React.SetStateAction<string>>;
   canFlash: boolean;
@@ -144,6 +150,9 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
   handleConfigureSession,
   isBusy,
   isSimulatorBlocked = false,
+  isBusBlocked = false,
+  recoveryStatus = null,
+  onClearRecoveryJournal,
   activeOp,
   handleDump,
   handleDumpUds23,
@@ -155,6 +164,8 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
   safetyChecksumEnabled,
   safetyContextError,
   syncSafetyContext,
+  extendedSafety,
+  onUpdateExtendedSafety,
   confirmText,
   setConfirmText,
   canFlash,
@@ -163,6 +174,35 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
   pushLog,
 }) => (
   <>
+    {recoveryStatus?.has_active_recovery && (
+      <div
+        data-testid="flash-recovery-journal-banner"
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 rounded border border-kiviRed/50 bg-kiviRed/10 px-3 py-2 text-[11px] text-kiviInk"
+      >
+        <div className="min-w-0 flex-1 space-y-0.5">
+          <div className="font-semibold text-kiviRed">Interrupted Flash Recovery Journal Detected</div>
+          <div className="text-[10px] text-kiviSecondary">
+            {recoveryStatus.corrupt_journal_error
+              ? `Corrupt journal error: ${recoveryStatus.corrupt_journal_error}`
+              : recoveryStatus.journal
+              ? `Target ${recoveryStatus.journal.target_ecm_id} | Stage ${recoveryStatus.journal.stage} | Written ${recoveryStatus.journal.bytes_written} / ${recoveryStatus.journal.total_rom_size} B`
+              : 'Pending incomplete flash session.'}
+          </div>
+        </div>
+        {onClearRecoveryJournal && (
+          <button
+            type="button"
+            disabled={isBusy}
+            onClick={() => void onClearRecoveryJournal()}
+            className="min-h-[30px] shrink-0 cursor-pointer rounded border border-kiviRed/50 bg-kiviSurface px-2.5 py-1 text-[10px] font-semibold text-kiviRed hover:bg-kiviElevated focus-visible:outline-2 focus-visible:outline-kiviRed disabled:opacity-50"
+          >
+            Clear Recovery Journal
+          </button>
+        )}
+      </div>
+    )}
+
     {/* ECU / ROM Target & Range ------------------------------------ */}
     <section className="space-y-2.5 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -174,6 +214,14 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
             Pick a vehicle or size preset to auto-fill flash memory boundaries safely.
           </p>
         </div>
+        {recoveryStatus && (
+          <span
+            data-testid="flash-backup-vault-badge"
+            className="rounded border border-kiviBorder bg-kiviSurface px-2 py-0.5 text-[10px] tabular-nums text-kiviSecondary"
+          >
+            Vault backups: {recoveryStatus.backup_vault_count}
+          </span>
+        )}
         <select
           aria-label="ECU or ROM size preset"
           value={selectedPresetId}
@@ -403,6 +451,15 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
         Physical ECU Read &amp; Flash operations are blocked while the Virtual Bench Simulator stream is connected. Disconnect the simulator in Telemetry before hardware I/O.
       </div>
     )}
+    {isBusBlocked && !isSimulatorBlocked && (
+      <div
+        data-testid="flash-telemetry-interlock-banner"
+        role="alert"
+        className="rounded border border-kiviWarn/50 bg-kiviWarn/10 px-3 py-2 text-[11px] text-kiviWarn"
+      >
+        Telemetry Bus Interlock active: disconnect live OBD/serial telemetry streaming before ECU read or flash I/O.
+      </div>
+    )}
 
     {/* Dump --------------------------------------------------------- */}
     <section className="space-y-2">
@@ -411,9 +468,9 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       </h3>
       <button
         type="button"
-        disabled={isBusy || isSimulatorBlocked || !rangeValid}
+        disabled={isBusy || isSimulatorBlocked || isBusBlocked || !rangeValid}
         onClick={() => void handleDump()}
-        className="inline-flex items-center gap-2 rounded bg-kiviAccent/20 px-3 py-1.5 text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex cursor-pointer items-center gap-2 rounded bg-kiviAccent/20 px-3 py-1.5 text-[11px] text-kiviAccent hover:bg-kiviAccent/30 disabled:cursor-not-allowed disabled:opacity-50"
       >
         {activeOp === 'dump' ? (
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -426,7 +483,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
         state={dumpState}
         render={(d) => (
           <span>
-            Read {d.bytes.length} bytes from {formatHexAddr(d.baseAddress, 8)} in {d.blocksRead}{' '}
+            Read {d.size ?? d.bytes.length} bytes from {formatHexAddr(d.baseAddress, 8)} in {d.blocksRead}{' '}
             blocks. The kernel was shut down afterwards.
           </span>
         )}
@@ -435,9 +492,9 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       <div className="mt-2 border-t border-kiviBorder pt-2">
         <button
           type="button"
-          disabled={isBusy || isSimulatorBlocked || !rangeValid}
+          disabled={isBusy || isSimulatorBlocked || isBusBlocked || !rangeValid}
           onClick={() => void handleDumpUds23()}
-          className="inline-flex items-center gap-2 rounded bg-kiviGreen/15 px-3 py-1.5 text-[11px] text-kiviGreen hover:bg-kiviGreen/25 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex cursor-pointer items-center gap-2 rounded bg-kiviGreen/15 px-3 py-1.5 text-[11px] text-kiviGreen hover:bg-kiviGreen/25 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {activeOp === 'uds23' ? (
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -497,6 +554,8 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
         onUpdate={(known, stock, checksum) => {
           void syncSafetyContext(known, stock, checksum);
         }}
+        extended={extendedSafety}
+        onUpdateExtended={onUpdateExtendedSafety}
       />
       <label className="flex items-center justify-between gap-2 text-[11px] text-kiviMuted">
         <span>
@@ -513,7 +572,7 @@ export const FlashReadWriteTab: React.FC<FlashReadWriteTabProps> = ({
       </label>
       <button
         type="button"
-        disabled={!canFlash || isSimulatorBlocked}
+        disabled={!canFlash || isSimulatorBlocked || isBusBlocked}
         onClick={() => void handleFlash()}
         className={`inline-flex min-w-[164px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded px-3 py-1.5 text-[11px] ${
           canFlash

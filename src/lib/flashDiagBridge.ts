@@ -259,9 +259,12 @@ export async function bridgeDiagProbeElmCapabilities(): Promise<ElmCapabilityRep
   return await invoke<ElmCapabilityReport>('diag_probe_elm_capabilities');
 }
 
-export async function bridgeDiagSendRawCommand(command: string): Promise<string | null> {
+export async function bridgeDiagSendRawCommand(
+  command: string,
+  allowUnsafe = false
+): Promise<string | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<string>('diag_send_raw_command', { command });
+  return await invoke<string>('diag_send_raw_command', { command, allowUnsafe });
 }
 
 export async function bridgeDiagLookupDtc(code: string): Promise<DtcDescription | null> {
@@ -366,6 +369,11 @@ export async function bridgeDiagUdsIoControl(
     controlParam,
     controlState: controlState ?? null,
   });
+}
+
+export async function bridgeDiagUdsReturnAllIoControls(): Promise<UdsIoControlOutcome[] | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<UdsIoControlOutcome[]>('diag_uds_return_all_io_controls');
 }
 
 export async function bridgeDiagMotoListPinouts(): Promise<MotoCablePinout[] | null> {

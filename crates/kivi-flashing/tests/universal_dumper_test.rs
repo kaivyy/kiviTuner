@@ -267,3 +267,22 @@ fn the_handshake_reply_is_recognised() {
     assert!(!UniversalEcuDumper::is_start_communication_ack(&[0x03, 0x7F, 0x00, 0x00]));
     assert!(!UniversalEcuDumper::is_start_communication_ack(&[]));
 }
+
+#[test]
+fn honda_and_mitsubishi_kline_read_frames_include_length_chunk_and_checksum() {
+    let honda = UniversalEcuDumper::new(FlasherProtocol::HondaKLineKwp, 0x10000);
+    let (_, h_frame) = honda.build_next_read_request();
+    assert_eq!(h_frame.len(), 8);
+    assert_eq!(h_frame[0], 0x7D);
+    assert_eq!(h_frame[1], 0x08);
+    assert_eq!(h_frame[6], 128);
+    assert!(HondaProtocolFraming::verify_packet(&h_frame));
+
+    let mitsu = UniversalEcuDumper::new(FlasherProtocol::MitsubishiMh7Kline, 0x10000);
+    let (_, m_frame) = mitsu.build_next_read_request();
+    assert_eq!(m_frame.len(), 9);
+    assert_eq!(&m_frame[..3], &[0x81, 0x06, 0x23]);
+    assert_eq!(m_frame[7], 240);
+    let sum: u8 = m_frame[..8].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+    assert_eq!(m_frame[8], sum);
+}

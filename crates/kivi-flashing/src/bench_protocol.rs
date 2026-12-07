@@ -251,72 +251,31 @@ pub struct FlashSiliconClassifier;
 
 impl FlashSiliconClassifier {
     /// Identify physical NOR flash chip and map its partition architecture from 32-bit Chip ID.
+    /// Delegates to canonical [`kivi_core::flash_target::describe_flash_target`].
     pub fn identify(chip_id: u32) -> Result<SiliconChipInfo, &'static str> {
-        match chip_id {
-            // Intel 28F200BX (256 KiB)
-            0x00892274 | 0x00892275 => Ok(SiliconChipInfo {
-                jedec_id: chip_id,
-                model_name: "Intel 28F200BX 256KiB",
-                total_size_bytes: 256 * 1024,
-                blocks: vec![
-                    MemoryRangeDescriptor { start_address: 0x00000, length: 0x04000, block_type: MemoryBlockType::Boot },
-                    MemoryRangeDescriptor { start_address: 0x04000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x06000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x08000, length: 0x18000, block_type: MemoryBlockType::Calibration },
-                    MemoryRangeDescriptor { start_address: 0x20000, length: 0x20000, block_type: MemoryBlockType::OperatingSystem },
-                ],
-            }),
-
-            // Intel 28F400B (512 KiB)
-            0x00894471 => Ok(SiliconChipInfo {
-                jedec_id: chip_id,
-                model_name: "Intel 28F400B 512KiB",
-                total_size_bytes: 512 * 1024,
-                blocks: vec![
-                    MemoryRangeDescriptor { start_address: 0x00000, length: 0x04000, block_type: MemoryBlockType::Boot },
-                    MemoryRangeDescriptor { start_address: 0x04000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x06000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x08000, length: 0x18000, block_type: MemoryBlockType::Calibration },
-                    MemoryRangeDescriptor { start_address: 0x20000, length: 0x20000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x40000, length: 0x20000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x60000, length: 0x20000, block_type: MemoryBlockType::OperatingSystem },
-                ],
-            }),
-
-            // AMD / Spansion Am29F400BT (512 KiB Top-Boot)
-            0x00012258 => Ok(SiliconChipInfo {
-                jedec_id: chip_id,
-                model_name: "AMD Am29F400BT 512KiB Top-Boot",
-                total_size_bytes: 512 * 1024,
-                blocks: vec![
-                    MemoryRangeDescriptor { start_address: 0x00000, length: 0x10000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x10000, length: 0x10000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x20000, length: 0x10000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x30000, length: 0x10000, block_type: MemoryBlockType::Calibration },
-                    MemoryRangeDescriptor { start_address: 0x70000, length: 0x08000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x78000, length: 0x04000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x7C000, length: 0x04000, block_type: MemoryBlockType::Boot },
-                ],
-            }),
-
-            // AMD / Spansion Am29F800BB (1 MiB Bottom-Boot)
-            0x000122D7 => Ok(SiliconChipInfo {
-                jedec_id: chip_id,
-                model_name: "AMD Am29F800BB 1024KiB Bottom-Boot",
-                total_size_bytes: 1024 * 1024,
-                blocks: vec![
-                    MemoryRangeDescriptor { start_address: 0x00000, length: 0x04000, block_type: MemoryBlockType::Boot },
-                    MemoryRangeDescriptor { start_address: 0x04000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x06000, length: 0x02000, block_type: MemoryBlockType::Parameter },
-                    MemoryRangeDescriptor { start_address: 0x08000, length: 0x18000, block_type: MemoryBlockType::Calibration },
-                    MemoryRangeDescriptor { start_address: 0x20000, length: 0x20000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x40000, length: 0x40000, block_type: MemoryBlockType::OperatingSystem },
-                    MemoryRangeDescriptor { start_address: 0x80000, length: 0x80000, block_type: MemoryBlockType::OperatingSystem },
-                ],
-            }),
-
-            _ => Err("Unknown silicon flash chip ID"),
-        }
+        let info = kivi_core::flash_target::describe_flash_target(chip_id)
+            .map_err(|_| "Unknown silicon flash chip ID")?;
+        Ok(SiliconChipInfo {
+            jedec_id: info.jedec_id,
+            model_name: info.model_name,
+            total_size_bytes: info.total_size_bytes,
+            blocks: info
+                .blocks
+                .into_iter()
+                .map(|b| MemoryRangeDescriptor {
+                    start_address: b.start_address,
+                    length: b.length,
+                    block_type: match b.block_type {
+                        kivi_core::flash_target::FlashBlockType::Boot => MemoryBlockType::Boot,
+                        kivi_core::flash_target::FlashBlockType::Parameter => MemoryBlockType::Parameter,
+                        kivi_core::flash_target::FlashBlockType::Calibration => MemoryBlockType::Calibration,
+                        kivi_core::flash_target::FlashBlockType::OperatingSystem => {
+                            MemoryBlockType::OperatingSystem
+                        }
+                    },
+                })
+                .collect(),
+        })
     }
 
     /// Check if target block is safe to erase/write (safeguards bootloader sector from deletion).

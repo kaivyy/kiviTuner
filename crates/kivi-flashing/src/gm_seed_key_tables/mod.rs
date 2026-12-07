@@ -33,13 +33,13 @@ fn run_vpw_key_program(algo: u8, prog: &[u8; 13], seed: u16) -> Result<u16, Stri
                 // Op_code_rot_lt
                 let shift = (hi as u32) & 31;
                 key = ((key as u32).wrapping_shl(shift)
-                    | (key as u32).wrapping_shr((16 - hi as u32) & 31)) as u16;
+                    | (key as u32).wrapping_shr(16u32.wrapping_sub(hi as u32) & 31)) as u16;
             }
             107 => {
                 // Op_code_rot_rt
                 let shift = (lo as u32) & 31;
                 key = ((key as u32).wrapping_shr(shift)
-                    | (key as u32).wrapping_shl((16 - lo as u32) & 31)) as u16;
+                    | (key as u32).wrapping_shl(16u32.wrapping_sub(lo as u32) & 31)) as u16;
             }
             126 => {
                 // Op_code_swap_add
@@ -77,19 +77,26 @@ pub fn gm_vpw_key(algo: u8, seed: u16) -> u16 {
     try_gm_vpw_key(algo, seed).unwrap_or(0)
 }
 
-fn run_can_key_program(algo: u16, prog: &[u8; 13], seed: u16) -> Result<u16, String> {
+fn run_can_key_program_impl(bytecode: &[u8], seed: u16, allow_ff_term: bool) -> Result<u16, String> {
     let mut key = seed;
-    let mut base = 0usize;
-    for step in 0..4 {
-        let op = prog[base];
-        let b0 = prog[base + 1] as u16;
-        let b1 = prog[base + 2] as u16;
+    let mut idx = 0usize;
+    let mut step = 0usize;
+    while idx < bytecode.len() {
+        let op = bytecode[idx];
+        if allow_ff_term && op == 0xFF {
+            break;
+        }
+        if idx + 2 >= bytecode.len() {
+            return Err("Truncated GM Seed-Key 3-byte instruction tuple".to_string());
+        }
+        let b0 = bytecode[idx + 1] as u16;
+        let b1 = bytecode[idx + 2] as u16;
         if op > 0x52 {
             match op {
                 0x6B => {
                     let shift = (b1 as u32) & 31;
                     key = ((key as u32).wrapping_shr(shift)
-                        | (key as u32).wrapping_shl((16 - b1 as u32) & 31)) as u16;
+                        | (key as u32).wrapping_shl(16u32.wrapping_sub(b1 as u32) & 31)) as u16;
                 }
                 0x75 => key = key.wrapping_add(b0 | (b1 << 8)),
                 0x7E => {
@@ -101,7 +108,7 @@ fn run_can_key_program(algo: u16, prog: &[u8; 13], seed: u16) -> Result<u16, Str
                 0xF8 => key = key.wrapping_sub(b0 | (b1 << 8)),
                 unknown => {
                     return Err(format!(
-                        "Unknown GM CAN bytecode opcode 0x{unknown:02X} in algo 0x{algo:03X} at step {step}"
+                        "Unknown GM CAN bytecode opcode 0x{unknown:02X} at step {step}"
                     ));
                 }
             }
@@ -120,19 +127,37 @@ fn run_can_key_program(algo: u16, prog: &[u8; 13], seed: u16) -> Result<u16, Str
                 0x4C => {
                     let shift = (b0 as u32) & 31;
                     key = ((key as u32).wrapping_shl(shift)
-                        | (key as u32).wrapping_shr((16 - b0 as u32) & 31)) as u16;
+                        | (key as u32).wrapping_shr(16u32.wrapping_sub(b0 as u32) & 31)) as u16;
                 }
                 0x52 => key |= b0 | (b1 << 8),
                 unknown => {
                     return Err(format!(
-                        "Unknown GM CAN bytecode opcode 0x{unknown:02X} in algo 0x{algo:03X} at step {step}"
+                        "Unknown GM CAN bytecode opcode 0x{unknown:02X} at step {step}"
                     ));
                 }
             }
         }
-        base += 3;
+        idx += 3;
+        step += 1;
     }
     Ok(if seed == 0xFFFF { 0xFFFF } else { key })
+}
+
+/// Evaluates a slice of GM CAN 3-byte opcodes (`[op, b0, b1]`) on a 16-bit seed.
+///
+/// Accepts canonical 13-byte table rows (evaluating the first 4 triples `prog[0..12]` strictly),
+/// compact 12-byte slices, or custom variable-length slices terminated by `0xFF`.
+pub fn run_can_key_program_slice(bytecode: &[u8], seed: u16) -> Result<u16, String> {
+    if bytecode.len() == 13 {
+        run_can_key_program_impl(&bytecode[..12], seed, false)
+    } else {
+        run_can_key_program_impl(bytecode, seed, true)
+    }
+}
+
+fn run_can_key_program(algo: u16, prog: &[u8; 13], seed: u16) -> Result<u16, String> {
+    run_can_key_program_impl(&prog[..12], seed, false)
+        .map_err(|msg| format!("{msg} in algo 0x{algo:03X}"))
 }
 
 /// Strictly computes the 16-bit unlock key for GM GMLAN (`algo < 0x100`) or GM-Other (`algo >= 0x100`),

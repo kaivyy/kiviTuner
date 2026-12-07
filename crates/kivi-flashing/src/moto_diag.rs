@@ -129,7 +129,7 @@ fn ensure_kline_session(
 pub fn honda_kline_init_session(device: &mut dyn Device) -> Result<Vec<String>, QuickDiagError> {
     let proto = ensure_kline_session(device, true, 70, 120)?;
     let mut notes = Vec::new();
-    let wakeup = vec![0xFE, 0x04, 0x72, 0x8C];
+    let wakeup = crate::honda_kline::HONDA_KLINE_WAKEUP_FRAME.to_vec();
     if let Err(err) = device.send(&PassThruMsg::new(proto, wakeup)) {
         notes.push(format!("Honda wakeup transmit notice: {err}"));
     }

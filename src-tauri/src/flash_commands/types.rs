@@ -177,6 +177,28 @@ pub struct DumpAuditReport {
     pub all_checksums_valid: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FlashExtendedPolicy {
+    pub allow_unreadable_voltage: bool,
+    pub allow_unrecognized_checksum: bool,
+    pub allow_partial_checksum: bool,
+    pub expected_vin: Option<String>,
+    pub prefer_differential: bool,
+    pub skip_blank_erase: bool,
+    pub ecm_profile_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FlashRecoveryStatusPayload {
+    pub has_active_recovery: bool,
+    pub corrupt_journal_error: Option<String>,
+    pub journal: Option<RecoveryJournalSnapshot>,
+    pub backup_vault_path: Option<String>,
+    pub backup_vault_count: usize,
+    pub telemetry_bus_active: bool,
+    pub flash_in_progress: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct FlashAuditReport {
     pub voltage_mv: Option<u32>,
@@ -186,6 +208,12 @@ pub struct FlashAuditReport {
     pub pre_repair_sha256: String,
     pub flashed_sha256: String,
     pub journal_stage: String,
+    #[serde(default)]
+    pub backup_vault_file: Option<String>,
+    #[serde(default)]
+    pub differential_sectors_written: Option<usize>,
+    #[serde(default)]
+    pub expected_vin_verified: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

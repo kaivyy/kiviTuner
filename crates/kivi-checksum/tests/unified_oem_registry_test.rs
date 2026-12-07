@@ -13,7 +13,7 @@ use kivi_checksum::primitives::{compute_crc32, crc32_unreflected};
 #[test]
 fn registry_exposes_simos_dq250_dq381_simk_trionic5_and_transtron() {
     let ids: Vec<String> = list_oem_algorithms().into_iter().map(|a| a.id).collect();
-    assert_eq!(ids.len(), 55, "unexpected total registered OEM engines: {ids:?}");
+    assert_eq!(ids.len(), 56, "unexpected total registered OEM engines: {ids:?}");
     for expected in [
         "yamaha_aerox_rh850",
         "bosch_mg1_auto",

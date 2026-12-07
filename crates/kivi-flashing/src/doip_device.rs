@@ -11,25 +11,22 @@ use std::net::{TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
 pub fn normalize_doip_endpoint(raw: &str) -> String {
-    let hp = raw.trim();
-    if hp.starts_with('[') || hp.matches(':').count() == 1 {
-        hp.to_string()
-    } else if hp.matches(':').count() > 1 {
-        format!("[{hp}]:{}", DoIpMessage::DOIP_TCP_PORT)
-    } else {
-        format!("{hp}:{}", DoIpMessage::DOIP_TCP_PORT)
-    }
+    let fallback = format!("192.168.0.10:{}", DoIpMessage::DOIP_TCP_PORT);
+    crate::device::normalize_tcp_endpoint(raw, &fallback, DoIpMessage::DOIP_TCP_PORT)
 }
 
 pub fn derive_doip_rx_can_id(last_tx_can_id: u32) -> u32 {
-    if last_tx_can_id == 0x7DF {
-        0x7E8
-    } else if (last_tx_can_id >> 16) == 0x18DA {
-        (last_tx_can_id & 0xFFFF_0000)
-            | ((last_tx_can_id & 0xFF) << 8)
-            | ((last_tx_can_id >> 8) & 0xFF)
-    } else {
-        last_tx_can_id.wrapping_add(8)
+    crate::device::derive_standard_rx_can_id(last_tx_can_id)
+}
+
+pub const DOIP_FUNCTIONAL_TARGET_ADDR: u16 = 0xE400;
+
+/// Resolves the ISO 13400 DoIP target logical address for an outgoing CAN ID
+/// (mapping OBD functional broadcasts `0x7DF` / `0x18DB33F1` to `0xE400`).
+pub fn resolve_doip_target_addr(physical_target: u16, tx_can_id: Option<u32>) -> u16 {
+    match tx_can_id {
+        Some(0x0000_07DF | 0x18DB_33F1) => DOIP_FUNCTIONAL_TARGET_ADDR,
+        _ => physical_target,
     }
 }
 
@@ -195,7 +192,7 @@ impl Device for DoIpDevice {
             return Err(DeviceError::NotConnected);
         }
         let needs_can_prefix = msg.protocol_id.is_iso15765() || msg.protocol_id == ProtocolId::Can;
-        let uds = if needs_can_prefix {
+        let (target_addr, uds) = if needs_can_prefix {
             if msg.data.len() < 4 {
                 return Err(DeviceError::Transport(
                     "DoIP CAN/ISO15765 TX requires 4-byte CAN arbitration ID prefix".to_string(),
@@ -203,13 +200,16 @@ impl Device for DoIpDevice {
             }
             self.last_tx_can_id =
                 u32::from_be_bytes([msg.data[0], msg.data[1], msg.data[2], msg.data[3]]);
-            &msg.data[4..]
+            (
+                resolve_doip_target_addr(self.target_address, Some(self.last_tx_can_id)),
+                &msg.data[4..],
+            )
         } else {
-            msg.data.as_slice()
+            (self.target_address, msg.data.as_slice())
         };
         let mut payload = Vec::with_capacity(4 + uds.len());
         payload.extend_from_slice(&self.source_address.to_be_bytes());
-        payload.extend_from_slice(&self.target_address.to_be_bytes());
+        payload.extend_from_slice(&target_addr.to_be_bytes());
         payload.extend_from_slice(uds);
         let frame = DoIpMessage::new(DoIpPayloadType::DiagnosticMessage, payload);
         stream
@@ -420,5 +420,16 @@ mod tests {
         assert_eq!(rx.data, vec![0x00, 0x00, 0x07, 0xE8, 0x50, 0x03]);
         dev.close().unwrap();
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn functional_obd_can_ids_route_to_doip_0xe400() {
+        assert_eq!(resolve_doip_target_addr(0x1010, Some(0x07DF)), DOIP_FUNCTIONAL_TARGET_ADDR);
+        assert_eq!(
+            resolve_doip_target_addr(0x1010, Some(0x18DB_33F1)),
+            DOIP_FUNCTIONAL_TARGET_ADDR
+        );
+        assert_eq!(resolve_doip_target_addr(0x1010, Some(0x07E0)), 0x1010);
+        assert_eq!(resolve_doip_target_addr(0x1010, None), 0x1010);
     }
 }

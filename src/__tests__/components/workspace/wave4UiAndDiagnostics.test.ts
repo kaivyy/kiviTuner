@@ -84,7 +84,7 @@ test('AboutModal: renders sanitized crash count and exports PII-free diagnostic 
   mockTauri = installMockTauriIpc((cmd) => {
     if (cmd === 'get_crash_diagnostics_summary_cmd') {
       return {
-        app_version: '0.1.10',
+        app_version: '0.1.11',
         os: 'linux',
         arch: 'x86_64',
         report_count: 2,
@@ -94,7 +94,7 @@ test('AboutModal: renders sanitized crash count and exports PII-free diagnostic 
             schema_version: 1,
             report_id: 'crash-001',
             timestamp_ms: 1700000000000,
-            app_version: '0.1.10',
+            app_version: '0.1.11',
             os: 'linux',
             arch: 'x86_64',
             message: 'panic at <HOME>/tune.bin',

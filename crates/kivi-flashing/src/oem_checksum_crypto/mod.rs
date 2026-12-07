@@ -15,16 +15,14 @@ mod vag_bosch;
 pub use asian_oem::{
     DensoSh705xBootAndEepromEngine, HondaEcuHardwareType,
     HondaKeihinBikeKLineAndIsuzuTranstronEngine, HondaKeihinShindengenUnifiedCore,
-    SimkAndSmartraEngine, SubaruHitachiUnbrickAndSsm2,
+    SimkAndSmartraEngine,
 };
 pub use ford_vbf_phf::{
     VBF_FORMAT01_FEISTEL_P_BOX, VBF_FORMAT01_FEISTEL_S_BOX, VbfPhfAndMcuMapEngine,
 };
 pub use legacy_misc::{
-    BmwDs2AndMoatesBurner, PassthruAndTraceCodec, SaabTrionicSecurityAndChecksum,
-    St10BslAndCanBcmEngine,
+    PassthruAndTraceCodec, SaabTrionicSecurityAndChecksum,
 };
 pub use vag_bosch::{
     BoschMe7ChecksumSuite, DsgMechatronicCryptoAndChecksum, SimosChecksumAndCrypto,
-    VagComponentProtectionCipher,
 };

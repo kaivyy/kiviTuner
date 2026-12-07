@@ -206,65 +206,6 @@ impl HondaKeihinShindengenUnifiedCore {
     }
 }
 
-
-/// 7. Subaru Hitachi (`UJ20 / UJ30` M32R) Unbrick Framing & `SSM2` Indirect VIN Resolver.
-pub struct SubaruHitachiUnbrickAndSsm2;
-
-impl SubaruHitachiUnbrickAndSsm2 {
-    /// Builds the Hitachi `UJ20/UJ30` (`WA12212970`) Flash Erase command (`0xAF 0x31`).
-    pub fn build_uj20_erase_frame() -> [u8; 7] {
-        let mut frame = [0x80, 0x10, 0xF0, 0x02, 0xAF, 0x31, 0x00];
-        let cks = frame[0..6].iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
-        frame[6] = cks;
-        frame
-    }
-
-    /// Builds a Hitachi `UJ20/UJ30` 128-byte flash write block frame (`0x61` intermediate, `0x69` final block).
-    pub fn build_uj20_write_128b_frame(address_24bit: u32, block_128b: &[u8; 128], is_final_block: bool) -> Vec<u8> {
-        let mut frame = Vec::with_capacity(138);
-        frame.push(0x80);
-        frame.push(0x10);
-        frame.push(0xF0);
-        frame.push(0x85); // length = 5 + 128 = 133 (0x85)
-        frame.push(0xAF);
-        frame.push(if is_final_block { 0x69 } else { 0x61 });
-        frame.push(((address_24bit >> 16) & 0xFF) as u8);
-        frame.push(((address_24bit >> 8) & 0xFF) as u8);
-        frame.push((address_24bit & 0xFF) as u8);
-        frame.extend_from_slice(block_128b);
-        let cks = frame.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
-        frame.push(cks);
-        frame
-    }
-
-    /// Parses the 3-byte indirect VIN pointer returned from `SSM2` addresses `[0xDA, 0xDB, 0xDC]`
-    /// and validates the 17-character ISO 3779 VIN.
-    pub fn resolve_and_validate_ssm2_vin(pointer_bytes: [u8; 3], vin_raw_17b: &[u8]) -> Result<(u32, String), &'static str> {
-        let vin_addr = ((pointer_bytes[0] as u32) << 16)
-            | ((pointer_bytes[1] as u32) << 8)
-            | (pointer_bytes[2] as u32);
-        if vin_raw_17b.len() != 17 {
-            return Err("SSM2 VIN buffer must be exactly 17 bytes");
-        }
-        let mut vin = String::with_capacity(17);
-        for (idx, &b) in vin_raw_17b.iter().enumerate() {
-            let c = b as char;
-            // ISO 3779 excludes 'I', 'O', 'Q'; last 6 characters must be digits 0..9
-            let valid_char = if idx >= 11 {
-                c.is_ascii_digit()
-            } else {
-                c.is_ascii_digit() || (c.is_ascii_uppercase() && c != 'I' && c != 'O' && c != 'Q')
-            };
-            if !valid_char {
-                return Err("Invalid ISO 3779 character in SSM2 VIN");
-            }
-            vin.push(c);
-        }
-        Ok((vin_addr, vin))
-    }
-}
-
-
 // ============================================================================
 
 pub struct DensoSh705xBootAndEepromEngine;
@@ -438,9 +379,9 @@ impl HondaKeihinBikeKLineAndIsuzuTranstronEngine {
         frame
     }
 
-    /// Builds the 8-byte `"PGM"` bootloader entry frame `[0x7D, 0x08, 0x01, 0x02, 0x50, 0x47, 0x4D, 0x94]`.
+    /// Builds the 8-byte `"PGM"` bootloader entry frame from [`crate::honda_kline::HONDA_PGM_BOOT_FRAME`].
     pub fn build_honda_pgm_boot_entry_frame() -> [u8; 8] {
-        [0x7D, 0x08, 0x01, 0x02, 0x50, 0x47, 0x4D, 0x94]
+        crate::honda_kline::HONDA_PGM_BOOT_FRAME
     }
 
     /// Builds a Honda Bike Keihin `0x7E` flash write frame with 16-bit inner two's-complement checksum

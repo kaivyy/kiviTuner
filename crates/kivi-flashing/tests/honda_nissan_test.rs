@@ -102,6 +102,14 @@ fn a_packet_shorter_than_four_bytes_fails_verification() {
     }
 }
 
+#[test]
+fn a_packet_whose_length_byte_disagrees_fails_even_with_valid_checksum() {
+    let mut pkt = vec![0x7Du8, 0x08, 0x01, 0x00, 0x00]; // declares len=8 but slice len=6
+    let cs = HondaProtocolFraming::checksum_8bit(&pkt);
+    pkt.push(cs);
+    assert!(!HondaProtocolFraming::verify_packet(&pkt));
+}
+
 // ---------------------------------------------------------------------------
 // Shindengen seed-key
 // ---------------------------------------------------------------------------

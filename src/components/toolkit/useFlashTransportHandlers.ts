@@ -11,6 +11,7 @@ import {
   runClearDtcs,
   runDetachTransport,
   runEcuReset,
+  parseOptionalCanId,
   runProbeElmCapabilities,
   runReadDtcs,
   runReadEcuInfo,
@@ -27,7 +28,7 @@ import {
   type FlashState,
   type TransportChoice,
 } from './flashController';
-import { parseHexOrDec, type FlashLogLevel } from './flashPresets';
+import { type FlashLogLevel } from './flashPresets';
 
 export interface UseFlashTransportHandlersParams {
   serialPort: string;
@@ -188,13 +189,23 @@ export function useFlashTransportHandlers({
       rxCanIdHex: string,
       klineNoChecksum: boolean
     ) => {
-      const txId = parseHexOrDec(txCanIdHex);
-      const rxId = parseHexOrDec(rxCanIdHex);
+      const tx = parseOptionalCanId(txCanIdHex, 'TX');
+      if (tx.error) {
+        setTransportError(tx.error);
+        pushLog('error', tx.error);
+        return;
+      }
+      const rx = parseOptionalCanId(rxCanIdHex, 'RX');
+      if (rx.error) {
+        setTransportError(rx.error);
+        pushLog('error', rx.error);
+        return;
+      }
       const err = await runReconfigureTransport(
         protocol,
         baudRate,
-        txId ?? undefined,
-        rxId ?? undefined,
+        tx.id,
+        rx.id,
         klineNoChecksum
       );
       setTransportError(err);

@@ -154,17 +154,7 @@ pub struct ElmCapabilityReport {
 
 /// Normalizes user-supplied ELM327 Wi-Fi host/port strings, defaulting to `192.168.0.10:35000`.
 pub fn normalize_elm_wifi_endpoint(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return DEFAULT_ELM_WIFI_ENDPOINT.to_string();
-    }
-    if trimmed.starts_with('[') || trimmed.matches(':').count() == 1 {
-        trimmed.to_string()
-    } else if trimmed.matches(':').count() > 1 {
-        format!("[{trimmed}]:35000")
-    } else {
-        format!("{trimmed}:35000")
-    }
+    crate::device::normalize_tcp_endpoint(raw, DEFAULT_ELM_WIFI_ENDPOINT, 35000)
 }
 
 pub fn elm_can_protocol_cmd(baud_rate: u32, is_29bit: bool) -> &'static str {
@@ -238,13 +228,7 @@ pub fn elm_rx_filter_command(rx_id: u32) -> String {
 }
 
 pub fn derive_elm_rx_can_id(tx_id: u32) -> u32 {
-    if tx_id == 0x7DF {
-        0x7E8
-    } else if (tx_id >> 16) == 0x18DA {
-        (tx_id & 0xFFFF_0000) | ((tx_id & 0xFF) << 8) | ((tx_id >> 8) & 0xFF)
-    } else {
-        tx_id.wrapping_add(8)
-    }
+    crate::device::derive_standard_rx_can_id(tx_id)
 }
 
 trait ElmStream: Read + Write + Send {}

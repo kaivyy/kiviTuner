@@ -1,11 +1,13 @@
 use super::types::{
     now_epoch_ms, RomDeltaCluster, RomDeltaLedgerSummary, RomDocumentEntry, RomDocumentStore,
-    RomDocumentSummary, RomSearchResult, RomSessionSummary, UndoRedoOutcome,
-    MAX_WAVEFORM_BUCKETS, MAX_WINDOW_READ_BYTES,
+    RomDocumentSummary, RomExportPreflightReport, RomSearchResult, RomSessionSummary,
+    UndoRedoOutcome, MAX_WAVEFORM_BUCKETS, MAX_WINDOW_READ_BYTES,
 };
 use crate::commands::rom::extract_matrix_from_mem;
 use crate::commands::{write_file_atomic, AppState, WorkspaceRevisions};
+use kivi_checksum::oem::registry::{auto_detect_oem_checksums, reconcile_oem_reports};
 use kivi_checksum::plugins::honda_keihin::compute_keihin_checksum_byte;
+use kivi_checksum::ChecksumCoverage;
 use kivi_core::hash::BinaryHashes;
 use kivi_core::ingest::ingest_binary;
 use kivi_core::memory_map::MemoryMap;
@@ -471,9 +473,50 @@ pub fn get_undo_status_inner(state: &AppState) -> Result<UndoStatus, String> {
 
 static SAVE_FILE_IO_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn create_non_overwriting_bak(path: &str) -> Result<(), String> {
+    let dest = std::path::Path::new(path);
+    if !dest.exists() {
+        return Ok(());
+    }
+    let existing = std::fs::read(dest)
+        .map_err(|e| format!("Failed reading existing ROM '{path}' for backup: {e}"))?;
+    for idx in 1usize..=1000 {
+        let bak_path = if idx == 1 {
+            std::path::PathBuf::from(format!("{path}.bak"))
+        } else {
+            std::path::PathBuf::from(format!("{path}.bak.{idx}"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&bak_path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                f.write_all(&existing).map_err(|e| {
+                    format!("Failed writing backup '{}': {e}", bak_path.display())
+                })?;
+                f.sync_all().map_err(|e| {
+                    format!("Failed syncing backup '{}': {e}", bak_path.display())
+                })?;
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(format!(
+                    "Failed creating backup '{}': {e}",
+                    bak_path.display()
+                ));
+            }
+        }
+    }
+    Err(format!("Exhausted .bak backup slots for '{path}'"))
+}
+
 pub fn save_bin_file_inner(
     path: &str,
     fix_keihin: bool,
+    create_backup: bool,
     state: &AppState,
 ) -> Result<BinaryHashes, String> {
     let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patch, out_bytes, pre_hashes) = {
@@ -513,6 +556,9 @@ pub fn save_bin_file_inner(
 
     {
         let _save_guard = crate::commands::lock_or_err(&SAVE_FILE_IO_LOCK, "save_file_io")?;
+        if create_backup {
+            create_non_overwriting_bak(path)?;
+        }
         write_file_atomic(path, &out_bytes)?;
     }
 
@@ -1047,5 +1093,67 @@ pub fn extract_map_from_document_inner(
         .as_ref()
         .ok_or_else(|| format!("Document '{doc_id}' has no loaded binary"))?;
     extract_matrix_from_mem(map_def, mem)
+}
+
+pub fn get_rom_export_preflight_inner(state: &AppState) -> Result<RomExportPreflightReport, String> {
+    let ledger = get_rom_delta_ledger_inner(1, state)?;
+    let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mem = mem_guard
+        .as_ref()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    let slice = mem.as_slice();
+    let reports = reconcile_oem_reports(auto_detect_oem_checksums(slice));
+    let detected_checksum_families: Vec<String> =
+        reports.iter().map(|r| r.algorithm_id.clone()).collect();
+    let all_checksums_valid = !reports.is_empty() && reports.iter().all(|r| r.all_ok);
+    let flasher_may_be_required = reports.iter().any(|r| r.flasher_may_be_required);
+    let coverage = if reports.is_empty() {
+        "Unrecognized".to_string()
+    } else if reports
+        .iter()
+        .all(|r| r.coverage == ChecksumCoverage::Full)
+    {
+        "Full".to_string()
+    } else if reports
+        .iter()
+        .any(|r| r.coverage == ChecksumCoverage::Partial)
+    {
+        "Partial".to_string()
+    } else {
+        "Experimental".to_string()
+    };
+
+    let mut warnings = Vec::new();
+    if ledger.total_changed_bytes == 0 {
+        warnings.push("ROM buffer has no byte modifications relative to baseline.".to_string());
+    }
+    if reports.is_empty() {
+        warnings.push(
+            "No native OEM checksum layout detected; verify XDF/plugin checksums before writing to an ECU."
+                .to_string(),
+        );
+    } else if !all_checksums_valid {
+        warnings.push(
+            "One or more detected OEM checksum blocks are stale and require repair prior to export."
+                .to_string(),
+        );
+    }
+    if flasher_may_be_required {
+        warnings.push(
+            "Partial or RSA-signed ECU coverage: flashing tool may re-sign boot/program regions on write."
+                .to_string(),
+        );
+    }
+
+    Ok(RomExportPreflightReport {
+        rom_size: slice.len(),
+        modified_byte_count: ledger.total_changed_bytes,
+        modified_cluster_count: ledger.total_cluster_count,
+        detected_checksum_families,
+        all_checksums_valid,
+        coverage,
+        flasher_may_be_required,
+        warnings,
+    })
 }
 

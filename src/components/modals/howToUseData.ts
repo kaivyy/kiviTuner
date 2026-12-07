@@ -64,7 +64,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       {
         pin: 1,
         label: 'Menu Bar, Checksum & Update Pill',
-        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.10.',
+        detail: 'Memuat 7 menu utama (File, Edit, XDF, View, Reverse, ECU, Help), pill CS: CHK / OK / PART / BAD, jumlah Delta aktif, serta status rilis v0.1.11.',
       },
       {
         pin: 2,
@@ -80,7 +80,7 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     steps: [
       'Pilih File -> Open ROM... (Ctrl+O) atau File -> Smart Open / Import... (Ctrl+Shift+O) untuk memuat .bin, .ori, .rom, Intel HEX, Motorola S19, VBF, .kiviproj, atau bundle .xdf/.a2l/.ini/.kp sekaligus deteksi keluarga ECU.',
       'Jika definisi mengalami mismatch, konflik identitas ECU, atau butuh kata sandi XDF, Smart Import Confirmation Modal menampilkan tabel verifikasi dan Evidence Provenance sebelum definisi diterapkan.',
-      'Buka Discovery Scanner di dock kanan untuk Blind Auto V3 pada ROM aktif, atau Reverse Engineer -> Calibration Workbench untuk porting peta, Checksums 55 Engine OEM, dan Similarity.',
+      'Buka Discovery Scanner di dock kanan untuk Blind Auto V3 pada ROM aktif, atau Reverse Engineer -> Calibration Workbench untuk porting peta, Checksums 56 Engine OEM, dan Similarity.',
       'Gunakan tombol Pop Out / Detach di tab bar atau buka Shortcuts (F1) serta Command Palette (Ctrl+K) untuk berpindah alat dengan cepat.',
     ],
     tip: 'Setiap dokumen ROM di tab bar menyimpan status dan riwayat checksum masing-masing secara terpisah; mengekspor ulang .xdf tetap mempertahankan header, lookup table, sync group, vislevel, dan lock Read-Only.',
@@ -259,12 +259,12 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     id: 'diff-checksum',
     index: 6,
     shortTitle: 'Diff & Checksum',
-    title: 'Binary Diff, Multi-ROM Compare, Checksum 55 Engine & Save',
-    subtitle: 'Bandingkan revisi biner dan 2-4 ROM terbuka, perbaiki 55 Engine Checksum OEM, lalu simpan via Export Checksum Guard.',
+    title: 'Binary Diff, Multi-ROM Compare, Checksum 56 Engine & Save',
+    subtitle: 'Bandingkan revisi biner dan 2-4 ROM terbuka, perbaiki 56 Engine Checksum OEM, lalu simpan via Export Checksum Guard.',
     menuPath: 'Reverse Engineer -> Binary Diff / Checksum & Integrity / File -> Save As...',
     figureCaption: 'Binary Diff Engine bersama status verifikasi Checksum dan opsi Save As.',
     figureAriaLabel:
-      'Ilustrasi modal Binary Diff, Verifikasi Checksum 55 OEM, dan menu File Save As.',
+      'Ilustrasi modal Binary Diff, Verifikasi Checksum 56 OEM, dan menu File Save As.',
     shortcuts: [
       { keys: ['Ctrl', 'B'], action: 'Buka Binary Diff Modal' },
       { keys: ['Ctrl', 'Shift', 'C'], action: 'Commit snapshot delta' },
@@ -280,8 +280,8 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
       },
       {
         pin: 2,
-        label: '55 Engine OEM, Export Guard & Plugin Eksternal',
-        detail: 'Mendukung 55 engine native (Full, Partial, dan Experimental termasuk BMW MSS52/MSS54/MSS60, Ford SID208/SID209, Volvo M4.4, Saab T5/T7, MED17/EDC17/MG1), XDF Checksum, JSON Plugin, Blind Sweep, dan inspeksi statis DLL tanpa eksekusi langsung.',
+        label: '56 Engine OEM, Export Guard & Plugin Eksternal',
+        detail: 'Mendukung 56 engine native (Full, Partial, dan Experimental termasuk BMW MSS52/MSS54/MSS60, Ford SID208/SID209, Volvo M4.4, Saab T5/T7, MED17/EDC17/MG1), XDF Checksum, JSON Plugin, Blind Sweep, dan inspeksi statis DLL tanpa eksekusi langsung.',
       },
       {
         pin: 3,
@@ -291,12 +291,12 @@ export const TUTORIAL_CHAPTERS: readonly TutorialChapter[] = [
     ],
     steps: [
       'Buka Reverse Engineer -> Binary Diff Engine -> Open Diff Modal / Compare Against Reference ROM (Ctrl+B) untuk memilih file pembanding, atau pilih Compare Open ROM Tabs (Multi-ROM) bila 2-4 dokumen ROM terbuka.',
-      'Buka Calibration Workbench -> Auto Checksums, jalankan Auto-Detect All OEM (55) atau Auto-Detect Moto, periksa tier coverage (Full / Partial / Experimental) dan catatan RSA/TPROT.',
+      'Buka Calibration Workbench -> Auto Checksums, jalankan Auto-Detect All OEM (56) atau Auto-Detect Moto, periksa tier coverage (Full / Partial / Experimental) dan catatan RSA/TPROT.',
       'Untuk ROM khusus, gunakan panel External Checksum Plugins (scan statis PE32 + CLI JSON), Custom JSON Checksum Plugin, Blind Checksum Sweep, XDF <XDFCHECKSUM>, Merger BIN parsial, maupun ekspor ECU XML yang aman karakter.',
       'Saat memilih File -> Save As... (Ctrl+Shift+S), Export Checksum Modal memverifikasi integritas ROM terlebih dahulu, sementara Calibration Workbench menyediakan Similarity, Check Stock Registry, serta emulator Ostrich 2.0 (khusus soket SRAM, bukan OBD/J2534).',
     ],
     tip: 'Plugin DLL terkompresi UPX atau yang mengunci otentikasi host tidak pernah di-bypass; selalu utamakan engine native kiviTuner atau CLI JSON lintas-OS agar aman saat menyimpan dan flashing.',
-    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '55 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'plugin', 'dev023', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom', 'ostrich', 'similarity'],
+    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '56 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'plugin', 'dev023', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom', 'ostrich', 'similarity'],
   },
   {
     id: 'telemetry-ecu',

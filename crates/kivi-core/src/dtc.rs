@@ -35,6 +35,39 @@ impl std::fmt::Display for DtcCode {
 
 impl DtcCode {
 
+    /// Parse DTC from raw packed big-endian SAE J2012 byte pair `[hi, lo]`.
+    pub fn from_be_bytes(hi: u8, lo: u8) -> Self {
+        let category = match (hi >> 6) & 0x03 {
+            0 => DtcCategory::Powertrain,
+            1 => DtcCategory::Chassis,
+            2 => DtcCategory::Body,
+            _ => DtcCategory::Network,
+        };
+        let sub_category = (hi >> 4) & 0x03;
+        let is_standard = sub_category == 0 || sub_category == 2;
+        let code_hex = (((hi & 0x0F) as u16) << 8) | (lo as u16);
+        Self {
+            category,
+            is_standard,
+            sub_category,
+            code_hex,
+        }
+    }
+
+    /// Parse DTC from raw packed 16-bit SAE J2012 word (`((hi as u16) << 8) | (lo as u16)`).
+    pub fn from_u16(word: u16) -> Self {
+        Self::from_be_bytes((word >> 8) as u8, (word & 0xFF) as u8)
+    }
+
+    /// Parse DTC from big-endian SAE J2012 byte pair, returning `None` for empty `[0x00, 0x00]`.
+    pub fn from_be_bytes_nonzero(hi: u8, lo: u8) -> Option<Self> {
+        if hi == 0 && lo == 0 {
+            None
+        } else {
+            Some(Self::from_be_bytes(hi, lo))
+        }
+    }
+
     /// Parse DTC from standard 5-character string (e.g. "P0100").
     pub fn parse(text: &str) -> Result<Self, &'static str> {
         let trimmed = text.trim();
@@ -137,5 +170,24 @@ impl DtcSwitchMatrix {
         }
         rom[switch_address] = DtcSwitchState::Disabled as u8;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn from_be_bytes_and_u16_roundtrip_j2012() {
+        assert_eq!(DtcCode::from_be_bytes(0x04, 0x20).to_string(), "P0420");
+        assert_eq!(DtcCode::from_be_bytes(0xC1, 0x00).to_string(), "U0100");
+        assert_eq!(DtcCode::from_be_bytes(0x52, 0x34).to_string(), "C1234");
+        assert_eq!(DtcCode::from_be_bytes(0xAA, 0xBC).to_string(), "B2ABC");
+        assert_eq!(DtcCode::from_u16(0x0171).to_string(), "P0171");
+        assert!(DtcCode::from_be_bytes_nonzero(0x00, 0x00).is_none());
+        assert_eq!(
+            DtcCode::from_be_bytes_nonzero(0x03, 0x00).unwrap().to_string(),
+            "P0300"
+        );
     }
 }

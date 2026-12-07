@@ -189,6 +189,59 @@ pub fn validate_safe_driver_load_path(path: &Path, require_absolute: bool) -> Re
     Ok(())
 }
 
+/// SAE J2534 `SBYTE_ARRAY` header for `FIVE_BAUD_INIT` / `SET_CONFIG` IOCTLs.
+#[repr(C)]
+pub struct J2534ByteArray {
+    pub num_of_bytes: u32,
+    pub byte_ptr: *mut u8,
+}
+
+/// SAE J2534 `SCONFIG` key/value entry for `GET_CONFIG` / `SET_CONFIG` IOCTLs.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct J2534SConfig {
+    pub parameter: u32,
+    pub value: u32,
+}
+
+/// SAE J2534 `SCONFIG_LIST` header passed to `PassThruIoctl(SET_CONFIG)`.
+#[repr(C)]
+pub struct J2534SConfigList {
+    pub num_of_params: u32,
+    pub config_ptr: *mut J2534SConfig,
+}
+
+/// Standard SAE J2534-1 v04.04 channel configuration parameter IDs.
+pub mod sconfig_param {
+    pub const DATA_RATE: u32 = 0x01;
+    pub const LOOPBACK: u32 = 0x03;
+    pub const P1_MAX: u32 = 0x07;
+    pub const P3_MIN: u32 = 0x0A;
+    pub const ISO15765_BS: u32 = 0x1E;
+    pub const ISO15765_STMIN: u32 = 0x1F;
+}
+
+/// Sentinel value to disable J2534 VPP programming voltage.
+pub const J2534_VOLTAGE_OFF: u32 = 0xFFFF_FFFF;
+/// Sentinel value to short J2534 programming pin to ground.
+pub const J2534_SHORT_TO_GROUND: u32 = 0xFFFF_FFFE;
+
+/// Validates requested J2534 programming voltage (`VOLTAGE_OFF`, `SHORT_TO_GROUND`, or `5,000..=20,000 mV`).
+pub fn validate_programming_voltage_mv(voltage_mv: u32) -> Result<u32, FfiError> {
+    if matches!(voltage_mv, J2534_VOLTAGE_OFF | J2534_SHORT_TO_GROUND)
+        || (5_000..=20_000).contains(&voltage_mv)
+    {
+        Ok(voltage_mv)
+    } else {
+        Err(FfiError::DriverWithMessage {
+            code: 0x05,
+            message: format!(
+                "Programming voltage {voltage_mv} mV outside safe SAE J2534 range (5,000..=20,000 mV, VOLTAGE_OFF, or SHORT_TO_GROUND)"
+            ),
+        })
+    }
+}
+
 impl J2534EntryPoints {
     /// Load a driver and resolve every required entry point.
     ///
@@ -387,6 +440,30 @@ impl J2534EntryPoints {
         self.check(rc)
     }
 
+    /// Apply channel configuration parameters via `PassThruIoctl(SET_CONFIG)`.
+    pub fn set_config(&self, channel_id: u32, params: &[(u32, u32)]) -> Result<(), FfiError> {
+        if params.is_empty() {
+            return Ok(());
+        }
+        let mut items: Vec<J2534SConfig> = params
+            .iter()
+            .map(|&(parameter, value)| J2534SConfig { parameter, value })
+            .collect();
+        let mut list = J2534SConfigList {
+            num_of_params: u32::try_from(items.len()).unwrap_or(u32::MAX),
+            config_ptr: items.as_mut_ptr(),
+        };
+        let rc = unsafe {
+            (self.ioctl)(
+                channel_id,
+                crate::j2534_types::ioctl::SET_CONFIG,
+                &mut list as *mut J2534SConfigList as *mut c_void,
+                std::ptr::null_mut(),
+            )
+        };
+        self.check(rc)
+    }
+
     /// Read the driver's firmware / DLL / API version strings.
     pub fn read_version(&self, device_id: u32) -> Result<(String, String, String), FfiError> {
         let mut firmware = [0 as c_char; 80];
@@ -445,8 +522,49 @@ impl J2534EntryPoints {
         pin: u32,
         voltage_mv: u32,
     ) -> Result<(), FfiError> {
-        let rc = unsafe { (self.set_programming_voltage)(device_id, pin, voltage_mv) };
+        let valid_mv = validate_programming_voltage_mv(voltage_mv)?;
+        let rc = unsafe { (self.set_programming_voltage)(device_id, pin, valid_mv) };
         self.check(rc)
+    }
+
+    /// Run ISO 14230-4 KWP2000 fast initialization (`IOCTL 0x05`) on an open K-Line channel.
+    pub fn fast_init(&self, channel_id: u32, req: &PassthruMsgAbi) -> Result<PassthruMsgAbi, FfiError> {
+        let mut resp = PassthruMsgAbi::zeroed();
+        let rc = unsafe {
+            (self.ioctl)(
+                channel_id,
+                crate::j2534_types::ioctl::FAST_INIT,
+                req as *const PassthruMsgAbi as *mut c_void,
+                &mut resp as *mut PassthruMsgAbi as *mut c_void,
+            )
+        };
+        self.check(rc)?;
+        Ok(resp)
+    }
+
+    /// Run ISO 9141 / ISO 14230 5-baud initialization (`IOCTL 0x04`) returning ECU keyword bytes.
+    pub fn five_baud_init(&self, channel_id: u32, ecu_addr: u8) -> Result<Vec<u8>, FfiError> {
+        let mut tx_bytes = [ecu_addr];
+        let mut rx_bytes = [0u8; 16];
+        let mut input = J2534ByteArray {
+            num_of_bytes: 1,
+            byte_ptr: tx_bytes.as_mut_ptr(),
+        };
+        let mut output = J2534ByteArray {
+            num_of_bytes: rx_bytes.len() as u32,
+            byte_ptr: rx_bytes.as_mut_ptr(),
+        };
+        let rc = unsafe {
+            (self.ioctl)(
+                channel_id,
+                crate::j2534_types::ioctl::FIVE_BAUD_INIT,
+                &mut input as *mut J2534ByteArray as *mut c_void,
+                &mut output as *mut J2534ByteArray as *mut c_void,
+            )
+        };
+        self.check(rc)?;
+        let count = (output.num_of_bytes as usize).min(rx_bytes.len());
+        Ok(rx_bytes[..count].to_vec())
     }
 
     /// Start a repeating message.
@@ -521,5 +639,24 @@ mod safety_tests {
         assert!(validate_safe_driver_load_path(Path::new("op20pt64.dll"), true).is_err());
         assert!(validate_safe_driver_load_path(Path::new("/opt/../evil/op20pt64.dll"), true).is_err());
         assert!(validate_safe_driver_load_path(Path::new("/opt/tactrix/op20pt64.dll"), true).is_ok());
+    }
+
+    #[test]
+    fn programming_voltage_validator_accepts_sentinels_and_safe_mv_range() {
+        assert_eq!(validate_programming_voltage_mv(J2534_VOLTAGE_OFF).unwrap(), J2534_VOLTAGE_OFF);
+        assert_eq!(
+            validate_programming_voltage_mv(J2534_SHORT_TO_GROUND).unwrap(),
+            J2534_SHORT_TO_GROUND
+        );
+        assert_eq!(validate_programming_voltage_mv(12_000).unwrap(), 12_000);
+        assert!(validate_programming_voltage_mv(4_999).is_err());
+        assert!(validate_programming_voltage_mv(20_001).is_err());
+    }
+
+    #[test]
+    fn j2534_sconfig_layout_matches_sae_v0404_abi() {
+        assert_eq!(std::mem::size_of::<J2534SConfig>(), 8);
+        assert_eq!(sconfig_param::ISO15765_BS, 0x1E);
+        assert_eq!(sconfig_param::ISO15765_STMIN, 0x1F);
     }
 }

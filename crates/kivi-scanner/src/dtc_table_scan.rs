@@ -25,17 +25,7 @@ pub struct DtcTableCandidate {
 
 /// Formats a packed 16-bit SAE J2012 DTC word (`P0420`, `U0100`, etc.).
 pub fn format_sae_dtc(word: u16) -> String {
-    let prefix = match (word >> 14) & 0x03 {
-        0 => 'P',
-        1 => 'C',
-        2 => 'B',
-        _ => 'U',
-    };
-    let d1 = (word >> 12) & 0x03;
-    let d2 = (word >> 8) & 0x0F;
-    let d3 = (word >> 4) & 0x0F;
-    let d4 = word & 0x0F;
-    format!("{prefix}{d1}{d2:X}{d3:X}{d4:X}")
+    kivi_core::dtc::DtcCode::from_u16(word).to_string()
 }
 
 fn is_plausible_p_code(word: u16) -> bool {

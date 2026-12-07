@@ -286,7 +286,7 @@ export function buildBrowserFallbackDraft(
     format_id: 'kivi_native_definition',
     schemaVersion: 2,
     title: title?.trim() || `kiviTuner Draft Definition (${ecuFamily || 'Unknown ECU'})`,
-    generator_version: '0.1.10',
+    generator_version: '0.1.11',
     rom_sha256: romSha256,
     rom_size: romSize,
     ecu_family: ecuFamily || 'Unknown ECU',

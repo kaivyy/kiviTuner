@@ -25,7 +25,7 @@
 //! separate steps the caller sequences; keeping them out means a failure in one
 //! cannot be mistaken for a failure in another.
 
-use crate::device::{Device, DeviceError};
+use crate::device::{rx_can_id_matches, Device, DeviceError};
 use crate::j2534_types::{PassThruMsg, ProtocolId};
 
 /// Default number of times a `0x78` pending response is tolerated per block.
@@ -46,6 +46,8 @@ pub struct UdsDumpOptions {
     pub protocol: ProtocolId,
     /// Physical tester CAN arbitration ID used when `device.uses_can_id_prefix()` is true.
     pub tx_can_id: u32,
+    /// Optional explicit ECU response CAN ID override (defaults to `tx + 8` or ISO-TP 29-bit derivation).
+    pub rx_can_id: Option<u32>,
 }
 
 impl UdsDumpOptions {
@@ -58,11 +60,17 @@ impl UdsDumpOptions {
             max_pending_retries: DEFAULT_MAX_PENDING_RETRIES,
             protocol: ProtocolId::Iso15765,
             tx_can_id: 0x07E0,
+            rx_can_id: None,
         }
     }
 
     pub fn with_tx_can_id(mut self, tx_can_id: u32) -> Self {
         self.tx_can_id = tx_can_id;
+        self
+    }
+
+    pub fn with_rx_can_id(mut self, rx_can_id: u32) -> Self {
+        self.rx_can_id = Some(rx_can_id);
         self
     }
 }
@@ -176,7 +184,7 @@ pub fn parse_read_response(reply: &[u8]) -> Result<Vec<u8>, UdsDumpError> {
         }
         let service = reply[1];
         let nrc = reply[2];
-        if nrc == 0x78 {
+        if nrc == 0x78 && service == 0x23 {
             return Err(UdsDumpError::ResponsePending);
         }
         return Err(UdsDumpError::NegativeResponse { service, nrc });
@@ -244,13 +252,44 @@ where
         };
         device.send(&PassThruMsg::with_flags(opts.protocol, flags, wire))?;
 
-        // Absorb pending responses for this block.
+        // Absorb pending responses for this block while filtering unrelated CAN frames.
         let mut pending_here = 0usize;
+        let mut stray_frames = 0usize;
+        let mut last_pending_at: Option<std::time::Instant> = None;
+        let block_deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        let p2_star_wait = std::time::Duration::from_millis(5_500);
         let data = loop {
-            let reply = device.receive()?;
+            if std::time::Instant::now() >= block_deadline {
+                return Err(UdsDumpError::Device(DeviceError::Timeout));
+            }
+            let reply = match device.receive() {
+                Ok(msg) => msg,
+                Err(DeviceError::Timeout) => {
+                    if !device.is_mock()
+                        && last_pending_at.is_some_and(|ts| ts.elapsed() < p2_star_wait)
+                    {
+                        continue;
+                    }
+                    return Err(UdsDumpError::Device(DeviceError::Timeout));
+                }
+                Err(e) => return Err(e.into()),
+            };
             let payload = if use_can_prefix {
                 if reply.data.len() < 4 {
                     return Err(UdsDumpError::EmptyResponse);
+                }
+                let reply_can_id = u32::from_be_bytes([
+                    reply.data[0],
+                    reply.data[1],
+                    reply.data[2],
+                    reply.data[3],
+                ]);
+                if !rx_can_id_matches(reply_can_id, opts.tx_can_id, opts.rx_can_id) {
+                    stray_frames += 1;
+                    if stray_frames > 512 {
+                        return Err(UdsDumpError::Device(DeviceError::Timeout));
+                    }
+                    continue;
                 }
                 &reply.data[4..]
             } else {
@@ -261,6 +300,7 @@ where
                 Err(UdsDumpError::ResponsePending) => {
                     pending_here += 1;
                     pending_total += 1;
+                    last_pending_at = Some(std::time::Instant::now());
                     if pending_here > opts.max_pending_retries {
                         return Err(UdsDumpError::TooManyPendingRetries {
                             retries: pending_here,

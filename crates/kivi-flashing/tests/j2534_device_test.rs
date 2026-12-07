@@ -96,3 +96,22 @@ fn the_adapter_is_usable_as_a_boxed_device() {
     let boxed: Box<dyn Device> = Box::new(dev);
     assert_eq!(boxed.info().kind, DeviceKind::J2534);
 }
+
+#[test]
+fn iso15765_flow_filter_cache_evicts_oldest_at_capacity_and_dedups() {
+    use kivi_flashing::j2534_device::{Iso15765FlowFilterCache, MAX_J2534_FLOW_FILTERS};
+
+    let mut cache = Iso15765FlowFilterCache::default();
+    for i in 0..MAX_J2534_FLOW_FILTERS {
+        let tx = 0x7E0 + i as u32;
+        assert_eq!(cache.insert(tx, tx + 8, 100 + i as u32), None);
+    }
+    assert_eq!(cache.len(), MAX_J2534_FLOW_FILTERS);
+    // Re-inserting an existing pair must not evict another entry.
+    assert_eq!(cache.insert(0x7E0, 0x7E8, 100), None);
+    // Adding an 11th pair evicts FIFO oldest filter id 100.
+    assert_eq!(cache.insert(0x7F0, 0x7F8, 200), Some(100));
+    assert_eq!(cache.len(), MAX_J2534_FLOW_FILTERS);
+    assert!(!cache.contains(0x7E0, 0x7E8));
+    assert!(cache.contains(0x7F0, 0x7F8));
+}

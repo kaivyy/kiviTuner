@@ -66,49 +66,24 @@ pub struct DifferentialFlashPlanner;
 
 impl DifferentialFlashPlanner {
     /// Compare stock ROM vs tuned ROM across sector layout boundaries.
+    /// Delegates to canonical [`kivi_core::sector::plan_differential_flash`].
     pub fn create_plan(
         stock_rom: &[u8],
         tuned_rom: &[u8],
         sector_sizes: &[usize],
     ) -> Result<Vec<DifferentialSectorPlan>, &'static str> {
-        if stock_rom.len() != tuned_rom.len() {
-            return Err("Stock and Tuned ROM sizes must match for differential planning");
-        }
-
-        let mut plan = Vec::new();
-        let mut current_offset = 0;
-
-        for (idx, &sec_len) in sector_sizes.iter().enumerate() {
-            if current_offset >= tuned_rom.len() {
-                break;
-            }
-
-            let end_offset = current_offset
-                .checked_add(sec_len)
-                .ok_or("Differential planner sector size overflow")?
-                .min(tuned_rom.len());
-            let stock_slice = &stock_rom[current_offset..end_offset];
-            let tuned_slice = &tuned_rom[current_offset..end_offset];
-
-            let mut diff_count = 0;
-            for i in 0..stock_slice.len() {
-                if stock_slice[i] != tuned_slice[i] {
-                    diff_count += 1;
-                }
-            }
-
-            plan.push(DifferentialSectorPlan {
-                sector_index: idx,
-                start_address: current_offset as u32,
-                length: end_offset - current_offset,
-                is_modified: diff_count > 0,
-                modified_bytes_count: diff_count,
-            });
-
-            current_offset = end_offset;
-        }
-
-        Ok(plan)
+        let core_plan = kivi_core::sector::plan_differential_flash(stock_rom, tuned_rom, sector_sizes)
+            .map_err(|_| "Stock and Tuned ROM sizes must match for differential planning")?;
+        Ok(core_plan
+            .into_iter()
+            .map(|p| DifferentialSectorPlan {
+                sector_index: p.sector_index,
+                start_address: p.start_address,
+                length: p.length,
+                is_modified: p.is_modified,
+                modified_bytes_count: p.modified_bytes_count,
+            })
+            .collect())
     }
 
     /// Calculate total bytes that need to be flashed under the differential plan.

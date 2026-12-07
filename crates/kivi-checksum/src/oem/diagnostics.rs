@@ -76,8 +76,24 @@ impl OemChecksumDiagnostic {
     }
 }
 
+pub const CMD_MDC_WATERMARK_MARKER: &[u8] = b"CMD-MDC";
+pub const NOREAD_WATERMARK_MARKER: &[u8] = b"NOREAD";
+
 fn contains_bytes(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Rejects binaries poisoned with foreign flash-tool lock watermarks (such as `CMD-MDC`).
+pub fn check_foreign_watermark(rom_bytes: &[u8]) -> Result<(), &'static str> {
+    if contains_bytes(rom_bytes, CMD_MDC_WATERMARK_MARKER) {
+        return Err("POISON_TAG_DETECTED: Cannot calculate checksum or write a binary containing a foreign lock tag (CMD-MDC)");
+    }
+    Ok(())
+}
+
+/// Returns `true` when `rom_bytes` contains an anti-read `"NOREAD"` watermark tag.
+pub fn has_noread_watermark(rom_bytes: &[u8]) -> bool {
+    contains_bytes(rom_bytes, NOREAD_WATERMARK_MARKER)
 }
 
 fn is_erased_region(slice: &[u8]) -> bool {

@@ -666,7 +666,7 @@ fn new_engines_ms45_msd80_sim2k250_and_motronic_classic_real_and_synthetic() {
         ms45p[0x108..0x10C].copy_from_slice(&0xFFE4_0200u32.to_be_bytes());
         ms45p[0x10C..0x110].copy_from_slice(&0xFFE5_BFFFu32.to_be_bytes());
         let (fixed, rep) = repair_oem_by_id(&ms45p, "bmw_ms45").unwrap();
-        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Full);
+        assert!(rep.all_ok && rep.coverage == ChecksumCoverage::Partial && rep.flasher_may_be_required);
         assert!(verify_oem_by_id(&fixed, "bmw_ms45").unwrap().all_ok);
 
         // 2. BMW MSD80 partial 255,744 B

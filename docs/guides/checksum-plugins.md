@@ -1,6 +1,6 @@
 # Checksum Engines and JSON Plugins
 
-`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides `55` registered OEM engines (`45` automotive/OEM entries in `oem::registry` plus `10` motorcycle/powersports engines in `multi_ecu`), XDF `<XDFCHECKSUM>` block evaluation (including `PLUGINMODULEID`, `FILENAME`, multi-pass interdependent block repair, CDATA entity decoding, and legacy `SUM1.0` / `TWOSCOMP1.0` / `ONESCOMP1.0` aliases), declarative JSON custom checksum plugins, and a static PE32 external plugin inspector + clean-room open CLI bridge. For full per-vehicle production sign-off rules (including modern RSA/TPROT handling), see the [ECU Sign-Off Matrix & Benchmarks](ecu-signoff-and-capabilities.md).
+`kivi-checksum` verifies and repairs ROM integrity blocks before saving or flashing an edited ECU binary. It provides `56` registered OEM engines (`46` automotive/OEM entries in `oem::registry` plus `10` motorcycle/powersports engines in `multi_ecu`), XDF `<XDFCHECKSUM>` block evaluation (including `PLUGINMODULEID`, `FILENAME`, multi-pass interdependent block repair, CDATA entity decoding, and legacy `SUM1.0` / `TWOSCOMP1.0` / `ONESCOMP1.0` aliases), declarative JSON custom checksum plugins, and a static PE32 external plugin inspector + clean-room open CLI bridge. For full per-vehicle production sign-off rules (including modern RSA/TPROT handling), see the [ECU Sign-Off Matrix & Benchmarks](ecu-signoff-and-capabilities.md).
 
 ## 1. Built-In OEM Checksum Engines
 
@@ -29,7 +29,7 @@ Every registered engine reports a `ChecksumCoverage` tier (`Full`, `Partial`, or
 | `bmw_ms41` | BMW Siemens MS41 | `256 KiB` full / `24 KiB` partial CRC-16/ARC boot and calibration tables |
 | `bmw_ms42` | BMW Siemens MS42 | `512 KiB` (`0110C6`) calibration (`0x4FEE0`) and program (`0x50306`) CRC-16/ARC |
 | `bmw_ms43` | BMW Siemens MS43 | `512 KiB` boot/program/calibration CRC-16/ARC + dynamic C166 far-pointer dual `SUM32` sums (`430055`/`430056`/`430069`) |
-| `bmw_ms45` | BMW Siemens MS45 | `1 MiB` (`@0x1F800`/`@0x20000`/`@0x40100`) & `118,784 B` partial (`@0x100`) `CRC-32/MPEG-2` |
+| `bmw_ms45` | BMW Siemens MS45 / MS45.1 | `1 MiB` (`@0x1F800`/`@0x20000`/`@0x40100`) & `118,784 B` partial (`@0x100`) `CRC-32/MPEG-2` (RSA-512 preserved; `Partial` tier) |
 | `bmw_msd80` | BMW Continental MSD80 / MSD81 | `2 MiB` (`@0x300..@0x80300`) & `255,744 B` partial `CRC-32/MPEG-2` (`Partial`; RSA zones untouched) |
 | `bmw_mss54` | BMW Siemens MSS52 / MSS54 / MSS54HP | `32/64 KiB` partial (`init=0x4400` & chained bank `CRC-16/ARC`) and `512 KiB / 1 MiB` full Master (`MM`) / Slave (`SS`) boot + cal (`Full`) |
 | `bmw_mss60` | BMW Siemens MSS60 (`E9x M3 S65`) | `MPC563` `5A5A5A5A` IGN/INJ Program IEEE CRC-32 (`Partial`; RSA-1024 `@+0x40` & parameter zone preserved) |
@@ -60,7 +60,7 @@ Every registered engine reports a `ChecksumCoverage` tier (`Full`, `Partial`, or
 | `bosch_me745` | Citroen Bosch ME7.4.5 | `832 KiB` page blocks + 3x CRC-32 |
 | `sagem_samand` | Sagem Iran Khodro Samand | `832 KiB` dual `sum8` main and tail verifier and repair |
 
-### Subaru and Mitsubishi (8 Engines)
+### Subaru and Mitsubishi (9 Engines)
 
 | Algorithm ID | Engine Name | Scope and Algorithm |
 |---|---|---|
@@ -72,6 +72,7 @@ Every registered engine reports a `ChecksumCoverage` tier (`Full`, `Partial`, or
 | `subaru_hitachi_tcu_m32r` | Subaru Hitachi M32R CAN TCU | BE32 at `0x8020` balance + two's complement at `0x8000` |
 | `subaru_denso_tcu_sh7055` | Subaru Denso SH7055 TCU | `512 KiB` 12-area BE16 sum = `0x5AA5` at `0x7FFF4` |
 | `mitsu_mh8104_tcu` | Mitsubishi MH8104 CAN CVT TCU | `512 KiB` BE32 balance at `0x81FC` targeting `0x5AA45AAB` |
+| `subaru_hitachi_rh850` | Subaru Hitachi RH850 | `4 MiB` RH850 LE16 word sum targeting `0x5AA5` balance at `@0x3EFF7E` (`Experimental` tier) |
 
 ### Modern Bosch TriCore/MG1, ME7/MED9 Multipoint, VAG Simos/DSG, Ford/PSA SID, Korean, Saab, and Commercial Diesel (`13` Engines)
 

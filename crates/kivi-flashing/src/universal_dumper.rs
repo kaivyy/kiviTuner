@@ -127,14 +127,15 @@ impl UniversalEcuDumper {
                 pkt
             }
             FlasherProtocol::HondaKLineKwp => {
-                // Honda K-Line: [0x7D, Len, Mode 0x01, Addr: 3B, CS]
+                // Honda K-Line: [0x7D, 0x08, Mode 0x01, Addr: 3B, Chunk: 1B, CS]
                 let mut pkt = vec![
                     0x7D,
-                    0x07,
+                    0x08,
                     0x01,
                     ((addr >> 16) & 0xFF) as u8,
                     ((addr >> 8) & 0xFF) as u8,
                     (addr & 0xFF) as u8,
+                    this_chunk as u8,
                 ];
                 let cs = crate::honda_kline::HondaProtocolFraming::checksum_8bit(&pkt);
                 pkt.push(cs);
@@ -164,10 +165,12 @@ impl UniversalEcuDumper {
                 pkt
             }
             FlasherProtocol::MitsubishiMh7Kline => {
-                // Mitsubishi MH7xxx K-Line read command
-                let mut pkt = vec![0x81, 0x05, 0x23];
+                // Mitsubishi MH7xxx K-Line read command: [Fmt: 0x81, Len: 0x06, SID: 0x23, Addr: 4B, Chunk: 1B, CS]
+                let mut pkt = vec![0x81, 0x06, 0x23];
                 pkt.extend_from_slice(&addr.to_be_bytes());
                 pkt.push(this_chunk as u8);
+                let cs = pkt.iter().fold(0u8, |acc, &b| acc.wrapping_add(b));
+                pkt.push(cs);
                 pkt
             }
             FlasherProtocol::Kwp2000FastBaudKLine => {

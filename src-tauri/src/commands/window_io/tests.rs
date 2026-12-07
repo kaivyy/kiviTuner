@@ -194,3 +194,85 @@ fn sync_workspace_maps_updates_summary_and_survives_document_switch() {
     assert_eq!(back.map_count, 1);
     assert_eq!(get_workspace_maps_inner(&state).unwrap()[0].id, "fuel");
 }
+
+#[test]
+fn strict_cell_editing_rejects_out_of_range_values_without_clamping() {
+    let state = AppState::default();
+    let rom = vec![10u8; 32];
+    crate::commands::load_bin_data_inner(&rom, &state).expect("load rom");
+    let map = sample_map();
+
+    let scaled_err = patch_map_cells_inner(
+        &map,
+        &[CellWriteInput {
+            row: 0,
+            col: 0,
+            value: 40_000.0,
+        }],
+        None,
+        &state,
+    )
+    .expect_err("scaled U16 overflow must be rejected");
+    assert!(
+        scaled_err.contains("outside U16 range"),
+        "unexpected error: {scaled_err}"
+    );
+
+    let raw_err = patch_map_raw_cells_inner(
+        &map,
+        &[CellWriteInput {
+            row: 0,
+            col: 1,
+            value: 70_000.0,
+        }],
+        None,
+        &state,
+    )
+    .expect_err("raw U16 overflow must be rejected");
+    assert!(
+        raw_err.contains("outside range"),
+        "unexpected error: {raw_err}"
+    );
+
+    let bytes = crate::commands::save_bin_data_inner(&state).unwrap();
+    assert_eq!(bytes[0x10], 10);
+    assert_eq!(bytes[0x11], 10);
+}
+
+#[test]
+fn export_preflight_and_non_overwriting_bak_backup_work() {
+    let state = AppState::default();
+    let rom = vec![0x11u8; 64];
+    crate::commands::load_bin_data_inner(&rom, &state).expect("load rom");
+    let map = sample_map();
+    patch_map_raw_cells_inner(
+        &map,
+        &[CellWriteInput {
+            row: 0,
+            col: 0,
+            value: 0x2222 as f64,
+        }],
+        None,
+        &state,
+    )
+    .expect("patch cell");
+
+    let preflight = get_rom_export_preflight_inner(&state).expect("preflight");
+    assert_eq!(preflight.rom_size, 64);
+    assert_eq!(preflight.modified_byte_count, 2);
+    assert_eq!(preflight.modified_cluster_count, 1);
+
+    let tmp_dir = std::env::temp_dir().join(format!("kivi_save_bak_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let dest = tmp_dir.join("tuned.bin");
+    std::fs::write(&dest, b"ORIGINAL_ON_DISK").unwrap();
+
+    save_bin_file_inner(dest.to_str().unwrap(), false, true, &state).expect("save with bak");
+    let bak1 = std::path::PathBuf::from(format!("{}.bak", dest.display()));
+    assert_eq!(std::fs::read(&bak1).unwrap(), b"ORIGINAL_ON_DISK");
+
+    save_bin_file_inner(dest.to_str().unwrap(), false, true, &state).expect("save again with bak");
+    let bak2 = std::path::PathBuf::from(format!("{}.bak.2", dest.display()));
+    assert!(bak2.exists(), "second backup must not overwrite .bak");
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+}

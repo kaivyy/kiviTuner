@@ -11,9 +11,6 @@
     clippy::op_ref
 )]
 
-pub mod hexdump;
-pub mod gauges;
-pub mod catalog;
 pub mod definition;
 pub mod ast;
 pub mod bulk_edit;

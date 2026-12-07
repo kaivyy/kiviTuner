@@ -1,23 +1,79 @@
 use super::state::{journal_stage_label, now_epoch_secs, FlashEngineState};
-use super::types::{DumpAuditReport, DumpResultPayload, FlashAuditReport, FlashResultPayload, UdsDumpPayload};
-use crate::commands::lock_or_err;
+use super::types::{
+    DumpAuditReport, DumpResultPayload, FlashAuditReport, FlashExtendedPolicy,
+    FlashRecoveryStatusPayload, FlashResultPayload, RecoveryJournalSnapshot, UdsDumpPayload,
+};
+use crate::commands::{lock_or_err, AppState};
 use crate::flash_stream::PreparedFlashPhase;
 use kivi_checksum::oem::registry::{
     are_reports_co_layered, auto_detect_oem_checksums, reconcile_oem_reports, repair_oem_by_id,
     verify_oem_by_id,
 };
+use kivi_checksum::ChecksumCoverage;
 use kivi_core::bin_export::validate_dumped_bin_integrity;
 use kivi_core::hash::compute_hashes;
+use kivi_core::sector::plan_differential_flash;
 use kivi_flashing::device::{Device, DeviceError};
 use kivi_flashing::flash_engine::{
     dump_ecu_with_progress as engine_dump_ecu_with_progress,
-    flash_ecu_with_progress as engine_flash_ecu_with_progress, FlashPlan,
+    flash_ecu_with_options_and_progress, FlashExecutionOptions, FlashPlan,
 };
-use kivi_flashing::flash_safety::{check_flash_safety, FlashSafetyPolicy, FlashTarget};
+use kivi_flashing::flash_safety::{
+    check_bootloader_write_boundaries, check_checksum_attestation, check_flash_safety,
+    check_vin_match, check_voltage_policy, compute_image_fnv1a64, ChecksumAttestation,
+    FlashSafetyPolicy, FlashTarget, VoltagePolicy,
+};
 use kivi_flashing::flight_recorder::BusFrameRecord;
+use kivi_flashing::moto_ecu_db::check_moto_write_boundaries;
+use kivi_flashing::quick_diag::read_ecu_identity_for_can_id;
 use kivi_flashing::recovery_journal::{JournalStage, RecoveryJournalManager};
 use kivi_flashing::seed_key_registry::is_seed_key_verified_for_live;
 use kivi_flashing::uds_dump::{dump_via_uds23_with_progress, UdsDumpOptions};
+
+fn record_verified_dump_backup(
+    s: &mut super::state::FlashSessionState,
+    state: &FlashEngineState,
+    is_mock: bool,
+    base_address: u32,
+    vault_prefix: &str,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let integrity_checked = bytes.len() >= 1024;
+    if integrity_checked {
+        validate_dumped_bin_integrity(bytes)
+            .map_err(|e| format!("Dump integrity check failed: {e}"))?;
+    }
+
+    if !is_mock {
+        if let Some(vault_dir) = state.backup_vault_dir() {
+            let _ = RecoveryJournalManager::save_unique_backup_to_vault(
+                &vault_dir,
+                &format!("{vault_prefix}_0x{base_address:06X}"),
+                bytes,
+            );
+        }
+    }
+
+    let hashes = compute_hashes(bytes);
+    let reports = auto_detect_oem_checksums(bytes);
+    let detected_checksum_families: Vec<String> =
+        reports.iter().map(|r| r.algorithm_id.clone()).collect();
+    let all_checksums_valid = !reports.is_empty() && reports.iter().all(|r| r.all_ok);
+
+    s.stock_backup_bytes = Some(bytes.to_vec());
+    s.stock_backup_sha256 = Some(hashes.sha256.clone());
+    s.last_dump_audit = Some(DumpAuditReport {
+        sha256: hashes.sha256,
+        integrity_checked,
+        detected_checksum_families,
+        all_checksums_valid,
+    });
+
+    s.safety.has_stock_backup = true;
+    s.safety.base_address = base_address;
+    s.safety.expected_rom_size = Some(bytes.len());
+    Ok(())
+}
 
 /// Read `[address, address + length)` from the ECU while streaming per-block progress.
 pub fn dump_ecu_inner_with_progress<F>(
@@ -37,8 +93,9 @@ where
         ));
     }
     let mut s = lock_or_err(&state.session, "flash_session")?;
-    let outcome = {
+    let (outcome, is_mock) = {
         let bench = s.bench.as_mut().ok_or("No flash device attached")?;
+        let is_mock = bench.device.is_mock();
         let result = engine_dump_ecu_with_progress(
             &mut *bench.device,
             &mut *bench.session,
@@ -48,33 +105,17 @@ where
             on_progress,
         );
         s.cleanup_count = bench.session.cleanup_count();
-        result.map_err(|e| e.to_string())?
+        (result.map_err(|e| e.to_string())?, is_mock)
     };
 
-    let integrity_checked = outcome.bytes.len() >= 1024;
-    if integrity_checked {
-        validate_dumped_bin_integrity(&outcome.bytes)
-            .map_err(|e| format!("Dump integrity check failed: {e}"))?;
-    }
-
-    let hashes = compute_hashes(&outcome.bytes);
-    let reports = auto_detect_oem_checksums(&outcome.bytes);
-    let detected_checksum_families: Vec<String> =
-        reports.iter().map(|r| r.algorithm_id.clone()).collect();
-    let all_checksums_valid = !reports.is_empty() && reports.iter().all(|r| r.all_ok);
-
-    s.stock_backup_bytes = Some(outcome.bytes.clone());
-    s.stock_backup_sha256 = Some(hashes.sha256.clone());
-    s.last_dump_audit = Some(DumpAuditReport {
-        sha256: hashes.sha256,
-        integrity_checked,
-        detected_checksum_families,
-        all_checksums_valid,
-    });
-
-    s.safety.has_stock_backup = true;
-    s.safety.base_address = outcome.base_address;
-    s.safety.expected_rom_size = Some(outcome.bytes.len());
+    record_verified_dump_backup(
+        &mut s,
+        state,
+        is_mock,
+        outcome.base_address,
+        "stock_dump",
+        &outcome.bytes,
+    )?;
 
     Ok(DumpResultPayload {
         base_address: outcome.base_address,
@@ -111,12 +152,34 @@ where
         ));
     }
     let mut s = lock_or_err(&state.session, "flash_session")?;
-    let bench = s.bench.as_mut().ok_or("No flash device attached")?;
+    let tx_can_id = s.effective_tx_can_id();
+    let rx_can_id = s.configured_rx_can_id;
+    let (out, is_mock) = {
+        let bench = s.bench.as_mut().ok_or("No flash device attached")?;
+        let is_mock = bench.device.is_mock();
+        let proto = bench
+            .device
+            .connected_protocol()
+            .unwrap_or(kivi_flashing::j2534_types::ProtocolId::Iso15765);
+        let mut opts = UdsDumpOptions::new(address, length, block_size).with_tx_can_id(tx_can_id);
+        opts.protocol = proto;
+        if let Some(rx) = rx_can_id {
+            opts = opts.with_rx_can_id(rx);
+        }
+        let out = dump_via_uds23_with_progress(&mut *bench.device, &opts, on_progress)
+            .map_err(|e| e.to_string())?;
+        (out, is_mock)
+    };
 
-    let opts = UdsDumpOptions::new(address, length, block_size);
-    let out = dump_via_uds23_with_progress(&mut *bench.device, &opts, on_progress)
-        .map_err(|e| e.to_string())?;
-    s.last_dump_audit = None;
+    record_verified_dump_backup(
+        &mut s,
+        state,
+        is_mock,
+        out.base_address,
+        "stock_uds23",
+        &out.bytes,
+    )?;
+
     Ok(UdsDumpPayload {
         base_address: out.base_address,
         bytes: out.bytes,
@@ -306,6 +369,7 @@ pub(crate) fn flash_ecu_prepared_inner_with_progress<F>(
 where
     F: FnMut(PreparedFlashPhase, usize, usize, usize),
 {
+    let _flash_guard = state.acquire_flash_guard()?;
     let total = image.len();
     on_stage(
         PreparedFlashPhase::Preparing("Validating flash safety policy & battery voltage..."),
@@ -316,10 +380,42 @@ where
 
     let mut s = lock_or_err(&state.session, "flash_session")?;
     let target = validate_flash_preconditions(&s, state, address, image, block_size)?;
+    let is_mock = s.bench.as_ref().is_some_and(|b| b.device.is_mock());
+    let supports_partial_erase = s
+        .bench
+        .as_ref()
+        .is_some_and(|b| b.session.supports_partial_sector_erase());
+    let ext_policy = s.extended_policy.clone();
+    let tx_can_id = s.effective_tx_can_id();
 
-    let voltage_mv = {
+    let (voltage_mv, expected_vin_verified) = {
         let bench = s.bench.as_mut().ok_or("No flash device attached")?;
-        read_safe_voltage_mv(&mut *bench.device)?
+        let mv = read_safe_voltage_mv(&mut *bench.device)?;
+        if !is_mock {
+            let v_policy = VoltagePolicy {
+                allow_unreadable_voltage: ext_policy.allow_unreadable_voltage,
+                ..VoltagePolicy::default()
+            };
+            check_voltage_policy(mv, v_policy).map_err(|e| e.to_string())?;
+        }
+        let vin_checked = if !is_mock {
+            if let Some(ref exp_vin) = ext_policy.expected_vin {
+                if !exp_vin.trim().is_empty() {
+                    let id = read_ecu_identity_for_can_id(&mut *bench.device, tx_can_id)
+                        .map_err(|e| format!("Failed to read live ECU VIN before flash: {e}"))?;
+                    check_vin_match(Some(exp_vin.as_str()), id.vin.as_deref())
+                        .map_err(|e| e.to_string())?;
+                    Some(true)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        (mv, vin_checked)
     };
 
     let preferred_families: Option<Vec<String>> = s
@@ -347,24 +443,175 @@ where
             image.len()
         ));
     }
-    let flashed_sha256 = compute_hashes(&prepared).sha256;
 
+    if !is_mock {
+        let post_reports = reconcile_oem_reports(auto_detect_oem_checksums(&prepared));
+        let coverage_complete = !post_reports.is_empty()
+            && post_reports
+                .iter()
+                .all(|r| r.coverage == ChecksumCoverage::Full);
+        let attestation = ChecksumAttestation {
+            image_fnv1a64: compute_image_fnv1a64(&prepared),
+            recognized_families: checksum_families.len(),
+            coverage_complete,
+            all_blocks_verified: checksum_verified_ok || checksum_families.is_empty(),
+            allow_partial_or_unrecognized: if checksum_families.is_empty() {
+                ext_policy.allow_unrecognized_checksum
+            } else {
+                ext_policy.allow_partial_checksum
+            },
+        };
+        check_checksum_attestation(&prepared, Some(&attestation)).map_err(|e| e.to_string())?;
+    }
+
+    let (plan, differential_sectors_written) = if ext_policy.prefer_differential && supports_partial_erase
     {
-        let mut mgr = RecoveryJournalManager::new(&format!("ecu@0x{address:06X}"), &prepared);
+        if let Some(stock) = s
+            .stock_backup_bytes
+            .as_ref()
+            .filter(|sb| sb.len() == prepared.len())
+        {
+            let sec_size = if prepared.len() < 4096 {
+                prepared.len()
+            } else if prepared.len() <= 0x10_0000 {
+                4096
+            } else {
+                65_536
+            };
+            let layout = vec![sec_size; prepared.len().div_ceil(sec_size)];
+            if let Ok(plan_entries) = plan_differential_flash(stock, &prepared, &layout) {
+                let changed_res: Option<Vec<(u32, usize)>> = plan_entries
+                    .into_iter()
+                    .filter(|sec| sec.is_modified && sec.length > 0)
+                    .map(|sec| address.checked_add(sec.start_address).map(|abs| (abs, sec.length)))
+                    .collect();
+                match changed_res {
+                    Some(mut changed_ranges) if !changed_ranges.is_empty() => {
+                        // Place any bootloader-adjacent sector (< base + 16 KiB) LAST so interrupted
+                        // differential writes preserve vector/boot recovery longer.
+                        let boot_cutoff = address.saturating_add(0x4000);
+                        changed_ranges.sort_by_key(|&(start, _)| u8::from(start < boot_cutoff));
+                        let count = changed_ranges.len();
+                        (
+                            FlashPlan::differential(address, prepared.len(), &changed_ranges),
+                            Some(count),
+                        )
+                    }
+                    _ => (FlashPlan::full(address, prepared.len()), None),
+                }
+            } else {
+                (FlashPlan::full(address, prepared.len()), None)
+            }
+        } else {
+            (FlashPlan::full(address, prepared.len()), None)
+        }
+    } else {
+        (FlashPlan::full(address, prepared.len()), None)
+    };
+
+    let mut protected_boot_ranges: Vec<(u32, u32)> = Vec::new();
+    if let Some(ref pid) = ext_policy.ecm_profile_id {
+        let trimmed_pid = pid.trim();
+        if !trimmed_pid.is_empty() {
+            for &(range_addr, range_len) in &plan.ranges {
+                check_moto_write_boundaries(trimmed_pid, range_addr, range_len)?;
+            }
+            if let Some(profile) = kivi_flashing::moto_ecu_db::find_moto_ecu_profile(trimmed_pid) {
+                for (ps, pe) in profile.protected_ranges {
+                    if pe >= address {
+                        let rel_s = ps.saturating_sub(address);
+                        let rel_e = pe.saturating_sub(address).saturating_add(1);
+                        protected_boot_ranges.push((rel_s, rel_e));
+                    }
+                }
+            }
+        }
+    }
+    let mut planned_rel_ranges = Vec::with_capacity(plan.ranges.len());
+    for &(range_addr, range_len) in &plan.ranges {
+        let rel_start = range_addr
+            .checked_sub(address)
+            .ok_or_else(|| format!("Planned flash range 0x{range_addr:08X} precedes base 0x{address:08X}"))?;
+        let len_u32 = u32::try_from(range_len)
+            .map_err(|_| "Flash range length exceeds 32-bit address range".to_string())?;
+        let rel_end = rel_start
+            .checked_add(len_u32)
+            .ok_or_else(|| "Flash range end exceeds 32-bit address range".to_string())?;
+        planned_rel_ranges.push((rel_start, rel_end));
+    }
+    check_bootloader_write_boundaries(prepared.len(), &planned_rel_ranges, &protected_boot_ranges)
+        .map_err(|e| e.to_string())?;
+
+    let total_payload_bytes = plan
+        .checked_total_bytes()
+        .map_err(|e| format!("Invalid flash plan length: {e}"))?;
+    let mut write_payload = Vec::with_capacity(total_payload_bytes);
+    for &(range_addr, range_len) in &plan.ranges {
+        let rel_start_u32 = range_addr
+            .checked_sub(address)
+            .ok_or_else(|| format!("Planned range 0x{range_addr:08X} precedes base 0x{address:08X}"))?;
+        let rel_start = usize::try_from(rel_start_u32)
+            .map_err(|_| "Flash range offset exceeds usize".to_string())?;
+        let rel_end = rel_start
+            .checked_add(range_len)
+            .ok_or_else(|| "Flash range slice overflow".to_string())?;
+        let slice = prepared.get(rel_start..rel_end).ok_or_else(|| {
+            format!("Planned range 0x{range_addr:08X}+{range_len} out of prepared ROM bounds")
+        })?;
+        write_payload.extend_from_slice(slice);
+    }
+
+    let flashed_sha256 = compute_hashes(&prepared).sha256;
+    let backup_vault_file = if !is_mock {
+        if let (Some(vault_dir), Some(stock)) =
+            (state.backup_vault_dir(), s.stock_backup_bytes.as_ref())
+        {
+            let saved = RecoveryJournalManager::save_unique_backup_to_vault(
+                &vault_dir,
+                &format!("pre_flash_stock_0x{address:06X}"),
+                stock,
+            )?;
+            saved
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(ToString::to_string)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let journal_path = state.recovery_journal_path();
+    {
+        let ecm_id = ext_policy
+            .ecm_profile_id
+            .clone()
+            .unwrap_or_else(|| format!("ecu@0x{address:06X}"));
+        let mut mgr = RecoveryJournalManager::new(&ecm_id, &prepared);
         let ts = now_epoch_secs();
         mgr.record_sector_erase_start(0, ts);
+        if let Some(ref jp) = journal_path {
+            mgr.save_to_path(jp)?;
+        }
         s.recovery_journal = Some(mgr);
     }
 
+    let exec_opts = FlashExecutionOptions {
+        verify_blank_after_erase: !is_mock && !ext_policy.skip_blank_erase,
+        erased_byte: 0xFF,
+        preserve_kernel_on_post_erase_abort: !is_mock,
+    };
+
     let outcome = {
         let bench = s.bench.as_mut().ok_or("No flash device attached")?;
-        let plan = FlashPlan::full(address, prepared.len());
-        let result = engine_flash_ecu_with_progress(
+        let result = flash_ecu_with_options_and_progress(
             &mut *bench.device,
             &mut *bench.session,
             &plan,
-            &prepared,
+            &write_payload,
             block_size,
+            &exec_opts,
             |stage, done, needed, blocks| {
                 on_stage(PreparedFlashPhase::Transfer(stage), done, needed, blocks);
             },
@@ -382,6 +629,11 @@ where
             } else {
                 "FlashCompleted".to_string()
             };
+            if res.verified {
+                if let Some(ref jp) = journal_path {
+                    let _ = RecoveryJournalManager::remove_at_path(jp);
+                }
+            }
             s.last_flash_audit = Some(FlashAuditReport {
                 voltage_mv,
                 checksum_families,
@@ -390,6 +642,9 @@ where
                 pre_repair_sha256,
                 flashed_sha256,
                 journal_stage: stage_label,
+                backup_vault_file,
+                differential_sectors_written,
+                expected_vin_verified,
             });
             Ok((
                 FlashResultPayload {
@@ -403,6 +658,9 @@ where
         Err(e) => {
             let stage_label = if let Some(ref mut mgr) = s.recovery_journal {
                 mgr.checkpoint.stage = JournalStage::InterruptedAbnormally;
+                if let Some(ref jp) = journal_path {
+                    let _ = mgr.save_to_path(jp);
+                }
                 journal_stage_label(mgr.checkpoint.stage).to_string()
             } else {
                 "InterruptedAbnormally".to_string()
@@ -415,6 +673,9 @@ where
                 pre_repair_sha256,
                 flashed_sha256,
                 journal_stage: stage_label,
+                backup_vault_file,
+                differential_sectors_written,
+                expected_vin_verified,
             });
             Err(e.to_string())
         }
@@ -471,6 +732,90 @@ pub fn get_experimental_write_unlock_inner(state: &FlashEngineState) -> bool {
 
 pub fn set_experimental_write_unlock_inner(enabled: bool, state: &FlashEngineState) -> bool {
     state.set_experimental_write_unlocked(enabled)
+}
+
+pub fn confirm_flash_extended_policy_inner(
+    policy: FlashExtendedPolicy,
+    state: &FlashEngineState,
+) -> Result<(), String> {
+    let mut s = lock_or_err(&state.session, "flash_session")?;
+    if s.bench.is_none() {
+        return Err("No flash device attached".to_string());
+    }
+    s.extended_policy = policy;
+    Ok(())
+}
+
+pub fn get_flash_recovery_status_inner(
+    state: &FlashEngineState,
+    app_state: &AppState,
+) -> Result<FlashRecoveryStatusPayload, String> {
+    let journal_path = state.recovery_journal_path();
+    let vault_dir = state.backup_vault_dir();
+    let mut corrupt_journal_error: Option<String> = None;
+    let mut disk_journal: Option<RecoveryJournalSnapshot> = None;
+    if let Some(ref jp) = journal_path {
+        match RecoveryJournalManager::load_from_path(jp, None) {
+            Ok(Some(mgr)) => {
+                disk_journal = Some(RecoveryJournalSnapshot {
+                    target_ecm_id: mgr.checkpoint.target_ecm_id,
+                    target_rom_crc32: mgr.checkpoint.target_rom_crc32,
+                    total_rom_size: mgr.checkpoint.total_rom_size,
+                    active_sector_index: mgr.checkpoint.active_sector_index,
+                    bytes_written: mgr.checkpoint.bytes_written,
+                    stage: journal_stage_label(mgr.checkpoint.stage).to_string(),
+                });
+            }
+            Ok(None) => {}
+            Err(err) => {
+                corrupt_journal_error = Some(err);
+            }
+        }
+    }
+
+    let vault_count = vault_dir
+        .as_ref()
+        .and_then(|d| std::fs::read_dir(d).ok())
+        .map(|rd| {
+            rd.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("bin"))
+                .count()
+        })
+        .unwrap_or(0);
+
+    let mem_snapshot = state.recovery_journal_snapshot().filter(|j| {
+        matches!(
+            j.stage.as_str(),
+            "ErasingSectors" | "WritingBlocks" | "InterruptedAbnormally"
+        )
+    });
+    let journal = disk_journal.or(mem_snapshot);
+    let has_active_recovery = corrupt_journal_error.is_some()
+        || journal.as_ref().is_some_and(|j| {
+            matches!(
+                j.stage.as_str(),
+                "ErasingSectors" | "WritingBlocks" | "InterruptedAbnormally"
+            )
+        });
+
+    Ok(FlashRecoveryStatusPayload {
+        has_active_recovery,
+        corrupt_journal_error,
+        journal,
+        backup_vault_path: vault_dir.map(|p| p.display().to_string()),
+        backup_vault_count: vault_count,
+        telemetry_bus_active: app_state.telemetry.is_bus_active(),
+        flash_in_progress: state.is_flash_in_progress(),
+    })
+}
+
+pub fn clear_flash_recovery_journal_inner(state: &FlashEngineState) -> Result<(), String> {
+    if let Some(ref jp) = state.recovery_journal_path() {
+        RecoveryJournalManager::remove_at_path(jp)?;
+    }
+    let mut s = lock_or_err(&state.session, "flash_session")?;
+    s.recovery_journal = None;
+    Ok(())
 }
 
 pub fn get_bus_flight_log_inner(limit: Option<usize>, state: &FlashEngineState) -> Vec<BusFrameRecord> {

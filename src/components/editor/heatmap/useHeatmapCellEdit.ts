@@ -1,4 +1,5 @@
 import React, { useCallback } from 'react';
+import { dtypeNumericBounds } from '../../../lib/equationEval';
 import { isAxisRomEditable } from '../../../lib/matrixRom';
 import type { AxisDef, DType, ValueLookupTableDef } from '../../../types/kivi';
 import type { CellDisplayMode } from '../HeatmapTable';
@@ -141,6 +142,14 @@ export function useHeatmapCellEdit({
         rawVal = Number.parseFloat(trimmed);
       }
       if (Number.isFinite(rawVal)) {
+        const bounds = dtype ? dtypeNumericBounds(dtype) : null;
+        if (bounds && (rawVal < bounds.min || rawVal > bounds.max)) {
+          showToast(
+            `Raw value ${rawVal} is outside ${(dtype ?? 'value').toUpperCase()} range [${bounds.min}, ${bounds.max}]. ROM was not modified.`
+          );
+          setEditingCell(null);
+          return;
+        }
         runWithSyncConfirmation(() => {
           try {
             observeWriteOutcome(

@@ -105,9 +105,5 @@ pub fn build_read_frame(address: u32, length: u8) -> Vec<u8> {
 /// The `0x94` terminator follows the marker in the pushed immediate
 /// `68 50 47 4d 94`, so it is part of the frame rather than a checksum of it.
 pub fn build_bootloader_entry() -> Vec<u8> {
-    let mut f = Vec::with_capacity(8);
-    f.extend_from_slice(&[0x7D, 0x08, 0x01, 0x02]);
-    f.extend_from_slice(b"PGM");
-    f.push(0x94);
-    f
+    crate::honda_kline::HONDA_PGM_BOOT_FRAME.to_vec()
 }

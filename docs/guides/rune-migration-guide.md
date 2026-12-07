@@ -20,7 +20,7 @@ Semua crate di bawah ini **tidak bergantung pada Tauri atau browser** dan dapat 
 
 1. `crates/kivi-core` (`3.668` baris): `MemoryMap`, `UndoHistory`, decoding `u8..i32`/`f32` LE/BE, affine scaling, hashing (`sha2`, `md-5`, `sha1`), `ingest`.
 2. `crates/kivi-defs` (`15.707` baris): parser/exporter `.xdf` (termasuk `INCLUDE`, `MERGE`, `SYNCGROUP`, `XDFLOOKUPTABLE`, `XDFPATCH`), `.a2l`, DAMOS, `.kp`, `.ini`, `.adx`, bulk edit, AST bitwise.
-3. `crates/kivi-checksum` (`13.967` baris): `55` engine OEM (`26 Full`, `16 Partial`, `13 Experimental`), `multi_ecu`, `xdf_checksum`, `custom_plugin`, `external_dll`.
+3. `crates/kivi-checksum` (`13.967` baris): `56` engine OEM (`25 Full`, `17 Partial`, `14 Experimental`), `multi_ecu`, `xdf_checksum`, `custom_plugin`, `external_dll`.
 4. `crates/kivi-scanner` (`54.561` baris): `Blind Auto V3`, `blind_v2`, `code_xref` Mini-Ghidra priors, `ecu_fingerprint`, `dtc_table_scan`, `limiter_scan`, `rule_distiller`.
 5. `crates/kivi-diff` (`743` baris): binary diff beralamat (*address-gated diff*) antar ROM.
 6. `crates/kivi-formats` (`3.172` baris): `.vbf`, `.sgo`/`.frf`/`.odx`, `.ols`, Intel HEX, Motorola S19, `bmw_spdaten`, `gm_e92_rle`, `phf`, `bcb`.

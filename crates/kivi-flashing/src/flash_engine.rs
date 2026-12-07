@@ -72,7 +72,8 @@ impl FlashPlan {
             .fold(0usize, |acc, (_, l)| acc.saturating_add(*l))
     }
 
-    fn checked_total_bytes(&self) -> Result<usize, FlashError> {
+    /// Checked total bytes across all planned ranges, failing on `usize` overflow.
+    pub fn checked_total_bytes(&self) -> Result<usize, FlashError> {
         self.ranges
             .iter()
             .try_fold(0usize, |acc, (_, l)| acc.checked_add(*l))
@@ -195,6 +196,46 @@ impl<'a, S: KernelSession + ?Sized> CleanupGuard<'a, S> {
         self.armed = false;
         self.session.cleanup()
     }
+
+    /// Disarm automatic cleanup (used when preserving an interrupted RAM kernel
+    /// after flash erase for live recovery re-attach).
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+/// Returns `true` when `old` NOR flash can be programmed to `wanted` without a sector erase
+/// (every bit changing from `old` to `wanted` only transitions `1 -> 0`, never `0 -> 1`).
+pub fn can_program_nor_without_erase(old: &[u8], wanted: &[u8]) -> bool {
+    old.len() == wanted.len() && old.iter().zip(wanted).all(|(&o, &w)| (w & !o) == 0)
+}
+
+/// Returns `true` when every byte in `bytes` equals the erased flash fill byte (typically `0xFF`).
+pub fn is_erased_blank(bytes: &[u8], erased_byte: u8) -> bool {
+    bytes.iter().all(|&b| b == erased_byte)
+}
+
+/// Execution policy flags for [`flash_ecu_with_options_and_progress`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FlashExecutionOptions {
+    /// Verify via readback that erased sectors are blank before writing (protects Melco/NOR flash
+    /// from silent erase no-op hardware quirks).
+    pub verify_blank_after_erase: bool,
+    /// Expected fill byte after flash erase (default `0xFF`).
+    pub erased_byte: u8,
+    /// Preserve the active RAM kernel session when an abort/error happens after sector erase,
+    /// avoiding a blind `ECU_RESET` into a half-erased flash image.
+    pub preserve_kernel_on_post_erase_abort: bool,
+}
+
+impl FlashExecutionOptions {
+    pub fn strict_default() -> Self {
+        Self {
+            verify_blank_after_erase: false,
+            erased_byte: 0xFF,
+            preserve_kernel_on_post_erase_abort: false,
+        }
+    }
 }
 
 impl<S: KernelSession + ?Sized> Drop for CleanupGuard<'_, S> {
@@ -296,11 +337,37 @@ where
 /// All length validation happens **before** the kernel is started, so a
 /// mismatched image never touches the ECU.
 pub fn flash_ecu_with_progress<D, S, F>(
+    device: &mut D,
+    session: &mut S,
+    plan: &FlashPlan,
+    image: &[u8],
+    block_size: usize,
+    on_progress: F,
+) -> Result<FlashOutcome, FlashError>
+where
+    D: Device + ?Sized,
+    S: KernelSession + ?Sized,
+    F: FnMut(FlashTransferStage, usize, usize, usize),
+{
+    flash_ecu_with_options_and_progress(
+        device,
+        session,
+        plan,
+        image,
+        block_size,
+        &FlashExecutionOptions::strict_default(),
+        on_progress,
+    )
+}
+
+/// Write `image` to the ECU according to `plan` and [`FlashExecutionOptions`], then verify.
+pub fn flash_ecu_with_options_and_progress<D, S, F>(
     _device: &mut D,
     session: &mut S,
     plan: &FlashPlan,
     image: &[u8],
     block_size: usize,
+    options: &FlashExecutionOptions,
     mut on_progress: F,
 ) -> Result<FlashOutcome, FlashError>
 where
@@ -358,27 +425,74 @@ where
 
     let mut blocks_written = 0usize;
     let mut cursor = 0usize;
+    let mut erased_any = false;
     for &(range_addr, range_len) in &plan.ranges {
         on_progress(FlashTransferStage::Erasing, cursor, needed, blocks_written);
-        guard.session.erase_range(range_addr, range_len)?;
-        let mut offset = 0usize;
-        while offset < range_len {
-            let want = (range_len - offset).min(block_size);
-            let chunk = &image[cursor + offset..cursor + offset + want];
-            let write_addr = range_addr
-                .checked_add(u32::try_from(offset).map_err(|_| FlashError::AddressOverflow)?)
-                .ok_or(FlashError::AddressOverflow)?;
-            guard.session.write_range(write_addr, chunk)?;
-            blocks_written += 1;
-            offset += want;
-            on_progress(
-                FlashTransferStage::Writing,
-                cursor + offset,
-                needed,
-                blocks_written,
-            );
+        if let Err(e) = guard.session.erase_range(range_addr, range_len) {
+            if erased_any && options.preserve_kernel_on_post_erase_abort {
+                guard.disarm();
+            }
+            return Err(e.into());
+        }
+        erased_any = true;
+        if options.verify_blank_after_erase {
+            let probe_len = range_len.min(block_size.max(1));
+            match guard.session.read_memory_block(range_addr, probe_len) {
+                Ok(sample) if !is_erased_blank(&sample, options.erased_byte) => {
+                    if options.preserve_kernel_on_post_erase_abort {
+                        guard.disarm();
+                    }
+                    return Err(FlashError::Kernel(KernelError::Protocol(format!(
+                        "Post-erase blank verification failed @0x{range_addr:08X} (expected 0x{:02X})",
+                        options.erased_byte
+                    ))));
+                }
+                // Many OEM UDS bootloaders forbid 0x23 ReadMemoryByAddress inside 0x10 0x02 Programming
+                // Session (NRC 0x11 / 0x7F); never abort an already-erased ECU right before writing.
+                Err(KernelError::NegativeResponse(0x11 | 0x7F)) => {}
+                Err(e) => {
+                    if options.preserve_kernel_on_post_erase_abort {
+                        guard.disarm();
+                    }
+                    return Err(e.into());
+                }
+                Ok(_) => {}
+            }
+        }
+        let range_slice = &image[cursor..cursor + range_len];
+        let base_blocks = blocks_written;
+        let write_res = guard.session.write_logical_range(
+            range_addr,
+            range_slice,
+            block_size,
+            &mut |done_in_range, blocks_in_range| {
+                on_progress(
+                    FlashTransferStage::Writing,
+                    cursor + done_in_range,
+                    needed,
+                    base_blocks + blocks_in_range,
+                );
+            },
+        );
+        match write_res {
+            Ok(written_blocks) => {
+                blocks_written += written_blocks;
+            }
+            Err(e) => {
+                if options.preserve_kernel_on_post_erase_abort {
+                    guard.disarm();
+                }
+                return Err(e.into());
+            }
         }
         cursor += range_len;
+    }
+
+    if let Err(e) = guard.session.finalize_write() {
+        if erased_any && options.preserve_kernel_on_post_erase_abort {
+            guard.disarm();
+        }
+        return Err(e.into());
     }
 
     // Verify each range against what the ECU now holds.
@@ -387,19 +501,32 @@ where
     for &(range_addr, range_len) in &plan.ranges {
         on_progress(FlashTransferStage::Verifying, cursor, needed, blocks_written);
         let expected = &image[cursor..cursor + range_len];
-        let mismatches = guard.session.compare_image(range_addr, expected)?;
+        let mismatches = match guard.session.compare_image(range_addr, expected) {
+            Ok(m) => m,
+            Err(e) => {
+                if erased_any && options.preserve_kernel_on_post_erase_abort {
+                    guard.disarm();
+                }
+                return Err(e.into());
+            }
+        };
         total_mismatches += mismatches.len();
         cursor += range_len;
         on_progress(FlashTransferStage::Verifying, cursor, needed, blocks_written);
     }
 
-    guard.cleanup_now()?;
-
     if total_mismatches > 0 {
+        if erased_any && options.preserve_kernel_on_post_erase_abort {
+            guard.disarm();
+        } else {
+            guard.cleanup_now()?;
+        }
         return Err(FlashError::VerificationFailed {
             mismatch_count: total_mismatches,
         });
     }
+
+    guard.cleanup_now()?;
 
     Ok(FlashOutcome {
         verified: true,

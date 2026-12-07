@@ -4,7 +4,9 @@ use super::resolve_cell_ref;
 use super::rom_eval::{eval_linked_map_cell, resolve_math_vars_for_cell, rom_reader_callback};
 use kivi_core::memory_map::MemoryMap;
 use kivi_defs::ast::EvalContext;
-use kivi_defs::expr::{evaluate_scaling_with_context, invert_scaling_for_dtype, resolve_cell_equation};
+use kivi_defs::expr::{
+    evaluate_scaling_with_context, invert_scaling_for_dtype_strict, resolve_cell_equation,
+};
 use kivi_defs::model::{checked_cell_byte_offset, MapDef};
 use serde::{Deserialize, Serialize};
 
@@ -386,7 +388,7 @@ pub(crate) fn plan_cell_write_with_context(
         rom_reader: Some(&rom_reader),
         that_reader: Some(&that_reader),
     };
-    let raw = invert_scaling_for_dtype(eq, scaled, map_def.dtype, Some(&ctx))
+    let raw = invert_scaling_for_dtype_strict(eq, scaled, map_def.dtype, Some(&ctx))
         .map_err(|e| e.to_string())?;
     Ok((off, raw))
 }
@@ -449,7 +451,7 @@ pub(crate) fn plan_matrix_writes(
                 rom_reader: Some(&rom_reader),
                 that_reader: Some(&that_reader),
             };
-            let raw = invert_scaling_for_dtype(eq, scaled, map_def.dtype, Some(&ctx))
+            let raw = invert_scaling_for_dtype_strict(eq, scaled, map_def.dtype, Some(&ctx))
                 .map_err(|e| e.to_string())?;
             planned.push((off, raw));
         }

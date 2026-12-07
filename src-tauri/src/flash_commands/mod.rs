@@ -29,17 +29,19 @@ pub use drivers::{
 };
 pub(crate) use ops::flash_ecu_prepared_inner_with_progress;
 pub use ops::{
-    clear_bus_flight_log_inner, confirm_flash_safety_context_inner, dump_ecu_inner,
+    clear_bus_flight_log_inner, clear_flash_recovery_journal_inner,
+    confirm_flash_extended_policy_inner, confirm_flash_safety_context_inner, dump_ecu_inner,
     dump_ecu_inner_with_progress, dump_ecu_uds23_inner, dump_ecu_uds23_inner_with_progress,
     export_bus_flight_log_asc_inner, export_bus_flight_log_jsonl_inner, flash_ecu_inner,
     get_bus_flight_log_inner, get_experimental_write_unlock_inner,
-    set_experimental_write_unlock_inner,
+    get_flash_recovery_status_inner, set_experimental_write_unlock_inner,
 };
 pub use state::FlashEngineState;
 pub use types::{
     describe_transport, AutoConnectOutcome, DiscoveredDriver, DumpAuditReport, DumpResultPayload,
-    FlashAuditReport, FlashDeviceDescriptor, FlashResultPayload, RecoveryJournalSnapshot,
-    SafetyContext, SerialPortRow, SessionProtocolChoice, TransportChoice, UdsDumpPayload,
+    FlashAuditReport, FlashDeviceDescriptor, FlashExtendedPolicy, FlashRecoveryStatusPayload,
+    FlashResultPayload, RecoveryJournalSnapshot, SafetyContext, SerialPortRow,
+    SessionProtocolChoice, TransportChoice, UdsDumpPayload,
 };
 
 use crate::commands::AppState;
@@ -171,6 +173,12 @@ pub fn guard_physical_flash_against_simulator(app_state: &AppState) -> Result<()
                 .to_string(),
         );
     }
+    if app_state.telemetry.is_bus_active() {
+        return Err(
+            "Live telemetry polling is active on the vehicle bus; disconnect telemetry streaming before physical ECU read/flash operations"
+                .to_string(),
+        );
+    }
     Ok(())
 }
 
@@ -217,6 +225,13 @@ pub fn confirm_flash_safety_context(
     stock_written_first: bool,
     expected_rom_size: Option<usize>,
     checksum_correction_enabled: Option<bool>,
+    allow_unreadable_voltage: Option<bool>,
+    allow_unrecognized_checksum: Option<bool>,
+    allow_partial_checksum: Option<bool>,
+    expected_vin: Option<String>,
+    prefer_differential: Option<bool>,
+    skip_blank_erase: Option<bool>,
+    ecm_profile_id: Option<String>,
     state: State<'_, FlashEngineState>,
 ) -> Result<(), String> {
     confirm_flash_safety_context_inner(
@@ -224,6 +239,18 @@ pub fn confirm_flash_safety_context(
         stock_written_first,
         expected_rom_size,
         checksum_correction_enabled,
+        &state,
+    )?;
+    confirm_flash_extended_policy_inner(
+        FlashExtendedPolicy {
+            allow_unreadable_voltage: allow_unreadable_voltage.unwrap_or(false),
+            allow_unrecognized_checksum: allow_unrecognized_checksum.unwrap_or(false),
+            allow_partial_checksum: allow_partial_checksum.unwrap_or(false),
+            expected_vin: expected_vin.filter(|v| !v.trim().is_empty()),
+            prefer_differential: prefer_differential.unwrap_or(false),
+            skip_blank_erase: skip_blank_erase.unwrap_or(false),
+            ecm_profile_id: ecm_profile_id.filter(|v| !v.trim().is_empty()),
+        },
         &state,
     )
 }
@@ -283,4 +310,17 @@ pub fn export_bus_flight_log_jsonl(state: State<'_, FlashEngineState>) -> String
 #[tauri::command]
 pub fn clear_bus_flight_log(state: State<'_, FlashEngineState>) -> usize {
     clear_bus_flight_log_inner(&state)
+}
+
+#[tauri::command]
+pub fn get_flash_recovery_status(
+    state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
+) -> Result<FlashRecoveryStatusPayload, String> {
+    get_flash_recovery_status_inner(&state, &app_state)
+}
+
+#[tauri::command]
+pub fn clear_flash_recovery_journal(state: State<'_, FlashEngineState>) -> Result<(), String> {
+    clear_flash_recovery_journal_inner(&state)
 }

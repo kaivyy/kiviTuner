@@ -146,6 +146,8 @@ pub fn configure_flash_session_inner(
     };
 
     let mut guard = lock_or_err(&flash_state.session, "flash_session")?;
+    let prev_tx = guard.effective_tx_can_id();
+    let prev_rx = guard.configured_rx_can_id;
     let bench = guard.bench.as_mut().ok_or("No flash device attached")?;
     let shared = bench.shared.clone().ok_or_else(|| {
         "Session protocol switching requires a hardware transport attached via attach_*".to_string()
@@ -153,6 +155,7 @@ pub fn configure_flash_session_inner(
     let sz = image_size.max(1024);
 
     let mut selected_seed_key_algo = None;
+    let mut updated_can_ids: Option<(u32, Option<u32>)> = None;
     let new_session: Box<dyn KernelSession + Send> = match protocol {
         SessionProtocolChoice::UdsStandard {
             tx_can_id,
@@ -160,9 +163,18 @@ pub fn configure_flash_session_inner(
             seed_key_param,
             security_level,
         } => {
-            let mut s = UdsHardwareKernelSession::new(shared, sz);
-            if let Some(id) = tx_can_id {
-                s = s.with_tx_can_id(id);
+            let eff_tx = tx_can_id.unwrap_or(prev_tx);
+            let eff_rx = if tx_can_id.is_some() && tx_can_id != Some(prev_tx) {
+                Some(derive_elm_rx_can_id(eff_tx))
+            } else {
+                prev_rx
+            };
+            if tx_can_id.is_some() {
+                updated_can_ids = Some((eff_tx, eff_rx));
+            }
+            let mut s = UdsHardwareKernelSession::new(shared, sz).with_tx_can_id(eff_tx);
+            if let Some(rx) = eff_rx {
+                s = s.with_rx_can_id(rx);
             }
             if let Some(lvl) = security_level {
                 s = s.with_security_level(lvl);
@@ -210,21 +222,37 @@ pub fn configure_flash_session_inner(
             tx_can_id,
         } => {
             let parsed_arch = parse_kernel_arch(&arch)?;
+            let eff_tx = tx_can_id.unwrap_or(prev_tx);
+            let eff_rx = if tx_can_id.is_some() && tx_can_id != Some(prev_tx) {
+                Some(derive_elm_rx_can_id(eff_tx))
+            } else {
+                prev_rx
+            };
+            if tx_can_id.is_some() {
+                updated_can_ids = Some((eff_tx, eff_rx));
+            }
             let mut s = RamKernelHardwareSession::new(
                 shared,
                 parsed_arch,
                 ram_load_address,
                 kernel_payload,
                 sz,
-            );
-            if let Some(id) = tx_can_id {
-                s = s.with_tx_can_id(id);
+            )
+            .with_tx_can_id(eff_tx);
+            if let Some(rx) = eff_rx {
+                s = s.with_rx_can_id(rx);
             }
             Box::new(s)
         }
     };
 
     bench.session = new_session;
+    if let Some((eff_tx, eff_rx)) = updated_can_ids {
+        let resolved_rx = eff_rx.unwrap_or_else(|| derive_elm_rx_can_id(eff_tx));
+        let _ = bench.device.configure_can_ids(eff_tx, resolved_rx);
+        guard.configured_tx_can_id = Some(eff_tx);
+        guard.configured_rx_can_id = eff_rx;
+    }
     guard.selected_seed_key_algo = selected_seed_key_algo;
     Ok(())
 }
@@ -402,19 +430,43 @@ pub fn reconfigure_transport_protocol_inner(
     state: &FlashEngineState,
 ) -> Result<(), String> {
     let proto = parse_protocol_name(protocol)?;
-    state.with_attached_device(|dev| {
-        if let Some(no_cs) = kline_no_checksum {
-            dev.set_kline_no_checksum(no_cs);
+    let mut guard = lock_or_err(&state.session, "flash_session")?;
+    let default_tx = guard.effective_tx_can_id();
+    let prev_rx = guard.configured_rx_can_id;
+    let effective_tx = tx_can_id.unwrap_or(default_tx);
+    let effective_rx = rx_can_id.unwrap_or_else(|| {
+        if tx_can_id.is_none() {
+            prev_rx.unwrap_or_else(|| derive_elm_rx_can_id(effective_tx))
+        } else {
+            derive_elm_rx_can_id(effective_tx)
         }
-        let effective_tx = tx_can_id.unwrap_or(0x07E0);
-        let effective_rx = rx_can_id.unwrap_or_else(|| derive_elm_rx_can_id(effective_tx));
-        if tx_can_id.is_some() || rx_can_id.is_some() {
-            dev.configure_can_ids(effective_tx, effective_rx)
+    });
+    let update_can = tx_can_id.is_some() || rx_can_id.is_some();
+    {
+        let bench = guard.bench.as_mut().ok_or("No flash/OBD device attached")?;
+        if let Some(no_cs) = kline_no_checksum {
+            bench.device.set_kline_no_checksum(no_cs);
+        }
+        if update_can {
+            bench
+                .device
+                .configure_can_ids(effective_tx, effective_rx)
                 .map_err(|e| e.to_string())?;
         }
-        let _ = dev.disconnect();
-        dev.connect(proto, baud_rate).map_err(|e| e.to_string())
-    })
+        let _ = bench.device.disconnect();
+        bench
+            .device
+            .connect(proto, baud_rate)
+            .map_err(|e| e.to_string())?;
+        if update_can {
+            bench.session.set_can_ids(effective_tx, Some(effective_rx));
+        }
+    }
+    if update_can {
+        guard.configured_tx_can_id = Some(effective_tx);
+        guard.configured_rx_can_id = Some(effective_rx);
+    }
+    Ok(())
 }
 
 /// Attach an ISO 13400 DoIP gateway over TCP (`host:13400`).

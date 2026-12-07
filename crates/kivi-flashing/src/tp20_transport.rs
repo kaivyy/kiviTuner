@@ -9,6 +9,12 @@
 /// Broadcast CAN ID for TP 2.0 dynamic channel establishment.
 pub const TP20_BROADCAST_CAN_ID: u32 = 0x200;
 
+/// Field-tested TP 2.0 periodic keepalive (`0xA3` Connection Test) interval in ms.
+pub const TP20_KEEPALIVE_INTERVAL_MS: u64 = 900;
+
+/// Mandatory ECU settle delay after `0xA8` channel disconnect before a new `0x200` setup.
+pub const TP20_DISCONNECT_SETTLE_MS: u64 = 60;
+
 /// Timing multipliers in milliseconds for TP 2.0 timing byte decoding.
 pub const TIMING_MULTIPLIERS_MS: [f64; 4] = [0.1, 1.0, 10.0, 100.0];
 
@@ -91,6 +97,30 @@ impl VagTp20Protocol {
         [0xA0, block_size, 0x8A, 0xFF, 0x32, 0xFF]
     }
 
+    /// Parse Channel Parameters Response (`0xA1` opcode) into [`Tp20ChannelParameters`].
+    pub fn parse_channel_parameters_response(
+        resp: &[u8],
+    ) -> Result<Tp20ChannelParameters, &'static str> {
+        if resp.len() < 6 || resp[0] != 0xA1 {
+            return Err("Invalid TP 2.0 channel parameters response or opcode not 0xA1");
+        }
+        Ok(Tp20ChannelParameters {
+            block_size: resp[1],
+            t1_timeout_ms: Self::decode_timing_byte_ms(resp[2]),
+            t3_timing_ms: Self::decode_timing_byte_ms(resp[4]),
+        })
+    }
+
+    /// Build TP 2.0 Channel Keepalive / Connection Test (`0xA3`) frame.
+    pub fn build_channel_keepalive() -> [u8; 1] {
+        [0xA3]
+    }
+
+    /// Build TP 2.0 Channel Disconnect (`0xA8`) frame.
+    pub fn build_channel_disconnect() -> [u8; 1] {
+        [0xA8]
+    }
+
     /// Build Acknowledgment (ACK) frame for a received sequence number.
     /// Format: `0xB0 | ((received_seq + 1) & 0x0F)`.
     pub fn build_ack_frame(received_sequence: u8) -> [u8; 1] {
@@ -149,5 +179,26 @@ impl VagTp20Protocol {
         }
 
         frames
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tp20_keepalive_disconnect_and_parameter_response_roundtrip() {
+        assert_eq!(TP20_KEEPALIVE_INTERVAL_MS, 900);
+        assert_eq!(TP20_DISCONNECT_SETTLE_MS, 60);
+        assert_eq!(VagTp20Protocol::build_channel_keepalive(), [0xA3]);
+        assert_eq!(VagTp20Protocol::build_channel_disconnect(), [0xA8]);
+        let params = VagTp20Protocol::parse_channel_parameters_response(&[
+            0xA1, 0x0F, 0x8A, 0xFF, 0x32, 0xFF,
+        ])
+        .unwrap();
+        assert_eq!(params.block_size, 15);
+        assert!((params.t1_timeout_ms - 100.0).abs() < 0.01);
+        assert!((params.t3_timing_ms - 5.0).abs() < 0.01);
+        assert!(VagTp20Protocol::parse_channel_parameters_response(&[0xA3]).is_err());
     }
 }

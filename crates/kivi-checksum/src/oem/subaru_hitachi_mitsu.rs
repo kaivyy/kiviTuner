@@ -689,3 +689,96 @@ pub fn repair_subaru_denso_auto(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumRepor
         .ok_or_else(|| "Subaru Denso post-repair verify failed".to_string())?;
     Ok((out, rep))
 }
+
+// ===========================================================================
+// 5. Subaru Hitachi RH850 (4 MiB, LE16 word sum -> 0x5AA5, balance @0x3EFF7E)
+// ===========================================================================
+
+const SUBARU_RH850_LEN: usize = 0x40_0000;
+const SUBARU_RH850_BALANCE_OFF: usize = 0x3EFF7E;
+const SUBARU_RH850_TARGET: u16 = 0x5AA5;
+
+pub fn verify_hitachi_rh850(rom: &[u8]) -> Result<OemChecksumReport, String> {
+    if rom.len() != SUBARU_RH850_LEN {
+        return Err("Subaru Hitachi RH850 requires 4 MiB ROM".to_string());
+    }
+    let (chunks, _) = rom.as_chunks::<2>();
+    let sum: u16 = chunks
+        .iter()
+        .fold(0u16, |acc, &c| acc.wrapping_add(u16::from_le_bytes(c)));
+    let bal = crate::oem::u16_le(rom, SUBARU_RH850_BALANCE_OFF);
+    let needed = bal.wrapping_add(SUBARU_RH850_TARGET.wrapping_sub(sum));
+    let ok = sum == SUBARU_RH850_TARGET;
+    Ok(OemChecksumReport {
+        algorithm_id: "subaru_hitachi_rh850".to_string(),
+        algorithm_name: "Subaru Hitachi RH850".to_string(),
+        family: "Subaru Hitachi".to_string(),
+        variant: "4 MiB (RH850)".to_string(),
+        blocks: vec![OemChecksumBlock {
+            label: "LE16 Word Sum Balance @0x3EFF7E -> 0x5AA5".to_string(),
+            start: 0,
+            end: SUBARU_RH850_LEN - 1,
+            store_offset: Some(SUBARU_RH850_BALANCE_OFF),
+            stored: Some(bal as u32),
+            computed: Some(needed as u32),
+            width_bits: 16,
+            correctable: true,
+            ok,
+            status: if ok { "ok" } else { "stale" }.to_string(),
+        }],
+        all_ok: ok,
+        notes: vec![
+            "4 MiB RH850 LE16 full-image sum to 0x5AA5 with compensation word at 0x3EFF7E.".to_string(),
+        ],
+        coverage: ChecksumCoverage::Experimental,
+        flasher_may_be_required: true,
+    })
+}
+
+/// Auto-detects valid 4 MiB Subaru Hitachi RH850 ROMs without triggering on uniform fill buffers.
+pub fn auto_detect_hitachi_rh850(rom: &[u8]) -> Option<OemChecksumReport> {
+    if rom.len() != SUBARU_RH850_LEN {
+        return None;
+    }
+    let first_word = crate::oem::u32_le(rom, 0);
+    let non_uniform = rom[..0x40]
+        .chunks_exact(4)
+        .any(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) != first_word);
+    if !non_uniform {
+        return None;
+    }
+    let rep = verify_hitachi_rh850(rom).ok()?;
+    if rep.all_ok {
+        Some(rep)
+    } else {
+        None
+    }
+}
+
+pub fn repair_hitachi_rh850(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport), String> {
+    let rep = verify_hitachi_rh850(rom)?;
+    let mut out = rom.to_vec();
+    if let Some(val) = rep.blocks[0].computed {
+        crate::oem::write_u16_le(&mut out, SUBARU_RH850_BALANCE_OFF, val as u16);
+    }
+    let after = verify_hitachi_rh850(&out)?;
+    Ok((out, after))
+}
+
+#[cfg(test)]
+mod rh850_tests {
+    use super::*;
+
+    #[test]
+    fn subaru_hitachi_rh850_verify_and_repair_roundtrip() {
+        let mut rom = vec![0xAAu8; SUBARU_RH850_LEN];
+        rom[0..4].copy_from_slice(&0x1234_5678u32.to_le_bytes());
+        rom[4..8].copy_from_slice(&0x9ABC_DEF0u32.to_le_bytes());
+
+        let pre = verify_hitachi_rh850(&rom).expect("verify_hitachi_rh850");
+        assert!(!pre.all_ok);
+        let (repaired, post) = repair_hitachi_rh850(&rom).expect("repair_hitachi_rh850");
+        assert!(post.all_ok);
+        assert!(auto_detect_hitachi_rh850(&repaired).is_some());
+    }
+}

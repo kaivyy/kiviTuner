@@ -133,9 +133,10 @@ pub fn verify_ms45(rom: &[u8]) -> Option<OemChecksumReport> {
         all_ok,
         notes: vec![
             "BMW MPC555 MS45/MS45.1 big-endian CRC-32/MPEG-2 descriptors (Boot/Program/Calibration).".to_string(),
+            "Boot/Program descriptors include external RSA-512 signatures preserved unmodified; flasher RSA bypass may be required.".to_string(),
         ],
-        coverage: ChecksumCoverage::Full,
-        flasher_may_be_required: false,
+        coverage: ChecksumCoverage::Partial,
+        flasher_may_be_required: true,
     })
 }
 

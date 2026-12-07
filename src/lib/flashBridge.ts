@@ -20,6 +20,7 @@ export interface DumpResultPayload {
   baseAddress: number;
   bytes: number[];
   blocksRead: number;
+  size?: number;
 }
 
 export interface FlashResultPayload {
@@ -381,6 +382,7 @@ export interface UdsDumpPayload {
   bytes: number[];
   blocksRead: number;
   pendingRetries: number;
+  size?: number;
 }
 
 export async function bridgeDumpEcuUds23(
@@ -458,6 +460,32 @@ export interface FlashSafetyContextInput {
   stockWrittenFirst: boolean;
   expectedRomSize?: number | null;
   checksumCorrectionEnabled?: boolean | null;
+  allowUnreadableVoltage?: boolean;
+  allowUnrecognizedChecksum?: boolean;
+  allowPartialChecksum?: boolean;
+  expectedVin?: string | null;
+  preferDifferential?: boolean;
+  skipBlankErase?: boolean;
+  ecmProfileId?: string | null;
+}
+
+export interface FlashRecoveryJournalDto {
+  target_ecm_id: string;
+  target_rom_crc32: number;
+  total_rom_size: number;
+  active_sector_index: number;
+  bytes_written: number;
+  stage: string;
+}
+
+export interface FlashRecoveryStatusPayload {
+  has_active_recovery: boolean;
+  corrupt_journal_error: string | null;
+  journal: FlashRecoveryJournalDto | null;
+  backup_vault_path: string | null;
+  backup_vault_count: number;
+  telemetry_bus_active: boolean;
+  flash_in_progress: boolean;
 }
 
 export async function bridgeConfirmFlashSafetyContext(
@@ -470,11 +498,29 @@ export async function bridgeConfirmFlashSafetyContext(
       stockWrittenFirst: input.stockWrittenFirst,
       expectedRomSize: input.expectedRomSize ?? null,
       checksumCorrectionEnabled: input.checksumCorrectionEnabled ?? null,
+      allowUnreadableVoltage: input.allowUnreadableVoltage ?? false,
+      allowUnrecognizedChecksum: input.allowUnrecognizedChecksum ?? false,
+      allowPartialChecksum: input.allowPartialChecksum ?? false,
+      expectedVin: input.expectedVin ?? null,
+      preferDifferential: input.preferDifferential ?? false,
+      skipBlankErase: input.skipBlankErase ?? false,
+      ecmProfileId: input.ecmProfileId ?? null,
     });
     return null;
   } catch (err) {
     return String(err);
   }
+}
+
+export async function bridgeGetFlashRecoveryStatus(): Promise<FlashRecoveryStatusPayload | null> {
+  if (!isDesktopApp()) return null;
+  return await invoke<FlashRecoveryStatusPayload>('get_flash_recovery_status');
+}
+
+export async function bridgeClearFlashRecoveryJournal(): Promise<boolean> {
+  if (!isDesktopApp()) return false;
+  await invoke<void>('clear_flash_recovery_journal');
+  return true;
 }
 
 export async function bridgeConfigureFlashSession(

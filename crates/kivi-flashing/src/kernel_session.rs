@@ -116,6 +116,48 @@ pub trait KernelSession {
     fn cleanup_count(&self) -> usize {
         0
     }
+    /// Whether this controller supports sector/range-selective erase (differential flashing).
+    ///
+    /// Full-chip-erase bootloaders (such as Honda K-Line) return `false` so a multi-range
+    /// differential flash never erases the whole chip and leaves unwritten gaps at `0xFF`.
+    fn supports_partial_sector_erase(&self) -> bool {
+        true
+    }
+    /// Update active physical CAN TX/RX arbitration IDs when reconfigured on the fly.
+    fn set_can_ids(&mut self, _tx_can_id: u32, _rx_can_id: Option<u32>) {}
+    /// Write one logical contiguous range `[address, address + data.len())`.
+    ///
+    /// Default implementation splits `data` into `preferred_block_size` chunks and forwards
+    /// each to [`KernelSession::write_range`]. Protocols that bind a single `0x34 RequestDownload`
+    /// and `0x37 RequestTransferExit` per logical block override this method.
+    fn write_logical_range(
+        &mut self,
+        address: u32,
+        data: &[u8],
+        preferred_block_size: usize,
+        on_chunk: &mut dyn FnMut(usize, usize),
+    ) -> Result<usize, KernelError> {
+        let step = preferred_block_size.max(1);
+        let mut offset = 0usize;
+        let mut blocks = 0usize;
+        while offset < data.len() {
+            let want = (data.len() - offset).min(step);
+            let off_u32 = u32::try_from(offset)
+                .map_err(|_| KernelError::Protocol("write offset overflows u32".to_string()))?;
+            let write_addr = address
+                .checked_add(off_u32)
+                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
+            self.write_range(write_addr, &data[offset..offset + want])?;
+            blocks += 1;
+            offset += want;
+            on_chunk(offset, blocks);
+        }
+        Ok(blocks)
+    }
+    /// Commit or verify programming dependencies after all logical blocks have been transferred.
+    fn finalize_write(&mut self) -> Result<(), KernelError> {
+        Ok(())
+    }
 }
 
 /// A deterministic kernel session for tests.
@@ -394,5 +436,23 @@ impl<T: KernelSession + ?Sized> KernelSession for Box<T> {
     }
     fn cleanup_count(&self) -> usize {
         (**self).cleanup_count()
+    }
+    fn supports_partial_sector_erase(&self) -> bool {
+        (**self).supports_partial_sector_erase()
+    }
+    fn set_can_ids(&mut self, tx_can_id: u32, rx_can_id: Option<u32>) {
+        (**self).set_can_ids(tx_can_id, rx_can_id);
+    }
+    fn write_logical_range(
+        &mut self,
+        address: u32,
+        data: &[u8],
+        preferred_block_size: usize,
+        on_chunk: &mut dyn FnMut(usize, usize),
+    ) -> Result<usize, KernelError> {
+        (**self).write_logical_range(address, data, preferred_block_size, on_chunk)
+    }
+    fn finalize_write(&mut self) -> Result<(), KernelError> {
+        (**self).finalize_write()
     }
 }

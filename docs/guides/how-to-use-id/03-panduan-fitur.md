@@ -95,11 +95,11 @@
 | `Auto-Scan` | Blind Auto V3 uncapped (`max_tables=None`) untuk ECU modern besar (2–8 MiB) |
 | `A2L / DAMOS / XDF` | Import file `.xdf`/`.a2l`/DAMOS/`.ols`/`.xml` (EcuFlash `<include>`, RomRaider `<ecus><ecu_struct>`, DQ250)/`.ini`/`.kp` (`0x83`/v1–v3; catatan: A2L & DAMOS berstatus baca-saja), merge definisi, XDF Include/Merge, ekspor `.xdf`/`.xml`/`.ini`/`.kp`/`.ols` (`.ols` khusus desktop), cek referensi sirkular, Batch Tools |
 | `Similar & Migration` | Mencari alamat peta yang berpindah (*migrated maps*) antar versi software ECU berbeda |
-| `Auto Checksums` | **`Auto-Detect Moto (10)`**, **`Auto-Detect All OEM (55)`**, **`Blind Checksum Sweep`**, diagnostik jujur (`PartialReadMissingDescriptors` / `UnsupportedFamily`), **External Checksum Plugins (PE32 statis / CLI JSON)**, **Bosch EDC17 TriCore CRC-32C**, **XDF `<XDFCHECKSUM>`**, & **Custom JSON Plugin** |
+| `Auto Checksums` | **`Auto-Detect Moto (10)`**, **`Auto-Detect All OEM (56)`**, **`Blind Checksum Sweep`**, diagnostik jujur (`PartialReadMissingDescriptors` / `UnsupportedFamily`), **External Checksum Plugins (PE32 statis / CLI JSON)**, **Bosch EDC17 TriCore CRC-32C**, **XDF `<XDFCHECKSUM>`**, & **Custom JSON Plugin** |
 | `Edit & Scaling` | Operasi matriks dan pemecah faktor/offset persamaan kalibrasi |
 | `ECU Tools` | Fingerprint & Rekonsiliasi Identitas ECU (`Confirmed`/`Tentative`/`Conflict`/`Unknown`) + Decoder VIN, **OEM Seed/Key Calculator** *(12 algoritma — offline only; `0/12` teruji ECU fisik)*, **Motorcycle Write-Boundary Guard**, Ekspor & **Inspeksi Segmen Sparse `.hex`/`.s19` (pengungkapan span & celah `0xFF`)**, **Verify EOF CRC32**, **BSL Multi-BIN Stacker (`.bsl`)**, **Partial-Read BIN Merger**, Stock Hash Registry Check, **Ostrich 2.0 EPROM Emulator**, dan **12-Domain Multi-ECU Capability Matrix** |
 
-![Tab Auto Checksums (55 OEM Engines)](assets/modal_workbench_checksums_1440x900_dark.png)
+![Tab Auto Checksums (56 OEM Engines)](assets/modal_workbench_checksums_1440x900_dark.png)
 
 > [!CAUTION]
 > **Status Validasi Seed-Key (`SecurityAccess`) — Belum Teruji di Hardware ECU Fisik (`0 / 12`):**
@@ -143,7 +143,7 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 
 - **ECU Live Telemetry (`Acquisition & ECU -> Telemetry Dashboard (20Hz)`):** Pantau RPM (`ARC`/`TRACK` cluster), TPS, MAP, AFR, Ignition Adv, Injector PW, BATT, ECT, IAT, Peak RPM, status MIL/Limp/Fault, grafik tren 100 frame terakhir, rekaman datalog (`F9` saat ECU terhubung, menyertakan metadata `# simulated: true|false` di CSV), **Z-Histogram** konsisten dari Rust (`compute_z_histogram`), ekspor `.csv`/`.xdl`, serta **Import CSV/XDL Playback** lengkap dengan tombol Play/Pause/Seek/Speed/Loop.
 - **Reference Super-Catalogue (`Connection & Session -> Reference Catalogue…`):** Katalog offline read-only dengan **15.752 entri** di 5 tab (`ECU Families`, `Vehicles`, `Memory Chips` + pencari kode Mfr/Dev JEDEC, `Flasher Capabilities`, `Reference Modules`; membutuhkan desktop app).
-- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.10** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
+- **AFR Auto-Tune Assistant (`Live Telemetry & Auto-Tune -> AFR Auto-Tune Assistant`):** Menghitung dan menampilkan statistik rekomendasi sel dari histori/playback AFR, tetapi pada **v0.1.11** tombol `Review & Apply` tetap **dibekukan secara keras (*Hard-Blocked*) di semua 6 compatibility grades** untuk mencegah modifikasi otomatis yang tidak terverifikasi.
 
 ---
 
@@ -174,4 +174,4 @@ Dibuka dari tombol **`Toolkit`** di kanan atas toolbar viewport (seluruh perhitu
 ## 15. Profil Opt-In Virtual Simulator vs Fitur Direncanakan (*Backend-Only*)
 
 - **Virtual ECU Simulator (`virtual_simulator` Opt-In Terisolasi):** Di `Telemetry Dashboard` / `Driver Profile`, pengguna desktop dapat memilih profil *opt-in* eksplisit **`virtual_simulator`** (`virtual_simulator`, `:dyno`, `:street`, `:low_battery`) untuk menguji gauge 20Hz dan histogram tanpa ECU fisik. Setiap frame simulasi ditandai `is_simulated: true` (header `# simulated: true` pada CSV), menampilkan banner peringatan kuning **`SIMULATED BENCH DATA — NO PHYSICAL ECU`**, serta **memblokir Read Flash / UDS `0x23` / Write Flash secara paksa** di Rust (`guard_physical_flash_against_simulator`) maupun React (`FlashPanel.tsx`).
-- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.10**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear) serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.
+- **Fitur Backend-Only / Direncanakan (*Post-Release*):** Beberapa mesin domain lanjutan di pustaka Rust belum diekspos ke GUI pada **v0.1.11**, meliputi kalkulator fisika lanjutan (`boost` PID, `stage2`, `multi_cylinder`, `supercar` VVT, `motorsport` boost-by-gear) serta protokol flashing fisik berisiko tinggi yang belum lolos uji hardware (`VAG TP 2.0`, `CAN-FD ISO 15765-2`, `ECU 4-Partition Cloning / TPROT`, `DBW Adaptations`). Seluruh item tersebut dinonaktifkan/tidak ditampilkan secara aman di GUI rilis ini.

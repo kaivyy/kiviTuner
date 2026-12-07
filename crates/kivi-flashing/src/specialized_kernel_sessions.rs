@@ -4,6 +4,7 @@
 //! Verified via loopback device tests against exact byte-level wire framing.
 //! Physical ECU execution requires bench hardware and stabilization checks.
 
+use crate::device::{rx_can_id_matches, DeviceError};
 use crate::hardware_kernel_session::SharedDevice;
 use crate::honda_kline::{
     HondaEcuType, HondaEcuVendor, HondaKLineSession, HondaProtocolFraming, ShindengenSeedKeyEngine,
@@ -12,6 +13,11 @@ use crate::j2534_types::{tx_flags, PassThruMsg, ProtocolId};
 use crate::kernel_session::{KernelError, KernelOperation, KernelSession, SessionPhase};
 use crate::ram_kernel::{KernelArchitecture, KernelCommandDispatcher, RamKernelSession};
 use crate::uds::uds_sid;
+use std::time::{Duration, Instant};
+
+const KLINE_DEFAULT_WAIT: Duration = Duration::from_secs(5);
+const KLINE_ERASE_WAIT: Duration = Duration::from_secs(15);
+const UDS_P2_STAR_WAIT: Duration = Duration::from_millis(5_500);
 
 // ===========================================================================
 // 1. Honda K-Line Kernel Session (Keihin H8C/M32R & Shindengen V850/RH850)
@@ -60,6 +66,14 @@ impl HondaKLineKernelSession {
     }
 
     fn exchange_frame(&mut self, frame: &[u8]) -> Result<Vec<u8>, KernelError> {
+        self.exchange_frame_with_timeout(frame, KLINE_DEFAULT_WAIT)
+    }
+
+    fn exchange_frame_with_timeout(
+        &mut self,
+        frame: &[u8],
+        wait_timeout: Duration,
+    ) -> Result<Vec<u8>, KernelError> {
         let mut dev = self
             .device
             .0
@@ -69,14 +83,38 @@ impl HondaKLineKernelSession {
         let msg = PassThruMsg::with_flags(proto, 0, frame.to_vec());
         dev.send(&msg).map_err(|_| KernelError::UploadRejected)?;
 
-        // K-Line is single-wire half-duplex: discard TX echo frames before accepting ECU reply.
-        for _ in 0..4 {
-            let reply = dev.receive().map_err(|_| KernelError::KernelDidNotStart)?;
+        // K-Line is single-wire half-duplex: discard TX echo frames and tolerate NRC 0x78 waits.
+        let deadline = Instant::now() + wait_timeout;
+        let mut pending = 0usize;
+        let mut non_pending_attempts = 0usize;
+        loop {
+            if Instant::now() >= deadline || non_pending_attempts >= 8 || pending > 64 {
+                return Err(KernelError::KernelDidNotStart);
+            }
+            let reply = match dev.receive() {
+                Ok(r) => r,
+                Err(DeviceError::Timeout) => {
+                    if !dev.is_mock() && Instant::now() < deadline {
+                        continue;
+                    }
+                    return Err(KernelError::KernelDidNotStart);
+                }
+                Err(_) => return Err(KernelError::KernelDidNotStart),
+            };
             if reply.data == frame {
+                non_pending_attempts += 1;
                 continue;
             }
             if !HondaProtocolFraming::verify_packet(&reply.data) {
                 return Err(KernelError::NegativeResponse(0x10));
+            }
+            if reply.data.len() >= 5 && reply.data[2] == 0x7F {
+                let nrc = reply.data[4];
+                if nrc == 0x78 {
+                    pending += 1;
+                    continue;
+                }
+                return Err(KernelError::NegativeResponse(nrc));
             }
             if reply.data.len() >= 4 && reply.data[2] == 0x7F {
                 let nrc = reply.data.get(4).copied().unwrap_or(0x10);
@@ -84,7 +122,6 @@ impl HondaKLineKernelSession {
             }
             return Ok(reply.data);
         }
-        Err(KernelError::KernelDidNotStart)
     }
 }
 
@@ -99,6 +136,10 @@ impl KernelSession for HondaKLineKernelSession {
 
     fn is_kernel_running(&self) -> bool {
         matches!(self.phase, SessionPhase::KernelRunning)
+    }
+
+    fn supports_partial_sector_erase(&self) -> bool {
+        false
     }
 
     fn start(&mut self, operation: KernelOperation) -> Result<(), KernelError> {
@@ -159,6 +200,11 @@ impl KernelSession for HondaKLineKernelSession {
                     .0
                     .lock()
                     .map_err(|_| KernelError::UploadRejected)?;
+                let is_mock = dev.is_mock();
+                if !is_mock {
+                    // Wait 50ms for the ECU UART to finish ACKing at 10,400 bps before switching to 62,500 bps.
+                    std::thread::sleep(Duration::from_millis(50));
+                }
                 let proto = dev.connected_protocol().unwrap_or(ProtocolId::Iso14230);
                 dev.disconnect().map_err(|_| KernelError::UploadRejected)?;
                 dev.connect(proto, 62_500)
@@ -245,7 +291,7 @@ impl KernelSession for HondaKLineKernelSession {
         }
         let _ = address;
         let cmd = self.honda.build_erase_command();
-        let _ = self.exchange_frame(&cmd)?;
+        let _ = self.exchange_frame_with_timeout(&cmd, KLINE_ERASE_WAIT)?;
         self.erased_full_chip = true;
         Ok(())
     }
@@ -311,6 +357,15 @@ impl KernelSession for HondaKLineKernelSession {
                 .unwrap_or(false);
             if let Err(e) = self.exchange_frame(&exit_cmd) {
                 if !is_mock {
+                    if self.honda.is_fast_baud_active {
+                        if let Ok(mut dev) = self.device.0.lock() {
+                            let proto = dev.connected_protocol().unwrap_or(ProtocolId::Iso14230);
+                            let _ = dev.disconnect();
+                            let _ = dev.connect(proto, 10_400);
+                        }
+                        self.honda.is_fast_baud_active = false;
+                        self.honda.current_baud = 10_400;
+                    }
                     self.phase = SessionPhase::RestoreFailed;
                     self.operation = None;
                     self.erased_full_chip = false;
@@ -319,6 +374,15 @@ impl KernelSession for HondaKLineKernelSession {
                     )));
                 }
             }
+        }
+        if self.honda.is_fast_baud_active {
+            if let Ok(mut dev) = self.device.0.lock() {
+                let proto = dev.connected_protocol().unwrap_or(ProtocolId::Iso14230);
+                let _ = dev.disconnect();
+                let _ = dev.connect(proto, 10_400);
+            }
+            self.honda.is_fast_baud_active = false;
+            self.honda.current_baud = 10_400;
         }
         self.erased_full_chip = false;
         self.phase = SessionPhase::Idle;
@@ -360,6 +424,7 @@ pub struct RamKernelHardwareSession {
     device: SharedDevice,
     ram: RamKernelSession,
     tx_can_id: u32,
+    rx_can_id: Option<u32>,
     image_size: usize,
     phase: SessionPhase,
     operation: Option<KernelOperation>,
@@ -378,6 +443,7 @@ impl RamKernelHardwareSession {
             device,
             ram: RamKernelSession::new(arch, ram_load_address, kernel_payload),
             tx_can_id: 0x07E0,
+            rx_can_id: None,
             image_size,
             phase: SessionPhase::Idle,
             operation: None,
@@ -387,6 +453,11 @@ impl RamKernelHardwareSession {
 
     pub fn with_tx_can_id(mut self, tx_can_id: u32) -> Self {
         self.tx_can_id = tx_can_id;
+        self
+    }
+
+    pub fn with_rx_can_id(mut self, rx_can_id: u32) -> Self {
+        self.rx_can_id = Some(rx_can_id);
         self
     }
 
@@ -404,19 +475,57 @@ impl RamKernelHardwareSession {
             wire.extend_from_slice(&self.tx_can_id.to_be_bytes());
         }
         wire.extend_from_slice(pdu);
-        let flags = if framed_can {
-            tx_flags::ISO15765_FRAME_PAD
-        } else {
-            0
-        };
+        let mut flags = 0u32;
+        if framed_can {
+            if proto.is_iso15765() {
+                flags |= tx_flags::ISO15765_FRAME_PAD;
+            }
+            if self.tx_can_id > 0x7FF {
+                flags |= tx_flags::CAN_29BIT_ID;
+            }
+        }
         let msg = PassThruMsg::with_flags(proto, flags, wire);
         dev.send(&msg).map_err(|_| KernelError::UploadRejected)?;
 
-        for _ in 0..64 {
-            let reply = dev.receive().map_err(|_| KernelError::KernelDidNotStart)?;
+        let deadline = Instant::now() + crate::hardware_kernel_session::TOTAL_REQUEST_TIMEOUT;
+        let mut pending = 0usize;
+        let mut stray = 0usize;
+        let mut last_pending_at: Option<Instant> = None;
+        loop {
+            if Instant::now() >= deadline {
+                return Err(KernelError::Protocol(format!(
+                    "RAM kernel request timed out after {}s",
+                    crate::hardware_kernel_session::TOTAL_REQUEST_TIMEOUT.as_secs()
+                )));
+            }
+            let reply = match dev.receive() {
+                Ok(msg) => msg,
+                Err(DeviceError::Timeout) => {
+                    if !dev.is_mock()
+                        && last_pending_at.is_some_and(|ts| ts.elapsed() < UDS_P2_STAR_WAIT)
+                    {
+                        continue;
+                    }
+                    return Err(KernelError::KernelDidNotStart);
+                }
+                Err(_) => return Err(KernelError::KernelDidNotStart),
+            };
             let body = if framed_can {
                 if reply.data.len() < 4 {
                     return Err(KernelError::KernelDidNotStart);
+                }
+                let reply_can_id = u32::from_be_bytes([
+                    reply.data[0],
+                    reply.data[1],
+                    reply.data[2],
+                    reply.data[3],
+                ]);
+                if !rx_can_id_matches(reply_can_id, self.tx_can_id, self.rx_can_id) {
+                    stray += 1;
+                    if stray > 512 {
+                        return Err(KernelError::KernelDidNotStart);
+                    }
+                    continue;
                 }
                 &reply.data[4..]
             } else {
@@ -427,13 +536,17 @@ impl RamKernelHardwareSession {
             }
             if body[0] == uds_sid::NEGATIVE_RESPONSE && body.len() >= 3 {
                 if body[2] == 0x78 {
+                    pending += 1;
+                    if pending > 256 {
+                        return Err(KernelError::KernelDidNotStart);
+                    }
+                    last_pending_at = Some(Instant::now());
                     continue;
                 }
                 return Err(KernelError::NegativeResponse(body[2]));
             }
             return Ok(body.to_vec());
         }
-        Err(KernelError::KernelDidNotStart)
     }
 
     fn send_kernel_cmd(&mut self, cmd: u8, address: u32, payload: &[u8]) -> Result<Vec<u8>, KernelError> {
@@ -459,6 +572,11 @@ impl KernelSession for RamKernelHardwareSession {
 
     fn is_kernel_running(&self) -> bool {
         matches!(self.phase, SessionPhase::KernelRunning)
+    }
+
+    fn set_can_ids(&mut self, tx_can_id: u32, rx_can_id: Option<u32>) {
+        self.tx_can_id = tx_can_id;
+        self.rx_can_id = rx_can_id;
     }
 
     fn start(&mut self, operation: KernelOperation) -> Result<(), KernelError> {
@@ -524,6 +642,11 @@ impl KernelSession for RamKernelHardwareSession {
             let read_addr = address
                 .checked_add(off_u32)
                 .ok_or_else(|| KernelError::Protocol("ram read address overflow".to_string()))?;
+            if read_addr > 0x00FF_FFFF {
+                return Err(KernelError::Protocol(format!(
+                    "RAM kernel 24-bit read command cannot address 0x{read_addr:08X}"
+                )));
+            }
             let cmd = self
                 .ram
                 .build_ram_read_block_command(read_addr, take as u16);
@@ -782,5 +905,57 @@ mod tests {
         sess.cleanup().unwrap();
         assert_eq!(sess.cleanup_count(), 1);
         assert!(!sess.is_kernel_running());
+    }
+
+    #[test]
+    fn honda_kline_rejects_partial_erase_handles_nrc78_restores_baud_and_ram_guards_24bit() {
+        let mut dev = MockDevice::new(DeviceKind::Mock, "KLine Bench", TransportKind::Serial);
+        dev.open().unwrap();
+        dev.connect(ProtocolId::Iso14230, 10_400).unwrap();
+        dev.set_script(vec![
+            kline_reply(0xFE, 0x72, 0x00, &[]),              // wakeup
+            kline_reply(0x7E, 0x41, 0x0E, &[]),              // fast baud
+            kline_reply(0x7D, 0x41, 0x02, &[]),              // PGM
+            kline_reply(0x7D, 0x41, 0x03, &[]),              // -FI
+            kline_reply(0x7E, 0x7F, 0x0B, &[0x78]),          // erase NRC 0x78 pending
+            kline_reply(0x7E, 0x41, 0x0B, &[]),              // erase final ACK
+        ]);
+
+        let shared = SharedDevice::new(Box::new(dev));
+        let mut sess = HondaKLineKernelSession::new(
+            shared,
+            HondaEcuVendor::Keihin,
+            HondaEcuType::KeihinM32R,
+            4,
+        );
+        assert!(!sess.supports_partial_sector_erase());
+        sess.start(KernelOperation::Write).unwrap();
+        assert_eq!(sess.honda.current_baud, 62_500);
+        sess.erase_range(0, 4).unwrap();
+        sess.cleanup().unwrap();
+        assert!(!sess.honda.is_fast_baud_active);
+        assert_eq!(sess.honda.current_baud, 10_400);
+
+        let mut ram_dev = MockDevice::new(DeviceKind::Mock, "RAM Bench", TransportKind::Usb)
+            .with_can_id_prefix(true);
+        ram_dev.open().unwrap();
+        ram_dev.connect(ProtocolId::Iso15765, 500_000).unwrap();
+        ram_dev.set_script(vec![
+            can_reply(vec![
+                KernelCommandDispatcher::CMD_PING + KernelCommandDispatcher::RSP_ACK_OFFSET,
+            ]),
+        ]);
+        let mut ram = RamKernelHardwareSession::new(
+            SharedDevice::new(Box::new(ram_dev)),
+            KernelArchitecture::RenesasSuperH,
+            0x00FF_8000,
+            vec![],
+            64,
+        );
+        ram.start(KernelOperation::Read).unwrap();
+        let err = ram
+            .read_memory_block(0x8000_0000, 16)
+            .expect_err("32-bit address above 24-bit window must be refused instead of wrapped");
+        assert!(matches!(err, KernelError::Protocol(_)));
     }
 }

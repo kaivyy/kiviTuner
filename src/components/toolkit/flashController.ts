@@ -38,6 +38,7 @@ import {
   type SlcanFrameDto,
   bridgeDiagUdsEnterSession,
   bridgeDiagUdsIoControl,
+  bridgeDiagUdsReturnAllIoControls,
   bridgeDiagUdsReadDids,
   bridgeDiagUdsRoutineControl,
   type DiscoveredEcuModule,
@@ -78,6 +79,22 @@ import {
   type TransportChoice,
   type UdsDumpPayload,
 } from '../../lib/flashBridge.ts';
+import { parseHexOrDec } from './flashPresets.ts';
+
+export function parseOptionalCanId(
+  raw: string,
+  label: string
+): { id?: number; error?: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) return {};
+  const parsed = parseHexOrDec(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 0x1fffffff) {
+    return {
+      error: `Invalid ${label} CAN ID "${trimmed}". Expected hex or decimal 0x000..0x1FFFFFFF.`,
+    };
+  }
+  return { id: parsed };
+}
 
 export type FlashDeviceView = FlashDeviceDescriptor;
 export type DiscoveredDriverView = DiscoveredDriver;
@@ -509,7 +526,8 @@ export async function runDumpUds23(
 
 export function summariseUdsDump(d: UdsDumpPayload): string {
   const pending = d.pendingRetries > 0 ? `, ${d.pendingRetries} pending retries` : '';
-  return `Read ${d.bytes.length} bytes from 0x${d.baseAddress
+  const byteLen = d.size ?? d.bytes.length;
+  return `Read ${byteLen} bytes from 0x${d.baseAddress
     .toString(16)
     .padStart(8, '0')} in ${d.blocksRead} blocks${pending}.`;
 }
@@ -653,6 +671,12 @@ export function runUdsIoControl(
   return runDiagCall(() => fn(did, controlParam, controlState, txCanId));
 }
 
+export function runUdsReturnAllIoControls(
+  fn: () => Promise<UdsIoControlOutcome[] | null> = bridgeDiagUdsReturnAllIoControls
+): Promise<FlashState<UdsIoControlOutcome[]>> {
+  return runDiagCall(fn);
+}
+
 export function runMotoListPinouts(
   fn: () => Promise<MotoCablePinout[] | null> = bridgeDiagMotoListPinouts
 ): Promise<FlashState<MotoCablePinout[]>> {
@@ -694,12 +718,17 @@ export function runProbeElmCapabilities(
 
 export function runSendRawDiagCommand(
   command: string,
-  fn: (cmd: string) => Promise<string | null> = bridgeDiagSendRawCommand
+  allowUnsafeOrFn:
+    | boolean
+    | ((cmd: string, unsafe: boolean) => Promise<string | null>) = false,
+  fn: (cmd: string, unsafe: boolean) => Promise<string | null> = bridgeDiagSendRawCommand
 ): Promise<FlashState<string>> {
   if (command.trim() === '') {
     return Promise.resolve({ kind: 'error', message: 'Enter an AT or OBD hex command first.' });
   }
-  return runDiagCall(() => fn(command));
+  const allowUnsafe = typeof allowUnsafeOrFn === 'boolean' ? allowUnsafeOrFn : false;
+  const sender = typeof allowUnsafeOrFn === 'function' ? allowUnsafeOrFn : fn;
+  return runDiagCall(() => sender(command, allowUnsafe));
 }
 
 export type { Kw1281DecodedSummary, SlcanFrameDto };

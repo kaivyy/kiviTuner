@@ -221,18 +221,7 @@ fn parse_mode09_cvn(resp: &[u8]) -> Option<String> {
 }
 
 pub(crate) fn decode_j2012_dtc(hi: u8, lo: u8) -> Option<String> {
-    if hi == 0 && lo == 0 {
-        return None;
-    }
-    let prefix = match (hi >> 6) & 0x03 {
-        0 => 'P',
-        1 => 'C',
-        2 => 'B',
-        _ => 'U',
-    };
-    let d1 = (hi >> 4) & 0x03;
-    let d2 = hi & 0x0F;
-    Some(format!("{prefix}{d1}{d2:X}{lo:02X}"))
+    kivi_core::dtc::DtcCode::from_be_bytes_nonzero(hi, lo).map(|c| c.to_string())
 }
 
 pub(crate) fn parse_obd_dtc_response(

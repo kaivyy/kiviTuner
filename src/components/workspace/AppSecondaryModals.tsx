@@ -102,7 +102,11 @@ export interface AppSecondaryModalsProps {
   verifyChecksum: MapStoreState['verifyChecksum'];
   fixChecksum: MapStoreState['fixChecksum'];
   checksumStatus: MapStoreState['checksumStatus'];
-  executeSaveRomBytes: (forcePicker: boolean, assessmentOverride?: ExportChecksumAssessment) => Promise<boolean>;
+  executeSaveRomBytes: (
+    forcePicker: boolean,
+    assessmentOverride?: ExportChecksumAssessment,
+    opts?: { createBackup?: boolean }
+  ) => Promise<boolean>;
   handleOpenWorkbench: () => void;
   isWorkbenchOpen: boolean;
   setIsWorkbenchOpen: React.Dispatch<React.SetStateAction<boolean>>;
@@ -299,6 +303,13 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
           <ExportChecksumModal
             isOpen={Boolean(pendingExportSave)}
             filename={activeDocLabel ? `edited_${activeDocLabel}` : 'kivituner_modified.bin'}
+            hasActiveFilePath={Boolean(
+              isDesktop &&
+                !pendingExportSave.forcePicker &&
+                useMapStore.getState().romDocuments.find(
+                  (d) => d.id === useMapStore.getState().activeDocId
+                )?.file_path
+            )}
             assessment={exportChecksumAssessment}
             busyAction={exportBusyAction}
             errorMsg={exportGuardError}
@@ -315,12 +326,12 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
                 })
                 .finally(() => setExportBusyAction(null));
             }}
-            onFixAndExport={() => {
+            onFixAndExport={(opts) => {
               const forcePicker = pendingExportSave.forcePicker;
               setExportGuardError(null);
               if (checksumStatus === 'valid' && !exportChecksumAssessment.requiresConfirmation) {
                 setPendingExportSave(null);
-                void executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+                void executeSaveRomBytes(forcePicker, exportChecksumAssessment, opts);
                 return;
               }
               setExportBusyAction('fix');
@@ -333,17 +344,17 @@ export const AppSecondaryModals: React.FC<AppSecondaryModalsProps> = ({
                     return;
                   }
                   setPendingExportSave(null);
-                  await executeSaveRomBytes(forcePicker);
+                  await executeSaveRomBytes(forcePicker, undefined, opts);
                 })
                 .catch((err) => {
                   setExportGuardError(err instanceof Error ? err.message : String(err));
                 })
                 .finally(() => setExportBusyAction(null));
             }}
-            onExportAnyway={() => {
+            onExportAnyway={(opts) => {
               const forcePicker = pendingExportSave.forcePicker;
               setPendingExportSave(null);
-              void executeSaveRomBytes(forcePicker, exportChecksumAssessment);
+              void executeSaveRomBytes(forcePicker, exportChecksumAssessment, opts);
             }}
             onOpenChecksumsWorkbench={() => {
               setPendingExportSave(null);

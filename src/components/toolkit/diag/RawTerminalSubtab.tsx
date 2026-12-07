@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Cpu, Send, Terminal, Trash2 } from 'lucide-react';
+import { Cpu, Send, ShieldCheck, Terminal, Trash2 } from 'lucide-react';
 import {
   runDecodeKw1281Hex,
   runParseSlcanLine,
@@ -35,6 +35,8 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
   onLog,
 }) => {
   const [commandInput, setCommandInput] = useState('ATI');
+  const [allowUnsafe, setAllowUnsafe] = useState(false);
+  const [firewallAlert, setFirewallAlert] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [lines, setLines] = useState<TerminalLine[]>([]);
   const [codecInput, setCodecInput] = useState('t7E83410C1AF8');
@@ -44,10 +46,14 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
     const cmd = (rawCmd ?? commandInput).trim();
     if (!cmd) return;
     setSending(true);
+    setFirewallAlert(null);
     try {
-      const res = await runSendRawDiagCommand(cmd);
+      const res = await runSendRawDiagCommand(cmd, allowUnsafe);
       const isError = res.kind !== 'ok';
       const reply = res.kind === 'ok' ? res.data : res.message;
+      if (isError && reply.includes('Protocol Firewall')) {
+        setFirewallAlert(reply);
+      }
       setLines((prev) => [...prev.slice(-49), { id: Date.now() + prev.length, cmd, reply, isError }]);
       onLog(isError ? 'warn' : 'info', `RAW "${cmd}" -> ${reply}`);
     } finally {
@@ -59,11 +65,18 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
     <div className="space-y-3" data-testid="raw-terminal-subtab">
       <section className="space-y-2.5 rounded-lg border border-kiviBorder bg-kiviBg/50 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Terminal className="h-3.5 w-3.5 text-kiviAccent" />
             <h3 className="font-sans text-[11px] font-semibold uppercase tracking-wide text-kiviMuted">
               Interactive ELM327 / AT / OBD Raw Console
             </h3>
+            <span
+              data-testid="raw-firewall-badge"
+              className="inline-flex items-center gap-1 rounded border border-kiviGreen/40 bg-kiviGreen/15 px-1.5 py-0.5 text-[10px] font-semibold text-kiviGreen"
+            >
+              <ShieldCheck className="h-3 w-3" />
+              <span>Protocol Firewall Active</span>
+            </span>
           </div>
           <div className="flex items-center gap-2">
             <button
@@ -121,12 +134,31 @@ export const RawTerminalSubtab: React.FC<RawTerminalSubtabProps> = ({
           <button
             type="submit"
             disabled={isBusy || sending || !hasDevice}
-            className="inline-flex min-h-[32px] items-center gap-1.5 rounded bg-kiviAccent/20 px-3 py-1 font-sans text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:opacity-50"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 rounded bg-kiviAccent/20 px-3 py-1 font-sans text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/30 focus-visible:ring-2 focus-visible:ring-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Send className="h-3 w-3" />
             <span>Send</span>
           </button>
         </form>
+
+        <label className="flex cursor-pointer items-center gap-2 font-sans text-[10px] text-kiviWarn">
+          <input
+            type="checkbox"
+            checked={allowUnsafe}
+            onChange={(e) => setAllowUnsafe(e.target.checked)}
+            className="h-3.5 w-3.5 shrink-0 cursor-pointer rounded accent-kiviWarn focus-visible:outline-2 focus-visible:outline-kiviWarn"
+          />
+          <span>Allow unsafe raw write/security frames (0x27/0x2E/0x31/0x34-37/0x3D/ATPP; requires Expert Write Unlock)</span>
+        </label>
+
+        {firewallAlert && (
+          <div
+            data-testid="raw-firewall-alert"
+            className="rounded border border-kiviRed/50 bg-kiviRed/10 px-2.5 py-1.5 font-sans text-[10px] text-kiviRed"
+          >
+            {firewallAlert}
+          </div>
+        )}
 
         {elmCapabilities?.kind === 'ok' && (
           <div className="rounded border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 font-sans text-[10px] text-kiviSecondary">

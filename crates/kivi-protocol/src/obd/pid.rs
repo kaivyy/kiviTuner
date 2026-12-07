@@ -222,18 +222,7 @@ fn expected_data_len(pid: Mode01Pid) -> usize {
 }
 
 fn decode_j2012_pair(hi: u8, lo: u8) -> String {
-    if hi == 0 && lo == 0 {
-        return "P0000".to_string();
-    }
-    let prefix = match (hi >> 6) & 0x03 {
-        0 => 'P',
-        1 => 'C',
-        2 => 'B',
-        _ => 'U',
-    };
-    let d1 = (hi >> 4) & 0x03;
-    let d2 = hi & 0x0F;
-    format!("{prefix}{d1}{d2:X}{lo:02X}")
+    kivi_core::dtc::DtcCode::from_be_bytes(hi, lo).to_string()
 }
 
 fn u16_ab(data: &[u8]) -> f32 {

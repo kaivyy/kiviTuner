@@ -47,9 +47,16 @@ pub fn run() {
 
     builder
         .setup(|app| {
+            use tauri::Manager;
             crash_diagnostics::install_panic_hook(app.handle().clone());
             #[cfg(debug_assertions)]
             debug_http::maybe_spawn_loopback_inspector(app.handle().clone());
+            let recovery_root = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("kivituner"))
+                .join("flash_recovery");
+            app.state::<FlashEngineState>().set_recovery_dir(recovery_root);
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 window_manager::apply_native_window_chrome(&main_win);
@@ -189,6 +196,7 @@ pub fn run() {
             flash_diag::diag_uds_read_dids,
             flash_diag::diag_uds_routine_control,
             flash_diag::diag_uds_io_control,
+            flash_diag::diag_uds_return_all_io_controls,
             flash_diag::diag_moto_list_pinouts,
             flash_diag::diag_moto_read_live_sensors,
             flash_diag::diag_moto_read_dtcs,
@@ -274,6 +282,8 @@ pub fn run() {
             flash_commands::flash_ecu,
             flash_commands::configure_flash_session,
             flash_commands::confirm_flash_safety_context,
+            flash_commands::get_flash_recovery_status,
+            flash_commands::clear_flash_recovery_journal,
             flash_stream::dump_ecu_stream,
             flash_stream::dump_ecu_uds23_stream,
             flash_stream::flash_ecu_workspace_stream,
@@ -287,6 +297,8 @@ pub fn run() {
             commands::sync_workspace_maps,
             commands::get_workspace_maps,
             commands::save_bin_raw,
+            commands::save_bin_file,
+            commands::get_rom_export_preflight,
             commands::read_rom_window,
             commands::read_original_rom_window,
             commands::get_rom_delta_ledger,

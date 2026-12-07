@@ -136,6 +136,12 @@ impl TelemetryManager {
         })
     }
 
+    /// Returns `true` whenever any telemetry driver session is active on the bus.
+    pub fn is_bus_active(&self) -> bool {
+        let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        g.active_driver.is_some()
+    }
+
     /// Enumerates real hardware serial ports, Wi-Fi ELM327 targets, active ADX ports,
     /// and the opt-in virtual ECU bench simulator (`virtual_simulator`).
     pub fn list_drivers(&self) -> Vec<DriverDescriptor> {

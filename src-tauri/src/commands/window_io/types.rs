@@ -262,3 +262,15 @@ pub struct CoupledSlaveInput {
     pub map_def: MapDef,
     pub mode: MapCouplingModeInput,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RomExportPreflightReport {
+    pub rom_size: usize,
+    pub modified_byte_count: usize,
+    pub modified_cluster_count: usize,
+    pub detected_checksum_families: Vec<String>,
+    pub all_checksums_valid: bool,
+    pub coverage: String,
+    pub flasher_may_be_required: bool,
+    pub warnings: Vec<String>,
+}

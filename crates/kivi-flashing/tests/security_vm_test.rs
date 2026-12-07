@@ -205,15 +205,26 @@ fn gm_bytecode_vm_matches_gmlan_table_and_registry_enforces_seed_widths() {
     use kivi_flashing::seed_key_registry::compute_oem_seed_key;
 
     for algo in 1u16..16 {
-        let prog = &GM_GMLAN_KEY_TABLE[algo as usize][..12];
-        for seed in [0x0000u16, 0x1234, 0xABCD] {
+        let prog12 = &GM_GMLAN_KEY_TABLE[algo as usize][..12];
+        let prog13 = &GM_GMLAN_KEY_TABLE[algo as usize][..];
+        for seed in [0x0000u16, 0x1234, 0xABCD, 0xFFFF] {
             assert_eq!(
-                GmSeedKeyBytecodeVm::compute_key_u16(seed, prog).unwrap(),
+                GmSeedKeyBytecodeVm::compute_key_u16(seed, prog12).unwrap(),
                 gm_can_key(algo, seed),
-                "mismatch for algo {algo} seed {seed:#06X}"
+                "12B mismatch for algo {algo} seed {seed:#06X}"
+            );
+            assert_eq!(
+                GmSeedKeyBytecodeVm::compute_key_u16(seed, prog13).unwrap(),
+                gm_can_key(algo, seed),
+                "13B mismatch for algo {algo} seed {seed:#06X}"
             );
         }
     }
+    // Verify bit-4 rotation shift operand matches canonical gm_seed_key_tables u32 shift semantics.
+    let rol_bit4 = [GmSeedKeyBytecodeVm::OP_ROL_BITS, 0x12, 0x00, 0xFF];
+    assert_eq!(GmSeedKeyBytecodeVm::compute_key_u16(0xA55A, &rol_bit4).unwrap(), 0);
+    let ror_bit4 = [GmSeedKeyBytecodeVm::OP_ROR_BITS, 0x00, 0x12, 0xFF];
+    assert_eq!(GmSeedKeyBytecodeVm::compute_key_u16(0xA55A, &ror_bit4).unwrap(), 0);
 
     let subaru = compute_oem_seed_key("subaru_denso_sh705x", "11223344", 0, None, None)
         .expect("subaru sh705x solver");

@@ -224,8 +224,13 @@ pub fn patch_map_raw_cells_inner(
             return Err(format!("Non-finite raw cell value at ({},{})", edit.row, edit.col));
         }
         let off = checked_cell_byte_offset(&auth_map, edit.row, edit.col, rom_len)?;
-        let clamped = edit.value.clamp(lo, hi);
-        let normalized = if is_int { clamped.round() } else { clamped };
+        if edit.value < lo || edit.value > hi {
+            return Err(format!(
+                "Raw cell value {} at ({},{}) is outside range [{}, {}]",
+                edit.value, edit.row, edit.col, lo, hi
+            ));
+        }
+        let normalized = if is_int { edit.value.round() } else { edit.value };
         planned.push((off, normalized));
     }
 

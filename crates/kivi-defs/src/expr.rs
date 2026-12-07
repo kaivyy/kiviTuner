@@ -15,6 +15,13 @@ pub enum ExprError {
     Eval(String),
     #[error("Failed to invert equation '{0}' for physical value {1}: {2}")]
     InversionFailed(String, f64, String),
+    #[error("Scaled value resolves to raw {raw:.4}, outside {dtype} range [{min}, {max}]")]
+    ValueOutOfRange {
+        raw: f64,
+        min: f64,
+        max: f64,
+        dtype: &'static str,
+    },
 }
 
 /// Evaluates `equation` with `X = raw_value`. Empty or identity strings return `raw_value`.
@@ -381,6 +388,67 @@ pub fn detect_circular_references(defs: &crate::model::Definitions) -> Vec<Strin
 /// For `DType::F32` skips integer rounding. For integer types, clamps into
 /// `[dtype.min(), dtype.max()]` and tests `floor`/`round`/`ceil` to pick the integer raw
 /// value whose forward evaluation minimizes `|evaluate_scaling(eq, cand) - physical_value|`.
+fn dtype_label(dtype: DType) -> &'static str {
+    match dtype {
+        DType::U8 => "U8",
+        DType::I8 => "I8",
+        DType::U16 => "U16",
+        DType::I16 => "I16",
+        DType::U32 => "U32",
+        DType::I32 => "I32",
+        DType::F32 => "F32",
+    }
+}
+
+/// Strictly inverts `equation` into `dtype` and rejects values outside numeric bounds instead of clamping.
+pub fn invert_scaling_for_dtype_strict(
+    equation: &str,
+    physical_value: f64,
+    dtype: DType,
+    ctx: Option<&EvalContext<'_>>,
+) -> Result<f64, ExprError> {
+    let raw = invert_scaling_with_context(equation, physical_value, ctx)?;
+    let (lo, hi, is_int) = dtype_numeric_bounds(dtype);
+    let tol = if is_int { 1e-6 } else { 1e-6 * hi.abs().max(1.0) };
+    if raw < lo - tol || raw > hi + tol {
+        return Err(ExprError::ValueOutOfRange {
+            raw,
+            min: lo,
+            max: hi,
+            dtype: dtype_label(dtype),
+        });
+    }
+    let clamped = raw.clamp(lo, hi);
+    if !is_int {
+        return Ok(clamped);
+    }
+
+    let eval_fn = |x: f64| -> Result<f64, ExprError> {
+        match ctx {
+            Some(c) => evaluate_scaling_with_context(equation, x, c),
+            None => evaluate_scaling(equation, x),
+        }
+    };
+
+    let candidates = [
+        clamped.floor().clamp(lo, hi),
+        clamped.round().clamp(lo, hi),
+        clamped.ceil().clamp(lo, hi),
+    ];
+    let mut best = candidates[1];
+    let mut best_err = f64::INFINITY;
+    for cand in candidates {
+        if let Ok(scaled) = eval_fn(cand) {
+            let err = (scaled - physical_value).abs();
+            if err < best_err {
+                best_err = err;
+                best = cand;
+            }
+        }
+    }
+    Ok(best)
+}
+
 pub fn invert_scaling_for_dtype(
     equation: &str,
     physical_value: f64,
@@ -508,5 +576,21 @@ mod tests {
         };
         let cycles = detect_circular_references(&defs);
         assert!(!cycles.is_empty(), "expected circular ref detection");
+    }
+
+    #[test]
+    fn strict_inversion_rejects_out_of_range_instead_of_clamping() {
+        assert_eq!(
+            invert_scaling_for_dtype_strict("X", 255.0, DType::U8, None).unwrap(),
+            255.0
+        );
+        assert!(matches!(
+            invert_scaling_for_dtype_strict("X * 2", 600.0, DType::U8, None),
+            Err(ExprError::ValueOutOfRange { dtype: "U8", .. })
+        ));
+        assert!(matches!(
+            invert_scaling_for_dtype_strict("X", -1.0, DType::U8, None),
+            Err(ExprError::ValueOutOfRange { dtype: "U8", .. })
+        ));
     }
 }

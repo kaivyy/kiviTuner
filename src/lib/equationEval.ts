@@ -913,6 +913,42 @@ export function invertEquation(
   return solved;
 }
 
+export function invertEquationStrict(
+  equation: string,
+  physicalValue: number,
+  dtype?: DType,
+  ctx: EquationContext = {}
+): number {
+  const unclipped = tryInvertEquation(equation, physicalValue, undefined, ctx);
+  if (unclipped === null || !Number.isFinite(unclipped)) {
+    throw new Error(
+      `Failed to invert equation '${equation}' for physical value ${physicalValue}`
+    );
+  }
+  if (!dtype) return unclipped;
+  const bounds = dtypeNumericBounds(dtype);
+  const tol = bounds.isInteger ? 1e-6 : 1e-6 * Math.max(1, Math.abs(bounds.max));
+  if (unclipped < bounds.min - tol || unclipped > bounds.max + tol) {
+    throw new Error(
+      `Scaled value ${physicalValue} resolves to raw ${unclipped.toFixed(4)}, outside ${dtype.toUpperCase()} range [${bounds.min}, ${bounds.max}]`
+    );
+  }
+  return invertEquation(equation, physicalValue, dtype, ctx);
+}
+
+export function tryInvertEquationStrict(
+  equation: string,
+  physicalValue: number,
+  dtype?: DType,
+  ctx: EquationContext = {}
+): number | null {
+  try {
+    return invertEquationStrict(equation, physicalValue, dtype, ctx);
+  } catch {
+    return null;
+  }
+}
+
 export function validateFloatRoundtripTs(equation: string, samples?: number[]): boolean {
   const eq = equation.trim();
   if (!eq || eq === 'X' || eq === 'x' || eq === '[X]' || eq === '[x]') return true;

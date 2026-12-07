@@ -7,7 +7,11 @@ import type {
 } from '../components/editor';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import type { RightDockPanel } from '../components/workspace/rightDockModel';
-import type { RomDocumentSummary, UndoStatus } from '../lib/bridge/windowBridge';
+import {
+  bridgeSaveBinFile,
+  type RomDocumentSummary,
+  type UndoStatus,
+} from '../lib/bridge/windowBridge';
 import {
   assessExportChecksum,
   resolveExportSaveDecision,
@@ -605,7 +609,28 @@ export function useAppDocumentActions({
   );
 
   const executeSaveRomBytes = useCallback(
-    async (forcePicker: boolean, assessmentOverride?: ExportChecksumAssessment) => {
+    async (
+      forcePicker: boolean,
+      assessmentOverride?: ExportChecksumAssessment,
+      opts?: { createBackup?: boolean }
+    ) => {
+      const st = useMapStore.getState();
+      const activeDoc = st.romDocuments.find((d) => d.id === st.activeDocId);
+      if (isDesktopApp() && !forcePicker && activeDoc?.file_path) {
+        const createBackup = opts?.createBackup ?? true;
+        const savedHashes = await bridgeSaveBinFile(activeDoc.file_path, {
+          createBackup,
+        });
+        if (savedHashes) {
+          const assessment = assessmentOverride ?? assessFromStoreState(st);
+          const baseNotice = assessment.exportNoticeMessage(activeDoc.file_path);
+          notify(
+            createBackup ? `${baseNotice} (.bak safety copy verified)` : baseNotice,
+            assessment.exportNoticeTone
+          );
+          return true;
+        }
+      }
       const bytes = await exportRom();
       if (!bytes) {
         notify('Load a ROM first before saving.');

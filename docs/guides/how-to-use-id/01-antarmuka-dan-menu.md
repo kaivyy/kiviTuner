@@ -10,7 +10,7 @@ Tampilan kerja kiviTuner dibagi menjadi **7 komponen visual utama** yang tetap k
 
 | Area | Lokasi di Layar | Fungsi Utama |
 | --- | --- | --- |
-| **1. Top Menu Bar (`main-window-menubar`)** | Baris paling atas layar (`32px`) | Kontrol jendela (desktop), ikon/nama `kiviTuner v0.1.10`, 7 menu cascading (atau tombol `Menu` di layar sempit `< 768px`), pill status **Checksum** (`CS: CHK / OK / PART / BAD`), jumlah **Deltas**, nama file ROM aktif, dan pill **Update** bila rilis baru tersedia. |
+| **1. Top Menu Bar (`main-window-menubar`)** | Baris paling atas layar (`32px`) | Kontrol jendela (desktop), ikon/nama `kiviTuner v0.1.11`, 7 menu cascading (atau tombol `Menu` di layar sempit `< 768px`), pill status **Checksum** (`CS: CHK / OK / PART / BAD`), jumlah **Deltas**, nama file ROM aktif, dan pill **Update** bila rilis baru tersedia. |
 | **2. Multi-ROM Strip (`WorkspaceTabBar` Atas)** | Tepat di bawah Menu Bar saat ada ROM terbuka | Daftar dokumen ROM terbuka (bisa membandingkan beberapa file `.bin` sekaligus). Setiap dokumen menyimpan tanda bintang perubahan belum tersimpan dan status checksum terpisah, serta tombol **`+ Open ROM`**. |
 | **3. Workspace Tab Bar** | Tepat di bawah ROM Strip | Tab aktif seperti `2D Waveform`, `Main Fuel Table`, `Hex Viewer`, `ROM Memory Map` yang **terisolasi per dokumen ROM** (tab bawah dan tab terlepas tidak tercampur saat berpindah antar ROM). Setiap tab memiliki ikon **Pin**, **Detach** (jendela melayang), **Pop Out** (jendela OS terpisah di desktop), **Close (`X`)**, serta tombol **`Split`** dan **`Ctrl+K`**. |
 | **4. Activity Rail (Kiri) / `MobileBottomNav` (Layar `< 768px`)** | Sisi paling kiri (`44px`) pada desktop; bar bawah pada jendela sempit | Tombol cepat ke **Map Explorer**, **Heuristic Auto-Scanner**, **Hex Viewer**, **2D Waveform**, **ROM Memory Map**, **Calibration Workbench (`Ctrl+Shift+W`)**, **Hardware ECU Flash**, **Binary Diff**, **Inspector Panel**, **Command Palette (`Ctrl+K`)**, dan **Theme Switch (Dark/Light)**. *(Otomatis dapat digulir vertikal jika tinggi jendela pendek seperti `560px`.)* |
@@ -85,7 +85,7 @@ Pada layar berlebar `>= 1536px` (`2xl`), label menu tampil penuh; pada lebar sed
 | `Extract Map from Waveform` | — | — | Mengonversi rentang byte yang diblok di 2D Waveform menjadi definisi peta baru di Map Explorer. |
 | `Heuristic Map Scanner` | `Run Auto-Scan`, `Sensitivity` (`Strict` / `Balanced` / `Aggressive`), `Clear Scan Results` | `Ctrl+F` (`Run`) | Menjalankan pemindaian struktur tabel heuristik, mengatur sensitivitas deteksi, atau membersihkan kandidat hasil pindaian. |
 | `Binary Diff Engine` | `Open Diff Modal`, `Compare Against Reference ROM...`, `Compare Open ROM Tabs (Multi-ROM)...`, `Extract All Diffs to Maps` | `Ctrl+B` (`Modal`) | `Compare Against Reference ROM...` membuka `Binary Diff Modal` untuk pembanding file eksternal; `Compare Open ROM Tabs (Multi-ROM)...` membuka `Multi-ROM Compare` antar tab ROM aktif; dan `Extract All Diffs to Maps` mengekstrak seluruh region `Table2D` yang berbeda menjadi definisi peta. |
-| `Checksum & Integrity` | `Verify Checksum`, `Auto-Fix Checksum` | — | Memeriksa dan memperbaiki checksum ROM aktif (desktop menggunakan 55 engine OEM + XDF; browser hanya Keihin 8-bit). |
+| `Checksum & Integrity` | `Verify Checksum`, `Auto-Fix Checksum` | - | Memeriksa dan memperbaiki checksum ROM aktif (desktop menggunakan 56 engine OEM + XDF; browser hanya Keihin 8-bit). |
 | `Calibration Workbench` | — | `Ctrl+Shift+W` | Membuka jendela 6 tab (Auto-Scan, A2L/DAMOS/XDF, Similar & Migration, Auto Checksums, Edit & Scaling, ECU Tools). |
 
 ### 6. Menu `Acquisition & ECU` (`ECU`)
@@ -106,4 +106,4 @@ Pada layar berlebar `>= 1536px` (`2xl`), label menu tampil penuh; pada lebar sed
 | `Keyboard Shortcuts...` | — | `F1` | Membuka panduan 58 pintasan keyboard yang dapat difilter menurut kategori maupun dicari cepat. |
 | `Reset Workspace Settings` | — | — | Mereset layout, mode tampilan sel (`engineering`), palet (`classic`), sensitivitas scanner (`balanced`), crosshair sync (`on`), dan daftar Recent ROMs. |
 | `Check for Updates...` | — | — | Memeriksa rilis terbaru di GitHub dan membuka jendela `Software Updates` beserta catatan rilis (`ReleaseNotesView`) serta penanda installer desktop. |
-| `About kiviTuner` | - | - | Menampilkan versi aplikasi (`v0.1.10`), mode runtime (`Desktop` / `Web Preview`), nama/ukuran/SHA-256 ROM aktif, jumlah peta, dan status keluarga checksum. |
+| `About kiviTuner` | - | - | Menampilkan versi aplikasi (`v0.1.11`), mode runtime (`Desktop` / `Web Preview`), nama/ukuran/SHA-256 ROM aktif, jumlah peta, dan status keluarga checksum. |

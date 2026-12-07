@@ -283,3 +283,22 @@ fn dump_sets_iso15765_pad_and_29bit_flags_with_can_id_prefix() {
     );
     assert_eq!(&sent29[0].data[0..4], &0x18DA_10F1u32.to_be_bytes());
 }
+
+#[test]
+fn dump_skips_stray_can_frames_and_honors_explicit_rx_can_id() {
+    let mut d = MockDevice::new(DeviceKind::J2534, "J2534 Bus", TransportKind::Usb)
+        .with_can_id_prefix(true);
+    d.open().unwrap();
+    d.connect(ProtocolId::Iso15765, 500_000).unwrap();
+    d.set_script(vec![
+        reply(vec![0x00, 0x00, 0x01, 0x23, 0x11, 0x22, 0x33]),
+        reply(vec![0x00, 0x00, 0x07, 0xE9, 0x7F, 0x23, 0x11]),
+        reply(vec![0x00, 0x00, 0x07, 0x68, 0x63, 0xCA, 0xFE]),
+    ]);
+
+    let opts = UdsDumpOptions::new(0x1000, 2, 2)
+        .with_tx_can_id(0x0700)
+        .with_rx_can_id(0x0768);
+    let out = dump_via_uds23(&mut d, &opts).expect("stray frames filtered, explicit RX matched");
+    assert_eq!(out.bytes, vec![0xCA, 0xFE]);
+}

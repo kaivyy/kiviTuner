@@ -16,7 +16,9 @@ use kivi_flashing::j2534_types::{PassThruMsg, ProtocolId};
 use kivi_flashing::uds::SeedKeyAlgorithm;
 use kivituner::commands::{load_bin_data_inner, update_map_matrix_inner, AppState};
 use kivituner::flash_commands::{
-    dump_ecu_inner, flash_ecu_inner, FlashEngineState, SafetyContext, TransportChoice,
+    confirm_flash_extended_policy_inner, dump_ecu_inner, dump_ecu_uds23_inner, flash_ecu_inner,
+    reconfigure_transport_protocol_inner, FlashEngineState, FlashExtendedPolicy, SafetyContext,
+    TransportChoice,
 };
 use std::collections::VecDeque;
 use std::path::Path;
@@ -26,6 +28,8 @@ const ECU_TX_ID: u32 = 0x07E0;
 const ECU_RX_ID: u32 = 0x07E8;
 
 struct VirtualEcuCore {
+    tx_can_id: u32,
+    rx_can_id: u32,
     flash: Vec<u8>,
     open: bool,
     connected: Option<ProtocolId>,
@@ -37,6 +41,8 @@ struct VirtualEcuCore {
     download_end: usize,
     expected_block_ctr: u8,
     erase_count: usize,
+    erased_ranges: Vec<(usize, usize)>,
+    written_ranges: Vec<(usize, usize)>,
     saw_alfid_24: bool,
     max_nrc78_burst: usize,
     ecu_reset_count: usize,
@@ -46,6 +52,8 @@ struct VirtualEcuCore {
 impl VirtualEcuCore {
     fn new(flash: Vec<u8>) -> Self {
         Self {
+            tx_can_id: ECU_TX_ID,
+            rx_can_id: ECU_RX_ID,
             flash,
             open: false,
             connected: None,
@@ -57,6 +65,8 @@ impl VirtualEcuCore {
             download_end: 0,
             expected_block_ctr: 1,
             erase_count: 0,
+            erased_ranges: Vec::new(),
+            written_ranges: Vec::new(),
             saw_alfid_24: false,
             max_nrc78_burst: 0,
             ecu_reset_count: 0,
@@ -66,7 +76,7 @@ impl VirtualEcuCore {
 
     fn push_reply(&mut self, proto: ProtocolId, pdu: Vec<u8>) {
         let mut wire = Vec::with_capacity(4 + pdu.len());
-        wire.extend_from_slice(&ECU_RX_ID.to_be_bytes());
+        wire.extend_from_slice(&self.rx_can_id.to_be_bytes());
         wire.extend_from_slice(&pdu);
         self.rx_queue.push_back(PassThruMsg::new(proto, wire));
     }
@@ -159,6 +169,7 @@ impl VirtualEcuCore {
                     return;
                 }
                 self.erase_count += 1;
+                self.erased_ranges.push((addr, len));
                 self.flash[addr..addr + len].fill(0xFF);
                 // Emit 12 NRC 0x78 ResponsePending frames (exceeds old limit of 8) before ACK.
                 self.max_nrc78_burst = self.max_nrc78_burst.max(12);
@@ -185,6 +196,7 @@ impl VirtualEcuCore {
                 }
                 self.download_addr = Some(addr);
                 self.download_end = addr + len;
+                self.written_ranges.push((addr, len));
                 self.expected_block_ctr = 1;
                 // 4-byte max block length = 0x00000202 (514 bytes -> chunk 512)
                 self.push_reply(proto, vec![0x74, 0x40, 0x00, 0x00, 0x02, 0x02]);
@@ -267,7 +279,7 @@ impl Device for VirtualUdsEcuDevice {
             return Err(DeviceError::Transport("short CAN frame".to_string()));
         }
         let can_id = u32::from_be_bytes([msg.data[0], msg.data[1], msg.data[2], msg.data[3]]);
-        if can_id != ECU_TX_ID {
+        if can_id != g.tx_can_id {
             return Err(DeviceError::Transport(format!("unexpected CAN ID 0x{can_id:X}")));
         }
         g.handle_uds(proto, &msg.data[4..]);
@@ -591,4 +603,134 @@ fn e2e_dump_integrity_rejects_blank_zero_and_mirror_traps() {
         assert!(flash_state.stock_backup_sha256().is_none());
         assert!(!flash_state.flash_target(4096).has_stock_backup);
     }
+}
+
+#[test]
+fn e2e_differential_flash_writes_only_changed_sectors_and_preserves_boot_reordering_bytes() {
+    let (stock_rom, _) = load_real_keihin_or_fixture();
+    let rom_len = stock_rom.len();
+
+    // Case A: Only 1 calibration sector + 1 checksum sector change.
+    let core_a = Arc::new(Mutex::new(VirtualEcuCore::new(stock_rom.clone())));
+    let state_a = FlashEngineState::default();
+    attach_virtual_uds(&state_a, &core_a, "bosch_me7");
+    let _ = dump_ecu_inner(0, rom_len, 512, &state_a).expect("stock dump");
+
+    let mut tuned_partial = stock_rom.clone();
+    tuned_partial[0x20000] ^= 0x33;
+    let (tuned_partial, _) = repair_oem_by_id(&tuned_partial, "honda_keihin_moto").expect("repair");
+
+    state_a.set_safety_context(SafetyContext {
+        expected_rom_size: Some(rom_len),
+        base_address: 0,
+        is_known_ecu: true,
+        has_stock_backup: true,
+        stock_written_first: true,
+        checksum_correction_enabled: true,
+    });
+    confirm_flash_extended_policy_inner(
+        FlashExtendedPolicy {
+            prefer_differential: true,
+            ..Default::default()
+        },
+        &state_a,
+    )
+    .expect("enable differential");
+
+    let partial_out = flash_ecu_inner(0, &tuned_partial, 512, &state_a)
+        .expect("partial differential flash must slice modified sectors accurately");
+    assert!(partial_out.verified);
+    assert!(partial_out.bytes_written < rom_len);
+    {
+        let g = core_a.lock().unwrap();
+        assert_eq!(g.flash, tuned_partial);
+        assert_eq!(g.erased_ranges.len(), 2);
+        assert_eq!(g.erased_ranges, g.written_ranges);
+    }
+    let partial_audit = state_a.last_flash_audit().expect("audit");
+    assert_eq!(partial_audit.differential_sectors_written, Some(2));
+
+    // Case B: 100% of sectors change (including < 0x4000 boot sectors), triggering boot-last reorder.
+    let core_b = Arc::new(Mutex::new(VirtualEcuCore::new(stock_rom.clone())));
+    let state_b = FlashEngineState::default();
+    attach_virtual_uds(&state_b, &core_b, "bosch_me7");
+    let _ = dump_ecu_inner(0, rom_len, 512, &state_b).expect("stock dump b");
+
+    let mut tuned_all: Vec<u8> = stock_rom.iter().map(|&b| b ^ 0x15).collect();
+    // Preserve Keihin cal-id marker (`0x100..0x108`) and trailing trailer so OEM checksum detection stays active.
+    tuned_all[0x100..0x108].copy_from_slice(&stock_rom[0x100..0x108]);
+    let footer_start = rom_len.saturating_sub(16);
+    tuned_all[footer_start..].copy_from_slice(&stock_rom[footer_start..]);
+    let (tuned_all_repaired, _) =
+        repair_oem_by_id(&tuned_all, "honda_keihin_moto").expect("repair all");
+    tuned_all = tuned_all_repaired;
+
+    state_b.set_safety_context(SafetyContext {
+        expected_rom_size: Some(rom_len),
+        base_address: 0,
+        is_known_ecu: true,
+        has_stock_backup: true,
+        stock_written_first: true,
+        checksum_correction_enabled: true,
+    });
+    confirm_flash_extended_policy_inner(
+        FlashExtendedPolicy {
+            prefer_differential: true,
+            ..Default::default()
+        },
+        &state_b,
+    )
+    .expect("enable differential all");
+
+    let all_out = flash_ecu_inner(0, &tuned_all, 512, &state_b)
+        .expect("100%-changed boot-reordered differential flash must align sectors accurately");
+    assert!(all_out.verified);
+    assert_eq!(all_out.bytes_written, rom_len);
+    let g_b = core_b.lock().unwrap();
+    assert_eq!(g_b.flash, tuned_all, "boot-last reorder must write exact bytes to exact sector addresses");
+    let n_sec = g_b.erased_ranges.len();
+    assert!(n_sec > 4);
+    // Boot sectors (< 0x4000) must be written AFTER non-boot sectors (>= 0x4000).
+    let last_four: Vec<usize> = g_b.erased_ranges[n_sec - 4..].iter().map(|&(a, _)| a).collect();
+    assert!(last_four.iter().all(|&a| a < 0x4000));
+}
+
+#[test]
+fn e2e_uds23_dump_honors_reconfigured_can_ids_and_records_backup_audit() {
+    let (stock_rom, _) = load_real_keihin_or_fixture();
+    let sample_slice = stock_rom[0x1000..0x2000].to_vec();
+    let mut core_raw = VirtualEcuCore::new(sample_slice.clone());
+    core_raw.tx_can_id = 0x07E1;
+    core_raw.rx_can_id = 0x07E9;
+    let core = Arc::new(Mutex::new(core_raw));
+
+    let flash_state = FlashEngineState::default();
+    let mut dev = VirtualUdsEcuDevice::new(core.clone());
+    dev.open().unwrap();
+    dev.connect(ProtocolId::Iso15765, 500_000).unwrap();
+    let shared = SharedDevice::new(Box::new(dev));
+    let session = UdsHardwareKernelSession::new(shared.clone(), 4096);
+    flash_state.attach_custom_transport(
+        Box::new(shared),
+        Box::new(session),
+        TransportChoice::J2534,
+    );
+
+    reconfigure_transport_protocol_inner(
+        "iso15765",
+        500_000,
+        Some(0x07E1),
+        Some(0x07E9),
+        None,
+        &flash_state,
+    )
+    .expect("reconfigure CAN IDs");
+
+    let out = dump_ecu_uds23_inner(0, 4096, 512, &flash_state)
+        .expect("UDS 0x23 dump must use 0x07E1/0x07E9");
+    assert_eq!(out.bytes, sample_slice);
+    let audit = flash_state.last_dump_audit().expect("UDS 0x23 dump must record backup audit");
+    assert!(audit.integrity_checked);
+    assert!(flash_state.stock_backup_sha256().is_some());
+    assert!(flash_state.flash_target(4096).has_stock_backup);
 }

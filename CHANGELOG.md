@@ -2,6 +2,15 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [0.1.11] - 2026-12-07
+
+### Added & Changed
+- **Pre-Flash Safeguards, Recovery Vault & ECU Read/Write Hardening:** Strengthened end-to-end ECU read/write workflows across `kivi-flashing`, `src-tauri/src/flash_commands/`, and `FlashPanel` / `flashController.ts`, adding structured pre-flight safety checks (`PreFlightSafetyChecks`, battery and recovery context enforcement, `SafetyContext`, `FlashExtendedPolicy`), crash recovery journal/vault state (`RecoveryJournalManager` / `FlashRecoveryStatusPayload`), and UDS/K-Line/J2534 protocol hardening.
+- **OEM Checksum Registry (`56` Engines: `25 Full`, `17 Partial`, `14 Experimental`):** Added `subaru_hitachi_rh850` (`4 MiB` Hitachi RH850 LE16 word sum = `0x5AA5` with balance compensation `@0x3EFF7E`, `Experimental` tier) and reclassified `bmw_ms45` (`BMW Siemens MS45 / MS45.1`) from `Full` to `Partial` (`flasher_may_be_required: true`) so OEM RSA-512 regions are explicitly preserved.
+- **Diagnostic Terminal Protocol Firewall & Active `0x2F` IO-Control Cleanup:** Added explicit Protocol Firewall blocking/alerts in `RawTerminalSubtab` and automatic ECU return cleanup for active UDS `0x2F` InputOutputControlByIdentifier overrides when exiting or switching tabs in `UdsServiceSubtab`.
+- **Editor Validation, Export Guard & Dead-Code Pruning:** Enforced stricter 2D heatmap cell validation, synchronized Export Checksum Guard preflight handling, and removed dead internal modules in `crates/kivi-defs`.
+- **Documentation & Version Bump (`0.1.11`):** Bumped all workspace, frontend, Tauri, updater, and installer metadata to `0.1.11` and updated `README.md`, `docs/guides/`, and in-app help copy (`howToUseData.ts`, `howToUseI18n.ts`) to reflect the `56` OEM checksum engines and pre-flash safeguards.
+
 ## [0.1.10] - 2026-12-06
 
 Persisted Blind Auto V3 discovery state across panel toggles and Workbench sessions, unified zero-duplicate incremental reconciliation across definitions and Blind scans, reduced desktop IPC and Blind scanner peak memory allocations, and polished narrow-width layouts in Map Explorer, Provenance drawers, and Calibration Workbench ([v0.1.10 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.10)).

@@ -1,14 +1,16 @@
 use super::types::{
-    AttachedBench, DumpAuditReport, FlashAuditReport, RecoveryJournalSnapshot, SafetyContext,
-    TransportChoice,
+    AttachedBench, DumpAuditReport, FlashAuditReport, FlashExtendedPolicy,
+    RecoveryJournalSnapshot, SafetyContext, TransportChoice,
 };
 use crate::commands::lock_or_err;
 use kivi_flashing::device::Device;
 use kivi_flashing::flash_safety::FlashTarget;
 use kivi_flashing::flight_recorder::BusFlightRecorder;
 use kivi_flashing::hardware_kernel_session::SharedDevice;
+use kivi_flashing::j2534_types::{tx_flags, PassThruMsg, ProtocolId};
 use kivi_flashing::kernel_session::KernelSession;
 use kivi_flashing::recovery_journal::{JournalStage, RecoveryJournalManager};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -18,28 +20,67 @@ pub(super) struct FlashSessionState {
     pub(super) cleanup_count: usize,
     pub(super) transport: Option<TransportChoice>,
     pub(super) safety: SafetyContext,
+    pub(super) extended_policy: FlashExtendedPolicy,
+    pub(super) active_io_controls: Vec<(u32, u16)>,
     pub(super) selected_seed_key_algo: Option<String>,
     pub(super) stock_backup_bytes: Option<Vec<u8>>,
     pub(super) stock_backup_sha256: Option<String>,
     pub(super) recovery_journal: Option<RecoveryJournalManager>,
     pub(super) last_dump_audit: Option<DumpAuditReport>,
     pub(super) last_flash_audit: Option<FlashAuditReport>,
+    pub(super) configured_tx_can_id: Option<u32>,
+    pub(super) configured_rx_can_id: Option<u32>,
 }
 
 impl FlashSessionState {
+    pub(super) fn effective_tx_can_id(&self) -> u32 {
+        self.configured_tx_can_id.unwrap_or(0x07E0)
+    }
+
     pub(super) fn reset_hardware_session(&mut self) {
+        let pending_controls = std::mem::take(&mut self.active_io_controls);
         if let Some(mut old) = self.bench.take() {
+            if !pending_controls.is_empty() && !old.device.is_mock() {
+                let proto = old
+                    .device
+                    .connected_protocol()
+                    .unwrap_or(ProtocolId::Iso15765);
+                let use_prefix = old.device.uses_can_id_prefix()
+                    && (proto.is_iso15765() || matches!(proto, ProtocolId::Can));
+                for (tx_can_id, did) in pending_controls {
+                    let mut entry_flags = 0u32;
+                    if use_prefix {
+                        if proto.is_iso15765() {
+                            entry_flags |= tx_flags::ISO15765_FRAME_PAD;
+                        }
+                        if tx_can_id > 0x7FF {
+                            entry_flags |= tx_flags::CAN_29BIT_ID;
+                        }
+                    }
+                    let mut pdu = Vec::with_capacity(8);
+                    if use_prefix {
+                        pdu.extend_from_slice(&tx_can_id.to_be_bytes());
+                    }
+                    pdu.extend_from_slice(&[0x2F, (did >> 8) as u8, (did & 0xFF) as u8, 0x00]);
+                    let msg = PassThruMsg::with_flags(proto, entry_flags, pdu);
+                    let _ = old.device.send(&msg);
+                    let _ = old.device.receive();
+                }
+            }
             let _ = old.device.close();
         }
         self.cleanup_count = 0;
         self.transport = None;
         self.safety = SafetyContext::default();
+        self.extended_policy = FlashExtendedPolicy::default();
         self.selected_seed_key_algo = None;
         self.stock_backup_bytes = None;
         self.stock_backup_sha256 = None;
         self.recovery_journal = None;
         self.last_dump_audit = None;
         self.last_flash_audit = None;
+        self.configured_tx_can_id = None;
+        self.configured_rx_can_id = None;
     }
 }
 
@@ -49,6 +90,8 @@ pub struct FlashEngineState {
     pub(super) session: Arc<Mutex<FlashSessionState>>,
     pub(super) flight_recorder: Arc<BusFlightRecorder>,
     pub(super) allow_experimental_write: Arc<AtomicBool>,
+    pub(super) flash_in_progress: Arc<AtomicBool>,
+    pub(super) recovery_dir: Arc<Mutex<Option<PathBuf>>>,
 }
 
 impl Default for FlashEngineState {
@@ -57,6 +100,8 @@ impl Default for FlashEngineState {
             session: Arc::new(Mutex::new(FlashSessionState::default())),
             flight_recorder: Arc::new(BusFlightRecorder::default()),
             allow_experimental_write: Arc::new(AtomicBool::new(false)),
+            flash_in_progress: Arc::new(AtomicBool::new(false)),
+            recovery_dir: Arc::new(Mutex::new(None)),
         }
     }
 }
@@ -252,3 +297,66 @@ impl FlashEngineState {
     }
 }
 
+
+pub(crate) struct FlashInProgressGuard {
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for FlashInProgressGuard {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::Release);
+    }
+}
+
+impl FlashEngineState {
+    /// Returns `true` when an active flash transaction holds the hardware write lock.
+    pub fn is_flash_in_progress(&self) -> bool {
+        self.flash_in_progress.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn acquire_flash_guard(&self) -> Result<FlashInProgressGuard, String> {
+        self.flash_in_progress
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map(|_| FlashInProgressGuard {
+                flag: Arc::clone(&self.flash_in_progress),
+            })
+            .map_err(|_| "Another ECU flash operation is already in progress.".to_string())
+    }
+
+    /// Configures the root directory used for atomic flash recovery journals and backup vault files.
+    pub fn set_recovery_dir(&self, dir: PathBuf) {
+        let mut g = self.recovery_dir.lock().unwrap_or_else(|e| e.into_inner());
+        *g = Some(dir);
+    }
+
+    pub fn recovery_dir(&self) -> Option<PathBuf> {
+        let g = self.recovery_dir.lock().unwrap_or_else(|e| e.into_inner());
+        g.clone()
+    }
+
+    pub fn recovery_journal_path(&self) -> Option<PathBuf> {
+        self.recovery_dir().map(|d| d.join("active.journal"))
+    }
+
+    pub fn backup_vault_dir(&self) -> Option<PathBuf> {
+        self.recovery_dir().map(|d| d.join("vault"))
+    }
+
+    pub(crate) fn record_active_io_control(&self, tx_can_id: u32, did: u16) {
+        let mut s = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        if !s.active_io_controls.contains(&(tx_can_id, did)) {
+            s.active_io_controls.push((tx_can_id, did));
+        }
+    }
+
+    pub(crate) fn clear_active_io_control(&self, tx_can_id: u32, did: u16) {
+        let mut s = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        s.active_io_controls
+            .retain(|&(id, d)| !(id == tx_can_id && d == did));
+    }
+
+    pub(crate) fn take_active_io_controls(&self) -> Vec<(u32, u16)> {
+        let mut s = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut s.active_io_controls)
+    }
+}

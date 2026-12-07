@@ -2,6 +2,7 @@ import type { AxisDef, AxisProvenance, MapDef, DType, Endian } from '../types/ki
 import {
   evalEquation,
   invertEquation,
+  invertEquationStrict,
   tryEvalEquation,
   type EquationContext,
 } from './equationEval.ts';
@@ -777,7 +778,7 @@ export function writeMatrixToRom(
       }
       const eq = resolveCellEquationTs(map, r, c);
       const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, r, c, offset, 0);
-      const raw = invertEquation(eq, matrix[r][c], map.dtype, ctx);
+      const raw = invertEquationStrict(eq, matrix[r][c], map.dtype, ctx);
       writeRawValue(nextRom, offset, raw, map.dtype, map.endian);
     }
   }
@@ -826,7 +827,7 @@ export function writeCellsToRom(
     }
     const eq = resolveCellEquationTs(map, edit.row, edit.col);
     const ctx = buildCellEvalContextTs(rom, map, allMaps, addrVars, edit.row, edit.col, offset, 0);
-    const raw = invertEquation(eq, edit.value, map.dtype, ctx);
+    const raw = invertEquationStrict(eq, edit.value, map.dtype, ctx);
     writeRawValue(nextRom, offset, raw, map.dtype, map.endian);
   }
   return nextRom;

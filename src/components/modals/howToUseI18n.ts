@@ -46,7 +46,7 @@ export const HOW_TO_USE_UI_COPY: Record<HowToUseLanguage, HowToUseUiCopy> = {
     switchToEnAria: 'Switch How to Use guide language to English',
     switchToIdAria: 'Switch How to Use guide language to Indonesian',
     searchLabel: 'Search kiviTuner guide topics',
-    searchPlaceholder: 'Search workflows (Blind V3, 55 OEM, XDF, Waveform, ELM327, UDS, Seed-Key)...',
+    searchPlaceholder: 'Search workflows (Blind V3, 56 OEM, XDF, Waveform, ELM327, UDS, Seed-Key)...',
     clearSearchLabel: 'Clear guide search',
     chapterListAriaLabel: 'Guide chapter list',
     matchingTopicsCount: (matched, total) => `${matched} of ${total} topics`,
@@ -80,7 +80,7 @@ export const HOW_TO_USE_UI_COPY: Record<HowToUseLanguage, HowToUseUiCopy> = {
     switchToEnAria: 'Ubah bahasa panduan ke Bahasa Inggris',
     switchToIdAria: 'Ubah bahasa panduan ke Bahasa Indonesia',
     searchLabel: 'Cari topik panduan kiviTuner',
-    searchPlaceholder: 'Cari alur kerja (Blind V3, 55 OEM, XDF, Waveform, ELM327, UDS, Seed-Key)...',
+    searchPlaceholder: 'Cari alur kerja (Blind V3, 56 OEM, XDF, Waveform, ELM327, UDS, Seed-Key)...',
     clearSearchLabel: 'Hapus pencarian panduan',
     chapterListAriaLabel: 'Daftar bab panduan',
     matchingTopicsCount: (matched, total) => `${matched} dari ${total} topik`,
@@ -381,10 +381,10 @@ export const TUTORIAL_CHAPTERS_EN: readonly TutorialChapter[] = [
     id: 'diff-checksum',
     index: 6,
     shortTitle: 'Diff & Checksum',
-    title: 'Binary Diff, Multi-ROM Compare, Checksum 55 Engine Suite & Guarded Save',
+    title: 'Binary Diff, Multi-ROM Compare, Checksum 56 Engine Suite & Guarded Save',
     subtitle: 'Compare 2-4 ROMs, audit Full/Partial/Experimental checksums and RSA/TPROT blocks, and export safely via Checksum Guard.',
     menuPath: 'Reverse Engineer -> Binary Diff / Checksum & Integrity / File -> Save As...',
-    figureCaption: 'Binary Diff cluster view, 55-engine OEM Checksum verification status, and guarded File -> Save As export flow.',
+    figureCaption: 'Binary Diff cluster view, 56-engine OEM Checksum verification status, and guarded File -> Save As export flow.',
     figureAriaLabel:
       'Binary Diff and Checksum diagram illustrating diff extraction, OEM verification badges, and guarded ROM export.',
     shortcuts: [
@@ -402,8 +402,8 @@ export const TUTORIAL_CHAPTERS_EN: readonly TutorialChapter[] = [
       },
       {
         pin: 2,
-        label: '55 Engine OEM Checksums, Outcome Breakdown & External CLI Plugins',
-        detail: 'Runs 55 native OEM engines (Full, Partial, and Experimental tiers covering BMW MSS54/MSV80, Bosch MED17/EDC17/MG1, GM E38/E39/E92, VAG Simos/DQ250/DQ381, Ford SID208, Volvo M4.4, Saab T5/T7), separating recognition, structural validity, match, and repair permission cleanly without false OK.',
+        label: '56 Engine OEM Checksums, Outcome Breakdown & External CLI Plugins',
+        detail: 'Runs 56 native OEM engines (Full, Partial, and Experimental tiers covering BMW MSS54/MSV80, Bosch MED17/EDC17/MG1, GM E38/E39/E92, VAG Simos/DQ250/DQ381, Ford SID208, Volvo M4.4, Saab T5/T7), separating recognition, structural validity, match, and repair permission cleanly without false OK.',
       },
       {
         pin: 3,
@@ -413,12 +413,12 @@ export const TUTORIAL_CHAPTERS_EN: readonly TutorialChapter[] = [
     ],
     steps: [
       'Open Reverse Engineer -> Binary Diff (Ctrl+B) to inspect changed blocks against a reference binary, or click Multi-ROM Compare when 2-4 ROM tabs are open to copy selective cell differences from a donor ROM.',
-      'Open Calibration Workbench -> Auto Checksums to auto-detect automotive OEM (55) or Motorcycle algorithms; check Coverage (Full vs Partial vs Experimental) and inspect any RSA/TPROT or PKI signature advisories before repair.',
+      'Open Calibration Workbench -> Auto Checksums to auto-detect automotive OEM (56) or Motorcycle algorithms; check Coverage (Full vs Partial vs Experimental) and inspect any RSA/TPROT or PKI signature advisories before repair.',
       'For custom checksums, evaluate XDF <XDFCHECKSUM>, Blind Checksum Sweep, Custom JSON rules, or external CLI JSON / statically inspected PE32 plugins (encrypted/packed DLLs remain safely blocked from auto-execution).',
       'On File -> Save / Save As... (Ctrl+Shift+S), Export Checksum Modal checks ROM checksum integrity first so you can Verify, Fix Checksum & Export, or Export Unrepaired intentionally without overwriting stock.',
     ],
     tip: 'kiviTuner never claims false OK on unsupported families (such as Toyota 2GD, VAG PCR2.1, DQ400E) or partial OBD reads missing descriptors (such as PPD1.5); flasher hardware checksum calculation still applies for RSA-signed blocks.',
-    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '55 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'mg1', 'simos', 'plugin', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom', 'ostrich', 'similarity', 'partial', 'rsa', 'tprot'],
+    keywords: ['diff', 'binary diff', 'search', 'boolean', 'checksum', 'auto-fix', '56 oem', 'mss54', 'sid209', 'volvo', 'm4.4', 'trionic', 'med17', 'edc17', 'mg1', 'simos', 'plugin', 'export guard', 'commit', 'rollback', 'save', 'save as', 'revert', 'stock', 'oem', 'multi-rom', 'ostrich', 'similarity', 'partial', 'rsa', 'tprot'],
   },
   {
     id: 'telemetry-ecu',

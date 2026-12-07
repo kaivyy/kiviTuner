@@ -334,3 +334,37 @@ fn dump_ecu_rejects_oversized_and_u32_overflow_reads() {
     assert_eq!(err_wrap, FlashError::AddressOverflow);
     assert_eq!(sess.cleanup_count(), 0);
 }
+
+#[test]
+fn nor_bit_transition_blank_check_and_kernel_preservation_work() {
+    use kivi_flashing::flash_engine::{
+        can_program_nor_without_erase, flash_ecu_with_options_and_progress, is_erased_blank,
+        FlashExecutionOptions,
+    };
+
+    assert!(can_program_nor_without_erase(&[0xFF, 0xF0], &[0xAA, 0xA0]));
+    assert!(!can_program_nor_without_erase(&[0xAA, 0x00], &[0xFF, 0x00]));
+    assert!(is_erased_blank(&[0xFF; 64], 0xFF));
+    assert!(!is_erased_blank(&[0xFF, 0xFE, 0xFF], 0xFF));
+
+    let (mut dev, mut sess) = bench(0x1000);
+    sess.set_block_data(0x0000, vec![0xFF; 0x100]);
+    // Expected erased_byte 0x00 mismatches erase_range's 0xFF fill, triggering blank-check abort + disarm.
+    let opts = FlashExecutionOptions {
+        verify_blank_after_erase: true,
+        erased_byte: 0x00,
+        preserve_kernel_on_post_erase_abort: true,
+    };
+    let err = flash_ecu_with_options_and_progress(
+        &mut dev,
+        &mut sess,
+        &FlashPlan::full(0x0000, 0x100),
+        &vec![0x55; 0x100],
+        0x100,
+        &opts,
+        |_, _, _, _| {},
+    )
+    .expect_err("non-blank post-erase must abort");
+    assert!(err.to_string().contains("blank verification"), "got: {err}");
+    assert_eq!(sess.cleanup_count(), 0, "post-erase abort must preserve live kernel when configured");
+}

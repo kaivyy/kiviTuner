@@ -154,7 +154,14 @@ pub async fn connect_ecu(
     driver_id: String,
     app: AppHandle,
     state: State<'_, AppState>,
+    flash_state: State<'_, crate::flash_commands::FlashEngineState>,
 ) -> Result<EcuIdentity, String> {
+    if flash_state.is_flash_in_progress() {
+        return Err(
+            "Cannot start telemetry polling while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     connect_ecu_inner(&driver_id, Some(app), &state).await
 }
 
