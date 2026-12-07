@@ -30,6 +30,9 @@ Cross-platform ECU binary calibration, structural map discovery, multi-OEM check
 ### 3D Surface Mesh Viewer
 ![kiviTuner 3D Surface Mesh Viewer](docs/screenshots/kivituner-3d-surface.png)
 
+### Split 3D Side-by-Side (2D Table + 3D Surface)
+![kiviTuner Split 3D View](docs/screenshots/kivituner-split-3d.png)
+
 ## Installers
 
 <p align="justify">Prebuilt desktop bundles are published on <a href="https://github.com/kaivyy/kiviTuner/releases">GitHub Releases</a> from tag builds (<code>v*</code>) via <a href=".github/workflows/build-desktop.yml">build-desktop.yml</a>.</p>
