@@ -2,7 +2,7 @@
 //! and deterministic Attempt/Seq state transitions (pure Rust std).
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use tokio::sync::oneshot;
@@ -163,8 +163,18 @@ struct PoolQueue {
 /// Bounded CPU-intensive worker pool capping concurrent threads to avoid thread explosions.
 pub struct BoundedWorkerPool {
     max_workers: usize,
+    started: AtomicBool,
+    in_flight: Arc<AtomicUsize>,
     shared: Arc<(Mutex<PoolQueue>, Condvar)>,
     handles: Mutex<Vec<JoinHandle<()>>>,
+}
+
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl Default for BoundedWorkerPool {
@@ -186,9 +196,27 @@ impl BoundedWorkerPool {
             }),
             Condvar::new(),
         ));
-        let mut handles = Vec::with_capacity(worker_count);
-        for idx in 0..worker_count {
-            let shared_clone = Arc::clone(&shared);
+        Self {
+            max_workers: worker_count,
+            started: AtomicBool::new(false),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            shared,
+            handles: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn ensure_workers_started(&self) {
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        let mut handles = self.handles.lock().unwrap_or_else(|e| e.into_inner());
+        if self.started.load(Ordering::Acquire) {
+            return;
+        }
+        while handles.len() < self.max_workers {
+            let idx = handles.len();
+            let shared_clone = Arc::clone(&self.shared);
+            let in_flight = Arc::clone(&self.in_flight);
             let builder = std::thread::Builder::new().name(format!("kivi-worker-{idx}"));
             let handle = builder
                 .spawn(move || loop {
@@ -204,17 +232,23 @@ impl BoundedWorkerPool {
                         queue.tasks.pop_front()
                     };
                     if let Some(job) = task {
+                        in_flight.fetch_add(1, Ordering::AcqRel);
+                        let _guard = InFlightGuard(Arc::clone(&in_flight));
                         job();
                     }
                 })
                 .expect("failed to spawn kivi bounded worker thread");
             handles.push(handle);
         }
-        Self {
-            max_workers: worker_count,
-            shared,
-            handles: Mutex::new(handles),
-        }
+        self.started.store(true, Ordering::Release);
+    }
+
+    pub fn active_worker_count(&self) -> usize {
+        self.handles.lock().unwrap_or_else(|e| e.into_inner()).len()
+    }
+
+    pub fn has_active_work(&self) -> bool {
+        self.in_flight.load(Ordering::Acquire) > 0 || self.queued_count() > 0
     }
 
     pub fn max_workers(&self) -> usize {
@@ -243,6 +277,7 @@ impl BoundedWorkerPool {
         F: FnOnce() -> R + Send + 'static,
         R: Send + 'static,
     {
+        self.ensure_workers_started();
         let seq_ref = Arc::clone(latest_seq);
         let (tx, rx) = oneshot::channel::<Result<Option<R>, String>>();
         let job: QueuedJob = Box::new(move || {
@@ -392,5 +427,17 @@ mod tests {
         assert_eq!(res1.expect("job1 ok"), Some(10));
         assert_eq!(res2.expect("job2 skipped"), None);
         assert_eq!(res3.expect("job3 ok"), Some(30));
+    }
+
+    #[tokio::test]
+    async fn lazy_pool_spawns_zero_threads_until_first_submission() {
+        let pool = BoundedWorkerPool::new(2);
+        assert_eq!(pool.active_worker_count(), 0);
+        assert_eq!(pool.max_workers(), 2);
+
+        let latest = Arc::new(AtomicU64::new(1));
+        let res = pool.run_latest(&latest, 1, None, || 42u32).await;
+        assert_eq!(res.expect("lazy job ok"), Some(42));
+        assert_eq!(pool.active_worker_count(), 2);
     }
 }

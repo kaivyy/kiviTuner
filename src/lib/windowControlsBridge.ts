@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { isDesktopApp } from './bridge/romBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 
 export const TOOL_WINDOW_IDS = [
   'telemetry',

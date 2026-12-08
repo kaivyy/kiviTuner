@@ -1,5 +1,5 @@
 use super::lock_or_err;
-use super::window_io::{now_epoch_ms, with_expected_doc_guard, PatchCommitOutcome};
+use super::window_io::{with_expected_doc_guard, PatchCommitOutcome};
 use super::AppState;
 use kivi_core::undo_history::BytePatch;
 use kivi_defs::model::MapDef;
@@ -29,8 +29,9 @@ pub use rom_firmware_containers::{
 };
 pub use rom_matrix_codec::{
     encode_matrix_f64_raw, extract_map_matrix_f64_raw_inner, extract_map_matrix_inner,
-    extract_map_matrix_with_status_inner, extract_map_raw_matrix_inner,
-    extract_matrix_from_mem_with_context, extract_matrix_with_status_from_mem_with_context,
+    extract_map_matrix_with_status_inner, extract_map_matrix_with_status_raw_inner,
+    extract_map_raw_matrix_inner, extract_matrix_from_mem_with_context,
+    extract_matrix_with_status_from_mem_with_context, extract_original_map_matrix_f64_raw_inner,
     extract_original_map_matrix_inner, MatrixExtractionStatus,
 };
 use rom_matrix_codec::plan_matrix_writes;
@@ -41,7 +42,8 @@ pub(crate) use rom_matrix_codec::{
 };
 pub(crate) use rom_mutation_guard::{
     byte_ranges_overlap, collect_axis_byte_ranges, collect_map_cell_ranges_for_overlap,
-    ensure_writable_map, resolve_authoritative_map_for_mutation, rollback_mem_patches,
+    ensure_writable_map, hydrate_workspace_axes_if_affected,
+    resolve_authoritative_map_for_mutation, rollback_mem_patches,
 };
 pub use rom_reference_verify::{
     verify_rom_against_reference_inner, RomVerificationReport, VerifyDifferencePayload,
@@ -75,6 +77,15 @@ pub fn extract_map_matrix_with_status(
     state: tauri::State<'_, AppState>,
 ) -> Result<MatrixExtractionStatus, String> {
     extract_map_matrix_with_status_inner(&map_def, &state)
+}
+
+#[tauri::command]
+pub fn extract_map_matrix_with_status_raw(
+    map_def: MapDef,
+    state: tauri::State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = extract_map_matrix_with_status_raw_inner(&map_def, &state)?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 
 
@@ -137,6 +148,15 @@ pub fn extract_original_map_matrix(
     extract_original_map_matrix_inner(&map_def, &state)
 }
 
+#[tauri::command]
+pub fn extract_original_map_matrix_f64_raw(
+    map_def: MapDef,
+    state: State<'_, AppState>,
+) -> Result<tauri::ipc::Response, String> {
+    let bytes = extract_original_map_matrix_f64_raw_inner(&map_def, &state)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 fn xdf_base_offset(defs: Option<&kivi_defs::model::Definitions>) -> i64 {
     defs.map(|d| if d.header.base_subtract { -d.header.base_offset } else { d.header.base_offset })
         .unwrap_or(0)
@@ -181,40 +201,17 @@ pub fn update_map_matrix_inner(
             }
         }
     }
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        undo_guard.push(
-            format!("Edit {auth_name} matrix"),
-            now_epoch_ms(),
-            patches,
-        );
-        let new_hashes = mem.recompute_hashes().clone();
-        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        if let Some(ref mut defs) = *xdf_defs_guard {
-            kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
-        }
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-    Ok(PatchCommitOutcome {
-        hashes,
+    Ok(crate::commands::window_io::commit_patch_transaction_locked(
+        patches,
         applied_cells,
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        format!("Edit {auth_name} matrix"),
+        mem,
+        &mut maps_guard,
+        xdf_defs_guard.as_mut(),
+        &mut undo_guard,
+        state,
+    ))
 }
 
 #[tauri::command]
@@ -300,6 +297,31 @@ pub fn serialize_vbf(
     segments: Vec<VbfSegmentPayload>,
 ) -> Result<Vec<u8>, String> {
     serialize_vbf_inner(&sw_part_number, &segments)
+}
+
+pub fn serialize_workspace_vbf_inner(
+    sw_part_number: &str,
+    base_address: u32,
+    state: &AppState,
+) -> Result<Vec<u8>, String> {
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mem = mem_guard
+        .as_ref()
+        .ok_or_else(|| "No binary loaded".to_string())?;
+    let segments = vec![VbfSegmentPayload {
+        start_address: base_address,
+        data: mem.as_slice().to_vec(),
+    }];
+    serialize_vbf_inner(sw_part_number, &segments)
+}
+
+#[tauri::command]
+pub fn serialize_workspace_vbf(
+    sw_part_number: String,
+    base_address: u32,
+    state: State<'_, AppState>,
+) -> Result<Vec<u8>, String> {
+    serialize_workspace_vbf_inner(&sw_part_number, base_address, &state)
 }
 
 

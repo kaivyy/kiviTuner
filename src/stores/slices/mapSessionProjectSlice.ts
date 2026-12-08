@@ -252,7 +252,7 @@ export function createSessionAndProjectSlice(
     }
 
     const hashes = computeHashesLocal(data);
-    const originalSnap = new Uint8Array(data);
+    const snap = new Uint8Array(data);
     rt.browserRevision += 1;
     rt.hydrateSeq += 1;
     rt.browserDocSeq += 1;
@@ -262,8 +262,8 @@ export function createSessionAndProjectSlice(
       id,
       label,
       filePath: meta?.path ?? null,
-      romData: data,
-      originalRomData: originalSnap,
+      romData: snap,
+      originalRomData: snap,
       hashes,
       maps: [],
       xdfPatches: [],
@@ -295,9 +295,9 @@ export function createSessionAndProjectSlice(
     set((s) => ({
       ...EMPTY_ROM_FIELDS,
       romLoaded: true,
-      romSize: data.length,
-      romData: data,
-      originalRomData: originalSnap,
+      romSize: snap.length,
+      romData: snap,
+      originalRomData: snap,
       hashes,
       baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,
@@ -1174,7 +1174,9 @@ export function createSessionAndProjectSlice(
             : {}),
         }));
         saveDesktopDocMeta(get());
-        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         void get().verifyChecksum();
         return true;
       }

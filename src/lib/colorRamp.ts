@@ -145,3 +145,30 @@ export function getHeatmapTextColor(
   const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
   return luminance > 135 ? '#090d16' : '#f8fafc';
 }
+
+/**
+ * Computes both background and foreground colors for a heatmap cell in a single palette stop lookup.
+ */
+export function resolveHeatmapCellStyle(
+  value: number,
+  min: number,
+  max: number,
+  stops: StopDef[]
+): { backgroundColor: string; color: string } {
+  if (min === max) {
+    return { backgroundColor: '#1e293b', color: '#f8fafc' };
+  }
+  const rgb =
+    !Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max)
+      ? stops[0]
+      : interpolateRgbStops((value - min) / (max - min), stops);
+  const luminance = 0.299 * rgb.r + 0.587 * rgb.g + 0.114 * rgb.b;
+  return {
+    backgroundColor: `rgb(${rgb.r}, ${rgb.g}, ${rgb.b})`,
+    color: luminance > 135 ? '#090d16' : '#f8fafc',
+  };
+}
+
+export function getPaletteStops(palette?: string): StopDef[] {
+  return PALETTE_STOPS[normalizePalette(palette)];
+}

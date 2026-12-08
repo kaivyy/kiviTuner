@@ -404,6 +404,28 @@ export async function bridgeSerializeVbf(
   return null;
 }
 
+/**
+ * Serializes the active desktop workspace ROM directly in Rust into a single-segment
+ * VBF container without round-tripping the raw ROM buffer through JS IPC.
+ */
+export async function bridgeSerializeWorkspaceVbf(
+  swPartNumber: string,
+  baseAddress: number
+): Promise<Uint8Array | null> {
+  if (isDesktopApp()) {
+    try {
+      const bytes = await invoke<number[]>('serialize_workspace_vbf', {
+        swPartNumber,
+        baseAddress,
+      });
+      return new Uint8Array(bytes);
+    } catch (err) {
+      console.warn('Tauri serialize_workspace_vbf IPC error:', err);
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Wave 4: address translation
 // ---------------------------------------------------------------------------

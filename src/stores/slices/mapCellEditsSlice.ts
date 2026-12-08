@@ -38,14 +38,15 @@ import {
 import {
   assertWritableMap,
   buildMatrixCacheKey,
-  clearMatrixCache,
   collectSyncTargets,
   computeMatrixCellDiffs,
   diffByteSlices,
   enqueueWrite,
   getActiveBrowserSlot,
   getCachedMatrix,
+  invalidateMatrixCacheForRanges,
   nextMonotonicWorkspaceRevision,
+  patchesToDirtyRanges,
   pushBrowserUndo,
   putCachedMatrix,
   rt,
@@ -190,7 +191,23 @@ async function propagateDesktopCoupledSlaves(
       link.mode
     );
     if (slaveEdits.length > 0) {
-      outcome = (await bridgePatchMapCells(target, slaveEdits, label, expectedDocId)) ?? outcome;
+      const nextOutcome = await bridgePatchMapCells(target, slaveEdits, label, expectedDocId);
+      if (nextOutcome) {
+        const mergedRanges: Array<[number, number]> = [
+          ...(outcome.dirty_ranges ?? []),
+          ...(nextOutcome.dirty_ranges ?? []),
+        ];
+        outcome = {
+          ...nextOutcome,
+          dirty_ranges: mergedRanges,
+          axes_changed:
+            outcome.axes_changed === true || nextOutcome.axes_changed === true
+              ? true
+              : outcome.axes_changed === false && nextOutcome.axes_changed === false
+                ? false
+                : undefined,
+        };
+      }
       if (isStaleDoc()) return null;
     }
   }
@@ -275,7 +292,8 @@ export function createCellEditsSlice(
         raw,
         conversionError,
         engineeringMatrix,
-        matrixFailedCells
+        matrixFailedCells,
+        { docId: myDocId, revision: rev, mapDef }
       );
       set({
         activeMatrix: resolvedMatrix,
@@ -309,7 +327,8 @@ export function createCellEditsSlice(
       raw,
       conversionError,
       engineeringMatrix,
-      matrixFailedCells
+      matrixFailedCells,
+      { docId: myDocId, revision: rev, mapDef }
     );
     set({
       activeMatrix: resolvedMatrix,
@@ -325,7 +344,6 @@ export function createCellEditsSlice(
   patchActiveMapCells: async (mapDef, edits, label) => {
     assertWritableMap(mapDef);
     if (edits.length === 0) return;
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -382,16 +400,20 @@ export function createCellEditsSlice(
               : undefined;
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
           if (outcome) {
+            const dirtyRanges = outcome.dirty_ranges ?? [];
+            const prevRev = get().romRevision;
+            const nextRev = outcome.rom_revision ?? prevRev + 1;
             rt.extractSeq += 1;
             rt.checksumSeq += 1;
-            clearMatrixCache();
+            invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
               romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
               checksumNotice: null,
-              romRevision: outcome.rom_revision ?? s.romRevision + 1,
+              romRevision: nextRev,
+              lastDirtyRanges: dirtyRanges,
               workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
               ...(refreshedSnap && s.selectedMapId === mapDef.id
                 ? {
@@ -404,7 +426,9 @@ export function createCellEditsSlice(
                 : {}),
             }));
           }
-          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          if (outcome?.axes_changed !== false) {
+            void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          }
           return;
         }
 
@@ -428,17 +452,20 @@ export function createCellEditsSlice(
             ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
             : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+        const patches = diffByteSlices(state.romData, nextRom);
+        const dirtyRanges = patchesToDirtyRanges(patches);
+        const prevRev = rt.browserRevision;
         rt.browserRevision += 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
           const defaultLabel =
             coupledTargets.length > 0
               ? `Coupled Edit ${mapDef.name} + ${coupledTargets.length} slave(s)`
               : `Edit ${mapDef.name}`;
-          pushBrowserUndo(slot, label ?? defaultLabel, diffByteSlices(state.romData, nextRom));
+          pushBrowserUndo(slot, label ?? defaultLabel, patches);
           slot.romData = nextRom;
           slot.hashes = hashes;
           slot.checksumStatus = null;
@@ -450,6 +477,7 @@ export function createCellEditsSlice(
           checksumStatus: null,
           checksumNotice: null,
           romRevision: rt.browserRevision,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -481,7 +509,6 @@ export function createCellEditsSlice(
   patchActiveMapRawCells: async (mapDef, edits, label) => {
     assertWritableMap(mapDef);
     if (edits.length === 0) return;
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -543,16 +570,20 @@ export function createCellEditsSlice(
               : undefined;
           if (isStaleDoc()) return;
           if (outcome) {
+            const dirtyRanges = outcome.dirty_ranges ?? [];
+            const prevRev = get().romRevision;
+            const nextRev = outcome.rom_revision ?? prevRev + 1;
             rt.extractSeq += 1;
             rt.checksumSeq += 1;
-            clearMatrixCache();
+            invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
             set((s) => ({
               hashes: outcome.hashes,
               undoStatus: outcome.undo,
               romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
               checksumStatus: null,
               checksumNotice: null,
-              romRevision: outcome.rom_revision ?? s.romRevision + 1,
+              romRevision: nextRev,
+              lastDirtyRanges: dirtyRanges,
               workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
               ...(refreshedSnap && s.selectedMapId === mapDef.id
                 ? {
@@ -565,7 +596,9 @@ export function createCellEditsSlice(
                 : {}),
             }));
           }
-          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          if (outcome?.axes_changed !== false) {
+            void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          }
           return;
         }
 
@@ -584,16 +617,19 @@ export function createCellEditsSlice(
             ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
             : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+        const patches = diffByteSlices(state.romData, nextRom);
+        const dirtyRanges = patchesToDirtyRanges(patches);
+        const prevRev = rt.browserRevision;
         rt.browserRevision += 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
         const slot = getActiveBrowserSlot(targetDocId);
         if (slot) {
           pushBrowserUndo(
             slot,
             label ?? `Raw edit ${mapDef.name}`,
-            diffByteSlices(state.romData, nextRom)
+            patches
           );
           slot.romData = nextRom;
           slot.hashes = hashes;
@@ -606,6 +642,7 @@ export function createCellEditsSlice(
           checksumStatus: null,
           checksumNotice: null,
           romRevision: rt.browserRevision,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
           romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -636,7 +673,6 @@ export function createCellEditsSlice(
 
   patchMapAxis: async (mapDef, axisKind, newBreakpoints, resampleZ, label) => {
     assertWritableMap(mapDef);
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -662,16 +698,20 @@ export function createCellEditsSlice(
             ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
             : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        const dirtyRanges = outcome.dirty_ranges ?? [];
+        const prevRev = get().romRevision;
+        const nextRev = outcome.rom_revision ?? prevRev + 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: outcome.rom_revision ?? s.romRevision + 1,
+          romRevision: nextRev,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === mapDef.id
             ? {
@@ -683,7 +723,9 @@ export function createCellEditsSlice(
               }
             : {}),
         }));
-        await hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          await hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         return true;
       }
 
@@ -704,10 +746,12 @@ export function createCellEditsSlice(
           ? await extractStatusAndRawForMap(mapDef, nextRom, state.maps, false)
           : undefined;
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+      const dirtyRanges = patchesToDirtyRanges(patches);
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
       rt.checksumSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         const txLabel =
@@ -727,6 +771,7 @@ export function createCellEditsSlice(
         checksumStatus: null,
         checksumNotice: null,
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -747,7 +792,6 @@ export function createCellEditsSlice(
 
   patchRomBytes: async (writes, label) => {
     if (writes.length === 0) return false;
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -765,16 +809,20 @@ export function createCellEditsSlice(
           ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        const dirtyRanges = outcome.dirty_ranges ?? [];
+        const prevRev = get().romRevision;
+        const nextRev = outcome.rom_revision ?? prevRev + 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: outcome.rom_revision ?? s.romRevision + 1,
+          romRevision: nextRev,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
@@ -786,7 +834,9 @@ export function createCellEditsSlice(
               }
             : {}),
         }));
-        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         return true;
       }
 
@@ -814,13 +864,16 @@ export function createCellEditsSlice(
         ? await extractStatusAndRawForMap(selectedMap, nextRom, state.maps, false)
         : undefined;
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+      const patches = diffByteSlices(state.romData, nextRom);
+      const dirtyRanges = patchesToDirtyRanges(patches);
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
       rt.checksumSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
-        pushBrowserUndo(slot, label ?? 'Hex Edit', diffByteSlices(state.romData, nextRom));
+        pushBrowserUndo(slot, label ?? 'Hex Edit', patches);
         slot.romData = nextRom;
         slot.hashes = hashes;
         slot.checksumStatus = null;
@@ -832,6 +885,7 @@ export function createCellEditsSlice(
         checksumStatus: null,
         checksumNotice: null,
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -854,7 +908,6 @@ export function createCellEditsSlice(
 
   revertMapToOriginal: async (mapDef, selection) => {
     assertWritableMap(mapDef);
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -938,9 +991,12 @@ export function createCellEditsSlice(
         const refreshedSnap = refreshResult?.snapshot;
         const stockMatrix = refreshResult?.stock;
         if (isStaleDoc()) return false;
+        const dirtyRanges = outcome.dirty_ranges ?? [];
+        const prevRev = get().romRevision;
+        const nextRev = outcome.rom_revision ?? prevRev + 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
         const resolvedBase =
           refreshedSnap && stockMatrix && stockMatrix.length > 0
             ? stockMatrix
@@ -951,7 +1007,8 @@ export function createCellEditsSlice(
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: outcome.rom_revision ?? s.romRevision + 1,
+          romRevision: nextRev,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === mapDef.id
             ? {
@@ -964,7 +1021,9 @@ export function createCellEditsSlice(
               }
             : {}),
         }));
-        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         return true;
       }
 
@@ -990,10 +1049,12 @@ export function createCellEditsSlice(
           ? extractMatrixWithStatusFromRom(state.originalRomData, mapDef, state.maps)
           : undefined;
       const hashes = computeHashesLocal(nextRom);
+      const dirtyRanges = patchesToDirtyRanges(patches);
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
       rt.checksumSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       const slot = getActiveBrowserSlot(targetDocId);
       if (slot) {
         pushBrowserUndo(slot, label, patches);
@@ -1008,6 +1069,7 @@ export function createCellEditsSlice(
         checksumStatus: null,
         checksumNotice: null,
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),
@@ -1031,7 +1093,6 @@ export function createCellEditsSlice(
   },
 
   undoEdit: async () => {
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -1049,16 +1110,20 @@ export function createCellEditsSlice(
           ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        const dirtyRanges = outcome.dirty_ranges ?? [];
+        const prevRev = get().romRevision;
+        const nextRev = outcome.rom_revision ?? prevRev + 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: outcome.rom_revision ?? s.romRevision + 1,
+          romRevision: nextRev,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
@@ -1070,7 +1135,9 @@ export function createCellEditsSlice(
               }
             : {}),
         }));
-        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         return true;
       }
 
@@ -1094,9 +1161,13 @@ export function createCellEditsSlice(
       slot.hashes = nextHashes;
       slot.checksumStatus = null;
       slot.checksumNotice = null;
+      const dirtyRanges = patchesToDirtyRanges(
+        tx.patches.map((p) => ({ offset: p.offset, newBytes: p.oldBytes }))
+      );
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       rt.checksumSeq += 1;
       set((s) => ({
         romData: nextRom,
@@ -1104,6 +1175,7 @@ export function createCellEditsSlice(
         checksumStatus: null,
         checksumNotice: null,
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
@@ -1128,7 +1200,6 @@ export function createCellEditsSlice(
   },
 
   redoEdit: async () => {
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -1146,16 +1217,20 @@ export function createCellEditsSlice(
           ? await extractStatusAndRawForMap(selectedMap, null, get().maps, true)
           : undefined;
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+        const dirtyRanges = outcome.dirty_ranges ?? [];
+        const prevRev = get().romRevision;
+        const nextRev = outcome.rom_revision ?? prevRev + 1;
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
         set((s) => ({
           hashes: outcome.hashes,
           undoStatus: outcome.undo,
           romDocuments: syncActiveRomDocumentSummary(s.romDocuments, s.activeDocId, outcome.hashes, outcome.undo),
           checksumStatus: null,
           checksumNotice: null,
-          romRevision: outcome.rom_revision ?? s.romRevision + 1,
+          romRevision: nextRev,
+          lastDirtyRanges: dirtyRanges,
           workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
           ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
             ? {
@@ -1167,7 +1242,9 @@ export function createCellEditsSlice(
               }
             : {}),
         }));
-        void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        if (outcome.axes_changed !== false) {
+          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+        }
         return true;
       }
 
@@ -1190,9 +1267,11 @@ export function createCellEditsSlice(
       slot.hashes = nextHashes;
       slot.checksumStatus = null;
       slot.checksumNotice = null;
+      const dirtyRanges = patchesToDirtyRanges(tx.patches);
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       rt.checksumSeq += 1;
       set((s) => ({
         romData: nextRom,
@@ -1200,6 +1279,7 @@ export function createCellEditsSlice(
         checksumStatus: null,
         checksumNotice: null,
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
         romDocuments: toBrowserSummaries(slot.id, rt.browserRevision),
@@ -1239,7 +1319,7 @@ export function createCellEditsSlice(
         }
         rt.extractSeq += 1;
         rt.checksumSeq += 1;
-        clearMatrixCache();
+        invalidateMatrixCacheForRanges(null, targetDocId);
         const undoStatus = await bridgeGetUndoStatus();
         const summary = await bridgeGetRomSessionSummary();
         const selectedMap = get().maps.find((m) => m.id === get().selectedMapId);
@@ -1252,6 +1332,7 @@ export function createCellEditsSlice(
           hashes: summary?.hashes ?? s.hashes,
           romDocuments: summary?.documents ?? s.romDocuments,
           romRevision: summary?.rom_revision ?? s.romRevision + 1,
+          lastDirtyRanges: [],
           workspaceRevision: nextMonotonicWorkspaceRevision(
             s.workspaceRevision,
             summary?.workspace_revision
@@ -1286,15 +1367,18 @@ export function createCellEditsSlice(
         ? await extractStatusAndRawForMap(selectedMap, nextRom, get().maps, false)
         : undefined;
       if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return false;
+      const patches = diffByteSlices(prevRom, nextRom);
+      const dirtyRanges = patchesToDirtyRanges(patches);
+      const prevRev = rt.browserRevision;
       rt.browserRevision += 1;
       rt.extractSeq += 1;
       rt.checksumSeq += 1;
-      clearMatrixCache();
+      invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
       if (slot) {
         pushBrowserUndo(
           slot,
           `${revert ? 'Revert' : 'Apply'} patch ${patch.name}`,
-          diffByteSlices(prevRom, nextRom)
+          patches
         );
         slot.romData = nextRom;
         slot.hashes = hashes;
@@ -1311,6 +1395,7 @@ export function createCellEditsSlice(
           ? s.romDocuments
           : toBrowserSummaries(targetDocId, rt.browserRevision),
         romRevision: rt.browserRevision,
+        lastDirtyRanges: dirtyRanges,
         workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
         ...(refreshedSnap && s.selectedMapId === selectedMap?.id && s.activeDocId === targetDocId
           ? {

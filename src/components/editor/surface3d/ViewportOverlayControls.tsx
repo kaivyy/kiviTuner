@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 
 const FLOATING_ICON_BTN_BASE =
-  'flex h-7 w-7 items-center justify-center rounded-md border border-kiviBorder/60 bg-kiviSurface/90 text-kiviSecondary backdrop-blur-sm transition-colors hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent';
+  'flex h-7 w-7 items-center justify-center rounded-md border border-kiviBorder/60 bg-kiviSurface/95 text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent';
 
 interface AnchoredPopupPos {
   left: number;
@@ -50,40 +50,6 @@ function computeAnchoredPopupPos(
     ? { left, width, bottom: Math.max(margin, vh - rect.bottom), maxHeight }
     : { left, width, top: Math.max(margin, Math.min(rect.top, safeBottom - 120)), maxHeight };
 }
-
-export interface ViewportIconToggleProps {
-  icon: React.ReactNode;
-  ariaLabel: string;
-  title?: string;
-  active?: boolean;
-  onClick: () => void;
-  testId?: string;
-  className?: string;
-}
-
-export const ViewportIconToggle: React.FC<ViewportIconToggleProps> = ({
-  icon,
-  ariaLabel,
-  title,
-  active = false,
-  onClick,
-  testId,
-  className = '',
-}) => (
-  <button
-    type="button"
-    data-testid={testId}
-    onClick={onClick}
-    aria-label={ariaLabel}
-    title={title ?? ariaLabel}
-    aria-pressed={active}
-    className={`${FLOATING_ICON_BTN_BASE} ${
-      active ? 'border-kiviAccent/60 text-kiviAccent' : ''
-    } ${className}`}
-  >
-    {icon}
-  </button>
-);
 
 export interface ViewportIconMenuItem<T extends string> {
   value: T;
@@ -188,7 +154,7 @@ export function ViewportIconMenu<T extends string>({
           top: pos.top,
           bottom: pos.bottom,
         }}
-        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk backdrop-blur-md"
+        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk"
       >
         {headerLabel && (
           <div className="border-b border-kiviBorder/60 bg-kiviBg/70 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
@@ -354,7 +320,7 @@ export const ViewportIconPopover: React.FC<ViewportIconPopoverProps> = ({
           top: pos.top,
           bottom: pos.bottom,
         }}
-        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk backdrop-blur-md"
+        className="kivi-menu-flyout kivi-anim-pop-in z-[90] overflow-hidden rounded-lg border border-kiviBorder/80 bg-kiviSurface/95 font-sans text-kiviInk"
       >
         {headerLabel && (
           <div className="border-b border-kiviBorder/60 bg-kiviBg/70 px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">

@@ -43,6 +43,7 @@ const TEST_PINNED_PARITY_BRIDGES = new Set<string>([
   'bridgeParseXdf',
   'bridgeCompareRomBinaries',
   'bridgeBlindAutomap',
+  'bridgeSaveBinRaw',
 ]);
 
 test('CI IPC parity gate: every registered Tauri command has a non-test src/ caller or explicit safety allowlist', () => {

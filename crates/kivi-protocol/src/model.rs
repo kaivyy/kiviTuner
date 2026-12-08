@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub struct TelemetryStatusFlags {
     pub check_engine_light: bool,
     pub limp_mode: bool,
@@ -10,7 +10,7 @@ pub struct TelemetryStatusFlags {
     pub communication_fault: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct TelemetryFrame {
     pub timestamp_ms: u64,
     pub sequence: u64,

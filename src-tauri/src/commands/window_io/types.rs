@@ -30,6 +30,34 @@ pub struct ByteWriteInput {
     pub bytes: Vec<u8>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// Normalizes byte `[start, end)` ranges into sorted, non-overlapping disjoint intervals.
+pub fn coalesce_dirty_ranges(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> {
+    let mut cleaned: Vec<(usize, usize)> = ranges
+        .iter()
+        .copied()
+        .filter(|&(start, end)| start < end)
+        .collect();
+    if cleaned.len() <= 1 {
+        return cleaned;
+    }
+    cleaned.sort_unstable_by_key(|&(start, end)| (start, end));
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(cleaned.len());
+    for (start, end) in cleaned {
+        if let Some(last) = merged.last_mut() {
+            if start <= last.1 {
+                last.1 = last.1.max(end);
+                continue;
+            }
+        }
+        merged.push((start, end));
+    }
+    merged
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PatchCommitOutcome {
     pub hashes: BinaryHashes,
@@ -38,6 +66,24 @@ pub struct PatchCommitOutcome {
     pub undo: UndoStatus,
     #[serde(default)]
     pub rom_revision: u64,
+    #[serde(default = "default_true")]
+    pub axes_changed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dirty_ranges: Vec<(usize, usize)>,
+}
+
+impl PatchCommitOutcome {
+    pub fn unchanged(hashes: BinaryHashes, undo: UndoStatus, rom_revision: u64) -> Self {
+        Self {
+            hashes,
+            applied_cells: 0,
+            changed_bytes: 0,
+            undo,
+            rom_revision,
+            axes_changed: false,
+            dirty_ranges: Vec::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -49,6 +95,10 @@ pub struct UndoRedoOutcome {
     pub undo: UndoStatus,
     #[serde(default)]
     pub rom_revision: u64,
+    #[serde(default = "default_true")]
+    pub axes_changed: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dirty_ranges: Vec<(usize, usize)>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

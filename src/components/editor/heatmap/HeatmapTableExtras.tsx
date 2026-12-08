@@ -18,9 +18,12 @@ export interface HeatmapColumnHeadersProps {
   canEditDispX: boolean;
   handleColHeaderClick: (dc: number) => void;
   commitAxisHeaderEdit: () => Promise<void>;
+  virtualizeCols?: boolean;
+  virtualStartCol?: number;
+  virtualEndCol?: number;
 }
 
-export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = ({
+export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = React.memo(({
   dispCols,
   dispXLabels,
   dispXAxisName,
@@ -31,9 +34,25 @@ export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = ({
   canEditDispX,
   handleColHeaderClick,
   commitAxisHeaderEdit,
-}) => (
+  virtualizeCols = false,
+  virtualStartCol = 0,
+  virtualEndCol,
+}) => {
+  const startCol = virtualizeCols ? Math.max(0, virtualStartCol) : 0;
+  const endCol = virtualizeCols
+    ? Math.min(dispCols - 1, virtualEndCol ?? dispCols - 1)
+    : dispCols - 1;
+  const visibleCount = Math.max(0, endCol - startCol + 1);
+  return (
   <>
-              {Array.from({ length: dispCols }).map((_, colIdx) => {
+              {virtualizeCols && startCol > 0 && (
+                <th
+                  aria-hidden="true"
+                  style={{ width: `${startCol * 56}px`, minWidth: `${startCol * 56}px`, padding: 0, border: 0 }}
+                />
+              )}
+              {Array.from({ length: visibleCount }, (_, sliceIdx) => {
+                const colIdx = startCol + sliceIdx;
                 const label = dispXLabels?.[colIdx] ?? `${colIdx}`;
                 const isColInSelection =
                   dispSelection && colIdx >= dispSelection.minC && colIdx <= dispSelection.maxC;
@@ -94,8 +113,21 @@ export const HeatmapColumnHeaders: React.FC<HeatmapColumnHeadersProps> = ({
                   </th>
                 );
               })}
+              {virtualizeCols && endCol < dispCols - 1 && (
+                <th
+                  aria-hidden="true"
+                  style={{
+                    width: `${(dispCols - 1 - endCol) * 56}px`,
+                    minWidth: `${(dispCols - 1 - endCol) * 56}px`,
+                    padding: 0,
+                    border: 0,
+                  }}
+                />
+              )}
   </>
-);
+  );
+});
+HeatmapColumnHeaders.displayName = 'HeatmapColumnHeaders';
 
 export interface HeatmapSyncConfirmBannerProps {
   syncPeerInfo: { count: number; names: string[] };

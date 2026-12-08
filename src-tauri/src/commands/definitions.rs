@@ -148,11 +148,6 @@ pub fn parse_a2l_content(content: String) -> Result<A2lImportSummary, String> {
     parse_a2l_content_inner(&content)
 }
 
-#[tauri::command]
-pub fn parse_a2l_file(path: String) -> Result<A2lImportSummary, String> {
-    parse_a2l_file_inner(&path)
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DamosEntrySummary {
     pub source: String,
@@ -277,11 +272,6 @@ pub fn parse_damos_file_inner(path: &str) -> Result<DamosImportSummary, String> 
 #[tauri::command]
 pub fn parse_damos_content(content: String) -> Result<DamosImportSummary, String> {
     parse_damos_content_inner(&content)
-}
-
-#[tauri::command]
-pub fn parse_damos_file(path: String) -> Result<DamosImportSummary, String> {
-    parse_damos_file_inner(&path)
 }
 
 /// Converts an A2L document into full workspace `MapDef`s (scaling, record layout, axes, constants)
@@ -803,20 +793,6 @@ pub fn detect_xdf_circular_refs_cmd(
     Ok(kivi_defs::expr::detect_circular_references(&defs))
 }
 
-#[tauri::command]
-pub fn match_xdf_signatures_cmd(
-    patches: Vec<kivi_defs::model::PatchDef>,
-    state: State<'_, AppState>,
-) -> Result<kivi_defs::patch::SignatureMatchResult, String> {
-    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
-    let mem = mem_guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
-    let defs = kivi_defs::model::Definitions {
-        patches,
-        ..Default::default()
-    };
-    Ok(kivi_defs::patch::match_default_def_signatures(mem.as_slice(), &defs))
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct XdfResolveIncludesOutcome {
     pub payload: super::rom::XdfWorkspacePayload,
@@ -1000,51 +976,53 @@ pub fn apply_xdf_merge_inner(
     let allow_selected = |uid: &str, id: &str| {
         selected_ids.is_none_or(|list| list.iter().any(|s| s == uid || s == id))
     };
-    let mut selected_incoming = kivi_defs::model::Definitions::default();
-    selected_incoming.header = incoming.header.clone();
-    selected_incoming.lookup_tables = incoming.lookup_tables.clone();
-    selected_incoming.maps = incoming
-        .maps
-        .iter()
-        .filter(|m| {
-            let uid = m.unique_id.as_deref().unwrap_or(&m.id);
-            allow_selected(uid, &m.id)
-                && (overwrite_existing
-                    || !target
-                        .maps
-                        .iter()
-                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == m.id))
-        })
-        .cloned()
-        .collect();
-    selected_incoming.constants = incoming
-        .constants
-        .iter()
-        .filter(|c| {
-            let uid = c.unique_id.as_deref().unwrap_or(&c.id);
-            allow_selected(uid, &c.id)
-                && (overwrite_existing
-                    || !target
-                        .constants
-                        .iter()
-                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == c.id))
-        })
-        .cloned()
-        .collect();
-    selected_incoming.flags = incoming
-        .flags
-        .iter()
-        .filter(|f| {
-            let uid = f.unique_id.as_deref().unwrap_or(&f.id);
-            allow_selected(uid, &f.id)
-                && (overwrite_existing
-                    || !target
-                        .flags
-                        .iter()
-                        .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == f.id))
-        })
-        .cloned()
-        .collect();
+    let mut selected_incoming = kivi_defs::model::Definitions {
+        header: incoming.header.clone(),
+        lookup_tables: incoming.lookup_tables.clone(),
+        maps: incoming
+            .maps
+            .iter()
+            .filter(|m| {
+                let uid = m.unique_id.as_deref().unwrap_or(&m.id);
+                allow_selected(uid, &m.id)
+                    && (overwrite_existing
+                        || !target
+                            .maps
+                            .iter()
+                            .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == m.id))
+            })
+            .cloned()
+            .collect(),
+        constants: incoming
+            .constants
+            .iter()
+            .filter(|c| {
+                let uid = c.unique_id.as_deref().unwrap_or(&c.id);
+                allow_selected(uid, &c.id)
+                    && (overwrite_existing
+                        || !target
+                            .constants
+                            .iter()
+                            .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == c.id))
+            })
+            .cloned()
+            .collect(),
+        flags: incoming
+            .flags
+            .iter()
+            .filter(|f| {
+                let uid = f.unique_id.as_deref().unwrap_or(&f.id);
+                allow_selected(uid, &f.id)
+                    && (overwrite_existing
+                        || !target
+                            .flags
+                            .iter()
+                            .any(|x| x.unique_id.as_deref() == Some(uid) || x.id == f.id))
+            })
+            .cloned()
+            .collect(),
+        ..Default::default()
+    };
 
     let merged_count = kivi_defs::xdf::apply_xdf_merge(
         &mut target,

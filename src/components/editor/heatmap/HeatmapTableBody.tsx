@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import type { HitTracerState } from '../../../lib/hitTracerModel';
 import type { HistogramOverlayMode, ZHistogramState } from '../../../lib/telemetryHistogram';
 import type { DType, ValueLookupTableDef } from '../../../types/kivi';
@@ -42,6 +42,10 @@ export interface HeatmapTableBodyProps {
   tableScrollRef: React.RefObject<HTMLDivElement>;
   virtualizeRows: boolean;
   setTableScrollTop: React.Dispatch<React.SetStateAction<number>>;
+  virtualizeCols?: boolean;
+  setTableScrollLeft?: React.Dispatch<React.SetStateAction<number>>;
+  virtualStartCol?: number;
+  virtualEndCol?: number;
   fillHeight: boolean;
   handleSelectAll: () => void;
   dispRows: number;
@@ -88,7 +92,7 @@ export interface HeatmapTableBodyProps {
   commitEdit: () => void;
 }
 
-export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
+export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = React.memo(({
   title,
   matrix,
   numRows,
@@ -117,6 +121,10 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
   tableScrollRef,
   virtualizeRows,
   setTableScrollTop,
+  virtualizeCols = false,
+  setTableScrollLeft,
+  virtualStartCol = 0,
+  virtualEndCol,
   fillHeight,
   handleSelectAll,
   dispRows,
@@ -159,7 +167,79 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
   setEditingCell,
   formatInitialEditValue,
   commitEdit,
-}) => (
+}) => {
+  const editDepsRef = useRef({
+    conversionError,
+    displayMode,
+    onGuardEngineeringAction,
+    toCanon,
+    formatInitialEditValue,
+    commitAxisHeaderEdit,
+  });
+  editDepsRef.current = {
+    conversionError,
+    displayMode,
+    onGuardEngineeringAction,
+    toCanon,
+    formatInitialEditValue,
+    commitAxisHeaderEdit,
+  };
+
+  const handleStartEdit = useCallback(
+    (dr: number, dc: number, v: number) => {
+      const {
+        conversionError: convErr,
+        displayMode: dMode,
+        onGuardEngineeringAction: onGuard,
+        toCanon: toCanonFn,
+        formatInitialEditValue: fmtInit,
+      } = editDepsRef.current;
+      if (convErr && dMode !== 'raw_hex' && dMode !== 'raw_dec') {
+        onGuard?.();
+        return;
+      }
+      const canon = toCanonFn(dr, dc);
+      setEditingCell({
+        r: canon.r,
+        c: canon.c,
+        value: fmtInit(canon.r, canon.c, v),
+      });
+    },
+    [setEditingCell]
+  );
+
+  const handleChangeEditingValue = useCallback(
+    (value: string) => {
+      setEditingCell((prev) => (prev ? { ...prev, value } : null));
+    },
+    [setEditingCell]
+  );
+
+  const handleStartEditYHeader = useCallback(
+    (rowIdx: number, curLbl: string | number) => {
+      headerCommittedRef.current = false;
+      setEditingHeader({ axis: 'y', index: rowIdx, value: String(curLbl) });
+    },
+    [headerCommittedRef, setEditingHeader]
+  );
+
+  const handleChangeYHeaderValue = useCallback(
+    (value: string) => {
+      setEditingHeader((prev) => (prev ? { ...prev, value } : null));
+    },
+    [setEditingHeader]
+  );
+
+  const handleCommitYHeader = useCallback(() => {
+    void editDepsRef.current.commitAxisHeaderEdit();
+  }, []);
+
+  const handleCancelYHeader = useCallback(() => {
+    headerCommittedRef.current = true;
+    setEditingHeader(null);
+  }, [headerCommittedRef, setEditingHeader]);
+
+  return (
   <>
     {(is1D || showSliceChart) && curveValues.length > 1 && (
       <div className="border-b border-kiviBorder p-2">
@@ -268,6 +348,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
       ref={tableScrollRef}
       onScroll={(e) => {
         if (virtualizeRows) setTableScrollTop(e.currentTarget.scrollTop);
+        if (virtualizeCols && setTableScrollLeft) setTableScrollLeft(e.currentTarget.scrollLeft);
       }}
       className={`relative min-w-0 overflow-auto select-none p-1 ${
         fillHeight ? 'min-h-0 flex-1' : 'max-h-[540px]'
@@ -297,6 +378,9 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
               canEditDispX={canEditDispX}
               handleColHeaderClick={handleColHeaderClick}
               commitAxisHeaderEdit={commitAxisHeaderEdit}
+              virtualizeCols={virtualizeCols}
+              virtualStartCol={virtualStartCol}
+              virtualEndCol={virtualEndCol}
             />
           </tr>
         </thead>
@@ -345,41 +429,19 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
                 onRowHeaderClick={handleRowHeaderClick}
                 onCellMouseDown={handleCellMouseDown}
                 onCellMouseEnter={handleCellMouseEnter}
-                onStartEdit={(dr, dc, v) => {
-                  if (
-                    conversionError &&
-                    displayMode !== 'raw_hex' &&
-                    displayMode !== 'raw_dec'
-                  ) {
-                    onGuardEngineeringAction?.();
-                    return;
-                  }
-                  const canon = toCanon(dr, dc);
-                  setEditingCell({
-                    r: canon.r,
-                    c: canon.c,
-                    value: formatInitialEditValue(canon.r, canon.c, v),
-                  });
-                }}
-                onChangeEditingValue={(value) =>
-                  setEditingCell((prev) => (prev ? { ...prev, value } : null))
-                }
+                onStartEdit={handleStartEdit}
+                onChangeEditingValue={handleChangeEditingValue}
                 onCommitEdit={commitEdit}
                 canEditYHeader={canEditDispY}
                 editingYHeader={isEditingYHdr}
                 editingYHeaderValue={isEditingYHdr ? editingHeader.value : ''}
-                onStartEditYHeader={(rowIdx, curLbl) => {
-                  headerCommittedRef.current = false;
-                  setEditingHeader({ axis: 'y', index: rowIdx, value: String(curLbl) });
-                }}
-                onChangeYHeaderValue={(value) =>
-                  setEditingHeader((prev) => (prev ? { ...prev, value } : null))
-                }
-                onCommitYHeader={() => void commitAxisHeaderEdit()}
-                onCancelYHeader={() => {
-                  headerCommittedRef.current = true;
-                  setEditingHeader(null);
-                }}
+                onStartEditYHeader={handleStartEditYHeader}
+                onChangeYHeaderValue={handleChangeYHeaderValue}
+                onCommitYHeader={handleCommitYHeader}
+                onCancelYHeader={handleCancelYHeader}
+                virtualizeCols={virtualizeCols}
+                virtualStartCol={virtualStartCol}
+                virtualEndCol={virtualEndCol}
               />
             );
           })}
@@ -395,4 +457,6 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = ({
       </table>
     </div>
   </>
-);
+  );
+});
+HeatmapTableBody.displayName = 'HeatmapTableBody';

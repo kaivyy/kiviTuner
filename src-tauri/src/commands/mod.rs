@@ -206,7 +206,7 @@ impl AppState {
                 return Ok((std::sync::Arc::clone(cached_bytes), rev));
             }
         }
-        let shared: std::sync::Arc<[u8]> = std::sync::Arc::from(mem.as_slice());
+        let shared = mem.shared_flat_arc();
         *cache = Some((rev, std::sync::Arc::clone(&shared)));
         Ok((shared, rev))
     }
@@ -248,11 +248,6 @@ impl AppState {
             maps_revision,
         }
     }
-}
-
-#[tauri::command]
-pub fn get_workspace_revisions_cmd(state: tauri::State<'_, AppState>) -> WorkspaceRevisions {
-    state.revisions()
 }
 
 impl Default for AppState {
@@ -333,9 +328,17 @@ mod snapshot_cache_tests {
         assert_eq!(rev1, rev2);
         assert!(std::sync::Arc::ptr_eq(&snap1, &snap2));
 
+        {
+            let mut g = lock_or_err(&state.memory, "memory").expect("lock memory");
+            g.as_mut()
+                .expect("loaded memory")
+                .write_slice_deferred_hash(0, &[0x99])
+                .expect("mutate byte");
+        }
         state.bump_rom();
         let (snap3, rev3) = state.shared_rom_snapshot().expect("post-bump snapshot");
         assert!(rev3 > rev1);
+        assert_eq!(snap3[0], 0x99);
         assert!(!std::sync::Arc::ptr_eq(&snap1, &snap3));
     }
 }

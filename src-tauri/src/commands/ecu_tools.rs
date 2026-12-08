@@ -343,11 +343,6 @@ pub async fn sweep_blind_checksums_stream(
     Ok(result)
 }
 
-#[tauri::command]
-pub fn parse_xdf_checksums_cmd(xml: String) -> Result<Vec<XdfChecksumSpec>, String> {
-    parse_xdf_checksums(&xml)
-}
-
 pub fn verify_xdf_checksums_inner(
     xml: &str,
     data: Option<Vec<u8>>,
@@ -906,32 +901,11 @@ pub fn verify_bin_eof_crc32_cmd(
     verify_bin_eof_crc32_inner(little_endian.unwrap_or(true), data.as_deref(), &state)
 }
 
-#[tauri::command]
-pub fn append_bin_eof_crc32_cmd(
-    little_endian: Option<bool>,
-    data: Option<Vec<u8>>,
-    state: State<'_, AppState>,
-) -> Result<Vec<u8>, String> {
-    with_workspace_rom(data.as_deref(), &state, |bytes| {
-        Ok(kivi_checksum::primitives::append_bin_eof_crc32(
-            bytes,
-            little_endian.unwrap_or(true),
-        ))
-    })
-}
-
 pub fn parse_onboard_flash_log_inner(
     raw_bytes: &[u8],
 ) -> Result<Vec<kivi_telemetry::onboard_logger::OnboardLogSession>, String> {
     kivi_telemetry::onboard_logger::OnboardFlashLogParser::parse_flash_dump(raw_bytes)
         .map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub fn parse_onboard_flash_log_cmd(
-    raw_bytes: Vec<u8>,
-) -> Result<Vec<kivi_telemetry::onboard_logger::OnboardLogSession>, String> {
-    parse_onboard_flash_log_inner(&raw_bytes)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -967,23 +941,6 @@ pub fn build_xcp_session_frames_inner(
         short_upload: session.build_short_upload_cmd(read_len, address, address_extension),
         download,
     })
-}
-
-#[tauri::command]
-pub fn build_xcp_session_frames_cmd(
-    address: u32,
-    address_extension: Option<u8>,
-    read_len: Option<u8>,
-    write_data: Option<Vec<u8>>,
-    little_endian: Option<bool>,
-) -> Result<XcpFrameBundle, String> {
-    build_xcp_session_frames_inner(
-        address,
-        address_extension.unwrap_or(0),
-        read_len.unwrap_or(8),
-        write_data.as_deref(),
-        little_endian.unwrap_or(true),
-    )
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1042,16 +999,6 @@ pub fn inspect_live_emulator_trace_inner(
     })
 }
 
-#[tauri::command]
-pub fn inspect_live_emulator_trace_cmd(
-    reads: Vec<u32>,
-    timestamps_ms: Vec<u64>,
-    afterglow_ms: Option<u64>,
-    state: State<'_, AppState>,
-) -> Result<LiveEmulatorTraceReport, String> {
-    inspect_live_emulator_trace_inner(&reads, &timestamps_ms, afterglow_ms.unwrap_or(2000), &state)
-}
-
 pub fn list_flash_modules_catalog_inner(
     query: Option<&str>,
 ) -> Vec<kivi_flashing::module_registry::FlashModuleDescriptor> {
@@ -1060,13 +1007,6 @@ pub fn list_flash_modules_catalog_inner(
         Some(q) => reg.search_modules(q).into_iter().cloned().collect(),
         None => reg.list_modules().to_vec(),
     }
-}
-
-#[tauri::command]
-pub fn list_flash_modules_catalog_cmd(
-    query: Option<String>,
-) -> Vec<kivi_flashing::module_registry::FlashModuleDescriptor> {
-    list_flash_modules_catalog_inner(query.as_deref())
 }
 
 #[cfg(test)]

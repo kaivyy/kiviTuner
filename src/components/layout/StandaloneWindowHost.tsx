@@ -8,11 +8,8 @@ import {
   type StandaloneTabParams,
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
-import {
-  bridgeConvertDiffToMap,
-  isDesktopApp,
-  type DiffRegion,
-} from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
+import type { DiffRegion } from '../../types/kivi';
 import {
   WORKSPACE_SYNC_SENDER_ID,
   emitWorkspaceSyncEvent,
@@ -23,7 +20,10 @@ import {
 import type { MapDef } from '../../types/kivi';
 import { getDesktopWindowCornerClass } from '../../hooks/useDesktopWindowFrame';
 import { FloatingWindow } from './FloatingWindow';
-import { WorkspaceTabContent } from '../workspace/WorkspaceTabContent';
+
+const WorkspaceTabContent = lazy(() =>
+  import('../workspace/WorkspaceTabContent').then((m) => ({ default: m.WorkspaceTabContent }))
+);
 
 const TelemetryDevPanel = lazy(() =>
   import('../telemetry/TelemetryDevPanel').then((m) => ({ default: m.TelemetryDevPanel }))
@@ -198,6 +198,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             emitSyncFromWindow({ type: 'jump-waveform', startAddr, endAddr });
           }}
           onExtractMap={async (region) => {
+            const { bridgeConvertDiffToMap } = await import('../../lib/bridge/diffScanBridge');
             const mapDef: MapDef = {
               ...(await bridgeConvertDiffToMap(region)),
               origin: 'custom',
@@ -210,6 +211,7 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
             emitSyncFromWindow({ type: 'add-maps', maps: [mapDef], selectFirst: true });
           }}
           onExtractAllTables={async (regions) => {
+            const { bridgeConvertDiffToMap } = await import('../../lib/bridge/diffScanBridge');
             const extracted: MapDef[] = [];
             for (const r of regions) {
               extracted.push({
@@ -467,19 +469,27 @@ const StandaloneWorkspaceTabHost: React.FC<{
       }
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-kiviBg p-2.5">
-        <WorkspaceTabContent
-          tab={tab}
-          mapDef={mapDef}
-          diffRegions={syncedDiffs}
-          onPatchByte={(offset, value) =>
-            useMapStore
-              .getState()
-              .patchRomBytes([{ offset, bytes: [value] }], `Hex edit 0x${offset.toString(16).toUpperCase()}`)
+        <Suspense
+          fallback={
+            <div className="flex flex-1 items-center justify-center font-sans text-xs text-kiviMuted">
+              Loading {tab.title}...
+            </div>
           }
-          onRevertToOriginal={async (targetMap, sel) => {
-            await useMapStore.getState().revertMapToOriginal(targetMap, sel ?? null);
-          }}
-        />
+        >
+          <WorkspaceTabContent
+            tab={tab}
+            mapDef={mapDef}
+            diffRegions={syncedDiffs}
+            onPatchByte={(offset, value) =>
+              useMapStore
+                .getState()
+                .patchRomBytes([{ offset, bytes: [value] }], `Hex edit 0x${offset.toString(16).toUpperCase()}`)
+            }
+            onRevertToOriginal={async (targetMap, sel) => {
+              await useMapStore.getState().revertMapToOriginal(targetMap, sel ?? null);
+            }}
+          />
+        </Suspense>
       </div>
     </FloatingWindow>
   );

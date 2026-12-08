@@ -77,22 +77,62 @@ function candidateToStubMap(entry: BlindCandidateMatchInput): MapDef {
   };
 }
 
+export interface WorkspaceMapMatchIndex {
+  defs: MapDef[];
+  defsByAddress: Map<number, MapDef[]>;
+  workspaceMaps: readonly MapDef[];
+  wsByAddress: Map<number, MapDef[]>;
+}
+
+function pushAddressMap(bucketMap: Map<number, MapDef[]>, address: number, def: MapDef): void {
+  let list = bucketMap.get(address);
+  if (!list) {
+    list = [];
+    bucketMap.set(address, list);
+  }
+  list.push(def);
+}
+
+/** Pre-indexes loaded workspace and definition maps by start address for O(1) candidate lookup. */
+export function buildWorkspaceMapMatchIndex(
+  workspaceMaps: readonly MapDef[]
+): WorkspaceMapMatchIndex {
+  const defs: MapDef[] = [];
+  const defsByAddress = new Map<number, MapDef[]>();
+  const wsByAddress = new Map<number, MapDef[]>();
+  for (const m of workspaceMaps) {
+    if ((m.kind ?? 'table') !== 'table') continue;
+    pushAddressMap(wsByAddress, m.address, m);
+    if (classifyMapSource(m) === 'definition') {
+      defs.push(m);
+      pushAddressMap(defsByAddress, m.address, m);
+    }
+  }
+  return { defs, defsByAddress, workspaceMaps, wsByAddress };
+}
+
+function resolveIndex(
+  input: readonly MapDef[] | WorkspaceMapMatchIndex
+): WorkspaceMapMatchIndex {
+  return Array.isArray(input) ? buildWorkspaceMapMatchIndex(input) : (input as WorkspaceMapMatchIndex);
+}
+
 /**
  * Matches a discovered Blind Scan candidate against loaded definition maps in Map Explorer
  * so ROM Discovery and Calibration Workbench can show exact matches, layout diffs, or overlaps.
  */
 export function matchBlindCandidateToDefinitions(
   entry: BlindCandidateMatchInput,
-  workspaceMaps: readonly MapDef[]
+  workspaceMapsOrIndex: readonly MapDef[] | WorkspaceMapMatchIndex
 ): BlindDefinitionMatch | null {
+  const index = resolveIndex(workspaceMapsOrIndex);
+  if (index.defs.length === 0) return null;
+
   const cand = candidateToStubMap(entry);
   const candSpan = tableByteSpan(cand);
-  const defs = workspaceMaps.filter(
-    (m) => (m.kind ?? 'table') === 'table' && classifyMapSource(m) === 'definition'
-  );
-  if (defs.length === 0) return null;
+  const sameAddressDefs = index.defsByAddress.get(cand.address) ?? [];
 
-  for (const def of defs) {
+  for (const def of sameAddressDefs) {
     if (mapsStructurallyCompatible(def, cand)) {
       const isAlreadyLinked = (def.source_records ?? []).some((rec) =>
         BLIND_SOURCE_FORMATS.has(rec.source_format)
@@ -101,8 +141,7 @@ export function matchBlindCandidateToDefinitions(
     }
   }
 
-  for (const def of defs) {
-    if (def.address !== cand.address) continue;
+  for (const def of sameAddressDefs) {
     const diffs: string[] = [];
     const dr = Math.max(1, def.rows || 1);
     const dc = Math.max(1, def.cols || 1);
@@ -124,7 +163,7 @@ export function matchBlindCandidateToDefinitions(
   }
 
   let bestOverlap: { map: MapDef; overlapPct: number } | null = null;
-  for (const def of defs) {
+  for (const def of index.defs) {
     const defSpan = tableByteSpan(def);
     if (candSpan[1] <= candSpan[0] || defSpan[1] <= defSpan[0]) continue;
     const start = Math.max(candSpan[0], defSpan[0]);
@@ -150,11 +189,14 @@ export function matchBlindCandidateToDefinitions(
  */
 export function findMatchingWorkspaceMap(
   entry: BlindCandidateMatchInput,
-  workspaceMaps: readonly MapDef[]
+  workspaceMapsOrIndex: readonly MapDef[] | WorkspaceMapMatchIndex
 ): MapDef | null {
+  const index = resolveIndex(workspaceMapsOrIndex);
   const cand = candidateToStubMap(entry);
-  for (const m of workspaceMaps) {
-    if ((m.kind ?? 'table') === 'table' && mapsStructurallyCompatible(m, cand)) {
+  const bucket = index.wsByAddress.get(cand.address);
+  if (!bucket) return null;
+  for (const m of bucket) {
+    if (mapsStructurallyCompatible(m, cand)) {
       return m;
     }
   }

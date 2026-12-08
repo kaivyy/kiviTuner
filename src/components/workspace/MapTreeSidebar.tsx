@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -19,11 +20,11 @@ import {
   X,
 } from 'lucide-react';
 import {
+  buildFlatTreeIndex,
+  buildTreeAncestorIndex,
   collectFolderPaths,
+  collectVisibleFlatRows,
   computeSidebarTreeModel,
-  countMapsBySource,
-  findFolderPathsForMap,
-  flattenVisibleTreeRows,
   type FlatSidebarRow,
   type MapTreeGroup,
 } from '../editor';
@@ -70,6 +71,27 @@ function lookupTableDiag(
   return byId.get(mapId) ?? null;
 }
 
+function clustersOverlapRange(
+  sortedClusters: ReadonlyArray<{ start: number; end: number }>,
+  start: number,
+  end: number
+): boolean {
+  let lo = 0;
+  let hi = sortedClusters.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    const c = sortedClusters[mid];
+    if (c.end <= start) {
+      lo = mid + 1;
+    } else if (c.start >= end) {
+      hi = mid - 1;
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isMapRomModified(
   map: MapDef,
   romData: Uint8Array | null,
@@ -87,8 +109,9 @@ function isMapRomModified(
   if (!romData || !originalRomData) {
     if (start < 0 || !desktopClusters || desktopClusters.length === 0) return false;
     const end = start + totalBytes;
-    return desktopClusters.some((c) => c.start < end && c.end > start);
+    return clustersOverlapRange(desktopClusters, start, end);
   }
+  if (romData === originalRomData) return false;
   const end = Math.min(start + totalBytes, romData.length, originalRomData.length);
   if (start < 0 || start >= end) return false;
   for (let i = start; i < end; i += 1) {
@@ -423,34 +446,57 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   suppressAnimation = false,
   collapsePreview = false,
 }) => {
-  const storeMapFilter = useMapStore((s) => s.mapFilter);
-  const setStoreMapFilter = useMapStore((s) => s.setMapFilter);
-  const sourceFilter = useMapStore((s) => s.sourceFilter);
-  const setSourceFilter = useMapStore((s) => s.setSourceFilter);
-  const paramTypeFilter = useMapStore((s) => s.paramTypeFilter);
-  const setParamTypeFilter = useMapStore((s) => s.setParamTypeFilter);
-  const statusFilter = useMapStore((s) => s.statusFilter);
-  const setStatusFilter = useMapStore((s) => s.setStatusFilter);
-  const modifiedOnly = useMapStore((s) => s.modifiedOnly);
-  const setModifiedOnly = useMapStore((s) => s.setModifiedOnly);
-  const explorerMode = useMapStore((s) => s.explorerMode);
-  const setExplorerMode = useMapStore((s) => s.setExplorerMode);
-  const visFilterMode = useMapStore((s) => s.visFilterMode);
-  const visLevelFilter = useMapStore((s) => s.visLevelFilter);
-  const setVisFilter = useMapStore((s) => s.setVisFilter);
-  const resetMapFilters = useMapStore((s) => s.resetMapFilters);
-
-  const verificationVerdict = useMapStore((s) => s.verificationVerdict);
-  const verifyWorkspaceDefinitions = useMapStore((s) => s.verifyWorkspaceDefinitions);
-  const xdfSignatureMatch = useMapStore((s) => s.xdfSignatureMatch);
-  const storeMaps = useMapStore((s) => s.maps);
+  const {
+    storeMapFilter,
+    sourceFilter,
+    paramTypeFilter,
+    statusFilter,
+    modifiedOnly,
+    explorerMode,
+    visFilterMode,
+    visLevelFilter,
+    verificationVerdict,
+    xdfSignatureMatch,
+    storeMaps,
+    activeDocId,
+    romRevision,
+    undoCount,
+    romLoaded,
+    romData,
+    originalRomData,
+  } = useMapStore(
+    useShallow((s) => ({
+      storeMapFilter: s.mapFilter,
+      sourceFilter: s.sourceFilter,
+      paramTypeFilter: s.paramTypeFilter,
+      statusFilter: s.statusFilter,
+      modifiedOnly: s.modifiedOnly,
+      explorerMode: s.explorerMode,
+      visFilterMode: s.visFilterMode,
+      visLevelFilter: s.visLevelFilter,
+      verificationVerdict: s.verificationVerdict,
+      xdfSignatureMatch: s.xdfSignatureMatch,
+      storeMaps: s.maps,
+      activeDocId: s.activeDocId,
+      romRevision: s.romRevision,
+      undoCount: s.undoStatus?.undo_count ?? 0,
+      romLoaded: s.romLoaded,
+      romData: s.romData,
+      originalRomData: s.originalRomData,
+    }))
+  );
+  const {
+    setMapFilter: setStoreMapFilter,
+    setSourceFilter,
+    setParamTypeFilter,
+    setStatusFilter,
+    setModifiedOnly,
+    setExplorerMode,
+    setVisFilter,
+    resetMapFilters,
+    verifyWorkspaceDefinitions,
+  } = useMapStore.getState();
   const resolvedAllMaps = propAllMaps ?? storeMaps;
-  const activeDocId = useMapStore((s) => s.activeDocId);
-  const romRevision = useMapStore((s) => s.romRevision);
-  const undoCount = useMapStore((s) => s.undoStatus?.undo_count ?? 0);
-  const romLoaded = useMapStore((s) => s.romLoaded);
-  const romData = useMapStore((s) => s.romData);
-  const originalRomData = useMapStore((s) => s.originalRomData);
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
   const [desktopClusters, setDesktopClusters] = useState<Array<{ start: number; end: number }>>([]);
 
@@ -463,9 +509,10 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     void bridgeGetRomDeltaLedger(512, null, null)
       .then((ledger) => {
         if (!cancelled) {
-          setDesktopClusters(
-            ledger.clusters.map((c) => ({ start: c.start, end: c.end }))
-          );
+          const sorted = ledger.clusters
+            .map((c) => ({ start: c.start, end: c.end }))
+            .sort((a, b) => a.start - b.start);
+          setDesktopClusters(sorted);
         }
       })
       .catch(() => {
@@ -524,20 +571,28 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
         paramTypeFilter,
         visFilterMode,
         visLevelFilter,
-        selectedMapId
+        null
       ),
-    [statusFilteredTree, sourceFilter, paramTypeFilter, visFilterMode, visLevelFilter, selectedMapId]
+    [statusFilteredTree, sourceFilter, paramTypeFilter, visFilterMode, visLevelFilter]
   );
 
   const {
-    sourceCounts,
     typeCounts,
     filteredCount,
-    activeMapSource,
     showSeparatedSections,
     folderTree,
     sourceSections,
   } = treeModel;
+
+  const ancestorIndex = useMemo(
+    () => buildTreeAncestorIndex(folderTree, sourceSections),
+    [folderTree, sourceSections]
+  );
+
+  const activeMapSource = useMemo(
+    () => (selectedMapId ? ancestorIndex.sourceById.get(selectedMapId) ?? null : null),
+    [ancestorIndex, selectedMapId]
+  );
 
   const filterStateObj: MapExplorerFilterState = useMemo(
     () => ({
@@ -559,31 +614,40 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     [filterStateObj]
   );
 
-  const unfilteredMapsList = useMemo(
-    () => (resolvedAllMaps.length > 0 ? resolvedAllMaps : mapTree.flatMap((g) => g.maps)),
-    [resolvedAllMaps, mapTree]
-  );
-
-  const unfilteredSourceCounts = useMemo(
-    () => (resolvedAllMaps.length > 0 ? countMapsBySource(resolvedAllMaps) : sourceCounts),
-    [resolvedAllMaps, sourceCounts]
-  );
-
-  const unresolvedConflictCount = useMemo(() => {
-    let count = 0;
-    for (const m of unfilteredMapsList) {
-      if (hasUnresolvedMapConflict(m)) count += 1;
+  const { unfilteredSourceCounts, unresolvedConflictCount, staleStampCount } = useMemo(() => {
+    const counts = {
+      all: 0,
+      definition: 0,
+      blind_scan: 0,
+      custom: 0,
+    };
+    let conflicts = 0;
+    let stale = 0;
+    const visitMap = (m: MapDef) => {
+      counts.all += 1;
+      if (m.origin === 'blind_scan' || m.origin === 'blind_v3' || m.origin === 'blind_draft' || m.origin === 'zero_xdf') {
+        counts.blind_scan += 1;
+      } else if (m.origin === 'custom') {
+        counts.custom += 1;
+      } else {
+        counts.definition += 1;
+      }
+      if (hasUnresolvedMapConflict(m)) conflicts += 1;
+      if (m.verification_stamp?.stale) stale += 1;
+    };
+    if (resolvedAllMaps.length > 0) {
+      for (const m of resolvedAllMaps) visitMap(m);
+    } else {
+      for (const g of mapTree) {
+        for (const m of g.maps) visitMap(m);
+      }
     }
-    return count;
-  }, [unfilteredMapsList]);
-
-  const staleStampCount = useMemo(() => {
-    let count = 0;
-    for (const m of unfilteredMapsList) {
-      if (m.verification_stamp?.stale) count += 1;
-    }
-    return count;
-  }, [unfilteredMapsList]);
+    return {
+      unfilteredSourceCounts: counts,
+      unresolvedConflictCount: conflicts,
+      staleStampCount: stale,
+    };
+  }, [resolvedAllMaps, mapTree]);
 
   useEffect(() => {
     if (
@@ -612,11 +676,9 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   }, [folderSignature, folderTree]);
 
   useEffect(() => {
-    const ancestors =
-      sourceSections.length > 0
-        ? sourceSections.flatMap((s) => findFolderPathsForMap(s.folders, selectedMapId))
-        : findFolderPathsForMap(folderTree, selectedMapId);
-    if (ancestors.length === 0) return;
+    if (!selectedMapId) return;
+    const ancestors = ancestorIndex.ancestorsById.get(selectedMapId);
+    if (!ancestors || ancestors.length === 0) return;
     setExpandedPaths((prev) => {
       let changed = false;
       const next = new Set(prev);
@@ -628,7 +690,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
       }
       return changed ? next : prev;
     });
-  }, [folderTree, sourceSections, selectedMapId]);
+  }, [ancestorIndex, selectedMapId]);
 
   const handleToggleFolder = useCallback((path: string) => {
     setExpandedPaths((prev) => {
@@ -664,9 +726,9 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   const forceExpandAll =
     effectiveQuery.trim().length > 0 || statusFilter !== 'all' || modifiedOnly;
 
-  const visibleRows = useMemo(
+  const flatTreeIndex = useMemo(
     () =>
-      flattenVisibleTreeRows(
+      buildFlatTreeIndex(
         {
           showSeparatedSections,
           folderTree,
@@ -687,6 +749,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
       forceExpandAll,
     ]
   );
+  const visibleRows = flatTreeIndex.rows;
 
   useEffect(() => {
     const el = scrollContainerRef.current;
@@ -707,22 +770,19 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
       return;
     }
     setFocusedRowKey((prev) => {
-      if (prev && visibleRows.some((r) => r.key === prev)) return prev;
+      if (prev && flatTreeIndex.rowIndexByKey.has(prev)) return prev;
       if (selectedMapId) {
-        const match = visibleRows.find((r) => r.kind === 'map' && r.map.id === selectedMapId);
-        if (match) return match.key;
+        const idx = flatTreeIndex.mapIndexById.get(selectedMapId);
+        if (idx !== undefined && visibleRows[idx]) return visibleRows[idx].key;
       }
       return visibleRows[0].key;
     });
-  }, [visibleRows, selectedMapId]);
+  }, [flatTreeIndex, visibleRows, selectedMapId]);
 
   const handleTreeKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>) => {
       if (visibleRows.length === 0) return;
-      const curIdx = Math.max(
-        0,
-        visibleRows.findIndex((r) => r.key === focusedRowKey)
-      );
+      const curIdx = focusedRowKey !== null ? (flatTreeIndex.rowIndexByKey.get(focusedRowKey) ?? 0) : 0;
       const curRow = visibleRows[curIdx];
       if (!curRow) return;
 
@@ -791,7 +851,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
         else if (curRow.kind === 'section') toggleSection(curRow.source);
       }
     },
-    [visibleRows, focusedRowKey, handleToggleFolder, toggleSection, onSelectMap]
+    [flatTreeIndex, visibleRows, focusedRowKey, handleToggleFolder, toggleSection, onSelectMap]
   );
 
   const visibleFilteredMapCount = filteredCount;
@@ -809,15 +869,20 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     }
   }, [scrollTop, maxScrollTop]);
   const shouldVirtualize = viewportHeight > 0 || visibleRows.length > 60;
-  const startIndex = shouldVirtualize
-    ? Math.max(0, Math.floor(clampedScrollTop / VIRTUAL_ROW_HEIGHT) - VIRTUAL_OVERSCAN)
-    : 0;
-  const visibleCapacity = Math.ceil(effectiveViewport / VIRTUAL_ROW_HEIGHT) + VIRTUAL_OVERSCAN * 2;
-  const endIndex = shouldVirtualize
-    ? Math.min(visibleRows.length, startIndex + visibleCapacity)
-    : visibleRows.length;
-  const renderedRows = visibleRows.slice(startIndex, endIndex);
-  const topOffset = startIndex * VIRTUAL_ROW_HEIGHT;
+  const visibleSlice = useMemo(
+    () =>
+      collectVisibleFlatRows(
+        flatTreeIndex,
+        clampedScrollTop,
+        effectiveViewport,
+        VIRTUAL_ROW_HEIGHT,
+        VIRTUAL_OVERSCAN,
+        shouldVirtualize
+      ),
+    [flatTreeIndex, clampedScrollTop, effectiveViewport, shouldVirtualize]
+  );
+  const renderedRows = visibleSlice.rows;
+  const topOffset = visibleSlice.topOffset;
 
   const hasVerificationIssues =
     unresolvedConflictCount > 0 ||
@@ -1287,7 +1352,11 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
         ref={scrollContainerRef}
         role="tree"
         aria-label="Calibration maps"
-        onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
+        onScroll={(e) => {
+          const rawTop = e.currentTarget.scrollTop;
+          const bucket = Math.floor(rawTop / (VIRTUAL_ROW_HEIGHT * 2)) * (VIRTUAL_ROW_HEIGHT * 2);
+          setScrollTop((prev) => (prev === bucket ? prev : bucket));
+        }}
         onKeyDown={handleTreeKeyDown}
         className="flex-1 overflow-y-auto p-2"
       >

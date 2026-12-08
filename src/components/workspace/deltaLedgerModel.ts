@@ -27,7 +27,7 @@ export function computeRomDeltaLedger(
   original: Uint8Array | null,
   maxClusters = 12
 ): RomDeltaLedger {
-  if (!current || !original || current.length === 0 || original.length === 0) {
+  if (!current || !original || current.length === 0 || original.length === 0 || current === original) {
     return {
       totalChangedBytes: 0,
       totalClusterCount: 0,

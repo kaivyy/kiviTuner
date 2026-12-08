@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { CheckCircle2, Download, ExternalLink, RefreshCw, RotateCw, ShieldCheck } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
@@ -22,20 +23,24 @@ export const UpdateModal: React.FC<UpdateModalProps> = ({
   onClose,
   standalone = false,
 }) => {
+  const { isModalOpen, status, info, progress, installOutcome, error } = useUpdateStore(
+    useShallow((s) => ({
+      isModalOpen: s.isModalOpen,
+      status: s.status,
+      info: s.info,
+      progress: s.progress,
+      installOutcome: s.installOutcome,
+      error: s.error,
+    }))
+  );
   const {
-    isModalOpen,
     closeModal,
-    status,
-    info,
-    progress,
-    installOutcome,
-    error,
     checkForUpdates,
     downloadAndInstall,
     cancelPending,
     resetError,
     restartToApply,
-  } = useUpdateStore();
+  } = useUpdateStore.getState();
 
   useEffect(() => {
     if (standalone && status === 'idle' && !info) {

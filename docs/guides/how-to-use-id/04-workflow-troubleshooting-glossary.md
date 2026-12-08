@@ -55,7 +55,7 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 
 ## Bagian H: Batas Keamanan Operasional & Glosarium ECU Tuning
 
-### Matriks Batas Keamanan Fitur (`v0.1.12`)
+### Matriks Batas Keamanan Fitur (`v0.1.13`)
 
 | Sub-Sistem | Status Implementasi Saat Ini | Ketentuan Keselamatan Wajib |
 | --- | --- | --- |
@@ -68,18 +68,30 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 
 ### Glosarium Ringkas
 
-- **ROM / BIN (`Binary Image`):** Salinan mentah seluruh memori program & kalibrasi ECU.
-- **Definition (`XDF` / `A2L` / `DAMOS` / `.kivi.json` / `.kp` / `.ini`):** File peta alamat yang menerjemahkan byte mentah menjadi tabel 2D, kurva 1D, skalar 1x1, dan satuan teknik (RPM, ms, derajat).
-- **Canonical Map Identity & Conflict Resolution:** Kunci kanonik deterministik (`wmap:...`) yang menyamakan alamat fisik, dimensi, tipe data, endianness, dan stride antarformat definisi sehingga tidak muncul duplikat, sementara perbedaan antarsumber ditandai **`Conflict`** agar pengguna dapat memilih sumber aktif secara aman di `Inspector -> Sources & Conflicts`.
-- **Stale Verification Stamp:** Penanda verifikasi berbasis revisi (`rom_revision`, `maps_revision`) yang otomatis berubah menjadi **`Stale`** ketika byte ROM, sumbu, atau sumber aktif peta dimodifikasi, sehingga hasil verifikasi lama tidak pernah menyesatkan.
-- **Blind Auto V3 (`Heuristic / Structural Scan`):** Algoritma pemindai otomatis yang menemukan kandidat tabel & sumbu langsung dari pola biner tanpa membutuhkan XDF.
-- **Provenance & Compatibility Grade:** Jejak bukti kecocokan antara ROM, identifikasi MCU, sumbu tabel, dan definisi sebelum diizinkan untuk penyuntingan.
-- **Scalar 1x1 vs Bitmask Flag:** Parameter tunggal (`1x1`). *Scalar Constant* mengatur satu nilai numerik (mis. *Rev Limit*), sedangkan *Bitmask Flag* mengaktifkan/mematikan bit biner individu (mis. sakelar fitur).
-- **Checksum (`SUM` / `CRC-32` / `TwosComplement` / `AES/RSA`):** Nilai pengaman di dalam ROM untuk memastikan integritas memori. Jika checksum salah saat diflash, ECU bisa gagal menyala (*brick*).
+> Seluruh istilah di bawah ini juga tersedia langsung di dalam aplikasi lewat jendela **Cara Menggunakan kiviTuner -> tab Kamus Istilah** maupun kolom pencarian panduan.
+
+- **ROM / BIN / ORI (`Binary Image`):** Salinan mentah seluruh memori program & kalibrasi ECU.
+- **Definition (`XDF` / `A2L` / `DAMOS` / `.kivi.json` / `.kp` / `.ols` / `.ini`):** File peta alamat yang menerjemahkan byte mentah menjadi tabel 2D, kurva 1D, skalar 1x1, dan satuan teknik (RPM, ms, derajat). `A2L` (ASAP2) dan `DAMOS` adalah format definisi standar otomotif.
+- **SREC / Intel HEX / VBF / PHF / FRF / RWD:** Format kontainer firmware pabrik (Motorola S-Record `.s19`/`.srec`, Intel `.hex`, kontainer berblok `.vbf`/`.phf`/`.sgo`/`.frf`/`.odx`). File `.rwd` terenkripsi hanya membuka inspeksi header dan ditandai `EncryptedUnsupported`.
+- **Canonical Map Identity & Conflict Resolution (`Conflict`):** Kunci kanonik deterministik (`wmap:...`) menyamakan alamat fisik, dimensi, tipe data, endianness, dan stride antarformat definisi tanpa duplikat. Status `Conflict` muncul saat 2 sumber definisi berbeda arti di alamat yang sama (*Map Source Conflict*) atau identitas ECU definisi bentrok dengan arsitektur/ukuran ROM (*Identity Conflict*, berbeda dengan `Unknown`). Selesaikan lewat `Inspector -> Sources & Conflicts`.
+- **Stale Verification Stamp (`Stale`):** Penanda verifikasi berbasis revisi (`rom_revision`, `maps_revision`) yang otomatis berubah menjadi **`Stale`** ketika byte ROM, sumbu, atau sumber aktif peta dimodifikasi; klik `Re-verify Workspace` untuk memeriksa ulang.
+- **VisLevel (`Visibility Level 0-10`):** Tingkat kompleksitas parameter bawaan XDF untuk menyembunyikan parameter internal tingkat lanjut dari pencarian awal kecuali dinaikkan di `Filters`.
+- **Heuristic & Blind Auto V3 (`Auto-Scan V3`):** Algoritma pemindai statistik & struktural yang menemukan kandidat tabel & sumbu langsung dari pola biner mentah tanpa membutuhkan XDF, lengkap dengan review `Confirm/Reject` per SHA-256 ROM.
+- **ROM Memory Map, High Entropy & Code XREF:** Peta tata letak visual ROM yang memisahkan blok *Executable Code*, *Calibration Zones*, *Boot/Pointers*, area acak *High Entropy* (terkompresi/terenkripsi/kunci, bukan tabel polos), serta penelusuran instruksi kode perujuk (`Code XREF`) dan zona *RSA/Sig*.
+- **2D Waveform (`Pitch [ / ]`) & Endianness (`LE/BE`):** Grafik sinyal byte mentah dengan lebar baris *Pitch* yang digeser hingga pola tabel sejajar; *Endianness* mengatur urutan byte angka multi-byte (*Little Endian* vs *Big Endian*, `8b/16b/32b/F32`).
+- **Provenance & Compatibility Grade (`A-F`):** Jejak bukti kecocokan antara ROM, identifikasi MCU, sumbu tabel, dan definisi sebelum diizinkan untuk penyuntingan.
+- **Calibration Workbench (`Ctrl+Shift+W`, 6 Tab):** Pusat kerja terpadu berisi tab `Auto-Scan`, `A2L / DAMOS / XDF`, `Similar & Migration` (*porting* peta antar revisi software), `Auto Checksums`, `Edit & Scaling`, dan `ECU Tools` (*HEX/SREC Inspect*, *BSL Multi-BIN Stacker*, *TriCore CRC*, *Ostrich 2.0*).
+- **Engineering Toolkit (`12` Kalkulator):** Kumpulan 12 alat hitung tuning (*Fuel pulse*, *Air mass*, *Throttle flow*, *Spark timing*, *Torque*, *Sensor*, *DTC*) yang selalu *read-only*.
+- **Scalar 1x1 vs Bitmask Flag & Value Lookup (`0x04`):** Parameter tunggal (`1x1`). *Scalar* mengatur nilai numerik (mis. *Rev Limit*), sedangkan *Bitmask Flag* menjadi sakelar bit ON/OFF. Jika terhubung *Value Lookup* ber-flag `0x04` (*Lookup-Only*), ketikan angka bebas dikunci ke opsi label valid saja.
+- **Checksum (`SUM` / `CRC-16 ARC` / `CRC-32`) & RSA/TPROT:** Nilai penguji integritas memori di dalam ROM (tersedia 56 engine OEM bertier `Full`, `Partial`, `Experimental` serta *Export Checksum Guard*). Engine `Partial` memperbaiki CRC kalibrasi namun tidak menandatangani ulang tanda tangan kriptografi *RSA/TPROT*.
 - **Sync Group & Coupled Maps:** Mekanisme untuk menjaga keselarasan nilai saat sebuah mesin/ECU memiliki lebih dari satu salinan tabel yang sama (mis. Bank 1 & Bank 2).
-- **Change Ledger (`Delta`):** Daftar alamat byte yang berbeda antara file yang sedang diedit dengan file stok awal saat dibuka.
-- **Seed-Key (`UDS 0x27`):** Mekanisme otentikasi tanya-jawab ECU sebelum mengizinkan layanan istimewa seperti penghapusan memori atau reprogramming.
-- **Fine Step & Coarse Step:** Besaran perubahan angka per satu ketukan `+`/`-` (halus) atau `PageUp`/`PageDown` (kasar).
+- **Change Ledger (`Delta vs Base`) & Savepoints:** Daftar klaster byte yang berubah dibandingkan file stok awal saat dibuka beserta titik simpan cepat.
+- **Fine Step, Coarse Step & LSB:** Besaran perubahan angka per satu ketukan `+`/`-` (halus), `PageUp`/`PageDown` (kasar), atau 1 satuan unit mentah terkecil (`LSB`).
+- **ARC & TRACK Cockpit Mode:** Dua mode tampilan kluster *Telemetry 20Hz* (lengkung *ARC* vs bar horizontal *TRACK*).
+- **UDS (`0x10` / `0x22` / `0x2F` / `0x31`) & Protocol Firewall:** Layanan diagnostik modern (Sesi `0x10`, DID `0x22`, Routine `0x31`, Aktuator `0x2F` dengan wajib klik *Return Control 0x00*); *Raw Terminal* dijaga *Protocol Firewall* agar perintah hex berisiko tidak dikirim ke bus kendaraan.
+- **Seed-Key (`UDS 0x27`):** Mekanisme otentikasi tanya-jawab ECU sebelum penghapusan memori atau *reprogramming*; seluruh 12 engine bawaan berstatus bench/simulasi dan diblokir *fail-closed* di ECU fisik.
+- **Differential Flash Preview (`JEDEC`), Write-Boundary Guard & BSL:** Perencana read-only yang memeriksa sektor fisik chip NOR flash (`JEDEC ID`) yang berubah, sementara *Write-Boundary Guard* mencegah penulisan OBD menyentuh area *bootloader* (`BSL` = mode bangku bench penuh untuk pemulihan).
+- **Ostrich 2.0 & Virtual Bench Simulator:** `Ostrich 2.0` adalah emulator chip EPROM pada soket **SRAM** (`921600 baud`, terpisah dari OBD/J2534); sedangkan `Virtual Bench Simulator` adalah profil data telemetry sintetis (`:dyno`/`:street`/`:low_battery`) yang otomatis mengunci Read/Flash fisik.
 
 ---
 

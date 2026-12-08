@@ -18,6 +18,7 @@ import { BlindDefinitionDraftPanel } from '../../workspace/BlindDefinitionDraftP
 import { isDesktopApp } from '../../../lib/bridge/romBridge';
 import type { BlindAutoWorkspaceReport } from '../../../lib/bridge/scannerV3Bridge';
 import {
+  buildWorkspaceMapMatchIndex,
   findMatchingWorkspaceMap,
   matchBlindCandidateToDefinitions,
 } from '../../../lib/blindDefinitionMatch';
@@ -90,6 +91,14 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   const blindReviews = useMapStore((s) => s.blindReviews);
   const storeMaps = useMapStore((s) => s.maps);
   const effectiveWorkspaceMaps = workspaceMaps ?? storeMaps;
+  const workspaceMatchIndex = React.useMemo(
+    () => buildWorkspaceMapMatchIndex(effectiveWorkspaceMaps),
+    [effectiveWorkspaceMaps]
+  );
+
+  React.useEffect(() => {
+    setVisibleLimit(80);
+  }, [blindResults]);
   const romShaCandidates = React.useMemo(
     () =>
       resolveStoreRomShaCandidates(
@@ -146,8 +155,8 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
         entry.canonical_identity?.canonical_key
       );
       const isProvOpen = expandedRowKey === rowKey;
-      const defMatch = matchBlindCandidateToDefinitions(entry, effectiveWorkspaceMaps);
-      const existingWsMap = findMatchingWorkspaceMap(entry, effectiveWorkspaceMaps);
+      const defMatch = matchBlindCandidateToDefinitions(entry, workspaceMatchIndex);
+      const existingWsMap = findMatchingWorkspaceMap(entry, workspaceMatchIndex);
 
       const primaryLabel =
         defMatch?.kind === 'exact'

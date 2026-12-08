@@ -91,7 +91,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {activeCellCoord && activeCellValue !== null && activeCellValue !== undefined && (
         <div
           data-testid="surface3d-cell-pill"
-          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-156px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[11px] backdrop-blur-sm tabular-nums"
+          className="kivi-panel-surface pointer-events-none absolute top-2 left-2 z-10 flex max-w-[calc(100%-156px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md bg-kiviSurface/95 px-2 py-1 font-sans text-[11px] tabular-nums"
         >
           <span className="text-[10px] text-kiviMuted">
             [{activeCellCoord.r},{activeCellCoord.c}]
@@ -138,10 +138,10 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
           data-testid="surface3d-pan-toggle"
           title="Free Pan / Move view (or Middle-click / Right-click / Shift+Drag)"
           onClick={onTogglePanMode}
-          className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors ${
+          className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
             panMode
               ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
-              : 'border-kiviBorder/70 bg-kiviSurface/90 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+              : 'border-kiviBorder/70 bg-kiviSurface/95 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
           }`}
         >
           <Hand className="h-3.5 w-3.5" />
@@ -155,10 +155,10 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
           data-testid="surface3d-drag-toggle"
           title="Drag surface vertices along Z axis (or hold Alt+Drag)"
           onClick={onToggleVertexDragMode}
-          className={`flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-sm transition-colors disabled:opacity-40 ${
+          className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors disabled:opacity-40 ${
             vertexDragMode
               ? 'border-kiviAccent bg-kiviAccent text-kiviAccentFg'
-              : 'border-kiviBorder/70 bg-kiviSurface/90 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
+              : 'border-kiviBorder/70 bg-kiviSurface/95 text-kiviSecondary hover:bg-kiviElevated hover:text-kiviInk'
           }`}
         >
           <MoveVertical className="h-3.5 w-3.5" />
@@ -321,7 +321,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {showColorScale && (
         <div
           data-testid="surface3d-color-scale"
-          className="kivi-panel-surface pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex items-center gap-2 rounded-md bg-kiviSurface/90 px-2 py-1 font-sans text-[10px] text-kiviSecondary backdrop-blur-sm tabular-nums"
+          className="kivi-panel-surface pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex items-center gap-2 rounded-md bg-kiviSurface/95 px-2 py-1 font-sans text-[10px] text-kiviSecondary tabular-nums"
         >
           <span>{formatCompactTick(extremes.min, decimals)}</span>
           <div
@@ -338,7 +338,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
       {/* Bottom-Right Map-Style Vertical Zoom & Reset Capsule */}
       <div
         data-testid="surface3d-zoom-capsule"
-        className="kivi-panel-surface absolute right-2.5 bottom-2.5 z-20 flex flex-col overflow-hidden rounded-lg border border-kiviBorder/70 bg-kiviSurface/95 backdrop-blur-sm"
+        className="kivi-panel-surface absolute right-2.5 bottom-2.5 z-20 flex flex-col overflow-hidden rounded-lg border border-kiviBorder/70 bg-kiviSurface/95"
       >
         <button
           type="button"

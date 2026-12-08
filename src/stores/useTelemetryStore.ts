@@ -33,6 +33,54 @@ import {
   bridgeSubscribePlaybackStatus,
 } from '../lib/tauriBridge.ts';
 
+export class TelemetryRingBuffer {
+  private readonly capacity: number;
+  private readonly buf: Array<TelemetryFrame | undefined>;
+  private head = 0;
+  private count = 0;
+
+  constructor(capacity: number = 100) {
+    this.capacity = Math.max(1, capacity);
+    this.buf = new Array<TelemetryFrame | undefined>(this.capacity);
+  }
+
+  push(frame: TelemetryFrame): void {
+    if (this.count < this.capacity) {
+      const tail = (this.head + this.count) % this.capacity;
+      this.buf[tail] = frame;
+      this.count += 1;
+    } else {
+      this.buf[this.head] = frame;
+      this.head = (this.head + 1) % this.capacity;
+    }
+  }
+
+  clear(): void {
+    this.buf.fill(undefined);
+    this.head = 0;
+    this.count = 0;
+  }
+
+  get length(): number {
+    return this.count;
+  }
+
+  latest(): TelemetryFrame | null {
+    if (this.count === 0) return null;
+    const idx = (this.head + this.count - 1) % this.capacity;
+    return this.buf[idx] ?? null;
+  }
+
+  toArray(): TelemetryFrame[] {
+    if (this.count === 0) return [];
+    const out = new Array<TelemetryFrame>(this.count);
+    for (let i = 0; i < this.count; i++) {
+      out[i] = this.buf[(this.head + i) % this.capacity]!;
+    }
+    return out;
+  }
+}
+
 export interface TelemetryState {
   connectionState: ConnectionState;
   identity: EcuIdentity | null;
@@ -40,6 +88,8 @@ export interface TelemetryState {
   selectedDriverId: string;
   isPanelOpen: boolean;
   history: TelemetryFrame[];
+  historyVersion: number;
+  getHistorySnapshot: () => TelemetryFrame[];
   availableDrivers: DriverDescriptor[];
 
   // Datalogger recording & playback state slices
@@ -75,12 +125,27 @@ export interface TelemetryState {
   setTelemetrySource: (source: TelemetrySourceType) => void;
 }
 
+/**
+ * Returns `true` only when the app window is hidden and no live telemetry,
+ * recording, or datalog playback stream is active.
+ */
+export function shouldTrimFrontendCachesOnIdle(
+  hidden: boolean,
+  telemetry: Pick<TelemetryState, 'connectionState' | 'isRecording' | 'isPlaybackActive'>
+): boolean {
+  if (!hidden) return false;
+  if (telemetry.connectionState.state !== 'Disconnected') return false;
+  if (telemetry.isRecording || telemetry.isPlaybackActive) return false;
+  return true;
+}
+
 let unlistenTelemetry: (() => void) | null = null;
 let unlistenStatus: (() => void) | null = null;
 let unlistenDatalogStatus: (() => void) | null = null;
 let unlistenPlaybackStatus: (() => void) | null = null;
 let connectionEpoch = 0;
 let sourceEpoch = 0;
+const historyRing = new TelemetryRingBuffer(100);
 
 function bumpConnectionEpoch(): number {
   connectionEpoch++;
@@ -118,6 +183,20 @@ function cleanupSubscriptions() {
   }
 }
 
+function pushIncomingTelemetryFrame(
+  expectedSource: 'live' | 'playback',
+  expectedEpoch: number,
+  frame: TelemetryFrame
+) {
+  if (expectedEpoch !== sourceEpoch) return;
+  if (useTelemetryStore.getState().telemetrySource !== expectedSource) return;
+  historyRing.push(frame);
+  useTelemetryStore.setState((state) => ({
+    latestFrame: frame,
+    historyVersion: state.historyVersion + 1,
+  }));
+}
+
 function subscribeLiveTelemetry() {
   if (unlistenTelemetry) {
     unlistenTelemetry();
@@ -125,18 +204,7 @@ function subscribeLiveTelemetry() {
   }
   const currentEpoch = sourceEpoch;
   unlistenTelemetry = bridgeSubscribeTelemetry((frame) => {
-    if (currentEpoch !== sourceEpoch) return;
-    if (useTelemetryStore.getState().telemetrySource !== 'live') return;
-    useTelemetryStore.setState((state) => {
-      const nextHistory =
-        state.history.length >= 100
-          ? [...state.history.slice(state.history.length - 99), frame]
-          : [...state.history, frame];
-      return {
-        latestFrame: frame,
-        history: nextHistory,
-      };
-    });
+    pushIncomingTelemetryFrame('live', currentEpoch, frame);
   });
 }
 
@@ -147,18 +215,7 @@ function subscribePlaybackTelemetry() {
   }
   const currentEpoch = sourceEpoch;
   unlistenTelemetry = bridgeSubscribeTelemetry((frame) => {
-    if (currentEpoch !== sourceEpoch) return;
-    if (useTelemetryStore.getState().telemetrySource !== 'playback') return;
-    useTelemetryStore.setState((state) => {
-      const nextHistory =
-        state.history.length >= 100
-          ? [...state.history.slice(state.history.length - 99), frame]
-          : [...state.history, frame];
-      return {
-        latestFrame: frame,
-        history: nextHistory,
-      };
-    });
+    pushIncomingTelemetryFrame('playback', currentEpoch, frame);
   });
 }
 
@@ -176,6 +233,7 @@ const initialState = {
   selectedDriverId: '',
   isPanelOpen: false,
   history: [] as TelemetryFrame[],
+  historyVersion: 0,
   availableDrivers: [] as DriverDescriptor[],
   telemetrySource: 'none' as TelemetrySourceType,
   sourceEpoch: 0,
@@ -188,6 +246,13 @@ const initialState = {
 
 export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   ...initialState,
+
+  getHistorySnapshot: () => {
+    if (historyRing.length > 0) {
+      return historyRing.toArray();
+    }
+    return get().history;
+  },
 
   fetchDrivers: async () => {
     try {
@@ -300,11 +365,13 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
   },
 
   clearHistory: () => {
-    set({ history: [] });
+    historyRing.clear();
+    set((state) => ({ history: [], historyVersion: state.historyVersion + 1 }));
   },
 
   reset: () => {
     cleanupSubscriptions();
+    historyRing.clear();
     set({ ...initialState });
   },
 
@@ -357,12 +424,14 @@ export const useTelemetryStore = create<TelemetryState>((set, get) => ({
 
     subscribePlaybackTelemetry();
 
+    historyRing.clear();
     set({
       telemetrySource: 'playback',
       playbackSession: metadata,
       playbackStatus: status,
       isPlaybackActive: false,
       history: [],
+      historyVersion: 0,
     });
 
     return metadata;

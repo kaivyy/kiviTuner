@@ -218,51 +218,51 @@ pub struct AxisDef {
     pub endian: Endian,
     #[serde(default)]
     pub scaling: Scaling,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<f64>,
     #[serde(default)]
     pub source: AxisSource,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_obj_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub major_stride_bits: i32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub minor_stride_bits: i32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<String>,
     #[serde(default)]
     pub output_type: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_val: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_val: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub use_low_range: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub use_high_range: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub da_link_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub base_flags: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub vis_level: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fine_step: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coarse_step: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_type: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit_type: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub math_vars: Vec<MathVarDef>,
     #[serde(default)]
     pub provenance: AxisProvenance,
     #[serde(default, skip_serializing_if = "is_false")]
     pub provenance_unverified: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub raw_values: Vec<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub state_reason: Option<String>,
@@ -276,6 +276,18 @@ pub struct AxisDef {
 
 fn is_false(v: &bool) -> bool {
     !*v
+}
+
+fn is_zero_i32(v: &i32) -> bool {
+    *v == 0
+}
+
+fn is_zero_u32(v: &u32) -> bool {
+    *v == 0
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
 }
 
 /// Classification of a breakpoint vector's validity for binary-search interpolation.
@@ -546,65 +558,65 @@ pub struct MapDef {
     pub cols: usize,
     pub dtype: DType,
     pub endian: Endian,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub column_major: bool,
     /// Row-to-row or major step distance in bits. `0` means packed (`cols * dtype` bits).
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub major_stride_bits: i32,
     /// Column-to-column or minor gap distance in bits. `0` means packed.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_i32")]
     pub minor_stride_bits: i32,
     #[serde(default)]
     pub scaling: Scaling,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub x_axis: Option<AxisDef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_axis: Option<AxisDef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub description: String,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unique_id: Option<String>,
     #[serde(default)]
     pub kind: MapKind,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit_mask: Option<u32>,
     #[serde(default)]
     pub output_type: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub min_val: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_val: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub use_low_range: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub use_high_range: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cell_equations: Vec<ScopedEquation>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub math_vars: Vec<MathVarDef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub da_link_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub base_flags: u32,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub read_only: bool,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
     pub vis_level: u8,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fine_step: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub coarse_step: Option<f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_type: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unit_type: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lookup_ref_id: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inline_lookup: Option<ValueLookupTableDef>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "is_false")]
     pub disable_arbitrary_input: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canonical_key: Option<String>,

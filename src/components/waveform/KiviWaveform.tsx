@@ -14,9 +14,18 @@ import {
   type WaveformBuckets,
 } from '../../lib/bridge/windowBridge';
 import { useThemeStore } from '../../stores/useThemeStore';
+import { byteRangesOverlap } from '../../stores/mapStoreState';
 import { useMapStore } from '../../stores/useMapStore';
 import { RomMemoryMapBar } from '../workspace/RomMemoryMapBar';
-import { renderWaveformFrame } from './waveformCanvasRender';
+import {
+  renderWaveformBaseCanvas,
+  renderWaveformOverlayCanvas,
+} from './waveformCanvasRender';
+import {
+  BoundedEffectCache,
+  shrinkCanvasBackingStore,
+  subscribeVisibilityAndDpr,
+} from '../../lib/canvasLifecycle';
 
 export interface WaveformHoverData {
   sampleIdx: number;
@@ -148,10 +157,19 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(
     null
   );
   const hoverRafRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingDragXRef = useRef<number | null>(null);
+  const dragModeRef = useRef<{
+    mode: 'select' | 'pan';
+    startX: number;
+    initialOffset: number;
+    rectWidth: number;
+  } | null>(null);
   const pendingHoverRef = useRef<{
     sampleIdx: number;
     byteOffset: number;
@@ -195,6 +213,17 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     width: 800,
     height,
   });
+  const baseCacheRef = useRef<BoundedEffectCache | null>(null);
+  const [visibilityTick, setVisibilityTick] = useState(0);
+  const lastFetchedWindowRef = useRef<{
+    docId: string | null;
+    rev: number;
+    startByte: number;
+    endByte: number;
+    width: number;
+    stepBytes: number;
+    byteLen: number;
+  } | null>(null);
 
   // Calculate total sample count from either browser buffer or Rust single-owner size
   const byteLen = data && data.length > 0 ? data.length : romSize;
@@ -254,9 +283,17 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     const ro = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width, height: h } = entry.contentRect;
-        if (width > 0 && h > 0) {
-          setCanvasDimensions({ width: Math.floor(width), height: Math.floor(h) });
+        if (width <= 0 || h <= 0) {
+          setCanvasDimensions((prev) => (prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 }));
+          shrinkCanvasBackingStore(canvasRef.current);
+          shrinkCanvasBackingStore(overlayCanvasRef.current);
+          continue;
         }
+        const nextW = Math.floor(width);
+        const nextH = Math.floor(h);
+        setCanvasDimensions((prev) =>
+          prev.width === nextW && prev.height === nextH ? prev : { width: nextW, height: nextH }
+        );
       }
       refreshRect();
     });
@@ -265,24 +302,41 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     refreshRect();
     window.addEventListener('resize', refreshRect, { passive: true });
     window.addEventListener('scroll', refreshRect, { passive: true, capture: true });
+    const unsubVisibilityDpr = subscribeVisibilityAndDpr(
+      () => {
+        shrinkCanvasBackingStore(canvasRef.current);
+        shrinkCanvasBackingStore(overlayCanvasRef.current);
+        baseCacheRef.current?.clear();
+      },
+      () => {
+        refreshRect();
+        setVisibilityTick((t) => t + 1);
+      }
+    );
     return () => {
       ro.disconnect();
+      unsubVisibilityDpr();
       window.removeEventListener('resize', refreshRect);
       window.removeEventListener('scroll', refreshRect, { capture: true });
       if (hoverRafRef.current !== null) {
         cancelAnimationFrame(hoverRafRef.current);
         hoverRafRef.current = null;
       }
-      if (canvasRef.current) {
-        canvasRef.current.width = 0;
-        canvasRef.current.height = 0;
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
       }
+      shrinkCanvasBackingStore(canvasRef.current);
+      shrinkCanvasBackingStore(overlayCanvasRef.current);
+      baseCacheRef.current?.dispose();
+      baseCacheRef.current = null;
     };
   }, []);
 
   // Fetch decimated buckets (and fine window when zoomed in on single-owner desktop ROM)
   useEffect(() => {
     if (byteLen === 0) {
+      lastFetchedWindowRef.current = null;
       setWindowBuckets(null);
       setZoomSlice(null);
       return;
@@ -294,6 +348,33 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     );
     const width = Math.max(64, canvasDimensions.width);
     const samplesPerPixel = Math.max(1, zoom) / width;
+
+    const prevFetch = lastFetchedWindowRef.current;
+    const dirtyRanges = useMapStore.getState().lastDirtyRanges;
+    if (
+      prevFetch &&
+      prevFetch.docId === activeDocId &&
+      prevFetch.rev !== romRevision &&
+      prevFetch.startByte === startByte &&
+      prevFetch.endByte === endByte &&
+      prevFetch.width === width &&
+      prevFetch.stepBytes === stepBytes &&
+      prevFetch.byteLen === byteLen &&
+      dirtyRanges.length > 0 &&
+      !byteRangesOverlap([[startByte, endByte]], dirtyRanges)
+    ) {
+      prevFetch.rev = romRevision;
+      return;
+    }
+    lastFetchedWindowRef.current = {
+      docId: activeDocId,
+      rev: romRevision,
+      startByte,
+      endByte,
+      width,
+      stepBytes,
+      byteLen,
+    };
 
     let cancelled = false;
     setZoomSlice(null);
@@ -377,11 +458,20 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     [data, zoomSlice, windowBuckets, is16Bit, isBigEndian, totalSamples, stepBytes]
   );
 
-  // Event-driven canvas drawing routine (no idle 60 FPS polling loop)
-  const renderFrame = useCallback(() => {
+  // Event-driven base waveform drawing routine (decoupled from drag/selection state)
+  const renderBaseFrame = useCallback(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
-    renderWaveformFrame({
+    if (
+      canvasDimensions.width <= 0 ||
+      canvasDimensions.height <= 0 ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      shrinkCanvasBackingStore(canvas);
+      return;
+    }
+    baseCacheRef.current ??= new BoundedEffectCache(16);
+    renderWaveformBaseCanvas({
       canvas,
       width: canvasDimensions.width,
       height: canvasDimensions.height,
@@ -398,21 +488,16 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       getSample,
       detectedCandidates,
       diffRegions,
-      dragState,
-      snapToPitch,
-      selectedRange,
       stepBytes,
+      baseLayerCache: baseCacheRef.current,
     });
   }, [
     canvasDimensions,
     data,
-    dragState,
     getSample,
     is16Bit,
     isBigEndian,
     pitch,
-    selectedRange,
-    snapToPitch,
     stepBytes,
     totalSamples,
     viewOffset,
@@ -422,12 +507,54 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     diffRegions,
     detectedCandidates,
     theme,
+    visibilityTick,
+  ]);
+
+  const renderOverlayFrame = useCallback(() => {
+    const overlay = overlayCanvasRef.current;
+    if (!overlay) return;
+    if (
+      canvasDimensions.width <= 0 ||
+      canvasDimensions.height <= 0 ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      shrinkCanvasBackingStore(overlay);
+      return;
+    }
+    renderWaveformOverlayCanvas({
+      canvas: overlay,
+      width: canvasDimensions.width,
+      height: canvasDimensions.height,
+      totalSamples,
+      zoom,
+      pitch,
+      viewOffset,
+      dragState,
+      snapToPitch,
+      selectedRange,
+      stepBytes,
+    });
+  }, [
+    canvasDimensions,
+    totalSamples,
+    zoom,
+    pitch,
+    viewOffset,
+    dragState,
+    snapToPitch,
+    selectedRange,
+    stepBytes,
+    visibilityTick,
   ]);
 
   // Event-driven render on viewport/data/theme state transitions
   useEffect(() => {
-    renderFrame();
-  }, [renderFrame]);
+    renderBaseFrame();
+  }, [renderBaseFrame]);
+
+  useEffect(() => {
+    renderOverlayFrame();
+  }, [renderOverlayFrame]);
 
   const getCachedRect = () => {
     const cached = canvasRectRef.current;
@@ -487,10 +614,18 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
     const x = e.clientX - rect.left;
     // Determine mode: middle click or active pan mode activates pan
     const isPan = e.button === 1 || e.shiftKey || interactionMode === 'pan';
+    const mode = isPan ? 'pan' : 'select';
 
+    dragModeRef.current = {
+      mode,
+      startX: x,
+      initialOffset: viewOffset,
+      rectWidth: Math.max(1, rect.width),
+    };
+    pendingDragXRef.current = x;
     setDragState({
       isDragging: true,
-      mode: isPan ? 'pan' : 'select',
+      mode,
       startX: x,
       currentX: x,
       initialOffset: viewOffset,
@@ -535,33 +670,54 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
 
     if (!dragState || !dragState.isDragging) return;
 
-    if (dragState.mode === 'pan') {
-      const dx = x - dragState.startX;
-      const sampleDelta = Math.round((dx / rect.width) * zoom);
-      const newOffset = Math.max(
-        0,
-        Math.min(totalSamples - zoom, dragState.initialOffset - sampleDelta)
-      );
-      setViewOffset(newOffset);
-    } else {
-      setDragState((prev) => (prev ? { ...prev, currentX: x } : null));
+    pendingDragXRef.current = x;
+    if (dragModeRef.current) {
+      dragModeRef.current.rectWidth = Math.max(1, rect.width);
     }
+    if (dragRafRef.current !== null) return;
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      const latestX = pendingDragXRef.current;
+      const active = dragModeRef.current;
+      if (latestX === null || !active) return;
+
+      if (active.mode === 'pan') {
+        const dx = latestX - active.startX;
+        const sampleDelta = Math.round((dx / active.rectWidth) * zoom);
+        const newOffset = Math.max(
+          0,
+          Math.min(totalSamples - zoom, active.initialOffset - sampleDelta)
+        );
+        setViewOffset(newOffset);
+      } else {
+        setDragState((prev) => (prev ? { ...prev, currentX: latestX } : null));
+      }
+    });
   };
 
   // Mouse Up: Finalize selection or pan
   const handleMouseUp = () => {
+    if (dragRafRef.current !== null) {
+      cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    const finalX = pendingDragXRef.current;
+    pendingDragXRef.current = null;
+    dragModeRef.current = null;
+
     if (!dragState) return;
 
+    const currentX = finalX ?? dragState.currentX;
     if (dragState.mode === 'select' && canvasRef.current) {
       const width = canvasRef.current.clientWidth || 800;
       const s1 = Math.floor(viewOffset + (dragState.startX / width) * zoom);
-      const s2 = Math.floor(viewOffset + (dragState.currentX / width) * zoom);
+      const s2 = Math.floor(viewOffset + (currentX / width) * zoom);
 
       let start = Math.max(0, Math.min(s1, s2));
       let end = Math.min(totalSamples - 1, Math.max(s1, s2));
 
       // Click without drag clears selection or selects clicked overlay region
-      if (Math.abs(dragState.currentX - dragState.startX) < 3) {
+      if (Math.abs(currentX - dragState.startX) < 3) {
         const clickedByte = s1 * stepBytes;
         const hitDiff = diffRegions?.find(
           (r) => clickedByte >= r.start_addr && clickedByte < r.end_addr
@@ -909,7 +1065,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       >
         <canvas
           ref={canvasRef}
-          className={`w-full h-full block ${
+          className={`absolute inset-0 block h-full w-full ${
             interactionMode === 'select' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
           }`}
           onMouseDown={handleMouseDown}
@@ -918,6 +1074,11 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
           onMouseUp={handleMouseUp}
           onMouseLeave={handleMouseLeave}
           onWheel={handleWheel}
+        />
+        <canvas
+          ref={overlayCanvasRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 block h-full w-full"
         />
 
         {/* Isolated Hover Crosshair & HUD (never re-renders parent KiviWaveform on mouse move) */}

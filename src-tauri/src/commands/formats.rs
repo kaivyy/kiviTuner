@@ -18,22 +18,13 @@ use kivi_defs::xdf_export::export_xdf_definitions;
 use kivi_formats::bmw_spdaten::{
     export_intel_hex, export_motorola_s3, parse_hex_or_srec, HexSegment,
 };
-use kivi_formats::gm_e92_rle::{
-    compress as gm_compress, decompress as gm_decompress, is_wrapped as gm_is_wrapped,
-    unwrap as gm_unwrap, wrap as gm_wrap,
-};
 use kivi_formats::ols_project::{
     export_ols_project, parse_ols, OlsHeader, OlsMetadata, OlsProject, OlsVersionImage,
-};
-use kivi_formats::sgo_frf_pack::{
-    frf_pack_odx, frf_unpack_odx, pack_sgo_container, SgoPackBlockSpec,
 };
 use kivi_scanner::kp_parse::{export_kp_ar_text, parse_kp_any, KpParsedAny};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use tauri::State;
-
-use kivi_core::hex_ingest::decode_hex_bytes;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DefinitionImportSummary {
@@ -117,27 +108,8 @@ pub struct HexDocumentSummary {
     pub segments: Vec<HexSegmentRow>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct FrfUnpackPayload {
-    pub entry_name: String,
-    pub odx_xml: String,
-    pub raw_len: usize,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct SgoBlockInput {
-    pub block_address: u32,
-    pub crypt_mode: u8,
-    pub erase_start: u32,
-    pub erase_end: u32,
-    pub prog_start: u32,
-    pub prog_end: u32,
-    pub compress_bcb: bool,
-    pub raw_data: Vec<u8>,
-}
-
 fn commit_maps_if_requested(
-    maps: &mut Vec<MapDef>,
+    maps: &mut [MapDef],
     source_id: &str,
     source_name: &str,
     source_format: &str,
@@ -165,7 +137,7 @@ fn commit_maps_if_requested(
         );
         let reconciled = super::rom::reconcile_maps_with_source(
             maps_guard.clone(),
-            maps.clone(),
+            maps.to_vec(),
             meta,
             mem_guard.as_ref(),
             kivi_scanner::workspace_reconcile::ReconcileMode::Merge,
@@ -751,90 +723,6 @@ pub fn export_srec_cmd(
         data: bytes,
     }];
     Ok(export_motorola_s3(&seg, header.as_deref(), 16))
-}
-
-#[tauri::command]
-pub fn gm_e92_rle_compress(data: Vec<u8>, wrap_frame: Option<bool>) -> Vec<u8> {
-    let coded = gm_compress(&data);
-    if wrap_frame.unwrap_or(false) {
-        gm_wrap(&coded)
-    } else {
-        coded
-    }
-}
-
-#[tauri::command]
-pub fn gm_e92_rle_decompress(data: Vec<u8>) -> Result<Vec<u8>, String> {
-    let payload = if gm_is_wrapped(&data) {
-        gm_unwrap(&data)?
-    } else {
-        data.as_slice()
-    };
-    gm_decompress(payload)
-}
-
-#[allow(clippy::too_many_arguments)]
-#[tauri::command]
-pub fn pack_sgo_container_cmd(
-    format_version: u32,
-    part_number: String,
-    sw_version: String,
-    baud_rate: u32,
-    diag_start: u32,
-    diag_end: u32,
-    sa2_hex: Option<String>,
-    blocks: Vec<SgoBlockInput>,
-) -> Result<Vec<u8>, String> {
-    let sa2 = match sa2_hex {
-        Some(ref h) if !h.trim().is_empty() => decode_hex_bytes(h)?,
-        _ => Vec::new(),
-    };
-    let specs: Vec<SgoPackBlockSpec> = blocks
-        .into_iter()
-        .map(|b| SgoPackBlockSpec {
-            block_address: b.block_address,
-            crypt_mode: b.crypt_mode,
-            erase_start: b.erase_start,
-            erase_end: b.erase_end,
-            prog_start: b.prog_start,
-            prog_end: b.prog_end,
-            compress_bcb: b.compress_bcb,
-            raw_data: b.raw_data,
-        })
-        .collect();
-    Ok(pack_sgo_container(
-        format_version,
-        &part_number,
-        &sw_version,
-        baud_rate,
-        diag_start,
-        diag_end,
-        &sa2,
-        &specs,
-    ))
-}
-
-#[tauri::command]
-pub fn unpack_frf_odx_cmd(frf_bytes: Vec<u8>, key_hex: String) -> Result<FrfUnpackPayload, String> {
-    let key = decode_hex_bytes(&key_hex)?;
-    let (entry_name, odx_bytes) = frf_unpack_odx(&frf_bytes, &key)?;
-    let raw_len = odx_bytes.len();
-    let odx_xml = String::from_utf8_lossy(&odx_bytes).into_owned();
-    Ok(FrfUnpackPayload {
-        entry_name,
-        odx_xml,
-        raw_len,
-    })
-}
-
-#[tauri::command]
-pub fn pack_frf_odx_cmd(
-    odx_xml: String,
-    entry_name: String,
-    key_hex: String,
-) -> Result<Vec<u8>, String> {
-    let key = decode_hex_bytes(&key_hex)?;
-    frf_pack_odx(odx_xml.as_bytes(), &entry_name, &key)
 }
 
 pub(crate) fn resolve_export_definitions(

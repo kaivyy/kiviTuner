@@ -1,6 +1,4 @@
-use super::types::{
-    now_epoch_ms, CellWriteInput, CoupledSlaveInput, PatchCommitOutcome,
-};
+use super::types::{CellWriteInput, CoupledSlaveInput, PatchCommitOutcome};
 use crate::commands::rom::{
     base_offset_from_xdf, byte_ranges_overlap, collect_axis_byte_ranges,
     collect_map_cell_ranges_for_overlap, extract_matrix_from_mem_with_context,
@@ -360,52 +358,35 @@ pub fn patch_map_axis_and_resample_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| {
-                if resample_z {
-                    format!(
-                        "Rescale {} {} Axis + Resample Z",
-                        auth_map.name,
-                        axis_kind.to_ascii_uppercase()
-                    )
-                } else {
-                    format!(
-                        "Edit {} {} Axis",
-                        auth_map.name,
-                        axis_kind.to_ascii_uppercase()
-                    )
-                }
-            });
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            if resample_z {
+                format!(
+                    "Rescale {} {} Axis + Resample Z",
+                    auth_map.name,
+                    axis_kind.to_ascii_uppercase()
+                )
+            } else {
+                format!(
+                    "Edit {} {} Axis",
+                    auth_map.name,
+                    axis_kind.to_ascii_uppercase()
+                )
+            }
+        });
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
         applied_cells,
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 
@@ -441,13 +422,11 @@ pub fn patch_coupled_map_cells_inner(
     }
 
     if edits.is_empty() {
-        return Ok(PatchCommitOutcome {
-            hashes: mem.hashes().clone(),
-            applied_cells: 0,
-            changed_bytes: 0,
-            undo: undo_guard.status(),
-            rom_revision: state.revisions().rom_revision,
-        });
+        return Ok(PatchCommitOutcome::unchanged(
+            mem.hashes().clone(),
+            undo_guard.status(),
+            state.revisions().rom_revision,
+        ));
     }
 
     for auth_slave in &auth_slaves {
@@ -483,21 +462,21 @@ pub fn patch_coupled_map_cells_inner(
                 edit.row, edit.col, auth_master.rows, auth_master.cols
             ));
         }
-        let mut m_copy = master_work.clone();
+        let prev_master = master_work[edit.row][edit.col];
         for (idx, slave) in slaves.iter().enumerate() {
             apply_synchronized_edit(
                 MapCouplingMode::from(slave.mode),
                 auth_master.rows,
                 auth_master.cols,
-                &mut m_copy,
+                &mut master_work,
                 &mut slave_matrices[idx],
                 edit.row,
                 edit.col,
                 edit.value,
             )
             .map_err(str::to_string)?;
-            // Restore modified master coordinate before applying next slave
-            m_copy[edit.row][edit.col] = master_work[edit.row][edit.col];
+            // Restore original master coordinate before applying next slave
+            master_work[edit.row][edit.col] = prev_master;
         }
         master_work[edit.row][edit.col] = edit.value;
         if seen_coords.insert((edit.row, edit.col)) {
@@ -554,49 +533,32 @@ pub fn patch_coupled_map_cells_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| {
-                if slaves.is_empty() {
-                    format!("Edit {} ({} cell(s))", master_map.name, edits.len())
-                } else {
-                    format!(
-                        "Coupled Edit {} + {} slave(s) ({} cell(s))",
-                        master_map.name,
-                        slaves.len(),
-                        edits.len()
-                    )
-                }
-            });
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            if slaves.is_empty() {
+                format!("Edit {} ({} cell(s))", master_map.name, edits.len())
+            } else {
+                format!(
+                    "Coupled Edit {} + {} slave(s) ({} cell(s))",
+                    master_map.name,
+                    slaves.len(),
+                    edits.len()
+                )
+            }
+        });
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
         applied_cells,
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 
@@ -677,13 +639,11 @@ pub fn copy_map_cells_from_document_checked_inner(
             }
         }
         Some(_) => {
-            return Ok(PatchCommitOutcome {
-                hashes: target_mem.hashes().clone(),
-                applied_cells: 0,
-                changed_bytes: 0,
-                undo: undo_guard.status(),
-                rom_revision: state.revisions().rom_revision,
-            });
+            return Ok(PatchCommitOutcome::unchanged(
+                target_mem.hashes().clone(),
+                undo_guard.status(),
+                state.revisions().rom_revision,
+            ));
         }
         None => {
             for r in 0..auth_target.rows {
@@ -728,45 +688,28 @@ pub fn copy_map_cells_from_document_checked_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        target_mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, target_mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| {
-                format!(
-                    "Copy {} ({} cell(s)) from {}",
-                    target_map.name,
-                    coords.len(),
-                    source_doc_id
-                )
-            });
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = target_mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
-        applied_cells: coords.len(),
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| {
+            format!(
+                "Copy {} ({} cell(s)) from {}",
+                target_map.name,
+                coords.len(),
+                source_doc_id
+            )
+        });
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
+        coords.len(),
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        target_mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 pub fn copy_map_cells_from_document_inner(

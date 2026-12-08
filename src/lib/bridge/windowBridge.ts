@@ -33,6 +33,8 @@ export interface PatchCommitOutcome {
   changed_bytes: number;
   undo: UndoStatus;
   rom_revision?: number;
+  axes_changed?: boolean;
+  dirty_ranges?: Array<[number, number]>;
 }
 
 export interface UndoRedoOutcome {
@@ -42,6 +44,8 @@ export interface UndoRedoOutcome {
   hashes: BinaryHashes;
   undo: UndoStatus;
   rom_revision?: number;
+  axes_changed?: boolean;
+  dirty_ranges?: Array<[number, number]>;
 }
 
 export interface RomSearchResult {

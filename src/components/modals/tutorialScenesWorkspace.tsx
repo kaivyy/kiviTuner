@@ -1,5 +1,6 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
-import { TUTORIAL_SCENE_STRINGS, type HowToUseLanguage } from './howToUseI18n.ts';
+import { TUTORIAL_SCENE_STRINGS } from './howToUseChrome.ts';
+import type { HowToUseLanguage } from './howToUseTypes.ts';
 
 export const renderWorkspaceScene = (activePin: number | null, onSelectPin?: (p: number) => void) => (
   <>

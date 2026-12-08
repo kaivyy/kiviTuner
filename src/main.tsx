@@ -1,7 +1,7 @@
 import React, { Suspense, lazy } from 'react';
 import ReactDOM from 'react-dom/client';
 import { getDesktopWindowCornerClass } from './hooks/useDesktopWindowFrame';
-import { isDesktopApp } from './lib/tauriBridge';
+import { isDesktopApp } from './lib/tauriRuntime';
 import { getStandaloneTabParams, getStandaloneWindowId } from './lib/windowControlsBridge';
 import './styles/fonts.css';
 import './styles/globals.css';

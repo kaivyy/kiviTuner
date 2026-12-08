@@ -272,3 +272,89 @@ pub(crate) fn rollback_mem_patches(mem: &mut MemoryMap, patches: &[BytePatch]) {
     }
 }
 
+fn axis_overlaps_changed_ranges(
+    axis: &AxisDef,
+    changed_ranges: &[(usize, usize)],
+    changed_span: (usize, usize),
+    rom_len: usize,
+) -> bool {
+    if axis.address == 0
+        || axis.length == 0
+        || axis.effective_provenance() != AxisProvenance::RomBacked
+    {
+        return false;
+    }
+    let elem = axis.dtype.byte_size().max(1);
+    if let (Ok(first), Ok(last)) = (
+        checked_axis_element_byte_offset(axis, 0, rom_len),
+        checked_axis_element_byte_offset(axis, axis.length - 1, rom_len),
+    ) {
+        let ax_min = first.min(last);
+        let ax_max = first.max(last).saturating_add(elem);
+        if ax_max <= changed_span.0 || ax_min >= changed_span.1 {
+            return false;
+        }
+    }
+    let ax_ranges = collect_axis_byte_ranges(axis, rom_len);
+    byte_ranges_overlap(&ax_ranges, changed_ranges)
+}
+
+/// Re-hydrates workspace axes only when edited byte ranges actually overlap a ROM-backed axis.
+pub(crate) fn hydrate_workspace_axes_if_affected(
+    maps: &mut [MapDef],
+    mem: &MemoryMap,
+    xdf_defs: Option<&mut kivi_defs::model::Definitions>,
+    changed_ranges: &[(usize, usize)],
+) -> bool {
+    if changed_ranges.is_empty() {
+        return false;
+    }
+    let rom = mem.as_slice();
+    let rom_len = rom.len();
+    let mut span_min = usize::MAX;
+    let mut span_max = 0usize;
+    for &(s, e) in changed_ranges {
+        if s < e {
+            span_min = span_min.min(s);
+            span_max = span_max.max(e);
+        }
+    }
+    if span_min >= span_max {
+        return false;
+    }
+    let changed_span = (span_min, span_max);
+
+    let mut any_axis_affected = maps.iter().any(|m| {
+        [m.x_axis.as_ref(), m.y_axis.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|ax| axis_overlaps_changed_ranges(ax, changed_ranges, changed_span, rom_len))
+    });
+
+    if let Some(defs) = xdf_defs {
+        if !any_axis_affected {
+            any_axis_affected = defs.maps.iter().any(|m| {
+                [m.x_axis.as_ref(), m.y_axis.as_ref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|ax| axis_overlaps_changed_ranges(ax, changed_ranges, changed_span, rom_len))
+            }) || defs.functions.iter().any(|f| {
+                axis_overlaps_changed_ranges(&f.x_axis, changed_ranges, changed_span, rom_len)
+                    || axis_overlaps_changed_ranges(&f.y_axis, changed_ranges, changed_span, rom_len)
+            });
+        }
+        if any_axis_affected {
+            kivi_defs::xdf::hydrate_maps_axes_from_rom(maps, rom);
+            kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, rom);
+            return true;
+        }
+        return false;
+    }
+
+    if any_axis_affected {
+        kivi_defs::xdf::hydrate_maps_axes_from_rom(maps, rom);
+        return true;
+    }
+    false
+}
+

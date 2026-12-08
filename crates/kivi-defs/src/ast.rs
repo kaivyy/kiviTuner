@@ -263,14 +263,14 @@ impl CallArg {
     }
 }
 
-pub(super) struct Parser<'a> {
-    tokens: Vec<Token>,
+pub(super) struct Parser<'a, 'b> {
+    tokens: &'b [Token],
     pos: usize,
     x_val: f64,
     pub(super) ctx: &'a EvalContext<'a>,
 }
 
-impl<'a> Parser<'a> {
+impl<'a, 'b> Parser<'a, 'b> {
     fn peek(&self) -> Option<&Token> {
         self.tokens.get(self.pos)
     }
@@ -638,22 +638,35 @@ pub(super) fn check_finite(v: f64) -> Result<f64, String> {
     }
 }
 
-/// Evaluates `equation` with `X = x_val` and an empty default context.
-pub fn eval_calibration_equation(equation: &str, x_val: f64) -> Result<f64, String> {
-    eval_equation_with_context(equation, x_val, &EvalContext::default())
+/// Pre-tokenized calibration equation for fast repeated per-cell evaluation.
+#[derive(Debug, Clone)]
+pub struct CompiledEquation {
+    tokens: Vec<Token>,
 }
 
-/// Evaluates `equation` with `X = x_val` and explicit variable / table cell context.
-pub fn eval_equation_with_context(
-    equation: &str,
+impl CompiledEquation {
+    pub fn compile(equation: &str) -> Result<Self, String> {
+        let trimmed = equation.trim();
+        if trimmed.is_empty() {
+            return Err("Empty calibration equation".to_string());
+        }
+        let tokens = tokenize(trimmed)?;
+        if tokens.is_empty() {
+            return Err("Empty calibration equation".to_string());
+        }
+        Ok(Self { tokens })
+    }
+
+    pub fn eval_with_context(&self, x_val: f64, ctx: &EvalContext<'_>) -> Result<f64, String> {
+        eval_tokens_with_context(&self.tokens, x_val, ctx)
+    }
+}
+
+fn eval_tokens_with_context(
+    tokens: &[Token],
     x_val: f64,
     ctx: &EvalContext<'_>,
 ) -> Result<f64, String> {
-    let trimmed = equation.trim();
-    if trimmed.is_empty() {
-        return Err("Empty calibration equation".to_string());
-    }
-    let tokens = tokenize(trimmed)?;
     if tokens.is_empty() {
         return Err("Empty calibration equation".to_string());
     }
@@ -671,6 +684,25 @@ pub fn eval_equation_with_context(
         ));
     }
     check_finite(val)
+}
+
+/// Evaluates `equation` with `X = x_val` and an empty default context.
+pub fn eval_calibration_equation(equation: &str, x_val: f64) -> Result<f64, String> {
+    eval_equation_with_context(equation, x_val, &EvalContext::default())
+}
+
+/// Evaluates `equation` with `X = x_val` and explicit variable / table cell context.
+pub fn eval_equation_with_context(
+    equation: &str,
+    x_val: f64,
+    ctx: &EvalContext<'_>,
+) -> Result<f64, String> {
+    let trimmed = equation.trim();
+    if trimmed.is_empty() {
+        return Err("Empty calibration equation".to_string());
+    }
+    let tokens = tokenize(trimmed)?;
+    eval_tokens_with_context(&tokens, x_val, ctx)
 }
 
 #[cfg(test)]

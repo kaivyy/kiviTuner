@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { useMapStore } from './stores/useMapStore';
 import { useTelemetryStore } from './stores/useTelemetryStore';
 import { useThemeStore, applyThemeToDocument } from './stores/useThemeStore';
@@ -72,6 +73,41 @@ export const App: React.FC = () => {
     checksumCoverage,
     flasherMayBeRequired,
     recentRoms,
+    mapFilter,
+    xdfChecksums,
+    xdfPatches,
+  } = useMapStore(
+    useShallow((s) => ({
+      maps: s.maps,
+      selectedMapId: s.selectedMapId,
+      romLoaded: s.romLoaded,
+      romSize: s.romSize,
+      hashes: s.hashes,
+      romData: s.romData,
+      romRevision: s.romRevision,
+      mapsRevision: s.mapsRevision,
+      undoStatus: s.undoStatus,
+      romDocuments: s.romDocuments,
+      activeDocId: s.activeDocId,
+      activeMatrix: s.activeMatrix,
+      engineeringMatrix: s.engineeringMatrix,
+      baseMatrix: s.baseMatrix,
+      rawMatrix: s.rawMatrix,
+      matrixConversionError: s.matrixConversionError,
+      isDesktop: s.isDesktop,
+      checksumStatus: s.checksumStatus,
+      checksumAlgorithmName: s.checksumAlgorithmName,
+      checksumNotice: s.checksumNotice,
+      checksumCoverage: s.checksumCoverage,
+      flasherMayBeRequired: s.flasherMayBeRequired,
+      recentRoms: s.recentRoms,
+      mapFilter: s.mapFilter,
+      xdfChecksums: s.xdfChecksums,
+      xdfPatches: s.xdfPatches,
+    }))
+  );
+
+  const {
     selectMap,
     addMaps,
     updateMapDef,
@@ -97,14 +133,11 @@ export const App: React.FC = () => {
     unloadDefinitions,
     verifyWorkspaceDefinitions,
     refreshSafetyOverview,
-    mapFilter,
     setMapFilter,
-    xdfChecksums,
-    xdfPatches,
-  } = useMapStore();
+  } = useMapStore.getState();
 
   const theme = useThemeStore((s) => s.theme);
-  const toggleTheme = useThemeStore((s) => s.toggleTheme);
+  const toggleTheme = useThemeStore.getState().toggleTheme;
   const isDesktopRounded = useDesktopWindowFrame(isDesktop);
   const { isRestoringSession } = useWorkspacePersistence();
 
@@ -112,12 +145,16 @@ export const App: React.FC = () => {
     applyThemeToDocument(theme);
   }, [theme]);
 
+  const { tabs, detachedTabs, activeTabId, splitTabId, splitRatio } = useWorkspaceTabsStore(
+    useShallow((s) => ({
+      tabs: s.tabs,
+      detachedTabs: s.detachedTabs,
+      activeTabId: s.activeTabId,
+      splitTabId: s.splitTabId,
+      splitRatio: s.splitRatio,
+    }))
+  );
   const {
-    tabs,
-    detachedTabs,
-    activeTabId,
-    splitTabId,
-    splitRatio,
     openTab,
     activateTab,
     closeTab,
@@ -130,34 +167,60 @@ export const App: React.FC = () => {
     closeSplit,
     setSplitRatio,
     syncMapTab: rawSyncMapTab,
-  } = useWorkspaceTabsStore();
+  } = useWorkspaceTabsStore.getState();
 
-  const updateStatus = useUpdateStore((s) => s.status);
-  const isUpdateModalOpen = useUpdateStore((s) => s.isModalOpen);
-  const updateInfo = useUpdateStore((s) => s.info);
-  const updateBannerDismissed = useUpdateStore((s) => s.bannerDismissed);
-  const checkForUpdates = useUpdateStore((s) => s.checkForUpdates);
-  const openUpdateModal = useUpdateStore((s) => s.openModal);
-  const dismissUpdateBanner = useUpdateStore((s) => s.dismissBanner);
-  const downloadAndInstallUpdate = useUpdateStore((s) => s.downloadAndInstall);
-  const restartToApplyUpdate = useUpdateStore((s) => s.restartToApply);
+  const {
+    status: updateStatus,
+    isModalOpen: isUpdateModalOpen,
+    info: updateInfo,
+    bannerDismissed: updateBannerDismissed,
+  } = useUpdateStore(
+    useShallow((s) => ({
+      status: s.status,
+      isModalOpen: s.isModalOpen,
+      info: s.info,
+      bannerDismissed: s.bannerDismissed,
+    }))
+  );
+  const {
+    checkForUpdates,
+    openModal: openUpdateModal,
+    dismissBanner: dismissUpdateBanner,
+    downloadAndInstall: downloadAndInstallUpdate,
+    restartToApply: restartToApplyUpdate,
+  } = useUpdateStore.getState();
 
-  const isEcuConnected = useTelemetryStore((s) => s.connectionState.state === 'Connected');
-  const ecuDriverId = useTelemetryStore((s) => s.selectedDriverId);
-  const isTelemetryPanelOpen = useTelemetryStore((s) => s.isPanelOpen);
-  const isRecording = useTelemetryStore((s) => s.isRecording);
-  const connectEcu = useTelemetryStore((s) => s.connect);
-  const disconnectEcu = useTelemetryStore((s) => s.disconnect);
-  const selectEcuDriver = useTelemetryStore((s) => s.selectDriver);
-  const toggleTelemetryPanel = useTelemetryStore((s) => s.togglePanel);
-  const startRecording = useTelemetryStore((s) => s.startRecording);
-  const stopRecording = useTelemetryStore((s) => s.stopRecording);
-  const exportDatalogCsv = useTelemetryStore((s) => s.exportDatalogCsv);
+  const { isEcuConnected, ecuDriverId, isTelemetryPanelOpen, isRecording } = useTelemetryStore(
+    useShallow((s) => ({
+      isEcuConnected: s.connectionState.state === 'Connected',
+      ecuDriverId: s.selectedDriverId,
+      isTelemetryPanelOpen: s.isPanelOpen,
+      isRecording: s.isRecording,
+    }))
+  );
+  const {
+    connect: connectEcu,
+    disconnect: disconnectEcu,
+    selectDriver: selectEcuDriver,
+    togglePanel: toggleTelemetryPanel,
+    startRecording,
+    stopRecording,
+    exportDatalogCsv,
+  } = useTelemetryStore.getState();
 
   const hasRom = romLoaded || Boolean(romData && romData.length > 0);
-  const selectedMap = maps.find((m) => m.id === selectedMapId);
-  const activeTab = tabs.find((t) => t.id === activeTabId);
-  const splitTab = tabs.find((t) => t.id === splitTabId);
+  const selectedMap = useMemo(
+    () => maps.find((m) => m.id === selectedMapId),
+    [maps, selectedMapId]
+  );
+  const activeTab = useMemo(
+    () => tabs.find((t) => t.id === activeTabId),
+    [tabs, activeTabId]
+  );
+  const splitTab = useMemo(
+    () => tabs.find((t) => t.id === splitTabId),
+    [tabs, splitTabId]
+  );
 
   const binFileInputRef = useRef<HTMLInputElement>(null);
   const openDocFileInputRef = useRef<HTMLInputElement>(null);

@@ -10,8 +10,11 @@ import {
   sortQuadsByDepth,
   type CameraState,
   type Point3D,
+  type ProjectedVertexBuffers,
+  type Surface3DScratchPool,
   type SurfacePalette,
 } from '../../../lib/surface3d';
+import type { BoundedEffectCache } from '../../../lib/canvasLifecycle';
 import { get3DSurfaceCrosshairGeometry, type CellCoordinate } from '../../../lib/crosshairModel';
 import type { SelectionRange } from '../HeatmapTable';
 
@@ -28,14 +31,7 @@ function getSceneObjId(obj: unknown): number {
   return id;
 }
 
-interface Surface3DBaseLayerCache {
-  offscreen: HTMLCanvasElement;
-  baseKey: string;
-}
-
-const surface3DBaseCache = new WeakMap<HTMLCanvasElement, Surface3DBaseLayerCache>();
-
-export function buildSurface3DBaseCacheKey(params: RenderSurface3DCanvasParams, dpr: number): string {
+export function buildSurface3DBaseCacheKey(params: RenderSurface3DBaseParams, dpr: number): string {
   const { camera, center, dimensions, selectedRange } = params;
   const selKey = selectedRange
     ? `${selectedRange.minR}:${selectedRange.maxR}:${selectedRange.minC}:${selectedRange.maxC}`
@@ -98,7 +94,7 @@ export function drawPolygon(ctx: CanvasRenderingContext2D, pts: Array<{ x: numbe
   ctx.closePath();
 }
 
-export interface RenderSurface3DCanvasParams {
+export interface RenderSurface3DBaseParams {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
   dimensions: { width: number; height: number };
@@ -116,8 +112,6 @@ export interface RenderSurface3DCanvasParams {
   showCage: boolean;
   showGhost: boolean;
   selectedRange?: SelectionRange | null;
-  hoveredCell: { r: number; c: number } | null;
-  activeCorrelatedCell: CellCoordinate | null;
   numRows: number;
   numCols: number;
   origRows: number;
@@ -131,12 +125,46 @@ export interface RenderSurface3DCanvasParams {
   theme: 'dark' | 'light';
   mapRenderToOrigCoord: (r: number, c: number) => { r: number; c: number };
   mapOrigToRenderCoord: (r: number, c: number) => { r: number; c: number };
+  scratchPool?: Surface3DScratchPool;
+  baseLayerCache?: BoundedEffectCache;
 }
 
-export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void {
+export interface RenderSurface3DOverlayParams {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  dimensions: { width: number; height: number };
+  displayMatrix: number[][];
+  renderMatrix: number[][];
+  camera: CameraState;
+  center: Point3D;
+  minVal: number;
+  effectiveYScaling: number;
+  hoveredCell: { r: number; c: number } | null;
+  activeCorrelatedCell: CellCoordinate | null;
+  theme: 'dark' | 'light';
+  mapOrigToRenderCoord: (r: number, c: number) => { r: number; c: number };
+}
+
+function ensureSurfaceCanvasSize(
+  canvas: HTMLCanvasElement,
+  dimensions: { width: number; height: number }
+): { dpr: number; pixelW: number; pixelH: number } {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const pixelW = Math.max(1, Math.floor(dimensions.width * dpr));
+  const pixelH = Math.max(1, Math.floor(dimensions.height * dpr));
+  if (canvas.width !== pixelW || canvas.height !== pixelH) {
+    canvas.width = pixelW;
+    canvas.height = pixelH;
+  }
+  return { dpr, pixelW, pixelH };
+}
+
+function drawSurface3DOverlayLayer(
+  ctx: CanvasRenderingContext2D,
+  dpr: number,
+  params: Omit<RenderSurface3DOverlayParams, 'canvas' | 'ctx'>
+): void {
   const {
-    canvas,
-    ctx,
     dimensions,
     displayMatrix,
     renderMatrix,
@@ -149,59 +177,10 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     theme,
     mapOrigToRenderCoord,
   } = params;
-
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
   const { width, height } = dimensions;
-
-  const pixelW = Math.max(1, Math.floor(width * dpr));
-  const pixelH = Math.max(1, Math.floor(height * dpr));
-  if (canvas.width !== pixelW || canvas.height !== pixelH) {
-    canvas.width = pixelW;
-    canvas.height = pixelH;
-  }
-
   const isLight = theme === 'light';
   const accentColor = isLight ? '#0369A1' : '#38BDF8';
   const warnColor = isLight ? '#B45309' : '#FBBF24';
-
-  const proj = (x: number, y: number, z: number) =>
-    projectPoint({ x, y, z }, center, camera, width, height, effectiveYScaling);
-
-  const canUseOffscreen =
-    typeof document !== 'undefined' && typeof ctx.drawImage === 'function';
-  const baseKey = canUseOffscreen ? buildSurface3DBaseCacheKey(params, dpr) : '';
-  let cached = canUseOffscreen ? surface3DBaseCache.get(canvas) : undefined;
-  let baseReady = Boolean(cached && cached.baseKey === baseKey);
-
-  if (!baseReady) {
-    let baseCanvas = canvas;
-    let baseCtx = ctx;
-    if (canUseOffscreen) {
-      if (!cached) {
-        cached = { offscreen: document.createElement('canvas'), baseKey: '' };
-        surface3DBaseCache.set(canvas, cached);
-      }
-      baseCanvas = cached.offscreen;
-      if (baseCanvas.width !== pixelW || baseCanvas.height !== pixelH) {
-        baseCanvas.width = pixelW;
-        baseCanvas.height = pixelH;
-      }
-      const candidateCtx = baseCanvas.getContext('2d');
-      if (candidateCtx && typeof candidateCtx.fillRect === 'function') {
-        baseCtx = candidateCtx;
-      }
-    }
-
-    drawSurface3DBaseScene(baseCtx, dpr, params, proj);
-    if (cached && baseCtx !== ctx) {
-      cached.baseKey = baseKey;
-      baseReady = true;
-    }
-  }
-
-  if (baseReady && cached) {
-    ctx.drawImage(cached.offscreen, 0, 0, canvas.width, canvas.height);
-  }
 
   ctx.save();
   ctx.scale(dpr, dpr);
@@ -252,7 +231,14 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
     const hVal = displayMatrix[hoveredCell.r]?.[hoveredCell.c];
     if (hVal !== undefined) {
       const mapped = mapOrigToRenderCoord(hoveredCell.r, hoveredCell.c);
-      const hProj = proj(mapped.c, hVal, mapped.r);
+      const hProj = projectPoint(
+        { x: mapped.c, y: hVal, z: mapped.r },
+        center,
+        camera,
+        width,
+        height,
+        effectiveYScaling
+      );
       ctx.beginPath();
       ctx.arc(hProj.x, hProj.y, 5.5, 0, Math.PI * 2);
       ctx.strokeStyle = accentColor;
@@ -264,12 +250,74 @@ export function renderSurface3DCanvas(params: RenderSurface3DCanvasParams): void
   ctx.restore();
 }
 
+export function renderSurface3DBaseCanvas(
+  params: RenderSurface3DBaseParams
+): ProjectedVertexBuffers {
+  const {
+    canvas,
+    ctx,
+    dimensions,
+    center,
+    camera,
+    effectiveYScaling,
+    renderMatrix,
+    scratchPool,
+    baseLayerCache,
+  } = params;
+  const { dpr, pixelW, pixelH } = ensureSurfaceCanvasSize(canvas, dimensions);
+  const { width, height } = dimensions;
+
+  if (baseLayerCache && typeof document !== 'undefined' && typeof ctx.drawImage === 'function') {
+    baseLayerCache.syncDpr(dpr);
+    const baseKey = buildSurface3DBaseCacheKey(params, dpr);
+    const cached = baseLayerCache.get(baseKey);
+    if (cached && cached.width === pixelW && cached.height === pixelH) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(cached, 0, 0, canvas.width, canvas.height);
+      return projectMatrixVerticesFlat(
+        renderMatrix,
+        center,
+        camera,
+        width,
+        height,
+        effectiveYScaling,
+        scratchPool
+      );
+    }
+  }
+
+  const proj = (x: number, y: number, z: number) =>
+    projectPoint({ x, y, z }, center, camera, width, height, effectiveYScaling);
+  const projectedGrid = drawSurface3DBaseScene(ctx, dpr, params, proj);
+
+  if (baseLayerCache && typeof document !== 'undefined' && typeof ctx.drawImage === 'function') {
+    const offscreen = document.createElement('canvas');
+    offscreen.width = pixelW;
+    offscreen.height = pixelH;
+    const offCtx = offscreen.getContext('2d');
+    if (offCtx && typeof offCtx.drawImage === 'function') {
+      offCtx.drawImage(canvas, 0, 0);
+      baseLayerCache.set(buildSurface3DBaseCacheKey(params, dpr), offscreen);
+    }
+  }
+
+  return projectedGrid;
+}
+
+export function renderSurface3DOverlayCanvas(params: RenderSurface3DOverlayParams): void {
+  const { canvas, ctx, dimensions, hoveredCell, activeCorrelatedCell } = params;
+  const { dpr } = ensureSurfaceCanvasSize(canvas, dimensions);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  if (!hoveredCell && !activeCorrelatedCell) return;
+  drawSurface3DOverlayLayer(ctx, dpr, params);
+}
+
 function drawSurface3DBaseScene(
   ctx: CanvasRenderingContext2D,
   dpr: number,
-  params: RenderSurface3DCanvasParams,
+  params: RenderSurface3DBaseParams,
   proj: (x: number, y: number, z: number) => ReturnType<typeof projectPoint>
-): void {
+): ProjectedVertexBuffers {
   const {
     dimensions,
     displayMatrix,
@@ -572,9 +620,10 @@ function drawSurface3DBaseScene(
     camera,
     width,
     height,
-    effectiveYScaling
+    effectiveYScaling,
+    params.scratchPool
   );
-  const sortedQuads = sortQuadsByDepth(quads, center, camera, effectiveYScaling);
+  const sortedQuads = sortQuadsByDepth(quads, center, camera, effectiveYScaling, params.scratchPool);
   const vRows = projectedGrid.rows;
   const vCols = projectedGrid.cols;
   const vx = projectedGrid.x;
@@ -681,4 +730,5 @@ function drawSurface3DBaseScene(
   }
 
   ctx.restore();
+  return projectedGrid;
 }

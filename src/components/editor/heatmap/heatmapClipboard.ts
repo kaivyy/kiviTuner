@@ -130,7 +130,8 @@ export function formatHeatmapCellValue(
   baseMatrix?: number[][],
   rawVal?: number,
   dtype?: DType,
-  engVal?: number | null
+  engVal?: number | null,
+  baseValOverride?: number
 ): string {
   switch (displayMode) {
     case 'raw_hex': {
@@ -168,7 +169,7 @@ export function formatHeatmapCellValue(
     }
     case 'delta': {
       if (engVal === null || !Number.isFinite(val)) return '--';
-      const baseVal = baseMatrix?.[r]?.[c];
+      const baseVal = baseValOverride !== undefined ? baseValOverride : baseMatrix?.[r]?.[c];
       const base = baseVal !== undefined && Number.isFinite(baseVal) ? baseVal : val;
       const delta = val - base;
       const sign = delta > 0 ? '+' : '';
@@ -176,7 +177,7 @@ export function formatHeatmapCellValue(
     }
     case 'percent_delta': {
       if (engVal === null || !Number.isFinite(val)) return '--';
-      const baseVal = baseMatrix?.[r]?.[c];
+      const baseVal = baseValOverride !== undefined ? baseValOverride : baseMatrix?.[r]?.[c];
       const base = baseVal !== undefined && Number.isFinite(baseVal) ? baseVal : val;
       const delta = val - base;
       const pct = base !== 0 ? (delta / Math.abs(base)) * 100 : delta !== 0 ? 100 : 0;

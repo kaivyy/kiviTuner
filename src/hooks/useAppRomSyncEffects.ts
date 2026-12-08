@@ -10,13 +10,16 @@ import type {
   ScanProgressEvent,
 } from '../lib/tauriBridge';
 import { useCorrelationStore } from '../stores/useCorrelationStore';
-import { buildSelectedMapSyncFingerprint } from '../stores/mapStoreState';
-import { useTelemetryStore } from '../stores/useTelemetryStore';
+import { buildSelectedMapSyncFingerprint, clearMatrixCache } from '../stores/mapStoreState';
+import { trimAllCanvasEffectCaches } from '../lib/canvasLifecycle';
+import { useTelemetryStore, shouldTrimFrontendCachesOnIdle } from '../stores/useTelemetryStore';
 import type { WorkspaceTabsState } from '../stores/useWorkspaceTabsStore';
 import type { MapDef } from '../types/kivi';
 import type { LayoutPreset } from '../App';
 
-export { buildSelectedMapSyncFingerprint };
+export { buildSelectedMapSyncFingerprint, shouldTrimFrontendCachesOnIdle };
+
+const FRONTEND_IDLE_CACHE_TRIM_DELAY_MS = 30_000;
 
 export interface UseAppRomSyncEffectsParams {
   isDesktop: boolean;
@@ -190,8 +193,7 @@ export function useAppRomSyncEffects({
 
   const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
   const sourceEpoch = useTelemetryStore((s) => s.sourceEpoch);
-  const latestFrame = useTelemetryStore((s) => s.latestFrame);
-  const ecuConnectionState = useTelemetryStore((s) => s.connectionState);
+  const ecuConnectionStatus = useTelemetryStore((s) => s.connectionState.state);
 
   useEffect(() => {
     useCorrelationStore.getState().setSourceEpoch(sourceEpoch);
@@ -202,10 +204,14 @@ export function useAppRomSyncEffects({
   }, [selectedMap]);
   const lastCorrelateWarnAtRef = useRef(0);
   useEffect(() => {
-    if (latestFrame && crosshairSync) {
+    if (!crosshairSync) return;
+    const dispatchCorrelation = (
+      frame: ReturnType<typeof useTelemetryStore.getState>['latestFrame']
+    ) => {
+      if (!frame) return;
       useCorrelationStore
         .getState()
-        .correlateFrame(latestFrame)
+        .correlateFrame(frame)
         .catch((err) => {
           const now = Date.now();
           if (now - lastCorrelateWarnAtRef.current >= 5000) {
@@ -213,16 +219,50 @@ export function useAppRomSyncEffects({
             console.warn('[kiviTuner] telemetry frame correlation failed:', err);
           }
         });
-    }
-  }, [latestFrame, crosshairSync]);
+    };
+    dispatchCorrelation(useTelemetryStore.getState().latestFrame);
+    return useTelemetryStore.subscribe((state, prev) => {
+      if (state.latestFrame !== prev.latestFrame && state.latestFrame) {
+        dispatchCorrelation(state.latestFrame);
+      }
+    });
+  }, [crosshairSync]);
   useEffect(() => {
     useCorrelationStore.getState().invalidateOnSourceChange(telemetrySource);
   }, [telemetrySource]);
   useEffect(() => {
-    if (ecuConnectionState.state !== 'Connected') {
+    if (ecuConnectionStatus !== 'Connected') {
       useCorrelationStore.getState().invalidateOnDisconnect();
     }
-  }, [ecuConnectionState.state]);
+  }, [ecuConnectionStatus]);
+
+  // Clear regenerable decoded matrix caches after sustained background visibility without live hardware streams.
+  useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const cancelTimer = () => {
+      if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+    const handleVisibilityChange = () => {
+      cancelTimer();
+      if (!document.hidden) return;
+      idleTimer = setTimeout(() => {
+        idleTimer = null;
+        if (shouldTrimFrontendCachesOnIdle(document.hidden, useTelemetryStore.getState())) {
+          clearMatrixCache();
+          trimAllCanvasEffectCaches();
+        }
+      }, FRONTEND_IDLE_CACHE_TRIM_DELAY_MS);
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      cancelTimer();
+    };
+  }, []);
 
   const handleSelectRange = (start: number, end: number) => setSelectedRange({ start, end });
 

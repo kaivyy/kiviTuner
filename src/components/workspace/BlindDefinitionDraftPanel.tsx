@@ -54,7 +54,6 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
     const [busyAction, setBusyAction] = useState<string | null>(null);
     const [isExpanded, setIsExpanded] = useState(true);
     const [visibleLimit, setVisibleLimit] = useState(15);
-    const telemetryHistory = useTelemetryStore((s) => s.history);
     const telemetrySessionId = useTelemetryStore((s) => s.playbackSession?.session_id ?? null);
 
     useEffect(() => {
@@ -146,7 +145,7 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
         return;
       }
       const inputs = summarizeTelemetryHistoryForCorroboration(
-        telemetryHistory,
+        useTelemetryStore.getState().getHistorySnapshot(),
         telemetrySessionId
       );
       if (inputs.length === 0) {

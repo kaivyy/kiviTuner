@@ -6,11 +6,12 @@
  * unverified flashing hardware support.
  */
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Cpu, Search } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { HorizontalScrollStrip } from '../layout/HorizontalScrollStrip';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
+import { useVirtualRows } from '../../hooks/useVirtualRows';
 import {
   MIN_QUERY_LEN,
   describeSuperCatalogueScope,
@@ -100,6 +101,55 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
   const [moduleRows, setModuleRows] = useState<CatalogueState<ReferenceModuleRow[]> | null>(null);
   const reqSeqRef = useRef(0);
   const statsSeqRef = useRef(0);
+  const listScrollRef = useRef<HTMLDivElement>(null);
+
+  const activeRowCount = useMemo(() => {
+    const activeState = {
+      ecu: ecuRows,
+      vehicle: vehicleRows,
+      chip: chipRows,
+      capability: capabilityRows,
+      module: moduleRows,
+    }[tab];
+    return activeState?.kind === 'ok' ? activeState.data.length : 0;
+  }, [tab, ecuRows, vehicleRows, chipRows, capabilityRows, moduleRows]);
+
+  const listWin = useVirtualRows({
+    totalCount: activeRowCount,
+    rowHeight: 28,
+    containerRef: listScrollRef,
+    fallbackVisibleCount: 48,
+  });
+
+  useEffect(() => {
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTop = 0;
+    }
+  }, [tab, query]);
+
+  const renderVirtualTbody = <T,>(
+    list: readonly T[],
+    colSpan: number,
+    renderRow: (row: T, index: number) => React.ReactNode
+  ) => {
+    const start = Math.min(listWin.startIndex, list.length);
+    const end = Math.min(listWin.endIndex, list.length);
+    return (
+      <tbody className="text-kiviInk">
+        {listWin.topSpacerPx > 0 && (
+          <tr aria-hidden="true">
+            <td colSpan={colSpan} style={{ height: listWin.topSpacerPx, padding: 0, border: 0 }} />
+          </tr>
+        )}
+        {list.slice(start, end).map((row, offset) => renderRow(row, start + offset))}
+        {listWin.bottomSpacerPx > 0 && (
+          <tr aria-hidden="true">
+            <td colSpan={colSpan} style={{ height: listWin.bottomSpacerPx, padding: 0, border: 0 }} />
+          </tr>
+        )}
+      </tbody>
+    );
+  };
 
   useEffect(() => {
     if (!isOpen) return;
@@ -301,7 +351,7 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
           )}
         </div>
 
-        <div className="flex-1 space-y-2 overflow-y-auto p-4">
+        <div ref={listScrollRef} className="flex-1 space-y-2 overflow-y-auto p-4">
           {tab === 'ecu' && (
             <StateLine
               state={ecuRows}
@@ -328,16 +378,14 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                           <th className="py-1">Variant</th>
                         </tr>
                       </thead>
-                      <tbody className="text-kiviInk">
-                        {list.map((r, i) => (
-                          <tr key={i} className="border-t border-kiviBorder">
-                            <td className="pr-2 py-1">{r.category}</td>
-                            <td className="pr-2 py-1">{r.manufacturer}</td>
-                            <td className="pr-2 py-1">{r.family}</td>
-                            <td className="py-1">{r.variant}</td>
-                          </tr>
-                        ))}
-                      </tbody>
+                      {renderVirtualTbody(list, 4, (r, i) => (
+                        <tr key={i} className="border-t border-kiviBorder">
+                          <td className="pr-2 py-1">{r.category}</td>
+                          <td className="pr-2 py-1">{r.manufacturer}</td>
+                          <td className="pr-2 py-1">{r.family}</td>
+                          <td className="py-1">{r.variant}</td>
+                        </tr>
+                      ))}
                     </table>
                   </>
                 )
@@ -372,17 +420,15 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                           <th className="py-1">Engine</th>
                         </tr>
                       </thead>
-                      <tbody className="text-kiviInk">
-                        {list.map((r, i) => (
-                          <tr key={i} className="border-t border-kiviBorder">
-                            <td className="pr-2 py-1">{r.class}</td>
-                            <td className="pr-2 py-1">{r.make}</td>
-                            <td className="pr-2 py-1">{r.model}</td>
-                            <td className="pr-2 py-1">{r.variant}</td>
-                            <td className="py-1">{r.engine}</td>
-                          </tr>
-                        ))}
-                      </tbody>
+                      {renderVirtualTbody(list, 5, (r, i) => (
+                        <tr key={i} className="border-t border-kiviBorder">
+                          <td className="pr-2 py-1">{r.class}</td>
+                          <td className="pr-2 py-1">{r.make}</td>
+                          <td className="pr-2 py-1">{r.model}</td>
+                          <td className="pr-2 py-1">{r.variant}</td>
+                          <td className="py-1">{r.engine}</td>
+                        </tr>
+                      ))}
                     </table>
                   </>
                 )
@@ -410,32 +456,30 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                           <th className="py-1">JEDEC Pairs</th>
                         </tr>
                       </thead>
-                      <tbody className="text-kiviInk">
-                        {list.map((r, i) => (
-                          <tr key={i} className="border-t border-kiviBorder">
-                            <td className="pr-2 py-1">{r.manufacturer}</td>
-                            <td className="pr-2 py-1 text-kiviAccent">{r.chip_name}</td>
-                            <td className="pr-2 py-1">{r.package}</td>
-                            <td className="pr-2 py-1">
-                              {r.programmer_id !== null
-                                ? `0x${r.programmer_id.toString(16).toUpperCase()}`
-                                : '-'}
-                            </td>
-                            <td className="py-1">
-                              {r.jedec_ids.length > 0
-                                ? r.jedec_ids
-                                    .map(
-                                      ([m, d]) =>
-                                        `0x${m.toString(16).toUpperCase()}:0x${d
-                                          .toString(16)
-                                          .toUpperCase()}`
-                                    )
-                                    .join(', ')
-                                : '-'}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
+                      {renderVirtualTbody(list, 5, (r, i) => (
+                        <tr key={i} className="border-t border-kiviBorder">
+                          <td className="pr-2 py-1">{r.manufacturer}</td>
+                          <td className="pr-2 py-1 text-kiviAccent">{r.chip_name}</td>
+                          <td className="pr-2 py-1">{r.package}</td>
+                          <td className="pr-2 py-1">
+                            {r.programmer_id !== null
+                              ? `0x${r.programmer_id.toString(16).toUpperCase()}`
+                              : '-'}
+                          </td>
+                          <td className="py-1">
+                            {r.jedec_ids.length > 0
+                              ? r.jedec_ids
+                                  .map(
+                                    ([m, d]) =>
+                                      `0x${m.toString(16).toUpperCase()}:0x${d
+                                        .toString(16)
+                                        .toUpperCase()}`
+                                  )
+                                  .join(', ')
+                              : '-'}
+                          </td>
+                        </tr>
+                      ))}
                     </table>
                   </>
                 )
@@ -460,22 +504,20 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                           <th className="py-1">Published Flags</th>
                         </tr>
                       </thead>
-                      <tbody className="text-kiviInk">
-                        {list.map((r, i) => (
-                          <tr key={i} className="border-t border-kiviBorder">
-                            <td className="pr-3 py-1.5">{r.description}</td>
-                            <td className="py-1.5">
-                              <div className="flex flex-wrap gap-1">
-                                <BoolFlag on={r.direct_read} label="RD" />
-                                <BoolFlag on={r.virtual_read} label="VR" />
-                                <BoolFlag on={r.write_flash} label="WR" />
-                                <BoolFlag on={r.checksum_correct} label="CK" />
-                                <BoolFlag on={r.no_checksum} label="No-CK" />
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
+                      {renderVirtualTbody(list, 2, (r, i) => (
+                        <tr key={i} className="border-t border-kiviBorder">
+                          <td className="pr-3 py-1.5">{r.description}</td>
+                          <td className="py-1.5">
+                            <div className="flex flex-wrap gap-1">
+                              <BoolFlag on={r.direct_read} label="RD" />
+                              <BoolFlag on={r.virtual_read} label="VR" />
+                              <BoolFlag on={r.write_flash} label="WR" />
+                              <BoolFlag on={r.checksum_correct} label="CK" />
+                              <BoolFlag on={r.no_checksum} label="No-CK" />
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
                     </table>
                   </>
                 )
@@ -503,19 +545,17 @@ export const CataloguePanel: React.FC<CataloguePanelProps> = ({
                           <th className="py-1">Blobs</th>
                         </tr>
                       </thead>
-                      <tbody className="text-kiviInk">
-                        {list.map((r, i) => (
-                          <tr key={i} className="border-t border-kiviBorder">
-                            <td className="pr-2 py-1">module{r.file_index}.dll</td>
-                            <td className="pr-2 py-1">#{r.vendor_number}</td>
-                            <td className="pr-2 py-1">{r.coverage}</td>
-                            <td className="pr-2 py-1">
-                              {(r.file_size / 1024).toFixed(1)} KiB
-                            </td>
-                            <td className="py-1">{r.encrypted_blobs}</td>
-                          </tr>
-                        ))}
-                      </tbody>
+                      {renderVirtualTbody(list, 5, (r, i) => (
+                        <tr key={i} className="border-t border-kiviBorder">
+                          <td className="pr-2 py-1">module{r.file_index}.dll</td>
+                          <td className="pr-2 py-1">#{r.vendor_number}</td>
+                          <td className="pr-2 py-1">{r.coverage}</td>
+                          <td className="pr-2 py-1">
+                            {(r.file_size / 1024).toFixed(1)} KiB
+                          </td>
+                          <td className="py-1">{r.encrypted_blobs}</td>
+                        </tr>
+                      ))}
                     </table>
                   </>
                 )

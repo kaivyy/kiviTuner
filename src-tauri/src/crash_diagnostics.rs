@@ -319,7 +319,7 @@ pub fn build_diagnostic_bundle_json(crash_dir: &Path, state: &AppState) -> Resul
         exported_at_ms: now_ms(),
         diagnostics: summarize_crash_dir(crash_dir),
         workspace: try_collect_workspace_meta(state),
-        process_health: crate::procwatch::capture_process_memory_snapshot(),
+        process_health: crate::procwatch::capture_process_memory_snapshot_with_state(state),
     };
     serde_json::to_string_pretty(&bundle)
         .map_err(|e| format!("Failed to serialize diagnostic bundle: {e}"))
@@ -372,8 +372,10 @@ pub fn export_diagnostic_bundle_cmd(
 }
 
 #[tauri::command]
-pub fn get_process_health_cmd() -> crate::procwatch::ProcessMemorySnapshot {
-    crate::procwatch::capture_process_memory_snapshot()
+pub fn get_process_health_cmd(
+    state: tauri::State<'_, AppState>,
+) -> crate::procwatch::ProcessMemorySnapshot {
+    crate::procwatch::capture_process_memory_snapshot_with_state(&state)
 }
 
 #[cfg(test)]

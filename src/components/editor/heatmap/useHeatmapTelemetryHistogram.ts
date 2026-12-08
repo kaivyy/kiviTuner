@@ -11,7 +11,7 @@ import {
   type TelemetryZChannel,
   type ZHistogramState,
 } from '../../../lib/telemetryHistogram';
-import type { TelemetryState } from '../../../stores/useTelemetryStore';
+import { useTelemetryStore, type TelemetryState } from '../../../stores/useTelemetryStore';
 
 type TelemetryFrameItem = NonNullable<TelemetryState['latestFrame']>;
 
@@ -20,8 +20,8 @@ export interface UseHeatmapTelemetryHistogramParams {
   numRows: number;
   numCols: number;
   activeCorrelatedCell: CellCoordinate | null;
-  telemetryLatestFrame: TelemetryFrameItem | null;
-  telemetryHistory: TelemetryFrameItem[];
+  telemetryLatestFrame?: TelemetryFrameItem | null;
+  telemetryHistory?: TelemetryFrameItem[];
   interpXValues: number[];
   interpYValues: number[];
 }
@@ -31,8 +31,8 @@ export function useHeatmapTelemetryHistogram({
   numRows,
   numCols,
   activeCorrelatedCell,
-  telemetryLatestFrame,
-  telemetryHistory,
+  telemetryLatestFrame: propLatestFrame,
+  telemetryHistory: propHistory,
   interpXValues,
   interpYValues,
 }: UseHeatmapTelemetryHistogramParams) {
@@ -44,6 +44,10 @@ export function useHeatmapTelemetryHistogram({
   const [histogramState, setHistogramState] = useState<ZHistogramState>(() =>
     createZHistogramState(numRows, numCols)
   );
+  // Subscribe to 20 Hz telemetry store ONLY when histogram overlay is turned on.
+  const subLatestFrame = useTelemetryStore((s) => (histogramMode !== 'off' ? s.latestFrame : null));
+  const subHistoryVersion = useTelemetryStore((s) => (histogramMode !== 'off' ? s.historyVersion : 0));
+  const telemetryLatestFrame = propLatestFrame !== undefined ? propLatestFrame : subLatestFrame;
   const lastHistFrameRef = useRef<TelemetryFrameItem | null>(null);
   const lastHistHistorySigRef = useRef<string | null>(null);
   const histSeqRef = useRef<number>(0);
@@ -69,9 +73,10 @@ export function useHeatmapTelemetryHistogram({
       lastHistHistorySigRef.current = null;
       return;
     }
+    const telemetryHistory = propHistory ?? useTelemetryStore.getState().getHistorySnapshot();
     if (telemetryHistory.length === 0) return;
     const tail = telemetryHistory[telemetryHistory.length - 1];
-    const sig = `${histogramMode}:${telemetryHistory.length}:${tail?.timestamp_ms ?? ''}:${telemetryHistory === undefined ? '' : telemetryHistory[0]?.timestamp_ms ?? ''}`;
+    const sig = `${histogramMode}:${telemetryHistory.length}:${tail?.timestamp_ms ?? ''}:${telemetryHistory[0]?.timestamp_ms ?? ''}`;
     if (lastHistHistorySigRef.current === sig) return;
     const mySeq = ++histSeqRef.current;
     void computeZHistogramUnified({
@@ -91,7 +96,7 @@ export function useHeatmapTelemetryHistogram({
         if (mySeq !== histSeqRef.current) return;
         console.warn('Z-histogram compute failed:', err);
       });
-  }, [histogramMode, telemetryHistory, interpYValues, interpXValues, histogramChannel]);
+  }, [histogramMode, propHistory, subHistoryVersion, interpYValues, interpXValues, histogramChannel]);
 
   useEffect(() => {
     if (histogramMode === 'off' || !telemetryLatestFrame) return;
@@ -123,6 +128,7 @@ export function useHeatmapTelemetryHistogram({
   const clearHistogram = () => {
     histSeqRef.current += 1;
     setHistogramState(createZHistogramState(numRows, numCols));
+    const telemetryHistory = propHistory ?? useTelemetryStore.getState().getHistorySnapshot();
     const tail = telemetryHistory[telemetryHistory.length - 1];
     lastHistHistorySigRef.current =
       telemetryHistory.length > 0

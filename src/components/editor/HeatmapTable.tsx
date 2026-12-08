@@ -31,7 +31,6 @@ import { isAxisRomWithinBounds } from '../../lib/matrixRom';
 import { getLinkedSlavesForMaster } from '../../lib/coupledMaps';
 import { useCorrelationStore } from '../../stores/useCorrelationStore';
 import { useMapStore } from '../../stores/useMapStore';
-import { useTelemetryStore } from '../../stores/useTelemetryStore';
 import {
   resolveCorrelatedCell,
   type CellCoordinate,
@@ -183,8 +182,6 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
   const xdfSyncGroups = useMapStore((s) => s.xdfSyncGroups);
   const promptBeforeSyncGroup = useMapStore((s) => s.promptBeforeSyncGroup);
   const setPromptBeforeSyncGroup = useMapStore((s) => s.setPromptBeforeSyncGroup);
-  const telemetryLatestFrame = useTelemetryStore((s) => s.latestFrame);
-  const telemetryHistory = useTelemetryStore((s) => s.history);
 
   const activeMapMeta = useMemo(
     () => (tableId ? workspaceMaps.find((m) => m.id === tableId) ?? null : null),
@@ -462,18 +459,30 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     numRows,
     numCols,
     activeCorrelatedCell,
-    telemetryLatestFrame,
-    telemetryHistory,
     interpXValues: interpXAxis.values,
     interpYValues: interpYAxis.values,
   });
 
+  const dragHoverRef = useRef<{ dr: number; dc: number } | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+
   useEffect(() => {
     const handleGlobalMouseUp = () => {
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      dragHoverRef.current = null;
       if (isDragging) setIsDragging(false);
     };
     window.addEventListener('mouseup', handleGlobalMouseUp);
-    return () => window.removeEventListener('mouseup', handleGlobalMouseUp);
+    return () => {
+      window.removeEventListener('mouseup', handleGlobalMouseUp);
+      if (dragRafRef.current !== null) {
+        cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+    };
   }, [isDragging]);
 
   const {
@@ -578,13 +587,32 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
 
   const handleCellMouseEnter = useCallback((dr: number, dc: number) => {
     if (!isDragging || !anchorCell) return;
-    const { r, c } = toCanon(dr, dc);
-    setCursorCell({ r, c });
-    setSelection({
-      minR: Math.min(anchorCell.r, r),
-      maxR: Math.max(anchorCell.r, r),
-      minC: Math.min(anchorCell.c, c),
-      maxC: Math.max(anchorCell.c, c),
+    if (typeof requestAnimationFrame !== 'function') {
+      const { r, c } = toCanon(dr, dc);
+      setCursorCell({ r, c });
+      setSelection({
+        minR: Math.min(anchorCell.r, r),
+        maxR: Math.max(anchorCell.r, r),
+        minC: Math.min(anchorCell.c, c),
+        maxC: Math.max(anchorCell.c, c),
+      });
+      return;
+    }
+    dragHoverRef.current = { dr, dc };
+    if (dragRafRef.current !== null) return;
+    dragRafRef.current = requestAnimationFrame(() => {
+      dragRafRef.current = null;
+      const pending = dragHoverRef.current;
+      dragHoverRef.current = null;
+      if (!pending) return;
+      const { r, c } = toCanon(pending.dr, pending.dc);
+      setCursorCell({ r, c });
+      setSelection({
+        minR: Math.min(anchorCell.r, r),
+        maxR: Math.max(anchorCell.r, r),
+        minC: Math.min(anchorCell.c, c),
+        maxC: Math.max(anchorCell.c, c),
+      });
     });
   }, [isDragging, anchorCell, toCanon, setSelection]);
 
@@ -601,7 +629,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     containerRef.current?.focus();
   }, [viewTransposed, numRows, numCols, setSelection]);
 
-  const handleColHeaderClick = (dc: number) => {
+  const handleColHeaderClick = useCallback((dc: number) => {
     if (viewTransposed) {
       setAnchorCell({ r: dc, c: 0 });
       setCursorCell({ r: dc, c: numCols - 1 });
@@ -612,7 +640,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
       setSelection({ minR: 0, maxR: numRows - 1, minC: dc, maxC: dc });
     }
     containerRef.current?.focus();
-  };
+  }, [viewTransposed, numRows, numCols, setSelection]);
 
   const handleSelectAll = useCallback(() => {
     if (numRows === 0 || numCols === 0) return;
@@ -794,32 +822,42 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
 
   const tableScrollRef = useRef<HTMLDivElement>(null);
   const [tableScrollTop, setTableScrollTop] = useState(0);
+  const [tableScrollLeft, setTableScrollLeft] = useState(0);
   const [tableViewportH, setTableViewportH] = useState(500);
+  const [tableViewportW, setTableViewportW] = useState(900);
 
   useEffect(() => {
     setTableScrollTop(0);
+    setTableScrollLeft(0);
     if (tableScrollRef.current) {
       tableScrollRef.current.scrollTop = 0;
+      tableScrollRef.current.scrollLeft = 0;
     }
   }, [tableId, viewTransposed, activeDocId]);
 
   useEffect(() => {
     const el = tableScrollRef.current;
     if (!el) return;
-    const syncH = () => {
+    const syncSize = () => {
       if (el.clientHeight > 0) setTableViewportH(el.clientHeight);
+      if (el.clientWidth > 0) setTableViewportW(el.clientWidth);
     };
-    syncH();
-    const ro = new ResizeObserver(syncH);
+    syncSize();
+    const ro = new ResizeObserver(syncSize);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
-  const virtualizeRows = dispRows > 48;
+  const virtualizeRows = dispRows > 24;
   const virtualStartRow = virtualizeRows ? Math.max(0, Math.floor(tableScrollTop / 28) - 8) : 0;
   const virtualEndRow = virtualizeRows
     ? Math.min(dispRows - 1, virtualStartRow + Math.ceil(tableViewportH / 28) + 16)
     : dispRows - 1;
+  const virtualizeCols = dispCols > 24;
+  const virtualStartCol = virtualizeCols ? Math.max(0, Math.floor(tableScrollLeft / 56) - 6) : 0;
+  const virtualEndCol = virtualizeCols
+    ? Math.min(dispCols - 1, virtualStartCol + Math.ceil(tableViewportW / 56) + 12)
+    : dispCols - 1;
 
   const hasChecksumRom = workspaceRomLoaded || (!!checksumRom && checksumRom.length > 0);
   const selectedChecksumOption = CHECKSUM_ALGORITHMS.find((a) => a.id === checksumAlgorithm);
@@ -997,6 +1035,10 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
         tableScrollRef={tableScrollRef}
         virtualizeRows={virtualizeRows}
         setTableScrollTop={setTableScrollTop}
+        virtualizeCols={virtualizeCols}
+        setTableScrollLeft={setTableScrollLeft}
+        virtualStartCol={virtualStartCol}
+        virtualEndCol={virtualEndCol}
         fillHeight={fillHeight}
         handleSelectAll={handleSelectAll}
         dispRows={dispRows}

@@ -526,17 +526,20 @@ pub async fn compute_autotune_recommendations_inner(
         state.datalog.get_frames_snapshot().await
     };
 
-    // 6. Compute recommendations
-    let report = AutoTuneEngine::compute(
-        &frames,
-        &map_def,
-        mem_snapshot.as_ref(),
-        &request.config,
-    );
+    // 6. Compute recommendations off the Tokio async runtime thread
+    let table_id = map_def.id.clone();
+    let config = request.config;
+    let report = tokio::task::spawn_blocking(move || {
+        AutoTuneEngine::compute(&frames, &map_def, mem_snapshot.as_ref(), &config)
+    })
+    .await
+    .map_err(|e| AutoTuneCommandError::InternalError {
+        message: format!("AutoTune compute worker failed: {e}"),
+    })?;
 
     Ok(AutoTuneResponse {
         request_id: request.request_id,
-        table_id: map_def.id,
+        table_id,
         source_provenance,
         report,
     })

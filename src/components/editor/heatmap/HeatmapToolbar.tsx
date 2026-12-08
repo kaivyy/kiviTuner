@@ -89,7 +89,7 @@ export interface HeatmapToolbarProps {
   onChangePalette: (palette: TablePalette) => void;
 }
 
-export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
+export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = React.memo(({
   title,
   tableId,
   unit,
@@ -667,4 +667,5 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = ({
     </HorizontalScrollStrip>
   </div>
   );
-};
+});
+HeatmapToolbar.displayName = 'HeatmapToolbar';

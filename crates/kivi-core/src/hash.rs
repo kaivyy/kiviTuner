@@ -10,11 +10,27 @@ pub struct BinaryHashes {
     pub sha256: String,
 }
 
+pub fn compute_hashes_chunks<'a, I>(chunks: I) -> BinaryHashes
+where
+    I: IntoIterator<Item = &'a [u8]>,
+{
+    let mut md5 = Md5::new();
+    let mut sha1 = Sha1::new();
+    let mut sha256 = Sha256::new();
+    for chunk in chunks {
+        md5.update(chunk);
+        sha1.update(chunk);
+        sha256.update(chunk);
+    }
+    BinaryHashes {
+        md5: format!("{:x}", md5.finalize()),
+        sha1: format!("{:x}", sha1.finalize()),
+        sha256: format!("{:x}", sha256.finalize()),
+    }
+}
+
 pub fn compute_hashes(data: &[u8]) -> BinaryHashes {
-    let md5 = format!("{:x}", Md5::digest(data));
-    let sha1 = format!("{:x}", Sha1::digest(data));
-    let sha256 = format!("{:x}", Sha256::digest(data));
-    BinaryHashes { md5, sha1, sha256 }
+    compute_hashes_chunks([data])
 }
 
 #[cfg(test)]

@@ -8,6 +8,9 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (id.includes('/node_modules/lucide-react/')) {
+            return 'lucide-icons';
+          }
           if (
             id.includes('/src/lib/xdf') ||
             id.includes('/src/lib/classifier/') ||

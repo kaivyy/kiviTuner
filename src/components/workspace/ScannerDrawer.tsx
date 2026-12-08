@@ -1,9 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Plus, Radar, Search, X } from 'lucide-react';
 import {
+  buildWorkspaceMapMatchIndex,
   findMatchingWorkspaceMap,
   matchBlindCandidateToDefinitions,
+  type WorkspaceMapMatchIndex,
 } from '../../lib/blindDefinitionMatch';
+import { useVirtualRows } from '../../hooks/useVirtualRows';
 import type {
   DetectedMapCandidate,
   DiscoveredWindowMap,
@@ -99,7 +102,8 @@ interface ScannerResultsListProps {
   onLoadCandidate: (candidate: DetectedMapCandidate) => void;
   onBlindError: (msg: string) => void;
   onToggleExpandedBlind: (key: string) => void;
-  workspaceMaps: MapDef[];
+  workspaceMatchIndex: WorkspaceMapMatchIndex;
+  scrollContainerRef: React.RefObject<HTMLDivElement | null>;
 }
 
 const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
@@ -125,8 +129,15 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
     onLoadCandidate,
     onBlindError,
     onToggleExpandedBlind,
-    workspaceMaps,
+    workspaceMatchIndex,
+    scrollContainerRef,
   }) => {
+    const windowWin = useVirtualRows({
+      totalCount: activeTab === 'window' ? windowCandidates.length : 0,
+      rowHeight: 34,
+      containerRef: scrollContainerRef,
+      fallbackVisibleCount: 40,
+    });
     if (activeTab === 'blind_v2') {
       if (blindResults.length === 0) {
         return (
@@ -193,8 +204,8 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
               seenRowKeys,
               entry.canonical_identity?.canonical_key ?? null
             );
-            const defMatch = matchBlindCandidateToDefinitions(entry, workspaceMaps);
-            const existingWsMap = findMatchingWorkspaceMap(entry, workspaceMaps);
+            const defMatch = matchBlindCandidateToDefinitions(entry, workspaceMatchIndex);
+            const existingWsMap = findMatchingWorkspaceMap(entry, workspaceMatchIndex);
             return (
               <div
                 key={itemKey}
@@ -408,7 +419,10 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
       }
       return (
         <>
-          {windowCandidates.map((c) => (
+          {windowWin.topSpacerPx > 0 && (
+            <div aria-hidden="true" style={{ height: windowWin.topSpacerPx }} />
+          )}
+          {windowCandidates.slice(windowWin.startIndex, windowWin.endIndex).map((c) => (
             <div
               key={`win-${c.offset}-${c.rows}x${c.cols}`}
               className="flex items-center justify-between rounded border border-kiviBorder bg-kiviBg px-2.5 py-2 font-sans text-[10px] text-kiviSecondary tabular-nums"
@@ -426,6 +440,9 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
               </button>
             </div>
           ))}
+          {windowWin.bottomSpacerPx > 0 && (
+            <div aria-hidden="true" style={{ height: windowWin.bottomSpacerPx }} />
+          )}
         </>
       );
     }
@@ -602,8 +619,17 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
   const clearCustomRules = useBlindScanStore((s) => s.clearCustomRules);
   const cancelBlindV3Scan = useBlindScanStore((s) => s.cancelBlindV3Scan);
   const [visibleHeuristicCount, setVisibleHeuristicCount] = useState(60);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
   const blindRomRef = useRef({ activeDocId, romSize, romRevision });
   blindRomRef.current = { activeDocId, romSize, romRevision };
+  const workspaceMatchIndex = useMemo(
+    () => buildWorkspaceMapMatchIndex(workspaceMaps),
+    [workspaceMaps]
+  );
+
+  useEffect(() => {
+    setVisibleHeuristicCount(60);
+  }, [detectedCandidates]);
 
   const romShaCandidates = useMemo(
     () =>
@@ -735,7 +761,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
     setBlindNotice(null);
     try {
       const pairs: TrainRulesPairInput[] = [];
-      const romArray = romData && romData.length > 0 ? Array.from(romData) : undefined;
+      const romArray =
+        !isDesktop && romData && romData.length > 0 ? Array.from(romData) : undefined;
       for (const file of Array.from(files)) {
         const buf = new Uint8Array(await file.arrayBuffer());
         pairs.push({
@@ -827,6 +854,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
       </div>
 
       <div
+        ref={scrollBodyRef}
         data-testid="scanner-scroll-body"
         className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3"
         aria-live="polite"
@@ -1066,7 +1094,8 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
           setVisibleHeuristicCount={setVisibleHeuristicCount}
           onAddMaps={onAddMaps}
           onSelectMap={handleSelectWorkspaceMap}
-          workspaceMaps={workspaceMaps}
+          workspaceMatchIndex={workspaceMatchIndex}
+          scrollContainerRef={scrollBodyRef}
           onJumpToWaveform={onJumpToWaveform}
           onLoadCandidate={onLoadCandidate}
           onBlindError={setBlindError}

@@ -24,6 +24,7 @@
 import {
   bridgeParseVbf,
   bridgeSerializeVbf,
+  bridgeSerializeWorkspaceVbf,
   type VbfParseReport,
   type VbfSegmentPayload,
 } from '../../lib/tauriBridge.ts';
@@ -119,6 +120,34 @@ export async function exportRomAsVbf(
   ];
 
   const bytes = await bridgeSerializeVbf(swPartNumber, segments);
+  if (bytes === null) {
+    return {
+      kind: 'no-backend',
+      message:
+        'VBF serialization requires the desktop application. It is not available in the browser build.',
+    };
+  }
+  return { kind: 'ok', bytes };
+}
+
+/** Serializes the active desktop workspace ROM directly in Rust without copying bytes through JS. */
+export async function exportWorkspaceRomAsVbf(
+  romLoaded: boolean,
+  baseAddress: number | null,
+  swPartNumber: string
+): Promise<VbfExportState> {
+  if (!romLoaded) {
+    return { kind: 'no-rom', message: 'Load a ROM before exporting a VBF container.' };
+  }
+  if (baseAddress === null) {
+    return {
+      kind: 'unknown-base',
+      message:
+        'The ROM base address is unknown. Set it in the binary-diff dialog before exporting, ' +
+        'so the segment address is real rather than assumed zero.',
+    };
+  }
+  const bytes = await bridgeSerializeWorkspaceVbf(swPartNumber, baseAddress);
   if (bytes === null) {
     return {
       kind: 'no-backend',

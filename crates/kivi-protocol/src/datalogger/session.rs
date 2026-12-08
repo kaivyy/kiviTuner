@@ -211,7 +211,8 @@ impl BoundedDatalogBuffer {
             capacity,
             state: RecordingState::Idle,
             metadata: SessionMetadata::default(),
-            frames: VecDeque::with_capacity(capacity.min(DEFAULT_BUFFER_CAPACITY)),
+            // Allocate lazily so opening the app without logging costs zero VecDeque frames.
+            frames: VecDeque::new(),
         }
     }
 
@@ -342,6 +343,7 @@ impl BoundedDatalogBuffer {
             }
             (RecordingState::ReadyToSave, RecordingState::Idle) => {
                 self.frames.clear();
+                self.frames.shrink_to_fit();
                 self.metadata = SessionMetadata::default();
                 self.state = RecordingState::Idle;
                 Ok(())
@@ -357,6 +359,7 @@ impl BoundedDatalogBuffer {
             // Saved transitions
             (RecordingState::Saved, RecordingState::Idle) => {
                 self.frames.clear();
+                self.frames.shrink_to_fit();
                 self.metadata = SessionMetadata::default();
                 self.state = RecordingState::Idle;
                 Ok(())
@@ -376,6 +379,7 @@ impl BoundedDatalogBuffer {
             }
             (RecordingState::Interrupted { .. }, RecordingState::Idle) => {
                 self.frames.clear();
+                self.frames.shrink_to_fit();
                 self.metadata = SessionMetadata::default();
                 self.state = RecordingState::Idle;
                 Ok(())
@@ -433,6 +437,11 @@ impl BoundedDatalogBuffer {
         self.transition_to(RecordingState::ReadyToSave)
     }
 
+    /// Returns `(len, capacity)` of the underlying frame queue for memory telemetry.
+    pub fn memory_gauge(&self) -> (usize, usize) {
+        (self.frames.len(), self.frames.capacity())
+    }
+
     /// Constructs an immutable `DatalogSession` from current buffer contents and metadata.
     pub fn build_session(&self) -> DatalogSession {
         DatalogSession {
@@ -445,5 +454,43 @@ impl BoundedDatalogBuffer {
 impl Default for BoundedDatalogBuffer {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lazy_allocation_starts_empty_and_shrinks_on_idle_reset() {
+        let mut buf = BoundedDatalogBuffer::with_capacity(50_000);
+        assert_eq!(buf.memory_gauge(), (0, 0));
+
+        buf.start_recording("sess-1", "2026-12-08T00:00:00Z", None, None)
+            .expect("start recording");
+        for i in 0..128u64 {
+            buf.push_frame(TelemetryFrame {
+                timestamp_ms: i * 50,
+                sequence: i,
+                rpm: 3000.0,
+                speed_kph: 60.0,
+                tps: 25.0,
+                afr: 14.7,
+                map_kpa: 100.0,
+                ect_c: 85.0,
+                iat_c: 30.0,
+                battery_volts: 13.8,
+                ignition_advance_deg: 18.0,
+                injector_pulse_width_ms: 4.0,
+                gear: 3,
+                is_simulated: false,
+                ..Default::default()
+            });
+        }
+        assert!(buf.memory_gauge().1 >= 128);
+        buf.stop_recording(None).expect("stop recording");
+        buf.transition_to(RecordingState::Idle).expect("reset to idle");
+        assert_eq!(buf.memory_gauge().0, 0);
+        assert!(buf.memory_gauge().1 < 128);
     }
 }

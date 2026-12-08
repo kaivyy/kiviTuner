@@ -1,6 +1,6 @@
 use super::{check_finite, validate_shift, CallArg, Parser, MAX_THAT_DEPTH};
 
-impl<'a> Parser<'a> {
+impl<'a, 'b> Parser<'a, 'b> {
     pub(super) fn eval_function(&self, name: &str, raw_args: &[CallArg]) -> Result<f64, String> {
         if name == "THAT" {
             if raw_args.is_empty() || raw_args.len() > 4 {

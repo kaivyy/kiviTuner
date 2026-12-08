@@ -1,5 +1,6 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
-import { TUTORIAL_SCENE_STRINGS, type HowToUseLanguage } from './howToUseI18n.ts';
+import { TUTORIAL_SCENE_STRINGS } from './howToUseChrome.ts';
+import type { HowToUseLanguage } from './howToUseTypes.ts';
 
 export const renderHexReverseScene = (
   activePin: number | null,
@@ -301,7 +302,7 @@ export const renderDiagMotoUdsScene = (activePin: number | null, onSelectPin?: (
       <text x={304} y={174} fontFamily={MONO} fontSize={7.6} fill="var(--kivi-muted)">
         KKL FTDI / OpenPort 2.0 / ELM v1.5
       </text>
-      <rect x={294} y={198} width={234} height={40} rx={6} fill="var(--kivi-elevated)" stroke="var(--kivi-borderStrong)" />
+      <rect x={294} y={198} width={234} height={40} rx={6} fill="var(--kivi-elevated)" stroke="var(--kivi-border-strong)" />
       <text x={304} y={214} fontFamily={MONO} fontSize={8} fill="var(--kivi-ink)">
         &gt; ATI -&gt; ELM327 v1.5 [pic18]
       </text>

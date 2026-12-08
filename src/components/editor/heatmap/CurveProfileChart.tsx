@@ -68,6 +68,8 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
     [values.length, plotW]
   );
 
+  const svgRectRef = useRef<DOMRect | null>(null);
+
   const toY = useCallback(
     (val: number) => {
       if (!Number.isFinite(val)) return padTop + plotH / 2;
@@ -79,7 +81,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
 
   const valueFromClientY = useCallback(
     (clientY: number) => {
-      const rect = svgRef.current?.getBoundingClientRect();
+      const rect = svgRectRef.current ?? svgRef.current?.getBoundingClientRect();
       if (!rect || rect.height <= 0) return null;
       const svgY = clientYToSvgY(clientY, rect, width, height);
       if (svgY === null) return null;
@@ -182,9 +184,15 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
           }
         }}
         onPointerUp={() => {
+          svgRectRef.current = null;
           if (dragIndex !== null && dragVal !== null && !readOnly) {
             onPatchPoint?.(dragIndex, dragVal);
           }
+          setDragIndex(null);
+          setDragVal(null);
+        }}
+        onPointerCancel={() => {
+          svgRectRef.current = null;
           setDragIndex(null);
           setDragVal(null);
         }}
@@ -284,6 +292,7 @@ export const CurveProfileChart: React.FC<CurveProfileChartProps> = ({
                 onPointerDown={(e) => {
                   if (readOnly || !onPatchPoint) return;
                   e.stopPropagation();
+                  svgRectRef.current = svgRef.current?.getBoundingClientRect() ?? null;
                   e.currentTarget.setPointerCapture?.(e.pointerId);
                   setDragIndex(idx);
                   setDragVal(v);

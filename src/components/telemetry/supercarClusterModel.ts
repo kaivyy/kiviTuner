@@ -1,3 +1,5 @@
+import { BoundedLruCache } from '../../lib/motion.ts';
+
 /**
  * Pure geometry and scale math for the Ferrari SF90 / Lamborghini Revuelto /
  * BMW M inspired supercar telemetry cluster.
@@ -148,6 +150,8 @@ export function computeTachSegments(rpm: number): TachSegment[] {
   return segments;
 }
 
+const flankArcPathCache = new BoundedLruCache<string, string>(410);
+
 /**
  * Computes the BMW M style mirrored outer flank wing tracks (`left` TPS, `right` Boost/MAP).
  * Both fill upward from bottom of the side wing to top as `percent` rises 0..100.
@@ -155,16 +159,18 @@ export function computeTachSegments(rpm: number): TachSegment[] {
 export function computeFlankArcPath(percent: number, side: 'left' | 'right'): string {
   const p = clamp(percent, 0, 100);
   if (p <= 0) return '';
-  if (side === 'left') {
-    const bottomDeg = -204;
-    const spanDeg = 46; // -204 -> -158 upward
-    const endDeg = bottomDeg + (p / 100) * spanDeg;
-    return describeArcSegmentPath(TACH_CX, TACH_CY, 114, 121, bottomDeg, endDeg);
-  }
-  const bottomDeg = 24;
-  const spanDeg = -46; // +24 -> -22 upward (counter-clockwise)
-  const endDeg = bottomDeg + (p / 100) * spanDeg;
-  return describeArcSegmentPath(TACH_CX, TACH_CY, 114, 121, bottomDeg, endDeg);
+  const qp = Math.round(p * 2) / 2;
+  if (qp <= 0) return '';
+  const cacheKey = `${side}:${qp}`;
+  const cached = flankArcPathCache.get(cacheKey);
+  if (cached !== undefined) return cached;
+
+  const bottomDeg = side === 'left' ? -204 : 24;
+  const spanDeg = side === 'left' ? 46 : -46;
+  const endDeg = bottomDeg + (qp / 100) * spanDeg;
+  const path = describeArcSegmentPath(TACH_CX, TACH_CY, 114, 121, bottomDeg, endDeg);
+  flankArcPathCache.set(cacheKey, path);
+  return path;
 }
 
 /** Fixed background track paths for the mirrored left/right flank meters. */
@@ -181,6 +187,9 @@ export const OUTER_BEZEL_ARC_PATH = describeArcSegmentPath(
   TACH_START_DEG,
   TACH_START_DEG + TACH_SWEEP_DEG
 );
+
+export const STATIC_TACH_SEGMENTS: TachSegment[] = computeTachSegments(0);
+export const STATIC_SHIFT_LIGHTS: ShiftLightSegment[] = computeShiftLights(0).segments;
 
 /** Computes `(x, y)` label coordinates for the hero dial numerals (`0, 2, 4, 6, 8, 10, 12`). */
 export function computeTachScaleLabels(): Array<{

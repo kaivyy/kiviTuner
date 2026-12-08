@@ -1084,15 +1084,6 @@ pub async fn import_files_batch_smart_inner(
 }
 
 #[tauri::command]
-pub async fn import_file_smart_cmd(
-    file: SmartImportFileInput,
-    app: AppHandle,
-    state: State<'_, AppState>,
-) -> Result<SmartBatchImportOutcome, String> {
-    import_files_batch_smart_inner(&[file], Some(app), &state).await
-}
-
-#[tauri::command]
 pub async fn import_files_batch_smart_cmd(
     files: Vec<SmartImportFileInput>,
     app: AppHandle,

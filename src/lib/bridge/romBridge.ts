@@ -1,4 +1,5 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
+import { isDesktopApp, isMissingTauriHandlerError } from '../tauriRuntime.ts';
 import type { BinaryHashes, MapDef } from '../../types/kivi.ts';
 import { computeMd5Hex, computeSha1Hex, computeSha256Hex } from '../crypto/hashes.ts';
 import {
@@ -18,21 +19,7 @@ import { compareIdentityDetailedLocal } from '../romIdentityLocal.ts';
 import { matchDefaultDefSignaturesTs } from '../xdfChecksumPatch.ts';
 import type { ReconcileSourceMetaInput } from '../workspaceReconcileLocal.ts';
 
-/**
- * Checks whether the application is running inside a Tauri desktop container.
- */
-export function isDesktopApp(): boolean {
-  try {
-    return isTauri();
-  } catch {
-    return false;
-  }
-}
-
-export function isMissingTauriHandlerError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : typeof err === 'string' ? err : String(err);
-  return /\b(?:Command\s+\S+\s+not found|unknown command|unhandled(?:\s+command)?)\b/i.test(msg);
-}
+export { isDesktopApp, isMissingTauriHandlerError };
 
 /**
  * Loads binary bytes into engine (Tauri IPC when available, otherwise browser memory).
@@ -438,6 +425,8 @@ export async function bridgeExtractMapRawMatrix(
   return romData ? extractRawMatrixFromRom(romData, mapDef) : [];
 }
 
+const MAX_BINARY_MATRIX_CELLS = 65_536;
+
 /**
  * Decodes `[rows:u32_le][cols:u32_le][rows*cols f64_le]` binary matrix IPC buffer.
  */
@@ -447,8 +436,14 @@ export function decodeBinaryF64Matrix(payload: ArrayBuffer | Uint8Array): number
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const rows = view.getUint32(0, true);
   const cols = view.getUint32(4, true);
-  const expected = 8 + rows * cols * 8;
-  if (rows > 4096 || cols > 4096 || bytes.byteLength !== expected) {
+  const cells = rows * cols;
+  const expected = 8 + cells * 8;
+  if (
+    rows > MAX_BINARY_MATRIX_CELLS ||
+    cols > MAX_BINARY_MATRIX_CELLS ||
+    cells > MAX_BINARY_MATRIX_CELLS ||
+    bytes.byteLength !== expected
+  ) {
     return null;
   }
   const out: number[][] = new Array(rows);
@@ -462,6 +457,76 @@ export function decodeBinaryF64Matrix(payload: ArrayBuffer | Uint8Array): number
     out[r] = row;
   }
   return out;
+}
+
+/**
+ * Decodes `KMS\x01` 2-plane binary matrix status IPC buffer (`eng` with `NaN` for failed cells + `raw` + UTF-8 error).
+ */
+export function decodeBinaryMatrixWithStatus(
+  payload: ArrayBuffer | Uint8Array
+): BridgeMatrixExtractionResult | null {
+  const bytes = payload instanceof Uint8Array ? payload : new Uint8Array(payload);
+  if (bytes.byteLength < 16) return null;
+  if (bytes[0] !== 0x4b || bytes[1] !== 0x4d || bytes[2] !== 0x53 || bytes[3] !== 0x01) {
+    return null;
+  }
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const rows = view.getUint32(4, true);
+  const cols = view.getUint32(8, true);
+  const errLen = view.getUint32(12, true);
+  const cells = rows * cols;
+  if (
+    rows > MAX_BINARY_MATRIX_CELLS ||
+    cols > MAX_BINARY_MATRIX_CELLS ||
+    cells > MAX_BINARY_MATRIX_CELLS
+  ) {
+    return null;
+  }
+  const engOffset = 16;
+  const rawOffset = engOffset + cells * 8;
+  const errOffset = rawOffset + cells * 8;
+  if (bytes.byteLength !== errOffset + errLen) return null;
+
+  const matrix: number[][] = new Array(rows);
+  const engineeringMatrix: Array<Array<number | null>> = new Array(rows);
+  const rawMatrix: number[][] = new Array(rows);
+  const failedCells: Array<[number, number]> = [];
+  let idx = 0;
+  for (let r = 0; r < rows; r++) {
+    const mRow = new Array<number>(cols);
+    const engRow = new Array<number | null>(cols);
+    const rRow = new Array<number>(cols);
+    for (let c = 0; c < cols; c++) {
+      const engVal = view.getFloat64(engOffset + idx * 8, true);
+      const rawVal = view.getFloat64(rawOffset + idx * 8, true);
+      rRow[c] = rawVal;
+      if (Number.isFinite(engVal)) {
+        mRow[c] = engVal;
+        engRow[c] = engVal;
+      } else {
+        mRow[c] = 0;
+        engRow[c] = null;
+        failedCells.push([r, c]);
+      }
+      idx++;
+    }
+    matrix[r] = mRow;
+    engineeringMatrix[r] = engRow;
+    rawMatrix[r] = rRow;
+  }
+
+  let conversionError: string | null = null;
+  if (errLen > 0) {
+    conversionError = new TextDecoder().decode(bytes.subarray(errOffset, errOffset + errLen));
+  }
+
+  return {
+    matrix,
+    engineeringMatrix,
+    rawMatrix,
+    failedCells,
+    conversionError,
+  };
 }
 
 /**
@@ -523,6 +588,30 @@ export async function bridgeExtractMapMatrixWithStatus(
   allMaps?: MapDef[]
 ): Promise<BridgeMatrixExtractionResult> {
   if (isDesktopApp()) {
+    if (mapDef.rows * mapDef.cols >= 64) {
+      try {
+        const raw = await invoke<unknown>('extract_map_matrix_with_status_raw', { mapDef });
+        if (raw instanceof ArrayBuffer || raw instanceof Uint8Array) {
+          const decoded = decodeBinaryMatrixWithStatus(raw);
+          if (decoded) return decoded;
+        }
+      } catch (binErr) {
+        if (!isMissingTauriHandlerError(binErr)) {
+          return {
+            matrix: [],
+            engineeringMatrix: [],
+            rawMatrix: null,
+            failedCells: [],
+            conversionError:
+              binErr instanceof Error
+                ? binErr.message
+                : typeof binErr === 'string'
+                  ? binErr
+                  : String(binErr),
+          };
+        }
+      }
+    }
     try {
       const payload = await invoke<TauriMatrixExtractionStatusPayload>(
         'extract_map_matrix_with_status',
@@ -598,6 +687,19 @@ export async function bridgeExtractOriginalMapMatrix(
   allMaps?: MapDef[]
 ): Promise<number[][]> {
   if (isDesktopApp()) {
+    if (mapDef.rows * mapDef.cols >= 64) {
+      try {
+        const raw = await invoke<unknown>('extract_original_map_matrix_f64_raw', { mapDef });
+        if (raw instanceof ArrayBuffer || raw instanceof Uint8Array) {
+          const decoded = decodeBinaryF64Matrix(raw);
+          if (decoded) return decoded;
+        }
+      } catch (binErr) {
+        if (!isMissingTauriHandlerError(binErr)) {
+          throw binErr instanceof Error ? binErr : new Error(String(binErr));
+        }
+      }
+    }
     try {
       return await invoke<number[][]>('extract_original_map_matrix', { mapDef });
     } catch (err) {

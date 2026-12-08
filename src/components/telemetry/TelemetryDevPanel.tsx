@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   Activity,
   AlertTriangle,
@@ -33,6 +34,11 @@ export interface TelemetryDevPanelProps {
   standalone?: boolean;
 }
 
+const TelemetrySequenceLabel: React.FC = () => {
+  const sequence = useTelemetryStore((s) => s.latestFrame?.sequence ?? 0);
+  return <span className="min-w-0 truncate tabular-nums">Frame Sequence: #{sequence}</span>;
+};
+
 export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
   onClose,
   standalone = false,
@@ -40,22 +46,34 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
   const {
     connectionState,
     identity,
-    latestFrame,
+    latestFrameIsSimulated,
     selectedDriverId,
-    history,
     availableDrivers,
-    fetchDrivers,
-    selectDriver,
-    connect,
-    disconnect,
-    togglePanel,
-
-    // Milestone 3B Datalogger & Playback slices
     telemetrySource,
     recordingStatus,
     playbackStatus,
     playbackSession,
     isRecording,
+  } = useTelemetryStore(
+    useShallow((s) => ({
+      connectionState: s.connectionState,
+      identity: s.identity,
+      latestFrameIsSimulated: s.latestFrame ? s.latestFrame.is_simulated : null,
+      selectedDriverId: s.selectedDriverId,
+      availableDrivers: s.availableDrivers,
+      telemetrySource: s.telemetrySource,
+      recordingStatus: s.recordingStatus,
+      playbackStatus: s.playbackStatus,
+      playbackSession: s.playbackSession,
+      isRecording: s.isRecording,
+    }))
+  );
+  const {
+    fetchDrivers,
+    selectDriver,
+    connect,
+    disconnect,
+    togglePanel,
     startRecording,
     stopRecording,
     exportDatalogCsv,
@@ -69,7 +87,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     stopPlayback,
     unloadPlayback,
     setTelemetrySource,
-  } = useTelemetryStore();
+  } = useTelemetryStore.getState();
 
   const [isConnecting, setIsConnecting] = useState(false);
   const csvFileInputRef = useRef<HTMLInputElement>(null);
@@ -182,7 +200,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
       connectionState: connectionState.state,
       selectedDriverId,
       identity,
-      latestFrame,
+      latestFrame: latestFrameIsSimulated === null ? null : { is_simulated: latestFrameIsSimulated },
       playbackSession,
     });
   }, [
@@ -190,7 +208,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     connectionState.state,
     selectedDriverId,
     identity,
-    latestFrame,
+    latestFrameIsSimulated,
     playbackSession,
   ]);
 
@@ -223,9 +241,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
           data-testid="telemetry-footer"
           className="flex shrink-0 items-center justify-between gap-2 whitespace-nowrap border-t border-kiviBorder bg-kiviSurface px-4 py-2 font-sans text-[10px] text-kiviMuted"
         >
-          <span className="min-w-0 truncate tabular-nums">
-            Frame Sequence: #{latestFrame?.sequence ?? 0}
-          </span>
+          <TelemetrySequenceLabel />
           <span className="shrink-0 tabular-nums">
             Stream:{' '}
             {telemetrySource === 'playback'
@@ -329,7 +345,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
 
       {/* SCROLLABLE MAIN CONTENT */}
       <div className="flex-1 overflow-y-auto bg-kiviBg p-3.5 space-y-3.5">
-        <SupercarCluster latestFrame={latestFrame} history={history} />
+        <SupercarCluster />
 
         {/* 2. ACCESSIBLE PLAYBACK SCRUBBER (Visible when playback session or status exists) */}
         {(playbackSession || playbackStatus) && (

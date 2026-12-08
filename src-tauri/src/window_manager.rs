@@ -5,11 +5,11 @@
 //! inside [`crate::components::layout::WindowTrafficLights`].
 
 use serde::{Deserialize, Serialize};
+use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 const HARD_MIN_WIDTH: f64 = 320.0;
 const HARD_MIN_HEIGHT: f64 = 240.0;
-const WEBVIEW_LOW_MEM_ARGS: &str = "--disable-features=Translate,BackForwardCache,MediaRouter,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,OptimizationHints --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disk-cache-size=16777216 --renderer-process-limit=2 --js-flags=--optimize-for-size";
 
 /// Applies native OS window chrome on Windows while letting transparent WebView2
 /// paint full 16px rounded corners without a mismatched native square drop shadow.
@@ -119,6 +119,23 @@ impl ToolWindowKind {
             ToolWindowKind::Updater => (460.0, 420.0),
         }
     }
+
+    pub fn background_throttling_policy(self) -> BackgroundThrottlingPolicy {
+        match self {
+            ToolWindowKind::Guide
+            | ToolWindowKind::Shortcuts
+            | ToolWindowKind::About
+            | ToolWindowKind::Updater
+            | ToolWindowKind::Catalogue
+            | ToolWindowKind::Toolkit => BackgroundThrottlingPolicy::Suspend,
+            ToolWindowKind::Telemetry
+            | ToolWindowKind::Flash
+            | ToolWindowKind::Diff
+            | ToolWindowKind::Workbench
+            | ToolWindowKind::Autotune
+            | ToolWindowKind::MapProps => BackgroundThrottlingPolicy::Throttle,
+        }
+    }
 }
 
 /// Request payload sent by the frontend to spawn or focus a tool window.
@@ -189,6 +206,16 @@ pub fn clamp_window_geometry_to_workarea(
     (x.round(), y.round(), clamped_w.round(), clamped_h.round())
 }
 
+pub fn workarea_to_logical(pos_x: i32, pos_y: i32, w: u32, h: u32, scale: f64) -> LogicalWorkArea {
+    let s = if scale.is_finite() { scale.max(1.0) } else { 1.0 };
+    LogicalWorkArea {
+        x: (pos_x as f64) / s,
+        y: (pos_y as f64) / s,
+        width: (w as f64) / s,
+        height: (h as f64) / s,
+    }
+}
+
 fn resolve_centered_workarea_geometry(
     app: &AppHandle,
     width: f64,
@@ -196,15 +223,24 @@ fn resolve_centered_workarea_geometry(
     min_w: f64,
     min_h: f64,
 ) -> Option<(f64, f64, f64, f64)> {
-    let monitor = app.primary_monitor().ok().flatten()?;
-    let scale = monitor.scale_factor().max(1.0);
+    let monitor = app
+        .get_webview_window("main")
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| {
+            app.cursor_position()
+                .ok()
+                .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
+        })
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let scale = monitor.scale_factor();
     let wa = monitor.work_area();
-    let logical = LogicalWorkArea {
-        x: (wa.position.x as f64) / scale,
-        y: (wa.position.y as f64) / scale,
-        width: (wa.size.width as f64) / scale,
-        height: (wa.size.height as f64) / scale,
-    };
+    let logical = workarea_to_logical(
+        wa.position.x,
+        wa.position.y,
+        wa.size.width,
+        wa.size.height,
+        scale,
+    );
     Some(clamp_window_geometry_to_workarea(
         logical, width, height, min_w, min_h,
     ))
@@ -239,7 +275,8 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .shadow(false)
         .resizable(true)
-        .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
+        .background_throttling(spec.tool_id.background_throttling_policy())
+        .additional_browser_args(crate::webview_memory::WEBVIEW_LOW_MEM_ARGS)
         .min_inner_size(min_w, min_h)
         .always_on_top(spec.always_on_top.unwrap_or(false));
 
@@ -256,6 +293,7 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
         .map_err(|e| format!("failed to create window '{label}': {e}"))?;
 
     apply_native_window_chrome(&created);
+    crate::webview_memory::apply_webview_low_mem_tuning(&created);
 
     Ok(label)
 }
@@ -363,7 +401,8 @@ pub async fn open_workspace_tab_window(
         .background_color(tauri::window::Color(0, 0, 0, 0))
         .shadow(false)
         .resizable(true)
-        .additional_browser_args(WEBVIEW_LOW_MEM_ARGS)
+        .background_throttling(BackgroundThrottlingPolicy::Throttle)
+        .additional_browser_args(crate::webview_memory::WEBVIEW_LOW_MEM_ARGS)
         .min_inner_size(min_w, min_h);
 
     builder = if let Some((x, y, clamped_w, clamped_h)) =
@@ -379,20 +418,9 @@ pub async fn open_workspace_tab_window(
         .map_err(|e| format!("failed to create tab window '{label}': {e}"))?;
 
     apply_native_window_chrome(&created);
+    crate::webview_memory::apply_webview_low_mem_tuning(&created);
 
     Ok(label)
-}
-
-/// Closes a secondary tool window if it is currently open.
-#[tauri::command]
-pub async fn close_tool_window(tool_id: ToolWindowKind, app: AppHandle) -> Result<bool, String> {
-    let label = tool_id.label();
-    if let Some(win) = app.get_webview_window(&label) {
-        win.close()
-            .map_err(|e| format!("failed to close window '{label}': {e}"))?;
-        return Ok(true);
-    }
-    Ok(false)
 }
 
 /// Updates whether the calling native window stays pinned on top.
@@ -516,5 +544,21 @@ mod tests {
         let (lx, ly, lw, lh) = clamp_window_geometry_to_workarea(left_monitor, 860.0, 620.0, 420.0, 340.0);
         assert_eq!((lw, lh), (860.0, 620.0));
         assert_eq!((lx, ly), (-1390.0, 250.0));
+    }
+
+    #[test]
+    fn workarea_to_logical_scales_hidpi_and_multi_monitor_coords() {
+        let hidpi = workarea_to_logical(3840, 0, 3840, 2080, 2.0);
+        assert_eq!(
+            hidpi,
+            LogicalWorkArea {
+                x: 1920.0,
+                y: 0.0,
+                width: 1920.0,
+                height: 1040.0,
+            }
+        );
+        let invalid_scale = workarea_to_logical(0, 0, 1280, 800, f64::NAN);
+        assert_eq!(invalid_scale.width, 1280.0);
     }
 }

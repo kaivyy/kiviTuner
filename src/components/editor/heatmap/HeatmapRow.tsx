@@ -1,6 +1,6 @@
 import React from 'react';
 import type { DType } from '../../../types/kivi';
-import { getHeatmapColor, getHeatmapTextColor, type ColorPalette } from '../../../lib/colorRamp';
+import { getPaletteStops, resolveHeatmapCellStyle, type ColorPalette } from '../../../lib/colorRamp';
 import { getHeatmapCellCrosshairState } from '../../../lib/crosshairModel';
 import { getCellHitVisual, type HitTracerState } from '../../../lib/hitTracerModel';
 import {
@@ -53,6 +53,9 @@ export interface HeatmapRowProps {
   onChangeYHeaderValue?: (value: string) => void;
   onCommitYHeader?: () => void;
   onCancelYHeader?: () => void;
+  virtualizeCols?: boolean;
+  virtualStartCol?: number;
+  virtualEndCol?: number;
 }
 
 const ROW_HEIGHT_PX = 28;
@@ -98,7 +101,15 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
   onChangeYHeaderValue,
   onCommitYHeader,
   onCancelYHeader,
+  virtualizeCols = false,
+  virtualStartCol = 0,
+  virtualEndCol,
 }) => {
+  const paletteStops = getPaletteStops(palette);
+  const startCol = virtualizeCols ? Math.max(0, virtualStartCol) : 0;
+  const endCol = virtualizeCols
+    ? Math.min(row.length - 1, virtualEndCol ?? row.length - 1)
+    : row.length - 1;
   const rowCorrelatedCoord =
     correlatedCol !== null ? { r: rIdx, c: correlatedCol } : null;
 
@@ -160,7 +171,14 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           />
         )}
       </th>
-      {row.map((val, cIdx) => {
+      {virtualizeCols && startCol > 0 && (
+        <td
+          aria-hidden="true"
+          style={{ width: `${startCol * 56}px`, minWidth: `${startCol * 56}px`, padding: 0, border: 0 }}
+        />
+      )}
+      {row.slice(startCol, endCol + 1).map((val, sliceIdx) => {
+        const cIdx = startCol + sliceIdx;
         const isSelected =
           isRowInSelection &&
           selectionMinC !== null &&
@@ -179,27 +197,47 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           isEditing,
         });
 
-        const bgColor = getHeatmapColor(val, minVal, maxVal, palette);
-        const textColor = getHeatmapTextColor(val, minVal, maxVal, palette);
+        const { backgroundColor: bgColor, color: textColor } = resolveHeatmapCellStyle(
+          val,
+          minVal,
+          maxVal,
+          paletteStops
+        );
         const displayStr = formatHeatmapCellValue(
           val,
           rIdx,
           cIdx,
           displayMode,
           decimals,
-          baseRow ? ({ [rIdx]: baseRow } as unknown as number[][]) : undefined,
+          undefined,
           rawRow?.[cIdx],
           dtype,
-          engRow?.[cIdx]
+          engRow?.[cIdx],
+          baseRow?.[cIdx]
         );
         const previewVal = previewRow?.[cIdx];
-        const canonCoord = toCanon ? toCanon(rIdx, cIdx) : { r: rIdx, c: cIdx };
-        const hitVisual =
-          hitTraceEnabled && hitTracer ? getCellHitVisual(hitTracer, canonCoord.r, canonCoord.c) : null;
+        const canHitTrace = hitTraceEnabled && Boolean(hitTracer) && hitTracer!.totalHits > 0;
+        const canonCoord = canHitTrace && toCanon ? toCanon(rIdx, cIdx) : null;
+        const hitVisual = canHitTrace
+          ? getCellHitVisual(
+              hitTracer!,
+              canonCoord ? canonCoord.r : rIdx,
+              canonCoord ? canonCoord.c : cIdx
+            )
+          : null;
         const histStats = histogramMode !== 'off' ? histogramRow?.[cIdx] ?? null : null;
         const histOverlayStr = histStats
           ? formatHistogramOverlayValue(histStats, val, histogramMode, decimals)
           : null;
+
+        let cellTitle = crosshairState.tooltip || '';
+        if (hitVisual && hitVisual.count > 0) {
+          cellTitle = cellTitle ? `${cellTitle} | Hits: ${hitVisual.count}` : `Hits: ${hitVisual.count}`;
+        }
+        if (histStats && histStats.hits > 0) {
+          const histLabel = `Z Mean: ${histStats.mean.toFixed(decimals)} (Min: ${histStats.min.toFixed(decimals)}, Max: ${histStats.max.toFixed(decimals)}, n=${histStats.hits})`;
+          cellTitle = cellTitle ? `${cellTitle} | ${histLabel}` : histLabel;
+        }
 
         return (
           <td
@@ -211,17 +249,7 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
               if (!readOnly) onStartEdit(rIdx, cIdx, val);
             }}
             aria-current={crosshairState.ariaAttributes['aria-current']}
-            title={
-              [
-                crosshairState.tooltip,
-                hitVisual && hitVisual.count > 0 ? `Hits: ${hitVisual.count}` : '',
-                histStats && histStats.hits > 0
-                  ? `Z Mean: ${histStats.mean.toFixed(decimals)} (Min: ${histStats.min.toFixed(decimals)}, Max: ${histStats.max.toFixed(decimals)}, n=${histStats.hits})`
-                  : '',
-              ]
-                .filter(Boolean)
-                .join(' | ') || undefined
-            }
+            title={cellTitle || undefined}
             className={`relative min-w-[56px] whitespace-nowrap border border-kiviBorder/60 px-1.5 py-1 font-semibold cursor-pointer select-none tabular-nums ${
               crosshairState.isCorrelated
                 ? `${crosshairState.reticleClass} ${isAnchor ? 'ring-offset-2' : ''}`
@@ -304,6 +332,17 @@ const HeatmapRowComponent: React.FC<HeatmapRowProps> = ({
           </td>
         );
       })}
+      {virtualizeCols && endCol < row.length - 1 && (
+        <td
+          aria-hidden="true"
+          style={{
+            width: `${(row.length - 1 - endCol) * 56}px`,
+            minWidth: `${(row.length - 1 - endCol) * 56}px`,
+            padding: 0,
+            border: 0,
+          }}
+        />
+      )}
     </tr>
   );
 };
@@ -337,6 +376,9 @@ export const HeatmapRow = React.memo(HeatmapRowComponent, (prev, next) => {
     prev.canEditYHeader === next.canEditYHeader &&
     prev.editingYHeader === next.editingYHeader &&
     (!next.editingYHeader || prev.editingYHeaderValue === next.editingYHeaderValue) &&
+    prev.virtualizeCols === next.virtualizeCols &&
+    prev.virtualStartCol === next.virtualStartCol &&
+    prev.virtualEndCol === next.virtualEndCol &&
     prev.toCanon === next.toCanon &&
     areHeatmapRowCallbacksEqual(prev, next)
   );

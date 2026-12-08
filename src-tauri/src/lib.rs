@@ -13,6 +13,7 @@ pub mod procwatch;
 pub mod telemetry_manager;
 pub mod toolkit;
 pub mod updater;
+pub mod webview_memory;
 pub mod window_manager;
 pub mod worker_pool;
 pub mod workspace_session;
@@ -25,6 +26,7 @@ pub use flash_commands::FlashEngineState;
 pub use telemetry_manager::TelemetryManager;
 
 pub fn run() {
+    webview_memory::configure_process_webview_memory_pressure();
     kivi_scanner::configure_scanner_thread_pool(4);
     let context = tauri::generate_context!();
     let enable_signed_updater = context
@@ -39,7 +41,8 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_process::init())
         .manage(AppState::default())
-        .manage(FlashEngineState::default());
+        .manage(FlashEngineState::default())
+        .manage(procwatch::IdleTrimCoordinator::default());
 
     if enable_signed_updater {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
@@ -60,6 +63,11 @@ pub fn run() {
             if let Some(main_win) = app.get_webview_window("main") {
                 let _ = main_win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
                 window_manager::apply_native_window_chrome(&main_win);
+                webview_memory::apply_webview_low_mem_tuning(&main_win);
+                if main_win.is_focused().unwrap_or(true) {
+                    app.state::<procwatch::IdleTrimCoordinator>()
+                        .on_window_focused("main");
+                }
             }
             #[cfg(target_os = "macos")]
             {
@@ -75,8 +83,8 @@ pub fn run() {
                 let _ = app.emit(native_menu::NATIVE_MENU_EVENT, id.to_string());
             }
         })
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { .. } = event {
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::CloseRequested { .. } => {
                 if window.label() == "main" {
                     let app = window.app_handle();
                     workspace_session::save_workspace_session_best_effort(app);
@@ -87,13 +95,57 @@ pub fn run() {
                     }
                 }
             }
+            tauri::WindowEvent::Focused(true) => {
+                let app = window.app_handle();
+                if let Some(coord) = app.try_state::<procwatch::IdleTrimCoordinator>() {
+                    coord.on_window_focused(window.label());
+                }
+                for w in app.webview_windows().values() {
+                    webview_memory::set_webview_memory_usage_low(w, false);
+                }
+            }
+            tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed => {
+                let app = window.app_handle().clone();
+                let armed_epoch = app
+                    .try_state::<procwatch::IdleTrimCoordinator>()
+                    .and_then(|coord| coord.on_window_unfocused_or_closed(window.label()));
+                if let Some(idle_epoch) = armed_epoch {
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(
+                            procwatch::IDLE_TRIM_DELAY_MS,
+                        ))
+                        .await;
+                        let (Some(coord), Some(app_state), Some(flash_state)) = (
+                            app.try_state::<procwatch::IdleTrimCoordinator>(),
+                            app.try_state::<AppState>(),
+                            app.try_state::<FlashEngineState>(),
+                        ) else {
+                            return;
+                        };
+                        let outcome = coord.execute_if_idle_and_safe(
+                            idle_epoch,
+                            &app_state,
+                            &flash_state,
+                            procwatch::IDLE_TRIM_COOLDOWN_MS,
+                        );
+                        if matches!(outcome, procwatch::IdleTrimOutcome::Trimmed { .. }) {
+                            for w in app.webview_windows().values() {
+                                webview_memory::set_webview_memory_usage_low(w, true);
+                            }
+                        }
+                    });
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::parse_xdf_content,
             commands::extract_map_matrix,
             commands::extract_map_matrix_f64_raw,
             commands::extract_map_matrix_with_status,
+            commands::extract_map_matrix_with_status_raw,
             commands::extract_original_map_matrix,
+            commands::extract_original_map_matrix_f64_raw,
             commands::update_map_matrix,
             commands::verify_checksum_keihin,
             commands::fix_checksum_keihin,
@@ -116,6 +168,7 @@ pub fn run() {
             commands::blind_automap_v2_rom,
             commands::parse_vbf,
             commands::serialize_vbf,
+            commands::serialize_workspace_vbf,
             commands::translate_address,
             toolkit::compute_fuel_pulse,
             toolkit::compute_air_mass,

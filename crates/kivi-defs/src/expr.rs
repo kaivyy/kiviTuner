@@ -4,7 +4,9 @@
 //! `(1/128) * X`, reciprocal equations (`1875000 / X`), trig/polynomials, `<VAR>`,
 //! and scoped per-cell `<MATH row="r" col="c">` work uniformly across Rust and TS.
 
-use crate::ast::{eval_calibration_equation, eval_equation_with_context, EvalContext};
+use crate::ast::{
+    eval_calibration_equation, eval_equation_with_context, CompiledEquation, EvalContext,
+};
 use crate::model::{MapDef, MathVarDef};
 use kivi_core::types::DType;
 use thiserror::Error;
@@ -55,6 +57,39 @@ pub fn evaluate_scaling_with_context(
         return Ok(raw_value);
     }
     eval_equation_with_context(eq, raw_value, ctx).map_err(ExprError::Eval)
+}
+
+/// Pre-tokenized scaling equation for zero-reparse matrix extraction.
+#[derive(Debug, Clone)]
+pub enum CompiledScaling {
+    Identity,
+    Ast(CompiledEquation),
+}
+
+impl CompiledScaling {
+    pub fn compile(equation: &str) -> Result<Self, ExprError> {
+        let eq = equation.trim();
+        if eq.is_empty() || eq.eq_ignore_ascii_case("x") || eq.eq_ignore_ascii_case("[x]") {
+            return Ok(Self::Identity);
+        }
+        CompiledEquation::compile(eq)
+            .map(Self::Ast)
+            .map_err(ExprError::Eval)
+    }
+
+    pub fn eval_with_context(
+        &self,
+        raw_value: f64,
+        ctx: &EvalContext<'_>,
+    ) -> Result<f64, ExprError> {
+        if !raw_value.is_finite() {
+            return Err(ExprError::Eval("Non-finite raw value".to_string()));
+        }
+        match self {
+            Self::Identity => Ok(raw_value),
+            Self::Ast(compiled) => compiled.eval_with_context(raw_value, ctx).map_err(ExprError::Eval),
+        }
+    }
 }
 
 /// Returns the highest-precedence equation for cell `(row, col)` (cell > row > col > table)

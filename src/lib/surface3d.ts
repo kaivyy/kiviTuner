@@ -197,6 +197,66 @@ export interface ProjectedVertexBuffers {
 }
 
 /**
+ * Reusable TypedArray & array scratch pool for 3D projection and painter's sort,
+ * eliminating per-frame GC churn during interactive orbit drags and springs.
+ */
+export class Surface3DScratchPool {
+  private outX = new Float64Array(0);
+  private outY = new Float64Array(0);
+  private outZ = new Float64Array(0);
+  private sortIndices: number[] = [];
+  private sortDepths = new Float64Array(0);
+  private sortedQuads: Quad3D[] = [];
+
+  acquireVertices(total: number): {
+    outX: Float64Array;
+    outY: Float64Array;
+    outZ: Float64Array;
+  } {
+    if (this.outX.length < total) {
+      this.outX = new Float64Array(total);
+      this.outY = new Float64Array(total);
+      this.outZ = new Float64Array(total);
+    }
+    return {
+      outX: this.outX.subarray(0, total),
+      outY: this.outY.subarray(0, total),
+      outZ: this.outZ.subarray(0, total),
+    };
+  }
+
+  acquireSort(count: number): {
+    indices: number[];
+    depths: Float64Array;
+    sorted: Quad3D[];
+  } {
+    if (this.sortDepths.length < count) {
+      this.sortDepths = new Float64Array(count);
+    }
+    this.sortIndices.length = count;
+    this.sortedQuads.length = count;
+    return {
+      indices: this.sortIndices,
+      depths: this.sortDepths.subarray(0, count),
+      sorted: this.sortedQuads,
+    };
+  }
+
+  get vertexCapacity(): number {
+    return this.outX.length;
+  }
+
+  release(): void {
+    this.outX = new Float64Array(0);
+    this.outY = new Float64Array(0);
+    this.outZ = new Float64Array(0);
+    this.sortIndices = [];
+    this.sortDepths = new Float64Array(0);
+    this.sortedQuads = [];
+  }
+}
+
+/**
  * Projects an entire `rows x cols` grid in one flat pass with zero per-vertex heap objects.
  */
 export function projectMatrixVerticesFlat(
@@ -205,14 +265,19 @@ export function projectMatrixVerticesFlat(
   cam: CameraState,
   canvasWidth: number,
   canvasHeight: number,
-  yScaling = 1
+  yScaling = 1,
+  pool?: Surface3DScratchPool
 ): ProjectedVertexBuffers {
   const rows = matrix.length;
   const cols = rows > 0 ? matrix[0].length : 0;
   const total = rows * cols;
-  const outX = new Float64Array(total);
-  const outY = new Float64Array(total);
-  const outZ = new Float64Array(total);
+  const { outX, outY, outZ } = pool
+    ? pool.acquireVertices(total)
+    : {
+        outX: new Float64Array(total),
+        outY: new Float64Array(total),
+        outZ: new Float64Array(total),
+      };
 
   const cosYaw = Math.cos(cam.yaw);
   const sinYaw = Math.sin(cam.yaw);
@@ -252,7 +317,8 @@ export function sortQuadsByDepth(
   quads: Quad3D[],
   center: Point3D,
   cam: CameraState,
-  yScaling: number = 1
+  yScaling: number = 1,
+  pool?: Surface3DScratchPool
 ): Quad3D[] {
   const cosYaw = Math.cos(cam.yaw);
   const sinYaw = Math.sin(cam.yaw);
@@ -263,8 +329,13 @@ export function sortQuadsByDepth(
   const cz = center.z;
 
   const n = quads.length;
-  const indices = new Array<number>(n);
-  const depths = new Float64Array(n);
+  const { indices, depths, sorted } = pool
+    ? pool.acquireSort(n)
+    : {
+        indices: new Array<number>(n),
+        depths: new Float64Array(n),
+        sorted: new Array<Quad3D>(n),
+      };
   for (let i = 0; i < n; i++) {
     indices[i] = i;
     const quad = quads[i];
@@ -278,7 +349,6 @@ export function sortQuadsByDepth(
   // Painter's algorithm: sort ascending by zDepth (farthest rendered first, most negative zDepth in right-hand camera coordinates)
   indices.sort((a, b) => depths[a] - depths[b]);
 
-  const sorted = new Array<Quad3D>(n);
   for (let i = 0; i < n; i++) {
     sorted[i] = quads[indices[i]];
   }
@@ -585,6 +655,39 @@ export function findClosestCell(
       const ddy = sy - mouseY;
       const distSq = ddx * ddx + ddy * ddy;
 
+      if (distSq < minDistanceSq) {
+        minDistanceSq = distSq;
+        bestR = r;
+        bestC = c;
+      }
+    }
+  }
+
+  return bestR >= 0 ? { r: bestR, c: bestC, distance: Math.sqrt(minDistanceSq) } : null;
+}
+
+/**
+ * Finds the closest grid cell to a screen coordinate using pre-projected vertex buffers.
+ */
+export function findClosestCellFromProjected(
+  mouseX: number,
+  mouseY: number,
+  projected: ProjectedVertexBuffers
+): { r: number; c: number; distance: number } | null {
+  const { rows, cols, x, y } = projected;
+  if (rows <= 0 || cols <= 0) return null;
+
+  let bestR = -1;
+  let bestC = -1;
+  let minDistanceSq = Infinity;
+
+  for (let r = 0; r < rows; r++) {
+    const rowBase = r * cols;
+    for (let c = 0; c < cols; c++) {
+      const idx = rowBase + c;
+      const ddx = x[idx] - mouseX;
+      const ddy = y[idx] - mouseY;
+      const distSq = ddx * ddx + ddy * ddy;
       if (distSq < minDistanceSq) {
         minDistanceSq = distSq;
         bestR = r;

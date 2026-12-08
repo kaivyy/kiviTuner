@@ -16,8 +16,9 @@ pub use patching::{
 };
 pub(crate) use session::{
     apply_repaired_slice_if_unchanged, attach_baseline_sha, build_session_summary_locked,
-    compute_diff_patches, mutate_active_rom_with_undo,
+    commit_patch_transaction_locked, compute_diff_patches, mutate_active_rom_with_undo,
 };
+pub use types::coalesce_dirty_ranges;
 pub use session::{
     build_waveform_buckets_bytes, close_rom_document_inner, extract_map_from_document_inner,
     get_rom_delta_ledger_inner, get_rom_export_preflight_inner, get_rom_session_summary_inner,

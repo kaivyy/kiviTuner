@@ -652,3 +652,113 @@ export function flattenVisibleTreeRows(
 
   return rows;
 }
+
+export interface FlatTreeIndex {
+  rows: FlatSidebarRow[];
+  mapIndexById: Map<string, number>;
+  rowIndexByKey: Map<string, number>;
+}
+
+export interface VisibleFlatRowSlice {
+  rows: FlatSidebarRow[];
+  startIndex: number;
+  endIndex: number;
+  topOffset: number;
+  totalHeight: number;
+}
+
+/** Builds pre-indexed flat tree rows for O(1) map-ID and row-key lookups. */
+export function buildFlatTreeIndex(
+  model: Pick<SidebarTreeModel, 'showSeparatedSections' | 'folderTree' | 'sourceSections' | 'activeMapSource'>,
+  expandedPaths: Set<string>,
+  collapsedSections: Set<string>,
+  forceExpandAll: boolean
+): FlatTreeIndex {
+  const rows = flattenVisibleTreeRows(model, expandedPaths, collapsedSections, forceExpandAll);
+  const mapIndexById = new Map<string, number>();
+  const rowIndexByKey = new Map<string, number>();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    rowIndexByKey.set(row.key, i);
+    if (row.kind === 'map' && !mapIndexById.has(row.map.id)) {
+      mapIndexById.set(row.map.id, i);
+    }
+  }
+  return { rows, mapIndexById, rowIndexByKey };
+}
+
+/** Slices the visible viewport window from a prebuilt `FlatTreeIndex` in O(k) viewport height. */
+export function collectVisibleFlatRows(
+  index: FlatTreeIndex,
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight: number,
+  overscan: number,
+  shouldVirtualize: boolean = true
+): VisibleFlatRowSlice {
+  const { rows } = index;
+  const totalHeight = rows.length * rowHeight;
+  if (!shouldVirtualize) {
+    return {
+      rows,
+      startIndex: 0,
+      endIndex: rows.length,
+      topOffset: 0,
+      totalHeight,
+    };
+  }
+  const effViewport = viewportHeight > 0 ? viewportHeight : 520;
+  const maxScroll = Math.max(0, totalHeight - effViewport);
+  const clamped = Math.min(Math.max(0, scrollTop), maxScroll);
+  const startIndex = Math.max(0, Math.floor(clamped / rowHeight) - overscan);
+  const capacity = Math.ceil(effViewport / rowHeight) + overscan * 2;
+  const endIndex = Math.min(rows.length, startIndex + capacity);
+  return {
+    rows: rows.slice(startIndex, endIndex),
+    startIndex,
+    endIndex,
+    topOffset: startIndex * rowHeight,
+    totalHeight,
+  };
+}
+
+export interface TreeAncestorIndex {
+  ancestorsById: Map<string, string[]>;
+  sourceById: Map<string, Exclude<MapSourceFilter, 'all'>>;
+}
+
+/** Precomputes ancestor folder paths and active source section per map ID in one pass. */
+export function buildTreeAncestorIndex(
+  folderTree: MapFolderNode[],
+  sourceSections: MapSourceSection[]
+): TreeAncestorIndex {
+  const ancestorsById = new Map<string, string[]>();
+  const sourceById = new Map<string, Exclude<MapSourceFilter, 'all'>>();
+
+  const walk = (
+    nodes: MapFolderNode[],
+    trail: string[],
+    sectionSource: Exclude<MapSourceFilter, 'all'> | null
+  ) => {
+    for (const node of nodes) {
+      const nextTrail = [...trail, node.path];
+      for (const m of node.maps) {
+        ancestorsById.set(m.id, nextTrail);
+        sourceById.set(m.id, sectionSource ?? classifyMapSource(m));
+      }
+      if (node.folders.length > 0) {
+        walk(node.folders, nextTrail, sectionSource);
+      }
+    }
+  };
+
+  if (sourceSections.length > 0) {
+    for (const sec of sourceSections) {
+      walk(sec.folders, [], sec.source);
+    }
+  } else {
+    walk(folderTree, [], null);
+  }
+
+  return { ancestorsById, sourceById };
+}

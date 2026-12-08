@@ -1,4 +1,5 @@
-import { invoke, isTauri } from '@tauri-apps/api/core';
+import { invoke } from '@tauri-apps/api/core';
+import { isDesktopApp } from './tauriRuntime.ts';
 import type { MapDef } from '../types/kivi.ts';
 import type { TelemetryFrame } from '../types/telemetry.ts';
 import type {
@@ -18,16 +19,7 @@ import type {
 import { useTelemetryStore } from '../stores/useTelemetryStore.ts';
 import { useMapStore } from '../stores/useMapStore.ts';
 
-/**
- * Checks whether the application is running inside a Tauri container.
- */
-export function isDesktopApp(): boolean {
-  try {
-    return isTauri();
-  } catch {
-    return false;
-  }
-}
+export { isDesktopApp };
 
 /**
  * Normalizes an unknown error into a structured `CorrelationCommandError`.
@@ -608,7 +600,7 @@ export async function bridgeComputeAutoTuneRecommendations(
   }
 
   // Resolve frames
-  const frames = request.frames ?? useTelemetryStore.getState().history;
+  const frames = request.frames ?? useTelemetryStore.getState().getHistorySnapshot();
   const source_provenance = request.frames ? 'provided' : 'datalog_history';
 
   let eligible_frames_used = 0;

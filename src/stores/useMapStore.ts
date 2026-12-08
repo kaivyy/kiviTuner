@@ -29,8 +29,10 @@ import {
   enqueueMapSync,
   enqueueWrite,
   getActiveBrowserSlot,
+  invalidateMatrixCacheForRanges,
   mapsNeedAxisHydration,
   nextMonotonicWorkspaceRevision,
+  patchesToDirtyRanges,
   pushBrowserUndo,
   rt,
   saveDesktopDocMeta,
@@ -178,7 +180,6 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
 
   updateMatrix: async (mapDef, matrix) => {
     assertWritableMap(mapDef);
-    clearMatrixCache();
     const targetDocId = get().activeDocId;
     const targetDocSeq = rt.docOpSeq;
 
@@ -236,9 +237,12 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
               ? await extractStatusAndRawForMap(mapDef, null, get().maps, true)
               : undefined;
           if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
+          const dirtyRanges = mutationOutcome?.dirty_ranges ?? [];
+          const prevRev = get().romRevision;
+          const nextRev = mutationOutcome?.rom_revision ?? prevRev + 1;
           rt.extractSeq += 1;
           rt.checksumSeq += 1;
-          clearMatrixCache();
+          invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, nextRev);
           set((s) => ({
             checksumStatus: null,
             checksumNotice: null,
@@ -250,7 +254,8 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
               mutationOutcome?.hashes,
               undoStatus
             ),
-            romRevision: mutationOutcome?.rom_revision ?? s.romRevision + 1,
+            romRevision: nextRev,
+            lastDirtyRanges: dirtyRanges,
             workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
             ...(refreshedSnap && s.selectedMapId === mapDef.id && s.activeDocId === targetDocId
               ? {
@@ -262,7 +267,9 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
                 }
               : {}),
           }));
-          void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          if (mutationOutcome?.axes_changed !== false) {
+            void hydrateAndSyncMaps(get().maps, null, targetDocId, targetDocSeq);
+          }
           return;
         }
 
@@ -282,9 +289,12 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
         if (rt.docOpSeq !== targetDocSeq || get().activeDocId !== targetDocId) return;
 
         if (nextRom) {
+          const patches = prevRom ? diffByteSlices(prevRom, nextRom) : [];
+          const dirtyRanges = patchesToDirtyRanges(patches);
+          const prevRev = rt.browserRevision;
           rt.browserRevision += 1;
           rt.extractSeq += 1;
-          clearMatrixCache();
+          invalidateMatrixCacheForRanges(dirtyRanges, targetDocId, prevRev, rt.browserRevision);
           const hashes = computeHashesLocal(nextRom);
           const refreshedSnap =
             get().selectedMapId === mapDef.id
@@ -294,7 +304,7 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
           rt.checksumSeq += 1;
           const slot = getActiveBrowserSlot(targetDocId);
           if (slot && prevRom) {
-            pushBrowserUndo(slot, `Edit ${mapDef.name}`, diffByteSlices(prevRom, nextRom));
+            pushBrowserUndo(slot, `Edit ${mapDef.name}`, patches);
             slot.romData = nextRom;
             slot.hashes = hashes;
             slot.checksumStatus = null;
@@ -306,6 +316,7 @@ export const useMapStore = create<MapStoreState>((set, get) => ({
             checksumStatus: null,
             checksumNotice: null,
             romRevision: rt.browserRevision,
+            lastDirtyRanges: dirtyRanges,
             workspaceRevision: nextMonotonicWorkspaceRevision(s.workspaceRevision),
             undoStatus: toBrowserUndoStatus(slot, rt.browserRevision),
             romDocuments: toBrowserSummaries(targetDocId, rt.browserRevision),

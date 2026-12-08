@@ -29,6 +29,7 @@ import {
   bridgeSearchRomMaskedPattern,
   bridgeSearchRomPattern,
 } from '../../lib/bridge/windowBridge';
+import { byteRangesOverlap } from '../../stores/mapStoreState';
 import { useMapStore } from '../../stores/useMapStore';
 import { RomMemoryMapBar } from '../workspace/RomMemoryMapBar';
 
@@ -151,7 +152,24 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     origPagesRef.current.clear();
     origInflightRef.current.clear();
     setCacheVersion((v) => v + 1);
-  }, [data, romRevision, activeDocId, effectiveLength]);
+  }, [activeDocId, effectiveLength]);
+
+  useEffect(() => {
+    pageGenRef.current += 1;
+    inflightRef.current.clear();
+    const dirtyRanges = useMapStore.getState().lastDirtyRanges;
+    if (dirtyRanges.length > 0) {
+      for (const pageIdx of Array.from(pagesRef.current.keys())) {
+        const pageStart = pageIdx * PAGE_SIZE;
+        if (byteRangesOverlap([[pageStart, pageStart + PAGE_SIZE]], dirtyRanges)) {
+          pagesRef.current.delete(pageIdx);
+        }
+      }
+    } else {
+      pagesRef.current.clear();
+    }
+    setCacheVersion((v) => v + 1);
+  }, [data, romRevision]);
 
   useEffect(() => {
     const nextCap = Math.max(0, totalRows * ROW_HEIGHT - viewportHeight);
@@ -203,7 +221,11 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
     }
 
     for (const pageIdx of neededPages) {
-      if (!pagesRef.current.has(pageIdx) && inflightRef.current.get(pageIdx) !== gen) {
+      if (
+        (!data || data.length === 0) &&
+        !pagesRef.current.has(pageIdx) &&
+        inflightRef.current.get(pageIdx) !== gen
+      ) {
         inflightRef.current.set(pageIdx, gen);
         const offset = pageIdx * PAGE_SIZE;
         const length = Math.min(PAGE_SIZE, effectiveLength - offset);

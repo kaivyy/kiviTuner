@@ -96,6 +96,7 @@ export function base64ToBytes(b64: string): Uint8Array {
 }
 
 export function computeProjectByteDiff(before: Uint8Array, after: Uint8Array): ProjectByteDelta[] {
+  if (before === after) return [];
   const len = Math.min(before.length, after.length);
   const deltas: ProjectByteDelta[] = [];
   for (let i = 0; i < len; i++) {

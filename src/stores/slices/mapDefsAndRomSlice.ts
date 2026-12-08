@@ -618,17 +618,19 @@ export function createDefsAndRomSlice(
     if (isDesktopApp()) saveDesktopDocMeta(get());
   },
 
-  setRomLoaded: (loaded, size = 0, hashes = null, data = null) =>
+  setRomLoaded: (loaded, size = 0, hashes = null, data = null) => {
+    const snap = data ? new Uint8Array(data) : null;
     set({
       romLoaded: loaded,
       romSize: size,
       hashes,
-      romData: data,
-      originalRomData: data ? new Uint8Array(data) : null,
+      romData: snap,
+      originalRomData: snap,
       matrixConversionError: null,
       checksumStatus: null,
       checksumNotice: null,
-    }),
+    });
+  },
 
   setActiveMatrix: (matrix) => set({ activeMatrix: matrix }),
   setBaseMatrix: (matrix) => set({ baseMatrix: matrix }),
@@ -645,13 +647,13 @@ export function createDefsAndRomSlice(
     rt.safetySeq += 1;
     rt.verifySeq += 1;
     const hashes = computeHashesLocal(data);
-    const originalSnap = new Uint8Array(data);
+    const snap = new Uint8Array(data);
     rt.browserRevision += 1;
     rt.browserDocs = [];
     const slot = syncBrowserDocSlot(
       null,
-      data,
-      originalSnap,
+      snap,
+      snap,
       hashes,
       [],
       null,
@@ -661,9 +663,9 @@ export function createDefsAndRomSlice(
     set((s) => ({
       ...EMPTY_ROM_FIELDS,
       romLoaded: true,
-      romSize: data.length,
-      romData: data,
-      originalRomData: originalSnap,
+      romSize: snap.length,
+      romData: snap,
+      originalRomData: snap,
       hashes,
       baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,
@@ -768,7 +770,7 @@ export function createDefsAndRomSlice(
     }
 
     if (myDocSeq !== rt.docOpSeq) return hashes;
-    const originalSnap = new Uint8Array(data);
+    const snap = new Uint8Array(data);
     rt.browserRevision += 1;
     rt.hydrateSeq += 1;
     rt.browserDocs = [];
@@ -777,8 +779,8 @@ export function createDefsAndRomSlice(
     const prevExt = extractExtendedXdfMeta(get());
     const slot = syncBrowserDocSlot(
       null,
-      data,
-      originalSnap,
+      snap,
+      snap,
       hashes,
       hydratedMaps,
       get().selectedMapId,
@@ -792,7 +794,7 @@ export function createDefsAndRomSlice(
     Object.assign(slot, {
       ...prevExt,
       xdfSignatureMatch:
-        checkLocalSignatureMatch(data, slot.xdfPatches) ?? prevExt.xdfSignatureMatch,
+        checkLocalSignatureMatch(snap, slot.xdfPatches) ?? prevExt.xdfSignatureMatch,
     });
     set((state) => ({
       ...EMPTY_ROM_FIELDS,
@@ -803,9 +805,9 @@ export function createDefsAndRomSlice(
       xdfFunctions: slot.xdfFunctions,
       ...extractExtendedXdfMeta(slot),
       romLoaded: true,
-      romSize: data.length,
-      romData: data,
-      originalRomData: originalSnap,
+      romSize: snap.length,
+      romData: snap,
+      originalRomData: snap,
       hashes,
       baselineRomSha256: hashes.sha256,
       romRevision: rt.browserRevision,

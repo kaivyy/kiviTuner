@@ -1,4 +1,4 @@
-use super::types::{now_epoch_ms, ByteWriteInput, CellWriteInput, PatchCommitOutcome};
+use super::types::{ByteWriteInput, CellWriteInput, PatchCommitOutcome};
 use crate::commands::rom::{
     base_offset_from_xdf, plan_cell_write_with_context, resolve_authoritative_map_for_mutation,
     rollback_mem_patches,
@@ -7,7 +7,6 @@ use crate::commands::AppState;
 use kivi_core::undo_history::BytePatch;
 use kivi_defs::expr::dtype_numeric_bounds;
 use kivi_defs::model::{checked_cell_byte_offset, MapDef};
-use kivi_defs::xdf::hydrate_maps_axes_from_rom;
 use std::collections::HashSet;
 
 pub fn patch_map_cells_inner(
@@ -28,13 +27,11 @@ pub fn patch_map_cells_inner(
     let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
 
     if edits.is_empty() {
-        return Ok(PatchCommitOutcome {
-            hashes: mem.hashes().clone(),
-            applied_cells: 0,
-            changed_bytes: 0,
-            undo: undo_guard.status(),
-            rom_revision: state.revisions().rom_revision,
-        });
+        return Ok(PatchCommitOutcome::unchanged(
+            mem.hashes().clone(),
+            undo_guard.status(),
+            state.revisions().rom_revision,
+        ));
     }
 
     let mut planned: Vec<(usize, f64)> = Vec::with_capacity(edits.len());
@@ -72,38 +69,21 @@ pub fn patch_map_cells_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Edit {} ({} cell(s))", auth_map.name, edits.len()));
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
-        applied_cells: edits.len(),
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("Edit {} ({} cell(s))", auth_map.name, edits.len()));
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
+        edits.len(),
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 pub fn patch_rom_bytes_inner(
@@ -119,13 +99,11 @@ pub fn patch_rom_bytes_inner(
         .ok_or_else(|| "No binary loaded".to_string())?;
 
     if writes.is_empty() {
-        return Ok(PatchCommitOutcome {
-            hashes: mem.hashes().clone(),
-            applied_cells: 0,
-            changed_bytes: 0,
-            undo: undo_guard.status(),
-            rom_revision: state.revisions().rom_revision,
-        });
+        return Ok(PatchCommitOutcome::unchanged(
+            mem.hashes().clone(),
+            undo_guard.status(),
+            state.revisions().rom_revision,
+        ));
     }
 
     let rom_len = mem.len();
@@ -159,38 +137,21 @@ pub fn patch_rom_bytes_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Hex Edit ({} byte(s))", changed_bytes));
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
-        applied_cells: writes.len(),
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("Hex Edit ({} byte(s))", changed_bytes));
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
+        writes.len(),
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 
@@ -212,13 +173,11 @@ pub fn patch_map_raw_cells_inner(
     let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
 
     if edits.is_empty() {
-        return Ok(PatchCommitOutcome {
-            hashes: mem.hashes().clone(),
-            applied_cells: 0,
-            changed_bytes: 0,
-            undo: undo_guard.status(),
-            rom_revision: state.revisions().rom_revision,
-        });
+        return Ok(PatchCommitOutcome::unchanged(
+            mem.hashes().clone(),
+            undo_guard.status(),
+            state.revisions().rom_revision,
+        ));
     }
 
     let (lo, hi, is_int) = dtype_numeric_bounds(auth_map.dtype);
@@ -260,38 +219,21 @@ pub fn patch_map_raw_cells_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Raw edit {} ({} cell(s))", auth_map.name, edits.len()));
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
-        applied_cells: edits.len(),
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("Raw edit {} ({} cell(s))", auth_map.name, edits.len()));
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
+        edits.len(),
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 
 
@@ -360,13 +302,11 @@ pub fn revert_map_cells_to_original_inner(
     };
 
     if coords.is_empty() {
-        return Ok(PatchCommitOutcome {
-            hashes: mem.hashes().clone(),
-            applied_cells: 0,
-            changed_bytes: 0,
-            undo: undo_guard.status(),
-            rom_revision: state.revisions().rom_revision,
-        });
+        return Ok(PatchCommitOutcome::unchanged(
+            mem.hashes().clone(),
+            undo_guard.status(),
+            state.revisions().rom_revision,
+        ));
     }
 
     let mut seen_offsets: HashSet<usize> = HashSet::with_capacity(coords.len());
@@ -402,37 +342,20 @@ pub fn revert_map_cells_to_original_inner(
         }
     }
 
-    let hashes = if patches.is_empty() {
-        mem.hashes().clone()
-    } else {
-        let changed_ranges: Vec<(usize, usize)> = patches
-            .iter()
-            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-            .collect();
-        hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        let tx_label = label
-            .filter(|s| !s.trim().is_empty())
-            .map(ToString::to_string)
-            .unwrap_or_else(|| format!("Revert {} ({} cell(s)) to stock", auth_map.name, applied_cells));
-        undo_guard.push(tx_label, now_epoch_ms(), patches);
-        let new_hashes = mem.recompute_hashes().clone();
-        let rev = state.bump_rom();
-        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-            &mut maps_guard,
-            &changed_ranges,
-            rev.rom_revision,
-            Some(&new_hashes.sha256),
-            rev.maps_revision,
-        );
-        new_hashes
-    };
-
-    Ok(PatchCommitOutcome {
-        hashes,
+    let tx_label = label
+        .filter(|s| !s.trim().is_empty())
+        .map(ToString::to_string)
+        .unwrap_or_else(|| format!("Revert {} ({} cell(s)) to stock", auth_map.name, applied_cells));
+    Ok(super::session::commit_patch_transaction_locked(
+        patches,
         applied_cells,
         changed_bytes,
-        undo: undo_guard.status(),
-        rom_revision: state.revisions().rom_revision,
-    })
+        tx_label,
+        mem,
+        &mut maps_guard,
+        None,
+        &mut undo_guard,
+        state,
+    ))
 }
 

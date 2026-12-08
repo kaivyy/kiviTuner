@@ -540,6 +540,7 @@ fn validate_user_path(raw: &str, allowed_roots: Option<&[PathBuf]>) -> Result<Pa
 fn parse_training_pair(
     pair: &TrainRulesPairInput,
     allowed_roots: Option<&[PathBuf]>,
+    fallback_rom: Option<&[u8]>,
 ) -> Result<(Definitions, Option<Vec<u8>>), String> {
     let rom = if let Some(ref b) = pair.rom_bytes {
         Some(b.clone())
@@ -547,7 +548,7 @@ fn parse_training_pair(
         let p = validate_user_path(rp, allowed_roots)?;
         Some(read_bounded_file_bytes(&p.to_string_lossy(), MAX_FILE_READ_BYTES)?)
     } else {
-        None
+        fallback_rom.map(|b| b.to_vec())
     };
 
     let def_bytes = if let Some(ref b) = pair.def_bytes {
@@ -623,11 +624,12 @@ pub fn summarize_rulepack_at(custom_path: Option<&Path>) -> RulepackSummaryDto {
     }
 }
 
-pub fn train_blind_rules_from_defs_inner(
+pub fn train_blind_rules_from_defs_with_fallback_inner(
     pairs: &[TrainRulesPairInput],
     custom_path: &Path,
     allowed_roots: Option<&[PathBuf]>,
     merge_existing: bool,
+    fallback_rom: Option<&[u8]>,
 ) -> Result<TrainRulesOutcome, String> {
     if pairs.is_empty() {
         return Err("Provide at least one definition file to distill custom rules".to_string());
@@ -635,7 +637,7 @@ pub fn train_blind_rules_from_defs_inner(
 
     let mut parsed_pairs = Vec::with_capacity(pairs.len());
     for pair in pairs {
-        parsed_pairs.push(parse_training_pair(pair, allowed_roots)?);
+        parsed_pairs.push(parse_training_pair(pair, allowed_roots, fallback_rom)?);
     }
     let borrowed: Vec<(&Definitions, Option<&[u8]>)> = parsed_pairs
         .iter()
@@ -701,6 +703,21 @@ pub fn train_blind_rules_from_defs_inner(
         distill_report,
         summary: summarize_rulepack_at(Some(custom_path)),
     })
+}
+
+pub fn train_blind_rules_from_defs_inner(
+    pairs: &[TrainRulesPairInput],
+    custom_path: &Path,
+    allowed_roots: Option<&[PathBuf]>,
+    merge_existing: bool,
+) -> Result<TrainRulesOutcome, String> {
+    train_blind_rules_from_defs_with_fallback_inner(
+        pairs,
+        custom_path,
+        allowed_roots,
+        merge_existing,
+        None,
+    )
 }
 
 #[tauri::command]
@@ -875,9 +892,24 @@ pub fn train_blind_rules_from_defs_cmd(
     pairs: Vec<TrainRulesPairInput>,
     merge_existing: Option<bool>,
     app: AppHandle,
+    state: State<'_, AppState>,
 ) -> Result<TrainRulesOutcome, String> {
     let path = app_custom_rules_path(&app)?;
-    train_blind_rules_from_defs_inner(&pairs, &path, None, merge_existing.unwrap_or(true))
+    let needs_fallback = pairs
+        .iter()
+        .any(|p| p.rom_bytes.is_none() && p.rom_path.is_none());
+    let fallback_snap = if needs_fallback {
+        state.shared_rom_snapshot().ok().map(|(bytes, _)| bytes)
+    } else {
+        None
+    };
+    train_blind_rules_from_defs_with_fallback_inner(
+        &pairs,
+        &path,
+        None,
+        merge_existing.unwrap_or(true),
+        fallback_snap.as_deref(),
+    )
 }
 
 #[tauri::command]

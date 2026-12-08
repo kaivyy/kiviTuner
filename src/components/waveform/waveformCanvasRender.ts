@@ -1,4 +1,5 @@
 import type { DetectedMapCandidate, DiffRegion } from '../../types/kivi';
+import type { BoundedEffectCache } from '../../lib/canvasLifecycle';
 import type { WaveformBuckets } from '../../lib/bridge/windowBridge';
 
 let nextWaveformObjId = 1;
@@ -14,14 +15,10 @@ function getWaveformObjId(obj: unknown): number {
   return id;
 }
 
-interface WaveformStaticLayerCache {
-  offscreen: HTMLCanvasElement;
-  staticKey: string;
-}
-
-const waveformLayerCache = new WeakMap<HTMLCanvasElement, WaveformStaticLayerCache>();
-
-export function buildWaveformStaticKey(params: RenderWaveformFrameParams, dpr: number): string {
+export function buildWaveformStaticKey(
+  params: RenderWaveformBaseParams | RenderWaveformFrameParams,
+  dpr: number
+): string {
   return [
     params.width,
     params.height,
@@ -72,134 +69,104 @@ export interface RenderWaveformFrameParams {
   stepBytes: number;
 }
 
-export function renderWaveformFrame(params: RenderWaveformFrameParams): void {
-  const {
-    canvas,
-    width,
-    height: h,
-    theme,
-    is16Bit,
-    totalSamples,
-    zoom,
-    pitch,
-    viewOffset,
-    windowBuckets,
-    data,
-    getSample,
-    detectedCandidates,
-    diffRegions,
-    dragState,
-    snapToPitch,
-    selectedRange,
-    stepBytes,
-  } = params;
-  const ctx = canvas.getContext('2d', { alpha: false });
-  if (!ctx) return;
+export type RenderWaveformBaseParams = Omit<
+  RenderWaveformFrameParams,
+  'dragState' | 'snapToPitch' | 'selectedRange'
+> & {
+  baseLayerCache?: BoundedEffectCache;
+};
 
+export interface RenderWaveformOverlayParams {
+  canvas: HTMLCanvasElement;
+  width: number;
+  height: number;
+  totalSamples: number;
+  zoom: number;
+  pitch: number;
+  viewOffset: number;
+  dragState: RenderWaveformFrameParams['dragState'];
+  snapToPitch: boolean;
+  selectedRange: { start: number; end: number } | null;
+  stepBytes: number;
+}
+
+function ensureWaveformCanvasSize(
+  canvas: HTMLCanvasElement,
+  width: number,
+  h: number
+): { dpr: number; targetW: number; targetH: number } {
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
-  const isLight = theme === 'light';
-  const bgHex = isLight ? '#F8FAFC' : '#0A0D12';
-  const gridHex = isLight ? '#E2E8F0' : '#1E293B';
-  const majorGridHex = isLight ? '#CBD5E1' : '#334155';
-  const labelHex = isLight ? '#475569' : '#94A3B8';
-  const waveHex = isLight ? '#0369A1' : '#38BDF8';
-
   const targetW = Math.max(1, Math.floor(width * dpr));
   const targetH = Math.max(1, Math.floor(h * dpr));
   if (canvas.width !== targetW || canvas.height !== targetH) {
     canvas.width = targetW;
     canvas.height = targetH;
   }
+  return { dpr, targetW, targetH };
+}
 
+function strokeRectSafe(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+): void {
+  if (typeof ctx.strokeRect === 'function') {
+    ctx.strokeRect(x, y, w, h);
+    return;
+  }
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + w, y);
+  ctx.lineTo(x + w, y + h);
+  ctx.lineTo(x, y + h);
+  ctx.closePath();
+  ctx.stroke();
+}
+
+function drawWaveformEmptyState(
+  ctx: CanvasRenderingContext2D,
+  dpr: number,
+  width: number,
+  h: number,
+  bgHex: string,
+  labelHex: string
+): void {
+  ctx.save();
+  ctx.scale(dpr, dpr);
+  ctx.fillStyle = bgHex;
+  ctx.fillRect(0, 0, width, h);
+  ctx.fillStyle = labelHex;
+  ctx.font = '12px "Google Sans Variable", "Google Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('No binary ROM data loaded in viewport', width / 2, h / 2);
+  ctx.restore();
+}
+
+function drawWaveformSelectionOverlay(
+  ctx: CanvasRenderingContext2D,
+  dpr: number,
+  params: Omit<RenderWaveformOverlayParams, 'canvas'>
+): void {
+  const {
+    width,
+    height: h,
+    totalSamples,
+    zoom,
+    pitch,
+    viewOffset,
+    dragState,
+    snapToPitch,
+    selectedRange,
+    stepBytes,
+  } = params;
   const topMargin = 22;
   const bottomMargin = 26;
   const plotHeight = Math.max(10, h - topMargin - bottomMargin);
-  const maxVal = is16Bit ? 65535 : 255;
-
-  if (totalSamples === 0) {
-    ctx.save();
-    ctx.scale(dpr, dpr);
-    ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, width, h);
-    ctx.fillStyle = labelHex;
-    ctx.font = '12px "Google Sans Variable", "Google Sans", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('No binary ROM data loaded in viewport', width / 2, h / 2);
-    ctx.restore();
-    return;
-  }
-
   const effectiveZoom = Math.max(1, zoom);
-  const step = effectiveZoom / width;
 
-  // Render or reuse cached static signal + grid + candidate + diff + ruler layer.
-  const canUseOffscreen =
-    typeof document !== 'undefined' && typeof ctx.drawImage === 'function';
-  const staticKey = canUseOffscreen ? buildWaveformStaticKey(params, dpr) : '';
-  let cached = canUseOffscreen ? waveformLayerCache.get(canvas) : undefined;
-  let staticReady = Boolean(cached && cached.staticKey === staticKey);
-
-  if (!staticReady) {
-    let baseCanvas = canvas;
-    let baseCtx = ctx;
-    if (canUseOffscreen) {
-      if (!cached) {
-        cached = { offscreen: document.createElement('canvas'), staticKey: '' };
-        waveformLayerCache.set(canvas, cached);
-      }
-      baseCanvas = cached.offscreen;
-      if (baseCanvas.width !== targetW || baseCanvas.height !== targetH) {
-        baseCanvas.width = targetW;
-        baseCanvas.height = targetH;
-      }
-      const candidateCtx = baseCanvas.getContext('2d', { alpha: false });
-      if (candidateCtx && typeof candidateCtx.fillRect === 'function') {
-        baseCtx = candidateCtx;
-      }
-    }
-
-    drawWaveformStaticLayers({
-      ctx: baseCtx,
-      dpr,
-      width,
-      h,
-      topMargin,
-      plotHeight,
-      maxVal,
-      effectiveZoom,
-      step,
-      is16Bit,
-      isLight,
-      bgHex,
-      gridHex,
-      majorGridHex,
-      labelHex,
-      waveHex,
-      totalSamples,
-      pitch,
-      viewOffset,
-      stepBytes,
-      windowBuckets,
-      data,
-      getSample,
-      detectedCandidates,
-      diffRegions,
-    });
-    if (cached && baseCtx !== ctx) {
-      cached.staticKey = staticKey;
-      staticReady = true;
-    }
-  }
-
-  if (staticReady && cached) {
-    ctx.drawImage(cached.offscreen, 0, 0, canvas.width, canvas.height);
-  }
-
-  ctx.save();
-  ctx.scale(dpr, dpr);
-
-  // 3. Dynamic Selection Range Box Overlay (only interactive layer redrawn during drag)
   const activeSelection = (() => {
     if (dragState && dragState.mode === 'select') {
       const s1 = Math.floor(viewOffset + (dragState.startX / width) * effectiveZoom);
@@ -216,45 +183,163 @@ export function renderWaveformFrame(params: RenderWaveformFrameParams): void {
     return selectedRange;
   })();
 
-  if (activeSelection && activeSelection.start <= activeSelection.end) {
-    const x1 = ((activeSelection.start - viewOffset) / effectiveZoom) * width;
-    const x2 = (((activeSelection.end + 1) - viewOffset) / effectiveZoom) * width;
+  if (!activeSelection || activeSelection.start > activeSelection.end) {
+    return;
+  }
 
-    const boxX = Math.max(0, Math.min(x1, x2));
-    const boxW = Math.min(width - boxX, Math.abs(x2 - x1));
+  ctx.save();
+  ctx.scale(dpr, dpr);
 
-    if (boxW > 0 && boxX < width && boxX + boxW > 0) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
-      ctx.fillRect(boxX, topMargin, boxW, plotHeight);
+  const x1 = ((activeSelection.start - viewOffset) / effectiveZoom) * width;
+  const x2 = (((activeSelection.end + 1) - viewOffset) / effectiveZoom) * width;
 
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1.5;
-      ctx.strokeRect(boxX, topMargin, boxW, plotHeight);
+  const boxX = Math.max(0, Math.min(x1, x2));
+  const boxW = Math.min(width - boxX, Math.abs(x2 - x1));
 
-      const selSamples = activeSelection.end - activeSelection.start + 1;
-      const selBytes = selSamples * stepBytes;
-      const selRows = pitch > 0 ? (selSamples / pitch).toFixed(selSamples % pitch === 0 ? 0 : 1) : '-';
+  if (boxW > 0 && boxX < width && boxX + boxW > 0) {
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.2)';
+    ctx.fillRect(boxX, topMargin, boxW, plotHeight);
 
-      const badgeText = `${selBytes} B (${selRows}×${pitch} cols) [0x${(activeSelection.start * stepBytes).toString(16).toUpperCase()}..0x${((activeSelection.end + 1) * stepBytes).toString(16).toUpperCase()}]`;
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1.5;
+    strokeRectSafe(ctx, boxX, topMargin, boxW, plotHeight);
 
-      ctx.font = '10px "Google Sans Variable", "Google Sans", sans-serif';
-      const textMetrics = ctx.measureText(badgeText);
-      const badgeW = textMetrics.width + 12;
-      const badgeX = Math.max(4, Math.min(width - badgeW - 4, boxX));
+    const selSamples = activeSelection.end - activeSelection.start + 1;
+    const selBytes = selSamples * stepBytes;
+    const selRows = pitch > 0 ? (selSamples / pitch).toFixed(selSamples % pitch === 0 ? 0 : 1) : '-';
 
-      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-      ctx.fillRect(badgeX, topMargin + 4, badgeW, 16);
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(badgeX, topMargin + 4, badgeW, 16);
+    const badgeText = `${selBytes} B (${selRows}×${pitch} cols) [0x${(activeSelection.start * stepBytes).toString(16).toUpperCase()}..0x${((activeSelection.end + 1) * stepBytes).toString(16).toUpperCase()}]`;
 
-      ctx.fillStyle = '#38bdf8';
-      ctx.textAlign = 'left';
-      ctx.fillText(badgeText, badgeX + 6, topMargin + 15);
-    }
+    ctx.font = '10px "Google Sans Variable", "Google Sans", sans-serif';
+    const textWidth =
+      typeof ctx.measureText === 'function'
+        ? ctx.measureText(badgeText).width
+        : badgeText.length * 6;
+    const badgeW = textWidth + 12;
+    const badgeX = Math.max(4, Math.min(width - badgeW - 4, boxX));
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+    ctx.fillRect(badgeX, topMargin + 4, badgeW, 16);
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 1;
+    strokeRectSafe(ctx, badgeX, topMargin + 4, badgeW, 16);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.textAlign = 'left';
+    ctx.fillText(badgeText, badgeX + 6, topMargin + 15);
   }
 
   ctx.restore();
+}
+
+export function renderWaveformBaseCanvas(params: RenderWaveformBaseParams): void {
+  const {
+    canvas,
+    width,
+    height: h,
+    theme,
+    is16Bit,
+    totalSamples,
+    zoom,
+    pitch,
+    viewOffset,
+    windowBuckets,
+    data,
+    getSample,
+    detectedCandidates,
+    diffRegions,
+    stepBytes,
+    baseLayerCache,
+  } = params;
+  const ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
+  if (!ctx) return;
+
+  const { dpr, targetW, targetH } = ensureWaveformCanvasSize(canvas, width, h);
+  const isLight = theme === 'light';
+  const bgHex = isLight ? '#F8FAFC' : '#0A0D12';
+  const gridHex = isLight ? '#E2E8F0' : '#1E293B';
+  const majorGridHex = isLight ? '#CBD5E1' : '#334155';
+  const labelHex = isLight ? '#475569' : '#94A3B8';
+  const waveHex = isLight ? '#0369A1' : '#38BDF8';
+
+  if (totalSamples === 0) {
+    drawWaveformEmptyState(ctx, dpr, width, h, bgHex, labelHex);
+    return;
+  }
+
+  const canCache =
+    Boolean(baseLayerCache) && typeof document !== 'undefined' && typeof ctx.drawImage === 'function';
+  if (canCache && baseLayerCache) {
+    baseLayerCache.syncDpr(dpr);
+    const staticKey = buildWaveformStaticKey(params, dpr);
+    const cached = baseLayerCache.get(staticKey);
+    if (cached && cached.width === targetW && cached.height === targetH) {
+      ctx.drawImage(cached, 0, 0, canvas.width, canvas.height);
+      return;
+    }
+  }
+
+  const topMargin = 22;
+  const bottomMargin = 26;
+  const plotHeight = Math.max(10, h - topMargin - bottomMargin);
+  const maxVal = is16Bit ? 65535 : 255;
+  const effectiveZoom = Math.max(1, zoom);
+  const step = effectiveZoom / width;
+
+  drawWaveformStaticLayers({
+    ctx,
+    dpr,
+    width,
+    h,
+    topMargin,
+    plotHeight,
+    maxVal,
+    effectiveZoom,
+    step,
+    is16Bit,
+    isLight,
+    bgHex,
+    gridHex,
+    majorGridHex,
+    labelHex,
+    waveHex,
+    totalSamples,
+    pitch,
+    viewOffset,
+    stepBytes,
+    windowBuckets,
+    data,
+    getSample,
+    detectedCandidates,
+    diffRegions,
+  });
+
+  if (canCache && baseLayerCache) {
+    const offscreen = document.createElement('canvas');
+    offscreen.width = targetW;
+    offscreen.height = targetH;
+    const offCtx = offscreen.getContext('2d', { alpha: false }) ?? offscreen.getContext('2d');
+    if (offCtx && typeof offCtx.drawImage === 'function') {
+      offCtx.drawImage(canvas, 0, 0);
+      baseLayerCache.set(buildWaveformStaticKey(params, dpr), offscreen);
+    }
+  }
+}
+
+export function renderWaveformOverlayCanvas(params: RenderWaveformOverlayParams): void {
+  const { canvas, width, height: h, totalSamples, dragState, selectedRange } = params;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const { dpr } = ensureWaveformCanvasSize(canvas, width, h);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+  if (totalSamples === 0) return;
+  const hasDrag = Boolean(dragState && dragState.mode === 'select');
+  const hasSel = Boolean(selectedRange && selectedRange.start <= selectedRange.end);
+  if (!hasDrag && !hasSel) return;
+
+  drawWaveformSelectionOverlay(ctx, dpr, params);
 }
 
 function drawWaveformStaticLayers({

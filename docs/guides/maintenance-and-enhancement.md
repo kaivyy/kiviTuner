@@ -150,18 +150,84 @@ Use this reference table to locate the exact files and guardrails for upcoming e
 | **Desktop Shell, Multi-Window & 3D UX** | `src/components/editor/Surface3DView.tsx`<br>`src/components/workspace/{WorkspaceViewport,WorkspaceTabBar}.tsx`<br>`src/components/layout/FloatingWindow.tsx`<br>`src/components/layout/toolWindowRegistry.ts`<br>`src-tauri/src/window_manager.rs` | Further 3D enhancements (e.g., perspective FOV option, mouse-cursor zoom anchoring, 1-click camera pan reset pill); per-monitor DPI persistence for detached `?window=tab` OS windows; live verification of Windows NSIS & DWM `transparent(true)`/`set_shadow(false)` 16px corners once built in GitHub Actions. |
 | **Updater, Installers & CI Matrix** | `src-tauri/src/updater.rs`<br>`scripts/packaging/generate_installer_assets.py`<br>`packaging/linux/kivituner-setup`<br>`.github/workflows/build-desktop.yml` | Add automated Windows NSIS / macOS DMG CI screenshots or smoke installs in GitHub Actions runners when signing secrets (`TAURI_SIGNING_PRIVATE_KEY`, Apple notarization) are configured; add `.AppImage` self-update integration tests when `appimagetool` is present. |
 
-### 4.2 Maintenance & Pre-Release Checklist
+---
+
+## 5. Runtime Performance Architecture & Future Code Maintenance Guardrails
+
+Sections 5.1–5.3 document the GPUI, Rune, and egui performance optimizations landed across the workspace and the mandatory invariants every future pull request must preserve.
+
+### 5.1 Implemented Performance Architecture
+
+| Area | Exact Files & Key Symbols | Mechanism & Measurable Benefit |
+|---|---|---|
+| **4 KiB Paged CoW ROM Buffer** | `crates/kivi-core/src/memory_map.rs` (`MemoryMap`, `MEMORY_PAGE_SIZE = 4096`, `read_window_vec`, `diff_bytes_against`, `drop_flat_cache`)<br>`src-tauri/src/commands/mod.rs` (`shared_rom_snapshot` using `shared_flat_arc`) | Stores active & baseline ROM images as 4 KiB `Arc<Vec<u8>>` page vectors so cloning snapshots/parked tabs duplicates zero unmodified pages, dirty mutations COW only touched 4 KiB pages, window/delta IPC reads skip contiguous materialization, and lazy `flat_cache` (`OnceLock<Arc<[u8]>>`) drops on idle without reallocating. |
+| **Region Dirty Range Tracking (`dirty_ranges`)** | `src-tauri/src/commands/window_io/types.rs` (`coalesce_dirty_ranges`)<br>`src-tauri/src/commands/window_io/session.rs` (`commit_patch_transaction_locked`, `apply_slice_patches_locked`)<br>`src/stores/mapStoreState.ts` (`computeMapByteRanges`, `invalidateMatrixCacheForRanges`), `HexdumpView.tsx`, `KiviWaveform.tsx` | All cell/raw/hex/coupled/axis/matrix/undo/redo mutations emit sorted coalesced `[start, end)` byte intervals (`dirty_ranges`). Disjoint cached map matrices promote cleanly across `romRevision`, `HexdumpView` preserves stock `origPagesRef` and evicts only touched 4 KiB pages, and `KiviWaveform` skips bucket refetch when the visible viewport is untouched. |
+| **Native OS WebView Memory Controls & Zero-IPC VBF** | `src-tauri/src/webview_memory.rs`, `src-tauri/tauri.conf.json` (`backgroundThrottling: "throttle"`), `window_manager.rs`, `lib.rs`, `crash_diagnostics.rs` (`DomainMemoryGauges`)<br>`src-tauri/src/commands/rom.rs` (`serialize_workspace_vbf`), `commands/scanner_v3.rs` | Tunes WebKitGTK (`DocumentViewer` cache model, disabled page cache, memory pressure settings) on Linux, `BackgroundThrottlingPolicy` on macOS, and COM `ICoreWebView2_19::SetMemoryUsageTargetLevel` on Windows focus/idle transitions without altering frozen `Cargo.toml`; adds lazy 0-byte `BoundedDatalogBuffer` + `shrink_to_fit`, `serialize_workspace_vbf`, workspace ROM fallback in `train_blind_rules_from_defs_cmd`, and single-allocation Browser CoW snaps (`new Uint8Array`). |
+| **Canvas 0x0 Lifecycle, Pools, `useVirtualRows` & `O(1)` Matching** | `src/lib/canvasLifecycle.ts` (`BoundedEffectCache`, `shrinkCanvasBackingStore`, `subscribeVisibilityAndDpr`, `trimAllCanvasEffectCaches`)<br>`src/lib/surface3d.ts` (`Surface3DScratchPool`)<br>`src/hooks/useVirtualRows.ts` (`computeVirtualRowWindow`, `useVirtualRows`)<br>`src/lib/blindDefinitionMatch.ts` (`buildWorkspaceMapMatchIndex`) | Shrinks `Surface3DView`/`KiviWaveform` canvas backing stores to `0x0` when hidden (`visibilitychange`) or collapsed (`0x0`), bounds offscreen caches to 16 LRU entries with DPR invalidation, reuses typed projection/sort scratch arrays, dirty-checks `SupercarCluster` DOM refs with sparkline scratch reuse, caches `CurveProfileChart` SVG bounds on pointer-down, and virtualizes `BinDiffModal`, `CataloguePanel` (all 5 tabs), and `ScannerDrawer` window lists. |
+| **Compact Serde & Precompiled Scaling** | `crates/kivi-defs/src/model.rs` (`AxisDef`, `MapDef`, `skip_serializing_if`)<br>`crates/kivi-defs/src/{ast,ast_functions,expr}.rs` (`CompiledEquation`, `CompiledScaling`, `eval_tokens_with_context`) | Skips empty/zero/false default fields in JSON IPC payloads and precompiles scaling formulas once per extraction instead of re-parsing AST expressions for every cell. |
+| **Binary Matrix IPC & Diffed Codec** | `src-tauri/src/commands/rom_matrix_codec.rs` (`extract_map_matrix_f64_raw_inner`, `KMS\x01` `extract_map_matrix_with_status_raw_inner`, `extract_original_map_matrix_f64_raw_inner`)<br>`src/lib/bridge/romBridge.ts` (`MAX_BINARY_MATRIX_CELLS = 65_536`, `decodeBinaryF64Matrix`, `decodeBinaryMatrixWithStatus`) | Transfers matrices with `>= 64` up to `65_536` cells (`256x256`) over little-endian `f64` binary responses (and `KMS\x01` two-plane status buffers with `f64::NAN` sentinel for failed cells) without JSON nested-array overhead or `eval` map cloning. |
+| **`axes_changed` Selective Refresh** | `src-tauri/src/commands/window_io/types.rs` (`PatchCommitOutcome`, `UndoRedoOutcome`)<br>`src-tauri/src/commands/rom_mutation_guard.rs` (`hydrate_workspace_axes_if_affected`)<br>`src/stores/slices/mapCellEditsSlice.ts`, `src/stores/useMapStore.ts` | Prefilters ROM-backed axis byte spans in O(1); when edits do not overlap axis breakpoints (`axes_changed: false`), the frontend skips redundant `get_workspace_maps` XDF/axis re-hydration IPC. |
+| **Lazy Workers, Lock-Free Telemetry & Windows** | `src-tauri/src/worker_pool.rs` (`ensure_workers_started`, `active_worker_count`)<br>`crates/kivi-protocol/src/model.rs` (`Copy` on `TelemetryFrame`, `TelemetryStatusFlags`)<br>`src-tauri/src/telemetry_manager.rs`, `datalog_manager.rs`, `commands/telemetry.rs`, `window_manager.rs` (`workarea_to_logical`), `commands/window_io/session.rs`, `commands/rom_xdf_workspace.rs` | Spawns background worker threads lazily on first job, moves `latest_frame` to `std::sync::Mutex` without `.await` clones, runs `AutoTuneEngine::compute` on `spawn_blocking`, caps datalog playback emissions to 20Hz (`should_emit_coalesced`), converts multi-monitor workareas cleanly for HiDPI windows, replaces O(N^2) sync lookups with a `HashMap`, and removes 20 unregistered dead `#[tauri::command]` wrappers. |
+| **Leaf Runtime, Lazy Popups & Vendor Chunks** | `src/lib/tauriRuntime.ts` (`isDesktopApp`, `isMissingTauriHandlerError`)<br>`src/components/layout/StandaloneWindowHost.tsx`<br>`vite.config.ts` (`lucide-icons`, `ecu-domain` manual chunks) | Separates Tauri runtime detection into a tiny leaf module, lazy-loads `WorkspaceTabContent` and `bridgeConvertDiffToMap` in standalone popup windows (~`10.8 kB` entry chunk), and consolidates `lucide-react` icons into one dedicated bundle chunk. |
+| **Store Selector & Telemetry Ring Isolation** | `src/App.tsx`, `src/components/modals/UpdateModal.tsx`, `src/components/workspace/BlindDefinitionDraftPanel.tsx`, `src/hooks/useAppRomSyncEffects.ts`<br>`src/stores/useTelemetryStore.ts` (`TelemetryRingBuffer`, `getHistorySnapshot`, `historyVersion`)<br>`src/components/telemetry/{TelemetryDevPanel,SupercarCluster,supercarClusterModel}.tsx` | Eliminates whole-store Zustand subscriptions via narrow `useShallow` selectors and `.getState()` actions, backs telemetry history with an O(1) circular ring buffer, and paints `SupercarCluster` via direct DOM/SVG refs without 20Hz–60fps React re-renders. |
+| **Rune-Style Flat Explorer & Virtual Grid** | `src/components/editor/mapTreeModel.ts` (`buildFlatTreeIndex`, `collectVisibleFlatRows`, `buildTreeAncestorIndex`)<br>`src/components/workspace/MapTreeSidebar.tsx` (`clustersOverlapRange`)<br>`src/components/editor/HeatmapTable.tsx`, `src/components/editor/heatmap/{HeatmapRow,HeatmapTableExtras,HeatmapTableBody,HeatmapToolbar,useHeatmapActions}.tsx`, `src/lib/colorRamp.ts` (`resolveHeatmapCellStyle`) | Flattens visible sidebar rows and ancestor trails for O(k) viewport slicing with binary-search ROM-overlap matching and quantized scroll buckets; virtualizes Heatmap rows AND columns above `24`, stabilizes action callbacks cleanly, and skips expensive transforms when hit-tracing is idle (`totalHits === 0`). |
+| **Dual-Canvas 3D / Waveform & `rAF` Fix** | `src/lib/surface3d.ts` (`findClosestCellFromProjected`)<br>`src/components/editor/surface3d/{surface3dCanvasRenderer.ts,Surface3DOverlayHud.tsx,ViewportOverlayControls.tsx}`, `src/components/editor/Surface3DView.tsx`<br>`src/components/waveform/{waveformCanvasRender.ts,KiviWaveform.tsx}` | Splits heavy base mesh/signal layers from hover crosshair and selection overlay `<canvas>` layers, reuses projected vertex buffers for hover hit-testing, fixes React 18 deferred-updater infinite-`rAF` loops in `animateCameraTo`/`applyPreset` using `cameraRef`, adds `dragRafRef` throttling on waveform drags, and replaces 8 GPU-heavy `backdrop-blur-*` overlays with `bg-kiviSurface/95`. |
+
+---
+
+### 5.2 Mandatory Rules When Adding or Modifying Code
+
+Follow every rule below whenever adding commands, React views, store slices, or Rust crates:
+
+1. **Adding or Changing Tauri IPC & Bridges:**
+   - Never leave dead `#[tauri::command]` wrappers or unused exported `bridge*` helpers: `src/__tests__/lib/ipcAllowlist.test.ts` fails CI if a command in `src-tauri/src/lib.rs` lacks a non-test string reference in `src/` or if a non-pinned `bridge*` export has no non-test caller.
+   - Always propagate `expected_doc_id` (`with_expected_doc_guard`), `rom_revision`, and accurate `axes_changed` flags (`hydrate_workspace_axes_if_affected`) across ROM mutation endpoints so stale tabs never overwrite newer documents and ordinary cell edits never trigger full XDF re-hydration.
+   - Also propagate `dirty_ranges` (`coalesce_dirty_ranges` via `commit_patch_transaction_locked`) across any new mutating command so frontend matrix, hexdump, and waveform caches invalidate only overlapping byte regions (`invalidateMatrixCacheForRanges`) rather than calling blanket `clearMatrixCache()`.
+   - Preserve lazy `flat_cache` discipline in Rust (`read_window_vec` and `diff_bytes_against` instead of eager `.as_slice()` on paginated views) and use `try_lock()` only inside non-blocking health/idle paths (`collect_domain_memory_gauges`, `IdleTrimCoordinator`).
+   - Use `useVirtualRows` + `BoundedEffectCache` / `subscribeVisibilityAndDpr` whenever adding new multi-row tables, lists (>50 rows), or offscreen `<canvas>` layers so hidden/collapsed tabs release backing stores to `0x0`.
+2. **Adding or Modifying Zustand Stores & Hooks:**
+   - Always subscribe to narrow slices using `useShallow` and fetch stable action callbacks via `.getState()` rather than bare whole-store hooks like `useMapStore()`.
+   - Never define ES own-property getters on Zustand store state (`useCorrelationStore.test.ts` enforces clean plain objects so shallow equality and spread updates work identically everywhere).
+   - Never bind React component trees directly to 20Hz `latestFrame` updates or rolling telemetry arrays—use imperative `.subscribe()` + DOM/Canvas refs or explicit snapshot readers like `getHistorySnapshot()`.
+   - Keep frontend Tauri detection imported from the lightweight `src/lib/tauriRuntime.ts` leaf module so standalone windows or modals do not accidentally drag heavy domain chunks into small entry bundles.
+3. **Modifying Hot Editors (`HeatmapTable`, `Surface3DView`, `KiviWaveform`):**
+   - In `src/components/editor/HeatmapTable.tsx`, **never** insert a `useEffect(...)` before the `[tableId, activeDocId]` `setPreviewState(null)` effect (`smoothingDataConsistency.test.ts` asserts this ordering), and keep `areHeatmapRowCallbacksEqual` working whenever adding row handlers.
+   - In `Surface3DView.tsx` and `KiviWaveform.tsx`, keep the interactive base `<canvas>` **FIRST** in DOM order (`querySelector('canvas')` contract in `phase1cG11_3_1ResidualContractClosure.test.ts`) and keep the `pointer-events-none` overlay `<canvas>` **SECOND**. Preserve `max-w-[calc(100%-156px)]` on `[data-testid="surface3d-cell-pill"]`.
+   - Whenever adding Canvas2D calls to hot paths, guard methods outside `createTypedCanvas2dStub` (`strokeRect`, `measureText`, `drawImage`) so DOM unit tests continue running cleanly without native bindings, never stack `backdrop-blur-*` utilities over live updating canvases, and never determine animation loop termination inside deferred `setState(prev => ...)` callbacks (`useRef` + explicit `settled` stop).
+4. **Protected / Frozen Files & Verification Discipline:**
+   - Do **not** modify `ROADMAP.md`, `src-tauri/Cargo.toml`, or `crates/kivi-scanner/src/{mcu_arch,ecu_fingerprint,ecu_families_ext,rom_identity}.rs` unless formally unfrozen.
+   - Execute Cargo workspace test commands **serially** (one manifest at a time) with `CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable`. Update `CHANGELOG.md` under `[Unreleased]` and this guide whenever architecture or IPC contracts change, then run `graphify update .` when using the local knowledge graph.
+
+---
+
+### 5.3 Cross-Platform Idle Memory Trimming Reference (`procwatch.rs` & WebView Lifecycle)
+
+kiviTuner implements both post-operation gentle heap compaction (`HeapTrimMode::Gentle` after ROM loads, closes, Smart Imports, and Blind V3 scans in `rom_session_lifecycle.rs`, `window_io/session.rs`, `smart_import.rs`, `scanner_v3.rs`) and **event-driven idle auto-trim** (`IdleTrimCoordinator` in `src-tauri/src/procwatch.rs` wired into `WindowEvent::Focused` / `Destroyed` in `src-tauri/src/lib.rs`, paired with `shouldTrimFrontendCachesOnIdle` in `src/stores/useTelemetryStore.ts` and `clearMatrixCache()` on `document.visibilitychange` in `src/hooks/useAppRomSyncEffects.ts`):
+
+- **Linux (`target_os = "linux"`, `glibc`):** Sets `MALLOC_ARENA_MAX=2` at single-threaded process startup (`src-tauri/src/main.rs`) when unset so multi-threaded Tokio/Rayon/WebKitGTK pools do not fragment `glibc` arenas, and invokes `libc::malloc_trim(0)` on both `Gentle` and `IdleDeep` passes.
+- **Windows (`target_os = "windows"` — both `x86_64` and `x86`):** Win32 `kernel32.dll` APIs operate natively on both 64-bit x64 and 32-bit x86 builds. `HeapTrimMode::Gentle` compacts only the default process heap (`GetProcessHeap` + `HeapCompact`) to avoid mid-session working-set stutter, while `HeapTrimMode::IdleDeep` (after `IDLE_TRIM_DELAY_MS = 30_000` with `IDLE_TRIM_COOLDOWN_MS = 60_000`) runs `HeapCompact` plus `K32EmptyWorkingSet(GetCurrentProcess())`.
+- **macOS (`aarch64` & `x86_64`):** Invokes `malloc_zone_pressure_relief(NULL, 0)` in `src-tauri/src/procwatch.rs` to purge free Rust host allocator zones without disrupting system `WKWebView` / VM compression behavior.
+
+**Safety Interlock & Future WebView2 Notes:**
+1. **6-Signal Hardware & Worker Safety Gate (`IdleSafetySnapshot::capture`):** `IdleTrimCoordinator::execute_if_idle_and_safe` cancels immediately if any app window regains focus (`CancelledByFocus`) and blocks (`BlockedByActiveWork`) whenever any non-blocking signal is active: `flash_in_progress`, `transport_attached`, `telemetry_active`, `datalog_or_playback_active`, `analysis_busy` (`BoundedWorkerPool::has_active_work`), or `session_disk_busy` (`session_disk_lock`). Only regenerable `rom_snapshot_cache` and frontend decoded matrix caches (`clearMatrixCache()`) are dropped—authoritative `memory`, `original_memory`, `maps`, `undo`, `documents`, and `savepoints` remain untouched.
+2. **Cross-Platform WebView & `flat_cache` Memory Tuning (`webview_memory.rs` + `procwatch.rs`):** While `src-tauri/Cargo.toml` stays minimal/frozen without direct `webkit2gtk` or `webview2-com` dependencies, `src-tauri/src/webview_memory.rs` configures WebKitGTK memory pressure thresholds + `DocumentViewer` cache model via already-linked C symbols on Linux, macOS `BackgroundThrottlingPolicy` in `window_manager.rs`/`tauri.conf.json`, and Windows `ICoreWebView2_19::SetMemoryUsageTargetLevel(Low/Normal)` via raw COM vtable slot `120` on focus/idle transitions (never calling `TrySuspend` while telemetry/flashing/scripts may run). When `execute_if_idle_and_safe` returns `IdleTrimOutcome::Trimmed`, `procwatch.rs` also drops regenerable `flat_cache` allocations across active and parked `MemoryMap`s via `try_lock` while keeping authoritative 4 KiB pages intact.
+
+---
+
+## 6. Maintenance & Pre-Release Checklist
 
 Before tagging or releasing changes:
 
-1. **Workspace Lint & Unit Tests:**
+1. **Workspace Lint & Unit Tests (Run Serially):**
    ```bash
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo clippy -p kivituner --no-deps --all-targets -- -D warnings
-   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --workspace --lib
-   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test -p kivituner
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-core/Cargo.toml
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-defs/Cargo.toml
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-protocol/Cargo.toml
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path src-tauri/Cargo.toml
    ```
    *(Note: all non-protected Rust library and binary code passes `cargo clippy --workspace --lib --bins` with zero code warnings; 2 advisory Rust code lints remain inside the protected files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `crates/kivi-scanner/src/rom_identity.rs`, plus 3 `Cargo.toml` manifest `unused_workspace_package_fields`/`unused_dependencies` advisories.)*
-2. **Frontend TypeScript, Tests, Bundle & Packaging Checks:**
+2. **Frontend TypeScript, Tests (`ipcAllowlist` + `perfEnhancements`), Bundle & Packaging Checks:**
    ```bash
    npx tsc --noEmit
    npm test
@@ -172,6 +238,7 @@ Before tagging or releasing changes:
 3. **Typography, Theme & View-Switch Invariants:**
    - Keep `font-mono` restricted strictly to the virtualized byte rows inside `HexdumpView.tsx` (`div.font-mono`); keep all menus, drawers, labels, buttons, toolbars, modals, and charts using `Google Sans Variable` (`font-sans`).
    - Keep floating/standalone window headers, toolbars, tab strips, and footers on `bg-kiviSurface` (`#FFFFFF` in Lab Light, `#11161F` in Carbon Dark) so every secondary window matches the main window shell.
+   - Keep interactive base canvases first and opaque `bg-kiviSurface/95` overlays free of `backdrop-blur-*` inside `Surface3DView` and `KiviWaveform`.
 4. **Disk & Repo Hygiene:**
    - Keep `CARGO_INCREMENTAL=0` when running large Rust test matrices so `target/debug` incremental artifacts do not exhaust root filesystem space.
    - Keep signing keys, release certificates, and local test-corpus paths out of tracked files (`docs/`, `src-tauri/`, `packaging/`).

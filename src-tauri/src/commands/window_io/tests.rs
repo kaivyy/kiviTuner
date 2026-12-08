@@ -276,3 +276,135 @@ fn export_preflight_and_non_overwriting_bak_backup_work() {
     assert!(bak2.exists(), "second backup must not overwrite .bak");
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn patch_reports_axes_changed_only_when_rom_backed_axis_bytes_are_touched() {
+    use kivi_defs::model::{AxisDef, AxisProvenance, AxisSource};
+
+    let state = AppState::default();
+    let mut rom = vec![0x00u8; 256];
+    rom[0x40..0x44].copy_from_slice(&[10, 20, 30, 40]);
+    crate::commands::load_bin_data_inner(&rom, &state).expect("load rom");
+
+    let mut map = sample_map();
+    map.x_axis = Some(AxisDef {
+        length: 2,
+        address: 0x40,
+        dtype: DType::U8,
+        endian: Endian::Little,
+        provenance: AxisProvenance::RomBacked,
+        source: AxisSource::InternalPure,
+        scaling: Scaling {
+            equation: "X * 10".to_string(),
+            unit: "RPM".to_string(),
+            decimals: 0,
+        },
+        ..Default::default()
+    });
+    sync_workspace_maps_inner(vec![map.clone()], &state).expect("sync map");
+
+    // 1. Editing pure Z cell does NOT overlap axis at 0x40..0x42
+    let z_outcome = patch_map_cells_inner(
+        &map,
+        &[CellWriteInput {
+            row: 0,
+            col: 0,
+            value: 15.0,
+        }],
+        None,
+        &state,
+    )
+    .expect("patch Z cell");
+    assert_eq!(z_outcome.applied_cells, 1);
+    assert!(!z_outcome.axes_changed);
+
+    let z_undo = undo_rom_edit_inner(&state).expect("undo Z cell");
+    assert!(z_undo.applied);
+    assert!(!z_undo.axes_changed);
+
+    // 2. Editing ROM-backed axis byte 0x40 reports axes_changed == true
+    let ax_outcome = patch_rom_bytes_inner(
+        &[ByteWriteInput {
+            offset: 0x40,
+            bytes: vec![99],
+        }],
+        None,
+        &state,
+    )
+    .expect("patch axis byte");
+    assert!(ax_outcome.axes_changed);
+    let updated_maps = get_workspace_maps_inner(&state).expect("get maps");
+    assert_eq!(updated_maps[0].x_axis.as_ref().unwrap().values[0], 990.0);
+
+    let ax_undo = undo_rom_edit_inner(&state).expect("undo axis byte");
+    assert!(ax_undo.applied);
+    assert!(ax_undo.axes_changed);
+    let reverted_maps = get_workspace_maps_inner(&state).expect("get maps after undo");
+    assert_eq!(reverted_maps[0].x_axis.as_ref().unwrap().values[0], 100.0);
+}
+
+#[test]
+fn coalesce_dirty_ranges_and_patch_outcomes_emit_merged_spans() {
+    assert_eq!(
+        coalesce_dirty_ranges(&[(20, 24), (10, 14), (12, 18), (18, 20), (50, 50), (60, 55)]),
+        vec![(10, 24)]
+    );
+
+    let state = AppState::default();
+    let rom = vec![0x10u8; 256];
+    let map = sample_map();
+    open_rom_document_bytes_inner(None, Some("ROM"), None, &rom, &state).expect("open");
+    sync_workspace_maps_inner(vec![map.clone()], &state).expect("sync");
+
+    let patch_out = patch_rom_bytes_inner(
+        &[
+            ByteWriteInput {
+                offset: 0x14,
+                bytes: vec![0xAA, 0xBB],
+            },
+            ByteWriteInput {
+                offset: 0x10,
+                bytes: vec![0x01, 0x02, 0x03, 0x04],
+            },
+        ],
+        Some("merged"),
+        &state,
+    )
+    .expect("patch bytes");
+    assert_eq!(patch_out.dirty_ranges, vec![(0x10, 0x16)]);
+
+    let undo_out = undo_rom_edit_inner(&state).expect("undo");
+    assert_eq!(undo_out.dirty_ranges, vec![(0x10, 0x16)]);
+
+    let redo_out = redo_rom_edit_inner(&state).expect("redo");
+    assert_eq!(redo_out.dirty_ranges, vec![(0x10, 0x16)]);
+}
+
+#[test]
+fn memory_map_serde_roundtrip_and_workspace_vbf_serialization_work() {
+    let mem = kivi_core::memory_map::MemoryMap::with_base(vec![0xABu8; 4096 + 32], Some(0x8000));
+    let json = serde_json::to_string(&mem).expect("serialize MemoryMap");
+    let decoded: kivi_core::memory_map::MemoryMap =
+        serde_json::from_str(&json).expect("deserialize MemoryMap");
+    assert_eq!(decoded.base_address(), Some(0x8000));
+    assert_eq!(decoded.hashes(), mem.hashes());
+    assert_eq!(decoded.read_window_vec(0, decoded.len()), mem.as_slice());
+
+    let legacy_val = serde_json::json!({
+        "data": [1u8, 2, 3, 4],
+        "hashes": mem.hashes(),
+    });
+    let legacy: kivi_core::memory_map::MemoryMap =
+        serde_json::from_value(legacy_val).expect("legacy deserialize");
+    assert_eq!(legacy.base_address(), None);
+    assert_eq!(legacy.len(), 4);
+
+    let state = AppState::default();
+    open_rom_document_bytes_inner(None, Some("VBF"), None, &[0x42u8; 512], &state)
+        .expect("open");
+    let vbf_bytes = crate::commands::rom::serialize_workspace_vbf_inner("KIVITEST", 0x10000, &state)
+        .expect("serialize_workspace_vbf");
+    assert!(!vbf_bytes.is_empty());
+    let header_str = String::from_utf8_lossy(&vbf_bytes[..vbf_bytes.len().min(256)]);
+    assert!(header_str.contains("KIVITEST"));
+}

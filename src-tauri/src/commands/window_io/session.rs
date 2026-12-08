@@ -1,7 +1,7 @@
 use super::types::{
-    now_epoch_ms, RomDeltaCluster, RomDeltaLedgerSummary, RomDocumentEntry, RomDocumentStore,
-    RomDocumentSummary, RomExportPreflightReport, RomSearchResult, RomSessionSummary,
-    UndoRedoOutcome, MAX_WAVEFORM_BUCKETS, MAX_WINDOW_READ_BYTES,
+    now_epoch_ms, PatchCommitOutcome, RomDeltaCluster, RomDeltaLedgerSummary, RomDocumentEntry,
+    RomDocumentStore, RomDocumentSummary, RomExportPreflightReport, RomSearchResult,
+    RomSessionSummary, UndoRedoOutcome, MAX_WAVEFORM_BUCKETS, MAX_WINDOW_READ_BYTES,
 };
 use crate::commands::rom::extract_matrix_from_mem;
 use crate::commands::{write_file_atomic, AppState, WorkspaceRevisions};
@@ -40,7 +40,7 @@ pub(crate) fn compute_diff_patches(before: &[u8], after: &[u8]) -> Vec<BytePatch
 
 fn apply_slice_patches_locked(
     mem: &mut MemoryMap,
-    maps: &mut Vec<MapDef>,
+    maps: &mut [MapDef],
     xdf_defs: &mut Option<kivi_defs::model::Definitions>,
     undo: &mut UndoHistory,
     state: &AppState,
@@ -52,10 +52,12 @@ fn apply_slice_patches_locked(
         return Ok(mem.hashes().clone());
     }
     let total_len = mem.len();
-    let changed_ranges: Vec<(usize, usize)> = patches
-        .iter()
-        .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-        .collect();
+    let changed_ranges = super::coalesce_dirty_ranges(
+        &patches
+            .iter()
+            .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+            .collect::<Vec<_>>(),
+    );
     for patch in &patches {
         if patch.offset.checked_add(patch.new_bytes.len()).is_none_or(|e| e > total_len) {
             return Err(format!(
@@ -72,10 +74,12 @@ fn apply_slice_patches_locked(
     }
     undo.push(label.to_string(), now_epoch_ms(), patches);
     let new_hashes = mem.recompute_hashes().clone();
-    kivi_defs::xdf::hydrate_maps_axes_from_rom(maps, mem.as_slice());
-    if let Some(ref mut defs) = *xdf_defs {
-        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
-    }
+    let _ = crate::commands::rom::hydrate_workspace_axes_if_affected(
+        maps,
+        mem,
+        xdf_defs.as_mut(),
+        &changed_ranges,
+    );
     let rev = state.bump_rom();
     kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
         maps,
@@ -85,6 +89,63 @@ fn apply_slice_patches_locked(
         rev.maps_revision,
     );
     Ok(new_hashes)
+}
+
+/// Finalizes an in-place patch batch under canonical lock order, coalescing `dirty_ranges`,
+/// selectively re-hydrating affected axes, recording undo history, and invalidating stale maps.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn commit_patch_transaction_locked(
+    patches: Vec<BytePatch>,
+    applied_cells: usize,
+    changed_bytes: usize,
+    tx_label: String,
+    mem: &mut MemoryMap,
+    maps: &mut [MapDef],
+    xdf_defs: Option<&mut kivi_defs::model::Definitions>,
+    undo: &mut UndoHistory,
+    state: &AppState,
+) -> PatchCommitOutcome {
+    if patches.is_empty() {
+        return PatchCommitOutcome {
+            hashes: mem.hashes().clone(),
+            applied_cells,
+            changed_bytes,
+            undo: undo.status(),
+            rom_revision: state.revisions().rom_revision,
+            axes_changed: false,
+            dirty_ranges: Vec::new(),
+        };
+    }
+    let raw_ranges: Vec<(usize, usize)> = patches
+        .iter()
+        .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+        .collect();
+    let dirty_ranges = super::coalesce_dirty_ranges(&raw_ranges);
+    undo.push(tx_label, now_epoch_ms(), patches);
+    let new_hashes = mem.recompute_hashes().clone();
+    let axes_changed = crate::commands::rom::hydrate_workspace_axes_if_affected(
+        maps,
+        mem,
+        xdf_defs,
+        &dirty_ranges,
+    );
+    let rev = state.bump_rom();
+    kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+        maps,
+        &dirty_ranges,
+        rev.rom_revision,
+        Some(&new_hashes.sha256),
+        rev.maps_revision,
+    );
+    PatchCommitOutcome {
+        hashes: new_hashes,
+        applied_cells,
+        changed_bytes,
+        undo: undo.status(),
+        rom_revision: rev.rom_revision,
+        axes_changed,
+        dirty_ranges,
+    }
 }
 
 /// Atomically reads, computes a repaired image, diffs, writes back, and pushes an undo entry
@@ -167,7 +228,7 @@ pub fn read_rom_window_inner(
     let guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
     let capped = length.min(MAX_WINDOW_READ_BYTES);
-    Ok(mem.get_window(offset, capped).to_vec())
+    Ok(mem.read_window_vec(offset, capped))
 }
 
 pub fn read_original_rom_window_inner(
@@ -180,7 +241,7 @@ pub fn read_original_rom_window_inner(
         .as_ref()
         .ok_or_else(|| "No stock baseline binary loaded".to_string())?;
     let capped = length.min(MAX_WINDOW_READ_BYTES);
-    Ok(orig.get_window(offset, capped).to_vec())
+    Ok(orig.read_window_vec(offset, capped))
 }
 
 
@@ -194,10 +255,7 @@ pub fn get_rom_delta_ledger_inner(
     let (Some(mem), Some(orig)) = (mem_guard.as_ref(), orig_guard.as_ref()) else {
         return Ok(RomDeltaLedgerSummary::default());
     };
-    let cur = mem.as_slice();
-    let stock = orig.as_slice();
-    let len = cur.len().min(stock.len());
-    if len == 0 {
+    if mem.len().min(orig.len()) == 0 {
         return Ok(RomDeltaLedgerSummary::default());
     }
     let cap = max_clusters.clamp(1, 256);
@@ -208,10 +266,7 @@ pub fn get_rom_delta_ledger_inner(
     let mut clusters: Vec<RomDeltaCluster> = Vec::new();
     let mut active: Option<RomDeltaCluster> = None;
 
-    for (i, (&cur_b, &orig_b)) in cur[..len].iter().zip(stock[..len].iter()).enumerate() {
-        if cur_b == orig_b {
-            continue;
-        }
+    for (i, orig_b, cur_b) in mem.diff_bytes_against(orig) {
         total_changed_bytes += 1;
         if let Some(ref mut act) = active {
             if i - act.end <= CLUSTER_GAP {
@@ -415,19 +470,23 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
             hashes: mem.hashes().clone(),
             undo: undo_guard.status(),
             rom_revision: state.revisions().rom_revision,
+            axes_changed: false,
+            dirty_ranges: Vec::new(),
         });
     }
 
-    let changed_ranges = undo_guard.next_undo_ranges();
+    let dirty_ranges = super::coalesce_dirty_ranges(&undo_guard.next_undo_ranges());
     let outcome = undo_guard.undo(mem).map_err(|e| e.to_string())?;
-    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-    if let Some(ref mut defs) = *xdf_defs_guard {
-        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
-    }
+    let axes_changed = crate::commands::rom::hydrate_workspace_axes_if_affected(
+        &mut maps_guard,
+        mem,
+        xdf_defs_guard.as_mut(),
+        &dirty_ranges,
+    );
     let rev = state.bump_rom();
     kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
         &mut maps_guard,
-        &changed_ranges,
+        &dirty_ranges,
         rev.rom_revision,
         Some(&outcome.hashes.sha256),
         rev.maps_revision,
@@ -439,6 +498,8 @@ pub fn undo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         hashes: outcome.hashes,
         undo: outcome.undo,
         rom_revision: rev.rom_revision,
+        axes_changed,
+        dirty_ranges,
     })
 }
 
@@ -459,19 +520,23 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
             hashes: mem.hashes().clone(),
             undo: undo_guard.status(),
             rom_revision: state.revisions().rom_revision,
+            axes_changed: false,
+            dirty_ranges: Vec::new(),
         });
     }
 
-    let changed_ranges = undo_guard.next_redo_ranges();
+    let dirty_ranges = super::coalesce_dirty_ranges(&undo_guard.next_redo_ranges());
     let outcome = undo_guard.redo(mem).map_err(|e| e.to_string())?;
-    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-    if let Some(ref mut defs) = *xdf_defs_guard {
-        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
-    }
+    let axes_changed = crate::commands::rom::hydrate_workspace_axes_if_affected(
+        &mut maps_guard,
+        mem,
+        xdf_defs_guard.as_mut(),
+        &dirty_ranges,
+    );
     let rev = state.bump_rom();
     kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
         &mut maps_guard,
-        &changed_ranges,
+        &dirty_ranges,
         rev.rom_revision,
         Some(&outcome.hashes.sha256),
         rev.maps_revision,
@@ -483,6 +548,8 @@ pub fn redo_rom_edit_inner(state: &AppState) -> Result<UndoRedoOutcome, String> 
         hashes: outcome.hashes,
         undo: outcome.undo,
         rom_revision: rev.rom_revision,
+        axes_changed,
+        dirty_ranges,
     })
 }
 
@@ -1059,13 +1126,15 @@ pub fn sync_workspace_maps_inner(mut maps: Vec<MapDef>, state: &AppState) -> Res
     if let Some(rom) = rom_slice {
         kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps, rom);
     }
+    let prev_by_id: std::collections::HashMap<&str, &MapDef> =
+        maps_guard.iter().map(|p| (p.id.as_str(), p)).collect();
     for next_map in &mut maps {
         next_map.canonical_key = Some(
             kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
                 next_map, rom_slice, base_addr,
             ),
         );
-        if let Some(prev) = maps_guard.iter().find(|p| p.id == next_map.id) {
+        if let Some(&prev) = prev_by_id.get(next_map.id.as_str()) {
             kivi_scanner::workspace_reconcile::apply_field_edit_invalidation(
                 prev,
                 next_map,

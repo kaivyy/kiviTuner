@@ -251,8 +251,9 @@ pub fn parse_xdf_content_checked_inner(
     }
     let incoming = definitions_to_workspace_maps(&defs);
     let src = xdf_import_source_meta(&defs, file_name, "xdf", xml.as_bytes());
+    let prev_maps = std::mem::take(&mut *maps_guard);
     let reconciled = reconcile_maps_with_source(
-        maps_guard.clone(),
+        prev_maps,
         incoming,
         src,
         mem_guard.as_ref(),
@@ -326,13 +327,25 @@ pub fn load_xdf_workspace_checked_inner(
                 }
             }
             hydrate_definitions_axes_from_rom(&mut defs, mem.as_slice());
-            let compat_final = kivi_scanner::definition_compatibility::evaluate_xdf_compatibility(
-                mem.as_slice(),
-                &defs,
-                file_name.unwrap_or(""),
-                false,
-                force_apply,
-            );
+            let compat_final = if force_apply {
+                kivi_scanner::definition_compatibility::evaluate_xdf_compatibility(
+                    mem.as_slice(),
+                    &defs,
+                    file_name.unwrap_or(""),
+                    false,
+                    true,
+                )
+            } else if let Some(compat) = eval.compatibility_report {
+                compat
+            } else {
+                kivi_scanner::definition_compatibility::evaluate_xdf_compatibility(
+                    mem.as_slice(),
+                    &defs,
+                    file_name.unwrap_or(""),
+                    false,
+                    false,
+                )
+            };
             let sig = compat_final.signature.clone();
             let confirmations = compute_workspace_map_confirmations(
                 mem.as_slice(),
@@ -354,8 +367,9 @@ pub fn load_xdf_workspace_checked_inner(
     };
     let new_def_maps = definitions_to_workspace_maps(&defs);
     let src = xdf_import_source_meta(&defs, file_name, "xdf", xml_content.as_bytes());
+    let prev_maps = std::mem::take(&mut *maps_guard);
     let reconciled = reconcile_maps_with_source(
-        maps_guard.clone(),
+        prev_maps,
         new_def_maps,
         src,
         mem_guard.as_ref(),

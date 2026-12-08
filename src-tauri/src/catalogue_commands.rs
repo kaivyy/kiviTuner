@@ -170,11 +170,6 @@ pub fn lookup_chip_by_jedec_inner(
 }
 
 #[tauri::command]
-pub fn chip_catalogue_count() -> usize {
-    chip_catalogue_count_inner()
-}
-
-#[tauri::command]
 pub fn list_chip_catalogue(query: String) -> Result<Vec<ChipCatalogueRow>, String> {
     list_chip_catalogue_inner(&query)
 }

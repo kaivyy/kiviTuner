@@ -1,4 +1,3 @@
-use super::window_io::ScanProgressEvent;
 use super::AppState;
 use tauri::State;
 
@@ -318,102 +317,6 @@ pub fn blind_automap_v2_workspace(
         max_tables,
         include_flat.unwrap_or(false),
     )
-}
-
-#[tauri::command]
-#[allow(clippy::too_many_arguments)]
-pub async fn blind_automap_v2_stream(
-    include_curves: bool,
-    include_8bit: bool,
-    include_32bit: bool,
-    max_tables: Option<usize>,
-    include_flat: Option<bool>,
-    on_progress: tauri::ipc::Channel<ScanProgressEvent>,
-    app: tauri::AppHandle,
-    state: State<'_, AppState>,
-) -> Result<Vec<kivi_scanner::blind_automap::BlindTable>, String> {
-    let (snapshot, start_rom_rev) = state.shared_rom_snapshot()?;
-    let scan_gen = state.begin_scan_generation();
-    if snapshot.len() < 256 {
-        return Err("ROM is too small to contain calibration tables".to_string());
-    }
-    if max_tables == Some(0) {
-        return Err("max_tables must be at least 1 when provided".to_string());
-    }
-    let custom_rules_json = super::scanner_v3::app_custom_rules_path(&app)
-        .ok()
-        .as_deref()
-        .and_then(super::scanner_v3::load_custom_rules_json_at);
-    let _ = on_progress.send(ScanProgressEvent {
-        stage: "discover".to_string(),
-        percent: 20,
-        message: format!("Scanning {} bytes with Blind V3 priors", snapshot.len()),
-    });
-    let progress = on_progress.clone();
-    let app_for_worker = app.clone();
-    let keep_flat = include_flat.unwrap_or(false);
-    let pool = std::sync::Arc::clone(&state.analysis_pool);
-    let scan_seq_ref = std::sync::Arc::clone(&state.scan_generation);
-    let worker_res = pool
-        .run_latest(&scan_seq_ref, scan_gen, None, move || {
-            use kivi_scanner::blind_automap::blind_v2_candidates_to_tables;
-            use kivi_scanner::blind_v2::{blind_discover_v2, select_top_blind_v2_candidates};
-            use kivi_scanner::blind_v3::build_guided_blind_v2_options;
-            use kivi_scanner::rule_distiller::load_merged_v3_db;
-            use tauri::Manager;
-
-            let (_, opts) = build_guided_blind_v2_options(
-                &snapshot,
-                include_curves,
-                Some(include_8bit),
-                Some(include_32bit),
-            );
-            let discovered = blind_discover_v2(&snapshot, &opts);
-            let candidates = select_top_blind_v2_candidates(discovered, max_tables, keep_flat);
-            let live_state = app_for_worker.state::<AppState>();
-            if live_state.current_scan_generation() == scan_gen
-                && live_state.revisions().rom_revision == start_rom_rev
-            {
-                let _ = progress.send(ScanProgressEvent {
-                    stage: "classify".to_string(),
-                    percent: 75,
-                    message: format!("Classifying {} candidate regions (V3 rulepack)", candidates.len()),
-                });
-            }
-            let db = load_merged_v3_db(custom_rules_json.as_deref());
-            blind_v2_candidates_to_tables(&snapshot, &candidates, Some(&db))
-        })
-        .await?;
-
-    let Some(tables) = worker_res else {
-        let _ = on_progress.send(ScanProgressEvent {
-            stage: "stale".to_string(),
-            percent: 100,
-            message: format!("Blind V2 scan superseded before starting (rev {start_rom_rev})"),
-        });
-        return Ok(Vec::new());
-    };
-
-    let is_stale = state.revisions().rom_revision != start_rom_rev
-        || state.current_scan_generation() != scan_gen;
-    let _ = on_progress.send(ScanProgressEvent {
-        stage: if is_stale {
-            "stale".to_string()
-        } else {
-            "complete".to_string()
-        },
-        percent: 100,
-        message: if is_stale {
-            format!(
-                "ROM changed during scan; {} candidate tables belong to revision {}",
-                tables.len(),
-                start_rom_rev
-            )
-        } else {
-            format!("Discovered {} tables", tables.len())
-        },
-    });
-    Ok(tables)
 }
 
 #[tauri::command]

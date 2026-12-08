@@ -1,4 +1,4 @@
-import React, { useCallback, useImperativeHandle, useMemo } from 'react';
+import React, { useCallback, useImperativeHandle, useMemo, useRef } from 'react';
 import {
   adjustSelection,
   flipSelectionHorizontal,
@@ -711,16 +711,13 @@ export function useHeatmapActions({
     ]
   );
 
-  return {
-    canUseLsbStep,
-    activeStepSize,
+  const latestHandlersRef = useRef({
     guardEngineeringWrite,
     handleStepAdjust,
     handleOuterInterpolate,
     handleFlipH,
     handleFlipV,
     handleMirrorLR,
-    canTransposeSelection,
     handleTransposeSelection,
     handleInterpolate2D,
     handleInterpolateHorizontal,
@@ -732,5 +729,59 @@ export function useHeatmapActions({
     handlePasteSpecial,
     handleApplySetConstant,
     handleRevertSelection,
+  });
+  latestHandlersRef.current = {
+    guardEngineeringWrite,
+    handleStepAdjust,
+    handleOuterInterpolate,
+    handleFlipH,
+    handleFlipV,
+    handleMirrorLR,
+    handleTransposeSelection,
+    handleInterpolate2D,
+    handleInterpolateHorizontal,
+    handleInterpolateVertical,
+    handleSmooth3x3,
+    handleApplyPercentage,
+    handleCopyTSV,
+    handlePasteTSV,
+    handlePasteSpecial,
+    handleApplySetConstant,
+    handleRevertSelection,
+  };
+
+  const stableHandlers = useMemo(
+    () => ({
+      guardEngineeringWrite: () => latestHandlersRef.current.guardEngineeringWrite(),
+      handleStepAdjust: (direction: 1 | -1, multiplier = 1) =>
+        latestHandlersRef.current.handleStepAdjust(direction, multiplier),
+      handleOuterInterpolate: (mode: 'Linear' | 'CubicCatmullRom') =>
+        latestHandlersRef.current.handleOuterInterpolate(mode),
+      handleFlipH: () => latestHandlersRef.current.handleFlipH(),
+      handleFlipV: () => latestHandlersRef.current.handleFlipV(),
+      handleMirrorLR: () => latestHandlersRef.current.handleMirrorLR(),
+      handleTransposeSelection: () => latestHandlersRef.current.handleTransposeSelection(),
+      handleInterpolate2D: () => latestHandlersRef.current.handleInterpolate2D(),
+      handleInterpolateHorizontal: () => latestHandlersRef.current.handleInterpolateHorizontal(),
+      handleInterpolateVertical: () => latestHandlersRef.current.handleInterpolateVertical(),
+      handleSmooth3x3: () => latestHandlersRef.current.handleSmooth3x3(),
+      handleApplyPercentage: (pct: number) => latestHandlersRef.current.handleApplyPercentage(pct),
+      handleCopyTSV: () => latestHandlersRef.current.handleCopyTSV(),
+      handlePasteTSV: (clipboardText?: string) =>
+        latestHandlersRef.current.handlePasteTSV(clipboardText),
+      handlePasteSpecial: (mode: 'add' | 'multiply', explicitText?: string) =>
+        latestHandlersRef.current.handlePasteSpecial(mode, explicitText),
+      handleApplySetConstant: (constantVal: number) =>
+        latestHandlersRef.current.handleApplySetConstant(constantVal),
+      handleRevertSelection: () => latestHandlersRef.current.handleRevertSelection(),
+    }),
+    []
+  );
+
+  return {
+    canUseLsbStep,
+    activeStepSize,
+    canTransposeSelection,
+    ...stableHandlers,
   };
 }

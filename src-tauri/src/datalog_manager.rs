@@ -457,21 +457,68 @@ impl DatalogManager {
             let app_forward = app_handle.clone();
             let play_gen_fwd = self.playback_gen.clone();
             let forward_handle = tokio::spawn(async move {
+                const MIN_PLAYBACK_EMIT_INTERVAL: Duration = Duration::from_millis(50);
+                let mut last_emit: Option<tokio::time::Instant> = None;
+                let mut pending: Option<TelemetryFrame> = None;
+                let flush_timer = tokio::time::sleep(MIN_PLAYBACK_EMIT_INTERVAL);
+                tokio::pin!(flush_timer);
+
                 loop {
                     if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
-                        break;
+                        return;
                     }
-                    match rx.recv().await {
-                        Ok(frame) => {
-                            if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
-                                break;
-                            }
-                            if let Some(ref a) = app_forward {
-                                let _ = a.emit("kivi://telemetry", &frame);
+                    tokio::select! {
+                        recv_res = rx.recv() => {
+                            match recv_res {
+                                Ok(frame) => {
+                                    if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
+                                        return;
+                                    }
+                                    let now = tokio::time::Instant::now();
+                                    if crate::telemetry_manager::should_emit_coalesced(
+                                        last_emit,
+                                        now,
+                                        MIN_PLAYBACK_EMIT_INTERVAL,
+                                    ) {
+                                        if let Some(ref a) = app_forward {
+                                            let _ = a.emit("kivi://telemetry", &frame);
+                                        }
+                                        last_emit = Some(now);
+                                        pending = None;
+                                    } else {
+                                        let had_pending = pending.is_some();
+                                        pending = Some(frame);
+                                        if !had_pending {
+                                            if let Some(prev) = last_emit {
+                                                flush_timer
+                                                    .as_mut()
+                                                    .reset(prev + MIN_PLAYBACK_EMIT_INTERVAL);
+                                            }
+                                        }
+                                    }
+                                }
+                                Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                                Err(broadcast::error::RecvError::Closed) => break,
                             }
                         }
-                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                        Err(broadcast::error::RecvError::Closed) => break,
+                        _ = &mut flush_timer, if pending.is_some() => {
+                            if play_gen_fwd.load(Ordering::Acquire) != my_play_gen {
+                                return;
+                            }
+                            if let Some(frame) = pending.take() {
+                                if let Some(ref a) = app_forward {
+                                    let _ = a.emit("kivi://telemetry", &frame);
+                                }
+                                last_emit = Some(tokio::time::Instant::now());
+                            }
+                        }
+                    }
+                }
+                if play_gen_fwd.load(Ordering::Acquire) == my_play_gen {
+                    if let Some(frame) = pending.take() {
+                        if let Some(ref a) = app_forward {
+                            let _ = a.emit("kivi://telemetry", &frame);
+                        }
                     }
                 }
             });
@@ -683,5 +730,40 @@ impl DatalogManager {
                 let _ = a.emit("kivi://datalog-status", &status);
             }
         }
+    }
+
+    /// Non-blocking check returning `true` while recording or playback tasks are active or contended.
+    pub fn is_busy_nonblocking(&self) -> bool {
+        let task_active = |slot: &Mutex<Option<JoinHandle<()>>>| -> bool {
+            match slot.try_lock() {
+                Ok(guard) => guard.as_ref().is_some_and(|h| !h.is_finished()),
+                Err(_) => true,
+            }
+        };
+        if task_active(&self.recording_task)
+            || task_active(&self.playback_forward_task)
+            || task_active(&self.playback_status_task)
+        {
+            return true;
+        }
+        match self.buffer.try_lock() {
+            Ok(buf) => buf.state().is_recording(),
+            Err(_) => true,
+        }
+    }
+
+    /// Non-blocking `(len, capacity)` gauge of buffered datalog frames for health snapshots.
+    pub fn memory_gauge_nonblocking(&self) -> (usize, usize) {
+        self.buffer
+            .try_lock()
+            .map(|buf| buf.memory_gauge())
+            .unwrap_or((0, 0))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn lock_recording_task_for_test(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<JoinHandle<()>>> {
+        self.recording_task.lock().unwrap_or_else(|e| e.into_inner())
     }
 }

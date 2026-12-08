@@ -3,7 +3,8 @@ import { Box } from 'lucide-react';
 import type { SelectionRange } from './HeatmapTable';
 import { Surface3DOverlayHud } from './surface3d/Surface3DOverlayHud';
 import {
-  renderSurface3DCanvas,
+  renderSurface3DBaseCanvas,
+  renderSurface3DOverlayCanvas,
   type CameraPresetKey,
   type SurfaceRenderMode,
 } from './surface3d/surface3dCanvasRenderer';
@@ -14,6 +15,7 @@ import {
   calculateMatrixCenter,
   computeVertexDragDelta,
   findClosestCell,
+  findClosestCellFromProjected,
   getMatrixExtremes,
   getPaletteColor,
   normalizeMatrixFor3D,
@@ -21,8 +23,15 @@ import {
   shouldAutoFitSurfaceCamera,
   type CameraState,
   type Point3D,
+  type ProjectedVertexBuffers,
+  Surface3DScratchPool,
   type SurfacePalette,
 } from '../../lib/surface3d';
+import {
+  BoundedEffectCache,
+  shrinkCanvasBackingStore,
+  subscribeVisibilityAndDpr,
+} from '../../lib/canvasLifecycle';
 import { adjustSelection, scaleSelection } from '../../lib/interpolation';
 import { evaluateSpring, prefersReducedMotion } from '../../lib/motion';
 import { resolveWritableSyncPeers } from '../../lib/xdfParser';
@@ -113,12 +122,18 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
   const initialCached = surfaceCameraCache.get(cacheKey);
   const canvasHostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const projectedGridRef = useRef<ProjectedVertexBuffers | null>(null);
+  const scratchPoolRef = useRef<Surface3DScratchPool | null>(null);
+  const baseCacheRef = useRef<BoundedEffectCache | null>(null);
+  const [visibilityTick, setVisibilityTick] = useState(0);
   const canvasRectRef = useRef<{ left: number; top: number; width: number; height: number } | null>(
     null
   );
   const hoverRafRef = useRef<number | null>(null);
   const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
   const hasMeasuredRef = useRef(false);
+  const hasRealLayoutRef = useRef(false);
   const userInteractedRef = useRef(Boolean(initialCached));
   const theme = useThemeStore((s) => s.theme);
   const activeDocId = useMapStore((s) => s.activeDocId);
@@ -308,6 +323,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
           panY: 0,
         }
   );
+  const cameraRef = useRef<CameraState>(camera);
+  cameraRef.current = camera;
 
   const baseNormalized = useMemo(() => normalizeMatrixFor3D(matrix), [matrix]);
   const center: Point3D = useMemo(() => calculateMatrixCenter(baseNormalized.matrix), [baseNormalized.matrix]);
@@ -374,8 +391,19 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
 
     const updateSize = () => {
       hasMeasuredRef.current = true;
-      const w = Math.max(220, Math.min(4096, Math.floor(host.clientWidth)));
-      const h = Math.max(130, Math.min(4096, Math.floor(host.clientHeight)));
+      const rawW = Math.floor(host.clientWidth);
+      const rawH = Math.floor(host.clientHeight);
+      if (rawW > 0 && rawH > 0) {
+        hasRealLayoutRef.current = true;
+      } else if (hasRealLayoutRef.current) {
+        setDimensions((prev) => (prev.width === 0 && prev.height === 0 ? prev : { width: 0, height: 0 }));
+        shrinkCanvasBackingStore(canvasRef.current);
+        shrinkCanvasBackingStore(overlayCanvasRef.current);
+        projectedGridRef.current = null;
+        return;
+      }
+      const w = Math.max(220, Math.min(4096, rawW));
+      const h = Math.max(130, Math.min(4096, rawH));
       setDimensions((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
       refreshRect();
     };
@@ -385,16 +413,32 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     observer.observe(host);
     window.addEventListener('resize', refreshRect, { passive: true });
     window.addEventListener('scroll', refreshRect, { capture: true, passive: true });
+    const unsubVisibilityDpr = subscribeVisibilityAndDpr(
+      () => {
+        shrinkCanvasBackingStore(canvasRef.current);
+        shrinkCanvasBackingStore(overlayCanvasRef.current);
+        baseCacheRef.current?.clear();
+        scratchPoolRef.current?.release();
+        projectedGridRef.current = null;
+      },
+      () => {
+        refreshRect();
+        setVisibilityTick((t) => t + 1);
+      }
+    );
 
     return () => {
       observer.disconnect();
+      unsubVisibilityDpr();
       window.removeEventListener('resize', refreshRect);
       window.removeEventListener('scroll', refreshRect, { capture: true });
       if (hoverRafRef.current !== null) cancelAnimationFrame(hoverRafRef.current);
-      if (canvasRef.current) {
-        canvasRef.current.width = 0;
-        canvasRef.current.height = 0;
-      }
+      shrinkCanvasBackingStore(canvasRef.current);
+      shrinkCanvasBackingStore(overlayCanvasRef.current);
+      baseCacheRef.current?.dispose();
+      baseCacheRef.current = null;
+      scratchPoolRef.current?.release();
+      projectedGridRef.current = null;
     };
   }, []);
 
@@ -464,33 +508,34 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     (target: CameraState) => {
       cancelSpringAnim();
       if (prefersReducedMotion() || typeof requestAnimationFrame !== 'function') {
+        cameraRef.current = target;
         setCamera(target);
         return;
       }
-      let startSnapshot: CameraState | null = null;
+      const startSnapshot: CameraState = { ...cameraRef.current };
       const startTime = performance.now();
       const spec = { stiffness: 320, damping: 28, mass: 1, restEpsilon: 0.002 };
 
       const tick = (now: number) => {
         const elapsed = now - startTime;
-        let done = false;
-        setCamera((prev) => {
-          if (!startSnapshot) startSnapshot = prev;
-          const sy = evaluateSpring(elapsed, startSnapshot.yaw, target.yaw, 0, spec);
-          const sp = evaluateSpring(elapsed, startSnapshot.pitch, target.pitch, 0, spec);
-          const ss = evaluateSpring(elapsed, startSnapshot.scale, target.scale, 0, spec);
-          const sx = evaluateSpring(elapsed, startSnapshot.panX, target.panX, 0, spec);
-          const spy = evaluateSpring(elapsed, startSnapshot.panY, target.panY, 0, spec);
-          done = sy.settled && sp.settled && ss.settled && sx.settled && spy.settled;
-          return {
-            yaw: sy.value,
-            pitch: sp.value,
-            scale: ss.value,
-            panX: sx.value,
-            panY: spy.value,
-          };
-        });
-        if (!done) {
+        const sy = evaluateSpring(elapsed, startSnapshot.yaw, target.yaw, 0, spec);
+        const sp = evaluateSpring(elapsed, startSnapshot.pitch, target.pitch, 0, spec);
+        const ss = evaluateSpring(elapsed, startSnapshot.scale, target.scale, 0, spec);
+        const sx = evaluateSpring(elapsed, startSnapshot.panX, target.panX, 0, spec);
+        const spy = evaluateSpring(elapsed, startSnapshot.panY, target.panY, 0, spec);
+        const settled = sy.settled && sp.settled && ss.settled && sx.settled && spy.settled;
+        const nextCam: CameraState = settled
+          ? target
+          : {
+              yaw: sy.value,
+              pitch: sp.value,
+              scale: ss.value,
+              panX: sx.value,
+              panY: spy.value,
+            };
+        cameraRef.current = nextCam;
+        setCamera(nextCam);
+        if (!settled) {
           springAnimRafRef.current = requestAnimationFrame(tick);
         } else {
           springAnimRafRef.current = null;
@@ -521,13 +566,11 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       userInteractedRef.current = true;
       const preset = CAMERA_PRESETS[presetKey];
       setActivePreset(presetKey);
-      setCamera((prev) => {
-        animateCameraTo({
-          ...prev,
-          yaw: preset.yaw,
-          pitch: preset.pitch,
-        });
-        return prev;
+      const prev = cameraRef.current;
+      animateCameraTo({
+        ...prev,
+        yaw: preset.yaw,
+        pitch: preset.pitch,
       });
     },
     [animateCameraTo]
@@ -578,20 +621,31 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
 
   const isScalarNonRenderable = origRows <= 1 && origCols <= 1;
 
-  // Main Canvas Render
+  // Base Canvas Render (mesh, cage, ghost, selection markers — decoupled from hover/telemetry)
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    if (numRows < 2 || numCols < 2 || isScalarNonRenderable) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (
+      dimensions.width <= 0 ||
+      dimensions.height <= 0 ||
+      numRows < 2 ||
+      numCols < 2 ||
+      isScalarNonRenderable ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      shrinkCanvasBackingStore(canvas);
+      projectedGridRef.current = null;
       return;
     }
 
-    renderSurface3DCanvas({
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    scratchPoolRef.current ??= new Surface3DScratchPool();
+    baseCacheRef.current ??= new BoundedEffectCache(16);
+
+    projectedGridRef.current = renderSurface3DBaseCanvas({
       canvas,
       ctx,
       dimensions,
@@ -609,8 +663,6 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       showCage,
       showGhost,
       selectedRange,
-      hoveredCell,
-      activeCorrelatedCell,
       numRows,
       numCols,
       origRows,
@@ -624,6 +676,8 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       theme,
       mapRenderToOrigCoord,
       mapOrigToRenderCoord,
+      scratchPool: scratchPoolRef.current,
+      baseLayerCache: baseCacheRef.current,
     });
   }, [
     dimensions,
@@ -641,23 +695,92 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     showCage,
     showGhost,
     selectedRange,
-    hoveredCell,
-    activeCorrelatedCell,
     numRows,
     numCols,
     origRows,
     origCols,
+    isScalarNonRenderable,
     effectiveXLabels,
     effectiveYLabels,
     effectiveXAxisName,
     effectiveYAxisName,
     normalized.is1DRibbon,
-    unit,
     decimals,
     theme,
     mapRenderToOrigCoord,
     mapOrigToRenderCoord,
+    visibilityTick,
   ]);
+
+  // Overlay Canvas Render (hover pin & live telemetry crosshair only)
+  useEffect(() => {
+    const overlay = overlayCanvasRef.current;
+    if (!overlay) return;
+
+    if (
+      dimensions.width <= 0 ||
+      dimensions.height <= 0 ||
+      numRows < 2 ||
+      numCols < 2 ||
+      isScalarNonRenderable ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      shrinkCanvasBackingStore(overlay);
+      return;
+    }
+
+    const ctx = overlay.getContext('2d');
+    if (!ctx) return;
+
+    renderSurface3DOverlayCanvas({
+      canvas: overlay,
+      ctx,
+      dimensions,
+      displayMatrix,
+      renderMatrix,
+      camera,
+      center,
+      minVal,
+      effectiveYScaling,
+      hoveredCell,
+      activeCorrelatedCell,
+      theme,
+      mapOrigToRenderCoord,
+    });
+  }, [
+    dimensions,
+    displayMatrix,
+    renderMatrix,
+    camera,
+    center,
+    minVal,
+    effectiveYScaling,
+    hoveredCell,
+    activeCorrelatedCell,
+    numRows,
+    numCols,
+    isScalarNonRenderable,
+    theme,
+    mapOrigToRenderCoord,
+    visibilityTick,
+  ]);
+
+  const findClosestRenderCell = (mouseX: number, mouseY: number) => {
+    const projected = projectedGridRef.current;
+    if (projected && projected.rows === numRows && projected.cols === numCols) {
+      return findClosestCellFromProjected(mouseX, mouseY, projected);
+    }
+    return findClosestCell(
+      mouseX,
+      mouseY,
+      renderMatrix,
+      center,
+      camera,
+      dimensions.width,
+      dimensions.height,
+      effectiveYScaling
+    );
+  };
 
   const isDraggingRef = useRef(false);
   const dragStartRef = useRef<{ x: number; y: number; isPan: boolean }>({
@@ -700,16 +823,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     if (wantsVertexDrag) {
       const pt = readCachedCanvasCoords(e.clientX, e.clientY);
       if (pt) {
-        const closest = findClosestCell(
-          pt.mouseX,
-          pt.mouseY,
-          renderMatrix,
-          center,
-          camera,
-          dimensions.width,
-          dimensions.height,
-          effectiveYScaling
-        );
+        const closest = findClosestRenderCell(pt.mouseX, pt.mouseY);
         if (closest && closest.distance < 36) {
           const anchor = mapRenderToOrigCoord(closest.r, closest.c);
           const inExisting =
@@ -810,16 +924,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
       hoverRafRef.current = null;
       const coords = pendingPointerRef.current;
       if (!coords) return;
-      const closest = findClosestCell(
-        coords.x,
-        coords.y,
-        renderMatrix,
-        center,
-        camera,
-        dimensions.width,
-        dimensions.height,
-        effectiveYScaling
-      );
+      const closest = findClosestRenderCell(coords.x, coords.y);
       if (closest && closest.distance < 26) {
         const mapped = mapRenderToOrigCoord(closest.r, closest.c);
         setHoveredCell((prev) =>
@@ -886,16 +991,7 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
     if (!hasMovedRef.current && onSelectCell) {
       const pt = readCachedCanvasCoords(e.clientX, e.clientY);
       if (!pt) return;
-      const closest = findClosestCell(
-        pt.mouseX,
-        pt.mouseY,
-        renderMatrix,
-        center,
-        camera,
-        dimensions.width,
-        dimensions.height,
-        effectiveYScaling
-      );
+      const closest = findClosestRenderCell(pt.mouseX, pt.mouseY);
       if (closest && closest.distance < 32) {
         const mapped = mapRenderToOrigCoord(closest.r, closest.c);
         onSelectCell(mapped.r, mapped.c);
@@ -1107,6 +1203,11 @@ export const Surface3DView: React.FC<Surface3DViewProps> = React.memo(({
                 ? 'cursor-move'
                 : 'cursor-grab active:cursor-grabbing'
           }`}
+        />
+        <canvas
+          ref={overlayCanvasRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 block h-full w-full"
         />
 
         <Surface3DOverlayHud

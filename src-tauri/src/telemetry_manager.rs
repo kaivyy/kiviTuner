@@ -34,7 +34,7 @@ struct TelemetrySessionState {
 /// Manages live ECU protocol session and cached latest telemetry frame.
 pub struct TelemetryManager {
     session: std::sync::Mutex<TelemetrySessionState>,
-    latest_frame: Arc<Mutex<Option<TelemetryFrame>>>,
+    latest_frame: Arc<std::sync::Mutex<Option<TelemetryFrame>>>,
     forward_task: Mutex<Option<JoinHandle<()>>>,
     connection_gen: Arc<AtomicU64>,
 }
@@ -101,7 +101,7 @@ impl TelemetryManager {
     pub fn new() -> Self {
         Self {
             session: std::sync::Mutex::new(TelemetrySessionState::default()),
-            latest_frame: Arc::new(Mutex::new(None)),
+            latest_frame: Arc::new(std::sync::Mutex::new(None)),
             forward_task: Mutex::new(None),
             connection_gen: Arc::new(AtomicU64::new(0)),
         }
@@ -356,7 +356,7 @@ impl TelemetryManager {
         if let Some(prev_task) = self.forward_task.lock().await.take() {
             prev_task.abort();
         }
-        *self.latest_frame.lock().await = None;
+        *self.latest_frame.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
         // Execute hardware/driver connect outside the session mutex so status/disconnect never deadlock.
         let connect_res = driver.connect().await;
@@ -431,11 +431,11 @@ impl TelemetryManager {
                                     return;
                                 }
                                 {
-                                    let mut lf = latest_frame.lock().await;
+                                    let mut lf = latest_frame.lock().unwrap_or_else(|e| e.into_inner());
                                     if connection_gen.load(Ordering::Acquire) != my_gen {
                                         return;
                                     }
-                                    *lf = Some(frame.clone());
+                                    *lf = Some(frame);
                                 }
                                 let now = tokio::time::Instant::now();
                                 if should_emit_coalesced(last_emit, now, MIN_EMIT_INTERVAL) {
@@ -507,7 +507,7 @@ impl TelemetryManager {
             Some(drv) => drv.disconnect().await.map_err(|e| e.to_string()),
             None => Ok(()),
         };
-        *self.latest_frame.lock().await = None;
+        *self.latest_frame.lock().unwrap_or_else(|e| e.into_inner()) = None;
 
         if let Some(ref app) = app_handle {
             let _ = app.emit("kivi://ecu-status", &ConnectionState::Disconnected);
@@ -529,7 +529,7 @@ impl TelemetryManager {
 
     /// Returns a copy of the latest received telemetry frame, if any.
     pub async fn get_latest_frame(&self) -> Option<TelemetryFrame> {
-        self.latest_frame.lock().await.clone()
+        *self.latest_frame.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Subscribes to the active telemetry broadcast stream without blocking on connect I/O.
@@ -563,6 +563,20 @@ impl TelemetryManager {
             ConnectionState::Connected { identity } => Some(identity),
             _ => None,
         }
+    }
+
+    /// Non-blocking check returning `true` when an ECU driver is attached/connecting or contended.
+    pub fn is_session_active_nonblocking(&self) -> bool {
+        match self.session.try_lock() {
+            Ok(guard) => guard.active_driver.is_some() || guard.connecting,
+            Err(_) => true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_connecting_for_test(&self, connecting: bool) {
+        let mut guard = self.session.lock().unwrap_or_else(|e| e.into_inner());
+        guard.connecting = connecting;
     }
 }
 

@@ -22,7 +22,7 @@ import type {
   XdfMergeDef,
 } from '../types/kivi.ts';
 import { isDesktopApp, bridgeReconcileWorkspaceMaps } from '../lib/tauriBridge.ts';
-import type { ReconcileSourceMetaInput } from '../lib/workspaceReconcileLocal.ts';
+import { tableByteSpan, type ReconcileSourceMetaInput } from '../lib/workspaceReconcileLocal.ts';
 import { effectiveAxisProvenance, normalizeUniqueId } from '../lib/xdf/xdfHelpers.ts';
 import {
   bridgeSyncWorkspaceMaps,
@@ -244,6 +244,9 @@ export interface CachedMatrixEntry {
   raw: number[][];
   failedCells: Array<[number, number]>;
   conversionError: string | null;
+  docId?: string | null;
+  revision?: number;
+  ranges?: Array<[number, number]>;
 }
 
 export const matrixCache = new Map<string, CachedMatrixEntry>();
@@ -343,6 +346,57 @@ function matrixCellCount(matrix: number[][]): number {
   return cells;
 }
 
+export function byteRangesOverlap(
+  a: ReadonlyArray<[number, number]>,
+  b: ReadonlyArray<[number, number]>
+): boolean {
+  for (let i = 0; i < a.length; i++) {
+    const [as, ae] = a[i];
+    if (ae <= as) continue;
+    for (let j = 0; j < b.length; j++) {
+      const [bs, be] = b[j];
+      if (be <= bs) continue;
+      if (as < be && bs < ae) return true;
+    }
+  }
+  return false;
+}
+
+export function patchesToDirtyRanges(
+  patches: ReadonlyArray<{ offset: number; newBytes: { length: number } }>
+): Array<[number, number]> {
+  return patches
+    .filter((p) => p.newBytes.length > 0)
+    .map((p) => [p.offset, p.offset + p.newBytes.length]);
+}
+
+/** Computes all ROM byte `[start, end)` intervals read by `mapDef` (table + axes + math vars). */
+export function computeMapByteRanges(mapDef: MapDef): Array<[number, number]> {
+  const ranges: Array<[number, number]> = [];
+  const [ts, te] = tableByteSpan(mapDef);
+  if (te > ts) ranges.push([ts, te]);
+  for (const ax of [mapDef.x_axis, mapDef.y_axis]) {
+    if (!ax || ax.address === undefined || ax.length <= 0) continue;
+    const [as, ae] = tableByteSpan({
+      address: ax.address,
+      rows: 1,
+      cols: ax.length,
+      dtype: ax.dtype,
+      column_major: false,
+      major_stride_bits: ax.major_stride_bits,
+      minor_stride_bits: ax.minor_stride_bits,
+    });
+    if (ae > as) ranges.push([as, ae]);
+  }
+  for (const mv of mapDef.math_vars ?? []) {
+    if (mv.kind === 'address' && mv.address != null) {
+      const byteLen = Math.max(1, Math.ceil((mv.size_bits ?? 8) / 8));
+      ranges.push([mv.address, mv.address + byteLen]);
+    }
+  }
+  return ranges;
+}
+
 export function putCachedMatrix(
   key: string,
   active: number[][],
@@ -350,7 +404,8 @@ export function putCachedMatrix(
   raw: number[][],
   conversionError: string | null = null,
   engineeringMatrix?: Array<Array<number | null>>,
-  failedCells: Array<[number, number]> = []
+  failedCells: Array<[number, number]> = [],
+  meta?: { docId?: string | null; revision?: number; mapDef?: MapDef }
 ): void {
   if (matrixCache.has(key)) {
     matrixCache.delete(key);
@@ -383,11 +438,62 @@ export function putCachedMatrix(
     raw,
     failedCells,
     conversionError,
+    ...(meta
+      ? {
+          docId: meta.docId,
+          revision: meta.revision,
+          ranges: meta.mapDef ? computeMapByteRanges(meta.mapDef) : undefined,
+        }
+      : {}),
   });
 }
 
 export function clearMatrixCache(): void {
   matrixCache.clear();
+}
+
+/**
+ * Selectively evicts cached matrices for `activeDocId` overlapping `dirtyRanges`,
+ * while promoting disjoint entries from `prevRevision` to `nextRevision`.
+ */
+export function invalidateMatrixCacheForRanges(
+  dirtyRanges: ReadonlyArray<[number, number]> | undefined | null,
+  activeDocId: string | null,
+  prevRevision?: number,
+  nextRevision?: number
+): void {
+  if (
+    !dirtyRanges ||
+    dirtyRanges.length === 0 ||
+    prevRevision === undefined ||
+    nextRevision === undefined
+  ) {
+    if (activeDocId === null) {
+      matrixCache.clear();
+      return;
+    }
+    const prefix = `${activeDocId}:`;
+    for (const k of Array.from(matrixCache.keys())) {
+      if (k.startsWith(prefix)) matrixCache.delete(k);
+    }
+    return;
+  }
+
+  const docPrefix = `${activeDocId ?? 'none'}:`;
+  const oldRevPrefix = `${docPrefix}${prevRevision}:`;
+  const newRevPrefix = `${docPrefix}${nextRevision}:`;
+  const snapshot = Array.from(matrixCache.entries());
+  for (const [key, entry] of snapshot) {
+    if (!key.startsWith(docPrefix)) continue;
+    matrixCache.delete(key);
+    if (!entry.ranges || entry.ranges.length === 0 || byteRangesOverlap(entry.ranges, dirtyRanges)) {
+      continue;
+    }
+    if (key.startsWith(oldRevPrefix)) {
+      const nextKey = `${newRevPrefix}${key.slice(oldRevPrefix.length)}`;
+      matrixCache.set(nextKey, { ...entry, revision: nextRevision });
+    }
+  }
 }
 
 export function assertWritableMap(mapDef: MapDef): void {
@@ -478,6 +584,7 @@ export const EMPTY_ROM_FIELDS = {
   romRevision: 0,
   mapsRevision: 0,
   workspaceRevision: 0,
+  lastDirtyRanges: [] as Array<[number, number]>,
   undoStatus: emptyUndoStatus(),
   romDocuments: [] as RomDocumentSummary[],
   activeDocId: null as string | null,
@@ -669,6 +776,7 @@ export function toBrowserSummaries(activeId: string | null, revision: number): R
 }
 
 export function diffByteSlices(before: Uint8Array, after: Uint8Array): BrowserBytePatch[] {
+  if (before === after) return [];
   const len = Math.min(before.length, after.length);
   const patches: BrowserBytePatch[] = [];
   let i = 0;
@@ -852,6 +960,7 @@ export function applySessionSummaryState(
     romDocuments: summary.documents,
     romBaseAddress: summary.base_address ?? null,
     selectedMapId: currentSelectedMapId,
+    lastDirtyRanges: [],
     ...(summary.workspace_revision !== undefined
       ? { workspaceRevision: Math.max(currentWorkspaceRevision, summary.workspace_revision) }
       : {}),
@@ -902,6 +1011,7 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   romRevision: number;
   mapsRevision: number;
   workspaceRevision: number;
+  lastDirtyRanges: Array<[number, number]>;
   undoStatus: UndoStatus;
   romDocuments: RomDocumentSummary[];
   activeDocId: string | null;

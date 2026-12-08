@@ -314,6 +314,22 @@ impl FlashEngineState {
         self.flash_in_progress.load(Ordering::Acquire)
     }
 
+    /// Non-blocking check returning `true` if a physical transport or bench session is attached
+    /// (conservatively returns `true` when the session mutex is currently contended).
+    pub fn is_transport_attached_nonblocking(&self) -> bool {
+        match self.session.try_lock() {
+            Ok(guard) => guard.transport.is_some() || guard.bench.is_some(),
+            Err(_) => true,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_transport_choice_for_test(&self, choice: Option<TransportChoice>) {
+        if let Ok(mut guard) = self.session.lock() {
+            guard.transport = choice;
+        }
+    }
+
     pub(crate) fn acquire_flash_guard(&self) -> Result<FlashInProgressGuard, String> {
         self.flash_in_progress
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)

@@ -545,13 +545,6 @@ pub fn project_commit_snapshot(
 }
 
 #[tauri::command]
-pub fn project_list_snapshots(
-    state: State<'_, AppState>,
-) -> Result<Vec<ProjectCommitSummary>, String> {
-    project_list_snapshots_inner(&state)
-}
-
-#[tauri::command]
 pub fn project_checkout_snapshot(
     commit_id: usize,
     expected_doc_id: Option<String>,

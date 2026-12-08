@@ -220,6 +220,7 @@ pub fn flash_ecu(
 
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn confirm_flash_safety_context(
     is_known_ecu: bool,
     stock_written_first: bool,

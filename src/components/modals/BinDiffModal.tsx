@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
+import { useVirtualRows } from '../../hooks/useVirtualRows';
 import {
   buildSearchPredicate,
   diffRegionToSearchableItem,
@@ -17,7 +18,6 @@ import type { DiffRegion } from '../../types/kivi';
 import {
   bridgeCompareRomBinariesWithAddress,
   bridgeIngestFirmware,
-  bridgeSaveBinRaw,
   bridgeVerifyRomAgainstReference,
   parseBaseAddressInput,
 } from '../../lib/tauriBridge';
@@ -27,6 +27,7 @@ import {
   canLoadAsRom,
   bytesForRom,
   exportRomAsVbf,
+  exportWorkspaceRomAsVbf,
   describeSegment,
   VBF_LIMITATION_NOTICE,
   type VbfImportState,
@@ -185,22 +186,10 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
     const expectedDoc = activeDocId;
     const expectedRev = romRevision;
     const expectedRom = baseRom;
-    let romForExport: Uint8Array | null = baseRom;
-    if (!romForExport && romLoaded) {
-      try {
-        romForExport = await bridgeSaveBinRaw(null);
-      } catch (err) {
-        if (
-          reqId !== vbfRequestRef.current ||
-          baseRom !== expectedRom ||
-          useMapStore.getState().activeDocId !== expectedDoc
-        ) {
-          return;
-        }
-        setVbfNotice(err instanceof Error ? err.message : String(err));
-        return;
-      }
-    }
+    const state =
+      !baseRom && romLoaded
+        ? await exportWorkspaceRomAsVbf(romLoaded, storedBase, 'KIVITUNER')
+        : await exportRomAsVbf(baseRom, storedBase, 'KIVITUNER');
     if (
       reqId !== vbfRequestRef.current ||
       baseRom !== expectedRom ||
@@ -209,8 +198,6 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
     ) {
       return;
     }
-    const state = await exportRomAsVbf(romForExport, storedBase, 'KIVITUNER');
-    if (reqId !== vbfRequestRef.current || baseRom !== expectedRom) return;
     if (state.kind === 'ok') {
       const blob = new Blob([state.bytes as BlobPart], { type: 'application/octet-stream' });
       const url = URL.createObjectURL(blob);
@@ -242,16 +229,22 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
     }
   }, [currentDiffs]);
 
-  // Compute summary metrics
+  // Compute summary and category counts in a single pass
   const summary = useMemo(() => {
     let changedBytes = 0;
     let maxDelta = 0;
     let sumDelta = 0;
+    let table2dCount = 0;
+    let axis1dCount = 0;
+    let scalarCount = 0;
 
     for (const r of diffs) {
       changedBytes += r.changed_byte_count;
       if (r.max_abs_delta > maxDelta) maxDelta = r.max_abs_delta;
       sumDelta += r.mean_delta * r.changed_byte_count;
+      if (r.classification.type === 'Table2D') table2dCount += 1;
+      else if (r.classification.type === 'Axis1D') axis1dCount += 1;
+      else if (r.classification.type === 'Scalar') scalarCount += 1;
     }
 
     const meanDelta = changedBytes > 0 ? sumDelta / changedBytes : 0;
@@ -260,6 +253,9 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       changedBytes,
       maxDelta,
       meanDelta: Math.round(meanDelta * 10) / 10,
+      table2dCount,
+      axis1dCount,
+      scalarCount,
     };
   }, [diffs]);
 
@@ -284,6 +280,14 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       return searchQuery.trim() ? matchesSearch(diffRegionToSearchableItem(d)) : true;
     });
   }, [diffs, filter, searchQuery]);
+
+  const diffScrollRef = useRef<HTMLDivElement>(null);
+  const diffWin = useVirtualRows({
+    totalCount: filteredDiffs.length,
+    rowHeight: 38,
+    containerRef: diffScrollRef,
+    fallbackVisibleCount: 40,
+  });
 
   // Upload Compare ROM file
   const handleUploadCompareRom = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -792,7 +796,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                   : 'text-kiviMuted hover:text-kiviInk'
               }`}
             >
-              Tables 2D ({diffs.filter((d) => d.classification.type === 'Table2D').length})
+              Tables 2D ({summary.table2dCount})
             </button>
             <button
               type="button"
@@ -803,7 +807,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                   : 'text-kiviMuted hover:text-kiviInk'
               }`}
             >
-              Axes 1D ({diffs.filter((d) => d.classification.type === 'Axis1D').length})
+              Axes 1D ({summary.axis1dCount})
             </button>
             <button
               type="button"
@@ -814,7 +818,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                   : 'text-kiviMuted hover:text-kiviInk'
               }`}
             >
-              Scalars ({diffs.filter((d) => d.classification.type === 'Scalar').length})
+              Scalars ({summary.scalarCount})
             </button>
           </div>
 
@@ -835,7 +839,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Diff Regions List Table */}
-        <div className="flex-1 overflow-auto p-4">
+        <div ref={diffScrollRef} className="flex-1 overflow-auto p-4">
           {filteredDiffs.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center text-center text-kiviMuted">
               <FileCheck className="h-10 w-10 text-kiviMuted mb-2" />
@@ -859,7 +863,12 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-kiviBorder font-sans">
-                {filteredDiffs.map((region) => {
+                {diffWin.topSpacerPx > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={7} style={{ height: diffWin.topSpacerPx, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {filteredDiffs.slice(diffWin.startIndex, diffWin.endIndex).map((region) => {
                   const startHex = `0x${region.start_addr.toString(16).toUpperCase().padStart(4, '0')}`;
                   const endHex = `0x${(region.end_addr - 1).toString(16).toUpperCase().padStart(4, '0')}`;
 
@@ -932,6 +941,11 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
                     </tr>
                   );
                 })}
+                {diffWin.bottomSpacerPx > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={7} style={{ height: diffWin.bottomSpacerPx, padding: 0, border: 0 }} />
+                  </tr>
+                )}
               </tbody>
             </table>
           )}
