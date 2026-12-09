@@ -8,6 +8,7 @@ import {
   type MenuBarState,
   type RectLike,
 } from '../../../components/layout/menuModel.ts';
+import { formatShortcutCombo, isMacOS } from '../../../lib/keyboardPlatform.ts';
 
 test('KiviMenuBar: all 7 primary top-level menus exist with correct IDs', () => {
   const tree = buildDefaultMenuTree();
@@ -117,34 +118,50 @@ test('KiviMenuBar: supports 3-level deep nested flyouts (Menu -> Submenu -> Sub-
 });
 
 test('KiviMenuBar: major keyboard shortcuts are mapped correctly', () => {
-  const tree = buildDefaultMenuTree();
-  const shortcuts = collectShortcuts(tree);
-  const shortcutMap = new Map<string, string>();
-  for (const s of shortcuts) {
-    shortcutMap.set(s.id, s.shortcut);
-  }
+  const expectedShortcuts: ReadonlyArray<readonly [string, string]> = [
+    ['file-open', 'Ctrl+O'],
+    ['file-save', 'Ctrl+S'],
+    ['file-save-as', 'Ctrl+Shift+S'],
+    ['edit-undo', 'Ctrl+Z'],
+    ['edit-redo', 'Ctrl+Y'],
+    ['edit-history-commit', 'Ctrl+Shift+C'],
+    ['edit-history-rollback', 'Ctrl+Alt+Z'],
+    ['edit-clip-copy', 'Ctrl+C'],
+    ['edit-clip-paste', 'Ctrl+V'],
+    ['edit-sel-all', 'Ctrl+A'],
+    ['edit-smooth', 'S'],
+    ['edit-interp-bilinear', 'I'],
+    ['edit-interp-h', 'H'],
+    ['edit-interp-v', 'V'],
+    ['def-load', 'Ctrl+D'],
+    ['view-layout-split-3d', 'Ctrl+\\'],
+    ['rev-scan-run', 'Ctrl+F'],
+    ['rev-diff-modal', 'Ctrl+B'],
+    ['ecu-log-start', 'F9'],
+    ['help-shortcuts', 'F1'],
+  ];
 
-  // Verify critical shortcuts
-  assert.equal(shortcutMap.get('file-open'), 'Ctrl+O');
-  assert.equal(shortcutMap.get('file-save'), 'Ctrl+S');
-  assert.equal(shortcutMap.get('file-save-as'), 'Ctrl+Shift+S');
-  assert.equal(shortcutMap.get('edit-undo'), 'Ctrl+Z');
-  assert.equal(shortcutMap.get('edit-redo'), 'Ctrl+Y');
-  assert.equal(shortcutMap.get('edit-history-commit'), 'Ctrl+Shift+C');
-  assert.equal(shortcutMap.get('edit-history-rollback'), 'Ctrl+Alt+Z');
-  assert.equal(shortcutMap.get('edit-clip-copy'), 'Ctrl+C');
-  assert.equal(shortcutMap.get('edit-clip-paste'), 'Ctrl+V');
-  assert.equal(shortcutMap.get('edit-sel-all'), 'Ctrl+A');
-  assert.equal(shortcutMap.get('edit-smooth'), 'S');
-  assert.equal(shortcutMap.get('edit-interp-bilinear'), 'I');
-  assert.equal(shortcutMap.get('edit-interp-h'), 'H');
-  assert.equal(shortcutMap.get('edit-interp-v'), 'V');
-  assert.equal(shortcutMap.get('def-load'), 'Ctrl+D');
-  assert.equal(shortcutMap.get('view-layout-split-3d'), 'Ctrl+\\');
-  assert.equal(shortcutMap.get('rev-scan-run'), 'Ctrl+F');
-  assert.equal(shortcutMap.get('rev-diff-modal'), 'Ctrl+B');
-  assert.equal(shortcutMap.get('ecu-log-start'), 'F9');
-  assert.equal(shortcutMap.get('help-shortcuts'), 'F1');
+  const buildShortcutMap = (mac?: boolean) =>
+    new Map(collectShortcuts(buildDefaultMenuTree({}, {}, mac)).map((s) => [s.id, s.shortcut]));
+
+  const winShortcuts = buildShortcutMap(false);
+  const macShortcuts = buildShortcutMap(true);
+  const hostShortcuts = buildShortcutMap();
+  const hostIsMac = isMacOS();
+
+  for (const [id, canonical] of expectedShortcuts) {
+    assert.equal(winShortcuts.get(id), canonical, `Win/Linux shortcut mismatch for ${id}`);
+    assert.equal(
+      macShortcuts.get(id),
+      formatShortcutCombo(canonical, true),
+      `macOS shortcut mismatch for ${id}`
+    );
+    assert.equal(
+      hostShortcuts.get(id),
+      formatShortcutCombo(canonical, hostIsMac),
+      `Host OS shortcut mismatch for ${id}`
+    );
+  }
 });
 
 test('KiviMenuBar: reflects dynamic state (checked radios/checkboxes and disabled items)', () => {
