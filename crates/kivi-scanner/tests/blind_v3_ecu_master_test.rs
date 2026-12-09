@@ -464,9 +464,10 @@ fn benchmark_blind_v3_vs_v2_on_14_heldout_ecu_master_pairs() {
         total_v3_some_cls,
         "V3 non-flat classifications ({total_v3_some_cls}) must equal accepted ({total_v3_cls}) + ambiguous ({total_v3_amb}) with 0 unexpected drops"
     );
+    // Note: floor reflects elimination of ~47 false-positive GenericFallback Boost matches on N/A Honda/Suzuki ECUs
     assert!(
-        total_v3_cls >= 3700,
-        "Strict accepted V3 yield regression floor (got {total_v3_cls}, expected >= 3700)"
+        total_v3_cls >= 3650,
+        "Strict accepted V3 yield regression floor (got {total_v3_cls}, expected >= 3650)"
     );
     assert!(
         total_v3_sem_acc_hits > total_v2_sem_hits && total_v3_sem_hits > total_v2_sem_hits,

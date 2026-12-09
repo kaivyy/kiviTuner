@@ -22,7 +22,14 @@ import {
   findMatchingWorkspaceMap,
   matchBlindCandidateToDefinitions,
 } from '../../../lib/blindDefinitionMatch';
-import { blindTableToMapDef, type ClassifiedBlindEntry } from '../calibrationWorkbenchController';
+import {
+  blindTableToMapDef,
+  filterCleanBlindEntriesForWorkspace,
+  formatBlindFallbackName,
+  formatBlindHexAddress,
+  isGenericFallbackEntry,
+  type ClassifiedBlindEntry,
+} from '../calibrationWorkbenchController';
 
 export interface BlindScanTabProps {
   busy: boolean;
@@ -113,14 +120,23 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   const shownResults = blindResults.slice(0, visibleLimit);
   const seenRowKeys = new Map<string, number>();
   const hasFullProjectAction = Boolean(blindV3Report && onLoadFullProject);
+  const relationships = blindV3Report?.core.relationships;
+  const cleanResults = React.useMemo(
+    () => filterCleanBlindEntriesForWorkspace(blindResults, relationships),
+    [blindResults, relationships]
+  );
 
   const handleLoadFull = onLoadFullProject;
   const handleAddAll = () => {
+    if (isReportRevisionStale) {
+      onInfo('ROM changed after this scan completed. Run Auto-Scan V3 again before importing maps.');
+      return;
+    }
     onAddMaps(
-      blindResults.map((entry, i) => blindTableToMapDef(entry, i)),
+      cleanResults.map((entry, i) => blindTableToMapDef(entry, i)),
       true
     );
-    onInfo(`Reconciled ${blindResults.length} auto-detected map(s) into Map Explorer.`);
+    onInfo(`Reconciled ${cleanResults.length} clean auto-detected map(s) into Map Explorer.`);
   };
 
   const renderCandidateSections = () =>
@@ -137,7 +153,13 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
           ? 'f32'
           : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
       const dimKind = t.is_curve || t.rows <= 1 ? '1D' : '2D';
-      const addrHex = t.address.toString(16).toUpperCase();
+      const addrHex = formatBlindHexAddress(t.address);
+      const isGenericSuspected = isGenericFallbackEntry(entry.classification);
+      const fallbackDisplayName =
+        entry.normalized_label?.normalized_display_name?.trim() ||
+        (!/^(Table|Curve|Map)[\s_@0-9x]/i.test(t.label)
+          ? t.label
+          : formatBlindFallbackName(t, dtypeStr.toUpperCase()));
       const axisHint =
         t.x_axis?.suggested_unit || t.y_axis?.suggested_unit
           ? ` | ${[
@@ -174,6 +196,10 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
         }
         if (existingWsMap && !defMatch) {
           onSelectMap(existingWsMap.id);
+          return;
+        }
+        if (isReportRevisionStale) {
+          onInfo('ROM changed after this scan completed. Run Auto-Scan V3 again before adding maps.');
           return;
         }
         const m = blindTableToMapDef(entry, idx);
@@ -221,10 +247,17 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
               <span className="rounded border border-kiviWarn/40 bg-kiviWarn/15 px-1.5 py-0.5 text-[10px] text-kiviWarn">
                 {entry.classification.role_name}
               </span>
-              <span className="text-kiviMuted">({entry.classification.unit})</span>
+              {isGenericSuspected && (
+                <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
+                  Suspected
+                </span>
+              )}
+              {entry.classification.unit && (
+                <span className="text-kiviMuted">({entry.classification.unit})</span>
+              )}
             </div>
           ) : (
-            <span className="break-words text-kiviMuted">{t.label}</span>
+            <span className="break-words text-kiviMuted">{fallbackDisplayName}</span>
           )}
           {!compactMode && effectiveConfirmation && (
             <div className="mt-1">
@@ -237,6 +270,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
           <div className="mt-1">
             <BlindCandidateMetaRow
               canonicalKey={entry.canonical_identity?.canonical_key}
+              relationships={relationships}
               isColumnMajor={
                 entry.canonical_identity?.is_column_major ??
                 entry.structure_diagnostics?.is_column_major
@@ -287,8 +321,13 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
           >
             <button
               type="button"
+              disabled={
+                isReportRevisionStale &&
+                !(defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) &&
+                !existingWsMap
+              }
               onClick={handlePrimaryAction}
-              className={`inline-flex w-full min-w-0 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviBorder/70 bg-kiviElevated px-2 text-[10px] font-medium text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent ${
+              className={`inline-flex w-full min-w-0 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviBorder/70 bg-kiviElevated px-2 text-[10px] font-medium text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50 ${
                 compactMode ? 'h-7' : 'h-[26px]'
               }`}
             >
@@ -468,21 +507,22 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
               {hasFullProjectAction && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isReportRevisionStale}
                   onClick={handleLoadFull}
-                  title={`Load Full Project (${blindResults.length} + Lim/DTC)`}
+                  title={`Load Full Project (${cleanResults.length} + Lim/DTC)`}
                   className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center rounded border border-kiviAccent/50 bg-kiviAccent/20 px-2 font-medium text-kiviAccent hover:bg-kiviAccent/30 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  <span className="truncate">Load Full Project ({blindResults.length} + Lim/DTC)</span>
+                  <span className="truncate">Load Full Project ({cleanResults.length} + Lim/DTC)</span>
                 </button>
               )}
               <button
                 type="button"
+                disabled={busy || isReportRevisionStale || cleanResults.length === 0}
                 onClick={handleAddAll}
-                title={`Add All (${blindResults.length})`}
-                className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 font-medium text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                title={`Add All (${cleanResults.length})`}
+                className="inline-flex h-7 w-full min-w-0 cursor-pointer items-center justify-center rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2 font-medium text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
               >
-                <span className="truncate">Add All ({blindResults.length})</span>
+                <span className="truncate">Add All ({cleanResults.length})</span>
               </button>
             </div>
           )}
@@ -523,19 +563,20 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
               {hasFullProjectAction && (
                 <button
                   type="button"
-                  disabled={busy}
+                  disabled={busy || isReportRevisionStale}
                   onClick={handleLoadFull}
                   className="inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviAccent/50 bg-kiviAccent/20 px-2.5 font-medium text-kiviAccent hover:bg-kiviAccent/30 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Load Full Project ({blindResults.length} + Lim/DTC)
+                  Load Full Project ({cleanResults.length} + Lim/DTC)
                 </button>
               )}
               <button
                 type="button"
+                disabled={busy || isReportRevisionStale || cleanResults.length === 0}
                 onClick={handleAddAll}
-                className="inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 font-medium text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent"
+                className="inline-flex h-7 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviAccent/40 bg-kiviAccent/15 px-2.5 font-medium text-kiviAccent hover:bg-kiviAccent/25 focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Add All ({blindResults.length})
+                Add All ({cleanResults.length})
               </button>
             </div>
           )}

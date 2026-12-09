@@ -8,6 +8,7 @@ import type {
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import type { RightDockPanel } from '../components/workspace/rightDockModel';
 import { formatShortcutCombo } from '../lib/keyboardPlatform';
+import type { NativeFilesSelectedPayload } from '../lib/nativeMenuBridge';
 import {
   bridgeSaveBinFile,
   type RomDocumentSummary,
@@ -557,6 +558,25 @@ export function useAppDocumentActions({
     }
   };
 
+  const applyImportedJsonMapsText = useCallback(
+    (fileName: string, text: string) => {
+      const parsed = JSON.parse(text) as unknown;
+      const incoming = extractKiviJsonMaps(parsed);
+      if (incoming.length === 0) {
+        notify('No map definitions found in JSON file.');
+        return;
+      }
+      const resolved = addMaps(incoming);
+      const target = resolved[0] ?? incoming[0];
+      if (target) {
+        selectMap(target.id);
+        syncMapTab(target, 'map-table');
+      }
+      notify(`Imported ${incoming.length} definition(s) from ${fileName}`);
+    },
+    [addMaps, notify, selectMap, syncMapTab]
+  );
+
   const handleImportDefFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -573,19 +593,7 @@ export function useAppDocumentActions({
       if (file.name.toLowerCase().endsWith('.xml')) {
         await handleRunSmartImportBatch([{ file_name: file.name, bytes }]);
       } else {
-        const parsed = JSON.parse(text) as unknown;
-        const incoming = extractKiviJsonMaps(parsed);
-        if (incoming.length === 0) {
-          notify('No map definitions found in JSON file.');
-          return;
-        }
-        const resolved = addMaps(incoming);
-        const target = resolved[0] ?? incoming[0];
-        if (target) {
-          selectMap(target.id);
-          syncMapTab(target, 'map-table');
-        }
-        notify(`Imported ${incoming.length} definition(s) from ${file.name}`);
+        applyImportedJsonMapsText(file.name, text);
       }
     } catch (err) {
       if (loadSeq === defLoadSeqRef.current) {
@@ -596,6 +604,61 @@ export function useAppDocumentActions({
       e.target.value = '';
     }
   };
+
+  const handleNativeFilesSelected = useCallback(
+    async (payload: NativeFilesSelectedPayload) => {
+      const paths = payload.paths.filter((p) => typeof p === 'string' && p.length > 0);
+      if (paths.length === 0) return;
+
+      const basename = (p: string) => p.split(/[/\\]/).pop() || p;
+      const inputs: SmartImportFileInput[] = paths.map((p) => ({
+        file_name: basename(p),
+        path: p,
+      }));
+
+      try {
+        if (payload.action === 'def.import-json') {
+          const firstName = inputs[0].file_name;
+          if (/\.(?:xdf|xml)$/i.test(firstName)) {
+            await handleRunSmartImportBatch(inputs);
+          } else if (typeof payload.text_content === 'string') {
+            applyImportedJsonMapsText(firstName, payload.text_content);
+          } else {
+            notify(`Failed to read JSON definition from ${firstName}`, 'warning');
+          }
+          return;
+        }
+
+        if (payload.action === 'file.open-rom-tab' && /\.(?:bin|ori|rom)$/i.test(inputs[0].file_name)) {
+          const docBefore = useMapStore.getState().activeDocId;
+          const revBefore = useMapStore.getState().romRevision;
+          const opened = await openRomDocumentFile(paths[0], { label: inputs[0].file_name });
+          if (!opened) return;
+          const st = useMapStore.getState();
+          if (st.activeDocId !== docBefore || st.romRevision !== revBefore) {
+            setRomFileName(inputs[0].file_name);
+          }
+          if (useWorkspaceTabsStore.getState().tabs.length === 0) {
+            handleOpenWaveformTab();
+          }
+          notify(`Opened project tab ${inputs[0].file_name}`);
+          return;
+        }
+
+        await handleRunSmartImportBatch(inputs);
+      } catch (err) {
+        notify(`Failed to open file: ${err instanceof Error ? err.message : String(err)}`, 'warning');
+      }
+    },
+    [
+      applyImportedJsonMapsText,
+      handleOpenWaveformTab,
+      handleRunSmartImportBatch,
+      notify,
+      openRomDocumentFile,
+      setRomFileName,
+    ]
+  );
 
   const assessFromStoreState = useCallback(
     (st: Pick<
@@ -1049,6 +1112,7 @@ export function useAppDocumentActions({
     handleExportKiviProject,
     handleKiviProjFileSelected,
     handleImportDefFileSelected,
+    handleNativeFilesSelected,
     executeSaveRomBytes,
     exportChecksumAssessment,
     handleSaveRom,

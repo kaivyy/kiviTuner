@@ -63,3 +63,48 @@ opt-level = 2
 
 [profile.test.package.kivi-checksum]
 opt-level = 2
+
+# ---------------------------------------------------------------------------
+# Release profile (audited for binary size + J2534/worker unwind safety)
+# ---------------------------------------------------------------------------
+# - `panic = "unwind"` is mandatory because `kivi-flashing::j2534_bridge`,
+#   `worker_pool`, and `crash_diagnostics` rely on `std::panic::catch_unwind`.
+# - `strip = "symbols"` shrinks binaries without hiding `Location` metadata
+#   used by `crash_diagnostics::install_panic_hook`.
+# - `lto = "thin"` + `codegen-units = 4` cuts dead cross-crate code cleanly
+#   while keeping compiler peak RAM bounded on CI and low-RAM hosts.
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"
+
+[profile.release.package.kivi-scanner]
+opt-level = 3
+
+[profile.release.package.kivi-core]
+opt-level = 3
+
+[profile.release.package.kivi-checksum]
+opt-level = 3
+
+[profile.release.package.kivi-physics]
+opt-level = 3
+
+[profile.release.package.kivi-defs]
+opt-level = 2
+
+[profile.release.package.kivi-diff]
+opt-level = 2
+
+[profile.release.package.kivi-formats]
+opt-level = 2
+
+[profile.release.package.kivi-win-setup]
+opt-level = "z"
+codegen-units = 1
+
+[profile.release.package.kivi-j2534-bridge]
+opt-level = "z"
+codegen-units = 1

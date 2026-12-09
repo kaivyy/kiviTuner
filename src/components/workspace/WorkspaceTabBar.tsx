@@ -117,30 +117,40 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
   }, [activeTabId, tabs.length, tabStrip.ref, tabStrip.refresh]);
 
   return (
-    <div className="shrink-0 select-none border-b border-kiviBorderSubtle bg-kiviSurface">
-      {/* Multi-ROM Document Project Strip */}
-      {romDocuments.length > 0 && (
-        <div className="flex h-[38px] shrink-0 items-center gap-1 overflow-hidden border-b border-kiviBorderSubtle bg-kiviBg/85 px-2 text-[11px]">
-          <span className="mr-1 shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
-            ROMs
-          </span>
-          {romStrip.hasOverflow && (
-            <button
-              type="button"
-              aria-label="Scroll ROM tabs left"
-              disabled={!romStrip.canLeft}
-              onClick={() => romStrip.scrollByDelta(-160)}
-              className="flex h-6 w-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-kiviMuted transition-colors hover:text-kiviInk active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <div
-            ref={romStrip.ref}
-            onScroll={romStrip.refresh}
-            className="kivi-tab-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
+    <div className="shrink-0 select-none bg-kiviSurface">
+      {/* Multi-ROM Document Project Strip (always visible so macOS/desktop users retain direct DOM access) */}
+      <div
+        data-testid="workspace-rom-strip"
+        className="flex h-[38px] shrink-0 items-center gap-1 overflow-hidden bg-kiviSurface px-2 text-[11px]"
+      >
+        <span className="mr-1 shrink-0 whitespace-nowrap text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
+          ROMs
+        </span>
+        {romStrip.hasOverflow && (
+          <button
+            type="button"
+            aria-label="Scroll ROM tabs left"
+            disabled={!romStrip.canLeft}
+            onClick={() => romStrip.scrollByDelta(-160)}
+            className="flex h-6 w-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-kiviMuted transition-colors hover:text-kiviInk active:scale-95 disabled:pointer-events-none disabled:opacity-25"
           >
-            {romDocuments.map((doc) => {
+            <ChevronLeft className="h-3.5 w-3.5" />
+          </button>
+        )}
+        <div
+          ref={romStrip.ref}
+          onScroll={romStrip.refresh}
+          className="kivi-tab-scrollbar flex h-full min-w-0 flex-1 items-center gap-1 overflow-x-auto overflow-y-hidden"
+        >
+          {romDocuments.length === 0 ? (
+            <span
+              data-testid="multi-rom-empty-hint"
+              className="shrink-0 whitespace-nowrap px-1.5 text-[11px] text-kiviMuted"
+            >
+              No ROM loaded
+            </span>
+          ) : (
+            romDocuments.map((doc) => {
               const isActive = activeDocId ? doc.id === activeDocId : doc.is_active;
               return (
                 <div
@@ -185,30 +195,31 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                   )}
                 </div>
               );
-            })}
-            <button
-              type="button"
-              onClick={onOpenRomDocument}
-              className="ml-1 flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviBorder/70 px-1.5 text-[11px] text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk"
-              title="Open another BIN/ROM tab side-by-side"
-            >
-              <Plus className="h-3 w-3 shrink-0" />
-              <span>Open ROM</span>
-            </button>
-          </div>
-          {romStrip.hasOverflow && (
-            <button
-              type="button"
-              aria-label="Scroll ROM tabs right"
-              disabled={!romStrip.canRight}
-              onClick={() => romStrip.scrollByDelta(160)}
-              className="flex h-6 w-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-kiviMuted transition-colors hover:text-kiviInk active:scale-95 disabled:pointer-events-none disabled:opacity-25"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+            })
           )}
+          <button
+            type="button"
+            data-testid="multi-rom-open-btn"
+            onClick={onOpenRomDocument}
+            className="ml-1 flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md border border-kiviBorder/70 px-1.5 text-[11px] text-kiviSecondary hover:border-kiviBorderStrong hover:bg-kiviElevated hover:text-kiviInk"
+            title={`Open BIN/ROM tab (${formatShortcutCombo('Ctrl+T')})`}
+          >
+            <Plus className="h-3 w-3 shrink-0" />
+            <span>Open ROM</span>
+          </button>
         </div>
-      )}
+        {romStrip.hasOverflow && (
+          <button
+            type="button"
+            aria-label="Scroll ROM tabs right"
+            disabled={!romStrip.canRight}
+            onClick={() => romStrip.scrollByDelta(160)}
+            className="flex h-6 w-5 shrink-0 items-center justify-center rounded border-0 bg-transparent text-kiviMuted transition-colors hover:text-kiviInk active:scale-95 disabled:pointer-events-none disabled:opacity-25"
+          >
+            <ChevronRight className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
 
       {/* Workspace Editor Tabs Bar */}
       <div

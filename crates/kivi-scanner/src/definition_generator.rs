@@ -560,9 +560,10 @@ fn build_semantic_hypothesis(
         };
     };
 
-    let has_conflict = cls.status == ClassificationStatus::Conflict || !cls.conflicts.is_empty();
+    let has_conflict = cls.status == ClassificationStatus::Conflict
+        || (cls.status != ClassificationStatus::Ambiguous && !cls.conflicts.is_empty());
     let is_ambiguous =
-        cls.status == ClassificationStatus::Ambiguous || cls.competing_rule_ids.len() > 1;
+        cls.status == ClassificationStatus::Ambiguous || (!has_conflict && cls.competing_rule_ids.len() > 1);
     let accepted = is_accepted_classification(cls);
 
     let category = if accepted && !has_conflict && !is_ambiguous {
@@ -695,8 +696,19 @@ fn entry_to_draft_map_def(
         t.major_stride_bits,
         t.minor_stride_bits,
     );
+    let is_generic_fallback = entry.classification.as_ref().is_some_and(|c| {
+        is_accepted_classification(c) && c.specificity_tier == crate::map_classifier::SpecificityTier::GenericFallback
+    });
     let folder = if semantic.category == "Unknown / Unclassified" {
-        "Auto-Detected / Unknown / Unclassified".to_string()
+        if semantic.has_conflict {
+            "Auto-Detected / Unknown / Unclassified".to_string()
+        } else if t.is_curve || t.rows <= 1 {
+            "Auto-Detected / Unclassified / 1D Curves".to_string()
+        } else {
+            "Auto-Detected / Unclassified / 2D Tables".to_string()
+        }
+    } else if is_generic_fallback && !semantic.has_conflict && !semantic.is_ambiguous {
+        format!("Auto-Detected / Suspected / {}", semantic.category)
     } else {
         format!("Auto-Detected / {}", semantic.category)
     };

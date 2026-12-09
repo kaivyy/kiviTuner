@@ -13,7 +13,9 @@ test('toggleRightDockPanel opens, swaps without overlap, and closes cleanly', ()
   assert.equal(toggleRightDockPanel('inspector', 'inspector'), null);
 });
 
-test('resolveRightDockAnimState distinguishes initial slide-in, direct swap, and closing slide-out', () => {
+test('resolveRightDockAnimState distinguishes entering, open, direct swap, and closing', () => {
+  assert.equal(resolveRightDockAnimState('entering', false), 'entering');
+  assert.equal(resolveRightDockAnimState('entering', true), 'entering');
   assert.equal(resolveRightDockAnimState('open', false), 'open');
   assert.equal(resolveRightDockAnimState('open', true), 'swap');
   assert.equal(resolveRightDockAnimState('closing', false), 'closing');

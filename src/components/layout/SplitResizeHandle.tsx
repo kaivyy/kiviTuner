@@ -10,6 +10,7 @@ export interface SplitResizeHandleProps {
   onReset?: () => void;
   onStep?: (delta: number) => void;
   collapseWarning?: boolean;
+  collapsed?: boolean;
   className?: string;
 }
 
@@ -27,6 +28,7 @@ export const SplitResizeHandle: React.FC<SplitResizeHandleProps> = ({
   onReset,
   onStep,
   collapseWarning = false,
+  collapsed = false,
   className = '',
 }) => {
   const [dragging, setDragging] = useState(false);
@@ -161,7 +163,13 @@ export const SplitResizeHandle: React.FC<SplitResizeHandleProps> = ({
       onKeyDown={handleKeyDown}
       title="Drag to resize (double-click to reset)"
       className={`group relative z-20 flex shrink-0 touch-none select-none items-center justify-center focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-kiviAccent ${
-        isVertical ? 'w-1.5 cursor-col-resize' : 'h-1.5 w-full cursor-row-resize'
+        isVertical
+          ? collapsed
+            ? 'pointer-events-none w-0 cursor-default overflow-hidden opacity-0 transition-[width,opacity] duration-150 ease-out'
+            : 'w-1.5 cursor-col-resize transition-[width,opacity] duration-150 ease-out'
+          : collapsed
+            ? 'pointer-events-none h-0 w-full cursor-default overflow-hidden opacity-0 transition-[height,opacity] duration-150 ease-out'
+            : 'h-1.5 w-full cursor-row-resize transition-[height,opacity] duration-150 ease-out'
       } ${className}`}
     >
       <div

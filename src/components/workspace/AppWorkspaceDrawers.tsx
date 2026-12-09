@@ -290,12 +290,13 @@ export const AppLeftDrawers: React.FC<AppLeftDrawersProps> = React.memo(({
           />
         )}
 
-        {showMapTree && mapTreePresence.state !== 'closing' && (
+        {mapTreePresence.mounted && (
           <SplitResizeHandle
             orientation="vertical"
             ariaLabel="Resize Map Explorer sidebar"
             testId="resize-handle-explorer"
             className="hidden lg:flex"
+            collapsed={!showMapTree || mapTreePresence.state === 'closing'}
             collapseWarning={explorerCollapsePreview}
             onDragStart={() => {
               const row = workspaceRowRef.current;
@@ -521,12 +522,13 @@ export const AppRightDrawers: React.FC<AppRightDrawersProps> = React.memo(({
 
   return (
   <>
-        {activeRightPanel !== null && rightDockAnimState !== 'closing' && (
+        {rightDockPresence.mounted && (
           <SplitResizeHandle
             orientation="vertical"
             ariaLabel="Resize right dock panel"
             testId="resize-handle-right-dock"
             className="hidden lg:flex"
+            collapsed={activeRightPanel === null || rightDockAnimState === 'closing'}
             collapseWarning={rightDockCollapsePreview}
             onDragStart={() => {
               const row = workspaceRowRef.current;

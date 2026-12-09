@@ -285,6 +285,7 @@ struct KpCursor<'a> {
     buf: &'a [u8],
     pos: usize,
     layout: KpLayout,
+    ext_v3: bool,
 }
 
 impl<'a> KpCursor<'a> {
@@ -656,6 +657,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
         buf: data,
         pos: 0,
         layout: KpLayout::V1,
+        ext_v3: false,
     };
     let signature = c.str_latin9()?;
     let header_id = c.i32()?;
@@ -744,6 +746,7 @@ pub fn parse_kp_binary(data: &[u8]) -> Result<KpBinaryFile, String> {
             buf: &intern,
             pos: 0,
             layout: KpLayout::V2,
+            ext_v3: false,
         };
         let _intern_flag = ic.u8()?;
         let n = ic.count()?;
@@ -817,7 +820,7 @@ fn read_axis_v3(c: &mut KpCursor<'_>) -> Result<KpBinaryAxis, String> {
     let addr = c.u32()?;
     let raw_elem_type = c.i32()?;
     let width = c.i32()?;
-    let _ = c.take(8 + 10)?;
+    let _ = c.take(if c.ext_v3 { 22 } else { 18 })?;
     let precision = c.i32()?;
     let signed = c.bool_u8()?;
     let val_bytes = c.count()?;
@@ -882,10 +885,10 @@ fn read_map_v3(c: &mut KpCursor<'_>, index: usize) -> Result<KpBinaryMap, String
     let _ = c.take(16 + 16)?;
     let x = read_axis_v3(c)?;
     let _y_hdr = c.str_latin9_v3()?;
-    let _ = c.take(8)?;
+    let _ = c.take(if c.ext_v3 { 24 } else { 8 })?;
     let y = read_axis_v3(c)?;
     let _z_post = c.str_latin9_v3()?;
-    let _ = c.take(85 + 71)?;
+    let _ = c.take(if c.ext_v3 { 176 } else { 156 })?;
 
     let name = if raw_name.trim().is_empty() {
         id.clone()
@@ -936,6 +939,7 @@ fn parse_kp_folders_v3(data: &[u8]) -> Vec<KpFolder> {
         buf: &data[tail_start..],
         pos: 0,
         layout: KpLayout::V3,
+        ext_v3: false,
     };
     let Ok(_) = c.take(12) else {
         return Vec::new();
@@ -969,6 +973,7 @@ fn parse_kp_binary_v3(data: &[u8], signature: String, header_id: i32) -> Result<
         buf: &intern,
         pos: 0,
         layout: KpLayout::V3,
+        ext_v3: header_id >= 0x300,
     };
     let _flag0 = ic.u8()?;
     let n = ic.count()?;

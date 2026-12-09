@@ -5,9 +5,13 @@
 //! [`kivi_defs::xdf_export::export_xdf_definitions`].
 
 use crate::blind_automap::BlindAxis;
-use crate::blind_v3::{BlindV3Limiter, BlindV3TableEntry};
+use crate::blind_v3::{BlindAutoCoreReport, BlindV3Limiter, BlindV3TableEntry};
 use crate::dtc_table_scan::DtcTableCandidate;
+use crate::map_classifier::{ClassificationStatus, SpecificityTier};
+use crate::map_confirmation::MapConfirmationOutcome;
+use crate::map_identity::{normalize_category_name, MapRelationshipKind};
 use kivi_core::types::{DType, Endian};
+use std::collections::{HashMap, HashSet};
 use kivi_defs::model::{
     AxisDef, AxisProvenance, AxisSource, ConstantDef, Definitions, FlagDef, MapDef, MapKind,
     Scaling, XdfChecksumDef,
@@ -249,6 +253,11 @@ fn blind_axis_to_def(ax: &BlindAxis) -> AxisDef {
     } else {
         ax.suggested_equation.clone()
     };
+    let values = if ax.suggested_values.len() == ax.points {
+        ax.suggested_values.clone()
+    } else {
+        ax.values.clone()
+    };
     AxisDef {
         address: ax.address,
         length: ax.points.max(1),
@@ -259,7 +268,7 @@ fn blind_axis_to_def(ax: &BlindAxis) -> AxisDef {
             unit: ax.suggested_unit.clone(),
             decimals: ax.suggested_decimals,
         },
-        values: ax.values.clone(),
+        values,
         raw_values: ax.values.clone(),
         source: AxisSource::External,
         provenance: kivi_defs::model::AxisProvenance::Inferred,
@@ -271,129 +280,141 @@ fn blind_axis_to_def(ax: &BlindAxis) -> AxisDef {
     }
 }
 
-/// Converts Blind Auto V3 discovery artifacts into unified [`Definitions`]
-/// for direct workspace insertion or XDF serialization.
-pub fn blind_v3_to_definitions(
-    title_header: &str,
-    entries: &[BlindV3TableEntry],
-    limiters: &[BlindV3Limiter],
-    dtc_tables: &[DtcTableCandidate],
-    checksums: &[BlindXdfExportChecksum],
-) -> Definitions {
-    let mut defs = Definitions::default();
-    defs.header.title = title_header.to_string();
-    defs.header.author = "kiviTuner Blind Auto V3".to_string();
+fn blind_entry_to_map_def(idx: usize, entry: &BlindV3TableEntry) -> MapDef {
+    let t = &entry.table;
+    let dtype = blind_table_dtype(t.cell_bits, t.is_signed, t.is_float);
+    let endian = if t.little_endian {
+        Endian::Little
+    } else {
+        Endian::Big
+    };
+    let is_column_major = entry
+        .canonical_identity
+        .as_ref()
+        .map(|c| c.is_column_major)
+        .or_else(|| entry.structure_diagnostics.as_ref().map(|d| d.is_column_major))
+        .unwrap_or(false);
+    let addr_hex = format!("0x{:06X}", t.address);
 
-    for (idx, entry) in entries.iter().enumerate() {
-        let t = &entry.table;
-        let dtype = blind_table_dtype(t.cell_bits, t.is_signed, t.is_float);
-        let endian = if t.little_endian {
-            Endian::Little
+    let (name, category, scaling) = if let Some(cls) = entry.classification.as_ref().filter(|c| {
+        crate::map_classifier::is_accepted_classification(c) && c.category != "Unused & Flat"
+    }) {
+        let clean_role: std::borrow::Cow<'_, str> = if cls.role_name.contains("  ") {
+            std::borrow::Cow::Owned(cls.role_name.split_whitespace().collect::<Vec<_>>().join(" "))
         } else {
-            Endian::Big
+            std::borrow::Cow::Borrowed(cls.role_name.trim())
         };
-        let is_column_major = entry
-            .canonical_identity
+        let display_name = entry
+            .normalized_label
             .as_ref()
-            .map(|c| c.is_column_major)
-            .or_else(|| entry.structure_diagnostics.as_ref().map(|d| d.is_column_major))
-            .unwrap_or(false);
-        let addr_hex = format!("0x{:06X}", t.address);
-
-        let (name, category, scaling) = if let Some(cls) =
-            entry.classification.as_ref().filter(|c| {
-                crate::map_classifier::is_accepted_classification(c)
-                    && c.category != "Unused & Flat"
-            }) {
-            let folder_cat = entry
+            .filter(|l| l.user_reviewed_label.is_some())
+            .map(|l| l.normalized_display_name.clone())
+            .unwrap_or_else(|| format!("{clean_role} ({addr_hex})"));
+        let folder_cat = if cls.specificity_tier == SpecificityTier::GenericFallback {
+            let norm = normalize_category_name(&cls.category);
+            if norm == "Unknown / Unclassified" {
+                "Auto-Detected / Unknown".to_string()
+            } else {
+                format!("Auto-Detected / Suspected / {norm}")
+            }
+        } else {
+            entry
                 .normalized_label
                 .as_ref()
                 .map(|l| l.folder_group.clone())
                 .unwrap_or_else(|| {
-                    let c = cls.category.trim();
-                    if c.is_empty() {
+                    let norm = normalize_category_name(&cls.category);
+                    if norm == "Unknown / Unclassified" {
                         "Auto-Detected / Unknown".to_string()
-                    } else if c.starts_with("Auto-Detected") {
-                        c.to_string()
                     } else {
-                        format!("Auto-Detected / {c}")
+                        format!("Auto-Detected / {norm}")
                     }
-                });
-            (
-                format!("{} ({addr_hex})", cls.role_name),
-                folder_cat,
-                Scaling {
-                    equation: if cls.equation.trim().is_empty() {
-                        "X".to_string()
-                    } else {
-                        cls.equation.clone()
-                    },
-                    unit: cls.unit.clone(),
-                    decimals: cls.decimals,
-                },
-            )
-        } else {
-            let eq = if t.suggested_scaling.equation.trim().is_empty() {
-                "X".to_string()
-            } else {
-                t.suggested_scaling.equation.clone()
-            };
-            let cat = if t.is_flat {
-                "Auto-Detected / Unused & Flat".to_string()
-            } else if let Some(nl) = entry.normalized_label.as_ref() {
-                nl.folder_group.clone()
-            } else if t.is_curve || t.rows <= 1 {
-                "Auto-Detected / 1D Curves".to_string()
-            } else {
-                "Auto-Detected / 2D Tables".to_string()
-            };
-            (
-                t.label.clone(),
-                cat,
-                Scaling {
-                    equation: eq,
-                    unit: t.suggested_scaling.unit.clone(),
-                    decimals: t.suggested_scaling.decimals,
-                },
-            )
+                })
         };
+        (
+            display_name,
+            folder_cat,
+            Scaling {
+                equation: if cls.equation.trim().is_empty() {
+                    "X".to_string()
+                } else {
+                    cls.equation.clone()
+                },
+                unit: cls.unit.clone(),
+                decimals: cls.decimals,
+            },
+        )
+    } else {
+        let eq = if t.suggested_scaling.equation.trim().is_empty() {
+            "X".to_string()
+        } else {
+            t.suggested_scaling.equation.clone()
+        };
+        let cat = if t.is_flat {
+            "Auto-Detected / Unused & Flat".to_string()
+        } else if t.is_curve || t.rows <= 1 {
+            "Auto-Detected / Unclassified / 1D Curves".to_string()
+        } else {
+            "Auto-Detected / Unclassified / 2D Tables".to_string()
+        };
+        let fallback_name = entry
+            .normalized_label
+            .as_ref()
+            .filter(|l| !l.normalized_display_name.is_empty())
+            .map(|l| l.normalized_display_name.clone())
+            .unwrap_or_else(|| t.label.clone());
+        (
+            fallback_name,
+            cat,
+            Scaling {
+                equation: eq,
+                unit: t.suggested_scaling.unit.clone(),
+                decimals: t.suggested_scaling.decimals,
+            },
+        )
+    };
 
-        let stable_id = crate::map_identity::canonical_workspace_map_id(
-            t.address,
-            t.rows.max(1),
-            t.cols.max(1),
-            t.cell_bits,
-            t.is_signed,
-            t.is_float,
-            t.little_endian,
-            is_column_major,
-            t.major_stride_bits,
-            t.minor_stride_bits,
-        );
+    let stable_id = crate::map_identity::canonical_workspace_map_id(
+        t.address,
+        t.rows.max(1),
+        t.cols.max(1),
+        t.cell_bits,
+        t.is_signed,
+        t.is_float,
+        t.little_endian,
+        is_column_major,
+        t.major_stride_bits,
+        t.minor_stride_bits,
+    );
 
-        defs.maps.push(MapDef {
-            id: stable_id,
-            name,
-            category,
-            address: t.address,
-            rows: t.rows.max(1),
-            cols: t.cols.max(1),
-            dtype,
-            endian,
-            column_major: is_column_major,
-            major_stride_bits: t.major_stride_bits,
-            minor_stride_bits: t.minor_stride_bits,
-            scaling,
-            x_axis: t.x_axis.as_ref().map(blind_axis_to_def),
-            y_axis: t.y_axis.as_ref().map(blind_axis_to_def),
-            description: format!("Blind Auto V3 proposal [{}]", t.detector_source),
-            unique_id: Some(format!("0x{:X}", 0x100 + idx)),
-            kind: MapKind::Table,
-            origin: Some("blind_v3".to_string()),
-            ..Default::default()
-        });
+    MapDef {
+        id: stable_id,
+        name,
+        category,
+        address: t.address,
+        rows: t.rows.max(1),
+        cols: t.cols.max(1),
+        dtype,
+        endian,
+        column_major: is_column_major,
+        major_stride_bits: t.major_stride_bits,
+        minor_stride_bits: t.minor_stride_bits,
+        scaling,
+        x_axis: t.x_axis.as_ref().map(blind_axis_to_def),
+        y_axis: t.y_axis.as_ref().map(blind_axis_to_def),
+        description: format!("Blind Auto V3 proposal [{}]", t.detector_source),
+        unique_id: Some(format!("0x{:X}", 0x100 + idx)),
+        kind: MapKind::Table,
+        origin: Some("blind_v3".to_string()),
+        ..Default::default()
     }
+}
 
+fn append_limiters_and_checksums(
+    defs: &mut Definitions,
+    limiters: &[&BlindV3Limiter],
+    checksums: &[BlindXdfExportChecksum],
+) {
     for (idx, lim) in limiters.iter().enumerate() {
         let factor = if lim.raw_value > 0 && lim.converted_rpm.is_finite() {
             lim.converted_rpm / (lim.raw_value as f64)
@@ -424,6 +445,42 @@ pub fn blind_v3_to_definitions(
         });
     }
 
+    for (idx, cs) in checksums.iter().enumerate() {
+        defs.checksums.push(XdfChecksumDef {
+            id: format!("0x{:X}", 0x2000 + idx),
+            name: cs.name.clone(),
+            start_address: cs.start_address,
+            end_address: cs.end_address,
+            store_address: cs.store_address,
+            data_bits: cs.data_bits.max(8),
+            sum_bits: cs.sum_bits.max(8),
+            little_endian: cs.little_endian,
+            calculation_method: cs.calculation_method.clone(),
+            plugin_module_id: None,
+            filename: None,
+        });
+    }
+}
+
+/// Converts Blind Auto V3 discovery artifacts into unified [`Definitions`]
+/// for direct workspace insertion or XDF serialization.
+pub fn blind_v3_to_definitions(
+    title_header: &str,
+    entries: &[BlindV3TableEntry],
+    limiters: &[BlindV3Limiter],
+    dtc_tables: &[DtcTableCandidate],
+    checksums: &[BlindXdfExportChecksum],
+) -> Definitions {
+    let mut defs = Definitions::default();
+    defs.header.title = title_header.to_string();
+    defs.header.author = "kiviTuner Blind Auto V3".to_string();
+
+    defs.maps
+        .extend(entries.iter().enumerate().map(|(idx, e)| blind_entry_to_map_def(idx, e)));
+
+    let lim_refs: Vec<&BlindV3Limiter> = limiters.iter().collect();
+    append_limiters_and_checksums(&mut defs, &lim_refs, checksums);
+
     let mut flag_idx = 0usize;
     for tbl in dtc_tables {
         let Some(sw_off) = tbl.switch_table_offset else {
@@ -447,20 +504,172 @@ pub fn blind_v3_to_definitions(
         }
     }
 
-    for (idx, cs) in checksums.iter().enumerate() {
-        defs.checksums.push(XdfChecksumDef {
-            id: format!("0x{:X}", 0x2000 + idx),
-            name: cs.name.clone(),
-            start_address: cs.start_address,
-            end_address: cs.end_address,
-            store_address: cs.store_address,
-            data_bits: cs.data_bits.max(8),
-            sum_bits: cs.sum_bits.max(8),
-            little_endian: cs.little_endian,
-            calculation_method: cs.calculation_method.clone(),
-            plugin_module_id: None,
-            filename: None,
+    defs
+}
+
+fn entry_rank_key(idx: usize, e: &BlindV3TableEntry) -> (u8, u8, usize, u64, usize) {
+    let not_generic = e
+        .classification
+        .as_ref()
+        .is_some_and(|c| c.specificity_tier != SpecificityTier::GenericFallback) as u8;
+    let accepted = e
+        .classification
+        .as_ref()
+        .is_some_and(crate::map_classifier::is_accepted_classification) as u8;
+    let cells = e.table.rows.saturating_mul(e.table.cols);
+    let q = (e.table.quality_score.max(0.0) * 1000.0) as u64;
+    (not_generic, accepted, cells, q, usize::MAX - idx)
+}
+
+/// Converts a Blind Auto V3 report into a noise-filtered workspace [`Definitions`] pack:
+/// drops contradicted/bitfield/overlapping duplicates and summarizes DTC switch banks
+/// so Map Explorer stays lean and responsive.
+pub fn blind_v3_core_to_workspace_definitions(
+    title_header: &str,
+    core: &BlindAutoCoreReport,
+    checksums: &[BlindXdfExportChecksum],
+) -> Definitions {
+    let mut defs = Definitions::default();
+    defs.header.title = title_header.to_string();
+    defs.header.author = "kiviTuner Blind Auto V3".to_string();
+
+    let mut rank_by_key: HashMap<&str, (u8, u8, usize, u64, usize)> =
+        HashMap::with_capacity(core.tables.len());
+    for (idx, e) in core.tables.iter().enumerate() {
+        if let Some(ref cid) = e.canonical_identity {
+            rank_by_key.insert(cid.canonical_key.as_str(), entry_rank_key(idx, e));
+        }
+    }
+    let mut suppressed: HashSet<&str> = HashSet::new();
+    for rel in &core.relationships {
+        if !matches!(
+            rel.relationship,
+            MapRelationshipKind::ExactDuplicate
+                | MapRelationshipKind::SameAddressDifferentLayout
+                | MapRelationshipKind::PossibleAlias
+                | MapRelationshipKind::OverlappingCandidate
+        ) {
+            continue;
+        }
+        let (Some(&ra), Some(&rb)) = (
+            rank_by_key.get(rel.left_key.as_str()),
+            rank_by_key.get(rel.right_key.as_str()),
+        ) else {
+            continue;
+        };
+        if ra >= rb {
+            suppressed.insert(rel.right_key.as_str());
+        } else {
+            suppressed.insert(rel.left_key.as_str());
+        }
+    }
+
+    let mut map_idx = 0usize;
+    for entry in &core.tables {
+        if entry.table.is_flat {
+            continue;
+        }
+        if entry
+            .canonical_identity
+            .as_ref()
+            .is_some_and(|c| suppressed.contains(c.canonical_key.as_str()))
+        {
+            continue;
+        }
+        if entry
+            .confirmation
+            .as_ref()
+            .is_some_and(|c| c.outcome == MapConfirmationOutcome::Contradicted)
+        {
+            continue;
+        }
+        if entry.classification.as_ref().is_some_and(|c| {
+            c.status == ClassificationStatus::Conflict
+                || c.rule_id == "M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD"
+        }) {
+            continue;
+        }
+        if entry
+            .structure_diagnostics
+            .as_ref()
+            .is_some_and(|d| d.packed_bitfield_suspected || d.has_high_erasure_fraction)
+        {
+            continue;
+        }
+        defs.maps.push(blind_entry_to_map_def(map_idx, entry));
+        map_idx += 1;
+    }
+
+    let mut seen_lim_addrs = HashSet::new();
+    let mut kept_limiters = Vec::new();
+    for lim in &core.limiters {
+        if !(5_000.0..=18_500.0).contains(&lim.converted_rpm) {
+            continue;
+        }
+        if seen_lim_addrs.insert(lim.address) {
+            kept_limiters.push(lim);
+            if kept_limiters.len() >= 32 {
+                break;
+            }
+        }
+    }
+    append_limiters_and_checksums(&mut defs, &kept_limiters, checksums);
+
+    let mut seen_sw_banks = HashSet::new();
+    let mut bank_count = 0usize;
+    for tbl in &core.dtc_tables {
+        let Some(sw_off) = tbl.switch_table_offset else {
+            continue;
+        };
+        if !seen_sw_banks.insert(sw_off) {
+            continue;
+        }
+        let len = tbl.entries.len().clamp(1, 64);
+        let first_code = tbl
+            .entries
+            .first()
+            .map(|e| e.formatted_code.as_str())
+            .unwrap_or("DTC");
+        let last_code = tbl
+            .entries
+            .get(len - 1)
+            .map(|e| e.formatted_code.as_str())
+            .unwrap_or(first_code);
+        defs.maps.push(MapDef {
+            id: crate::map_identity::canonical_workspace_map_id(
+                sw_off,
+                1,
+                len,
+                8,
+                false,
+                false,
+                !tbl.big_endian,
+                false,
+                0,
+                0,
+            ),
+            name: format!("DTC Switch Bank ({first_code}..{last_code}) (0x{sw_off:06X})"),
+            category: "Auto-Detected / Diagnostics & DTC".to_string(),
+            address: sw_off,
+            rows: 1,
+            cols: len,
+            dtype: DType::U8,
+            endian: if tbl.big_endian { Endian::Big } else { Endian::Little },
+            scaling: Scaling {
+                equation: "X".to_string(),
+                unit: "sw".to_string(),
+                decimals: 0,
+            },
+            description: format!("Blind V3 DTC switch array ({} entries)", tbl.entry_count),
+            unique_id: Some(format!("0x{:X}", 0xB00 + bank_count)),
+            kind: MapKind::Table,
+            origin: Some("blind_v3".to_string()),
+            ..Default::default()
         });
+        bank_count += 1;
+        if bank_count >= 16 {
+            break;
+        }
     }
 
     defs
@@ -644,5 +853,86 @@ mod tests {
         let y = parsed.maps[0].y_axis.as_ref().unwrap();
         assert_eq!(y.provenance, AxisProvenance::Virtual);
         assert!(!y.is_rom_editable());
+    }
+
+    #[test]
+    fn blind_v3_workspace_definitions_filters_noise_compacts_dtcs_and_routes_suspected() {
+        let mut rom = vec![0xFFu8; 0x8000];
+        for r in 0..8usize {
+            for c in 0..8usize {
+                let v = (1000 + r * 90 + c * 60) as u16;
+                let off = 0x1000 + (r * 8 + c) * 2;
+                rom[off..off + 2].copy_from_slice(&v.to_le_bytes());
+            }
+        }
+        for c in 0..8usize {
+            let ax = (5632 + c * 1280) as u16;
+            let off = 0x0FF0 + c * 2;
+            rom[off..off + 2].copy_from_slice(&ax.to_le_bytes());
+        }
+
+        let mut report = crate::blind_v3::discover_blind_v3(
+            &rom,
+            &crate::blind_v3::BlindV3ScanOptions::default(),
+        );
+        if let Some(first) = report.tables.first_mut() {
+            first.table.x_axis = Some(BlindAxis {
+                address: 0x0FF0,
+                points: 8,
+                is_16bit: true,
+                little_endian: true,
+                values: (0..8).map(|i| (5632 + i * 1280) as f64).collect(),
+                suggested_name: "RPM".to_string(),
+                suggested_unit: "RPM".to_string(),
+                suggested_equation: "X/2.56".to_string(),
+                suggested_decimals: 0,
+                suggested_values: (0..8).map(|i| ((5632 + i * 1280) as f64 / 2.56).round()).collect(),
+            });
+            first.classification = Some(MapClassification {
+                rule_id: "gen_fuel".to_string(),
+                group_name: "Generic".to_string(),
+                role_name: "Suspected Fuel Map".to_string(),
+                category: "Fuel & Injection".to_string(),
+                unit: "ms".to_string(),
+                equation: "X * 0.001".to_string(),
+                factor: 0.001,
+                offset: 0.0,
+                decimals: 3,
+                is_proposal: true,
+                status: ClassificationStatus::Matched,
+                specificity_tier: SpecificityTier::GenericFallback,
+                ..Default::default()
+            });
+        }
+        report.dtc_tables.push(DtcTableCandidate {
+            code_table_offset: 0x2000,
+            big_endian: true,
+            entry_count: 16,
+            switch_table_offset: Some(0x2100),
+            entries: (0..16)
+                .map(|i| DtcCodeEntry {
+                    index: i,
+                    raw_code: 0x0420 + i as u16,
+                    formatted_code: format!("P04{:02X}", 0x20 + i),
+                    switch_value: Some(1),
+                })
+                .collect(),
+        });
+
+        let defs = blind_v3_core_to_workspace_definitions("Workspace", &report, &[]);
+        assert!(defs.flags.is_empty(), "workspace load should compact DTC flags into switch banks");
+        assert!(
+            defs.maps.iter().any(|m| m.category == "Auto-Detected / Suspected / Fuel & Injection"),
+            "GenericFallback map should keep domain under Suspected folder"
+        );
+        let bank = defs
+            .maps
+            .iter()
+            .find(|m| m.category == "Auto-Detected / Diagnostics & DTC")
+            .expect("compacted DTC switch bank");
+        assert_eq!((bank.rows, bank.cols), (1, 16));
+        let first_ax = defs.maps[0].x_axis.as_ref().unwrap();
+        assert_eq!(first_ax.values[0], 2200.0);
+        assert_eq!(first_ax.raw_values[0], 5632.0);
     }
 }

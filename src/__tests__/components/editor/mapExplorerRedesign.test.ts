@@ -217,6 +217,14 @@ test('resolveMapStatusPresentation enforces deterministic priority order', () =>
 
   const blindDraft = makeMap({ id: 'b1', name: 'Blind Draft', origin: 'blind_v3' });
   assert.strictEqual(resolveMapStatusPresentation(blindDraft).kind, 'blind_draft');
+  assert.strictEqual(
+    resolveMapStatusPresentation(blindDraft, { diagStatus: 'smooth' }).kind,
+    'blind_draft'
+  );
+  assert.strictEqual(
+    resolveMapStatusPresentation(blindDraft, { confirmationOutcome: 'confirmed_match' }).kind,
+    'verified'
+  );
 });
 
 test('filterMapsWithExplorerState stays equivalent across Simple and Advanced modes', () => {

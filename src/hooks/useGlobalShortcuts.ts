@@ -20,6 +20,7 @@ interface GlobalShortcutsOptions {
   onCommitProject?: () => void;
   onRollbackProject?: () => void;
   onCloseActiveTab?: () => void;
+  onOpenRomTab?: () => void;
   onSmartImport?: () => void;
   onToggleDatalog?: () => void;
 }
@@ -41,6 +42,7 @@ export function useGlobalShortcuts({
   onCommitProject,
   onRollbackProject,
   onCloseActiveTab,
+  onOpenRomTab,
   onSmartImport,
   onToggleDatalog,
 }: GlobalShortcutsOptions): void {
@@ -172,6 +174,12 @@ export function useGlobalShortcuts({
         return;
       }
 
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 't', 'KeyT')) {
+        e.preventDefault();
+        onOpenRomTab?.();
+        return;
+      }
+
       if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'd', 'KeyD')) {
         e.preventDefault();
         xdfFileInputRef.current?.click();
@@ -210,6 +218,7 @@ export function useGlobalShortcuts({
     onCommitProject,
     onRollbackProject,
     onCloseActiveTab,
+    onOpenRomTab,
     onSmartImport,
     onToggleDatalog,
   ]);

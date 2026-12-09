@@ -44,6 +44,7 @@ import { useBlindScanStore } from '../../stores/useBlindScanStore';
 import { useMapStore } from '../../stores/useMapStore';
 import {
   blindTableToMapDef,
+  filterCleanBlindEntriesForWorkspace,
   isBlindEpochCurrent,
   parseAddressInput,
   runAutoDetectChecksums,
@@ -325,6 +326,19 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
 
   const handleLoadFullBlindProject = async () => {
     if (!blindV3Report) return;
+    const scanSnapshotRev = useBlindScanStore.getState().snapshotRev;
+    const isStale =
+      blindV3Report.is_stale ||
+      (scanSnapshotRev !== null
+        ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
+        : blindV3Report.rom_revision !== romRevision);
+    if (isStale) {
+      setBannerState({
+        kind: 'error',
+        message: 'ROM changed after this scan completed. Run Auto-Scan V3 again before loading.',
+      });
+      return;
+    }
     const seq = ++opSeqRef.current;
     const expectedEpoch = { activeDocId, romRevision, effectiveRomSize, hasRom };
     setBusy(true);
@@ -346,9 +360,13 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         );
         return;
       }
-      const mapped = blindResults.map((entry, i) => blindTableToMapDef(entry, i));
+      const clean = filterCleanBlindEntriesForWorkspace(
+        blindResults,
+        blindV3Report.core.relationships
+      );
+      const mapped = clean.map((entry, i) => blindTableToMapDef(entry, i));
       onAddMaps(mapped, true);
-      setInfoMessage(`Reconciled ${mapped.length} Blind V3 map(s) into Map Explorer.`);
+      setInfoMessage(`Reconciled ${mapped.length} clean Blind V3 map(s) into Map Explorer.`);
     } catch (err) {
       if (seq !== opSeqRef.current) return;
       setBannerState({ kind: 'error', message: err instanceof Error ? err.message : String(err) });
@@ -731,7 +749,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
         stripTestId="workbench-tab-strip"
         depKey={tab}
         activeSelector='[aria-selected="true"]'
-        className="min-h-[44px] border-b border-kiviBorder bg-kiviSurface px-2.5 py-1"
+        className="min-h-[44px] bg-kiviSurface px-2.5 py-1"
         stripClassName="gap-1"
         arrowSize="xs"
         scrollLeftLabel="Scroll workbench tabs left"

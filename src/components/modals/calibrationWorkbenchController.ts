@@ -49,6 +49,8 @@ import {
   bridgeBlindV3ScanWorkspaceStream,
   type BlindAutoWorkspaceReport,
   type BlindV3TableEntry,
+  type MapRelationshipKind,
+  type MapRelationshipRecord,
 } from '../../lib/bridge/scannerV3Bridge.ts';
 import type { DType, Endian, MapDef } from '../../types/kivi.ts';
 import {
@@ -83,9 +85,18 @@ export interface ClassifiedBlindEntry {
   table: BlindTable;
   classification: MapClassification | null;
   confirmation?: MapConfirmationReport | null;
-  structure_diagnostics?: { is_column_major?: boolean } | null;
+  structure_diagnostics?: {
+    is_column_major?: boolean;
+    packed_bitfield_suspected?: boolean;
+    has_high_erasure_fraction?: boolean;
+  } | null;
   canonical_identity?: { canonical_key?: string; is_column_major?: boolean } | null;
-  normalized_label?: { folder_group?: string; semantic_category?: string; normalized_display_name?: string } | null;
+  normalized_label?: {
+    folder_group?: string;
+    semantic_category?: string;
+    normalized_display_name?: string;
+    user_reviewed_label?: string | null;
+  } | null;
 }
 
 export function canonicalWorkspaceMapId(
@@ -208,7 +219,8 @@ export async function runBlindAutoScanWithV3AndConfirmation(
           include_32bit: options.include32bit,
           include_flat: options.includeFlat ?? false,
           max_tables: options.maxTables,
-          run_checksum_sweep: false,
+          dtc_min_entries: 10,
+          run_checksum_sweep: true,
         },
         () => {}
       );
@@ -241,6 +253,158 @@ export async function runBlindAutoScanWithV3AndConfirmation(
   );
 }
 
+export function isCleanWorkspaceBlindEntry(entry: ClassifiedBlindEntry): boolean {
+  if (entry.table.is_flat) return false;
+  if (entry.confirmation?.outcome === 'contradicted') return false;
+  if (entry.classification?.status === 'conflict') return false;
+  if (entry.classification?.rule_id === 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD') return false;
+  if (
+    entry.structure_diagnostics?.packed_bitfield_suspected ||
+    entry.structure_diagnostics?.has_high_erasure_fraction
+  ) {
+    return false;
+  }
+  return true;
+}
+
+const SUPPRESSED_DUP_RELATIONSHIPS = new Set<MapRelationshipKind>([
+  'EXACT_DUPLICATE',
+  'SAME_ADDRESS_DIFFERENT_LAYOUT',
+  'POSSIBLE_ALIAS',
+  'OVERLAPPING_CANDIDATE',
+]);
+
+type EntryRankTuple = readonly [number, number, number, number, number];
+
+function computeEntryRank(idx: number, entry: ClassifiedBlindEntry): EntryRankTuple {
+  const accepted = isAcceptedClassification(entry.classification) ? 1 : 0;
+  const notGeneric =
+    accepted && entry.classification?.specificity_tier !== 'generic_fallback' ? 1 : 0;
+  const cells = Math.max(1, entry.table.rows) * Math.max(1, entry.table.cols);
+  const quality = Math.round(Math.max(0, entry.table.quality_score ?? 0) * 1000);
+  return [notGeneric, accepted, cells, quality, -idx];
+}
+
+function compareRankTuples(a: EntryRankTuple, b: EntryRankTuple): number {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+export function filterCleanBlindEntriesForWorkspace<T extends ClassifiedBlindEntry>(
+  entries: readonly T[],
+  relationships: readonly Pick<MapRelationshipRecord, 'left_key' | 'right_key' | 'relationship'>[] = []
+): T[] {
+  let suppressed: Set<string> | null = null;
+  if (relationships.length > 0) {
+    const rankByKey = new Map<string, EntryRankTuple>();
+    entries.forEach((e, idx) => {
+      const key = e.canonical_identity?.canonical_key;
+      if (key) rankByKey.set(key, computeEntryRank(idx, e));
+    });
+    suppressed = new Set<string>();
+    for (const rel of relationships) {
+      if (!SUPPRESSED_DUP_RELATIONSHIPS.has(rel.relationship)) continue;
+      const ra = rankByKey.get(rel.left_key);
+      const rb = rankByKey.get(rel.right_key);
+      if (!ra || !rb) continue;
+      suppressed.add(compareRankTuples(ra, rb) >= 0 ? rel.right_key : rel.left_key);
+    }
+  }
+  return entries.filter((entry) => {
+    if (!isCleanWorkspaceBlindEntry(entry)) return false;
+    const key = entry.canonical_identity?.canonical_key;
+    if (suppressed && key && suppressed.has(key)) return false;
+    return true;
+  });
+}
+
+export function formatBlindHexAddress(address: number): string {
+  return Math.max(0, Math.trunc(address)).toString(16).toUpperCase().padStart(6, '0');
+}
+
+export function formatBlindFallbackName(
+  table: Pick<BlindTable, 'address' | 'rows' | 'cols' | 'is_curve'>,
+  dtypeUpper: string
+): string {
+  const addrHex = formatBlindHexAddress(table.address);
+  return table.is_curve || table.rows <= 1
+    ? `${table.cols}-pt ${dtypeUpper} Curve (0x${addrHex})`
+    : `${table.rows}x${table.cols} ${dtypeUpper} Map (0x${addrHex})`;
+}
+
+export function normalizeBlindCategoryName(rawCategory: string): string {
+  const clean = rawCategory.trim().replace(/^Auto-Detected\s*\/\s*/i, '').trim();
+  if (!clean) return 'Unknown / Unclassified';
+  const lower = clean.toLowerCase();
+  if (lower.includes('unused') || lower.includes('flat')) return 'Unused & Flat';
+  if (lower === 'unknown' || lower === 'unclassified' || lower === 'auto-detected') {
+    return 'Unknown / Unclassified';
+  }
+  if (lower === 'engine calibration') return 'Engine Calibration';
+  if (lower.includes('curves') || lower.includes('compensation')) return 'Curves & Compensation';
+  if (lower.includes('boost') || lower.includes('turbo')) return 'Boost & Turbo';
+  if (lower.includes('throttle') || lower.includes('torque') || lower.includes('driveability')) {
+    return 'Torque & Throttle';
+  }
+  if (lower.includes('limiter') || lower.includes('protection')) return 'Limiters & Protection';
+  if (lower.includes('fuel') || lower.includes('injection')) return 'Fuel & Injection';
+  if (lower.includes('ignition') || lower.includes('timing') || lower.includes('spark')) {
+    return 'Ignition & Timing';
+  }
+  if (
+    lower.includes('airflow') ||
+    /\b(?:air|load|ve)\b/.test(lower) ||
+    lower.includes('maf') ||
+    lower.includes('volumetric')
+  ) {
+    return 'Airflow & Load';
+  }
+  if (lower.includes('lambda') || lower.includes('afr') || lower.includes('ho2') || lower.includes('closed loop')) {
+    return 'Lambda & AFR';
+  }
+  if (lower.includes('idle') || lower.includes('thermal') || lower.includes('temp')) {
+    return 'Idle & Thermal';
+  }
+  if (lower.includes('diagnostic') || lower.includes('dtc')) return 'Diagnostics & DTC';
+  if (lower.includes('traction')) return 'Traction Control';
+  if (lower.includes('quickshifter') || lower.includes('gear')) return 'Quickshifter & Gear';
+  if (lower.includes('valvetrain') || lower.includes('exhaust')) return 'Valvetrain & Exhaust';
+  return clean;
+}
+
+export function isGenericFallbackEntry(
+  classification: MapClassification | null | undefined
+): boolean {
+  return (
+    isAcceptedClassification(classification) &&
+    classification?.specificity_tier === 'generic_fallback'
+  );
+}
+
+function blindAxisToMapAxis(ax: NonNullable<BlindTable['x_axis']>): NonNullable<MapDef['x_axis']> {
+  return {
+    address: ax.address,
+    length: ax.points,
+    dtype: ax.is_16bit ? 'u16' : 'u8',
+    endian: littleBoolToEndian(ax.little_endian),
+    scaling: {
+      equation: ax.suggested_equation || 'X',
+      unit: ax.suggested_unit || '',
+      decimals: ax.suggested_decimals ?? 0,
+    },
+    source: 'external',
+    provenance: 'inferred',
+    raw_values: [...ax.values],
+    state_reason: 'Heuristically inferred axis from blind scan; verify against ECU definition',
+    values:
+      ax.suggested_values && ax.suggested_values.length === ax.points
+        ? ax.suggested_values
+        : ax.values,
+  };
+}
+
 export function blindTableToMapDef(
   entry: ClassifiedBlindEntry,
   _index: number
@@ -252,31 +416,41 @@ export function blindTableToMapDef(
     ? 'f32'
     : bitsSignedToDtype(table.cell_bits, Boolean(table.is_signed));
   const endian: Endian = littleBoolToEndian(table.little_endian);
-  const addrHex = table.address.toString(16).toUpperCase();
+  const addrHex = formatBlindHexAddress(table.address);
   const isCurve = Boolean(table.is_curve || table.rows <= 1);
   const dtypeUpper = dtype.toUpperCase();
-  const name = accepted
-    ? `${accepted.role_name} (0x${addrHex})`
-    : isCurve
-      ? `${table.cols}-pt ${dtypeUpper} Curve (0x${addrHex})`
-      : `${table.rows}x${table.cols} ${dtypeUpper} Map (0x${addrHex})`;
-  const widthLabel = isFloat32
-    ? '32-bit Float'
-    : table.is_signed
-      ? `${table.cell_bits}-bit Signed`
-      : `${table.cell_bits}-bit`;
+  const cleanRole = accepted?.role_name.replace(/\s+/g, ' ').trim();
+  const reviewedName =
+    entry.normalized_label?.user_reviewed_label && entry.normalized_label?.normalized_display_name
+      ? entry.normalized_label.normalized_display_name.trim()
+      : '';
+  const name = reviewedName
+    ? reviewedName
+    : cleanRole
+      ? `${cleanRole} (0x${addrHex})`
+      : entry.normalized_label?.normalized_display_name?.trim() ||
+        formatBlindFallbackName(table, dtypeUpper);
   const normalizedFolderGroup = entry.normalized_label?.folder_group?.trim();
-  const category = table.is_flat
-    ? 'Auto-Detected / Unused & Flat'
-    : normalizedFolderGroup
-      ? normalizedFolderGroup
-      : accepted
-        ? accepted.category.startsWith('Auto-Detected')
-          ? accepted.category
-          : `Auto-Detected / ${accepted.category}`
-        : isCurve
-          ? `Auto-Detected / 1D Curves (${widthLabel})`
-          : `Auto-Detected / 2D Tables (${widthLabel})`;
+  let category: string;
+  if (table.is_flat) {
+    category = 'Auto-Detected / Unused & Flat';
+  } else if (accepted) {
+    const normCat = normalizeBlindCategoryName(accepted.category);
+    if (accepted.specificity_tier === 'generic_fallback') {
+      category =
+        normCat === 'Unknown / Unclassified'
+          ? 'Auto-Detected / Unknown'
+          : `Auto-Detected / Suspected / ${normCat}`;
+    } else if (normalizedFolderGroup && normalizedFolderGroup !== 'Auto-Detected / Unknown') {
+      category = normalizedFolderGroup;
+    } else {
+      category = normCat === 'Unknown / Unclassified' ? 'Auto-Detected / Unknown' : `Auto-Detected / ${normCat}`;
+    }
+  } else {
+    category = isCurve
+      ? 'Auto-Detected / Unclassified / 1D Curves'
+      : 'Auto-Detected / Unclassified / 2D Tables';
+  }
   const origin =
     entry.confirmation || entry.canonical_identity || entry.normalized_label
       ? 'blind_v3'
@@ -325,50 +499,8 @@ export function blindTableToMapDef(
     major_stride_bits: majorStrideBits,
     minor_stride_bits: minorStrideBits,
     scaling,
-    x_axis: table.x_axis
-      ? {
-          address: table.x_axis.address,
-          length: table.x_axis.points,
-          dtype: table.x_axis.is_16bit ? 'u16' : 'u8',
-          endian: littleBoolToEndian(table.x_axis.little_endian),
-          scaling: {
-            equation: table.x_axis.suggested_equation || 'X',
-            unit: table.x_axis.suggested_unit || '',
-            decimals: table.x_axis.suggested_decimals ?? 0,
-          },
-          source: 'external',
-          provenance: 'inferred',
-          raw_values: [...table.x_axis.values],
-          state_reason: 'Heuristically inferred axis from blind scan; verify against ECU definition',
-          values:
-            table.x_axis.suggested_values &&
-            table.x_axis.suggested_values.length === table.x_axis.points
-              ? table.x_axis.suggested_values
-              : table.x_axis.values,
-        }
-      : null,
-    y_axis: table.y_axis
-      ? {
-          address: table.y_axis.address,
-          length: table.y_axis.points,
-          dtype: table.y_axis.is_16bit ? 'u16' : 'u8',
-          endian: littleBoolToEndian(table.y_axis.little_endian),
-          scaling: {
-            equation: table.y_axis.suggested_equation || 'X',
-            unit: table.y_axis.suggested_unit || '',
-            decimals: table.y_axis.suggested_decimals ?? 0,
-          },
-          source: 'external',
-          provenance: 'inferred',
-          raw_values: [...table.y_axis.values],
-          state_reason: 'Heuristically inferred axis from blind scan; verify against ECU definition',
-          values:
-            table.y_axis.suggested_values &&
-            table.y_axis.suggested_values.length === table.y_axis.points
-              ? table.y_axis.suggested_values
-              : table.y_axis.values,
-        }
-      : null,
+    x_axis: table.x_axis ? blindAxisToMapAxis(table.x_axis) : null,
+    y_axis: table.y_axis ? blindAxisToMapAxis(table.y_axis) : null,
   };
 }
 

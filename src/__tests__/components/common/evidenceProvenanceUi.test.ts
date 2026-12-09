@@ -955,4 +955,108 @@ test('BlindScanTab compact card mode and BlindDefinitionDraftPanel render struct
   });
   assert.ok(draftMount.container.querySelector('[data-testid="draft-workflow-actions"]'));
   assert.ok(draftMount.container.querySelector('[data-testid="draft-export-actions"]'));
+
+  // Verify BlindScanTab renders Suspected badge, clean counts, and stale-disabling consistently
+  const staleMount = await mountTracked(
+    ReactMod.createElement(BlindScanTab, {
+      busy: false,
+      includeCurves: true,
+      include8bit: true,
+      include32bit: true,
+      includeFlat: false,
+      maxTables: 100,
+      blindResults: [
+        {
+          table: {
+            address: 0x1a40,
+            rows: 8,
+            cols: 8,
+            cell_bits: 16,
+            is_signed: false,
+            little_endian: true,
+            is_float: false,
+            is_curve: false,
+            raw_min: 100,
+            raw_max: 5000,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            suggested_scaling: { equation: 'X', factor: 1, offset: 0, unit: '', decimals: 0, rationale: 't' },
+            label: 'Table @0x1A40',
+          } as unknown as BlindScanTabProps['blindResults'][number]['table'],
+          classification: {
+            rule_id: 'gen_fuel',
+            group_name: 'Generic',
+            role_name: 'Suspected Fuel Map',
+            category: 'Fuel & Injection',
+            unit: 'ms',
+            equation: 'X * 0.001',
+            factor: 0.001,
+            offset: 0,
+            decimals: 3,
+            min_region: 'TopLeft',
+            max_region: 'BottomRight',
+            is_proposal: true,
+            rationale: 'generic',
+            status: 'matched',
+            specificity_tier: 'generic_fallback',
+            conflicts: [],
+            competing_rule_ids: [],
+          },
+          confirmation: null,
+        },
+        {
+          table: {
+            address: 0x2000,
+            rows: 4,
+            cols: 4,
+            cell_bits: 8,
+            is_signed: false,
+            little_endian: true,
+            is_float: false,
+            is_curve: false,
+            raw_min: 255,
+            raw_max: 255,
+            major_stride_bits: 0,
+            minor_stride_bits: 0,
+            suggested_scaling: { equation: 'X', factor: 1, offset: 0, unit: '', decimals: 0, rationale: 't' },
+            label: 'Flat',
+            is_flat: true,
+          } as unknown as BlindScanTabProps['blindResults'][number]['table'],
+          classification: null,
+          confirmation: null,
+        },
+      ],
+      blindV3Report: {
+        rom_revision: 999,
+        is_stale: true,
+        checksum_summary: { oem_reports: [], sweep_matches: [], rsa_tprot_warning: false, tprot_zones: [], status_label: '' },
+        core: {
+          priors: { arch: 'unknown', fingerprint: { manufacturer: '', family: 'Unclassified', cal_ids: [], hw_numbers: [], sw_numbers: [], part_numbers: [], confidence: 0, evidence: [] } },
+          tables: [],
+          classified_count: 1,
+          limiters: [],
+          dtc_tables: [],
+          relationships: [],
+        },
+      } as unknown as BlindScanTabProps['blindV3Report'],
+      onSetIncludeCurves: () => {},
+      onSetInclude8bit: () => {},
+      onSetInclude32bit: () => {},
+      onSetIncludeFlat: () => {},
+      onSetMaxTables: () => {},
+      onRunScan: () => {},
+      onLoadFullProject: () => {},
+      onAddMaps: () => {},
+      onSelectMap: () => {},
+      onInfo: () => {},
+    })
+  );
+  assert.ok(staleMount.container.textContent?.includes('0x001A40'));
+  assert.ok(staleMount.container.textContent?.includes('Suspected'));
+  assert.ok(staleMount.container.textContent?.includes('Add All (1)'));
+  assert.ok(staleMount.container.textContent?.includes('Load Full Project (1 + Lim/DTC)'));
+  const addAllBtn = Array.from(staleMount.container.querySelectorAll('button')).find((b) =>
+    b.textContent?.includes('Add All (1)')
+  ) as HTMLButtonElement | undefined;
+  assert.equal(addAllBtn?.disabled, true);
 });

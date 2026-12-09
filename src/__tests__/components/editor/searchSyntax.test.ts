@@ -83,4 +83,12 @@ test('searchSyntax requires uppercase AND/OR/NOT so lowercase conjunctions match
     maps.filter((m) => trailingOp(mapToSearchableItem(m))).map((m) => m.id),
     ['1', '2']
   );
+
+  const paddedDraft = sampleMap({
+    id: '5',
+    address: 0x1a40,
+    origin: 'blind_v3',
+  });
+  assert.equal(buildSearchPredicate('addr:001a40')(mapToSearchableItem(paddedDraft)), true);
+  assert.equal(buildSearchPredicate('status:blind_draft')(mapToSearchableItem(paddedDraft)), true);
 });

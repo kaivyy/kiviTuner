@@ -11,10 +11,20 @@ use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindo
 const HARD_MIN_WIDTH: f64 = 320.0;
 const HARD_MIN_HEIGHT: f64 = 240.0;
 
-/// Applies native OS window chrome on Windows while letting transparent WebView2
-/// paint full 16px rounded corners without a mismatched native square drop shadow.
-#[cfg(target_os = "windows")]
+/// Applies borderless native window chrome with OS drop shadows across macOS, Windows, and Linux.
+///
+/// Keeps native OS shadows enabled (`set_shadow(true)`) without any outer window border,
+/// and configures Windows 11 DWM 8px rounded clipping (`DWMWCP_ROUND`, matching `rounded-lg`)
+/// with `DWMWA_COLOR_NONE` to suppress the 1px DWM border line.
 pub fn apply_native_window_chrome(window: &WebviewWindow) {
+    let _ = window.set_shadow(true);
+
+    #[cfg(target_os = "windows")]
+    apply_windows_dwm_chrome(window);
+}
+
+#[cfg(target_os = "windows")]
+fn apply_windows_dwm_chrome(window: &WebviewWindow) {
     use std::ffi::c_void;
     use std::mem::size_of;
 
@@ -32,8 +42,6 @@ pub fn apply_native_window_chrome(window: &WebviewWindow) {
     const DWMWCP_ROUND: u32 = 2;
     const DWMWA_BORDER_COLOR: u32 = 34;
     const DWMWA_COLOR_NONE: u32 = 0xFFFFFFFE;
-
-    let _ = window.set_shadow(false);
 
     if let Ok(hwnd) = window.hwnd() {
         let raw_hwnd = hwnd.0 as isize;
@@ -55,10 +63,6 @@ pub fn apply_native_window_chrome(window: &WebviewWindow) {
         }
     }
 }
-
-/// No-op fallback on non-Windows hosts where platform compositors manage window corners.
-#[cfg(not(target_os = "windows"))]
-pub fn apply_native_window_chrome(_window: &WebviewWindow) {}
 
 /// Supported popup/tool window identifiers synced with the TypeScript bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,7 +277,7 @@ pub async fn open_tool_window(spec: ToolWindowSpec, app: AppHandle) -> Result<St
         .decorations(false)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
-        .shadow(false)
+        .shadow(true)
         .resizable(true)
         .background_throttling(spec.tool_id.background_throttling_policy())
         .additional_browser_args(crate::webview_memory::WEBVIEW_LOW_MEM_ARGS)
@@ -399,7 +403,7 @@ pub async fn open_workspace_tab_window(
         .decorations(false)
         .transparent(true)
         .background_color(tauri::window::Color(0, 0, 0, 0))
-        .shadow(false)
+        .shadow(true)
         .resizable(true)
         .background_throttling(BackgroundThrottlingPolicy::Throttle)
         .additional_browser_args(crate::webview_memory::WEBVIEW_LOW_MEM_ARGS)
@@ -560,5 +564,15 @@ mod tests {
         );
         let invalid_scale = workarea_to_logical(0, 0, 1280, 800, f64::NAN);
         assert_eq!(invalid_scale.width, 1280.0);
+    }
+
+    #[test]
+    fn main_window_config_is_borderless_transparent_with_shadow() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("parse tauri.conf.json");
+        let main = &conf["app"]["windows"][0];
+        assert_eq!(main["decorations"].as_bool(), Some(false));
+        assert_eq!(main["transparent"].as_bool(), Some(true));
+        assert_eq!(main["shadow"].as_bool(), Some(true));
     }
 }

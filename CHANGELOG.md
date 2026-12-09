@@ -2,6 +2,21 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [Unreleased]
+
+### Added & Improved
+- **Blind Auto V3 Accuracy, Multi-ISA Keihin & `.kp` V3 Parser (`crates/kivi-scanner`, `crates/kivi-defs`, `src/lib/classifier/`):**
+  - Added ASCII word-boundary matching (`has_ascii_word`) in `map_identity.rs` so substrings like `"ve"` inside `"Curves & Compensation"` and `"Valvetrain & Exhaust"` no longer misroute into `"Airflow & Load"`, and preserved `"Engine Calibration"` folders instead of collapsing them to `"Unknown / Unclassified"`.
+  - Added `Signedness { is_signed: true }` + negative range checks (`-90.0..-1.0`) to `signed_timing_correction` (`map_classifier_rules.rs`) so unsigned fuel maps (e.g., Nissan S13) are not mislabeled as signed timing retard.
+  - Added naturally aspirated motorcycle suppression (`is_naturally_aspirated_moto_family` in `map_classifier.rs` and `localRuleEvaluator.ts`) to skip `GenericFallback` `"Boost & Turbo"` matches on `Honda PGM-FI`, `Suzuki Denso`, and `Yamaha` ECUs.
+  - Added multi-ISA support (`SuperH`, `PowerPcVle`, `PowerPcBookE`) for `"keihin"` in `expected_cpu_arches_for_family` (`map_classifier_identity.rs`), eliminating false ISA conflicts on PowerPC Keihin binaries such as `Honda_CBR500R_MGZ` (`WSRec 2/83 -> 24/83`, `16 -> 388` workspace maps).
+  - Distinguished `Ambiguous` semantic rule ties from `Conflict` and guarded low-address `BootVectors` heuristics in `map_confirmation_blind.rs`; verified WinOLS `.kp` V3 multi-map parsing (`kp_parse.rs`: `25/25` `.kp` files, `55,376` maps); and aligned `definition_generator.rs` + `xdf/hydrate.rs` folder/status handling.
+  - Added [Blind Auto V3 Cross-Brand Benchmark Report](docs/guides/blind-v3-cross-brand-benchmark-report.md) documenting held-out 14-ECU metrics, 14 workspace `.bin + .xdf` benchmarks (3 baseline + 11 additional ECUs), `.kp`/`.a2l`/legacy `.xdf` parser results, and full test verification counts.
+- **Calibration Workbench, ROM Discovery & Map Explorer Parity (`src/`):**
+  - Unified relationship-based deduplication (`EXACT_DUPLICATE`, `SAME_ADDRESS_DIFFERENT_LAYOUT`, `POSSIBLE_ALIAS`, `OVERLAPPING_CANDIDATE`), enabled `run_checksum_sweep: true`, normalized zero-padded hex formatting, synchronized `Suspected` / `Unclassified` routing and badges, added stale-scan disabling on action buttons (`Load Full Project`, `Add All`, `Load All`, `Save .xdf`, `Save .ols`, `Add & Open` / `Link & Open`), and displayed accurate post-filter workspace counts.
+- **Desktop Shell Polish, macOS Multi-ROM Menus & Release Optimization (`src/`, `src-tauri/`, `Cargo.toml`):**
+  - Removed harsh outer window borders and menubar/panel dividers while retaining soft OS window shadows, introduced `DockDrawerAside.tsx` + refined `useAnimatedPresence.ts` transitions for glitch-free drawer open/close animations, made the `DifferentialFlashPreview` sector dropdown scrollable, synchronized macOS native top-menu ROM switching with `WorkspaceTabBar`, ensured deterministic `InFlightGuard` cleanup in `worker_pool.rs`, and added `[profile.release]` binary-size/LTO tuning (`opt-level = "s"`/`3`/`"z"`, `lto = "thin"`, `strip = "symbols"`, `panic = "unwind"`).
+
 ## [0.1.14] - 2026-12-09
 
 Added OS-adaptive native window controls (`Windows` right-aligned vector icons; `macOS`/`Linux` enlarged left traffic lights), automatic macOS `Cmd` (`⌘`) keyboard shortcut mapping, a quarantine-free macOS quick-install script, multi-layer read/flash/edit/multi-window hardening, and a full chemistry, thermodynamics, physics, AutoTune, and math parser accuracy pass ([v0.1.14 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.14)).

@@ -33,10 +33,10 @@ impl MapClassifierDb {
                             },
                             ConditionGroup {
                                 any_of: vec![MapCondition::RawRange {
-                                    min_lo: Some(0.0),
+                                    min_lo: Some(50.0),
                                     min_hi: Some(4000.0),
                                     max_lo: Some(2001.0),
-                                    max_hi: Some(16000.0),
+                                    max_hi: Some(12000.0),
                                 }],
                             },
                         ],
@@ -306,11 +306,14 @@ impl MapClassifierDb {
                         condition_groups: vec![
                             ConditionGroup { any_of: vec![MapCondition::IsCurve(false)] },
                             ConditionGroup {
+                                any_of: vec![MapCondition::Signedness { is_signed: true }],
+                            },
+                            ConditionGroup {
                                 any_of: vec![MapCondition::RawRange {
-                                    min_lo: None,
+                                    min_lo: Some(-90.0),
                                     min_hi: Some(-1.0),
                                     max_lo: None,
-                                    max_hi: None,
+                                    max_hi: Some(256.0),
                                 }],
                             },
                         ],

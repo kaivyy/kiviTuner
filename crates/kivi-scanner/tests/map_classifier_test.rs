@@ -203,3 +203,87 @@ fn pattern_ascii_and_boolean_or_and_groups_enforce_preconditions() {
     assert!(classify_blind_table(&tbl, Some(&rom), &custom).is_none());
     assert!(prepare_classifier(Some(&rom), &custom).classify(&tbl).is_none());
 }
+
+#[test]
+fn skips_generic_boost_on_confirmed_na_moto_and_enforces_signedness_on_signed_timing() {
+    use kivi_scanner::ecu_fingerprint::{EcuFingerprint, EcuIdentityStatus};
+    use kivi_scanner::map_classifier::{
+        classify_blind_table_with_context, ClassificationDecision, ClassifierIdentityContext,
+        SpecificityTier,
+    };
+    use kivi_scanner::mcu_arch::McuArch;
+
+    let boost_db = MapClassifierDb {
+        schema_version: 1,
+        groups: vec![RuleGroup {
+            name: "Builtin Generic ECU Heuristics".to_string(),
+            rules: vec![MapRule {
+                id: "gen_boost".to_string(),
+                condition_groups: vec![ConditionGroup {
+                    any_of: vec![MapCondition::CellBits(vec![16])],
+                }],
+                proposal: ClassificationProposal {
+                    role_name: "Suspected Boost / Wastegate Control".to_string(),
+                    category: "Boost & Turbo".to_string(),
+                    unit: "mbar".to_string(),
+                    factor: 0.03125,
+                    decimals: 1,
+                    priority: 100,
+                    ..Default::default()
+                },
+                specificity_tier: Some(SpecificityTier::GenericFallback),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }],
+    };
+    let honda_fp = EcuFingerprint {
+        manufacturer: "Honda".to_string(),
+        family: "Honda PGM-FI / Keihin".to_string(),
+        variant: None,
+        cal_ids: vec!["38770-K64-N01".to_string()],
+        hw_numbers: Vec::new(),
+        sw_numbers: Vec::new(),
+        part_numbers: Vec::new(),
+        confidence: 0.95,
+        evidence: Vec::new(),
+        identity_status: EcuIdentityStatus::Confirmed,
+        secondary_part_numbers: Vec::new(),
+        conflicts: Vec::new(),
+    };
+    let honda_ctx = ClassifierIdentityContext::from_parts(Some(honda_fp), McuArch::Unknown, Some(0x10_0000), None);
+    let mut tbl = make_table(
+        6,
+        4,
+        16,
+        (0..6)
+            .map(|r| (0..4).map(|c| 100.0 + (r * 4 + c) as f64 * 25.0).collect())
+            .collect(),
+        None,
+        None,
+    );
+    tbl.raw_min = 100.0;
+    tbl.raw_max = 675.0;
+    tbl.is_flat = false;
+    assert!(matches!(
+        classify_blind_table_with_context(&tbl, None, &boost_db, &honda_ctx),
+        ClassificationDecision::Unmatched { .. }
+    ));
+
+    let keihin_arches = kivi_scanner::map_classifier::expected_cpu_arches_for_family("Honda PGM-FI / Keihin")
+        .expect("Honda Keihin expected CPU arches");
+    assert!(keihin_arches.contains(&kivi_scanner::code_xref::CpuArch::SuperH));
+    assert!(keihin_arches.contains(&kivi_scanner::code_xref::CpuArch::PowerPcVle));
+    assert!(!keihin_arches.contains(&kivi_scanner::code_xref::CpuArch::Tricore));
+
+    let starter = MapClassifierDb::builtin_starter_db();
+    let mut unsigned_neg_like = make_table(6, 6, 8, vec![vec![-10.0; 6]; 6], None, None);
+    unsigned_neg_like.matrix[0][0] = 20.0;
+    unsigned_neg_like.raw_min = -10.0;
+    unsigned_neg_like.raw_max = 20.0;
+    unsigned_neg_like.is_signed = false;
+    assert_ne!(
+        classify_blind_table(&unsigned_neg_like, None, &starter).map(|c| c.rule_id),
+        Some("signed_timing_correction".to_string())
+    );
+}

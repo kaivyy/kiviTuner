@@ -573,9 +573,41 @@ fn m1_to_m10_decision_table_and_per_map_failure_isolation() {
 
     let mut ambig_cls = generic_cls;
     ambig_cls.status = ClassificationStatus::Ambiguous;
+    ambig_cls.conflicts = vec![
+        "rule_a -> Suspected Fuel [Fuel]".to_string(),
+        "rule_b -> Suspected Air [Air]".to_string(),
+    ];
     let (m8_rep, _) = evaluate_blind_table_confirmation(&tbl, Some(&ambig_cls), &bctx);
     assert_eq!(m8_rep.outcome, MapConfirmationOutcome::Ambiguous);
     assert_eq!(m8_rep.decision_rule_id, "M8_SEMANTIC_AMBIGUITY");
+
+    // Verify small-ROM calibration at >= 0x100 inside heuristic BootVectors is not rejected,
+    // while literal reset vectors (<= 0x10) still fail M2.
+    let mut rmm_small = empty_rom_map(0x8000);
+    rmm_small.regions.iter_mut().for_each(|reg| {
+        if reg.start < 0x1000 {
+            reg.kind = RomRegionKind::BootVectors;
+        }
+    });
+    let tbl_small_cal = sample_blind_table(0x0100);
+    let tbl_reset_vec = BlindTable {
+        address: 0x0,
+        rows: 1,
+        cols: 4,
+        x_axis: None,
+        y_axis: None,
+        ..sample_blind_table(0x0100)
+    };
+    let bctx_small = BlindTableConfirmationContext {
+        rom_len: 0x8000,
+        rom_memory_map: &rmm_small,
+        ..bctx
+    };
+    let (small_cal_rep, _) = evaluate_blind_table_confirmation(&tbl_small_cal, None, &bctx_small);
+    assert_ne!(small_cal_rep.outcome, MapConfirmationOutcome::Contradicted);
+    let (reset_vec_rep, _) = evaluate_blind_table_confirmation(&tbl_reset_vec, None, &bctx_small);
+    assert_eq!(reset_vec_rep.outcome, MapConfirmationOutcome::Contradicted);
+    assert_eq!(reset_vec_rep.decision_rule_id, "M2_STRUCTURAL_FAILURE");
 
     // Verify quality_score viability floors and Code-region DataLayout WeakEvidence cap.
     assert!((BLIND_MIN_CODE_REGION_QUALITY - 0.60).abs() < f64::EPSILON);

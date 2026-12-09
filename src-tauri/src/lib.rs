@@ -77,6 +77,11 @@ pub fn run() {
         })
         .on_menu_event(|app, event| {
             let id = event.id().as_ref();
+            #[cfg(target_os = "macos")]
+            if native_menu::is_native_file_dialog_action(id) {
+                native_menu::dispatch_macos_file_dialog(app, id);
+                return;
+            }
             if native_menu::is_known_menu_id(id) {
                 use tauri::Emitter;
                 let _ = app.emit(native_menu::NATIVE_MENU_EVENT, id.to_string());

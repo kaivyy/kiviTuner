@@ -1,5 +1,7 @@
+import type { PresenceState } from '../../hooks/useAnimatedPresence';
+
 export type RightDockPanel = 'inspector' | 'scanner';
-export type RightDockAnimState = 'open' | 'closing' | 'swap';
+export type RightDockAnimState = PresenceState | 'swap';
 
 /** Toggles a panel inside the shared right-hand dock slot. */
 export function toggleRightDockPanel(
@@ -11,9 +13,10 @@ export function toggleRightDockPanel(
 
 /** Resolves animation mode so direct panel swaps never fight a simultaneous close animation. */
 export function resolveRightDockAnimState(
-  presenceState: 'open' | 'closing',
+  presenceState: PresenceState,
   wasSwapped: boolean
 ): RightDockAnimState {
   if (presenceState === 'closing') return 'closing';
+  if (presenceState === 'entering') return 'entering';
   return wasSwapped ? 'swap' : 'open';
 }

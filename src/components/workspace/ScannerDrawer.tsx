@@ -28,7 +28,12 @@ import {
   isAcceptedClassification,
   isConflictOrAmbiguousClassification,
 } from '../../lib/ruleMatchingContract';
-import { blindTableToMapDef } from '../modals/calibrationWorkbenchController';
+import {
+  blindTableToMapDef,
+  filterCleanBlindEntriesForWorkspace,
+  formatBlindHexAddress,
+  isGenericFallbackEntry,
+} from '../modals/calibrationWorkbenchController';
 import type { MapDef } from '../../types/kivi';
 import type { RightDockAnimState } from './rightDockModel';
 import {
@@ -44,7 +49,7 @@ import { BlindCandidateMetaRow } from './BlindCandidateMetaRow';
 import { BlindDefinitionDraftPanel } from './BlindDefinitionDraftPanel';
 import { EvidenceProvenanceDrawer, MapConfirmationBadge } from '../common/EvidenceProvenanceDrawer';
 import { filterBlindScanResults } from './scannerBlindFilter.ts';
-import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
+import { DockDrawerAside } from './DockDrawerAside';
 import { useBlindScanStore } from '../../stores/useBlindScanStore';
 import { useMapStore } from '../../stores/useMapStore';
 
@@ -162,10 +167,11 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
             const dtypeBadge = t.is_float
               ? 'f32'
               : `${t.is_signed ? 'i' : 'u'}${t.cell_bits}`;
-            const addrHex = t.address.toString(16).toUpperCase();
+            const addrHex = formatBlindHexAddress(t.address);
             const acceptedCls = isAcceptedClassification(entry.classification)
               ? entry.classification
               : null;
+            const isGenericSuspected = isGenericFallbackEntry(acceptedCls);
             const isConflictOrAmbig = isConflictOrAmbiguousClassification(entry.classification);
             const conflictStatus = entry.classification?.status;
             const competingIds = entry.classification?.competing_rule_ids ?? [];
@@ -245,6 +251,11 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                         title={acceptedCls.rationale || `Category: ${acceptedCls.category}`}
                       >
                         {acceptedCls.unit}
+                      </span>
+                    )}
+                    {isGenericSuspected && (
+                      <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
+                        Suspected
                       </span>
                     )}
                     <span className="rounded border border-kiviBorder bg-kiviSurface px-1 py-0.5 text-[9px] text-kiviSecondary">
@@ -663,6 +674,17 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
     [blindResults, blindDimFilter, blindSearchQuery]
   );
 
+  const importableFilteredBlindResults = useMemo(
+    () =>
+      blindSearchQuery.trim()
+        ? filteredBlindResults
+        : filterCleanBlindEntriesForWorkspace(
+            filteredBlindResults,
+            blindV3Report?.core.relationships
+          ),
+    [blindSearchQuery, filteredBlindResults, blindV3Report?.core.relationships]
+  );
+
   useEffect(() => {
     if (!isDesktop || !isOpen) return;
     void loadRulepackSummaryIfNeeded(isDesktop);
@@ -715,9 +737,12 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
         );
         return;
       }
-      const mapped = blindResults.map((r, i) => blindTableToMapDef(r, i));
+      const mapped = filterCleanBlindEntriesForWorkspace(
+        blindResults,
+        blindV3Report.core.relationships
+      ).map((r, i) => blindTableToMapDef(r, i));
       onAddMaps(mapped, true);
-      setBlindNotice(`Loaded ${mapped.length} Blind V3 map(s) into Map Explorer.`);
+      setBlindNotice(`Loaded ${mapped.length} clean Blind V3 map(s) into Map Explorer.`);
     } catch (err) {
       if (seq === useBlindScanStore.getState().scanSeq) {
         setBlindError(err instanceof Error ? err.message : String(err));
@@ -784,18 +809,19 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
 
   const handleClearCustomRules = () => clearCustomRules();
 
-  const animClass = useDrawerAnimClass(animState, suppressAnimation, 'right');
-
   if (!isOpen && animState !== 'closing') return null;
 
   return (
-    <aside
-      data-testid="drawer-scanner"
-      aria-label="ROM Scanner Drawer"
-      style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
-      className={`absolute inset-y-0 right-0 z-40 flex w-[min(92vw,21rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:right-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-l lg:border-kiviBorder/60 ${animClass} ${
-        collapsePreview ? 'opacity-55' : 'opacity-100'
-      } ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
+    <DockDrawerAside
+      side="right"
+      animState={animState}
+      desktopWidth={desktopWidth}
+      isResizing={isResizing}
+      suppressAnimation={suppressAnimation}
+      collapsePreview={collapsePreview}
+      mobileWidthClass="w-[min(92vw,21rem)]"
+      testId="drawer-scanner"
+      ariaLabel="ROM Scanner Drawer"
     >
       <div
         data-testid="panel-titlebar-scanner"
@@ -815,7 +841,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
         </button>
       </div>
 
-      <div className="shrink-0 border-b border-kiviBorder/50 bg-kiviBg/40 px-3 py-2">
+      <div className="shrink-0 bg-kiviSurface px-3 py-2">
         <div className="grid grid-cols-3 gap-1 rounded border border-kiviBorder bg-kiviBg p-0.5 text-[10px]">
           <button
             type="button"
@@ -920,6 +946,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
                 report={blindV3Report}
                 rulepackSummary={rulepackSummary}
                 isBusy={isBlindRunning}
+                isStale={isReportRevisionStale}
                 onLoadFullProject={() => void handleLoadFullBlindProject()}
                 onExport={(fmt) => void handleExportBlind(fmt)}
                 onTrainFiles={(files) => void handleTrainRules(files)}
@@ -1005,22 +1032,24 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
                     <button
                       type="button"
                       data-testid="btn-import-visible-blind"
-                      disabled={isReportRevisionStale || filteredBlindResults.length === 0}
+                      disabled={isReportRevisionStale || importableFilteredBlindResults.length === 0}
                       onClick={() => {
                         if (isReportRevisionStale) {
                           setBlindError('ROM changed after this scan completed. Run Blind V3 again before importing maps.');
                           return;
                         }
-                        const mapped = filteredBlindResults.map((r, i) => blindTableToMapDef(r, i));
+                        const mapped = importableFilteredBlindResults.map((r, i) =>
+                          blindTableToMapDef(r, i)
+                        );
                         onAddMaps(mapped, true);
                         setBlindNotice(
-                          `Reconciled ${mapped.length} filtered Blind V3 table(s) into Map Explorer.`
+                          `Reconciled ${mapped.length} Blind V3 table(s) into Map Explorer.`
                         );
                       }}
                       className="flex w-full items-center justify-center gap-1 rounded border border-kiviAccent/30 bg-kiviAccent/12 py-1.5 text-[11px] font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       <Plus className="h-3 w-3 shrink-0" />
-                      <span>Import Filtered Tables to Explorer ({filteredBlindResults.length})</span>
+                      <span>Import Filtered Tables to Explorer ({importableFilteredBlindResults.length})</span>
                     </button>
                   )}
                 </>
@@ -1102,7 +1131,7 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
           onToggleExpandedBlind={handleToggleExpandedBlind}
         />
       </div>
-    </aside>
+    </DockDrawerAside>
   );
 });
 ScannerDrawer.displayName = 'ScannerDrawer';

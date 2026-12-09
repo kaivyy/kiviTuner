@@ -119,7 +119,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           presence.state === 'closing' ? 'kivi-anim-pop-out' : 'kivi-anim-pop-in'
         }`}
       >
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-kiviBorder/50 px-3">
+        <div className="flex h-10 shrink-0 items-center gap-2 px-3">
           <Search className="h-4 w-4 text-kiviAccent" />
           <input
             ref={inputRef}

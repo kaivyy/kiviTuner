@@ -120,6 +120,7 @@ test('KiviMenuBar: supports 3-level deep nested flyouts (Menu -> Submenu -> Sub-
 test('KiviMenuBar: major keyboard shortcuts are mapped correctly', () => {
   const expectedShortcuts: ReadonlyArray<readonly [string, string]> = [
     ['file-open', 'Ctrl+O'],
+    ['file-open-tab', 'Ctrl+T'],
     ['file-save', 'Ctrl+S'],
     ['file-save-as', 'Ctrl+Shift+S'],
     ['edit-undo', 'Ctrl+Z'],

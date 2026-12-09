@@ -185,7 +185,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
           }
         }
       }}
-      className={`relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 border-b border-kiviBorderSubtle bg-kiviSurface text-xs text-kiviInk md:gap-2 ${
+      className={`relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 bg-kiviSurface text-xs text-kiviInk md:gap-2 ${
         isWindowsControls ? 'pl-2.5 pr-1.5 md:pl-3 md:pr-1.5' : 'px-2.5 md:px-3'
       }`}
     >

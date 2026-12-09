@@ -1079,7 +1079,7 @@ function extractStrictNumericBreakpoints(
   if (axis.conversion_error && axis.conversion_error.trim().length > 0) {
     return null;
   }
-  if (axis.state_reason && axis.state_reason.trim().length > 0) {
+  if (provenance !== 'inferred' && axis.state_reason && axis.state_reason.trim().length > 0) {
     return null;
   }
   if (axis.labels_from_rom && provenance !== 'rom_backed') {

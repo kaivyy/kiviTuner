@@ -178,8 +178,9 @@ function evalNode(node: SearchNode, item: SearchableItem, haystackLower: string)
           return (item.unit ?? '').toLowerCase().includes(val);
         }
         if (prefix === 'addr' || prefix === 'address') {
-          const hex = item.address !== undefined ? `0x${item.address.toString(16).toLowerCase()}` : '';
-          return hex.includes(val);
+          if (item.address === undefined) return false;
+          const rawHex = item.address.toString(16).toLowerCase();
+          return `0x${rawHex}`.includes(val) || `0x${rawHex.padStart(6, '0')}`.includes(val);
         }
         if (prefix === 'source' || prefix === 'src') {
           return (item.source ?? '').toLowerCase().includes(val);
@@ -201,7 +202,10 @@ interface CachedMapSearchEntry {
 const mapSearchCache = new WeakMap<MapDef, CachedMapSearchEntry>();
 
 function buildHaystackLower(item: SearchableItem): string {
-  const addrHex = item.address !== undefined ? `0x${item.address.toString(16)}` : '';
+  const addrHex =
+    item.address !== undefined
+      ? `0x${item.address.toString(16)} 0x${item.address.toString(16).padStart(6, '0')}`
+      : '';
   return [
     item.name,
     item.category ?? '',
@@ -290,6 +294,14 @@ export function mapToSearchableItem(m: MapDef): SearchableItem {
     new Set([origin, ...sourceAliases, ...sourceFormats].filter(Boolean))
   ).join(' ');
   const statusTokens: string[] = [];
+  if (
+    origin === 'blind_v3' ||
+    origin === 'blind_scan' ||
+    origin === 'blind_draft' ||
+    origin === 'zero_xdf'
+  ) {
+    statusTokens.push('blind_draft', 'draft');
+  }
   const hasConflict = (m.conflict_records ?? []).some((c) => !c.resolved);
   if (hasConflict) statusTokens.push('conflict');
   if (m.verification_stamp?.stale) statusTokens.push('stale');

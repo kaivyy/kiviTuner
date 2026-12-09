@@ -24,6 +24,7 @@ interface BlindV3SummaryBarProps {
   rulepackSummary: RulepackSummaryDto | null;
   executionMode?: AnalysisExecutionMode;
   isBusy: boolean;
+  isStale?: boolean;
   onLoadFullProject: () => void;
   onExport: (format: BlindExportFormat) => void;
   onTrainFiles: (files: FileList) => void;
@@ -35,6 +36,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
   rulepackSummary,
   executionMode,
   isBusy,
+  isStale = false,
   onLoadFullProject,
   onExport,
   onTrainFiles,
@@ -187,29 +189,38 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
             <div className="flex flex-wrap gap-1 pt-0.5">
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || isStale}
                 onClick={onLoadFullProject}
-                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:opacity-50"
+                title={isStale ? 'ROM edited since scan; re-run Auto-Scan V3 first' : undefined}
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviAccent/30 bg-kiviAccent/12 px-2 py-1 font-semibold text-kiviAccent hover:bg-kiviAccent/20 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <FolderPlus className="h-3 w-3 shrink-0" />
                 <span>Load All</span>
               </button>
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || isStale}
                 onClick={() => onExport('xdf')}
-                title="Export discovered Blind V3 tables to a new .xdf definition file (does not import definitions)"
-                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
+                title={
+                  isStale
+                    ? 'ROM edited since scan; re-run Auto-Scan V3 first'
+                    : 'Export discovered Blind V3 tables to a new .xdf definition file (does not import definitions)'
+                }
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
                 <span>Save .xdf</span>
               </button>
               <button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || isStale}
                 onClick={() => onExport('ols')}
-                title="Export discovered Blind V3 tables to a WinOLS .ols project file"
-                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:opacity-50"
+                title={
+                  isStale
+                    ? 'ROM edited since scan; re-run Auto-Scan V3 first'
+                    : 'Export discovered Blind V3 tables to a WinOLS .ols project file'
+                }
+                className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="h-3 w-3 shrink-0" />
                 <span>Save .ols</span>

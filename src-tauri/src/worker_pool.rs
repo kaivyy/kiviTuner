@@ -153,7 +153,7 @@ pub fn step_attempt(state: AttemptState, event: AttemptEvent) -> (AttemptState, 
     }
 }
 
-type QueuedJob = Box<dyn FnOnce() + Send + 'static>;
+type QueuedJob = Box<dyn FnOnce(InFlightGuard) + Send + 'static>;
 
 struct PoolQueue {
     tasks: VecDeque<QueuedJob>,
@@ -233,8 +233,8 @@ impl BoundedWorkerPool {
                     };
                     if let Some(job) = task {
                         in_flight.fetch_add(1, Ordering::AcqRel);
-                        let _guard = InFlightGuard(Arc::clone(&in_flight));
-                        job();
+                        let guard = InFlightGuard(Arc::clone(&in_flight));
+                        job(guard);
                     }
                 })
                 .expect("failed to spawn kivi bounded worker thread");
@@ -280,15 +280,18 @@ impl BoundedWorkerPool {
         self.ensure_workers_started();
         let seq_ref = Arc::clone(latest_seq);
         let (tx, rx) = oneshot::channel::<Result<Option<R>, String>>();
-        let job: QueuedJob = Box::new(move || {
+        let job: QueuedJob = Box::new(move |in_flight_guard| {
             let is_cancelled = cancelled
                 .as_ref()
                 .is_some_and(|flag| flag.load(Ordering::Acquire));
             if is_cancelled || seq_ref.load(Ordering::Acquire) != my_seq {
+                // Drop guard before waking caller so `has_active_work()` reflects completion immediately.
+                drop(in_flight_guard);
                 let _ = tx.send(Ok(None));
                 return;
             }
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+            drop(in_flight_guard);
             match result {
                 Ok(val) => {
                     let _ = tx.send(Ok(Some(val)));

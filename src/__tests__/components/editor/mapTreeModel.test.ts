@@ -294,3 +294,25 @@ test('computeSidebarTreeModel and flattenVisibleTreeRows produce deterministic s
     ['def_1', 'blind_1', 'cust_1']
   );
 });
+
+test('groupMapsByCategory uses natural numeric sort and places Unclassified/DTC after tuning domains', () => {
+  const groups = groupMapsByCategory([
+    map('16x16 U16 Map', 'Auto-Detected / Ignition & Timing'),
+    map('10-pt U16 Curve', 'Auto-Detected / Fuel & Injection'),
+    map('8-pt U16 Curve', 'Auto-Detected / Fuel & Injection'),
+    map('Raw Junk', 'Auto-Detected / Unclassified / 2D Tables'),
+    map('DTC Switch Bank', 'Auto-Detected / Diagnostics & DTC'),
+    map('Fuel Draft', 'Auto-Detected / Suspected / Fuel & Injection'),
+  ]);
+  const folders = buildMapFolderTree(filterMapTreeBySource(groups, 'all'));
+  const cleanSections = computeSidebarTreeModel(groups, 'blind_scan', 'all', 'all', 0, null);
+  assert.deepEqual(
+    cleanSections.folderTree.map((f) => f.name),
+    ['Fuel & Injection', 'Ignition & Timing', 'Suspected', 'Diagnostics & DTC', 'Unclassified']
+  );
+  assert.deepEqual(
+    cleanSections.folderTree[0].maps.map((m) => m.name),
+    ['8-pt U16 Curve', '10-pt U16 Curve']
+  );
+  assert.equal(folders[0].name, 'Auto-Detected');
+});

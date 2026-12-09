@@ -137,7 +137,7 @@ const ToolkitResponsiveLayout: React.FC<{
           stripTestId="toolkit-compact-tab-strip"
           depKey={tab}
           activeSelector='[aria-selected="true"]'
-          className="min-h-[44px] border-b border-kiviBorder bg-kiviSurface px-2.5 py-1"
+          className="min-h-[44px] bg-kiviSurface px-2.5 py-1"
           stripClassName="gap-1.5"
           arrowSize="xs"
           scrollLeftLabel="Scroll toolkit tools left"

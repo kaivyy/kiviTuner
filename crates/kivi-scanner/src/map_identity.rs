@@ -460,6 +460,12 @@ pub fn normalize_map_name_stem(raw: &str) -> String {
     }
 }
 
+fn has_ascii_word(lower: &str, word: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == word)
+}
+
 pub fn normalize_category_name(raw_category: &str) -> String {
     let clean = raw_category.trim();
     if clean.is_empty() {
@@ -470,8 +476,14 @@ pub fn normalize_category_name(raw_category: &str) -> String {
     if lower.contains("unused") || lower.contains("flat") {
         return "Unused & Flat".to_string();
     }
-    if lower == "unknown" || lower == "unclassified" || lower == "engine calibration" || lower == "auto-detected" {
+    if lower == "unknown" || lower == "unclassified" || lower == "auto-detected" {
         return "Unknown / Unclassified".to_string();
+    }
+    if lower == "engine calibration" {
+        return "Engine Calibration".to_string();
+    }
+    if lower.contains("curves") || lower.contains("compensation") {
+        return "Curves & Compensation".to_string();
     }
     if lower.contains("boost") || lower.contains("turbo") {
         return "Boost & Turbo".to_string();
@@ -488,7 +500,13 @@ pub fn normalize_category_name(raw_category: &str) -> String {
     if lower.contains("ignition") || lower.contains("timing") || lower.contains("spark") {
         return "Ignition & Timing".to_string();
     }
-    if lower.contains("air") || lower.contains("load") || lower.contains("maf") || lower.contains("ve") {
+    if lower.contains("airflow")
+        || has_ascii_word(&lower, "air")
+        || has_ascii_word(&lower, "load")
+        || lower.contains("maf")
+        || has_ascii_word(&lower, "ve")
+        || lower.contains("volumetric")
+    {
         return "Airflow & Load".to_string();
     }
     if lower.contains("lambda") || lower.contains("afr") || lower.contains("ho2") || lower.contains("closed loop") {

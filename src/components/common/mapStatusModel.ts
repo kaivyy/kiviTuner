@@ -143,6 +143,18 @@ export function resolveMapStatusPresentation(
     };
   }
 
+  if (isBlindDraftOrigin(map.origin) && conf !== 'confirmed_match') {
+    return {
+      kind: 'blind_draft',
+      label: 'Auto Draft',
+      shortLabel: 'Draft',
+      tone: 'warn',
+      badgeClasses: TONE_BADGE_CLASSES.warn,
+      dotClass: TONE_DOT_CLASSES.warn,
+      reason: 'Heuristically discovered candidate; review before tuning',
+    };
+  }
+
   const stampVerified = stamp != null && !stamp.stale && stamp.status === 'smooth';
   if (diag === 'smooth' || stampVerified || conf === 'confirmed_match') {
     return {
@@ -153,18 +165,6 @@ export function resolveMapStatusPresentation(
       badgeClasses: TONE_BADGE_CLASSES.ok,
       dotClass: TONE_DOT_CLASSES.ok,
       reason: signals.diagReason ?? stamp?.reason ?? undefined,
-    };
-  }
-
-  if (isBlindDraftOrigin(map.origin)) {
-    return {
-      kind: 'blind_draft',
-      label: 'Auto Draft',
-      shortLabel: 'Draft',
-      tone: 'warn',
-      badgeClasses: TONE_BADGE_CLASSES.warn,
-      dotClass: TONE_DOT_CLASSES.warn,
-      reason: 'Heuristically discovered candidate; review before tuning',
     };
   }
 

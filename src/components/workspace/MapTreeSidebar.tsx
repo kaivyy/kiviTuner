@@ -42,7 +42,8 @@ import type { DetailedContentVerdict, TableVerifyDiagnostic } from '../../lib/pa
 import { bridgeGetRomDeltaLedger } from '../../lib/bridge/windowBridge';
 import type { ScanProgressEvent } from '../../lib/tauriBridge';
 import { isDesktopApp } from '../../lib/tauriRuntime';
-import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
+import type { PresenceState } from '../../hooks/useAnimatedPresence';
+import { DockDrawerAside } from './DockDrawerAside';
 import { useMapStore } from '../../stores/useMapStore';
 import type { DetectedMapCandidate, MapDef } from '../../types/kivi';
 import { MapExplorerFiltersPopover } from './MapExplorerFiltersPopover';
@@ -149,7 +150,7 @@ interface MapTreeSidebarProps {
   onImportDefinition?: () => void;
   onRunScanner?: () => void;
   onClose?: () => void;
-  animState?: 'open' | 'closing';
+  animState?: PresenceState;
   desktopWidth?: number;
   isResizing?: boolean;
   suppressAnimation?: boolean;
@@ -355,11 +356,7 @@ const VirtualizedRowView: React.FC<VirtualizedRowViewProps> = React.memo(({
               {sourceCount}src
             </span>
           )}
-          <span
-            className={`font-sans text-[11px] text-kiviMuted tabular-nums ${
-              hasActions ? 'group-hover:hidden' : ''
-            }`}
-          >
+          <span className="font-sans text-[11px] text-kiviMuted tabular-nums">
             {map.rows}&times;{map.cols}
           </span>
         </span>
@@ -669,8 +666,15 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
   useEffect(() => {
     setExpandedPaths((prev) => {
       if (folderTree.length === 0) return prev;
-      if (prev.size === 0 && folderTree.length <= 6) {
-        return new Set(folderTree.map((f) => f.path));
+      if (prev.size === 0 && folderTree.length <= 12) {
+        const auto = folderTree
+          .filter(
+            (f) =>
+              folderTree.length <= 4 ||
+              !['Unclassified', 'Unknown', 'Unused & Flat', 'Diagnostics & DTC'].includes(f.name)
+          )
+          .map((f) => f.path);
+        return new Set(auto.length > 0 ? auto : folderTree.slice(0, 6).map((f) => f.path));
       }
       return prev;
     });
@@ -959,15 +963,16 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
     [onSmartImport, onImportDefinition, onRunScanner, hasRom]
   );
 
-  const animClass = useDrawerAnimClass(animState, suppressAnimation, 'left');
-
   return (
-    <aside
-      data-testid="drawer-map-explorer"
-      style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
-      className={`absolute inset-y-0 left-0 md:left-11 z-40 flex w-[min(85vw,16.5rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:left-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-r lg:border-kiviBorder/60 ${animClass} ${
-        collapsePreview ? 'opacity-55' : 'opacity-100'
-      } ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
+    <DockDrawerAside
+      side="left"
+      animState={animState}
+      desktopWidth={desktopWidth}
+      isResizing={isResizing}
+      suppressAnimation={suppressAnimation}
+      collapsePreview={collapsePreview}
+      mobileWidthClass="w-[min(85vw,16.5rem)]"
+      testId="drawer-map-explorer"
     >
       <div
         data-testid="panel-titlebar-map-explorer"
@@ -1009,7 +1014,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
         </div>
       </div>
 
-      <div className="shrink-0 space-y-1.5 border-b border-kiviBorderSubtle px-2.5 pb-2 pt-1">
+      <div className="shrink-0 space-y-1.5 px-2.5 pb-2 pt-1">
         <div className="relative flex items-center">
           <input
             type="text"
@@ -1452,7 +1457,7 @@ export const MapTreeSidebar: React.FC<MapTreeSidebarProps> = React.memo(({
           </div>
         )}
       </div>
-    </aside>
+    </DockDrawerAside>
   );
 });
 MapTreeSidebar.displayName = 'MapTreeSidebar';

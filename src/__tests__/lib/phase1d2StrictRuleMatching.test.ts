@@ -480,13 +480,13 @@ test('blindTableToMapDef refuses to promote conflict/ambiguous classifications a
   };
 
   const defFromConflict = blindTableToMapDef({ table, classification: conflictCls }, 0);
-  assert.equal(defFromConflict.name, '16x16 U16 Map (0x4000)');
-  assert.equal(defFromConflict.category, 'Auto-Detected / 2D Tables (16-bit)');
+  assert.equal(defFromConflict.name, '16x16 U16 Map (0x004000)');
+  assert.equal(defFromConflict.category, 'Auto-Detected / Unclassified / 2D Tables');
   assert.equal(defFromConflict.scaling.equation, 'X');
   assert.equal(defFromConflict.scaling.unit, '');
 
   const defFromAmbig = blindTableToMapDef({ table, classification: ambiguousCls }, 0);
-  assert.equal(defFromAmbig.name, '16x16 U16 Map (0x4000)');
+  assert.equal(defFromAmbig.name, '16x16 U16 Map (0x004000)');
   assert.equal(defFromAmbig.scaling.equation, 'X');
 
   const epochA = { activeDocId: 'rom-1', romRevision: 3, effectiveRomSize: 2048, hasRom: true };

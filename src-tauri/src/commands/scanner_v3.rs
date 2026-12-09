@@ -43,7 +43,7 @@ use kivi_scanner::rule_distiller::{
     kp_to_definitions, load_merged_v3_db_with_diagnostics, merge_classifier_dbs,
     summarize_classifier_db, DistillOptions, DistillReport, RulepackSummary,
 };
-use kivi_scanner::xdf_export::{blind_v3_to_definitions, BlindXdfExportChecksum};
+use kivi_scanner::xdf_export::{blind_v3_core_to_workspace_definitions, BlindXdfExportChecksum};
 use serde::{Deserialize, Serialize};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -445,11 +445,9 @@ pub fn load_blind_v3_into_workspace_inner(
         return Err("Blind V3 report is marked stale; re-run scan before loading workspace".to_string());
     }
     let checksums = oem_reports_to_xdf_checksums(&report.checksum_summary.oem_reports);
-    let mut defs = blind_v3_to_definitions(
+    let mut defs = blind_v3_core_to_workspace_definitions(
         "Blind Auto V3 Project",
-        &report.core.tables,
-        &report.core.limiters,
-        &report.core.dtc_tables,
+        &report.core,
         &checksums,
     );
 

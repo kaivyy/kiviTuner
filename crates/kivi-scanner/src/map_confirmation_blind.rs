@@ -285,11 +285,12 @@ pub fn evaluate_blind_table_confirmation_with_rule_index(
         .unwrap_or(0);
     let non_finite_cell = table.matrix.iter().flatten().any(|v| !v.is_finite());
     let region_kind = dominant_region_overlap(table.address, byte_end, &ctx.rom_memory_map.regions);
-    let overlaps_code_or_vectors = matches!(
-        region_kind,
-        Some(RomRegionKind::BootVectors | RomRegionKind::BlankErased)
-    ) || (region_kind == Some(RomRegionKind::Code)
-        && table.quality_score < BLIND_MIN_CODE_REGION_QUALITY);
+    let overlaps_code_or_vectors = region_kind == Some(RomRegionKind::BlankErased)
+        || (region_kind == Some(RomRegionKind::BootVectors)
+            && ((ctx.rom_len >= 131_072 && table.quality_score < BLIND_MIN_CODE_REGION_QUALITY)
+                || byte_end <= 0x10))
+        || (region_kind == Some(RomRegionKind::Code)
+            && table.quality_score < BLIND_MIN_CODE_REGION_QUALITY);
     let is_blank_ff = in_rom
         && (table.raw_max - table.raw_min).abs() < 1e-9
         && (((elem_bytes == 1) && (table.raw_max - 255.0).abs() < 1e-6)
@@ -814,9 +815,10 @@ pub fn evaluate_blind_table_confirmation_with_rule_index(
     ));
 
     // ConversionScaling & SemanticClassification (honest heuristic vs matched rule)
-    let cls_conflict = classification
-        .is_some_and(|c| c.status == ClassificationStatus::Conflict || !c.conflicts.is_empty());
     let cls_ambiguous = classification.is_some_and(|c| c.status == ClassificationStatus::Ambiguous);
+    let cls_conflict = classification.is_some_and(|c| {
+        c.status == ClassificationStatus::Conflict || (!cls_ambiguous && !c.conflicts.is_empty())
+    });
     let mcu_rule_contradicted = !rule_mcu_arches.is_empty()
         && rule_mcu_arches.iter().any(|req| {
             ctx.mcu_assessment.verification_state == McuArchVerificationState::ContradictsFamily

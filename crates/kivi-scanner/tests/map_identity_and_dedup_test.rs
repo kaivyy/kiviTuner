@@ -377,4 +377,9 @@ fn h1_name_stem_normalization_handles_prefixes_suffixes_and_aliases() {
         duplicate_summary: None,
     };
     let _ = BlindV3ScanOptions::default();
+
+    assert_eq!(normalize_category_name("Curves & Compensation"), "Curves & Compensation");
+    assert_eq!(normalize_category_name("Valvetrain & Exhaust"), "Valvetrain & Exhaust");
+    assert_eq!(normalize_category_name("Engine Calibration"), "Engine Calibration");
+    assert_eq!(normalize_category_name("VE / Volumetric"), "Airflow & Load");
 }

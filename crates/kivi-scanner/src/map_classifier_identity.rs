@@ -175,11 +175,13 @@ pub fn expected_cpu_arches_for_family(family: &str) -> Option<&'static [CpuArch]
         || fam.contains("sid209")
     {
         Some(&[CpuArch::Tricore])
+    } else if fam.contains("keihin") {
+        // Honda PGM-FI / Keihin spans Renesas SuperH (SH7055/SH7058/SH7254) and PowerPC e200/Book-E (MPC55xx/SPC56)
+        Some(&[CpuArch::SuperH, CpuArch::PowerPcVle, CpuArch::PowerPcBookE])
     } else if fam.contains("superh")
         || fam.contains("sh705")
         || fam.contains("sh725")
         || fam.contains("dcm3.7")
-        || fam.contains("keihin")
     {
         Some(&[CpuArch::SuperH])
     } else if fam.contains("edc15")

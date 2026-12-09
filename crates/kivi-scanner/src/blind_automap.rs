@@ -693,12 +693,31 @@ pub fn enrich_blind_axis_scaling(ax: &mut BlindAxis, is_suzuki_rh850: bool) {
         ax.suggested_values = vals.iter().map(|&v| v.round()).collect();
         return;
     }
-    if ax.is_16bit && inc && (1600.0..=6000.0).contains(&lo) && (20000.0..=36000.0).contains(&hi) && (hi - lo) >= 12000.0 {
+    if ax.is_16bit && inc && (1600.0..=8000.0).contains(&lo) && (18000.0..=56000.0).contains(&hi) && (hi - lo) >= 12000.0 {
         ax.suggested_name = "RPM (est.)".to_string();
         ax.suggested_unit = "RPM".to_string();
         ax.suggested_equation = "X*0.25".to_string();
         ax.suggested_decimals = 0;
         ax.suggested_values = vals.iter().map(|&v| (v * 0.25).round()).collect();
+        return;
+    }
+    if !ax.is_16bit && ax.points >= 5 && inc && lo <= 10.0 && (230.0..=255.0).contains(&hi) && (hi - lo) >= 200.0 {
+        ax.suggested_name = "Load / TPS (est.)".to_string();
+        ax.suggested_unit = "%".to_string();
+        ax.suggested_equation = "X/2.55".to_string();
+        ax.suggested_decimals = 1;
+        ax.suggested_values = vals
+            .iter()
+            .map(|&v| ((v / 2.55) * 10.0).round() / 10.0)
+            .collect();
+        return;
+    }
+    if !ax.is_16bit && ax.points >= 5 && inc && lo <= 5.0 && (95.0..=105.0).contains(&hi) && (hi - lo) >= 85.0 {
+        ax.suggested_name = "TPS / Load (est.)".to_string();
+        ax.suggested_unit = "%".to_string();
+        ax.suggested_equation = "X".to_string();
+        ax.suggested_decimals = 0;
+        ax.suggested_values = vals.iter().map(|&v| v.round()).collect();
     }
 }
 

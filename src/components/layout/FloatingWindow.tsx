@@ -532,7 +532,7 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           data-tauri-drag-region={standalone ? 'deep' : undefined}
           onPointerDown={standalone ? undefined : handleDragStart}
           onDoubleClick={standalone ? undefined : handleToggleMaximize}
-          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 border-b border-kiviBorder/50 bg-kiviSurface ${
+          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 bg-kiviSurface ${
             isWindowsControls ? (standalone ? 'pl-3 pr-1.5' : 'pl-3 pr-2.5') : 'px-3'
           } ${standalone ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'}`}
         >

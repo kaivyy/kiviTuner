@@ -159,6 +159,7 @@ npx --yes @tauri-apps/cli@2 build
 | [Tauri Enhancement Blueprint (`wry` / Slint / Rune)](docs/guides/tauri-enhancement-from-rune-and-slint.md) | Architecture blueprint covering `MemoryMap` 4 KiB CoW paging, `dirty_ranges`, `wry` WebView memory controls, ZRC, canvas `0x0` lifecycle, and virtualization. |
 | [Checksum Engines & JSON Plugins](docs/guides/checksum-plugins.md) | `56` OEM checksum algorithms (`Full` / `Partial` / `Experimental` tiers) and declarative JSON custom checksum plugin schema. |
 | [ECU Sign-Off Matrix, V3 Benchmarks & Sync Audit](docs/guides/ecu-signoff-and-capabilities.md) | English OEM sign-off matrix, Blind Auto V3 uncapped benchmarks (`128 KiB–8 MiB`), EcuFlash audit, and UI-to-Backend sync status. |
+| [Blind Auto V3 Cross-Brand Benchmark Report](docs/guides/blind-v3-cross-brand-benchmark-report.md) | Latest Blind Auto V3 held-out scorecard, 14-ECU `.bin + .xdf` Map Explorer verification, `.kp`/`.a2l`/XDF parser results, and post-fix accuracy notes. |
 | [Design System & Workspace Architecture](DESIGN.md) | Visual tokens (Carbon Dark / Lab Light AA ratios), single-owner shell, and store concurrency model. |
 | [Drivers and Hardware Interfaces](docs/hardware/drivers-and-interfaces.md) | OS vs built-in vs vendor J2534 drivers, Linux `udev` / SocketCAN, Win64 32-bit bridge, and troubleshooting. |
 | [Building and Packaging Installers](docs/guides/building-and-packaging.md) | 5-target GitHub Actions release matrix, local Windows/Linux/macOS build commands, and CI cache/CLI setup. |

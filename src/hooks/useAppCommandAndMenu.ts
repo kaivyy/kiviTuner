@@ -8,7 +8,10 @@ import {
   type RightDockPanel,
 } from '../components/workspace/rightDockModel';
 import { buildAppMenuCallbacks, buildAppPaletteActions } from '../lib/appMenuCallbacks';
-import { subscribeNativeMenuEvents } from '../lib/nativeMenuBridge';
+import {
+  subscribeNativeFileSelectionEvents,
+  subscribeNativeMenuEvents,
+} from '../lib/nativeMenuBridge';
 import type { MapStoreState } from '../stores/useMapStore';
 import { useTelemetryStore, type TelemetryState } from '../stores/useTelemetryStore';
 import type { UpdateStoreState } from '../stores/useUpdateStore';
@@ -153,6 +156,7 @@ export function useAppCommandAndMenu({
     onCloseActiveTab: () => {
       if (activeTabId) nav.handleCloseWorkspaceTab(activeTabId);
     },
+    onOpenRomTab: () => openDocFileInputRef.current?.click(),
     onSmartImport: () => smartImportFileInputRef.current?.click(),
     onToggleDatalog: () => {
       const telemetry = useTelemetryStore.getState();
@@ -251,6 +255,7 @@ export function useAppCommandAndMenu({
   const menuCallbacks: MenuBarCallbacks = buildAppMenuCallbacks({
     smartImportFileInputRef,
     binFileInputRef,
+    openDocFileInputRef,
     xdfFileInputRef,
     importDefInputRef,
     selectedMap,
@@ -335,8 +340,17 @@ export function useAppCommandAndMenu({
 
   const menuCallbacksRef = useRef<MenuBarCallbacks>(menuCallbacks);
   menuCallbacksRef.current = menuCallbacks;
+  const nativeFileHandlerRef = useRef(docActions.handleNativeFilesSelected);
+  nativeFileHandlerRef.current = docActions.handleNativeFilesSelected;
 
   useEffect(() => subscribeNativeMenuEvents(() => menuCallbacksRef.current), []);
+  useEffect(
+    () =>
+      subscribeNativeFileSelectionEvents((payload) => {
+        void nativeFileHandlerRef.current(payload);
+      }),
+    []
+  );
 
   const displayedRightPanel: RightDockPanel | null =
     dock.activeRightPanel ?? (dock.rightDockPresence.mounted ? dock.lastRightPanel : null);

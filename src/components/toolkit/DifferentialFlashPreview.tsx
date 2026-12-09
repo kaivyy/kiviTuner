@@ -163,7 +163,10 @@ export const DifferentialFlashPreview: React.FC<DifferentialFlashPreviewProps> =
       </button>
 
       {open && (
-        <div className="space-y-3 border-t border-kiviBorder px-3 py-3">
+        <div
+          data-testid="differential-flash-preview-body"
+          className="max-h-[min(42vh,320px)] space-y-3 overflow-y-auto overscroll-contain border-t border-kiviBorder px-3 py-3"
+        >
           <p className="rounded border border-kiviWarn/40 bg-kiviWarn/10 px-2.5 py-1.5 text-[10.5px] text-kiviWarn">
             Read-Only Engineering Preview: classifies JEDEC NOR flash sectors and estimates modified sector erase scope without emitting hardware write/erase commands (`0/17` vendor flashers hardware-validated).
           </p>

@@ -139,6 +139,7 @@ export function buildAppPaletteActions({
 export interface BuildAppMenuCallbacksParams {
   smartImportFileInputRef: React.RefObject<HTMLInputElement | null>;
   binFileInputRef: React.RefObject<HTMLInputElement | null>;
+  openDocFileInputRef: React.RefObject<HTMLInputElement | null>;
   xdfFileInputRef: React.RefObject<HTMLInputElement | null>;
   importDefInputRef: React.RefObject<HTMLInputElement | null>;
   selectedMap: MapDef | undefined;
@@ -216,6 +217,7 @@ export interface BuildAppMenuCallbacksParams {
 export function buildAppMenuCallbacks({
   smartImportFileInputRef,
   binFileInputRef,
+  openDocFileInputRef,
   xdfFileInputRef,
   importDefInputRef,
   selectedMap,
@@ -285,6 +287,8 @@ export function buildAppMenuCallbacks({
   return {
     onSmartImport: () => smartImportFileInputRef.current?.click(),
     onOpenRom: () => binFileInputRef.current?.click(),
+    onOpenRomTab: () => openDocFileInputRef.current?.click(),
+    onCompareRomTabs: () => (handleOpenMultiRomCompare ?? handleOpenDiff)(),
     onOpenRecent: (id) => void handleOpenRecentRom(id),
     onClearRecentRoms: () => {
       clearRecentRoms();

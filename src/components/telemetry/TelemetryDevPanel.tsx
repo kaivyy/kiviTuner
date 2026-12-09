@@ -258,7 +258,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
       {/* 1B. STATUS & SOURCE STRIP */}
       <div
         data-testid="telemetry-source-strip"
-        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 border-b border-kiviBorder bg-kiviSurface px-4 py-2 text-xs"
+        className="flex min-h-[38px] flex-wrap items-center justify-between gap-2 bg-kiviSurface px-4 py-2 text-xs"
       >
         {/* Source Badge & Live/Playback Toggle */}
         <div className="flex items-center gap-2">

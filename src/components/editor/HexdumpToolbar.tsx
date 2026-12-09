@@ -92,7 +92,7 @@ export const HexdumpToolbar: React.FC<HexdumpToolbarProps> = ({
   pageRows,
   effectiveBytesPerRow,
 }) => (
-  <div className="flex flex-wrap items-center gap-2 border-b border-kiviBorder/50 bg-kiviSurface px-3 py-1.5">
+  <div className="flex flex-wrap items-center gap-2 bg-kiviSurface px-3 py-1.5">
     <span className="shrink-0 whitespace-nowrap text-kiviMuted">Offset</span>
     <input
       type="text"

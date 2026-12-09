@@ -110,6 +110,24 @@ export interface MapTreeGroup {
 /** Label used when a map has no category. */
 export const UNCATEGORISED = 'Uncategorised';
 
+const NATURAL_COLLATOR = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+function folderBucketRank(name: string): number {
+  if (name === UNCATEGORISED) return 5;
+  const low = name.trim().toLowerCase();
+  if (low === 'unused & flat') return 4;
+  if (low === 'unclassified' || low === 'unknown' || low === 'unknown / unclassified') return 3;
+  if (low === 'diagnostics & dtc') return 2;
+  if (low === 'suspected') return 1;
+  return 0;
+}
+
+function compareFolderNames(a: string, b: string): number {
+  const rankDiff = folderBucketRank(a) - folderBucketRank(b);
+  if (rankDiff !== 0) return rankDiff;
+  return NATURAL_COLLATOR.compare(a, b);
+}
+
 /**
  * Group maps by their `category` field.
  *
@@ -133,16 +151,11 @@ export function groupMapsByCategory(maps: MapDef[]): MapTreeGroup[] {
   const groups: MapTreeGroup[] = [];
   for (const [category, list] of buckets) {
     // Sort a copy so the caller's array is untouched.
-    const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    const sorted = [...list].sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
     groups.push({ category, maps: sorted });
   }
 
-  groups.sort((a, b) => {
-    // Uncategorised always sorts last: it is the residual bucket, not a name.
-    if (a.category === UNCATEGORISED) return 1;
-    if (b.category === UNCATEGORISED) return -1;
-    return a.category.localeCompare(b.category);
-  });
+  groups.sort((a, b) => compareFolderNames(a.category, b.category));
 
   return groups;
 }
@@ -268,12 +281,8 @@ interface MutableFolder {
 
 function finalizeFolderNode(node: MutableFolder): MapFolderNode {
   const folders = Array.from(node.children.values()).map(finalizeFolderNode);
-  folders.sort((a, b) => {
-    if (a.name === UNCATEGORISED) return 1;
-    if (b.name === UNCATEGORISED) return -1;
-    return a.name.localeCompare(b.name);
-  });
-  const maps = [...node.maps].sort((a, b) => a.name.localeCompare(b.name));
+  folders.sort((a, b) => compareFolderNames(a.name, b.name));
+  const maps = [...node.maps].sort((a, b) => NATURAL_COLLATOR.compare(a.name, b.name));
   const totalCount = maps.length + folders.reduce((sum, f) => sum + f.totalCount, 0);
   return {
     id: node.path,
@@ -317,11 +326,7 @@ export function buildMapFolderTree(groups: MapTreeGroup[]): MapFolderNode[] {
   }
 
   const out = Array.from(roots.values()).map(finalizeFolderNode);
-  out.sort((a, b) => {
-    if (a.name === UNCATEGORISED) return 1;
-    if (b.name === UNCATEGORISED) return -1;
-    return a.name.localeCompare(b.name);
-  });
+  out.sort((a, b) => compareFolderNames(a.name, b.name));
   return out;
 }
 

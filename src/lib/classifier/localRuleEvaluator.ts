@@ -449,6 +449,20 @@ function resolveMatchedCandidates(
   };
 }
 
+function isNaturallyAspiratedMotoFamily(ctx: ClassifierIdentityContext): boolean {
+  if (
+    (ctx.identity_state !== 'confirmed' && ctx.identity_state !== 'family_match_unverified') ||
+    !ctx.fingerprint?.family
+  ) {
+    return false;
+  }
+  const f = ctx.fingerprint.family.toLowerCase();
+  return (
+    !f.includes('turbo') &&
+    (f.includes('honda pgm-fi') || f.includes('suzuki denso') || f.startsWith('yamaha'))
+  );
+}
+
 export function prepareClassifierLocal(
   rom: Uint8Array | null,
   db: MapClassifierDb,
@@ -523,6 +537,14 @@ export function prepareClassifierLocal(
           continue;
         }
         const ruleReq = computeRuleRequirement(group, rule);
+        const tier = computeRuleSpecificityTier(group, rule);
+        if (
+          tier === 'generic_fallback' &&
+          rule.proposal.category === 'Boost & Turbo' &&
+          isNaturallyAspiratedMotoFamily(ctx)
+        ) {
+          continue;
+        }
         const rErr = allowsRequirement(ctx, ruleReq);
         if (rErr) {
           blockedReasons.push(`${rule.id}: ${rErr}`);
@@ -553,7 +575,7 @@ export function prepareClassifierLocal(
           group_name: group.name,
           group,
           rule,
-          tier: computeRuleSpecificityTier(group, rule),
+          tier,
           supporting_hits: supportingHits,
         });
       }

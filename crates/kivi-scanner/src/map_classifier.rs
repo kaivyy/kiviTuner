@@ -518,6 +518,20 @@ impl<'a> PreparedMapClassifier<'a> {
     }
 }
 
+fn is_naturally_aspirated_moto_family(ctx: &ClassifierIdentityContext) -> bool {
+    if !matches!(
+        ctx.identity_state,
+        ClassifierIdentityState::Confirmed | ClassifierIdentityState::FamilyMatchUnverified
+    ) {
+        return false;
+    }
+    ctx.fingerprint.as_ref().is_some_and(|fp| {
+        let f = fp.family.to_ascii_lowercase();
+        !f.contains("turbo")
+            && (f.contains("honda pgm-fi") || f.contains("suzuki denso") || f.starts_with("yamaha"))
+    })
+}
+
 fn classify_with_context_detailed<'a, I>(
     table: &BlindTable,
     groups: I,
@@ -599,6 +613,13 @@ where
                 ));
                 continue;
             }
+            let tier = compute_rule_specificity_tier(group, rule);
+            if tier == SpecificityTier::GenericFallback
+                && rule.proposal.category == "Boost & Turbo"
+                && is_naturally_aspirated_moto_family(identity_context)
+            {
+                continue;
+            }
             let rule_req = compute_rule_requirement(group, rule);
             if let Err(reason) = identity_context.allows_requirement(rule_req) {
                 blocked_reasons.push(format!("{}: {reason}", rule.id));
@@ -658,7 +679,6 @@ where
                         })
                 })
                 .count();
-            let tier = compute_rule_specificity_tier(group, rule);
             matched_candidates.push(MatchedCandidate {
                 group_name: &group.name,
                 group,

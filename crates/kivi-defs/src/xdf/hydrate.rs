@@ -111,7 +111,10 @@ pub(super) fn hydrate_single_axis(axis: &mut AxisDef, rom: &[u8]) {
                     Some("axis has missing provenance (stale ROM labels cleared)".to_string());
             }
         }
-        if provenance == AxisProvenance::Fixed && axis.labels.is_empty() && !axis.values.is_empty() {
+        if matches!(provenance, AxisProvenance::Fixed | AxisProvenance::Inferred)
+            && axis.labels.is_empty()
+            && !axis.values.is_empty()
+        {
             axis.labels = axis
                 .values
                 .iter()

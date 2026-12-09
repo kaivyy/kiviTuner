@@ -2,6 +2,13 @@ import type { MenuBarCallbacks } from '../components/layout/menuModel.ts';
 import { isDesktopApp } from './tauriRuntime.ts';
 
 export const NATIVE_MENU_EVENT = 'kivituner:native-menu';
+export const NATIVE_FILES_EVENT = 'kivituner:native-files-selected';
+
+export interface NativeFilesSelectedPayload {
+  action: string;
+  paths: string[];
+  text_content?: string | null;
+}
 
 export const NATIVE_MENU_ACTION_IDS = [
   'app.about',
@@ -11,6 +18,8 @@ export const NATIVE_MENU_ACTION_IDS = [
   'help.reset-settings',
   'file.smart-import',
   'file.open-rom',
+  'file.open-rom-tab',
+  'file.compare-tabs',
   'file.save',
   'file.save-as',
   'file.export-csv',
@@ -76,6 +85,12 @@ export function dispatchNativeMenuAction(id: string, callbacks: MenuBarCallbacks
       return true;
     case 'file.open-rom':
       callbacks.onOpenRom?.();
+      return true;
+    case 'file.open-rom-tab':
+      callbacks.onOpenRomTab?.();
+      return true;
+    case 'file.compare-tabs':
+      callbacks.onCompareRomTabs?.();
       return true;
     case 'file.save':
       callbacks.onSaveRom?.();
@@ -228,6 +243,45 @@ export function subscribeNativeMenuEvents(getCallbacks: () => MenuBarCallbacks):
     })
     .catch((err) => {
       console.warn('Failed to subscribe native menu events:', err);
+    });
+
+  return () => {
+    disposed = true;
+    if (unlistenFn) {
+      unlistenFn();
+      unlistenFn = null;
+    }
+  };
+}
+
+/**
+ * Subscribes once to native OS file-picker selections triggered from macOS NSMenu items.
+ * Guards async unlisten registration so StrictMode remounts cannot leak listeners.
+ */
+export function subscribeNativeFileSelectionEvents(
+  onSelect: (payload: NativeFilesSelectedPayload) => void
+): () => void {
+  if (!isDesktopApp()) {
+    return () => {};
+  }
+
+  let disposed = false;
+  let unlistenFn: (() => void) | null = null;
+
+  void import('@tauri-apps/api/event')
+    .then(async ({ listen }) => {
+      const unlisten = await listen<NativeFilesSelectedPayload>(NATIVE_FILES_EVENT, (ev) => {
+        if (disposed || !ev.payload || !Array.isArray(ev.payload.paths)) return;
+        onSelect(ev.payload);
+      });
+      if (disposed) {
+        unlisten();
+        return;
+      }
+      unlistenFn = unlisten;
+    })
+    .catch((err) => {
+      console.warn('Failed to subscribe native file selection events:', err);
     });
 
   return () => {

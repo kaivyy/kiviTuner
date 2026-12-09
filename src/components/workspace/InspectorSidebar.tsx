@@ -46,7 +46,7 @@ import {
   resolveMapStatusPresentation,
 } from '../common/mapStatusModel';
 import type { RightDockAnimState } from './rightDockModel';
-import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
+import { DockDrawerAside } from './DockDrawerAside';
 import {
   InspectorMapAnnotationSection,
   InspectorSavepointsSection,
@@ -299,15 +299,16 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
       });
   }, [romLoaded, romData, romRevision, activeDocId, xdfPatches]);
 
-  const animClass = useDrawerAnimClass(animState, suppressAnimation, 'right');
-
   return (
-  <aside
-    data-testid="drawer-inspector"
-    style={{ '--kivi-panel-w': `${desktopWidth}px` } as React.CSSProperties}
-    className={`absolute inset-y-0 right-0 z-40 flex w-[min(85vw,16rem)] flex-col overflow-hidden rounded-none kivi-panel-surface bg-kiviSurface lg:static lg:inset-y-auto lg:right-auto lg:z-auto lg:w-[var(--kivi-panel-w)] lg:shrink-0 lg:shadow-none lg:border-l lg:border-kiviBorder/60 ${animClass} ${
-      collapsePreview ? 'opacity-55' : 'opacity-100'
-    } ${isResizing || suppressAnimation ? 'transition-none' : 'transition-opacity duration-150'}`}
+  <DockDrawerAside
+    side="right"
+    animState={animState}
+    desktopWidth={desktopWidth}
+    isResizing={isResizing}
+    suppressAnimation={suppressAnimation}
+    collapsePreview={collapsePreview}
+    mobileWidthClass="w-[min(85vw,16rem)]"
+    testId="drawer-inspector"
   >
     <div
       data-testid="panel-titlebar-inspector"
@@ -1372,7 +1373,7 @@ export const InspectorSidebar: React.FC<InspectorSidebarProps> = React.memo(({
         />
       )}
     </div>
-  </aside>
+  </DockDrawerAside>
   );
 });
 InspectorSidebar.displayName = 'InspectorSidebar';

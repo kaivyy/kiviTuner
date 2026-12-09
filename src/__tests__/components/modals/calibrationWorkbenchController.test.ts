@@ -4,6 +4,9 @@ import {
   a2lEntryToMapDef,
   blindTableToMapDef,
   damosEntryToMapDef,
+  filterCleanBlindEntriesForWorkspace,
+  formatBlindHexAddress,
+  normalizeBlindCategoryName,
   parseAddressInput,
   runAutoDetectChecksums,
   runBlindAutoScanWithV3AndConfirmation,
@@ -298,8 +301,8 @@ test('blindTableToMapDef maps signed, float32, and 1D curves cleanly', () => {
   );
   assert.equal(f32Curve.dtype, 'f32');
   assert.equal(f32Curve.origin, 'blind_scan');
-  assert.equal(f32Curve.category, 'Auto-Detected / 1D Curves (32-bit Float)');
-  assert.equal(f32Curve.name, '8-pt F32 Curve (0x4200)');
+  assert.equal(f32Curve.category, 'Auto-Detected / Unclassified / 1D Curves');
+  assert.equal(f32Curve.name, '8-pt F32 Curve (0x004200)');
 
   const signed16 = blindTableToMapDef(
     {
@@ -315,8 +318,8 @@ test('blindTableToMapDef maps signed, float32, and 1D curves cleanly', () => {
   );
   assert.equal(signed16.dtype, 'i16');
   assert.equal(signed16.origin, 'blind_scan');
-  assert.equal(signed16.category, 'Auto-Detected / 2D Tables (16-bit Signed)');
-  assert.equal(signed16.name, '8x12 I16 Map (0x4200)');
+  assert.equal(signed16.category, 'Auto-Detected / Unclassified / 2D Tables');
+  assert.equal(signed16.name, '8x12 I16 Map (0x004200)');
 
   const unsigned32 = blindTableToMapDef(
     {
@@ -575,4 +578,80 @@ test('runBlindAutoScanWithV3AndConfirmation preserves per-map confirmation repor
     () => true
   );
   assert.deepEqual(staleRes, { kind: 'error', message: STALE_BLIND_SCAN_MSG });
+});
+
+test('filterCleanBlindEntriesForWorkspace drops flat/contradicted/conflict/bitfield and routes GenericFallback into Suspected', () => {
+  const genericFuel = {
+    table: sampleTable,
+    classification: { ...sampleCls, specificity_tier: 'generic_fallback' as const },
+  };
+  const flatEntry = { table: { ...sampleTable, address: 0x4500, is_flat: true }, classification: null };
+  const conflictEntry = {
+    table: { ...sampleTable, address: 0x4600 },
+    classification: { ...sampleCls, status: 'conflict' as const },
+  };
+  const bitfieldEntry = {
+    table: { ...sampleTable, address: 0x4700 },
+    classification: { ...sampleCls, rule_id: 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD' },
+  };
+  const contradictedEntry = {
+    table: { ...sampleTable, address: 0x4800 },
+    classification: sampleCls,
+    confirmation: { ...genericFuel, outcome: 'contradicted' as const } as never,
+  };
+
+  const kept = filterCleanBlindEntriesForWorkspace([
+    genericFuel,
+    flatEntry,
+    conflictEntry,
+    bitfieldEntry,
+    contradictedEntry,
+  ]);
+  assert.equal(kept.length, 1);
+  const mapped = blindTableToMapDef(kept[0], 0);
+  assert.equal(mapped.category, 'Auto-Detected / Suspected / Fuel & Injection');
+  assert.match(mapped.name, /\(0x004200\)/);
+
+  assert.equal(normalizeBlindCategoryName('Curves & Compensation'), 'Curves & Compensation');
+  assert.equal(normalizeBlindCategoryName('Valvetrain & Exhaust'), 'Valvetrain & Exhaust');
+  assert.equal(normalizeBlindCategoryName('Engine Calibration'), 'Engine Calibration');
+  assert.equal(normalizeBlindCategoryName('VE / Volumetric'), 'Airflow & Load');
+  assert.equal(formatBlindHexAddress(0x1a40), '001A40');
+
+  // Unaccepted entry must stay under Unclassified even when normalized_label has raw V3 group
+  const unacceptedV3 = {
+    table: { ...sampleTable, address: 0x1a40, is_curve: false },
+    classification: null,
+    normalized_label: {
+      folder_group: 'Auto-Detected / 2D Tables (16-bit)',
+      normalized_display_name: '8x12 U16 Map (0x001A40)',
+    },
+  };
+  assert.equal(
+    blindTableToMapDef(unacceptedV3, 0).category,
+    'Auto-Detected / Unclassified / 2D Tables'
+  );
+
+  // Relationship suppression keeps higher-ranked winner and drops inferior overlapping sibling
+  const winner = {
+    table: { ...sampleTable, address: 0x5000, quality_score: 50 },
+    classification: sampleCls,
+    canonical_identity: { canonical_key: 'k_win' },
+  };
+  const loser = {
+    table: { ...sampleTable, address: 0x5004, rows: 4, cols: 6, quality_score: 5 },
+    classification: { ...sampleCls, specificity_tier: 'generic_fallback' as const },
+    canonical_identity: { canonical_key: 'k_lose' },
+  };
+  const deduped = filterCleanBlindEntriesForWorkspace([loser, winner], [
+    {
+      left_key: 'k_lose',
+      right_key: 'k_win',
+      relationship: 'OVERLAPPING_CANDIDATE',
+    },
+  ]);
+  assert.deepEqual(
+    deduped.map((e) => e.canonical_identity?.canonical_key),
+    ['k_win']
+  );
 });

@@ -114,9 +114,9 @@ export function useAppDockLayout(
   );
   const totalMaps = useMemo(() => countMaps(groupedMaps), [groupedMaps]);
 
-  const presenceExitMs = isViewportResizing ? 0 : 120;
-  const mapTreePresence = useAnimatedPresence(showMapTree, presenceExitMs);
-  const rightDockPresence = useAnimatedPresence(activeRightPanel !== null, presenceExitMs);
+  const presenceExitMs = isViewportResizing ? 0 : 185;
+  const mapTreePresence = useAnimatedPresence(showMapTree, presenceExitMs, true);
+  const rightDockPresence = useAnimatedPresence(activeRightPanel !== null, presenceExitMs, true);
   const drawerBackdropPresence = useAnimatedPresence(
     showMapTree || activeRightPanel !== null,
     presenceExitMs
@@ -128,12 +128,12 @@ export function useAppDockLayout(
         viewportWidth,
         railWidth: 44,
         minMainWidth: 360,
-        explorerOpen: showMapTree && mapTreePresence.mounted,
+        explorerOpen: mapTreePresence.mounted,
         explorerWidth,
         explorerMin: EXPLORER_MIN_W,
         explorerMax: EXPLORER_MAX_W,
         explorerResizing: isResizingExplorer,
-        rightOpen: activeRightPanel !== null && rightDockPresence.mounted,
+        rightOpen: rightDockPresence.mounted,
         rightWidth: rightDockWidth,
         rightMin: RIGHT_DOCK_MIN_W,
         rightMax: RIGHT_DOCK_MAX_W,
@@ -141,11 +141,9 @@ export function useAppDockLayout(
       }),
     [
       viewportWidth,
-      showMapTree,
       mapTreePresence.mounted,
       explorerWidth,
       isResizingExplorer,
-      activeRightPanel,
       rightDockPresence.mounted,
       rightDockWidth,
       isResizingRightDock,

@@ -525,8 +525,8 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
       }
     >
-      <div className="flex min-h-0 flex-1 flex-col select-none overflow-hidden">
-        <div className="shrink-0 border-b border-kiviBorder/50 bg-kiviSurface px-5 py-1.5 text-[11px] text-kiviMuted">
+      <div className="flex min-h-0 flex-1 flex-col select-none overflow-y-auto overscroll-contain">
+        <div className="shrink-0 bg-kiviSurface px-5 py-1.5 text-[11px] text-kiviMuted">
           Identify modified calibration tables, axes, and scalar parameters between two ROMs.
         </div>
 
@@ -846,7 +846,7 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
         </div>
 
         {/* Diff Regions List Table */}
-        <div ref={diffScrollRef} className="flex-1 overflow-auto p-4">
+        <div ref={diffScrollRef} className="min-h-[180px] flex-1 overflow-auto p-4">
           {filteredDiffs.length === 0 ? (
             <div className="flex h-64 flex-col items-center justify-center text-center text-kiviMuted">
               <FileCheck className="h-10 w-10 text-kiviMuted mb-2" />

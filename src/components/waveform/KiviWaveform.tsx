@@ -838,7 +838,7 @@ export const KiviWaveform: React.FC<KiviWaveformProps> = ({
       } ${className}`}
     >
       {/* Waveform Controls Toolbar */}
-      <div className="flex flex-wrap items-center justify-between border-b border-kiviBorder/50 bg-kiviSurface px-3 py-1.5 text-xs gap-2">
+      <div className="flex flex-wrap items-center justify-between bg-kiviSurface px-3 py-1.5 text-xs gap-2">
         {/* Left Toolbar: Bit depth, Endianness & Pitch */}
         <div className="flex items-center gap-2 flex-wrap">
           {/* Bit depth toggle */}

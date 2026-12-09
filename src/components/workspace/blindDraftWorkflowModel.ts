@@ -16,7 +16,10 @@ import type {
   TelemetryCorroborationInput,
 } from '../../lib/bridge/scannerV3Bridge.ts';
 import type { BlindTable, MapClassification } from '../../lib/workbenchBridge.ts';
-import { blindTableToMapDef } from '../modals/calibrationWorkbenchController.ts';
+import {
+  blindTableToMapDef,
+  normalizeBlindCategoryName,
+} from '../modals/calibrationWorkbenchController.ts';
 
 export interface MaturityBadgeMeta {
   label: string;
@@ -181,11 +184,11 @@ export function buildBrowserFallbackDraft(
     const isUnknown = !accepted || entry.classification?.status !== 'matched';
     const category = isUnknown
       ? 'Unknown / Unclassified'
-      : accepted.category || 'Unknown / Unclassified';
+      : normalizeBlindCategoryName(accepted.category || 'Unknown / Unclassified');
 
     const mapDef: MapDef = {
       ...baseMap,
-      category: `Auto-Detected / ${category}`,
+      category: baseMap.category,
       origin: 'blind_draft',
       scaling: {
         equation: 'X',

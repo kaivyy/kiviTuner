@@ -348,3 +348,36 @@ test('useDesktopWindowFrame(false) preserves existing data-kivi-desktop attribut
     delete document.documentElement.dataset.kiviDesktop;
   }
 });
+
+test('getDesktopWindowCornerClass returns borderless rounded corners across macOS, Windows, and Linux', async () => {
+  const { getDesktopWindowCornerClass } = await import('../../../hooks/useDesktopWindowFrame.ts');
+
+  for (const host of [
+    {
+      name: 'macOS',
+      platform: 'MacIntel',
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)',
+      expected: 'rounded-2xl',
+    },
+    {
+      name: 'Linux',
+      platform: 'Linux x86_64',
+      userAgent: 'Mozilla/5.0 (X11; Linux x86_64)',
+      expected: 'rounded-2xl',
+    },
+    {
+      name: 'Windows',
+      platform: 'Win32',
+      userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+      userAgentDataPlatform: 'Windows',
+      expected: 'rounded-lg',
+    },
+  ]) {
+    await withMockNavigator(host, async () => {
+      const cls = getDesktopWindowCornerClass(true);
+      assert.equal(cls, host.expected, `${host.name} should use borderless corner class`);
+      assert.equal(/\bborder\b/.test(cls), false, `${host.name} desktop frame must not include border`);
+      assert.equal(getDesktopWindowCornerClass(false), '');
+    });
+  }
+});

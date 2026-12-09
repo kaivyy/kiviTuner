@@ -138,7 +138,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
     >
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {/* Search Bar & Category Filters */}
-        <div className="shrink-0 border-b border-kiviBorder bg-kiviSurface px-6 py-3 space-y-3">
+        <div className="shrink-0 bg-kiviSurface px-6 py-3 space-y-3">
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-kiviMuted" />
             <input

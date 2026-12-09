@@ -68,14 +68,14 @@ export const AppHiddenInputs: React.FC<AppHiddenInputsProps> = ({
         type="file"
         ref={binFileInputRef}
         onChange={handleBinFileSelected}
-        accept=".bin,.rom,.hex,.s19,.srec"
+        accept=".bin,.ori,.rom,.hex,.s19,.srec"
         className="hidden"
       />
       <input
         type="file"
         ref={openDocFileInputRef}
         onChange={handleOpenMultiRomSelected}
-        accept=".bin,.rom,.hex,.s19,.srec"
+        accept=".bin,.ori,.rom,.hex,.s19,.srec"
         className="hidden"
       />
       <input

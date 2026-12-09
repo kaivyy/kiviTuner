@@ -28,6 +28,8 @@ export interface MenuNode {
 export interface MenuBarCallbacks {
   onSmartImport?: () => void;
   onOpenRom?: () => void;
+  onOpenRomTab?: () => void;
+  onCompareRomTabs?: () => void;
   onOpenRecent?: (entryId: string) => void;
   onClearRecentRoms?: () => void;
   onReferenceSlot?: (slot: number) => void;
@@ -199,6 +201,13 @@ export function buildDefaultMenuTree(
           type: 'action',
           shortcut: 'Ctrl+O',
           onSelect: cb.onOpenRom,
+        },
+        {
+          id: 'file-open-tab',
+          label: 'Open ROM Tab...',
+          type: 'action',
+          shortcut: 'Ctrl+T',
+          onSelect: cb.onOpenRomTab,
         },
         {
           id: 'file-open-recent',

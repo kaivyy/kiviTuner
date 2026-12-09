@@ -24,6 +24,8 @@ test('dispatchNativeMenuAction invokes every known handler and ignores unknown I
     onResetSettings: () => calls.push('help.reset-settings'),
     onSmartImport: () => calls.push('file.smart-import'),
     onOpenRom: () => calls.push('file.open-rom'),
+    onOpenRomTab: () => calls.push('file.open-rom-tab'),
+    onCompareRomTabs: () => calls.push('file.compare-tabs'),
     onSaveRom: () => calls.push('file.save'),
     onSaveAsRom: () => calls.push('file.save-as'),
     onExportCsv: () => calls.push('file.export-csv'),
