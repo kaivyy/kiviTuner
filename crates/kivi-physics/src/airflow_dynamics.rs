@@ -47,6 +47,17 @@ impl CompressibleThrottleFlow {
         t_ambient_kelvin: f64,
         p_manifold_pa: f64,
     ) -> f64 {
+        if !effective_area_m2.is_finite()
+            || !p_ambient_pa.is_finite()
+            || !t_ambient_kelvin.is_finite()
+            || !p_manifold_pa.is_finite()
+            || effective_area_m2 <= 0.0
+            || p_ambient_pa <= 0.0
+            || t_ambient_kelvin <= 0.0
+            || p_manifold_pa < 0.0
+        {
+            return 0.0;
+        }
         let r = p_manifold_pa / p_ambient_pa.max(1.0);
         let psi = Self::flow_factor_psi(r);
         let density_factor = (2.0 / (R_AIR * t_ambient_kelvin.max(200.0))).sqrt();
@@ -65,9 +76,21 @@ pub struct ManifoldFillingModel {
 impl ManifoldFillingModel {
     pub fn new(manifold_volume_m3: f64, initial_pressure_pa: f64, manifold_temp_kelvin: f64) -> Self {
         Self {
-            manifold_volume_m3: manifold_volume_m3.max(0.0005),
-            current_pressure_pa: initial_pressure_pa,
-            manifold_temp_kelvin,
+            manifold_volume_m3: if manifold_volume_m3.is_finite() {
+                manifold_volume_m3.max(0.0005)
+            } else {
+                0.0005
+            },
+            current_pressure_pa: if initial_pressure_pa.is_finite() {
+                initial_pressure_pa
+            } else {
+                101_325.0
+            },
+            manifold_temp_kelvin: if manifold_temp_kelvin.is_finite() && manifold_temp_kelvin > 0.0 {
+                manifold_temp_kelvin
+            } else {
+                293.15
+            },
         }
     }
 
@@ -81,17 +104,33 @@ impl ManifoldFillingModel {
         volumetric_efficiency: f64,
         dt_seconds: f64,
     ) -> (f64, f64) {
+        if !mass_flow_in_kg_s.is_finite()
+            || !engine_displacement_m3.is_finite()
+            || !engine_rpm.is_finite()
+            || !volumetric_efficiency.is_finite()
+            || !dt_seconds.is_finite()
+            || !self.manifold_temp_kelvin.is_finite()
+            || self.manifold_temp_kelvin <= 0.0
+            || !self.current_pressure_pa.is_finite()
+        {
+            return (self.current_pressure_pa / 1000.0, 0.0);
+        }
+        let dt = dt_seconds.max(0.0);
+        let temp_k = self.manifold_temp_kelvin;
+        let vol_m3 = self.manifold_volume_m3.max(0.0005);
         // Engine pumping discharge rate: m_dot_cyl = (VE * Vd * N / 120) * (P_m / (R * T_m))
-        let pumping_rate_m3_s = (volumetric_efficiency * engine_displacement_m3 * engine_rpm) / 120.0;
-        let cylinder_air_density = self.current_pressure_pa / (R_AIR * self.manifold_temp_kelvin);
+        let pumping_rate_m3_s =
+            (volumetric_efficiency.max(0.0) * engine_displacement_m3.max(0.0) * engine_rpm.max(0.0))
+                / 120.0;
+        let cylinder_air_density = self.current_pressure_pa / (R_AIR * temp_k);
         let mass_flow_out_kg_s = pumping_rate_m3_s * cylinder_air_density;
 
         // Differential pressure rate
         let net_mass_rate = mass_flow_in_kg_s - mass_flow_out_kg_s;
-        let dp_dt = (R_AIR * self.manifold_temp_kelvin / self.manifold_volume_m3) * net_mass_rate;
+        let dp_dt = (R_AIR * temp_k / vol_m3) * net_mass_rate;
 
         // Forward Euler step
-        self.current_pressure_pa = (self.current_pressure_pa + dp_dt * dt_seconds).clamp(15_000.0, 450_000.0);
+        self.current_pressure_pa = (self.current_pressure_pa + dp_dt * dt).clamp(15_000.0, 450_000.0);
 
         (self.current_pressure_pa / 1000.0, dp_dt / 1000.0)
     }
@@ -110,7 +149,7 @@ impl Default for IonSensingCombustionModel {
 
 impl IonSensingCombustionModel {
     /// Detect Peak Cylinder Pressure (PCP) angle and Detonation (Knock) from raw ionization current signal:
-    /// Returns (peak_pressure_crank_deg, is_detonation_present, knock_intensity_uv).
+    /// Returns (peak_pressure_crank_deg, is_detonation_present, knock_intensity_ua).
     pub fn analyze_ionization_trace(
         &self,
         crank_angles_deg: &[f64],
@@ -180,6 +219,14 @@ impl Default for TurboCompressorAero {
 impl TurboCompressorAero {
     /// Calculate corrected mass flow rate: m_corr = m_act * sqrt(T_in / T_std) / (P_in / P_std).
     pub fn corrected_mass_flow(actual_mass_flow_kg_s: f64, t_in_k: f64, p_in_kpa: f64) -> f64 {
+        if !actual_mass_flow_kg_s.is_finite()
+            || !t_in_k.is_finite()
+            || !p_in_kpa.is_finite()
+            || t_in_k <= 0.0
+            || p_in_kpa <= 0.0
+        {
+            return 0.0;
+        }
         let t_std = 298.15;   // 25 °C
         let p_std = 101.325;  // 101.325 kPa
         actual_mass_flow_kg_s * (t_in_k / t_std).sqrt() / (p_in_kpa / p_std)
@@ -191,7 +238,13 @@ impl TurboCompressorAero {
         pressure_ratio: f64,
         corrected_mass_flow_kg_s: f64,
     ) -> (&'static str, bool) {
-        let m = corrected_mass_flow_kg_s.max(0.0);
+        if !pressure_ratio.is_finite()
+            || !corrected_mass_flow_kg_s.is_finite()
+            || corrected_mass_flow_kg_s < 0.0
+        {
+            return ("INVALID_COMPRESSOR_OPERATING_POINT", false);
+        }
+        let m = corrected_mass_flow_kg_s;
 
         // 1. Choke Check
         if m >= self.choke_flow_max_kg_s {

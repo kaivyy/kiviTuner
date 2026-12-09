@@ -885,22 +885,26 @@ fn find_mg1_auto_blocks(rom: &[u8]) -> Vec<Mg1AutoBlock> {
                     && (s_va & 0xFFF) < 0x400
                 {
                     let blk_base = rec & !0xFFF;
-                    let sf = blk_base + (s_va as usize & 0xFFF);
-                    let ef = sf + (e_va - s_va) as usize;
-                    let stf = ef + 1;
-                    if stf + 4 <= rom.len()
-                        && stf >= 4
-                        && rom[stf - 4..stf] == FILL
-                        && out.iter().all(|b: &Mg1AutoBlock| b.store_file != stf)
-                    {
-                        out.push(Mg1AutoBlock {
-                            rec_off: rec,
-                            start_va: s_va,
-                            start_file: sf,
-                            end_file: ef,
-                            store_file: stf,
-                            little_endian: le,
-                        });
+                    let delta = (e_va - s_va) as usize;
+                    if let Some(sf) = blk_base.checked_add(s_va as usize & 0xFFF) {
+                        if let Some(ef) = sf.checked_add(delta) {
+                            if let Some(stf) = ef.checked_add(1) {
+                                if stf.checked_add(4).is_some_and(|end| end <= rom.len())
+                                    && stf >= 4
+                                    && rom[stf - 4..stf] == FILL
+                                    && out.iter().all(|b: &Mg1AutoBlock| b.store_file != stf)
+                                {
+                                    out.push(Mg1AutoBlock {
+                                        rec_off: rec,
+                                        start_va: s_va,
+                                        start_file: sf,
+                                        end_file: ef,
+                                        store_file: stf,
+                                        little_endian: le,
+                                    });
+                                }
+                            }
+                        }
                     }
                 }
             }

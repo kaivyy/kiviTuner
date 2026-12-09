@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AxisProvenance, MapDef } from '../types/kivi';
 import { buildMatrixCacheKey } from '../stores/mapStoreState';
 import { useMapStore } from '../stores/useMapStore';
-import { isDesktopApp } from '../lib/tauriBridge';
+import { isDesktopApp } from '../lib/tauriRuntime';
 import { extractMatrixWithStockForMap } from '../stores/slices/mapCellEditsSlice';
 import { formatMapDiagnosticNotice, resolveEffectiveMapAxes } from '../lib/matrixRom';
 import type { CellWriteInput } from '../lib/bridge/windowBridge';

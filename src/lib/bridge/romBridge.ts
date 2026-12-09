@@ -776,11 +776,14 @@ export async function bridgeVerifyChecksum(romData: Uint8Array | null): Promise<
  * Fixes Honda Keihin checksum (last byte 2's complement).
  */
 export async function bridgeFixChecksum(
-  romData: Uint8Array | null
+  romData: Uint8Array | null,
+  expectedDocId?: string | null
 ): Promise<{ ok: boolean; data?: Uint8Array }> {
   if (isDesktopApp()) {
     try {
-      const ok = await invoke<boolean>('fix_checksum_keihin');
+      const ok = await invoke<boolean>('fix_checksum_keihin', {
+        expectedDocId: expectedDocId ?? null,
+      });
       return { ok };
     } catch (err) {
       if (!isMissingTauriHandlerError(err)) {

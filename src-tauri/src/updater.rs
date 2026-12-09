@@ -237,13 +237,14 @@ pub fn select_platform_asset_for_mode<'a>(
                     let wants_arm = target_arch == "aarch64" || target_arch == "arm64";
                     let is_arm_asset = lower.contains("aarch64") || lower.contains("arm64");
                     let is_x64_asset = lower.contains("x64") || lower.contains("x86_64");
+                    if (wants_arm && is_x64_asset) || (!wants_arm && is_arm_asset) {
+                        return None;
+                    }
                     let arch_bonus = if (wants_arm && is_arm_asset) || (!wants_arm && is_x64_asset)
                     {
                         20
-                    } else if !is_arm_asset && !is_x64_asset {
-                        10
                     } else {
-                        0
+                        10
                     };
                     if lower.ends_with(".dmg") {
                         100 + arch_bonus
@@ -335,7 +336,7 @@ pub fn is_allowed_release_url_strict(url: &str) -> bool {
     if path.split('/').any(|seg| seg == ".." || seg == ".") {
         return false;
     }
-    url.starts_with("https://github.com/kaivyy/kiviTuner/")
+    url.starts_with("https://github.com/kaivyy/kiviTuner/releases/download/")
         || url.starts_with("https://api.github.com/repos/kaivyy/kiviTuner/")
 }
 
@@ -368,6 +369,7 @@ pub fn verify_required_sha256(expected: Option<&str>, actual: &str) -> Result<()
 
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
+        .https_only(true)
         .user_agent(format!("kiviTuner/{}", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(timeout_secs))
         .build()
@@ -485,25 +487,33 @@ pub async fn download_and_install_update(
 
     let clean_name = sanitize_asset_filename_strict(&asset_name)
         .ok_or_else(|| "Invalid asset filename".to_string())?;
+    let temp_nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
     let (base_dir, used_temp_fallback) = match app.path().app_cache_dir() {
         Ok(dir) => (dir, false),
         Err(_) => (
-            std::env::temp_dir().join(format!("kivituner-updates-{}", std::process::id())),
+            std::env::temp_dir().join(format!(
+                "kivituner-updates-{}-{temp_nonce}",
+                std::process::id()
+            )),
             true,
         ),
     };
     let update_dir = base_dir.join("updates");
+    #[cfg(unix)]
+    if used_temp_fallback {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&base_dir)
+            .map_err(|e| format!("failed to prepare secure update directory: {e}"))?;
+    }
     std::fs::create_dir_all(&update_dir)
         .map_err(|e| format!("failed to prepare update directory: {e}"))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        if used_temp_fallback {
-            std::fs::set_permissions(&base_dir, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| {
-                    format!("failed to restrict update parent directory permissions: {e}")
-                })?;
-        }
         std::fs::set_permissions(&update_dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| format!("failed to restrict update directory permissions: {e}"))?;
     }
@@ -548,8 +558,12 @@ pub async fn download_and_install_update(
     emit_progress(&app, 0, total, "Downloading update package...");
 
     let part_path = update_dir.join(format!("{clean_name}.part"));
+    let _ = std::fs::remove_file(&part_path);
     let mut part_guard = PartFileCleanup::new(&part_path);
-    let mut file = std::fs::File::create(&part_path)
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&part_path)
         .map_err(|e| format!("failed to create update file: {e}"))?;
     let mut hasher = Sha256::new();
     let mut downloaded = 0u64;
@@ -600,40 +614,47 @@ fn shutdown_all_windows_and_exit(app: &AppHandle) {
 
 #[cfg(any(target_os = "linux", test))]
 fn replace_appimage_atomic(new_pkg: &std::path::Path, target: &std::path::Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(new_pkg)
-            .map_err(|e| format!("failed to inspect AppImage permissions: {e}"))?
-            .permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(new_pkg, perms)
-            .map_err(|e| format!("failed to mark AppImage executable: {e}"))?;
-    }
-    if target.exists() {
-        let backup = target.with_extension("AppImage.bak");
-        let _ = std::fs::remove_file(&backup);
-        std::fs::rename(target, &backup)
-            .map_err(|e| format!("failed to stage AppImage backup: {e}"))?;
-        if let Err(err) = std::fs::copy(new_pkg, target) {
-            let _ = std::fs::rename(&backup, target);
-            return Err(format!("failed to replace AppImage binary: {err}"));
-        }
+    let parent = target
+        .parent()
+        .ok_or_else(|| "AppImage target has no parent directory".to_string())?;
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let tmp = parent.join(format!(".kivituner-appimage.{}.{nonce}.tmp", std::process::id()));
+
+    let mut src = std::fs::File::open(new_pkg)
+        .map_err(|e| format!("failed to open staged AppImage: {e}"))?;
+    let mut dst = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)
+        .map_err(|e| format!("failed to create sibling temp AppImage: {e}"))?;
+
+    let write_res = (|| -> Result<(), String> {
+        std::io::copy(&mut src, &mut dst)
+            .map_err(|e| format!("failed to copy AppImage binary: {e}"))?;
+        dst.sync_all()
+            .map_err(|e| format!("failed to flush AppImage binary: {e}"))?;
+        drop(dst);
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mut t_perms = std::fs::metadata(target)
-                .map_err(|e| format!("failed to inspect replaced AppImage: {e}"))?
+            let mut perms = std::fs::metadata(&tmp)
+                .map_err(|e| format!("failed to inspect temp AppImage: {e}"))?
                 .permissions();
-            t_perms.set_mode(0o755);
-            let _ = std::fs::set_permissions(target, t_perms);
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&tmp, perms)
+                .map_err(|e| format!("failed to mark AppImage executable: {e}"))?;
         }
-        let _ = std::fs::remove_file(&backup);
-    } else {
-        std::fs::copy(new_pkg, target)
-            .map_err(|e| format!("failed to install AppImage binary: {e}"))?;
+        std::fs::rename(&tmp, target)
+            .map_err(|e| format!("failed to atomically replace AppImage binary: {e}"))?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
     }
-    Ok(())
+    write_res
 }
 
 fn apply_downloaded_package(
@@ -702,6 +723,15 @@ fn apply_downloaded_package(
     #[cfg(target_os = "windows")]
     {
         if lower.ends_with(".msi") || lower.ends_with(".exe") {
+            if app
+                .try_state::<crate::flash_commands::FlashEngineState>()
+                .is_some_and(|s| s.is_flash_in_progress())
+            {
+                return Err(
+                    "Update installer paused while an ECU flash operation is in progress. Retry once flashing completes."
+                        .to_string(),
+                );
+            }
             let mut cmd = if lower.ends_with(".msi") {
                 let mut c = Command::new("msiexec");
                 c.args(["/i", &path_str]);
@@ -737,6 +767,9 @@ fn apply_downloaded_package(
 
     #[cfg(target_os = "macos")]
     {
+        let _ = Command::new("xattr")
+            .args(["-d", "com.apple.quarantine", &path_str])
+            .status();
         let _ = Command::new("open").arg(&path_str).spawn();
         return Ok(UpdateInstallResult {
             mode: "package_opened".to_string(),
@@ -759,12 +792,28 @@ fn apply_downloaded_package(
 
 #[tauri::command]
 pub fn exit_for_installer(app: AppHandle) -> Result<(), String> {
+    if app
+        .try_state::<crate::flash_commands::FlashEngineState>()
+        .is_some_and(|s| s.is_flash_in_progress())
+    {
+        return Err(
+            "Cannot exit application while an ECU flash operation is in progress.".to_string(),
+        );
+    }
     shutdown_all_windows_and_exit(&app);
     Ok(())
 }
 
 #[tauri::command]
 pub fn restart_app(app: AppHandle) -> Result<(), String> {
+    if app
+        .try_state::<crate::flash_commands::FlashEngineState>()
+        .is_some_and(|s| s.is_flash_in_progress())
+    {
+        return Err(
+            "Cannot restart application while an ECU flash operation is in progress.".to_string(),
+        );
+    }
     crate::workspace_session::save_workspace_session_best_effort(&app);
     app.restart();
 }

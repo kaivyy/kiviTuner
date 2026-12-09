@@ -21,12 +21,11 @@ pub struct SteinhartHartModel {
 
 impl Default for SteinhartHartModel {
     fn default() -> Self {
-        // Typical automotive standard GM / Bosch NTC coolant temperature sensor
-        // Calibration points: -20°C (15100 ohm), 20°C (2500 ohm), 80°C (330 ohm)
+        // Typical automotive Bosch NTC coolant sensor: -20°C (15100 Ω), 20°C (2500 Ω), 80°C (330 Ω)
         Self {
-            a: 1.40e-3,
-            b: 2.37e-4,
-            c: 9.90e-8,
+            a: 1.265_787_252_194_947_4e-3,
+            b: 2.649_113_594_529_252_7e-4,
+            c: 1.519_079_952_767_089_6e-7,
         }
     }
 }
@@ -34,12 +33,12 @@ impl Default for SteinhartHartModel {
 impl SteinhartHartModel {
     /// Calculate temperature in Celsius from thermistor resistance in Ohms.
     pub fn resistance_to_celsius(&self, resistance_ohms: f64) -> f64 {
-        if resistance_ohms <= 0.0 {
+        if !resistance_ohms.is_finite() || resistance_ohms <= 0.0 {
             return -40.0;
         }
         let ln_r = resistance_ohms.ln();
         let inv_t = self.a + self.b * ln_r + self.c * ln_r.powi(3);
-        if inv_t <= 0.0 {
+        if !inv_t.is_finite() || inv_t <= 0.0 {
             return 150.0;
         }
         kelvin_to_celsius(1.0 / inv_t)
@@ -47,17 +46,46 @@ impl SteinhartHartModel {
 
     /// Calculate thermistor resistance in Ohms from temperature in Celsius.
     pub fn celsius_to_resistance(&self, celsius: f64) -> f64 {
+        if !celsius.is_finite() || celsius <= -273.15 {
+            return f64::NAN;
+        }
         let t_k = celsius_to_kelvin(celsius);
-        let y = (self.a - (1.0 / t_k)) / (2.0 * self.c);
-        let x = ((self.b / (3.0 * self.c)).powi(3) + y.powi(2)).sqrt();
-        let ln_r = (x - y).cbrt() - (x + y).cbrt();
+        let inv_t = 1.0 / t_k;
+        if self.c.abs() < 1e-18 {
+            if !self.b.is_finite() || self.b.abs() < 1e-18 {
+                return f64::NAN;
+            }
+            return ((inv_t - self.a) / self.b).exp();
+        }
+        let y = (self.a - inv_t) / (2.0 * self.c);
+        let p_third = self.b / (3.0 * self.c);
+        let disc = p_third.powi(3) + y.powi(2);
+        let ln_r = if disc >= 0.0 {
+            let x = disc.sqrt();
+            (x - y).cbrt() - (x + y).cbrt()
+        } else {
+            // Casus irreducibilis (C < 0): three real roots; the physical thermistor branch lies closest to 0.
+            let p = self.b / self.c;
+            let q = (self.a - inv_t) / self.c;
+            let m = 2.0 * (-p / 3.0).sqrt();
+            let cos_arg = ((3.0 * q / p) * (-3.0 / p).sqrt() * 0.5).clamp(-1.0, 1.0);
+            let phi = cos_arg.acos();
+            let mut best = m * (phi / 3.0).cos();
+            for k in 1..=2 {
+                let cand = m * ((phi - 2.0 * std::f64::consts::PI * k as f64) / 3.0).cos();
+                if cand.abs() < best.abs() {
+                    best = cand;
+                }
+            }
+            best
+        };
         ln_r.exp()
     }
 
     /// Analytical 3-Point Solver for Steinhart-Hart Coefficients.
     ///
     /// Given 3 experimental pairs: (T1_celsius, R1_ohms), (T2_celsius, R2_ohms), (T3_celsius, R3_ohms),
-    /// solves the 3x3 linear system via Gaussian elimination.
+    /// solves the 3x3 linear system.
     pub fn solve_from_three_points(
         t1_c: f64,
         r1: f64,
@@ -66,6 +94,21 @@ impl SteinhartHartModel {
         t3_c: f64,
         r3: f64,
     ) -> Result<Self, &'static str> {
+        if !t1_c.is_finite()
+            || !t2_c.is_finite()
+            || !t3_c.is_finite()
+            || !r1.is_finite()
+            || !r2.is_finite()
+            || !r3.is_finite()
+            || r1 <= 0.0
+            || r2 <= 0.0
+            || r3 <= 0.0
+            || t1_c <= -273.15
+            || t2_c <= -273.15
+            || t3_c <= -273.15
+        {
+            return Err("Calibration points must have positive resistances and temperatures above -273.15°C");
+        }
         let y1 = 1.0 / celsius_to_kelvin(t1_c);
         let y2 = 1.0 / celsius_to_kelvin(t2_c);
         let y3 = 1.0 / celsius_to_kelvin(t3_c);
@@ -78,13 +121,8 @@ impl SteinhartHartModel {
         let l2_3 = l2.powi(3);
         let l3_3 = l3.powi(3);
 
-        // Solve using Cramer's Rule for:
-        // [ 1  L1  L1^3 ] [ A ] = [ Y1 ]
-        // [ 1  L2  L2^3 ] [ B ]   [ Y2 ]
-        // [ 1  L3  L3^3 ] [ C ]   [ Y3 ]
-
         let det = (l2 - l1) * (l3_3 - l1_3) - (l3 - l1) * (l2_3 - l1_3);
-        if det.abs() < 1e-15 {
+        if !det.is_finite() || det.abs() < 1e-15 {
             return Err("Singular matrix: calibration points are too close or identical");
         }
 
@@ -100,6 +138,9 @@ impl SteinhartHartModel {
         let c = (delta_y3 * delta_l2 - delta_y2 * delta_l3) / (delta_l3_3 * delta_l2 - delta_l2_3 * delta_l3);
         let b = (delta_y2 - c * delta_l2_3) / delta_l2;
         let a = y1 - b * l1 - c * l1_3;
+        if !a.is_finite() || !b.is_finite() || !c.is_finite() {
+            return Err("Degenerate calibration points yielded non-finite coefficients");
+        }
 
         Ok(Self { a, b, c })
     }
@@ -125,6 +166,12 @@ impl Default for AdcThermistorCircuit {
 impl AdcThermistorCircuit {
     /// Convert raw ADC counts to temperature in Celsius.
     pub fn adc_to_celsius(&self, adc_count: u32) -> f64 {
+        if self.max_adc_counts <= 1
+            || !self.pullup_resistor_ohms.is_finite()
+            || self.pullup_resistor_ohms <= 0.0
+        {
+            return -40.0;
+        }
         let clamped_adc = adc_count.clamp(1, self.max_adc_counts - 1) as f64;
         let max_adc = self.max_adc_counts as f64;
 
@@ -162,8 +209,25 @@ impl Default for MapSensor {
 impl MapSensor {
     /// Calculate pressure in kPa from measured sensor voltage.
     pub fn voltage_to_kpa(&self, voltage: f64) -> f64 {
-        let v_clamped = voltage.clamp(self.v_min, self.v_max);
-        let slope = (self.p_max_kpa - self.p_min_kpa) / (self.v_max - self.v_min);
+        if !voltage.is_finite()
+            || !self.v_min.is_finite()
+            || !self.v_max.is_finite()
+            || !self.p_min_kpa.is_finite()
+            || !self.p_max_kpa.is_finite()
+        {
+            return f64::NAN;
+        }
+        let dv = self.v_max - self.v_min;
+        if dv.abs() < 1e-12 {
+            return self.p_min_kpa;
+        }
+        let (lo, hi) = if self.v_min <= self.v_max {
+            (self.v_min, self.v_max)
+        } else {
+            (self.v_max, self.v_min)
+        };
+        let v_clamped = voltage.clamp(lo, hi);
+        let slope = (self.p_max_kpa - self.p_min_kpa) / dv;
         self.p_min_kpa + (v_clamped - self.v_min) * slope
     }
 }
@@ -184,13 +248,14 @@ impl Default for ThrottlePositionSensor {
 }
 
 impl ThrottlePositionSensor {
-    /// Calculate percentage throttle opening (0.0% to 100.0%).
+    /// Calculate percentage throttle opening (0.0% to 100.0%), supporting both rising and falling TPS tracks.
     pub fn adc_to_percent(&self, adc_raw: u32) -> f64 {
-        let clamped = adc_raw.clamp(self.adc_closed, self.adc_wot);
-        let range = (self.adc_wot - self.adc_closed) as f64;
-        if range <= 0.0 {
+        if self.adc_wot == self.adc_closed {
             return 0.0;
         }
-        ((clamped - self.adc_closed) as f64 / range) * 100.0
+        let pct = ((adc_raw as f64 - self.adc_closed as f64)
+            / (self.adc_wot as f64 - self.adc_closed as f64))
+            * 100.0;
+        pct.clamp(0.0, 100.0)
     }
 }

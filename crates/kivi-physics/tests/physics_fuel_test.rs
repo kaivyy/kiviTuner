@@ -18,8 +18,8 @@ use kivi_physics::fuel::{FuelController, FuelInjector, FuelType, WallWettingMode
 #[test]
 fn stoichiometric_afr_matches_the_source_table() {
     assert_eq!(FuelType::PureGasoline.stoichiometric_afr(), 14.7);
-    assert_eq!(FuelType::E10Gasoline.stoichiometric_afr(), 14.13);
-    assert_eq!(FuelType::E85Ethanol.stoichiometric_afr(), 9.76);
+    assert_eq!(FuelType::E10Gasoline.stoichiometric_afr(), 14.09);
+    assert_eq!(FuelType::E85Ethanol.stoichiometric_afr(), 9.81);
     assert_eq!(FuelType::PureMethanol.stoichiometric_afr(), 6.47);
     assert_eq!(FuelType::Diesel.stoichiometric_afr(), 14.5);
     assert_eq!(FuelType::Custom(12.0).stoichiometric_afr(), 12.0);
@@ -73,12 +73,19 @@ fn flow_rate_scales_with_the_square_root_of_pressure() {
 }
 
 #[test]
-fn flow_rate_clamps_the_pressure_ratio_at_0_1() {
-    // A near-zero pressure must not collapse flow to zero.
+fn flow_rate_is_zero_at_non_positive_pressure_and_scales_via_bernoulli() {
     let i = FuelInjector::default();
-    let near_zero = i.flow_rate_mg_per_ms(&FuelType::PureGasoline, 0.0);
-    let at_0_1 = i.flow_rate_mg_per_ms(&FuelType::PureGasoline, 30.0); // 0.1 * 300
-    assert!((near_zero - at_0_1).abs() < 1e-12);
+    assert_eq!(i.flow_rate_mg_per_ms(&FuelType::PureGasoline, 0.0), 0.0);
+    assert_eq!(i.flow_rate_mg_per_ms(&FuelType::PureGasoline, -25.0), 0.0);
+    assert_eq!(i.flow_rate_mg_per_ms(&FuelType::PureGasoline, f64::NAN), 0.0);
+    let at_300 = i.flow_rate_mg_per_ms(&FuelType::PureGasoline, 300.0);
+    let at_30 = i.flow_rate_mg_per_ms(&FuelType::PureGasoline, 30.0); // 0.1 * 300
+    assert!((at_30 - at_300 * 0.1f64.sqrt()).abs() < 1e-12);
+
+    // Volumetric Bernoulli density scaling relative to 0.737 g/cc pump gasoline reference:
+    let diesel = i.flow_rate_mg_per_ms(&FuelType::Diesel, 300.0);
+    let expected_diesel = (200.0 * (0.737f64 * 0.832).sqrt() * 1000.0) / 60000.0;
+    assert!((diesel - expected_diesel).abs() < 1e-12);
 }
 
 #[test]
@@ -116,11 +123,14 @@ fn wall_wetting_defaults_match_the_source() {
 }
 
 #[test]
-fn an_empty_puddle_requires_injection_grossed_up_by_the_stick_fraction() {
-    // puddle 0 -> m_evap = 0 -> m_injected = desired / (1 - 0.28)
+fn an_empty_puddle_requires_injection_grossed_up_by_zoh_stick_fraction() {
+    // Exact ZOH exponential discretization over dt = 0.01s, tau = 0.22s, X = 0.28:
     let mut w = WallWettingModel::default();
     let injected = w.calculate_injected_fuel_mg(10.0, 0.01);
-    let expected = 10.0 / 0.72;
+    let decay = (-0.01f64 / 0.22).exp();
+    let beta = (0.22 / 0.01) * (1.0 - decay);
+    let x_eff = 0.28 * beta;
+    let expected = 10.0 / (1.0 - x_eff);
     assert!((injected - expected).abs() < 1e-12, "got {injected}");
 }
 
@@ -184,7 +194,15 @@ fn a_richer_lambda_requires_more_fuel() {
 }
 
 #[test]
-fn new_attaches_a_default_wall_wetting_model() {
-    let c = FuelController::new(FuelType::Diesel, FuelInjector::default());
-    assert_eq!(c.wall_wetting.x_fraction, 0.28);
+fn new_attaches_fuel_appropriate_wall_wetting_model() {
+    let gasoline = FuelController::new(FuelType::PureGasoline, FuelInjector::default());
+    assert_eq!(gasoline.wall_wetting.x_fraction, 0.28);
+
+    let diesel = FuelController::new(FuelType::Diesel, FuelInjector::default());
+    assert_eq!(diesel.wall_wetting.x_fraction, 0.0);
+
+    let (gross_ss, eff_ss, _) = gasoline.steady_state_pulse_width_ms(0.15, 1.0, 13.8, 300.0);
+    let mut trans = FuelController::new(FuelType::PureGasoline, FuelInjector::default());
+    let (gross_tr, _, _) = trans.calculate_pulse_width_ms(0.15, 1.0, 13.8, 300.0, 0.01);
+    assert!(gross_tr > gross_ss && eff_ss > 0.0);
 }

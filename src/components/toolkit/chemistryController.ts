@@ -107,6 +107,21 @@ export async function runCompressor(
     }
   }
 
+  if (input.tInC <= -273.15) {
+    return {
+      kind: 'error',
+      message: 'Compressor inlet temperature must be above absolute zero (-273.15 °C).',
+    };
+  }
+  if (input.ambientC <= -273.15) {
+    return {
+      kind: 'error',
+      message: 'Ambient temperature must be above absolute zero (-273.15 °C).',
+    };
+  }
+  if (input.lambda <= 0) {
+    return { kind: 'error', message: 'Lambda must be greater than zero.' };
+  }
   if (input.pressureRatio < 1.0) {
     return { kind: 'error', message: 'Pressure ratio must be at least 1.0.' };
   }
@@ -178,9 +193,9 @@ export type ThrottleFlowResult = {
  * °C. The backend works in SI (m², Pa, K), so the conversion is explicit here
  * rather than hidden:
  *
- * * plate area = a 50 mm bore circle, scaled by `sin(angle)` (the effective
- *   open area of a butterfly), with a small idle-bypass floor so a closed plate
- *   still flows something;
+ * * plate area = a 50 mm bore circle, scaled by `1 - cos(angle)` (projected
+ *   projected butterfly open fraction), with a small idle-bypass floor so a
+ *   closed plate still flows something;
  * * ambient = 101 325 Pa, `iatC + 273.15` K (the backend takes absolute values);
  * * manifold = `mapKpa * 1000` Pa.
  */
@@ -213,7 +228,7 @@ export async function runThrottleFlow(
 
   const BORE_M = 0.050;
   const boreArea = Math.PI * (BORE_M / 2) ** 2;
-  const openFraction = Math.sin((input.throttleDeg * Math.PI) / 180);
+  const openFraction = 1 - Math.cos((input.throttleDeg * Math.PI) / 180);
   const effectiveAreaM2 = Math.max(boreArea * openFraction, 1e-6);
 
   const AMBIENT_PA = 101325;

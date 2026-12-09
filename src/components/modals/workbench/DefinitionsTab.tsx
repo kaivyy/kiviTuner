@@ -28,9 +28,9 @@ import {
   bridgeParseAdxDefinition,
   bridgeParseDelimitedXdf,
 } from '../../../lib/workbenchBridge';
-import { exportDefinitions, downloadBlob } from '../../../lib/exportHelpers';
+import { exportDefinitions, downloadBlob, downloadTextFile } from '../../../lib/exportHelpers';
 import { bridgeExportOlsProject } from '../../../lib/bridge/projectBridge';
-import { isDesktopApp } from '../../../lib/tauriBridge';
+import { isDesktopApp } from '../../../lib/tauriRuntime';
 import { definitionsToWorkspaceMaps, hydrateMapsAxesFromRom, parseXdfFull } from '../../../lib/xdfParser';
 import { DefinitionsExtraSummaries } from './DefinitionsExtraSummaries';
 import { XdfMergeControls } from './XdfMergeControls';
@@ -347,16 +347,7 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                           : undefined
                       ).content;
                     }
-                    const blob = new Blob([text], {
-                      type:
-                        fmt === 'xdf' || fmt === 'xml'
-                          ? 'application/xml;charset=utf-8'
-                          : 'text/plain;charset=utf-8',
-                    });
-                    const url = URL.createObjectURL(blob);
-                    const a = document.createElement('a');
-                    a.href = url;
-                    a.download =
+                    const filename =
                       fmt === 'xdf'
                         ? 'kivituner_export.xdf'
                         : fmt === 'xml'
@@ -364,8 +355,11 @@ export const DefinitionsTab: React.FC<DefinitionsTabProps> = ({
                         : fmt === 'ini'
                         ? 'kivituner_export.ini'
                         : 'kivituner_export.kp.txt';
-                    a.click();
-                    URL.revokeObjectURL(url);
+                    const mime =
+                      fmt === 'xdf' || fmt === 'xml'
+                        ? 'application/xml;charset=utf-8'
+                        : 'text/plain;charset=utf-8';
+                    downloadTextFile(text, filename, mime);
                     onInfo(`Exported ${storeMaps.length} map definitions as ${fmt.toUpperCase()}.`);
                   } catch (err) {
                     if (seq !== opSeqRef.current) return;

@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from 'react';
 import type { LayoutPreset } from '../App';
+import { isPrimaryModifierPressed, matchesShortcutKey } from '../lib/keyboardPlatform';
 import { useTelemetryStore } from '../stores/useTelemetryStore';
 
 interface GlobalShortcutsOptions {
@@ -45,10 +46,16 @@ export function useGlobalShortcuts({
 }: GlobalShortcutsOptions): void {
   useEffect(() => {
     const handleKeyNav = (e: KeyboardEvent) => {
-      const targetTag = (e.target as HTMLElement)?.tagName;
-      const inTextInput = ['INPUT', 'TEXTAREA'].includes(targetTag);
+      if (e.isComposing || e.key === 'Dead' || e.key === 'Process') {
+        return;
+      }
+      const targetEl = e.target as HTMLElement | null;
+      const targetTag = targetEl?.tagName ?? '';
+      const inTextInput =
+        ['INPUT', 'TEXTAREA', 'SELECT'].includes(targetTag) || Boolean(targetEl?.isContentEditable);
+      const primary = isPrimaryModifierPressed(e);
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'k', 'KeyK')) {
         e.preventDefault();
         onOpenCommandPalette?.();
         return;
@@ -58,41 +65,42 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+      if (primary && e.shiftKey && !e.altKey && matchesShortcutKey(e, 'c', 'KeyC')) {
         e.preventDefault();
         onCommitProject?.();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === 'z') {
+      if (primary && e.altKey && !e.shiftKey && matchesShortcutKey(e, 'z', 'KeyZ')) {
         e.preventDefault();
         onRollbackProject?.();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'z', 'KeyZ')) {
         e.preventDefault();
         onUndo?.();
         return;
       }
 
       if (
-        (e.ctrlKey || e.metaKey) &&
+        primary &&
         !e.altKey &&
-        (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))
+        ((!e.shiftKey && matchesShortcutKey(e, 'y', 'KeyY')) ||
+          (e.shiftKey && matchesShortcutKey(e, 'z', 'KeyZ')))
       ) {
         e.preventDefault();
         onRedo?.();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'w') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'w', 'KeyW')) {
         e.preventDefault();
         onCloseActiveTab?.();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key === '\\') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, '\\', 'Backslash')) {
         e.preventDefault();
         if (onToggleSplit3D) {
           onToggleSplit3D();
@@ -102,25 +110,28 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'w') {
+      if (primary && e.shiftKey && !e.altKey && matchesShortcutKey(e, 'w', 'KeyW')) {
         e.preventDefault();
         setIsWorkbenchOpen(true);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'b', 'KeyB')) {
         e.preventDefault();
         setIsDiffModalOpen(true);
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'f', 'KeyF')) {
         e.preventDefault();
         onRunScanner();
         return;
       }
 
-      if (e.key === 'F1') {
+      if (
+        e.key === 'F1' ||
+        (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, '/', 'Slash'))
+      ) {
         e.preventDefault();
         setIsShortcutsOpen(true);
         return;
@@ -145,7 +156,7 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+      if (primary && e.shiftKey && !e.altKey && matchesShortcutKey(e, 'o', 'KeyO')) {
         e.preventDefault();
         if (onSmartImport) {
           onSmartImport();
@@ -155,25 +166,25 @@ export function useGlobalShortcuts({
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'o', 'KeyO')) {
         e.preventDefault();
         binFileInputRef.current?.click();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'd', 'KeyD')) {
         e.preventDefault();
         xdfFileInputRef.current?.click();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 's') {
+      if (primary && e.shiftKey && !e.altKey && matchesShortcutKey(e, 's', 'KeyS')) {
         e.preventDefault();
         (onSaveAsRom ?? onSaveRom)();
         return;
       }
 
-      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 's') {
+      if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 's', 'KeyS')) {
         e.preventDefault();
         onSaveRom();
         return;
@@ -200,5 +211,6 @@ export function useGlobalShortcuts({
     onRollbackProject,
     onCloseActiveTab,
     onSmartImport,
+    onToggleDatalog,
   ]);
 }

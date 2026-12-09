@@ -1,7 +1,10 @@
-use super::{check_finite, validate_shift, CallArg, Parser, MAX_THAT_DEPTH};
+use super::{check_finite, f64_to_i64_wrap, validate_shift, CallArg, Parser, MAX_THAT_DEPTH};
 
 impl<'a, 'b> Parser<'a, 'b> {
     pub(super) fn eval_function(&self, name: &str, raw_args: &[CallArg]) -> Result<f64, String> {
+        if !self.eval_enabled {
+            return Ok(0.0);
+        }
         if name == "THAT" {
             if raw_args.is_empty() || raw_args.len() > 4 {
                 return Err(format!("THAT() expects 1..=4 arguments, got {}", raw_args.len()));
@@ -299,12 +302,12 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             "XOR" => {
                 expect_arity(2)?;
-                ((args[0] as i64) ^ (args[1] as i64)) as f64
+                (f64_to_i64_wrap(args[0])? ^ f64_to_i64_wrap(args[1])?) as f64
             }
             "GETBIT" | "TESTBIT" => {
                 expect_arity(2)?;
                 let bit = validate_shift(args[1])?;
-                if ((args[0] as i64) >> bit) & 1 != 0 {
+                if (f64_to_i64_wrap(args[0])? >> bit) & 1 != 0 {
                     1.0
                 } else {
                     0.0

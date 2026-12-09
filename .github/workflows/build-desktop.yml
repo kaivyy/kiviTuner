@@ -63,12 +63,18 @@ jobs:
                     '',
                     `**Full Changelog:** https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md`,
                     '**Integrity:** Verify installers against `SHA256SUMS.txt` (`sha256sum -c --ignore-missing SHA256SUMS.txt` or `Get-FileHash`).',
+                    `**macOS Quick Install (avoids Gatekeeper quarantine):** \`curl -fsSL https://raw.githubusercontent.com/${owner}/${repo}/main/packaging/macos/install.sh | bash -s -- --version ${tag}\``,
+                    '*(Manual `.dmg` downloads are unsigned until Apple Developer notarization is configured; if macOS warns the app is damaged, run `xattr -cr /Applications/kiviTuner.app` once.)*',
                   ].join('\n');
                 }
               }
             } catch (_) {}
             if (!body) {
-              body = `Cross-platform ECU Calibration & Flashing Workbench installers (-setup.exe, .deb, .rpm, .AppImage, .dmg) for ${tag}. See [CHANGELOG.md](https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md).`;
+              body = [
+                `Cross-platform ECU Calibration & Flashing Workbench installers (-setup.exe, .deb, .rpm, .AppImage, .dmg) for ${tag}. See [CHANGELOG.md](https://github.com/${owner}/${repo}/blob/main/CHANGELOG.md).`,
+                '',
+                `**macOS Quick Install (avoids Gatekeeper quarantine):** \`curl -fsSL https://raw.githubusercontent.com/${owner}/${repo}/main/packaging/macos/install.sh | bash -s -- --version ${tag}\``,
+              ].join('\n');
             }
             const created = await github.rest.repos.createRelease({
               owner,
@@ -211,6 +217,8 @@ jobs:
           test -f src-tauri/macos/dmg-background.png
           test -f src-tauri/macos/Entitlements.plist
           test -f packaging/linux/kivituner-setup
+          test -f packaging/macos/install.sh
+          test -f packaging/macos/test_install_macos.py
           test -f scripts/packaging/build_win_payload.py
           test -f scripts/packaging/test_build_win_payload.py
           test -f crates/kivi-win-setup/src/ui_html.html
@@ -218,7 +226,13 @@ jobs:
           if [ "${{ matrix.os_name }}" = "linux" ]; then
             "$PY" packaging/linux/test_kivituner_setup.py -v
             "$PY" packaging/linux/kivituner-setup --self-check
+            bash -n packaging/macos/install.sh
+            "$PY" packaging/macos/test_install_macos.py -v
             CARGO_BUILD_TARGET="${{ matrix.target }}" PYTHONPATH=scripts/packaging "$PY" scripts/packaging/test_build_win_payload.py -v
+          elif [ "${{ matrix.os_name }}" = "macos-arm64" ]; then
+            bash -n packaging/macos/install.sh
+            bash packaging/macos/install.sh --self-check
+            "$PY" packaging/macos/test_install_macos.py -v
           elif [ "${{ matrix.platform }}" = "windows-latest" ]; then
             CARGO_BUILD_TARGET="${{ matrix.target }}" PYTHONPATH=scripts/packaging "$PY" scripts/packaging/test_build_win_payload.py -v
           fi
@@ -227,7 +241,7 @@ jobs:
         id: updater-cfg
         shell: bash
         run: |
-          if [ -n "${{ secrets.TAURI_UPDATER_PUBKEY }}" ]; then
+          if [ -n "$TAURI_UPDATER_PUBKEY" ]; then
             node -e "
               const fs = require('fs');
               const base = JSON.parse(fs.readFileSync('src-tauri/tauri.updater.conf.json', 'utf8'));
@@ -392,6 +406,100 @@ jobs:
           cp packaging/linux/kivituner-setup packaging/dist-linux/kivituner-setup
           chmod +x packaging/dist-linux/kivituner-setup
 
+      - name: Upload standalone Linux setup wizard to draft release
+        if: matrix.os_name == 'linux' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/github-script@v9
+        env:
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const releaseId = Number(process.env.RELEASE_ID);
+            const name = 'kivituner-setup';
+            const data = fs.readFileSync('packaging/dist-linux/kivituner-setup');
+            const { data: assets } = await github.rest.repos.listReleaseAssets({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              per_page: 100,
+            });
+            for (const asset of assets) {
+              if (asset.name === name) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  asset_id: asset.id,
+                });
+              }
+            }
+            await github.rest.repos.uploadReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              name,
+              data,
+            });
+
+      - name: Package deterministic macOS app tarball for quarantine-free installer
+        if: matrix.platform == 'macos-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(node -p "JSON.parse(require('fs').readFileSync('src-tauri/tauri.conf.json','utf8')).version")
+          ARCH=$([ "${{ matrix.os_name }}" = "macos-arm64" ] && echo "aarch64" || echo "x64")
+          APP_DIR=""
+          for cand in \
+            "target/${{ matrix.target }}/release/bundle/macos/kiviTuner.app" \
+            "src-tauri/target/${{ matrix.target }}/release/bundle/macos/kiviTuner.app"; do
+            if [ -d "$cand" ]; then
+              APP_DIR="$cand"
+              break
+            fi
+          done
+          if [ -z "$APP_DIR" ]; then
+            echo "Built macOS bundle kiviTuner.app not found for ${{ matrix.target }}" >&2
+            exit 1
+          fi
+          mkdir -p packaging/dist-macos
+          TARBALL_NAME="kiviTuner_${VER}_${ARCH}.app.tar.gz"
+          tar -C "$(dirname "$APP_DIR")" -czf "packaging/dist-macos/${TARBALL_NAME}" "$(basename "$APP_DIR")"
+          echo "MACOS_TARBALL_PATH=packaging/dist-macos/${TARBALL_NAME}" >> "$GITHUB_ENV"
+          echo "MACOS_TARBALL_NAME=${TARBALL_NAME}" >> "$GITHUB_ENV"
+
+      - name: Upload deterministic macOS app tarball to draft release
+        if: matrix.platform == 'macos-latest' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+        uses: actions/github-script@v9
+        env:
+          RELEASE_ID: ${{ needs.prepare-release.outputs.release_id }}
+        with:
+          script: |
+            const fs = require('fs');
+            const releaseId = Number(process.env.RELEASE_ID);
+            const name = process.env.MACOS_TARBALL_NAME;
+            const data = fs.readFileSync(process.env.MACOS_TARBALL_PATH);
+            const { data: assets } = await github.rest.repos.listReleaseAssets({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              per_page: 100,
+            });
+            for (const asset of assets) {
+              if (asset.name === name) {
+                await github.rest.repos.deleteReleaseAsset({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  asset_id: asset.id,
+                });
+              }
+            }
+            await github.rest.repos.uploadReleaseAsset({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              release_id: releaseId,
+              name,
+              data,
+            });
+
       - name: Upload bundle artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -399,17 +507,16 @@ jobs:
           if-no-files-found: error
           path: |
             packaging/dist-windows/*.exe
+            packaging/dist-macos/*.app.tar.gz
             target/${{ matrix.target }}/release/bundle/deb/*.deb
             target/${{ matrix.target }}/release/bundle/rpm/*.rpm
             target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
             packaging/dist-linux/kivituner-setup
             src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
             src-tauri/target/${{ matrix.target }}/release/bundle/rpm/*.rpm
             src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
 
   publish-release:
     needs: [prepare-release, build-tauri]
@@ -430,12 +537,17 @@ jobs:
             const fs = require('fs');
             const path = require('path');
             const crypto = require('crypto');
+            const seenNames = new Set();
             const lines = [];
             function walk(dir) {
               for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
                 const full = path.join(dir, ent.name);
                 if (ent.isDirectory()) walk(full);
                 else if (ent.isFile() && ent.name !== 'SHA256SUMS.txt') {
+                  if (seenNames.has(ent.name)) {
+                    throw new Error(`Duplicate release artifact basename detected: ${ent.name}`);
+                  }
+                  seenNames.add(ent.name);
                   const hash = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
                   lines.push(`${hash}  ${ent.name}`);
                 }
@@ -450,6 +562,14 @@ jobs:
               release_id: releaseId,
               per_page: 100,
             });
+            const uploadedNames = new Set(existingAssets.data.map((a) => a.name));
+            for (const name of seenNames) {
+              if (!uploadedNames.has(name)) {
+                throw new Error(
+                  `Hashed artifact '${name}' was not uploaded to release ${releaseId}. Present assets: ${Array.from(uploadedNames).join(', ')}`
+                );
+              }
+            }
             for (const asset of existingAssets.data) {
               if (asset.name === 'SHA256SUMS.txt') {
                 await github.rest.repos.deleteReleaseAsset({

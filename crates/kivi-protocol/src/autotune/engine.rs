@@ -47,6 +47,9 @@ impl AutoTuneEngine {
                 AutoTuneConfigError::InvalidMinSamples { value } => {
                     format!("Invalid min samples: {}", value)
                 }
+                AutoTuneConfigError::InvalidInjectorDeadTime { value } => {
+                    format!("Invalid injector dead time: {}", value)
+                }
             };
             return RecommendationReport::blocked(map_def.id.clone(), reason);
         }
@@ -115,6 +118,14 @@ impl AutoTuneEngine {
         // 5. Generate cell recommendations
         let mult = 10f64.powi(map_def.scaling.decimals as i32);
         let max_delta = config.max_cell_delta_pct / 100.0;
+        let is_pw_map = matches!(config.parameter_type, TunableParameterType::InjectionTimeMs)
+            || (matches!(config.parameter_type, TunableParameterType::AutoDetect)
+                && map_def.scaling.unit.trim().eq_ignore_ascii_case("ms"));
+        let dead_time = if is_pw_map {
+            config.injector_dead_time_ms
+        } else {
+            0.0
+        };
         let accumulators = aggregator.into_accumulators();
         let mut cells = Vec::with_capacity(accumulators.len());
 
@@ -130,6 +141,7 @@ impl AutoTuneEngine {
 
             let (status, proposed, delta_pct, is_clamped, warning) = if samples
                 < config.min_samples_per_cell
+                || effective_samples + 1e-9 < config.min_samples_per_cell as f64
             {
                 (
                     CellRecommendationStatus::InsufficientEvidence,
@@ -137,39 +149,51 @@ impl AutoTuneEngine {
                     0.0,
                     false,
                     Some(format!(
-                        "Insufficient samples ({} < min {})",
-                        samples, config.min_samples_per_cell
+                        "Insufficient samples ({} raw, {:.1} effective < min {})",
+                        samples, effective_samples, config.min_samples_per_cell
                     )),
                 )
             } else if let Some(meas_afr) = mean_afr {
+                let effective_orig = (orig - dead_time).max(0.0);
                 let factor = meas_afr / target;
-                let raw_proposed = orig * factor;
-                let raw_delta = (factor - 1.0) * 100.0;
+                let raw_proposed = if orig == 0.0 || effective_orig == 0.0 {
+                    orig
+                } else {
+                    dead_time + effective_orig * factor
+                };
 
                 let b1 = orig * (1.0 - max_delta);
                 let b2 = orig * (1.0 + max_delta);
                 let lower_bound = b1.min(b2);
                 let upper_bound = b1.max(b2);
 
-                let (clamped_proposed, clamped, delta_calc) = if orig == 0.0 {
-                    (orig, false, 0.0)
+                let (clamped_proposed, clamped) = if orig == 0.0 || effective_orig == 0.0 {
+                    (orig, false)
                 } else if raw_proposed < lower_bound {
-                    (
-                        lower_bound,
-                        true,
-                        ((lower_bound / orig - 1.0) * 100.0 * 100.0).round() / 100.0,
-                    )
+                    (lower_bound, true)
                 } else if raw_proposed > upper_bound {
-                    (
-                        upper_bound,
-                        true,
-                        ((upper_bound / orig - 1.0) * 100.0 * 100.0).round() / 100.0,
-                    )
+                    (upper_bound, true)
                 } else {
-                    (raw_proposed, false, raw_delta)
+                    (raw_proposed, false)
                 };
 
-                let rounded_proposed = (clamped_proposed * mult).round() / mult;
+                let mut rounded_proposed = (clamped_proposed * mult).round() / mult;
+                if rounded_proposed > upper_bound {
+                    let floored = (upper_bound * mult).floor() / mult;
+                    rounded_proposed = if floored >= lower_bound {
+                        floored
+                    } else {
+                        upper_bound
+                    };
+                } else if rounded_proposed < lower_bound {
+                    let ceiled = (lower_bound * mult).ceil() / mult;
+                    rounded_proposed = if ceiled <= upper_bound {
+                        ceiled
+                    } else {
+                        lower_bound
+                    };
+                }
+
                 let final_delta = if orig.abs() < f64::EPSILON {
                     0.0
                 } else {
@@ -180,14 +204,17 @@ impl AutoTuneEngine {
                     (
                         CellRecommendationStatus::HighVarianceWarning,
                         rounded_proposed,
-                        if clamped { delta_calc } else { final_delta },
+                        final_delta,
                         clamped,
                         Some(format!(
                             "High AFR variance (std dev {:.2} > max {:.2})",
                             std_dev, config.max_afr_std_dev
                         )),
                     )
-                } else if (!clamped && final_delta.abs() < 0.2) || (orig == 0.0) {
+                } else if (rounded_proposed - orig).abs() < f64::EPSILON
+                    || (!clamped && final_delta.abs() < 0.2)
+                    || orig == 0.0
+                {
                     (
                         CellRecommendationStatus::NoChange,
                         orig,
@@ -199,7 +226,7 @@ impl AutoTuneEngine {
                     (
                         CellRecommendationStatus::Ready,
                         rounded_proposed,
-                        if clamped { delta_calc } else { final_delta },
+                        final_delta,
                         clamped,
                         None,
                     )

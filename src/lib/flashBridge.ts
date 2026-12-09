@@ -7,7 +7,7 @@
 
 import { Channel, invoke } from '@tauri-apps/api/core';
 import { isMissingTauriHandlerError } from './bridge/romBridge.ts';
-import { isDesktopApp } from './tauriBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 
 async function invokeDesktopOrNull<T>(
   label: string,
@@ -562,13 +562,17 @@ export async function bridgeDumpEcuUds23Stream(
 export async function bridgeFlashEcuWorkspaceStream(
   address: number,
   blockSize: number,
-  onProgress: (event: FlashProgressEvent) => void
+  onProgress: (event: FlashProgressEvent) => void,
+  expectedDocId?: string | null,
+  expectedSha256?: string | null
 ): Promise<FlashResultPayload | null> {
   if (!isDesktopApp()) return null;
   const channel = new Channel<FlashProgressEvent>(onProgress);
   const raw = await invoke<Record<string, unknown>>('flash_ecu_workspace_stream', {
     address,
     blockSize,
+    expectedDocId: expectedDocId ?? null,
+    expectedSha256: expectedSha256 ?? null,
     onProgress: channel,
   });
   return {

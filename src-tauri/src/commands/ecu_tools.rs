@@ -269,23 +269,26 @@ pub fn repair_edc17_crc32c_cmd(
     specs: Vec<OwnedTriCoreCrcBlockSpec>,
     data: Option<Vec<u8>>,
     apply_to_loaded: Option<bool>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<OemRepairPayload, String> {
     if specs.is_empty() {
         return Err("At least one EDC17 CRC-32C block spec is required".to_string());
     }
-    apply_or_return_repaired(
-        apply_to_loaded.unwrap_or(true),
-        data.as_deref(),
-        &state,
-        "Repair EDC17 CRC-32C",
-        |bytes| repair_edc17_crc32c_owned(bytes, &specs),
-        |report, repaired_bytes, sha256| OemRepairPayload {
-            report,
-            repaired_bytes,
-            sha256,
-        },
-    )
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        apply_or_return_repaired(
+            apply_to_loaded.unwrap_or(true),
+            data.as_deref(),
+            &state,
+            "Repair EDC17 CRC-32C",
+            |bytes| repair_edc17_crc32c_owned(bytes, &specs),
+            |report, repaired_bytes, sha256| OemRepairPayload {
+                report,
+                repaired_bytes,
+                sha256,
+            },
+        )
+    })
 }
 
 pub fn sweep_blind_checksums_inner(
@@ -672,9 +675,17 @@ pub fn repair_custom_checksum_plugin_workspace_cmd(
     plugin_json: String,
     apply_to_loaded: Option<bool>,
     data: Option<Vec<u8>>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<CustomChecksumRepairPayload, String> {
-    repair_custom_checksum_plugin_inner(&plugin_json, apply_to_loaded.unwrap_or(true), data, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        repair_custom_checksum_plugin_inner(
+            &plugin_json,
+            apply_to_loaded.unwrap_or(true),
+            data,
+            &state,
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------

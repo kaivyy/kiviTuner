@@ -704,7 +704,7 @@ pub fn export_intel_hex_cmd(
         address: base_address,
         data: bytes,
     }];
-    Ok(export_intel_hex(&seg, None, 16))
+    export_intel_hex(&seg, None, 16)
 }
 
 #[tauri::command]
@@ -722,7 +722,7 @@ pub fn export_srec_cmd(
         address: base_address,
         data: bytes,
     }];
-    Ok(export_motorola_s3(&seg, header.as_deref(), 16))
+    export_motorola_s3(&seg, header.as_deref(), 16)
 }
 
 pub(crate) fn resolve_export_definitions(

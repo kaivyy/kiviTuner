@@ -48,8 +48,8 @@ Pada build desktop Tauri, jendela-jendela ini juga dapat diakses langsung lewat 
 
 ### Perbedaan Menu Bar Antar-OS (Web, Windows, Linux vs macOS)
 
-- **Web Preview, Windows (`WebView2`), & Linux (`WebKitGTK`):** Menggunakan bilah menu dalam-jendela React (`KiviMenuBar`) berisi 7 menu cascading lengkap (otomatis terlipat menjadi tombol `Menu` di lebar `< 768px`) beserta kontrol jendela khusus di desktop.
-- **macOS (`WKWebView`):** Menyembunyikan menu dalam-jendela (`hideInWindowMenus = true`) dan memakai **Native OS Top Menu Bar** (`build_macos_menu`) dengan **48 ID aksi** terverifikasi 1:1 terhadap dispatcher frontend (`File`, `Edit`, `Definition`, `View`, `Reverse`, `ECU`, `Window`, `Help`). Aksi tingkat lanjut yang tidak ada di menu top bar macOS (mis. radio `Cell Display Mode`, `Palette`, `Driver Profile`, atau `Import/Export INI/KP`) tetap tersedia penuh melalui Toolbar editor, Activity Rail, dan `Command Palette` (`Cmd+K`).
+- **Web Preview, Windows (`WebView2`), & Linux (`WebKitGTK`):** Menggunakan bilah menu dalam-jendela React (`KiviMenuBar`) berisi 7 menu cascading lengkap (otomatis terlipat menjadi tombol `Menu` di lebar `< 768px`) beserta kontrol jendela adaptif OS di desktop (Windows menampilkan ikon vektor murni Minimize/Maximize/Close di kanan atas; Linux & macOS menampilkan traffic light lebih besar di kiri atas).
+- **macOS (`WKWebView`):** Menyembunyikan menu dalam-jendela (`hideInWindowMenus = true`) dan memakai **Native OS Top Menu Bar** (`build_macos_menu`) dengan **48 ID aksi** terverifikasi 1:1 terhadap dispatcher frontend (`File`, `Edit`, `Definition`, `View`, `Reverse`, `ECU`, `Window`, `Help`) serta pintasan `Cmd` (`⌘`) native via `keyboardPlatform.ts`. Aksi tingkat lanjut yang tidak ada di menu top bar macOS (mis. radio `Cell Display Mode`, `Palette`, `Driver Profile`, atau `Import/Export INI/KP`) tetap tersedia penuh melalui Toolbar editor, Activity Rail, dan `Command Palette` (`Cmd+K`).
 
 ### Preferensi & Reset Pengaturan Workspace
 
@@ -59,6 +59,8 @@ Pada build desktop Tauri, jendela-jendela ini juga dapat diakses langsung lewat 
 ---
 
 ## 3. Daftar Lengkap Pintasan Keyboard (`ShortcutsModal` — Tekan `F1`)
+
+> **Multi-OS (`keyboardPlatform.ts`):** Di macOS, semua modifier `Ctrl` dan `Alt` pada daftar di bawah otomatis menjadi **`Cmd` (`⌘`)** dan **`Option` (`⌥`)** — baik di dalam aplikasi maupun di dialog `Keyboard Shortcuts` (`F1`) dan `How to Use`.
 
 ![Jendela Keyboard Shortcuts Cheatsheet](assets/modal_shortcuts_1440x900_dark.png)
 

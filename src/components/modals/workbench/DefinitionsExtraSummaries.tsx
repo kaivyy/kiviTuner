@@ -6,7 +6,7 @@ import {
   type OlsProjectSummary,
 } from '../../../lib/bridge/ecuToolsBridge';
 import type { AdxSummary } from '../../../lib/workbenchBridge';
-import { isDesktopApp } from '../../../lib/tauriBridge';
+import { isDesktopApp } from '../../../lib/tauriRuntime';
 import { hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
 import { useMapStore } from '../../../stores/useMapStore';
 import type { MapDef } from '../../../types/kivi';

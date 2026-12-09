@@ -3,6 +3,13 @@ import { Keyboard, Search, Sliders, Box, Activity, Binary, Command, Gauge, X } f
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
+  formatShortcutKeys,
+  formatShortcutText,
+  getShortcutSearchAliases,
+  isMacOS,
+  shouldJoinShortcutWithPlus,
+} from '../../lib/keyboardPlatform.ts';
+import {
   SHORTCUTS_REGISTRY,
   type ShortcutItem,
   type CategoryFilter,
@@ -24,6 +31,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('All');
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mac = isMacOS();
 
   // Focus search input when modal opens
   useEffect(() => {
@@ -47,14 +55,16 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
 
       if (!q) return true;
 
-      const keysMatch = item.keys.some((k) => k.toLowerCase().includes(q));
+      const keysMatch = getShortcutSearchAliases(item.keys, mac, item.id).some((k) =>
+        k.includes(q)
+      );
       const actionMatch = item.action.toLowerCase().includes(q);
       const descMatch = item.description.toLowerCase().includes(q);
       const catMatch = item.category.toLowerCase().includes(q);
 
       return keysMatch || actionMatch || descMatch || catMatch;
     });
-  }, [searchQuery, activeCategory]);
+  }, [searchQuery, activeCategory, mac]);
 
   // Group by category when 'All' is selected
   const categoriesList: Array<{
@@ -136,7 +146,11 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search shortcuts by key or action (e.g. Ctrl, Smooth, Interpolate, Zoom)..."
+              placeholder={
+                mac
+                  ? 'Search shortcuts by key or action (e.g. Cmd, Smooth, Interpolate, Zoom)...'
+                  : 'Search shortcuts by key or action (e.g. Ctrl, Smooth, Interpolate, Zoom)...'
+              }
               className="w-full rounded-md border border-kiviBorder/70 bg-kiviBg py-2 pl-9 pr-8 text-xs text-kiviInk placeholder:text-kiviMuted focus:border-kiviAccent/40 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-kiviAccent focus:ring-1 focus:ring-kiviAccent transition-colors"
             />
             {searchQuery && (
@@ -194,7 +208,9 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
               <Keyboard className="h-8 w-8 text-kiviMuted mb-2" />
               <p className="text-sm font-medium text-kiviMuted">No shortcuts matched your search</p>
               <p className="text-xs text-kiviMuted mt-1">
-                Try searching for keys like &quot;Ctrl&quot;, &quot;Shift&quot;, or terms like &quot;Interpolate&quot;
+                {mac
+                  ? 'Try searching for keys like "Cmd", "Shift", or terms like "Interpolate"'
+                  : 'Try searching for keys like "Ctrl", "Shift", or terms like "Interpolate"'}
               </p>
             </div>
           ) : activeCategory === 'All' && !searchQuery ? (
@@ -212,7 +228,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                     {items.map((shortcut) => (
-                      <ShortcutCard key={shortcut.id} item={shortcut} />
+                      <ShortcutCard key={shortcut.id} item={shortcut} mac={mac} />
                     ))}
                   </div>
                 </div>
@@ -222,7 +238,7 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
             // Render flat grid when filtered
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
               {filteredShortcuts.map((shortcut) => (
-                <ShortcutCard key={shortcut.id} item={shortcut} />
+                <ShortcutCard key={shortcut.id} item={shortcut} mac={mac} />
               ))}
             </div>
           )}
@@ -234,23 +250,36 @@ export const ShortcutsModal: React.FC<ShortcutsModalProps> = ({
 
 interface ShortcutCardProps {
   item: ShortcutItem;
+  mac: boolean;
 }
 
-const ShortcutCard: React.FC<ShortcutCardProps> = ({ item }) => {
+const ShortcutCard: React.FC<ShortcutCardProps> = ({ item, mac }) => {
+  const displayKeys = formatShortcutKeys(item.keys, mac, item.id);
+  const joinWithPlus = shouldJoinShortcutWithPlus(displayKeys, mac);
+  const displayDescription = mac
+    ? item.id === 'nav-redo'
+      ? 'Reapply undone calibration changes (⌘Y also supported)'
+      : item.id === 'nav-shortcuts'
+        ? 'Open this keyboard shortcuts quick reference modal (F1 also supported)'
+        : formatShortcutText(item.description, true)
+    : item.description;
+
   return (
     <div className="flex items-center justify-between rounded-lg border border-kiviBorder bg-kiviBg p-2.5 hover:border-kiviBorder/70 hover:bg-kiviBg transition-colors">
       <div className="flex flex-col pr-3">
         <span className="text-xs font-medium text-kiviInk">{item.action}</span>
-        <span className="text-[11px] text-kiviMuted leading-tight">{item.description}</span>
+        <span className="text-[11px] text-kiviMuted leading-tight">{displayDescription}</span>
       </div>
 
       <div className="flex items-center gap-1 shrink-0">
-        {item.keys.map((key, idx) => (
+        {displayKeys.map((key, idx) => (
           <React.Fragment key={idx}>
             <kbd className="inline-block rounded border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-sans text-[11px] font-semibold text-kiviAccent">
               {key}
             </kbd>
-            {idx < item.keys.length - 1 && <span className="text-[10px] text-kiviMuted">+</span>}
+            {joinWithPlus && idx < displayKeys.length - 1 && (
+              <span className="text-[10px] text-kiviMuted">+</span>
+            )}
           </React.Fragment>
         ))}
       </div>

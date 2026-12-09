@@ -70,6 +70,9 @@ function useSyncedWindowTheme(): void {
   const theme = useThemeStore((s) => s.theme);
   useEffect(() => {
     applyThemeToDocument(theme);
+  }, [theme]);
+
+  useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === 'kivituner-theme' && (e.newValue === 'light' || e.newValue === 'dark')) {
         useThemeStore.getState().setTheme(e.newValue as KiviTheme);
@@ -77,7 +80,7 @@ function useSyncedWindowTheme(): void {
     };
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
-  }, [theme]);
+  }, []);
 }
 
 function emitSyncFromWindow(event: WorkspaceSyncEvent): void {
@@ -119,6 +122,8 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
   const activeMatrix = useMapStore((s) => s.activeMatrix);
   const checksumAlgorithmName = useMapStore((s) => s.checksumAlgorithmName);
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
+  const remoteRomRevRef = useRef<number>(romRevision);
+  const remoteRefreshCountRef = useRef<number>(0);
 
   const activeDocSummary = romDocuments.find((d) => (activeDocId ? d.id === activeDocId : d.is_active));
   const romLabel = activeDocSummary?.label ?? (romSize > 0 ? 'loaded.bin' : null);
@@ -129,29 +134,73 @@ const StandaloneRomWindowHost: React.FC<{ toolId: ToolWindowId; onClose: () => v
 
   useEffect(() => {
     if (isDesktopApp()) {
-      void useMapStore.getState().refreshRomSession();
+      remoteRefreshCountRef.current += 1;
+      void useMapStore
+        .getState()
+        .refreshRomSession()
+        .then(() => {
+          remoteRomRevRef.current = Math.max(
+            remoteRomRevRef.current,
+            useMapStore.getState().romRevision
+          );
+        })
+        .catch((err) => {
+          console.warn('StandaloneRomWindowHost initial refresh failed:', err);
+        })
+        .finally(() => {
+          remoteRefreshCountRef.current = Math.max(0, remoteRefreshCountRef.current - 1);
+        });
     }
-    const unsub = subscribeWorkspaceSyncEvents((ev) => {
-      if (ev.type === 'workspace-snapshot') {
-        useMapStore.getState().setMaps(ev.maps, false);
-        useMapStore.getState().selectMap(ev.selectedMapId);
-        applySnapshotXdfMeta(ev.xdfMeta);
-        setSyncedDiffs(ev.diffs);
-      } else if (ev.type === 'select-map') {
-        useMapStore.getState().selectMap(ev.mapId || null);
-      } else if (ev.type === 'diffs-updated') {
-        setSyncedDiffs(ev.diffs);
-      } else if (
-        ev.type === 'rom-updated' &&
-        ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
-        isDesktopApp()
-      ) {
-        void useMapStore.getState().refreshRomSession();
-      }
-    });
-    emitSyncFromWindow({ type: 'request-snapshot' });
+    const unsub = subscribeWorkspaceSyncEvents(
+      (ev) => {
+        if (ev.type === 'workspace-snapshot') {
+          useMapStore.getState().setMaps(ev.maps, false);
+          useMapStore.getState().selectMap(ev.selectedMapId);
+          applySnapshotXdfMeta(ev.xdfMeta);
+          setSyncedDiffs(ev.diffs);
+        } else if (ev.type === 'select-map') {
+          useMapStore.getState().selectMap(ev.mapId || null);
+        } else if (ev.type === 'diffs-updated') {
+          setSyncedDiffs(ev.diffs);
+        } else if (
+          ev.type === 'rom-updated' &&
+          ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
+          isDesktopApp()
+        ) {
+          remoteRefreshCountRef.current += 1;
+          void useMapStore
+            .getState()
+            .refreshRomSession()
+            .then(() => {
+              remoteRomRevRef.current = Math.max(
+                remoteRomRevRef.current,
+                useMapStore.getState().romRevision
+              );
+            })
+            .catch((err) => {
+              console.warn('StandaloneRomWindowHost remote refresh failed:', err);
+            })
+            .finally(() => {
+              remoteRefreshCountRef.current = Math.max(0, remoteRefreshCountRef.current - 1);
+            });
+        }
+      },
+      () => emitSyncFromWindow({ type: 'request-snapshot' })
+    );
     return unsub;
   }, []);
+
+  useEffect(() => {
+    if (!isDesktopApp()) return;
+    if (remoteRefreshCountRef.current > 0) return;
+    if (romRevision === 0 || romRevision <= remoteRomRevRef.current) return;
+    remoteRomRevRef.current = romRevision;
+    emitSyncFromWindow({
+      type: 'rom-updated',
+      activeDocId,
+      revision: romRevision,
+    });
+  }, [romRevision, activeDocId]);
 
   useEffect(() => {
     if ((toolId === 'workbench' || toolId === 'autotune') && selectedMap && (romLoaded || romData)) {
@@ -338,11 +387,11 @@ const StandaloneWorkspaceTabHost: React.FC<{
   );
   const [syncedDiffs, setSyncedDiffs] = useState<DiffRegion[]>([]);
   const remoteRomRevRef = useRef<number>(romRevision);
-  const isRefreshingRemoteRef = useRef(false);
+  const remoteRefreshCountRef = useRef<number>(0);
 
   useEffect(() => {
     if (isDesktopApp()) {
-      isRefreshingRemoteRef.current = true;
+      remoteRefreshCountRef.current += 1;
       void useMapStore
         .getState()
         .refreshRomSession()
@@ -352,45 +401,50 @@ const StandaloneWorkspaceTabHost: React.FC<{
             useMapStore.getState().romRevision
           );
         })
+        .catch((err) => {
+          console.warn('StandaloneWorkspaceTabHost initial refresh failed:', err);
+        })
         .finally(() => {
-          isRefreshingRemoteRef.current = false;
+          remoteRefreshCountRef.current = Math.max(0, remoteRefreshCountRef.current - 1);
         });
     }
-    const unsub = subscribeWorkspaceSyncEvents((ev) => {
-      if (ev.type === 'workspace-snapshot') {
-        useMapStore.getState().setMaps(ev.maps, false);
-        applySnapshotXdfMeta(ev.xdfMeta);
-        setSyncedDiffs(ev.diffs);
-      } else if (ev.type === 'diffs-updated') {
-        setSyncedDiffs(ev.diffs);
-      } else if (
-        ev.type === 'rom-updated' &&
-        ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
-        isDesktopApp()
-      ) {
-        isRefreshingRemoteRef.current = true;
-        void useMapStore
-          .getState()
-          .refreshRomSession()
-          .then(() => {
-            const stAfter = useMapStore.getState();
-            remoteRomRevRef.current = Math.max(remoteRomRevRef.current, stAfter.romRevision);
-          })
-          .catch((err) => {
-            console.warn('StandaloneWindowHost remote refresh failed:', err);
-          })
-          .finally(() => {
-            isRefreshingRemoteRef.current = false;
-          });
-      }
-    });
-    emitSyncFromWindow({ type: 'request-snapshot' });
+    const unsub = subscribeWorkspaceSyncEvents(
+      (ev) => {
+        if (ev.type === 'workspace-snapshot') {
+          useMapStore.getState().setMaps(ev.maps, false);
+          applySnapshotXdfMeta(ev.xdfMeta);
+          setSyncedDiffs(ev.diffs);
+        } else if (ev.type === 'diffs-updated') {
+          setSyncedDiffs(ev.diffs);
+        } else if (
+          ev.type === 'rom-updated' &&
+          ev.sourceWindowId !== WORKSPACE_SYNC_SENDER_ID &&
+          isDesktopApp()
+        ) {
+          remoteRefreshCountRef.current += 1;
+          void useMapStore
+            .getState()
+            .refreshRomSession()
+            .then(() => {
+              const stAfter = useMapStore.getState();
+              remoteRomRevRef.current = Math.max(remoteRomRevRef.current, stAfter.romRevision);
+            })
+            .catch((err) => {
+              console.warn('StandaloneWindowHost remote refresh failed:', err);
+            })
+            .finally(() => {
+              remoteRefreshCountRef.current = Math.max(0, remoteRefreshCountRef.current - 1);
+            });
+        }
+      },
+      () => emitSyncFromWindow({ type: 'request-snapshot' })
+    );
     return unsub;
   }, []);
 
   useEffect(() => {
     if (!isDesktopApp()) return;
-    if (isRefreshingRemoteRef.current) return;
+    if (remoteRefreshCountRef.current > 0) return;
     if (romRevision === 0 || romRevision <= remoteRomRevRef.current) return;
     remoteRomRevRef.current = romRevision;
     emitSyncFromWindow({

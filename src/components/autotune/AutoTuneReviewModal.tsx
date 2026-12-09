@@ -21,6 +21,7 @@ import {
   isTransactionalApplicationSupported,
 } from '../../lib/autotuneEligibility.ts';
 import { evaluateAutoTuneSafetyPolicy } from '../../lib/confidenceProvenanceContract.ts';
+import { formatShortcutCombo } from '../../lib/keyboardPlatform.ts';
 import {
   formatCellRecommendationRow,
   getReviewSummaryStats,
@@ -214,7 +215,7 @@ export const AutoTuneReviewModal: React.FC<AutoTuneReviewModalProps> = ({
       setConfirmOpen(false);
       setCommitFeedback({
         kind: 'success',
-        text: `Committed ${commitBatchPreview.edits.length} cell(s) to ${activeMapDef.name} (Undo via Ctrl+Z supported).`,
+        text: `Committed ${commitBatchPreview.edits.length} cell(s) to ${activeMapDef.name} (Undo via ${formatShortcutCombo('Ctrl+Z')} supported).`,
       });
     } catch (err) {
       setCommitFeedback({

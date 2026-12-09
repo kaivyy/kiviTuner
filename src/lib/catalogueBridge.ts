@@ -8,7 +8,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { isDesktopApp } from './tauriBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 
 export interface CatalogueStats {
   ecuFamilyCount: number;

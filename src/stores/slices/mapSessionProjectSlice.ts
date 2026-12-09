@@ -70,6 +70,7 @@ import {
   enqueueWrite,
   extractExtendedXdfMeta,
   extractXdfPayloadFields,
+  flushWriteQueue,
   getActiveBrowserSlot,
   mergePreservingNonDefinitionMaps,
   nextMonotonicWorkspaceRevision,
@@ -976,6 +977,7 @@ export function createSessionAndProjectSlice(
   },
 
   exportKiviProject: async () => {
+    await flushWriteQueue();
     const state = get();
     if (!state.romLoaded && !state.romData) return null;
     const activeDoc = state.romDocuments.find((d) => d.id === state.activeDocId);

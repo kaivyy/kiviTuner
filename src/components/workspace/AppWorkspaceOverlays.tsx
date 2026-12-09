@@ -2,7 +2,7 @@ import React from 'react';
 import type { CellDisplayMode, HexCreateMapHint, TablePalette } from '../editor';
 import type { DetectedMapCandidate, DiffRegion } from '../../lib/tauriBridge';
 import type { MapStoreState } from '../../stores/useMapStore';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { useUpdateStore, type UpdateStoreState } from '../../stores/useUpdateStore';
 import type { WorkspaceTab, WorkspaceTabsState } from '../../stores/useWorkspaceTabsStore';
 import type { MapDef } from '../../types/kivi';

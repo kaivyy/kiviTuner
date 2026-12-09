@@ -14,6 +14,22 @@ export function serializeSelectionToTsv(
   return rows.join('\n');
 }
 
+function parseClipboardGrid(text: string): number[][] {
+  if (!text || text.trim() === '') return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[ ]+|[ \t]+$/g, ''))
+    .filter((line) => line.trim().length > 0)
+    .map((line) =>
+      line.split(/[\t, ]+/).map((cell) => {
+        const trimmed = cell.trim();
+        if (!trimmed) return Number.NaN;
+        const n = Number(trimmed);
+        return Number.isFinite(n) ? n : Number.NaN;
+      })
+    );
+}
+
 export function applyTsvPaste(
   matrix: number[][],
   sel: SelectionRange,
@@ -22,12 +38,8 @@ export function applyTsvPaste(
 ): { next: number[][]; pastedCount: number; range: SelectionRange } | null {
   const numRows = matrix.length;
   const numCols = matrix[0]?.length ?? 0;
-  if (!text || text.trim() === '' || numRows === 0 || numCols === 0) return null;
-
-  const lines = text
-    .trim()
-    .split(/\r?\n/)
-    .map((l) => l.split(/[\t, ]+/).map((val) => parseFloat(val.trim())));
+  const lines = parseClipboardGrid(text);
+  if (lines.length === 0 || numRows === 0 || numCols === 0) return null;
 
   const startR = sel.minR;
   const startC = sel.minC;
@@ -41,7 +53,7 @@ export function applyTsvPaste(
       const targetC = startC + cOffset;
       if (targetC >= numCols) break;
       const val = lines[rOffset][cOffset];
-      if (!isNaN(val)) {
+      if (Number.isFinite(val)) {
         next[targetR][targetC] = Number(val.toFixed(decimals));
         pastedCount++;
       }
@@ -49,6 +61,7 @@ export function applyTsvPaste(
   }
 
   if (pastedCount === 0) return null;
+  const maxLineCols = lines.reduce((maxLen, row) => Math.max(maxLen, row.length), 1);
   return {
     next,
     pastedCount,
@@ -56,7 +69,7 @@ export function applyTsvPaste(
       minR: startR,
       maxR: Math.min(numRows - 1, startR + lines.length - 1),
       minC: startC,
-      maxC: Math.min(numCols - 1, startC + (lines[0]?.length ?? 1) - 1),
+      maxC: Math.min(numCols - 1, startC + maxLineCols - 1),
     },
   };
 }
@@ -70,12 +83,8 @@ export function applyPasteSpecial(
 ): { next: number[][]; modifiedCount: number } | null {
   const numRows = matrix.length;
   const numCols = matrix[0]?.length ?? 0;
-  if (!text || text.trim() === '' || numRows === 0 || numCols === 0) return null;
-
-  const lines = text
-    .trim()
-    .split(/\r?\n/)
-    .map((l) => l.split(/[\t, ]+/).map((val) => parseFloat(val.trim())));
+  const lines = parseClipboardGrid(text);
+  if (lines.length === 0 || numRows === 0 || numCols === 0) return null;
 
   const startR = sel.minR;
   const startC = sel.minC;
@@ -86,7 +95,7 @@ export function applyPasteSpecial(
   if (
     lines.length === 1 &&
     lines[0].length === 1 &&
-    !isNaN(lines[0][0]) &&
+    Number.isFinite(lines[0][0]) &&
     (sel.maxR > sel.minR || sel.maxC > sel.minC)
   ) {
     const val = lines[0][0];
@@ -94,8 +103,10 @@ export function applyPasteSpecial(
       for (let c = sel.minC; c <= sel.maxC; c++) {
         const orig = matrix[r][c];
         const result = mode === 'add' ? orig + val : orig * val;
-        next[r][c] = Number(result.toFixed(decimals));
-        modifiedCount++;
+        if (Number.isFinite(result)) {
+          next[r][c] = Number(result.toFixed(decimals));
+          modifiedCount++;
+        }
       }
     }
   } else {
@@ -107,11 +118,13 @@ export function applyPasteSpecial(
         const targetC = startC + cOffset;
         if (targetC >= numCols) break;
         const clipVal = lines[rOffset][cOffset];
-        if (!isNaN(clipVal)) {
+        if (Number.isFinite(clipVal)) {
           const orig = matrix[targetR][targetC];
           const result = mode === 'add' ? orig + clipVal : orig * clipVal;
-          next[targetR][targetC] = Number(result.toFixed(decimals));
-          modifiedCount++;
+          if (Number.isFinite(result)) {
+            next[targetR][targetC] = Number(result.toFixed(decimals));
+            modifiedCount++;
+          }
         }
       }
     }

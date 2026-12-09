@@ -91,8 +91,8 @@ fn linear_and_cubic_region_interpolation_and_fallbacks_work() {
     )
     .expect("cubic h");
     assert_eq!(cubic_h.applied_mode, RegionInterpMode::CubicCatmullRom);
-    assert!((cubic_h.matrix[2][2] - 30.0).abs() < 2.5);
-    assert!((cubic_h.matrix[2][3] - 40.0).abs() < 2.5);
+    assert!((cubic_h.matrix[2][2] - 30.0).abs() < 1e-9);
+    assert!((cubic_h.matrix[2][3] - 40.0).abs() < 1e-9);
 
     // Put selection on top border so VerticalOnly must fall back to HorizontalOnly.
     grid[0][2] = 0.0;
@@ -193,7 +193,42 @@ fn factor_offset_solvers_cover_linear_reciprocal_and_swapped_inputs() {
         assert!((pred - y).abs() < 1e-9);
     }
 
-    // Collinear inputs must be rejected by reciprocal solver.
+    // Collinear inputs must be rejected by reciprocal solver (including large-magnitude points).
     let collinear = solve_reciprocal_conversion((1.0, 2.0), (2.0, 4.0), (3.0, 6.0), false);
     assert!(matches!(collinear, Err(MapOpsError::DegenerateSolverInput(_))));
+
+    let big_collinear = solve_reciprocal_conversion((1000.0, 2000.0), (2000.0, 4000.0), (5000.0, 10000.0), false);
+    assert!(matches!(big_collinear, Err(MapOpsError::DegenerateSolverInput(_))));
+}
+
+#[test]
+fn coons_patch_all_four_sides_preserves_curved_boundary_edges() {
+    // Surface f(r, c) = 10 * sin(r) + 2 * c: additive in r and c -> H + V - B reproduces it closely!
+    let mut grid = vec![vec![0.0; 6]; 6];
+    for r in 0..6 {
+        for c in 0..6 {
+            grid[r][c] = 10.0 * (r as f64 * 0.5).sin() + 2.0 * c as f64;
+        }
+    }
+    let expected_2_2 = grid[2][2];
+    grid[2][2] = 999.0;
+    grid[2][3] = 999.0;
+    grid[3][2] = 999.0;
+    grid[3][3] = 999.0;
+
+    let res = interpolate_matrix_region(
+        &grid,
+        CellSelection { row_start: 2, row_end: 3, col_start: 2, col_end: 3 },
+        RegionInterpOptions {
+            mode: RegionInterpMode::Linear,
+            axes: RegionInterpAxes::AllFourSides,
+            allow_extrapolation: false,
+            fallback_all_sides: false,
+        },
+    )
+    .expect("coons patch");
+    assert_eq!(res.applied_axes, RegionInterpAxes::AllFourSides);
+    // Linear H across col boundary matches 10*sin(r)+2*c exactly because c is linear,
+    // and Coons subtraction of B removes the redundant linear term without halving 10*sin(r)!
+    assert!((res.matrix[2][2] - expected_2_2).abs() < 1e-9);
 }

@@ -187,6 +187,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
     setBusy(false);
     setChecksumMatches([]);
     setSimHits([]);
+    setTargetRom(null);
+    setTargetRomName(null);
     setBannerState(null);
     setInfoMessage(null);
   }, [activeDocId]);

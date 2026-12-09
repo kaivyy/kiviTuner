@@ -321,15 +321,10 @@ export function writeAxisAndResampleToRom(
   }
 
   const nextRom = new Uint8Array(rom);
-  const preserveAxisFloat = axis.dtype === 'f32';
+  const axisEquation = axis.scaling?.equation ?? 'X';
   for (let i = 0; i < axis.length; i++) {
     const off = axisRanges[i][0];
-    const raw = invertScaling(
-      newBreakpoints[i],
-      axis.scaling?.equation,
-      preserveAxisFloat,
-      axis.dtype
-    );
+    const raw = invertEquationStrict(axisEquation, newBreakpoints[i], axis.dtype);
     writeRawValue(nextRom, off, raw, axis.dtype, axis.endian);
   }
 

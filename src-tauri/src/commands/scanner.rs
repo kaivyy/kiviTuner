@@ -694,9 +694,12 @@ pub fn apply_calibration_script_workspace_inner(
 #[tauri::command]
 pub fn apply_calibration_script_workspace_cmd(
     script_json: String,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<CalibrationScriptApplyPayload, String> {
-    apply_calibration_script_workspace_inner(&script_json, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        apply_calibration_script_workspace_inner(&script_json, &state)
+    })
 }
 
 pub fn match_stock_rom_registry_inner(

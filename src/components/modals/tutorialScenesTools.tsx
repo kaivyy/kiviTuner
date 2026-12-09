@@ -1,4 +1,5 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
+import { formatShortcutText } from '../../lib/keyboardPlatform.ts';
 import { TUTORIAL_SCENE_STRINGS } from './howToUseChrome.ts';
 import type { HowToUseLanguage } from './howToUseTypes.ts';
 
@@ -94,7 +95,7 @@ export const renderDiffChecksumScene = (
     <g>
       <rect x={22} y={20} width={264} height={228} rx={9} fill="var(--kivi-surface)" {...focusStroke(activePin, 1)} />
       <text x={36} y={40} fontFamily={MONO} fontSize={9} fontWeight={700} fill="var(--kivi-ink)">
-        BINARY DIFF ENGINE (Ctrl+B)
+        {formatShortcutText('BINARY DIFF ENGINE (Ctrl+B)')}
       </text>
       {[
         { addr: '0x01400', kind: 'Table2D', delta: '4C -> 52', top: 54 },
@@ -131,7 +132,7 @@ export const renderDiffChecksumScene = (
       <text x={418} y={197} textAnchor="middle" fontFamily={MONO} fontSize={10} fill="var(--kivi-accent)">-&gt;</text>
       <rect x={426} y={178} width={98} height={30} rx={5} fill="var(--kivi-elevated)" stroke="var(--kivi-accent)" />
       <text x={475} y={197} textAnchor="middle" fontFamily={MONO} fontSize={8} fontWeight={700} fill="var(--kivi-ink)">tuned.bin</text>
-      <text x={312} y={230} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{s.diffSaveSafeHint}</text>
+      <text x={312} y={230} fontFamily={MONO} fontSize={8} fill="var(--kivi-muted)">{formatShortcutText(s.diffSaveSafeHint)}</text>
     </g>
 
     <PinBadge x={274} y={36} pin={1} active={activePin === 1} onSelect={onSelectPin} />

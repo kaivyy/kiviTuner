@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import {
-  APP_VERSION,
   bridgeCheckForUpdate,
   bridgeDownloadAndInstallUpdate,
   bridgeExitForInstaller,
@@ -9,10 +8,11 @@ import {
   type UpdateDownloadProgress,
   type UpdateInstallOutcome,
 } from '../lib/updaterBridge';
-import { isDesktopApp } from '../lib/tauriBridge';
+import { isDesktopApp } from '../lib/tauriRuntime';
 import { flushWorkspaceSessionNow } from '../lib/bridge/sessionHistoryBridge';
 import { getStandaloneWindowId } from '../lib/windowControlsBridge';
 import { emitWorkspaceSyncEvent } from '../lib/workspaceSyncBridge';
+import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 
 async function flushSessionAcrossWindows(): Promise<void> {
   if (isDesktopApp() && getStandaloneWindowId() !== null) {
@@ -21,7 +21,6 @@ async function flushSessionAcrossWindows(): Promise<void> {
   }
   await flushWorkspaceSessionNow();
 }
-import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 
 export type UpdateStatus =
   | 'idle'
@@ -187,7 +186,3 @@ export const useUpdateStore = create<UpdateStoreState>((set, get) => ({
     }
   },
 }));
-
-export function getInstalledVersionLabel(): string {
-  return `v${APP_VERSION}`;
-}

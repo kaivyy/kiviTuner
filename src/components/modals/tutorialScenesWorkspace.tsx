@@ -1,4 +1,5 @@
 import { MONO, PinBadge, focusStroke } from './tutorialCutoutPrimitives';
+import { formatShortcutText } from '../../lib/keyboardPlatform.ts';
 import { TUTORIAL_SCENE_STRINGS } from './howToUseChrome.ts';
 import type { HowToUseLanguage } from './howToUseTypes.ts';
 
@@ -76,7 +77,7 @@ export const renderWorkspaceScene = (activePin: number | null, onSelectPin?: (p:
       </text>
       <rect x={442} y={78} width={84} height={24} rx={5} fill="var(--kivi-elevated)" stroke="var(--kivi-border-strong)" />
       <text x={484} y={93} textAnchor="middle" fontFamily={MONO} fontSize={8.2} fontWeight={700} fill="var(--kivi-ink)">
-        Ctrl+K Menu
+        {formatShortcutText('Ctrl+K Menu')}
       </text>
 
       <rect x={102} y={112} width={212} height={124} rx={6} fill="var(--kivi-bg)" stroke="var(--kivi-border)" />
@@ -260,7 +261,7 @@ export const renderTablesScene = (
             strokeWidth={0.8}
           />
           <text x={62 + i * 71} y={38} textAnchor="middle" fontFamily={MONO} fontSize={7.8} fontWeight={600} fill="var(--kivi-ink)">
-            {btn}
+            {formatShortcutText(btn)}
           </text>
         </g>
       ))}
@@ -366,7 +367,7 @@ export const renderScalarFlagScene = (
       <text x={306} y={83} fontFamily={MONO} fontSize={8.5} fill="var(--kivi-secondary)">Stock: 0 bitmask</text>
       <text x={514} y={83} textAnchor="end" fontFamily={MONO} fontSize={8.5} fontWeight={700} fill="var(--kivi-warn)">Delta +129</text>
       <text x={296} y={120} fontFamily={MONO} fontSize={8.2} fill="var(--kivi-muted)">
-        {s.scalarUndoHint}
+        {formatShortcutText(s.scalarUndoHint)}
       </text>
     </g>
 

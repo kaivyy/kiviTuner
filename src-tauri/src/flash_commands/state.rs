@@ -25,6 +25,7 @@ pub(super) struct FlashSessionState {
     pub(super) selected_seed_key_algo: Option<String>,
     pub(super) stock_backup_bytes: Option<Vec<u8>>,
     pub(super) stock_backup_sha256: Option<String>,
+    pub(super) last_flashed_bytes: Option<Vec<u8>>,
     pub(super) recovery_journal: Option<RecoveryJournalManager>,
     pub(super) last_dump_audit: Option<DumpAuditReport>,
     pub(super) last_flash_audit: Option<FlashAuditReport>,
@@ -76,6 +77,7 @@ impl FlashSessionState {
         self.selected_seed_key_algo = None;
         self.stock_backup_bytes = None;
         self.stock_backup_sha256 = None;
+        self.last_flashed_bytes = None;
         self.recovery_journal = None;
         self.last_dump_audit = None;
         self.last_flash_audit = None;
@@ -155,9 +157,9 @@ impl FlashEngineState {
         f(&mut *bench.device)
     }
 
-    /// Returns the kind of hardware transport currently attached, if any.
+    /// Returns the kind of hardware transport currently attached, if any (non-blocking during flash).
     pub fn selected_transport(&self) -> Option<TransportChoice> {
-        self.session.lock().ok().and_then(|s| s.transport)
+        self.session.try_lock().ok().and_then(|s| s.transport)
     }
 
     /// Injects a caller-provided [`Device`] and [`KernelSession`] (used by integration tests).
@@ -208,6 +210,9 @@ impl FlashEngineState {
 
     /// Detaches the currently active device, closes its hardware handle, and clears session state.
     pub fn detach(&self) {
+        if self.is_flash_in_progress() {
+            return;
+        }
         if let Ok(mut s) = self.session.lock() {
             s.reset_hardware_session();
         }
@@ -284,7 +289,7 @@ impl FlashEngineState {
     }
 
     pub fn recovery_journal_snapshot(&self) -> Option<RecoveryJournalSnapshot> {
-        self.session.lock().ok().and_then(|s| {
+        self.session.try_lock().ok().and_then(|s| {
             s.recovery_journal.as_ref().map(|j| RecoveryJournalSnapshot {
                 target_ecm_id: j.checkpoint.target_ecm_id.clone(),
                 target_rom_crc32: j.checkpoint.target_rom_crc32,

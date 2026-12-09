@@ -1,13 +1,13 @@
 use super::types::{CellWriteInput, CoupledSlaveInput, PatchCommitOutcome};
 use crate::commands::rom::{
-    base_offset_from_xdf, byte_ranges_overlap, collect_axis_byte_ranges,
-    collect_map_cell_ranges_for_overlap, extract_matrix_from_mem_with_context,
-    extract_matrix_with_status_from_mem_with_context, plan_cell_write_with_context,
-    resolve_authoritative_map_for_mutation, rollback_mem_patches,
+    byte_ranges_overlap, collect_axis_byte_ranges, collect_map_cell_ranges_for_overlap,
+    extract_matrix_from_mem_with_context, extract_matrix_with_status_from_mem_with_context,
+    plan_cell_write_with_context, resolve_authoritative_map_for_mutation, rollback_mem_patches,
+    xdf_base_offset,
 };
 use crate::commands::AppState;
 use kivi_core::undo_history::BytePatch;
-use kivi_defs::expr::{evaluate_scaling, invert_scaling_for_dtype};
+use kivi_defs::expr::{evaluate_scaling, invert_scaling_for_dtype_strict};
 use kivi_defs::model::{
     checked_axis_element_byte_offset, checked_cell_byte_offset, AxisDef, AxisProvenance,
     AxisSource, MapDef,
@@ -125,7 +125,8 @@ pub fn patch_map_axis_and_resample_inner(
 
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
-    let base_offset = base_offset_from_xdf(state)?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let base_offset = xdf_base_offset(xdf_defs_guard.as_ref());
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -224,7 +225,7 @@ pub fn patch_map_axis_and_resample_inner(
         let scaled_old =
             evaluate_scaling(&axis.scaling.equation, raw_old).map_err(|e| e.to_string())?;
         old_breakpoints.push(scaled_old);
-        let raw_new = invert_scaling_for_dtype(&axis.scaling.equation, new_bp, axis.dtype, None)
+        let raw_new = invert_scaling_for_dtype_strict(&axis.scaling.equation, new_bp, axis.dtype, None)
             .map_err(|e| e.to_string())?;
         axis_writes.push((off, raw_new));
         let _ = idx;
@@ -383,7 +384,7 @@ pub fn patch_map_axis_and_resample_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))
@@ -403,7 +404,8 @@ pub fn patch_coupled_map_cells_inner(
     }
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
-    let base_offset = base_offset_from_xdf(state)?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let base_offset = xdf_base_offset(xdf_defs_guard.as_ref());
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -555,7 +557,7 @@ pub fn patch_coupled_map_cells_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))
@@ -583,7 +585,8 @@ pub fn copy_map_cells_from_document_checked_inner(
     docs_guard.check_expected_active(expected_doc_id)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
-    let base_offset = base_offset_from_xdf(state)?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let base_offset = xdf_base_offset(xdf_defs_guard.as_ref());
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
 
     let source_matrix = if docs_guard.active_id.as_deref() == Some(source_doc_id) {
@@ -706,7 +709,7 @@ pub fn copy_map_cells_from_document_checked_inner(
         tx_label,
         target_mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))

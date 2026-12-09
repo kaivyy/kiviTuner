@@ -169,3 +169,43 @@ test('throttle flow rejects IAT below 200 K and converts iatC to Kelvin plus pro
     g.window = prevWindow;
   }
 });
+
+test('compressor rejects absolute zero / negative lambda and throttle flow uses (1 - cos) projection', async () => {
+  const coldIn = await runCompressor({ ...validCompressor, tInC: -273.15 });
+  assert.strictEqual(coldIn.kind, 'error');
+  const coldAmb = await runCompressor({ ...validCompressor, ambientC: -300 });
+  assert.strictEqual(coldAmb.kind, 'error');
+  const badLambda = await runCompressor({ ...validCompressor, lambda: 0 });
+  assert.strictEqual(badLambda.kind, 'error');
+
+  const g = globalThis as unknown as {
+    isTauri?: boolean;
+    window?: {
+      __TAURI_INTERNALS__?: {
+        invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+      };
+    };
+  };
+  const prevIsTauri = g.isTauri;
+  const prevWindow = g.window;
+  const areas: number[] = [];
+  try {
+    g.isTauri = true;
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (_cmd: string, args?: Record<string, unknown>) => {
+          areas.push(Number(args?.effectiveAreaM2));
+          return { mass_flow_kg_s: 0.02, pressure_ratio: 0.5, is_choked: true, critical_ratio: 0.528 };
+        },
+      },
+    };
+    await runThrottleFlow({ throttleDeg: 30, rpm: 3000, mapKpa: 50, iatC: 25 });
+    await runThrottleFlow({ throttleDeg: 60, rpm: 3000, mapKpa: 50, iatC: 25 });
+    assert.strictEqual(areas.length, 2);
+    const expectedRatio = (1 - Math.cos((60 * Math.PI) / 180)) / (1 - Math.cos((30 * Math.PI) / 180));
+    assert.ok(Math.abs(areas[1] / areas[0] - expectedRatio) < 1e-6);
+  } finally {
+    g.isTauri = prevIsTauri;
+    g.window = prevWindow;
+  }
+});

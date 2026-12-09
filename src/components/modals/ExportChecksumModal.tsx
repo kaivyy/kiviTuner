@@ -5,7 +5,7 @@ import {
   bridgeGetRomExportPreflight,
   type RomExportPreflightReport,
 } from '../../lib/bridge/windowBridge';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
 import { useDialogFocusTrap } from '../../hooks/useDialogFocusTrap';
 

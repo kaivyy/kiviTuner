@@ -132,6 +132,15 @@ pub fn invert_scaling_with_context(
     physical_value: f64,
     ctx: Option<&EvalContext<'_>>,
 ) -> Result<f64, ExprError> {
+    invert_scaling_inner(equation, physical_value, ctx, None)
+}
+
+fn invert_scaling_inner(
+    equation: &str,
+    physical_value: f64,
+    ctx: Option<&EvalContext<'_>>,
+    preferred_bounds: Option<(f64, f64)>,
+) -> Result<f64, ExprError> {
     if !physical_value.is_finite() {
         return Err(ExprError::InversionFailed(
             equation.to_string(),
@@ -191,82 +200,140 @@ pub fn invert_scaling_with_context(
         0.0,
         1e-5, 0.01, 0.5, 1.0, 5.0, 20.0, 100.0, 255.0, 1000.0, 5000.0, 20000.0, 65535.0, 1e6, 1e8,
     ];
-    let mut valid_samples: Vec<(f64, f64)> = Vec::with_capacity(PROBES.len());
-    for &p in PROBES {
-        if let Ok(y) = eval_fn(p) {
-            if (y - physical_value).abs() <= tol * 1e-3 {
-                return Ok(p);
+
+    let solve_phase = |bounds: Option<(f64, f64)>| -> Option<f64> {
+        let mut probe_xs: Vec<f64> = Vec::with_capacity(PROBES.len() + 3);
+        if let Some((lo, hi)) = bounds {
+            if lo.is_finite() && lo.abs() <= 1e9 {
+                probe_xs.push(lo);
             }
-            valid_samples.push((p, y));
+            for &p in PROBES {
+                if p >= lo && p <= hi {
+                    probe_xs.push(p);
+                }
+            }
+            if hi.is_finite() && hi.abs() <= 1e9 {
+                probe_xs.push(hi);
+            }
+            probe_xs.sort_by(f64::total_cmp);
+            probe_xs.dedup_by(|a, b| (*a - *b).abs() <= 1e-12);
+        } else {
+            probe_xs.extend_from_slice(PROBES);
+        }
+
+        let mut valid_samples: Vec<(f64, f64)> = Vec::with_capacity(probe_xs.len());
+        for &p in &probe_xs {
+            if let Ok(y) = eval_fn(p) {
+                if (y - physical_value).abs() <= tol * 1e-3 {
+                    return Some(p);
+                }
+                valid_samples.push((p, y));
+            }
+        }
+
+        // Prefer brackets that do NOT jump across X=0 (prevents locking onto a 1/X pole).
+        let mut best_solution: Option<(f64, f64)> = None;
+        for pair in valid_samples.windows(2) {
+            let (x0, y0) = pair[0];
+            let (x1, y1) = pair[1];
+            if (x0 < 0.0 && x1 > 0.0) || ((x0 < 0.0) != (x1 < 0.0) && (x0 == 0.0 || x1 == 0.0)) {
+                continue;
+            }
+            let d0 = y0 - physical_value;
+            let d1 = y1 - physical_value;
+            if d0 * d1 <= 0.0 {
+                if let Some(root) = bisect_bracket(&eval_fn, x0, x1, d0, d1, physical_value, tol) {
+                    return Some(root);
+                }
+            }
+            let err0 = d0.abs();
+            if best_solution.is_none_or(|(_, e)| err0 < e) {
+                best_solution = Some((x0, err0));
+            }
+            let err1 = d1.abs();
+            if best_solution.is_none_or(|(_, e)| err1 < e) {
+                best_solution = Some((x1, err1));
+            }
+        }
+
+        // 3. Safeguarded damped Newton-Raphson from sorted best seeds
+        let base_seeds = [100.0, 1.0, -100.0, 1000.0, 10.0, 0.0];
+        let mut seeds: Vec<f64> = if let Some((lo, hi)) = bounds {
+            let mut s: Vec<f64> = base_seeds
+                .iter()
+                .copied()
+                .filter(|&v| v >= lo && v <= hi)
+                .collect();
+            if lo.is_finite() && hi.is_finite() {
+                let mid = 0.5 * (lo.clamp(-1e6, 1e6) + hi.clamp(-1e6, 1e6));
+                if !s.iter().any(|&v| (v - mid).abs() <= 1e-9) {
+                    s.push(mid);
+                }
+            }
+            s
+        } else {
+            base_seeds.to_vec()
+        };
+        if let Some((best_x, _)) = best_solution {
+            seeds.insert(0, best_x);
+        }
+
+        let in_bounds = |x: f64| -> bool {
+            match bounds {
+                Some((lo, hi)) => x >= lo - 1e-9 && x <= hi + 1e-9,
+                None => true,
+            }
+        };
+
+        for start_x in seeds {
+            let mut x = start_x;
+            for _ in 0..80 {
+                let Ok(y) = eval_fn(x) else {
+                    break;
+                };
+                let diff = y - physical_value;
+                if diff.abs() <= tol {
+                    if in_bounds(x) {
+                        return Some(x);
+                    }
+                    break;
+                }
+                let h = 1e-6 * (1.0 + x.abs());
+                let Ok(y_plus) = eval_fn(x + h) else {
+                    break;
+                };
+                let deriv = (y_plus - y) / h;
+                if !deriv.is_finite() || deriv.abs() < 1e-14 {
+                    break;
+                }
+                let mut step = diff / deriv;
+                // Damp excessively huge steps on steep curves like 1875000 / X near X=0
+                let max_step = 1e6 + 4.0 * x.abs();
+                if step.abs() > max_step {
+                    step = step.signum() * max_step;
+                }
+                let next_x = x - step;
+                if !next_x.is_finite() {
+                    break;
+                }
+                x = next_x;
+            }
+            if let Ok(final_y) = eval_fn(x) {
+                if (final_y - physical_value).abs() <= tol * 100.0 && in_bounds(x) {
+                    return Some(x);
+                }
+            }
+        }
+        None
+    };
+
+    if let Some(bounds) = preferred_bounds {
+        if let Some(sol) = solve_phase(Some(bounds)) {
+            return Ok(sol);
         }
     }
-
-    // Prefer brackets that do NOT jump across X=0 (prevents locking onto a 1/X pole).
-    let mut best_solution: Option<(f64, f64)> = None;
-    for pair in valid_samples.windows(2) {
-        let (x0, y0) = pair[0];
-        let (x1, y1) = pair[1];
-        if (x0 < 0.0 && x1 > 0.0) || ((x0 < 0.0) != (x1 < 0.0) && (x0 == 0.0 || x1 == 0.0)) {
-            continue;
-        }
-        let d0 = y0 - physical_value;
-        let d1 = y1 - physical_value;
-        if d0 * d1 <= 0.0 {
-            if let Some(root) = bisect_bracket(&eval_fn, x0, x1, d0, d1, physical_value, tol) {
-                return Ok(root);
-            }
-        }
-        let err0 = d0.abs();
-        if best_solution.is_none_or(|(_, e)| err0 < e) {
-            best_solution = Some((x0, err0));
-        }
-        let err1 = d1.abs();
-        if best_solution.is_none_or(|(_, e)| err1 < e) {
-            best_solution = Some((x1, err1));
-        }
-    }
-
-    // 3. Safeguarded damped Newton-Raphson from sorted best seeds
-    let mut seeds: Vec<f64> = vec![100.0, 1.0, -100.0, 1000.0, 10.0, 0.0];
-    if let Some((best_x, _)) = best_solution {
-        seeds.insert(0, best_x);
-    }
-
-    for start_x in seeds {
-        let mut x = start_x;
-        for _ in 0..80 {
-            let Ok(y) = eval_fn(x) else {
-                break;
-            };
-            let diff = y - physical_value;
-            if diff.abs() <= tol {
-                return Ok(x);
-            }
-            let h = 1e-6 * (1.0 + x.abs());
-            let Ok(y_plus) = eval_fn(x + h) else {
-                break;
-            };
-            let deriv = (y_plus - y) / h;
-            if !deriv.is_finite() || deriv.abs() < 1e-14 {
-                break;
-            }
-            let mut step = diff / deriv;
-            // Damp excessively huge steps on steep curves like 1875000 / X near X=0
-            let max_step = 1e6 + 4.0 * x.abs();
-            if step.abs() > max_step {
-                step = step.signum() * max_step;
-            }
-            let next_x = x - step;
-            if !next_x.is_finite() {
-                break;
-            }
-            x = next_x;
-        }
-        if let Ok(final_y) = eval_fn(x) {
-            if (final_y - physical_value).abs() <= tol * 100.0 {
-                return Ok(x);
-            }
-        }
+    if let Some(sol) = solve_phase(None) {
+        return Ok(sol);
     }
 
     Err(ExprError::InversionFailed(
@@ -294,8 +361,11 @@ where
             return None;
         };
         let dm = ym - target;
-        if dm.abs() <= tol * 1e-3 || (b - a).abs() <= 1e-12 * (1.0 + mid.abs()) {
+        if dm.abs() <= tol * 1e-3 {
             return Some(mid);
+        }
+        if (b - a).abs() <= 1e-12 * (1.0 + mid.abs()) {
+            return if dm.abs() <= tol { Some(mid) } else { None };
         }
         if da * dm <= 0.0 {
             b = mid;
@@ -304,7 +374,7 @@ where
             a = mid;
             da = dm;
         } else {
-            return Some(mid);
+            return None;
         }
     }
     let mid = 0.5 * (a + b);
@@ -435,6 +505,45 @@ fn dtype_label(dtype: DType) -> &'static str {
     }
 }
 
+fn quantize_inverted_for_dtype(
+    equation: &str,
+    raw: f64,
+    physical_value: f64,
+    dtype: DType,
+    ctx: Option<&EvalContext<'_>>,
+) -> f64 {
+    let (lo, hi, is_int) = dtype_numeric_bounds(dtype);
+    let clamped = raw.clamp(lo, hi);
+    if !is_int {
+        return clamped;
+    }
+
+    let eval_fn = |x: f64| -> Result<f64, ExprError> {
+        match ctx {
+            Some(c) => evaluate_scaling_with_context(equation, x, c),
+            None => evaluate_scaling(equation, x),
+        }
+    };
+
+    let candidates = [
+        clamped.floor().clamp(lo, hi),
+        clamped.round().clamp(lo, hi),
+        clamped.ceil().clamp(lo, hi),
+    ];
+    let mut best = candidates[1];
+    let mut best_err = f64::INFINITY;
+    for cand in candidates {
+        if let Ok(scaled) = eval_fn(cand) {
+            let err = (scaled - physical_value).abs();
+            if err < best_err {
+                best_err = err;
+                best = cand;
+            }
+        }
+    }
+    best
+}
+
 /// Strictly inverts `equation` into `dtype` and rejects values outside numeric bounds instead of clamping.
 pub fn invert_scaling_for_dtype_strict(
     equation: &str,
@@ -442,8 +551,8 @@ pub fn invert_scaling_for_dtype_strict(
     dtype: DType,
     ctx: Option<&EvalContext<'_>>,
 ) -> Result<f64, ExprError> {
-    let raw = invert_scaling_with_context(equation, physical_value, ctx)?;
     let (lo, hi, is_int) = dtype_numeric_bounds(dtype);
+    let raw = invert_scaling_inner(equation, physical_value, ctx, Some((lo, hi)))?;
     let tol = if is_int { 1e-6 } else { 1e-6 * hi.abs().max(1.0) };
     if raw < lo - tol || raw > hi + tol {
         return Err(ExprError::ValueOutOfRange {
@@ -453,35 +562,13 @@ pub fn invert_scaling_for_dtype_strict(
             dtype: dtype_label(dtype),
         });
     }
-    let clamped = raw.clamp(lo, hi);
-    if !is_int {
-        return Ok(clamped);
-    }
-
-    let eval_fn = |x: f64| -> Result<f64, ExprError> {
-        match ctx {
-            Some(c) => evaluate_scaling_with_context(equation, x, c),
-            None => evaluate_scaling(equation, x),
-        }
-    };
-
-    let candidates = [
-        clamped.floor().clamp(lo, hi),
-        clamped.round().clamp(lo, hi),
-        clamped.ceil().clamp(lo, hi),
-    ];
-    let mut best = candidates[1];
-    let mut best_err = f64::INFINITY;
-    for cand in candidates {
-        if let Ok(scaled) = eval_fn(cand) {
-            let err = (scaled - physical_value).abs();
-            if err < best_err {
-                best_err = err;
-                best = cand;
-            }
-        }
-    }
-    Ok(best)
+    Ok(quantize_inverted_for_dtype(
+        equation,
+        raw,
+        physical_value,
+        dtype,
+        ctx,
+    ))
 }
 
 pub fn invert_scaling_for_dtype(
@@ -490,37 +577,15 @@ pub fn invert_scaling_for_dtype(
     dtype: DType,
     ctx: Option<&EvalContext<'_>>,
 ) -> Result<f64, ExprError> {
-    let raw = invert_scaling_with_context(equation, physical_value, ctx)?;
-    let (lo, hi, is_int) = dtype_numeric_bounds(dtype);
-    let clamped = raw.clamp(lo, hi);
-    if !is_int {
-        return Ok(clamped);
-    }
-
-    let eval_fn = |x: f64| -> Result<f64, ExprError> {
-        match ctx {
-            Some(c) => evaluate_scaling_with_context(equation, x, c),
-            None => evaluate_scaling(equation, x),
-        }
-    };
-
-    let candidates = [
-        clamped.floor().clamp(lo, hi),
-        clamped.round().clamp(lo, hi),
-        clamped.ceil().clamp(lo, hi),
-    ];
-    let mut best = candidates[1];
-    let mut best_err = f64::INFINITY;
-    for cand in candidates {
-        if let Ok(scaled) = eval_fn(cand) {
-            let err = (scaled - physical_value).abs();
-            if err < best_err {
-                best_err = err;
-                best = cand;
-            }
-        }
-    }
-    Ok(best)
+    let (lo, hi, _) = dtype_numeric_bounds(dtype);
+    let raw = invert_scaling_inner(equation, physical_value, ctx, Some((lo, hi)))?;
+    Ok(quantize_inverted_for_dtype(
+        equation,
+        raw,
+        physical_value,
+        dtype,
+        ctx,
+    ))
 }
 
 /// Extracts raw unscaled numeric cell values directly from `rom` using [`crate::model::cell_byte_offset`]
@@ -627,5 +692,13 @@ mod tests {
             invert_scaling_for_dtype_strict("X", -1.0, DType::U8, None),
             Err(ExprError::ValueOutOfRange { dtype: "U8", .. })
         ));
+    }
+
+    #[test]
+    fn dtype_inversion_prefers_valid_in_bounds_root_before_falling_back() {
+        let root_u8 = invert_scaling_for_dtype("X * X", 36.0, DType::U8, None).expect("u8 quadratic");
+        assert!((root_u8 - 6.0).abs() < 1e-9, "got {root_u8}");
+        let strict_u8 = invert_scaling_for_dtype_strict("X * X", 36.0, DType::U8, None).expect("strict u8 quadratic");
+        assert!((strict_u8 - 6.0).abs() < 1e-9, "got {strict_u8}");
     }
 }

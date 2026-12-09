@@ -23,8 +23,8 @@ impl CombustionFuel {
     pub fn stoichiometric_afr(&self) -> f64 {
         match self {
             CombustionFuel::GasolinePureE0 => 14.70,
-            CombustionFuel::GasoholE10 => 14.08,
-            CombustionFuel::FlexFuelE85 => 9.76,
+            CombustionFuel::GasoholE10 => 14.09,
+            CombustionFuel::FlexFuelE85 => 9.81,
             CombustionFuel::EthanolPureE100 => 9.00,
             CombustionFuel::MethanolPureM100 => 6.47,
             CombustionFuel::Diesel => 14.50,
@@ -36,12 +36,15 @@ impl CombustionFuel {
     /// Latent heat of vaporization in kJ/kg (evaporative charge cooling capacity).
     pub fn heat_of_vaporization_kj_kg(&self) -> f64 {
         match self {
-            CombustionFuel::GasolinePureE0 | CombustionFuel::GasoholE10 => 350.0,
-            CombustionFuel::FlexFuelE85 => 720.0,
+            CombustionFuel::GasolinePureE0 => 350.0,
+            CombustionFuel::GasoholE10 => 402.0,
+            CombustionFuel::FlexFuelE85 => 771.0,
             CombustionFuel::EthanolPureE100 => 840.0,
             CombustionFuel::MethanolPureM100 => 1100.0,
             CombustionFuel::Diesel => 270.0,
-            CombustionFuel::LpgPropane | CombustionFuel::CngMethane => 425.0,
+            CombustionFuel::LpgPropane => 425.0,
+            // Compressed natural gas enters the intake as a supercritical gas (no evaporative phase change).
+            CombustionFuel::CngMethane => 0.0,
         }
     }
 }
@@ -50,21 +53,60 @@ impl CombustionFuel {
 pub struct FlexFuelCalculator;
 
 impl FlexFuelCalculator {
-    /// Calculate effective stoichiometric AFR for an arbitrary Ethanol percentage (0% to 100%).
-    ///
-    /// Blend Equation:
-    /// AFR_stoich(E%) = (1 - E/100) * 14.70 + (E/100) * 9.00
-    pub fn calculate_blend_stoich_afr(ethanol_percent: f64) -> f64 {
-        let e_ratio = (ethanol_percent / 100.0).clamp(0.0, 1.0);
-        (1.0 - e_ratio) * 14.70 + e_ratio * 9.00
+    pub const RHO_GASOLINE_G_CC: f64 = 0.737;
+    pub const RHO_ETHANOL_G_CC: f64 = 0.7893;
+    pub const AFR_GASOLINE: f64 = 14.70;
+    pub const AFR_ETHANOL: f64 = 9.00;
+    pub const LATENT_GASOLINE_KJ_KG: f64 = 350.0;
+    pub const LATENT_ETHANOL_KJ_KG: f64 = 840.0;
+
+    /// Converts ethanol volume percentage (0..100% E-rating) to ethanol mass fraction `w_e`.
+    pub fn ethanol_mass_fraction(ethanol_vol_percent: f64) -> f64 {
+        if !ethanol_vol_percent.is_finite() {
+            return f64::NAN;
+        }
+        let v_e = (ethanol_vol_percent / 100.0).clamp(0.0, 1.0);
+        let m_e = v_e * Self::RHO_ETHANOL_G_CC;
+        let m_g = (1.0 - v_e) * Self::RHO_GASOLINE_G_CC;
+        m_e / (m_e + m_g)
     }
 
-    /// Calculate the fuel volumetric delivery scaling multiplier relative to pure gasoline (E0).
-    /// Used by flex-fuel ECUs to scale base injector pulse width.
+    /// Calculates blend liquid density (g/cc) assuming ideal volume mixing.
+    pub fn calculate_blend_density_g_per_cc(ethanol_vol_percent: f64) -> f64 {
+        if !ethanol_vol_percent.is_finite() {
+            return f64::NAN;
+        }
+        let v_e = (ethanol_vol_percent / 100.0).clamp(0.0, 1.0);
+        (1.0 - v_e) * Self::RHO_GASOLINE_G_CC + v_e * Self::RHO_ETHANOL_G_CC
+    }
+
+    /// Calculate effective stoichiometric AFR (mass-weighted by `w_e`) for volume percent `E%`.
+    pub fn calculate_blend_stoich_afr(ethanol_percent: f64) -> f64 {
+        let w_e = Self::ethanol_mass_fraction(ethanol_percent);
+        if !w_e.is_finite() {
+            return f64::NAN;
+        }
+        (1.0 - w_e) * Self::AFR_GASOLINE + w_e * Self::AFR_ETHANOL
+    }
+
+    /// Calculates mass-weighted latent heat of vaporization (kJ/kg) for volume percent `E%`.
+    pub fn calculate_blend_latent_heat_kj_kg(ethanol_vol_percent: f64) -> f64 {
+        let w_e = Self::ethanol_mass_fraction(ethanol_vol_percent);
+        if !w_e.is_finite() {
+            return f64::NAN;
+        }
+        (1.0 - w_e) * Self::LATENT_GASOLINE_KJ_KG + w_e * Self::LATENT_ETHANOL_KJ_KG
+    }
+
+    /// Calculate the fuel volumetric delivery scaling multiplier relative to pure gasoline (E0):
+    /// `(AFR_E0 / AFR_blend) * (rho_E0 / rho_blend)`.
     pub fn calculate_fuel_volume_multiplier(ethanol_percent: f64) -> f64 {
         let stoich_blend = Self::calculate_blend_stoich_afr(ethanol_percent);
-        // Multiplier = 14.70 / stoich_blend
-        14.70 / stoich_blend
+        let rho_blend = Self::calculate_blend_density_g_per_cc(ethanol_percent);
+        if !stoich_blend.is_finite() || !rho_blend.is_finite() {
+            return f64::NAN;
+        }
+        (Self::AFR_GASOLINE / stoich_blend) * (Self::RHO_GASOLINE_G_CC / rho_blend)
     }
 
     /// Convert raw Wideband sensor Lambda to measured Air-Fuel Ratio (AFR).
@@ -87,7 +129,7 @@ impl TurbochargerThermodynamics {
     /// Calculate air temperature exiting turbocharger compressor outlet.
     ///
     /// Equation: T_out = T_in * [ 1 + (1 / eta_c) * ( (P_out / P_in)^((gamma - 1) / gamma) - 1 ) ]
-    /// - `t_in_celsius`: Ambient air temperature at air filter
+    /// - `t_in_celsius`: Ambient air temperature at air filter (> -273.15 °C)
     /// - `pressure_ratio`: P_out / P_in (e.g. 2.2 bar absolute / 1.0 bar ambient = 2.2)
     /// - `compressor_isentropic_efficiency`: eta_c (typically 0.68 - 0.76)
     pub fn compressor_discharge_temp_celsius(
@@ -95,8 +137,14 @@ impl TurbochargerThermodynamics {
         pressure_ratio: f64,
         compressor_isentropic_efficiency: f64,
     ) -> Result<f64, &'static str> {
-        if pressure_ratio < 1.0 {
-            return Err("Pressure ratio must be >= 1.0");
+        if !t_in_celsius.is_finite() || t_in_celsius <= -273.15 {
+            return Err("Compressor inlet temperature must be finite and above absolute zero");
+        }
+        if !pressure_ratio.is_finite() || pressure_ratio < 1.0 {
+            return Err("Pressure ratio must be finite and >= 1.0");
+        }
+        if !compressor_isentropic_efficiency.is_finite() || compressor_isentropic_efficiency <= 0.0 {
+            return Err("Compressor isentropic efficiency must be finite and positive");
         }
         let eta_c = compressor_isentropic_efficiency.clamp(0.40, 0.95);
         let t_in_kelvin = t_in_celsius + 273.15;
@@ -117,6 +165,12 @@ impl TurbochargerThermodynamics {
         t_ambient_celsius: f64,
         intercooler_efficiency: f64, // typically 0.70 to 0.85
     ) -> f64 {
+        if !t_hot_in_celsius.is_finite()
+            || !t_ambient_celsius.is_finite()
+            || !intercooler_efficiency.is_finite()
+        {
+            return f64::NAN;
+        }
         let eps = intercooler_efficiency.clamp(0.0, 1.0);
         t_hot_in_celsius - eps * (t_hot_in_celsius - t_ambient_celsius)
     }
@@ -126,22 +180,30 @@ impl TurbochargerThermodynamics {
 pub struct ExhaustThermalProtection;
 
 impl ExhaustThermalProtection {
-    /// Estimate Exhaust Gas Temperature (EGT) in Celsius based on engine load, RPM, Lambda, and Spark Retard.
+    /// Estimate Exhaust Gas Temperature (EGT) in Celsius based on Lambda and Spark Retard.
     ///
-    /// Principles:
-    /// - Retarding ignition timing increases EGT (~15°C per degree of retard) because combustion spills into exhaust.
-    /// - Enriching fuel (lowering Lambda) decreases EGT (~60°C per 0.1 Lambda reduction) via evaporative cooling.
+    /// Peak EGT occurs just lean of stoichiometry (~1.00-1.05); both rich cooling and excess-air lean
+    /// dilution reduce exhaust gas temperature, while retarding spark increases EGT.
     pub fn estimate_egt_celsius(
         base_egt_celsius: f64,
         current_lambda: f64,
         spark_retard_from_mbt_deg: f64,
     ) -> f64 {
-        // Lambda cooling effect (reference stoichiometric lambda = 1.0)
-        let lambda_delta = current_lambda - 1.0;
-        let lambda_temp_effect = lambda_delta * 600.0; // e.g. Lambda 0.85 (-0.15) cools EGT by -90°C
+        if !base_egt_celsius.is_finite()
+            || !current_lambda.is_finite()
+            || !spark_retard_from_mbt_deg.is_finite()
+        {
+            return f64::NAN;
+        }
+        let lambda_temp_effect = if current_lambda <= 1.0 {
+            (current_lambda - 1.0) * 600.0
+        } else if current_lambda <= 1.05 {
+            (current_lambda - 1.0) * 100.0
+        } else {
+            5.0 - (current_lambda - 1.05) * 450.0
+        };
 
-        // Spark retard heating effect
-        let spark_temp_effect = spark_retard_from_mbt_deg.max(0.0) * 14.5; // +14.5°C per degree retard
+        let spark_temp_effect = spark_retard_from_mbt_deg.max(0.0) * 14.5;
 
         (base_egt_celsius + lambda_temp_effect + spark_temp_effect).clamp(200.0, 1150.0)
     }
@@ -153,6 +215,12 @@ impl ExhaustThermalProtection {
         max_safe_egt_celsius: f64, // e.g. 920.0°C
         nominal_target_lambda: f64,
     ) -> f64 {
+        if !current_egt_celsius.is_finite()
+            || !max_safe_egt_celsius.is_finite()
+            || !nominal_target_lambda.is_finite()
+        {
+            return f64::NAN;
+        }
         if current_egt_celsius <= max_safe_egt_celsius {
             return nominal_target_lambda;
         }
@@ -160,6 +228,7 @@ impl ExhaustThermalProtection {
         // For every 10°C over limit, enrich Lambda by 0.015
         let over_temp = current_egt_celsius - max_safe_egt_celsius;
         let enrichment = (over_temp / 10.0) * 0.015;
-        (nominal_target_lambda - enrichment).clamp(0.72, nominal_target_lambda)
+        let floor_lambda = 0.72_f64.min(nominal_target_lambda);
+        (nominal_target_lambda - enrichment).clamp(floor_lambda, nominal_target_lambda)
     }
 }

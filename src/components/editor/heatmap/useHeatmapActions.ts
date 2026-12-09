@@ -482,14 +482,18 @@ export function useHeatmapActions({
     [readOnly, numRows, numCols, guardEngineeringWrite, activeSelection, matrix, decimals, emitMatrixDiff, title, setIsPercentModalOpen]
   );
 
-  const handleCopyTSV = useCallback(async () => {
+  const handleCopyTSV = useCallback(async (clipboardData?: DataTransfer | null) => {
     if (numRows === 0 || numCols === 0) return;
     const text = serializeSelectionToTsv(matrix, activeSelection, decimals);
+    const copiedCount = `${activeSelection.maxR - activeSelection.minR + 1}x${activeSelection.maxC - activeSelection.minC + 1}`;
+    if (clipboardData && typeof clipboardData.setData === 'function') {
+      clipboardData.setData('text/plain', text);
+      showToast(`Copied ${copiedCount} cells (TSV)`);
+      return;
+    }
     try {
       await navigator.clipboard.writeText(text);
-      showToast(
-        `Copied ${activeSelection.maxR - activeSelection.minR + 1}x${activeSelection.maxC - activeSelection.minC + 1} cells (TSV)`
-      );
+      showToast(`Copied ${copiedCount} cells (TSV)`);
     } catch {
       showToast('Clipboard copy failed');
     }
@@ -766,7 +770,8 @@ export function useHeatmapActions({
       handleInterpolateVertical: () => latestHandlersRef.current.handleInterpolateVertical(),
       handleSmooth3x3: () => latestHandlersRef.current.handleSmooth3x3(),
       handleApplyPercentage: (pct: number) => latestHandlersRef.current.handleApplyPercentage(pct),
-      handleCopyTSV: () => latestHandlersRef.current.handleCopyTSV(),
+      handleCopyTSV: (clipboardData?: DataTransfer | null) =>
+        latestHandlersRef.current.handleCopyTSV(clipboardData),
       handlePasteTSV: (clipboardText?: string) =>
         latestHandlersRef.current.handlePasteTSV(clipboardText),
       handlePasteSpecial: (mode: 'add' | 'multiply', explicitText?: string) =>

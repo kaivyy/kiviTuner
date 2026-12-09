@@ -65,11 +65,13 @@ export function extractTelemetryZValue(
  * Nearest-breakpoint lookup matching `kivi_telemetry::histogram::HistogramTracer::find_axis_index`.
  */
 export function findNearestAxisIndex(axis: number[], val: number): number {
-  if (axis.length === 0) return 0;
+  if (axis.length === 0 || !Number.isFinite(val)) return 0;
   let bestIdx = 0;
-  let bestDist = Math.abs(axis[0] - val);
-  for (let i = 1; i < axis.length; i++) {
-    const dist = Math.abs(axis[i] - val);
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < axis.length; i++) {
+    const bp = axis[i];
+    if (!Number.isFinite(bp)) continue;
+    const dist = Math.abs(bp - val);
     if (dist < bestDist) {
       bestDist = dist;
       bestIdx = i;

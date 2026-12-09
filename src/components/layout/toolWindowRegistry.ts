@@ -3,7 +3,7 @@ import {
   bridgeOpenWorkspaceTabWindow,
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import type { WindowDock } from './floatingWindowModel';
 
 export interface ToolWindowPreset {

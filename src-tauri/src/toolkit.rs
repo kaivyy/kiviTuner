@@ -74,20 +74,25 @@ pub fn compute_fuel_pulse_inner(req: &FuelPulseRequest) -> Result<FuelPulseResul
     if !req.battery_volts.is_finite() || req.battery_volts <= 0.0 {
         return Err("Battery voltage must be a finite positive number".to_string());
     }
+    if !req.rail_diff_kpa.is_finite() || req.rail_diff_kpa <= 0.0 {
+        return Err("Rail differential pressure must be a finite positive number".to_string());
+    }
+    if !req.cycle_dt_sec.is_finite() || req.cycle_dt_sec <= 0.0 {
+        return Err("Cycle period dt must be a finite positive number".to_string());
+    }
 
     let fuel = fuel_type_from_str(&req.fuel)?;
     let stoich = fuel.stoichiometric_afr();
-    let mut controller = kivi_physics::fuel::FuelController::new(
+    let controller = kivi_physics::fuel::FuelController::new(
         fuel,
         kivi_physics::fuel::FuelInjector::default(),
     );
 
-    let (gross, eff, dead) = controller.calculate_pulse_width_ms(
+    let (gross, eff, dead) = controller.steady_state_pulse_width_ms(
         req.air_mass_g,
         req.target_lambda,
         req.battery_volts,
         req.rail_diff_kpa,
-        req.cycle_dt_sec,
     );
 
     if !gross.is_finite() || !eff.is_finite() || !dead.is_finite() {
@@ -137,6 +142,12 @@ pub fn compute_air_mass_inner(
     }
     if !rpm.is_finite() || rpm <= 0.0 || !map_kpa.is_finite() || map_kpa <= 0.0 {
         return Err("RPM and MAP must be positive".to_string());
+    }
+    if !ve_ratio.is_finite() || ve_ratio <= 0.0 {
+        return Err("Volumetric efficiency must be finite and positive".to_string());
+    }
+    if !iat_c.is_finite() || iat_c <= -273.15 || !ect_c.is_finite() || ect_c <= -273.15 {
+        return Err("IAT and ECT temperatures must be finite and above absolute zero".to_string());
     }
 
     let engine = kivi_physics::thermo::SpeedDensityEngine::new(displacement_cc, cylinders);
@@ -205,7 +216,11 @@ pub fn compute_spark_timing_inner(
     iat_correction: f64,
     knock_retard_deg: f64,
 ) -> Result<SparkTimingResult, String> {
-    if !base_btdc.is_finite() || !knock_retard_deg.is_finite() {
+    if !base_btdc.is_finite()
+        || !ect_correction.is_finite()
+        || !iat_correction.is_finite()
+        || !knock_retard_deg.is_finite()
+    {
         return Err("Timing inputs must be finite".to_string());
     }
     if knock_retard_deg < 0.0 {
@@ -356,8 +371,10 @@ pub fn compute_histogram_inner(
 
     // `ingest_sample(row, col, feedback)` also accumulates a running average, so
     // the feedback value is the sample itself here.
+    let mut valid_samples = 0usize;
     for &(x, y) in points {
         if x.is_finite() && y.is_finite() {
+            valid_samples += 1;
             hist.ingest_sample(x, y, 0.0);
         }
     }
@@ -379,7 +396,7 @@ pub fn compute_histogram_inner(
         row_axis,
         col_axis,
         cells,
-        total_samples: points.len(),
+        total_samples: valid_samples,
     })
 }
 
@@ -514,8 +531,17 @@ pub fn compute_torque_inner(
     accessory_load_nm: f64,
     target_torque_nm: f64,
 ) -> Result<TorqueResult, String> {
-    if !rpm.is_finite() || rpm < 0.0 {
-        return Err("RPM cannot be negative".to_string());
+    if !pedal_percent.is_finite()
+        || !rpm.is_finite()
+        || rpm < 0.0
+        || !map_kpa.is_finite()
+        || map_kpa < 0.0
+        || !ect_c.is_finite()
+        || ect_c <= -273.15
+        || !accessory_load_nm.is_finite()
+        || !target_torque_nm.is_finite()
+    {
+        return Err("Torque inputs must be finite and within physical limits".to_string());
     }
     let engine = kivi_physics::torque::TorqueStructureEngine::default();
 
@@ -524,7 +550,9 @@ pub fn compute_torque_inner(
     let pumping = engine.estimate_pumping_loss_torque(map_kpa);
     let indicated =
         engine.calculate_target_indicated_torque(driver, friction, pumping, accessory_load_nm);
-    let retard = engine.calculate_fast_path_spark_retard(target_torque_nm, driver);
+    let losses = friction + pumping + accessory_load_nm.max(0.0);
+    let target_indicated = (target_torque_nm + losses).max(0.0);
+    let retard = engine.calculate_fast_path_spark_retard(target_indicated, indicated);
 
     Ok(TorqueResult {
         driver_torque_nm: driver,
@@ -572,6 +600,9 @@ pub struct SensorDecodeResult {
 /// `kind` is `map` (volts → kPa), `tps` (ADC → %), or `thermistor`
 /// (ADC → °C).
 pub fn decode_sensor_inner(kind: &str, raw: f64) -> Result<SensorDecodeResult, String> {
+    if !raw.is_finite() {
+        return Err("Sensor reading must be finite".to_string());
+    }
     match kind.to_ascii_lowercase().as_str() {
         "map" => {
             let s = kivi_physics::sensors::MapSensor::default();
@@ -581,16 +612,22 @@ pub fn decode_sensor_inner(kind: &str, raw: f64) -> Result<SensorDecodeResult, S
             })
         }
         "tps" => {
+            if raw < 0.0 {
+                return Err("TPS ADC reading must be non-negative".to_string());
+            }
             let s = kivi_physics::sensors::ThrottlePositionSensor::default();
-            let adc = raw.max(0.0).min(u32::MAX as f64) as u32;
+            let adc = raw.min(u32::MAX as f64) as u32;
             Ok(SensorDecodeResult {
                 value: s.adc_to_percent(adc),
                 unit: "%".to_string(),
             })
         }
         "thermistor" => {
+            if raw < 0.0 {
+                return Err("Thermistor ADC reading must be non-negative".to_string());
+            }
             let c = kivi_physics::sensors::AdcThermistorCircuit::default();
-            let adc = raw.max(0.0).min(u32::MAX as f64) as u32;
+            let adc = raw.min(u32::MAX as f64) as u32;
             Ok(SensorDecodeResult {
                 value: c.adc_to_celsius(adc),
                 unit: "°C".to_string(),
@@ -634,9 +671,9 @@ pub fn compute_blend_inner(ethanol_percent: f64) -> Result<BlendResult, String> 
     let mult = kivi_physics::chemistry::FlexFuelCalculator::calculate_fuel_volume_multiplier(
         ethanol_percent,
     );
-    // Interpolate latent heat between pure gasoline (350) and pure ethanol (840).
-    let e = ethanol_percent / 100.0;
-    let latent = 350.0 * (1.0 - e) + 840.0 * e;
+    let latent = kivi_physics::chemistry::FlexFuelCalculator::calculate_blend_latent_heat_kj_kg(
+        ethanol_percent,
+    );
 
     Ok(BlendResult {
         stoich_afr: afr,
@@ -671,6 +708,20 @@ pub fn compute_compressor_inner(
     lambda: f64,
     spark_retard_deg: f64,
 ) -> Result<CompressorResult, String> {
+    if !t_in_c.is_finite()
+        || t_in_c <= -273.15
+        || !ambient_c.is_finite()
+        || ambient_c <= -273.15
+    {
+        return Err("Temperatures must be finite and above absolute zero".to_string());
+    }
+    if !intercooler_efficiency.is_finite() || intercooler_efficiency < 0.0 {
+        return Err("Intercooler efficiency must be finite and non-negative".to_string());
+    }
+    if !lambda.is_finite() || lambda <= 0.0 || !spark_retard_deg.is_finite() || spark_retard_deg < 0.0
+    {
+        return Err("Lambda must be positive and spark retard must be finite non-negative".to_string());
+    }
     let discharge = kivi_physics::chemistry::TurbochargerThermodynamics::
         compressor_discharge_temp_celsius(t_in_c, pressure_ratio, isentropic_efficiency)
         .map_err(|e| e.to_string())?;
@@ -739,6 +790,18 @@ pub fn compute_transient_inner(
 ) -> Result<TransientResult, String> {
     if !rpm.is_finite() || rpm < 0.0 {
         return Err("RPM must be a finite non-negative number".to_string());
+    }
+    if !tps_pct.is_finite()
+        || !speed_kph.is_finite()
+        || speed_kph < 0.0
+        || !ect_c.is_finite()
+        || ect_c <= -273.15
+        || !target_idle_rpm.is_finite()
+        || target_idle_rpm < 0.0
+        || !maf_volts.is_finite()
+        || maf_volts < 0.0
+    {
+        return Err("Transient inputs must be finite and within physical bounds".to_string());
     }
 
     let mut dfco = kivi_physics::transients::DfcoController::default();

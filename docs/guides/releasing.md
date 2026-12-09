@@ -18,13 +18,16 @@ A build runs in [build-desktop.yml](../../.github/workflows/build-desktop.yml) o
    - `Cargo.toml` under `[workspace.package]` (`version = "X.Y.Z"`)
    - `src-tauri/tauri.conf.json` (`"version": "X.Y.Z"`)
    - `package.json` (`"version": "X.Y.Z"`, plus `npm install --package-lock-only`)
-   - `src/lib/updaterBridge.ts` (`export const APP_VERSION = 'X.Y.Z';`)
-   - Release badge in [README.md](../../README.md) (`release-vX.Y.Z`)
+   - `src/lib/tauriRuntime.ts` (`export const APP_VERSION = 'X.Y.Z';`)
+   - `crates/kivi-win-setup/src/ui_html.html` (`ver-pill`), `packaging/linux/kivituner-setup` (`FALLBACK_VERSION`), `packaging/macos/install.sh` + `packaging/macos/test_install_macos.py`, and `src/components/workspace/blindDraftWorkflowModel.ts` (`generator_version`)
+   - Release badge in [README.md](../../README.md) (`release-vX.Y.Z`) and [docs/guides/how-to-use-id/](how-to-use-id/README.md)
 2. Move finalized items in [CHANGELOG.md](../../CHANGELOG.md) from `[Unreleased]` into a dated `[X.Y.Z] - YYYY-MM-DD` section.
 3. Run the local pre-release verification suite:
    ```bash
    cargo clippy --workspace --all-targets -- -D warnings
-   cargo test -p kivi-core -p kivi-checksum -p kivi-formats -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivituner
+   cargo test -p kivi-core -p kivi-checksum -p kivi-defs -p kivi-physics -p kivi-formats -p kivi-telemetry -p kivi-flashing -p kivi-protocol -p kivi-j2534-bridge -p kivituner
+   python3 packaging/macos/test_install_macos.py -v
+   python3 packaging/linux/test_kivituner_setup.py -v
    npx tsc --noEmit
    npm test
    npm run build
@@ -53,7 +56,7 @@ If any platform fails before bundling, `publish-release` stays skipped and the p
 
 - **Keep all private keys outside the repository and CI logs:** Never commit `.key`, `.pfx`, `.p12`, `.p8`, or signing passwords. Configure CI secrets only in GitHub Repository Settings -> Secrets and variables -> Actions.
 - **Tauri Updater keys:** Generate an Ed25519 updater keypair locally (`npx tauri signer generate -w ~/.tauri/kivituner.key`), store the private key and password as `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, and set `TAURI_UPDATER_PUBKEY` so [build-desktop.yml](../../.github/workflows/build-desktop.yml) injects the public key into the temporary updater config at build time.
-- **macOS codesign & notarization:** Set `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, plus App Store Connect API credentials (`APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) or `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` for automated `notarytool` submission. Without those secrets, `.dmg` / `.app` artifacts are unsigned.
+- **macOS codesign & notarization:** Set `APPLE_CERTIFICATE` (base64 `.p12`), `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, plus App Store Connect API credentials (`APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`) or `APPLE_ID`/`APPLE_PASSWORD`/`APPLE_TEAM_ID` for automated `notarytool` submission. Without those secrets, `.dmg` / `.app` artifacts remain unsigned and users should install via [packaging/macos/install.sh](../../packaging/macos/install.sh) (`SHA256SUMS.txt`-verified, quarantine-free).
 - **Windows code signing:** Configure a Windows code-signing certificate secret/HSM in CI or local Windows SDK `signtool.exe` when shipping signed `-setup.exe` builds; do not claim Windows Authenticode signing is active until verified with `signtool verify /pa`.
 - **In-app update & upgrade preservation:**
   - Every platform preserves user projects, custom Blind V3 rulepacks (`kivi_custom_rules.json` and `rulepack_custom_v3.json`), sanitized crash logs (`crashes/`, capped at 20 files), session history (`history.json`), and settings across upgrades (`%APPDATA%\com.kivituner.app` on Windows; `~/Library/Application Support/com.kivituner.app` on macOS; `~/.local/share/com.kivituner.app` & `~/.config/com.kivituner.app` on Linux).

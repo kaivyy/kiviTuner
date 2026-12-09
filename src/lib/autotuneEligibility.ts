@@ -7,12 +7,6 @@ import type {
 } from '../types/correlation.ts';
 
 /**
- * Canonical reason documenting why ROM mutation is disabled in Milestone 3C.
- */
-export const PATH_B_MUTATION_BLOCKER_REASON =
-  'Transactional application disabled: repository currently lacks atomic ROM transaction and undo/rollback API in Tauri AppState (Milestone 3C Path B safety contract)';
-
-/**
  * Result of evaluating whether a calibration table is eligible for AFR auto-tuning.
  */
 export interface MapEligibilityResult {

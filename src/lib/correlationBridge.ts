@@ -212,7 +212,8 @@ function resolveFallbackChannel(
     u === 'bar' ||
     u === 'psi' ||
     u.includes('kpa') ||
-    u.includes('mbar')
+    u.includes('mbar') ||
+    u.includes('psi')
   ) {
     return { channel: 'map_kpa' };
   }
@@ -239,6 +240,25 @@ function resolveFallbackChannel(
   }
 
   return { error: { error: 'UnsupportedUnit', details: { unit: rawUnit } } };
+}
+
+/** Converts raw telemetry channel values into the target axis scaling unit. */
+function convertFallbackChannelValue(
+  rawVal: number,
+  channel: keyof TelemetryFrame,
+  axisUnit: string | undefined
+): number {
+  const u = (axisUnit ?? '').trim().toLowerCase();
+  if (channel === 'map_kpa') {
+    if (u === 'bar') return rawVal / 100.0;
+    if (u === 'mbar' || u.includes('mbar')) return rawVal * 10.0;
+    if (u === 'psi' || u.includes('psi')) return rawVal * 0.1450377377;
+  } else if (channel === 'speed_kph') {
+    if (u === 'mph') return rawVal * 0.6213711922;
+  } else if (channel === 'afr') {
+    if (u === 'lambda' || u === 'λ') return rawVal / 14.7;
+  }
+  return rawVal;
 }
 
 /**
@@ -309,7 +329,11 @@ function correlateFallback(
       return result;
     }
 
-    const yVal = frame[yRes.channel] as number;
+    const yVal = convertFallbackChannelValue(
+      frame[yRes.channel] as number,
+      yRes.channel,
+      mapDef.y_axis.scaling?.unit
+    );
     if (!Number.isFinite(yVal)) {
       result.status = {
         status: 'AxisOutOfRange',
@@ -377,7 +401,11 @@ function correlateFallback(
       return result;
     }
 
-    const xVal = frame[xRes.channel] as number;
+    const xVal = convertFallbackChannelValue(
+      frame[xRes.channel] as number,
+      xRes.channel,
+      mapDef.x_axis.scaling?.unit
+    );
     if (!Number.isFinite(xVal)) {
       result.status = {
         status: 'AxisOutOfRange',
@@ -542,15 +570,51 @@ export async function bridgeComputeAutoTuneRecommendations(
   }
 
   // Validate configuration
-  const targetAfrVal =
-    request.config.target_afr.source === 'Constant'
-      ? request.config.target_afr.data
-      : 14.7;
-
-  if (targetAfrVal < 8.0 || targetAfrVal > 22.0 || !Number.isFinite(targetAfrVal)) {
+  if (request.config.target_afr.source === 'Constant') {
+    const targetAfrVal = request.config.target_afr.data;
+    if (!Number.isFinite(targetAfrVal) || targetAfrVal < 8.0 || targetAfrVal > 22.0) {
+      throw {
+        error: 'InvalidConfiguration',
+        details: {
+          reason: `Target AFR ${targetAfrVal} is outside plausible combustion limits [8.0, 22.0]`,
+        },
+      } as AutoTuneCommandError;
+    }
+  } else {
+    const table = request.config.target_afr.data;
+    if (
+      !Array.isArray(table) ||
+      table.length !== mapDef.rows ||
+      table.some((row) => !Array.isArray(row) || row.length !== mapDef.cols)
+    ) {
+      throw {
+        error: 'InvalidConfiguration',
+        details: { reason: 'Target AFR table dimensions do not match table' },
+      } as AutoTuneCommandError;
+    }
+    for (const row of table) {
+      for (const val of row) {
+        if (!Number.isFinite(val) || val < 8.0 || val > 22.0) {
+          throw {
+            error: 'InvalidConfiguration',
+            details: {
+              reason: `Target AFR ${val} is outside plausible combustion limits [8.0, 22.0]`,
+            },
+          } as AutoTuneCommandError;
+        }
+      }
+    }
+  }
+  if (!Number.isFinite(request.config.max_cell_delta_pct) || request.config.max_cell_delta_pct <= 0) {
     throw {
       error: 'InvalidConfiguration',
-      details: { reason: `Target AFR ${targetAfrVal} is outside plausible combustion limits [8.0, 22.0]` },
+      details: { reason: `Invalid max delta: ${request.config.max_cell_delta_pct}` },
+    } as AutoTuneCommandError;
+  }
+  if (request.config.min_samples_per_cell < 1) {
+    throw {
+      error: 'InvalidConfiguration',
+      details: { reason: `Invalid min samples: ${request.config.min_samples_per_cell}` },
     } as AutoTuneCommandError;
   }
 
@@ -609,7 +673,12 @@ export async function bridgeComputeAutoTuneRecommendations(
   for (let r = 0; r < mapDef.rows; r++) {
     for (let c = 0; c < mapDef.cols; c++) {
       const orig = useMapStore.getState().activeMatrix?.[r]?.[c] ?? 80.0;
+      const cellTargetAfr =
+        request.config.target_afr.source === 'Constant'
+          ? request.config.target_afr.data
+          : request.config.target_afr.data[r][c];
       const matchingFrames = frames.filter((f) => {
+        if (!Number.isFinite(f.afr) || f.afr <= 0) return false;
         const corr = correlateFallback(f, mapDef, tableId);
         return corr.is_valid && corr.selected_row === r && corr.selected_col === c;
       });
@@ -629,7 +698,7 @@ export async function bridgeComputeAutoTuneRecommendations(
           delta_percentage: 0.0,
           unit: mapDef.scaling.unit || '%',
           mean_measured_afr: null,
-          target_afr: targetAfrVal,
+          target_afr: cellTargetAfr,
           std_dev_afr: 0.0,
           min_measured_afr: null,
           max_measured_afr: null,
@@ -638,30 +707,77 @@ export async function bridgeComputeAutoTuneRecommendations(
         });
       } else {
         const avgAfr = matchingFrames.reduce((acc, f) => acc + f.afr, 0) / count;
-        const factor = avgAfr / targetAfrVal;
+        const minAfr = matchingFrames.reduce((m, f) => (f.afr < m ? f.afr : m), matchingFrames[0].afr);
+        const maxAfr = matchingFrames.reduce((m, f) => (f.afr > m ? f.afr : m), matchingFrames[0].afr);
+        const sumSqDiff = matchingFrames.reduce((acc, f) => acc + (f.afr - avgAfr) ** 2, 0);
+        const stdDev = count >= 2 ? Math.sqrt(sumSqDiff / (count - 1)) : 0.0;
+
+        if (!Number.isFinite(orig) || orig === 0) {
+          const isHighVar = stdDev > request.config.max_afr_std_dev;
+          cells.push({
+            row: r,
+            col: c,
+            status: isHighVar ? 'HighVarianceWarning' : 'NoChange',
+            sample_count: count,
+            effective_sample_count: count,
+            original_value: orig,
+            proposed_value: orig,
+            delta_percentage: 0.0,
+            unit: mapDef.scaling.unit || '%',
+            mean_measured_afr: avgAfr,
+            target_afr: cellTargetAfr,
+            std_dev_afr: stdDev,
+            min_measured_afr: minAfr,
+            max_measured_afr: maxAfr,
+            is_clamped: false,
+            warning: isHighVar
+              ? `High AFR variance (std dev ${stdDev.toFixed(2)} > max ${request.config.max_afr_std_dev.toFixed(2)})`
+              : null,
+          });
+          continue;
+        }
+
+        const factor = avgAfr / cellTargetAfr;
         const maxDelta = request.config.max_cell_delta_pct / 100.0;
-        const clampedFactor = Math.min(1.0 + maxDelta, Math.max(1.0 - maxDelta, factor));
-        const proposed = Math.round(orig * clampedFactor * 10) / 10;
+        const b1 = orig * (1.0 - maxDelta);
+        const b2 = orig * (1.0 + maxDelta);
+        const lowerBound = Math.min(b1, b2);
+        const upperBound = Math.max(b1, b2);
+        const rawProposed = orig * factor;
+        const isClamped = rawProposed < lowerBound || rawProposed > upperBound;
+        const clampedProposed = Math.min(upperBound, Math.max(lowerBound, rawProposed));
+        const mult = Math.pow(10, mapDef.scaling.decimals ?? 1);
+        let proposed = Math.round(clampedProposed * mult) / mult;
+        if (proposed > upperBound) {
+          const floored = Math.floor(upperBound * mult) / mult;
+          proposed = floored >= lowerBound ? floored : upperBound;
+        } else if (proposed < lowerBound) {
+          const ceiled = Math.ceil(lowerBound * mult) / mult;
+          proposed = ceiled <= upperBound ? ceiled : lowerBound;
+        }
         const delta = Math.round(((proposed / orig - 1.0) * 100) * 100) / 100;
-        const isClamped = factor !== clampedFactor;
+        const isHighVar = stdDev > request.config.max_afr_std_dev;
+        const isNoChange = !isHighVar && (Math.abs(proposed - orig) < 1e-12 || (!isClamped && Math.abs(delta) < 0.2));
 
         cells.push({
           row: r,
           col: c,
-          status: Math.abs(delta) < 0.2 ? 'NoChange' : 'Ready',
+          status: isHighVar ? 'HighVarianceWarning' : isNoChange ? 'NoChange' : 'Ready',
           sample_count: count,
           effective_sample_count: count,
           original_value: orig,
-          proposed_value: proposed,
-          delta_percentage: delta,
+          proposed_value: isNoChange ? orig : proposed,
+          delta_percentage: isNoChange ? 0.0 : delta,
           unit: mapDef.scaling.unit || '%',
           mean_measured_afr: avgAfr,
-          target_afr: targetAfrVal,
-          std_dev_afr: 0.1,
-          min_measured_afr: avgAfr,
-          max_measured_afr: avgAfr,
-          is_clamped: isClamped,
-          warning: null,
+          target_afr: cellTargetAfr,
+          std_dev_afr: stdDev,
+          min_measured_afr: minAfr,
+          max_measured_afr: maxAfr,
+          is_clamped: isNoChange ? false : isClamped,
+          warning: isHighVar
+            ? `High AFR variance (std dev ${stdDev.toFixed(2)} > max ${request.config.max_afr_std_dev.toFixed(2)})`
+            : null,
         });
       }
     }

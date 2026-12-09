@@ -14,6 +14,12 @@ import {
 import { FloatingWindow, useFloatingWindowContext } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
 import {
+  formatShortcutKeys,
+  formatShortcutText,
+  isMacOS,
+  shouldJoinShortcutWithPlus,
+} from '../../lib/keyboardPlatform.ts';
+import {
   HOW_TO_USE_UI_COPY,
   persistHowToUseLanguage,
   resolveInitialHowToUseLanguage,
@@ -133,7 +139,8 @@ const GlossaryInlineMatches: React.FC<{
   chapterById: ReadonlyMap<TutorialSceneId, TutorialChapter>;
   onJumpToChapter: (chapterId: TutorialSceneId) => void;
   onOpenGlossarySearch: () => void;
-}> = ({ ui, matches, chapterById, onJumpToChapter, onOpenGlossarySearch }) => {
+  mac: boolean;
+}> = ({ ui, matches, chapterById, onJumpToChapter, onOpenGlossarySearch, mac }) => {
   const preview = matches.slice(0, 4);
   return (
     <section
@@ -165,7 +172,7 @@ const GlossaryInlineMatches: React.FC<{
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-[11px] font-bold text-kiviInk">{entry.term}</span>
                   <span className="shrink-0 font-mono text-[9.5px] text-kiviMuted">
-                    {entry.uiLabel}
+                    {formatShortcutText(entry.uiLabel, mac)}
                   </span>
                 </div>
                 <p className="text-[10.5px] leading-snug text-kiviSecondary">{entry.summary}</p>
@@ -195,6 +202,7 @@ const ChapterKeyTermsBar: React.FC<{
   glossaryById: ReadonlyMap<string, GlossaryEntry>;
   onToggleTerm: (termId: string) => void;
   onOpenTermInGlossary: (term: string) => void;
+  mac: boolean;
 }> = ({
   ui,
   termIds,
@@ -202,6 +210,7 @@ const ChapterKeyTermsBar: React.FC<{
   glossaryById,
   onToggleTerm,
   onOpenTermInGlossary,
+  mac,
 }) => {
   if (termIds.length === 0) return null;
   const activeEntry = expandedTermId ? glossaryById.get(expandedTermId) ?? null : null;
@@ -250,7 +259,7 @@ const ChapterKeyTermsBar: React.FC<{
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-bold text-kiviInk">{activeEntry.term}</span>
                   <span className="rounded border border-kiviBorder bg-kiviBg px-1.5 py-0.5 font-mono text-[9.5px] text-kiviSecondary">
-                    {activeEntry.uiLabel}
+                    {formatShortcutText(activeEntry.uiLabel, mac)}
                   </span>
                 </div>
                 <button
@@ -265,7 +274,7 @@ const ChapterKeyTermsBar: React.FC<{
               <p className="leading-relaxed text-kiviSecondary">{activeEntry.summary}</p>
               <p className="text-[10px] text-kiviMuted">
                 <span className="font-semibold text-kiviSecondary">{ui.glossaryWherePrefix} </span>
-                {activeEntry.whereInApp}
+                {formatShortcutText(activeEntry.whereInApp, mac)}
               </p>
             </div>
           ) : (
@@ -285,6 +294,7 @@ const GlossaryView: React.FC<{
   chapterById: ReadonlyMap<TutorialSceneId, TutorialChapter>;
   onResetSearch: () => void;
   onJumpToChapter: (chapterId: TutorialSceneId) => void;
+  mac: boolean;
 }> = ({
   ui,
   searchQuery,
@@ -293,6 +303,7 @@ const GlossaryView: React.FC<{
   chapterById,
   onResetSearch,
   onJumpToChapter,
+  mac,
 }) => {
   if (!entries) {
     return (
@@ -336,7 +347,7 @@ const GlossaryView: React.FC<{
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-xs font-bold text-kiviInk">{entry.term}</h3>
                 <span className="rounded border border-kiviBorder bg-kiviSurface px-1.5 py-0.5 font-mono text-[9.5px] text-kiviSecondary">
-                  {entry.uiLabel}
+                  {formatShortcutText(entry.uiLabel, mac)}
                 </span>
               </div>
               <span className="rounded bg-kiviElevated px-1.5 py-0.5 text-[9.5px] font-semibold text-kiviMuted">
@@ -347,7 +358,7 @@ const GlossaryView: React.FC<{
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-kiviBorder/60 pt-1.5 text-[10px]">
               <span className="text-kiviMuted">
                 <span className="font-semibold text-kiviSecondary">{ui.glossaryWherePrefix} </span>
-                {entry.whereInApp}
+                {formatShortcutText(entry.whereInApp, mac)}
               </span>
               {linked && (
                 <button
@@ -420,6 +431,7 @@ const HowToUseBody: React.FC<{
   const { width } = useFloatingWindowContext();
   const isWide = width >= 660;
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mac = isMacOS();
 
   const modeSwitcher = (
     <div
@@ -629,6 +641,7 @@ const HowToUseBody: React.FC<{
               onSelectGlossaryCategory('all');
             }}
             onJumpToChapter={onJumpToChapterFromGlossary}
+            mac={mac}
           />
         ) : (
           <div className="mx-auto max-w-2xl space-y-4">
@@ -639,6 +652,7 @@ const HowToUseBody: React.FC<{
                 chapterById={chapterById}
                 onJumpToChapter={onJumpToChapterFromGlossary}
                 onOpenGlossarySearch={() => onOpenGlossarySearch()}
+                mac={mac}
               />
             )}
 
@@ -670,7 +684,7 @@ const HowToUseBody: React.FC<{
                       {ui.stepOfTotal(activeChapter.index, totalChapters)}
                     </span>
                     <span className="max-w-full truncate rounded border border-kiviBorder bg-kiviBg px-2 py-0.5 text-kiviSecondary">
-                      {activeChapter.menuPath}
+                      {formatShortcutText(activeChapter.menuPath, mac)}
                     </span>
                   </div>
                   <h3 className="text-sm font-bold text-kiviInk sm:text-base">{activeChapter.title}</h3>
@@ -720,7 +734,9 @@ const HowToUseBody: React.FC<{
                           </span>
                           <span className="min-w-0 text-[11px] font-semibold leading-tight text-kiviInk">{c.label}</span>
                         </div>
-                        <p className="text-[10px] leading-snug text-kiviSecondary">{c.detail}</p>
+                        <p className="text-[10px] leading-snug text-kiviSecondary">
+                          {formatShortcutText(c.detail, mac)}
+                        </p>
                       </button>
                     );
                   })}
@@ -734,6 +750,7 @@ const HowToUseBody: React.FC<{
                     glossaryById={glossaryById}
                     onToggleTerm={onToggleTerm}
                     onOpenTermInGlossary={(term) => onOpenGlossarySearch(term)}
+                    mac={mac}
                   />
                 )}
 
@@ -747,7 +764,7 @@ const HowToUseBody: React.FC<{
                         <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded bg-kiviElevated text-[10px] font-bold text-kiviSecondary tabular-nums">
                           {i + 1}
                         </span>
-                        <span>{step}</span>
+                        <span>{formatShortcutText(step, mac)}</span>
                       </li>
                     ))}
                   </ol>
@@ -758,21 +775,27 @@ const HowToUseBody: React.FC<{
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-kiviMuted">
                       {ui.shortcutsHeading}
                     </span>
-                    {activeChapter.shortcuts.map((sc) => (
-                      <div key={sc.action} className="inline-flex items-center gap-1.5 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px]">
-                        <span className="inline-flex items-center gap-0.5">
-                          {sc.keys.map((k, kIdx) => (
-                            <React.Fragment key={kIdx}>
-                              <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1 font-sans text-[10px] font-bold text-kiviInk">
-                                {k}
-                              </kbd>
-                              {kIdx < sc.keys.length - 1 && <span className="text-kiviMuted">+</span>}
-                            </React.Fragment>
-                          ))}
-                        </span>
-                        <span className="text-kiviSecondary">{sc.action}</span>
-                      </div>
-                    ))}
+                    {activeChapter.shortcuts.map((sc) => {
+                      const displayKeys = formatShortcutKeys(sc.keys, mac);
+                      const joinWithPlus = shouldJoinShortcutWithPlus(displayKeys, mac);
+                      return (
+                        <div key={sc.action} className="inline-flex items-center gap-1.5 rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-[10px]">
+                          <span className="inline-flex items-center gap-0.5">
+                            {displayKeys.map((k, kIdx) => (
+                              <React.Fragment key={kIdx}>
+                                <kbd className="rounded border border-kiviBorder/70 bg-kiviElevated px-1 font-sans text-[10px] font-bold text-kiviInk">
+                                  {k}
+                                </kbd>
+                                {joinWithPlus && kIdx < displayKeys.length - 1 && (
+                                  <span className="text-kiviMuted">+</span>
+                                )}
+                              </React.Fragment>
+                            ))}
+                          </span>
+                          <span className="text-kiviSecondary">{sc.action}</span>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
@@ -780,7 +803,7 @@ const HowToUseBody: React.FC<{
                   <Lightbulb className="mt-0.5 h-3.5 w-3.5 shrink-0 text-kiviWarn" aria-hidden="true" />
                   <p className="leading-relaxed">
                     <span className="font-semibold text-kiviInk">{ui.tipHeading} </span>
-                    {activeChapter.tip}
+                    {formatShortcutText(activeChapter.tip, mac)}
                   </p>
                 </div>
 

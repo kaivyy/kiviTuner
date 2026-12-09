@@ -125,7 +125,13 @@ pub fn parse_hex_or_srec(text: &str) -> Result<HexImageDocument, String> {
             match rec_type {
                 // 0x00 = Data; 0x10 = BMW WinKFP/SP-Daten (.0pa) block-commit data record
                 0x00 | 0x10 => {
-                    push_segment_bytes(&mut doc.segments, upper_base | addr16, payload);
+                    let full_addr = upper_base.checked_add(addr16).ok_or_else(|| {
+                        format!(
+                            "Line {}: Intel HEX address overflow (0x{upper_base:08X} + 0x{addr16:04X})",
+                            line_no + 1
+                        )
+                    })?;
+                    push_segment_bytes(&mut doc.segments, full_addr, payload);
                     if rec_type == 0x10 {
                         saw_spdaten = true;
                     }
@@ -263,7 +269,7 @@ pub fn export_intel_hex(
     segments: &[HexSegment],
     spdaten_metadata: Option<&BTreeMap<String, String>>,
     bytes_per_line: usize,
-) -> String {
+) -> Result<String, String> {
     let mut out = String::new();
     if let Some(meta) = spdaten_metadata {
         for (k, v) in meta {
@@ -272,25 +278,36 @@ pub fn export_intel_hex(
     }
     let chunk_size = bytes_per_line.clamp(1, 32);
     for seg in segments {
-        if let Ok(encoded) = kivi_core::hex_export::serialize_to_i32hex(seg.address, &seg.data, chunk_size) {
-            let body = encoded.strip_suffix(":00000001FF\n").unwrap_or(&encoded);
-            for line in body.lines() {
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
+        let encoded = kivi_core::hex_export::serialize_to_i32hex(seg.address, &seg.data, chunk_size)
+            .map_err(|e| format!("Intel HEX export failed at 0x{:08X}: {e}", seg.address))?;
+        let body = encoded.strip_suffix(":00000001FF\n").unwrap_or(&encoded);
+        for line in body.lines() {
+            out.push_str(line);
+            out.push_str("\r\n");
         }
     }
     out.push_str(":00000001FF\r\n");
-    out
+    Ok(out)
 }
 
 /// Serializes segments to Motorola S3 S-Record (32-bit addresses).
-pub fn export_motorola_s3(segments: &[HexSegment], header: Option<&str>, bytes_per_line: usize) -> String {
+pub fn export_motorola_s3(
+    segments: &[HexSegment],
+    header: Option<&str>,
+    bytes_per_line: usize,
+) -> Result<String, String> {
     let mut out = String::new();
     if let Some(h) = header {
         let mut s0 = vec![0u8, 0u8];
         s0.extend_from_slice(h.as_bytes());
-        let count = (s0.len() + 1) as u8;
+        let total_count = s0.len() + 1;
+        if total_count > usize::from(u8::MAX) {
+            return Err(format!(
+                "Motorola S0 header exceeds maximum 252-byte payload ({} bytes)",
+                h.len()
+            ));
+        }
+        let count = total_count as u8;
         let sum = s0.iter().fold(count, |acc, &b| acc.wrapping_add(b));
         let csum = !sum;
         out.push_str(&format!("S0{:02X}", count));
@@ -302,17 +319,17 @@ pub fn export_motorola_s3(segments: &[HexSegment], header: Option<&str>, bytes_p
 
     let chunk_size = bytes_per_line.clamp(1, 32);
     for seg in segments {
-        if let Ok(encoded) = kivi_core::hex_export::serialize_to_s37(seg.address, &seg.data, chunk_size) {
-            let body = encoded
-                .strip_prefix("S00600004844521B\n")
-                .unwrap_or(&encoded);
-            let body = body.strip_suffix("S70500000000FA\n").unwrap_or(body);
-            for line in body.lines() {
-                out.push_str(line);
-                out.push_str("\r\n");
-            }
+        let encoded = kivi_core::hex_export::serialize_to_s37(seg.address, &seg.data, chunk_size)
+            .map_err(|e| format!("Motorola S-Record export failed at 0x{:08X}: {e}", seg.address))?;
+        let body = encoded
+            .strip_prefix("S00600004844521B\n")
+            .unwrap_or(&encoded);
+        let body = body.strip_suffix("S70500000000FA\n").unwrap_or(body);
+        for line in body.lines() {
+            out.push_str(line);
+            out.push_str("\r\n");
         }
     }
     out.push_str("S70500000000FA\r\n");
-    out
+    Ok(out)
 }

@@ -39,6 +39,17 @@ impl WiebeCombustionModel {
     /// - `crank_angle`: Current crank angle in degrees (-180 to +180 relative to TDC)
     /// - `spark_timing_btdc`: Commanded ignition timing in degrees Before Top Dead Center (BTDC)
     pub fn mass_fraction_burned(&self, crank_angle_atdc: f64, spark_timing_btdc: f64) -> f64 {
+        if !crank_angle_atdc.is_finite()
+            || !spark_timing_btdc.is_finite()
+            || !self.duration_degrees.is_finite()
+            || self.duration_degrees <= 0.0
+            || !self.a.is_finite()
+            || self.a <= 0.0
+            || !self.m.is_finite()
+            || self.m <= -1.0
+        {
+            return f64::NAN;
+        }
         let theta_0 = -spark_timing_btdc; // Start of spark in ATDC coordinates
         if crank_angle_atdc <= theta_0 {
             return 0.0;
@@ -53,6 +64,16 @@ impl WiebeCombustionModel {
     /// Calculate the crank angle degree where 50% of the fuel is burned (MFB50 / theta_50).
     /// For Maximum Brake Torque (MBT), theta_50 should optimally occur at 8° to 10° ATDC.
     pub fn calculate_mfb50_angle_atdc(&self, spark_timing_btdc: f64) -> f64 {
+        if !spark_timing_btdc.is_finite()
+            || !self.duration_degrees.is_finite()
+            || self.duration_degrees <= 0.0
+            || !self.a.is_finite()
+            || self.a <= 0.0
+            || !self.m.is_finite()
+            || self.m <= -1.0
+        {
+            return f64::NAN;
+        }
         // x_b = 0.5 => 0.5 = exp( -a * (prog)^(m+1) )
         // ln(0.5) = -a * prog^(m+1) => prog = ( -ln(0.5) / a )^(1 / (m+1))
         let half_burn_progress = (-0.5f64.ln() / self.a).powf(1.0 / (self.m + 1.0));
@@ -95,9 +116,13 @@ impl KnockRetardController {
 
     /// Update recovery advance decay during knock-free periods.
     pub fn update_recovery(&mut self, dt_seconds: f64) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            return;
+        }
         if self.current_retard_deg > 0.0 {
-            let recovery = self.recovery_rate_deg_per_sec * dt_seconds;
-            self.current_retard_deg = (self.current_retard_deg - recovery).max(0.0);
+            let recovery = self.recovery_rate_deg_per_sec.max(0.0) * dt_seconds;
+            self.current_retard_deg =
+                (self.current_retard_deg - recovery).clamp(0.0, self.max_retard_deg.max(0.0));
         }
     }
 }
@@ -136,6 +161,13 @@ impl IgnitionController {
         ect_correction_deg: f64,
         iat_correction_deg: f64,
     ) -> f64 {
+        if !base_timing_btdc.is_finite()
+            || !ect_correction_deg.is_finite()
+            || !iat_correction_deg.is_finite()
+            || !self.knock_controller.current_retard_deg.is_finite()
+        {
+            return f64::NAN;
+        }
         let unconstrained_timing = base_timing_btdc + ect_correction_deg + iat_correction_deg
             - self.knock_controller.current_retard_deg;
 

@@ -36,10 +36,15 @@ function argAsNum(arg: CallArg): number {
 }
 
 function toSafeBigInt(v: number): bigint {
-  if (!Number.isFinite(v)) {
-    throw new Error('Bitwise operation requires finite numeric operand');
+  if (!Number.isFinite(v) || Math.abs(v) >= 1.7014118346046923e38) {
+    throw new Error('Bitwise operation requires finite numeric operand within integer range');
   }
   return BigInt.asIntN(64, BigInt(Math.trunc(v)));
+}
+
+function roundHalfAwayFromZero(v: number): number {
+  if (v === 0) return 0;
+  return v < 0 ? -Math.floor(-v + 0.5) : Math.floor(v + 0.5);
 }
 
 const TWO_CHAR_OPS = new Set(['<<', '>>', '<=', '>=', '==', '!=', '<>', '&&', '||', '!|', '!&']);
@@ -67,7 +72,17 @@ function tokenize(input: string): Token[] {
       let end = i + 2;
       while (end < len && /[0-9a-fA-F]/.test(input[end])) end++;
       if (end === i + 2) throw new Error('Malformed hex literal in equation');
-      const val = Number.parseInt(input.slice(i + 2, end), 16);
+      const hexStr = input.slice(i + 2, end);
+      let bigVal: bigint;
+      try {
+        bigVal = BigInt(`0x${hexStr}`);
+      } catch {
+        throw new Error('Malformed hex literal in equation');
+      }
+      if (bigVal > 0xffffffffffffffffn) {
+        throw new Error(`Hex literal overflow: 0x${hexStr}`);
+      }
+      const val = Number(bigVal);
       if (!Number.isFinite(val)) throw new Error('Hex literal out of range');
       tokens.push({ kind: 'num', value: val });
       i = end;
@@ -170,14 +185,19 @@ function checkFinite(v: number): number {
 }
 
 function validateShift(rhs: number): number {
-  if (!Number.isFinite(rhs) || rhs < 0 || rhs >= 64 || Math.abs(rhs - Math.trunc(rhs)) > 1e-9) {
+  if (!Number.isFinite(rhs) || Math.abs(rhs - Math.round(rhs)) > 1e-9) {
     throw new Error(`Invalid bit shift count: ${rhs}`);
   }
-  return Math.trunc(rhs);
+  const shift = Math.round(rhs);
+  if (shift < 0 || shift >= 64) {
+    throw new Error(`Invalid bit shift count: ${rhs}`);
+  }
+  return shift;
 }
 
 class Parser {
   private pos = 0;
+  private evalEnabled = true;
   private readonly tokens: Token[];
   private readonly xVal: number;
   private readonly ctx: EquationContext;
@@ -214,12 +234,22 @@ class Parser {
     const cond = this.parseOr(depth);
     if (this.peekOp() === '?') {
       this.next();
-      const whenTrue = this.parseExpr(depth + 1);
-      const colon = this.next();
-      if (!colon || colon.kind !== 'op' || colon.op !== ':') {
-        throw new Error("Expected ':' in ternary expression");
+      const prevEnabled = this.evalEnabled;
+      let whenTrue = 0;
+      let whenFalse = 0;
+      try {
+        this.evalEnabled = prevEnabled && cond !== 0;
+        whenTrue = this.parseExpr(depth + 1);
+        const colon = this.next();
+        if (!colon || colon.kind !== 'op' || colon.op !== ':') {
+          throw new Error("Expected ':' in ternary expression");
+        }
+        this.evalEnabled = prevEnabled && cond === 0;
+        whenFalse = this.parseExpr(depth + 1);
+      } finally {
+        this.evalEnabled = prevEnabled;
       }
-      const whenFalse = this.parseExpr(depth + 1);
+      if (!prevEnabled) return 0;
       return cond !== 0 ? whenTrue : whenFalse;
     }
     return cond;
@@ -229,8 +259,17 @@ class Parser {
     let lhs = this.parseAnd(depth);
     while (this.peekOp() === '||') {
       this.next();
-      const rhs = this.parseAnd(depth);
-      lhs = lhs !== 0 || rhs !== 0 ? 1 : 0;
+      const prevEnabled = this.evalEnabled;
+      let rhs = 0;
+      try {
+        this.evalEnabled = prevEnabled && lhs === 0;
+        rhs = this.parseAnd(depth);
+      } finally {
+        this.evalEnabled = prevEnabled;
+      }
+      if (prevEnabled) {
+        lhs = lhs !== 0 || rhs !== 0 ? 1 : 0;
+      }
     }
     return lhs;
   }
@@ -239,8 +278,17 @@ class Parser {
     let lhs = this.parseBitOr(depth);
     while (this.peekOp() === '&&') {
       this.next();
-      const rhs = this.parseBitOr(depth);
-      lhs = lhs !== 0 && rhs !== 0 ? 1 : 0;
+      const prevEnabled = this.evalEnabled;
+      let rhs = 0;
+      try {
+        this.evalEnabled = prevEnabled && lhs !== 0;
+        rhs = this.parseBitOr(depth);
+      } finally {
+        this.evalEnabled = prevEnabled;
+      }
+      if (prevEnabled) {
+        lhs = lhs !== 0 && rhs !== 0 ? 1 : 0;
+      }
     }
     return lhs;
   }
@@ -252,11 +300,15 @@ class Parser {
       if (op === '|') {
         this.next();
         const rhs = this.parseBitAnd(depth);
-        lhs = Number(toSafeBigInt(lhs) | toSafeBigInt(rhs));
+        if (this.evalEnabled) {
+          lhs = Number(toSafeBigInt(lhs) | toSafeBigInt(rhs));
+        }
       } else if (op === '!|') {
         this.next();
         const rhs = this.parseBitAnd(depth);
-        lhs = Number(~(toSafeBigInt(lhs) | toSafeBigInt(rhs)));
+        if (this.evalEnabled) {
+          lhs = Number(~(toSafeBigInt(lhs) | toSafeBigInt(rhs)));
+        }
       } else {
         break;
       }
@@ -271,11 +323,15 @@ class Parser {
       if (op === '&') {
         this.next();
         const rhs = this.parseEq(depth);
-        lhs = Number(toSafeBigInt(lhs) & toSafeBigInt(rhs));
+        if (this.evalEnabled) {
+          lhs = Number(toSafeBigInt(lhs) & toSafeBigInt(rhs));
+        }
       } else if (op === '!&') {
         this.next();
         const rhs = this.parseEq(depth);
-        lhs = Number(~(toSafeBigInt(lhs) & toSafeBigInt(rhs)));
+        if (this.evalEnabled) {
+          lhs = Number(~(toSafeBigInt(lhs) & toSafeBigInt(rhs)));
+        }
       } else {
         break;
       }
@@ -331,12 +387,18 @@ class Parser {
       const op = this.peekOp();
       if (op === '<<') {
         this.next();
-        const shift = validateShift(this.parseAdd(depth));
-        lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) << BigInt(shift)));
+        const rhs = this.parseAdd(depth);
+        if (this.evalEnabled) {
+          const shift = validateShift(rhs);
+          lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) << BigInt(shift)));
+        }
       } else if (op === '>>') {
         this.next();
-        const shift = validateShift(this.parseAdd(depth));
-        lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) >> BigInt(shift)));
+        const rhs = this.parseAdd(depth);
+        if (this.evalEnabled) {
+          const shift = validateShift(rhs);
+          lhs = Number(BigInt.asIntN(64, toSafeBigInt(lhs) >> BigInt(shift)));
+        }
       } else {
         break;
       }
@@ -350,10 +412,12 @@ class Parser {
       const op = this.peekOp();
       if (op === '+') {
         this.next();
-        lhs = checkFinite(lhs + this.parseMul(depth));
+        const rhs = this.parseMul(depth);
+        if (this.evalEnabled) lhs = checkFinite(lhs + rhs);
       } else if (op === '-') {
         this.next();
-        lhs = checkFinite(lhs - this.parseMul(depth));
+        const rhs = this.parseMul(depth);
+        if (this.evalEnabled) lhs = checkFinite(lhs - rhs);
       } else {
         break;
       }
@@ -367,17 +431,22 @@ class Parser {
       const op = this.peekOp();
       if (op === '*') {
         this.next();
-        lhs = checkFinite(lhs * this.parseUnary(depth));
+        const rhs = this.parseUnary(depth);
+        if (this.evalEnabled) lhs = checkFinite(lhs * rhs);
       } else if (op === '/') {
         this.next();
         const rhs = this.parseUnary(depth);
-        if (rhs === 0) throw new Error('Division by zero');
-        lhs = checkFinite(lhs / rhs);
+        if (this.evalEnabled) {
+          if (rhs === 0) throw new Error('Division by zero');
+          lhs = checkFinite(lhs / rhs);
+        }
       } else if (op === '%') {
         this.next();
         const rhs = this.parseUnary(depth);
-        if (rhs === 0) throw new Error('Modulo by zero');
-        lhs = checkFinite(lhs % rhs);
+        if (this.evalEnabled) {
+          if (rhs === 0) throw new Error('Modulo by zero');
+          lhs = checkFinite(lhs % rhs);
+        }
       } else {
         break;
       }
@@ -396,15 +465,18 @@ class Parser {
     }
     if (op === '-') {
       this.next();
-      return -this.parseUnary(depth + 1);
+      const v = this.parseUnary(depth + 1);
+      return this.evalEnabled ? checkFinite(-v) : 0;
     }
     if (op === '!') {
       this.next();
-      return this.parseUnary(depth + 1) === 0 ? 1 : 0;
+      const v = this.parseUnary(depth + 1);
+      return this.evalEnabled && v === 0 ? 1 : 0;
     }
     if (op === '~') {
       this.next();
-      return Number(~toSafeBigInt(this.parseUnary(depth + 1)));
+      const v = this.parseUnary(depth + 1);
+      return this.evalEnabled ? Number(~toSafeBigInt(v)) : 0;
     }
     return this.parsePower(depth);
   }
@@ -414,9 +486,49 @@ class Parser {
     if (this.peekOp() === '^') {
       this.next();
       const exp = this.parseUnary(depth + 1);
-      return checkFinite(Math.pow(base, exp));
+      return this.evalEnabled ? checkFinite(Math.pow(base, exp)) : 0;
     }
     return base;
+  }
+
+  private parseIfCall(depth: number): number {
+    this.next(); // consume '('
+    const first = this.peek();
+    if (!first || (first.kind === 'op' && first.op === ')') || first.kind === 'str') {
+      throw new Error('IF() expects 3 numeric arguments');
+    }
+    const cond = this.parseExpr(depth + 1);
+    const sep1 = this.peekOp();
+    if (sep1 !== ',' && sep1 !== ';') {
+      throw new Error("Expected ',', ';' in call to IF (expects 3 arguments)");
+    }
+    this.next();
+    const prevEnabled = this.evalEnabled;
+    let whenTrue = 0;
+    let whenFalse = 0;
+    try {
+      this.evalEnabled = prevEnabled && cond !== 0;
+      const t2 = this.peek();
+      if (t2 && t2.kind === 'str') throw new Error('IF() expects numeric branch arguments');
+      whenTrue = this.parseExpr(depth + 1);
+      const sep2 = this.peekOp();
+      if (sep2 !== ',' && sep2 !== ';') {
+        throw new Error("Expected ',', ';' in call to IF (expects 3 arguments)");
+      }
+      this.next();
+      this.evalEnabled = prevEnabled && cond === 0;
+      const t3 = this.peek();
+      if (t3 && t3.kind === 'str') throw new Error('IF() expects numeric branch arguments');
+      whenFalse = this.parseExpr(depth + 1);
+      if (this.peekOp() !== ')') {
+        throw new Error("Expected ')' in call to IF (expects 3 arguments)");
+      }
+      this.next();
+    } finally {
+      this.evalEnabled = prevEnabled;
+    }
+    if (!prevEnabled) return 0;
+    return cond !== 0 ? whenTrue : whenFalse;
   }
 
   private parsePrimary(depth: number): number {
@@ -426,7 +538,7 @@ class Parser {
     const tok = this.next();
     if (!tok) throw new Error('Unexpected end of equation');
 
-    if (tok.kind === 'num') return checkFinite(tok.value);
+    if (tok.kind === 'num') return this.evalEnabled ? checkFinite(tok.value) : 0;
 
     if (tok.kind === 'op' && tok.op === '(') {
       const v = this.parseExpr(depth + 1);
@@ -448,6 +560,9 @@ class Parser {
 
     if (tok.kind === 'ident') {
       if (this.peekOp() === '(') {
+        if (tok.name === 'IF') {
+          return this.parseIfCall(depth);
+        }
         this.next();
         const args: CallArg[] = [];
         if (this.peekOp() !== ')') {
@@ -473,6 +588,7 @@ class Parser {
         return this.evalFunction(tok.name, args);
       }
 
+      if (!this.evalEnabled) return 0;
       if (tok.name === 'X') return checkFinite(this.xVal);
       if (this.ctx.vars && tok.name in this.ctx.vars) {
         return checkFinite(this.ctx.vars[tok.name]);
@@ -488,6 +604,9 @@ class Parser {
   }
 
   private evalFunction(name: string, rawArgs: CallArg[]): number {
+    if (!this.evalEnabled) {
+      return 0;
+    }
     if (name === 'THAT') {
       if (rawArgs.length < 1 || rawArgs.length > 4) {
         throw new Error(`THAT() expects 1..4 arguments, got ${rawArgs.length}`);
@@ -535,6 +654,16 @@ class Parser {
       return v;
     };
 
+    return checkFinite(this.evalBuiltinFunction(name, args, check, checkMin, readCell));
+  }
+
+  private evalBuiltinFunction(
+    name: string,
+    args: number[],
+    check: (n: number) => void,
+    checkMin: (min: number) => void,
+    readCell: (r: number, c: number, useRaw: boolean) => number
+  ): number {
     switch (name) {
       case 'ABS': check(1); return Math.abs(args[0]);
       case 'SQRT': check(1); if (args[0] < 0) throw new Error('SQRT domain error'); return Math.sqrt(args[0]);
@@ -572,16 +701,16 @@ class Parser {
       case 'RADIANS': check(1); return (args[0] * Math.PI) / 180;
       case 'DEGREES': check(1); return (args[0] * 180) / Math.PI;
       case 'ROUND':
-        if (args.length === 1) return Math.round(args[0]);
+        if (args.length === 1) return roundHalfAwayFromZero(args[0]);
         if (args.length === 2) {
           const factor = Math.pow(10, Math.max(-12, Math.min(12, Math.trunc(args[1]))));
-          return Math.round(args[0] * factor) / factor;
+          return roundHalfAwayFromZero(args[0] * factor) / factor;
         }
         throw new Error('ROUND() expects 1 or 2 arguments');
       case 'MROUND': {
         check(2);
         const step = Math.abs(args[1]);
-        return step === 0 ? 0 : Math.round(args[0] / step) * step;
+        return step === 0 ? 0 : roundHalfAwayFromZero(args[0] / step) * step;
       }
       case 'FLOOR':
         if (args.length === 1) return Math.floor(args[0]);
@@ -739,8 +868,11 @@ function bisectBracket(
     const ym = evalFn(mid);
     if (ym === null) return null;
     const dm = ym - target;
-    if (Math.abs(dm) <= tol * 1e-3 || Math.abs(b - a) <= 1e-12 * (1 + Math.abs(mid))) {
+    if (Math.abs(dm) <= tol * 1e-3) {
       return mid;
+    }
+    if (Math.abs(b - a) <= 1e-12 * (1 + Math.abs(mid))) {
+      return Math.abs(dm) <= tol ? mid : null;
     }
     if (da * dm <= 0) {
       b = mid;
@@ -749,7 +881,7 @@ function bisectBracket(
       a = mid;
       da = dm;
     } else {
-      return mid;
+      return null;
     }
   }
   const mid = 0.5 * (a + b);
@@ -757,11 +889,7 @@ function bisectBracket(
   return y !== null && Math.abs(y - target) <= tol ? mid : null;
 }
 
-/**
- * Solves `evalEquation(equation, raw) ≈ physicalValue` and optionally picks the nearest
- * representable integer/float value for `dtype` minimizing forward evaluation error.
- */
-export function tryInvertEquation(
+function solveRawEquation(
   equation: string,
   physicalValue: number,
   dtype?: DType,
@@ -771,109 +899,139 @@ export function tryInvertEquation(
   const eq = equation.trim();
   const evalFn = (x: number) => tryEvalEquation(eq, x, ctx);
 
-  let raw: number | null = null;
   if (!eq || eq === 'X' || eq === 'x' || eq === '[X]' || eq === '[x]') {
-    raw = physicalValue;
-  } else {
-    const tol = 1e-6 * (1 + Math.abs(physicalValue));
-    const y0 = evalFn(0);
-    const y1 = evalFn(1);
-    const y2 = evalFn(2);
-    const y10 = evalFn(10);
-    const y100 = evalFn(100);
-    if (y0 !== null && y1 !== null && y2 !== null && y10 !== null && y100 !== null) {
-      const slope = y1 - y0;
-      const linScale = 1e-8 * (1 + Math.abs(y100));
-      if (
-        Number.isFinite(slope) &&
-        Math.abs(slope) > 1e-12 &&
-        Math.abs(y2 - (y0 + slope * 2)) <= linScale &&
-        Math.abs(y10 - (y0 + slope * 10)) <= linScale &&
-        Math.abs(y100 - (y0 + slope * 100)) <= linScale
-      ) {
-        const cand = (physicalValue - y0) / slope;
-        const yc = evalFn(cand);
-        if (yc !== null && Math.abs(yc - physicalValue) <= tol) {
-          raw = cand;
-        }
+    return physicalValue;
+  }
+
+  const tol = 1e-6 * (1 + Math.abs(physicalValue));
+  const y0 = evalFn(0);
+  const y1 = evalFn(1);
+  const y2 = evalFn(2);
+  const y10 = evalFn(10);
+  const y100 = evalFn(100);
+  if (y0 !== null && y1 !== null && y2 !== null && y10 !== null && y100 !== null) {
+    const slope = y1 - y0;
+    const linScale = 1e-8 * (1 + Math.abs(y100));
+    if (
+      Number.isFinite(slope) &&
+      Math.abs(slope) > 1e-12 &&
+      Math.abs(y2 - (y0 + slope * 2)) <= linScale &&
+      Math.abs(y10 - (y0 + slope * 10)) <= linScale &&
+      Math.abs(y100 - (y0 + slope * 100)) <= linScale
+    ) {
+      const cand = (physicalValue - y0) / slope;
+      const yc = evalFn(cand);
+      if (yc !== null && Math.abs(yc - physicalValue) <= tol) {
+        return cand;
       }
     }
+  }
 
-    if (raw === null) {
-      const samples: Array<{ x: number; y: number }> = [];
+  const solvePhase = (bounds: { min: number; max: number } | null): number | null => {
+    let probeXs: number[];
+    if (bounds) {
+      probeXs = [];
+      if (Number.isFinite(bounds.min) && Math.abs(bounds.min) <= 1e9) probeXs.push(bounds.min);
       for (const p of INVERT_PROBES) {
-        const y = evalFn(p);
-        if (y === null) continue;
-        if (Math.abs(y - physicalValue) <= tol * 1e-3) {
-          raw = p;
+        if (p >= bounds.min && p <= bounds.max) probeXs.push(p);
+      }
+      if (Number.isFinite(bounds.max) && Math.abs(bounds.max) <= 1e9) probeXs.push(bounds.max);
+      probeXs.sort((a, b) => a - b);
+      probeXs = probeXs.filter((v, idx) => idx === 0 || Math.abs(v - probeXs[idx - 1]) > 1e-12);
+    } else {
+      probeXs = INVERT_PROBES;
+    }
+
+    const samples: Array<{ x: number; y: number }> = [];
+    for (const p of probeXs) {
+      const y = evalFn(p);
+      if (y === null) continue;
+      if (Math.abs(y - physicalValue) <= tol * 1e-3) {
+        return p;
+      }
+      samples.push({ x: p, y });
+    }
+
+    let bestSample: { x: number; err: number } | null = null;
+    for (let i = 0; i + 1 < samples.length; i++) {
+      const { x: x0, y: s0 } = samples[i];
+      const { x: x1, y: s1 } = samples[i + 1];
+      if ((x0 < 0 && x1 > 0) || ((x0 < 0) !== (x1 < 0) && (x0 === 0 || x1 === 0))) {
+        continue;
+      }
+      const d0 = s0 - physicalValue;
+      const d1 = s1 - physicalValue;
+      if (d0 * d1 <= 0) {
+        const root = bisectBracket(evalFn, x0, x1, d0, d1, physicalValue, tol);
+        if (root !== null) {
+          return root;
+        }
+      }
+      if (!bestSample || Math.abs(d0) < bestSample.err) bestSample = { x: x0, err: Math.abs(d0) };
+      if (!bestSample || Math.abs(d1) < bestSample.err) bestSample = { x: x1, err: Math.abs(d1) };
+    }
+
+    const baseSeeds = [100, 1, -100, 1000, 10, 0];
+    const seeds = bounds
+      ? (() => {
+          const s = baseSeeds.filter((v) => v >= bounds.min && v <= bounds.max);
+          const mid =
+            0.5 * (Math.max(-1e6, Math.min(1e6, bounds.min)) + Math.max(-1e6, Math.min(1e6, bounds.max)));
+          if (!s.some((v) => Math.abs(v - mid) <= 1e-9)) s.push(mid);
+          return s;
+        })()
+      : [...baseSeeds];
+    if (bestSample) seeds.unshift(bestSample.x);
+
+    const inBounds = (x: number) => (bounds ? x >= bounds.min - 1e-9 && x <= bounds.max + 1e-9 : true);
+
+    for (const seed of seeds) {
+      let x = seed;
+      for (let iter = 0; iter < 80; iter++) {
+        const y = evalFn(x);
+        if (y === null) break;
+        const diff = y - physicalValue;
+        if (Math.abs(diff) <= tol) {
+          if (inBounds(x)) return x;
           break;
         }
-        samples.push({ x: p, y });
+        const h = 1e-6 * (1 + Math.abs(x));
+        const yp = evalFn(x + h);
+        if (yp === null) break;
+        const deriv = (yp - y) / h;
+        if (!Number.isFinite(deriv) || Math.abs(deriv) < 1e-14) break;
+        let step = diff / deriv;
+        const maxStep = 1e6 + 4 * Math.abs(x);
+        if (Math.abs(step) > maxStep) step = Math.sign(step) * maxStep;
+        const nx = x - step;
+        if (!Number.isFinite(nx)) break;
+        x = nx;
       }
-      let bestSample: { x: number; err: number } | null = null;
-      if (raw === null) {
-        for (let i = 0; i + 1 < samples.length; i++) {
-          const { x: x0, y: s0 } = samples[i];
-          const { x: x1, y: s1 } = samples[i + 1];
-          if ((x0 < 0 && x1 > 0) || ((x0 < 0) !== (x1 < 0) && (x0 === 0 || x1 === 0))) {
-            continue;
-          }
-          const d0 = s0 - physicalValue;
-          const d1 = s1 - physicalValue;
-          if (d0 * d1 <= 0) {
-            const root = bisectBracket(evalFn, x0, x1, d0, d1, physicalValue, tol);
-            if (root !== null) {
-              raw = root;
-              break;
-            }
-          }
-          if (!bestSample || Math.abs(d0) < bestSample.err) bestSample = { x: x0, err: Math.abs(d0) };
-          if (!bestSample || Math.abs(d1) < bestSample.err) bestSample = { x: x1, err: Math.abs(d1) };
-        }
-      }
-      if (raw === null) {
-        const seeds = bestSample
-          ? [bestSample.x, 100, 1, -100, 1000, 10, 0]
-          : [100, 1, -100, 1000, 10, 0];
-        for (const seed of seeds) {
-          let x = seed;
-          for (let iter = 0; iter < 80; iter++) {
-            const y = evalFn(x);
-            if (y === null) break;
-            const diff = y - physicalValue;
-            if (Math.abs(diff) <= tol) {
-              raw = x;
-              break;
-            }
-            const h = 1e-6 * (1 + Math.abs(x));
-            const yp = evalFn(x + h);
-            if (yp === null) break;
-            const deriv = (yp - y) / h;
-            if (!Number.isFinite(deriv) || Math.abs(deriv) < 1e-14) break;
-            let step = diff / deriv;
-            const maxStep = 1e6 + 4 * Math.abs(x);
-            if (Math.abs(step) > maxStep) step = Math.sign(step) * maxStep;
-            const nx = x - step;
-            if (!Number.isFinite(nx)) break;
-            x = nx;
-          }
-          if (raw !== null) break;
-          const fy = evalFn(x);
-          if (fy !== null && Math.abs(fy - physicalValue) <= tol * 100) {
-            raw = x;
-            break;
-          }
-        }
+      const fy = evalFn(x);
+      if (fy !== null && Math.abs(fy - physicalValue) <= tol * 100 && inBounds(x)) {
+        return x;
       }
     }
-  }
-
-  if (raw === null || !Number.isFinite(raw)) {
     return null;
-  }
-  const solved = raw;
-  if (!dtype) return solved;
+  };
 
+  if (dtype) {
+    const b = dtypeNumericBounds(dtype);
+    const bounded = solvePhase({ min: b.min, max: b.max });
+    if (bounded !== null && Number.isFinite(bounded)) return bounded;
+  }
+  const unconstrained = solvePhase(null);
+  return unconstrained !== null && Number.isFinite(unconstrained) ? unconstrained : null;
+}
+
+function quantizeInvertedForDtype(
+  equation: string,
+  solved: number,
+  physicalValue: number,
+  dtype: DType,
+  ctx: EquationContext
+): number {
+  const evalFn = (x: number) => tryEvalEquation(equation.trim(), x, ctx);
   const bounds = dtypeNumericBounds(dtype);
   const clamped = Math.max(bounds.min, Math.min(bounds.max, solved));
   if (!bounds.isInteger) return clamped;
@@ -898,6 +1056,24 @@ export function tryInvertEquation(
   return best;
 }
 
+/**
+ * Solves `evalEquation(equation, raw) ≈ physicalValue` and optionally picks the nearest
+ * representable integer/float value for `dtype` minimizing forward evaluation error.
+ */
+export function tryInvertEquation(
+  equation: string,
+  physicalValue: number,
+  dtype?: DType,
+  ctx: EquationContext = {}
+): number | null {
+  const solved = solveRawEquation(equation, physicalValue, dtype, ctx);
+  if (solved === null || !Number.isFinite(solved)) {
+    return null;
+  }
+  if (!dtype) return solved;
+  return quantizeInvertedForDtype(equation, solved, physicalValue, dtype, ctx);
+}
+
 export function invertEquation(
   equation: string,
   physicalValue: number,
@@ -919,7 +1095,7 @@ export function invertEquationStrict(
   dtype?: DType,
   ctx: EquationContext = {}
 ): number {
-  const unclipped = tryInvertEquation(equation, physicalValue, undefined, ctx);
+  const unclipped = solveRawEquation(equation, physicalValue, dtype, ctx);
   if (unclipped === null || !Number.isFinite(unclipped)) {
     throw new Error(
       `Failed to invert equation '${equation}' for physical value ${physicalValue}`
@@ -933,7 +1109,7 @@ export function invertEquationStrict(
       `Scaled value ${physicalValue} resolves to raw ${unclipped.toFixed(4)}, outside ${dtype.toUpperCase()} range [${bounds.min}, ${bounds.max}]`
     );
   }
-  return invertEquation(equation, physicalValue, dtype, ctx);
+  return quantizeInvertedForDtype(equation, unclipped, physicalValue, dtype, ctx);
 }
 
 export function tryInvertEquationStrict(

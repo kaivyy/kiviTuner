@@ -36,7 +36,7 @@ impl TorqueStructureEngine {
     /// Cold oil significantly increases friction drag.
     pub fn estimate_friction_loss_torque(&self, ect_celsius: f64, rpm: f64) -> f64 {
         // Base mechanical hydrodynamic friction ~ f(RPM)
-        let base_friction = 8.0 + (rpm / 1000.0) * 2.2;
+        let base_friction = 8.0 + (rpm.max(0.0) / 1000.0) * 2.2;
         // Temperature penalty factor (viscous drag of cold engine oil)
         let temp_penalty = if ect_celsius < 85.0 {
             ((85.0 - ect_celsius) / 85.0).max(0.0) * 12.0
@@ -73,8 +73,12 @@ impl TorqueStructureEngine {
     /// Eta_spark = 1.0 - k * (Delta_theta_deg)^2
     /// where k is typically ~0.0010 to 0.0015 (at 20° retard, torque is reduced by ~50%).
     pub fn calculate_fast_path_spark_retard(&self, target_reduced_torque: f64, current_torque: f64) -> f64 {
-        if current_torque <= 0.0 || target_reduced_torque >= current_torque {
-            return 0.0; // No intervention needed
+        if !target_reduced_torque.is_finite()
+            || !current_torque.is_finite()
+            || current_torque <= 0.0
+            || target_reduced_torque >= current_torque
+        {
+            return 0.0; // No intervention needed or invalid input
         }
         let torque_ratio = (target_reduced_torque / current_torque).clamp(0.15, 1.0);
         let delta_efficiency = (1.0 - torque_ratio).max(0.0);

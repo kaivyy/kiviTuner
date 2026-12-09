@@ -1,4 +1,5 @@
 import type { CommandPaletteAction } from '../components/workspace/CommandPalette';
+import { formatShortcutCombo, isMacOS } from './keyboardPlatform.ts';
 import type { MapDef } from '../types/kivi';
 import type { UndoStatus } from './bridge/windowBridge';
 import type { KiviTheme } from '../stores/useThemeStore';
@@ -10,6 +11,7 @@ export interface BuildCommandPaletteParams {
   splitTabId: string | null;
   mapsCount: number;
   theme: KiviTheme;
+  mac?: boolean;
   onSmartImport?: () => void;
   onOpenRom: () => void;
   onOpenRomTab: () => void;
@@ -39,7 +41,8 @@ export interface BuildCommandPaletteParams {
 export function buildCommandPaletteActions(
   p: BuildCommandPaletteParams
 ): CommandPaletteAction[] {
-  return [
+  const mac = p.mac ?? isMacOS();
+  const actions: CommandPaletteAction[] = [
     ...(p.onSmartImport
       ? [
           {
@@ -256,4 +259,10 @@ export function buildCommandPaletteActions(
         ]
       : []),
   ];
+  if (!mac) return actions;
+  return actions.map((action) =>
+    action.shortcut
+      ? { ...action, shortcut: formatShortcutCombo(action.shortcut, true) }
+      : action
+  );
 }

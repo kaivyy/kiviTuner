@@ -84,10 +84,19 @@ impl Stage2Transformer {
         intake_exhaust_flow_gain_pct: f64, // Typically 8.0% to 15.0%
     ) -> Result<(), &'static str> {
         let rows = ve_matrix.len();
-        if rows == 0 || rows != load_axis.len() || ve_matrix[0].len() != rpm_axis.len() {
+        if rows == 0
+            || rows != load_axis.len()
+            || !ve_matrix.iter().all(|row| row.len() == rpm_axis.len())
+        {
             return Err("VE table dimensions must match axis lengths");
         }
-
+        let max_existing = ve_matrix
+            .iter()
+            .flatten()
+            .copied()
+            .filter(|v| v.is_finite())
+            .fold(0.0_f64, f64::max);
+        let max_ve_ceiling = if max_existing > 2.5 { 135.0 } else { 1.35 };
         let gain_factor = 1.0 + (intake_exhaust_flow_gain_pct / 100.0);
 
         for (r, row) in ve_matrix.iter_mut().enumerate() {
@@ -101,7 +110,7 @@ impl Stage2Transformer {
                     let combined_weight = rpm_weight * load_weight;
 
                     let local_gain = 1.0 + (gain_factor - 1.0) * combined_weight;
-                    *cell = (*cell * local_gain).min(1.35); // Clamp max VE at 135%
+                    *cell = (*cell * local_gain).min(max_ve_ceiling);
                 }
             }
         }
@@ -116,7 +125,10 @@ impl Stage2Transformer {
         config: &Stage2IgnitionConfig,
     ) -> Result<(), &'static str> {
         let rows = spark_matrix.len();
-        if rows == 0 || rows != load_axis.len() || spark_matrix[0].len() != rpm_axis.len() {
+        if rows == 0
+            || rows != load_axis.len()
+            || !spark_matrix.iter().all(|row| row.len() == rpm_axis.len())
+        {
             return Err("Spark table dimensions must match axis lengths");
         }
 
@@ -134,15 +146,19 @@ impl Stage2Transformer {
         Ok(())
     }
 
-    /// Transform Boost Target Table for Turbocharged Applications.
+    /// Transform Boost Target Table for Turbocharged Applications (scales gauge boost above 1013.25 hPa only).
     pub fn transform_boost_surface(
         boost_matrix: &mut [Vec<f64>],
         config: &Stage2BoostConfig,
     ) {
+        const P_ATM_HPA: f64 = 1013.25;
         for row in boost_matrix.iter_mut() {
             for cell in row.iter_mut() {
-                let boosted = *cell * config.boost_target_multiplier;
-                *cell = boosted.min(config.overboost_cutoff_ceiling_hpa);
+                if cell.is_finite() && *cell > P_ATM_HPA {
+                    let gauge_hpa = *cell - P_ATM_HPA;
+                    let boosted_abs = P_ATM_HPA + gauge_hpa * config.boost_target_multiplier;
+                    *cell = boosted_abs.min(config.overboost_cutoff_ceiling_hpa);
+                }
             }
         }
     }

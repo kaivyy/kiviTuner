@@ -560,13 +560,6 @@ export function normalizeDimensionConfidence(raw: unknown): {
   return normalizeFromList(raw, DIMENSION_CONFIDENCE_VALUES, 'unknown');
 }
 
-export function normalizeConfidenceDimension(raw: unknown): {
-  value: ConfidenceDimension;
-  recognized: boolean;
-} {
-  return normalizeFromList(raw, ALL_CONFIDENCE_DIMENSIONS, 'semantic_classification');
-}
-
 export function normalizeHypothesisStatus(raw: unknown): {
   value: HypothesisStatus;
   recognized: boolean;

@@ -157,7 +157,9 @@ test('getStandaloneTabParams parses valid ?window=tab queries and bridgeOpenWork
 });
 
 test('isMacDesktop identifies macOS desktop cleanly without leaking in browser or Windows/Linux', async () => {
-  const { isMacDesktop } = await import('../../lib/windowControlsBridge.ts');
+  const { isMacDesktop, getWindowControlsVariant } = await import(
+    '../../lib/windowControlsBridge.ts'
+  );
   assert.equal(isMacDesktop({ isDesktop: () => false, platform: 'MacIntel' }), false);
   assert.equal(isMacDesktop({ isDesktop: () => true, platform: 'Win32' }), false);
   assert.equal(isMacDesktop({ isDesktop: () => true, platform: 'Linux x86_64' }), false);
@@ -166,4 +168,28 @@ test('isMacDesktop identifies macOS desktop cleanly without leaking in browser o
     isMacDesktop({ isDesktop: () => true, platform: '', userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X)' }),
     true
   );
+
+  // Variant resolution: Windows -> 'windows', macOS & Linux/fallback -> 'macos'
+  assert.equal(
+    getWindowControlsVariant({ platform: 'Win32', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)' }),
+    'windows'
+  );
+  assert.equal(getWindowControlsVariant({ userAgentDataPlatform: 'Windows' }), 'windows');
+  assert.equal(getWindowControlsVariant({ platform: 'MacIntel' }), 'macos');
+  assert.equal(getWindowControlsVariant({ platform: 'Linux x86_64' }), 'macos');
+  assert.equal(getWindowControlsVariant({ platform: '', userAgent: '' }), 'macos');
+});
+
+test('bridgeWindowToggleMaximize exits OS fullscreen when invoked without alt-fullscreen modifier', async () => {
+  const { win, calls, fs } = fakeDesktopWindow();
+  const deps = { isDesktop: () => true, getWindow: () => win };
+
+  assert.equal(await bridgeWindowToggleMaximize(true, deps), true);
+  assert.equal(fs.v, true);
+  assert.equal(await bridgeWindowIsMaximized(deps), true);
+
+  assert.equal(await bridgeWindowToggleMaximize(false, deps), false);
+  assert.equal(fs.v, false);
+  assert.equal(await bridgeWindowIsMaximized(deps), false);
+  assert.deepEqual(calls, ['setFullscreen:true', 'setFullscreen:false']);
 });

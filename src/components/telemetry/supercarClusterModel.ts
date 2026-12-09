@@ -218,7 +218,8 @@ export function computeAfrMarkerPercent(afr: number): number {
 }
 
 export function classifyAfr(afr: number): AfrClassification {
-  if (!Number.isFinite(afr) || afr <= 14.3) return 'rich';
+  if (Number.isNaN(afr)) return 'stoich';
+  if (afr <= 14.3) return 'rich';
   if (afr >= 15.1) return 'lean';
   return 'stoich';
 }

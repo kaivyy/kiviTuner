@@ -7,8 +7,6 @@
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::interp::catmull_rom_cubic_1d;
-
 /// Errors returned by map editing, interpolation, and conversion solvers.
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum MapOpsError {
@@ -209,6 +207,42 @@ struct AxisFill {
     used_extrapolation: bool,
 }
 
+/// Non-uniform 1D Catmull-Rom spline evaluation via Barry-Goldman pyramid at knot `t`.
+fn catmull_rom_nonuniform_1d(p: [f64; 4], knots: [f64; 4], t: f64) -> f64 {
+    let [p0, p1, p2, p3] = p;
+    let [t0, t1, t2, t3] = knots;
+    let a1 = if (t1 - t0).abs() < 1e-12 {
+        p1
+    } else {
+        ((t1 - t) / (t1 - t0)) * p0 + ((t - t0) / (t1 - t0)) * p1
+    };
+    let a2 = if (t2 - t1).abs() < 1e-12 {
+        p1
+    } else {
+        ((t2 - t) / (t2 - t1)) * p1 + ((t - t1) / (t2 - t1)) * p2
+    };
+    let a3 = if (t3 - t2).abs() < 1e-12 {
+        p2
+    } else {
+        ((t3 - t) / (t3 - t2)) * p2 + ((t - t2) / (t3 - t2)) * p3
+    };
+    let b1 = if (t2 - t0).abs() < 1e-12 {
+        a2
+    } else {
+        ((t2 - t) / (t2 - t0)) * a1 + ((t - t0) / (t2 - t0)) * a2
+    };
+    let b2 = if (t3 - t1).abs() < 1e-12 {
+        a2
+    } else {
+        ((t3 - t) / (t3 - t1)) * a2 + ((t - t1) / (t3 - t1)) * a3
+    };
+    if (t2 - t1).abs() < 1e-12 {
+        b1
+    } else {
+        ((t2 - t) / (t2 - t1)) * b1 + ((t - t1) / (t2 - t1)) * b2
+    }
+}
+
 fn try_horizontal_fill(
     matrix: &[Vec<f64>],
     sel: CellSelection,
@@ -233,12 +267,21 @@ fn try_horizontal_fill(
             let p0 = matrix[r][c_left];
             let p1 = matrix[r][c_right];
             for (dc, c) in (sel.col_start..=sel.col_end).enumerate() {
-                let t = (c - c_left) as f64 / span;
                 patch[dr][dc] = if can_cubic {
                     let p_prev = matrix[r][sel.col_start - 2];
                     let p_next = matrix[r][sel.col_end + 2];
-                    catmull_rom_cubic_1d(p_prev, p0, p1, p_next, t)
+                    catmull_rom_nonuniform_1d(
+                        [p_prev, p0, p1, p_next],
+                        [
+                            (sel.col_start - 2) as f64,
+                            c_left as f64,
+                            c_right as f64,
+                            (sel.col_end + 2) as f64,
+                        ],
+                        c as f64,
+                    )
                 } else {
+                    let t = (c - c_left) as f64 / span;
                     p0 + t * (p1 - p0)
                 };
             }
@@ -321,12 +364,21 @@ fn try_vertical_fill(
             let p0 = matrix[r_top][c];
             let p1 = matrix[r_bottom][c];
             for (dr, r) in (sel.row_start..=sel.row_end).enumerate() {
-                let t = (r - r_top) as f64 / span;
                 patch[dr][dc] = if can_cubic {
                     let p_prev = matrix[sel.row_start - 2][c];
                     let p_next = matrix[sel.row_end + 2][c];
-                    catmull_rom_cubic_1d(p_prev, p0, p1, p_next, t)
+                    catmull_rom_nonuniform_1d(
+                        [p_prev, p0, p1, p_next],
+                        [
+                            (sel.row_start - 2) as f64,
+                            r_top as f64,
+                            r_bottom as f64,
+                            (sel.row_end + 2) as f64,
+                        ],
+                        r as f64,
+                    )
                 } else {
+                    let t = (r - r_top) as f64 / span;
                     p0 + t * (p1 - p0)
                 };
             }
@@ -424,9 +476,34 @@ pub fn interpolate_matrix_region(
                 let ph = h.patch.len();
                 let pw = h.patch[0].len();
                 let mut blended = vec![vec![0.0; pw]; ph];
-                for dr in 0..ph {
-                    for dc in 0..pw {
-                        blended[dr][dc] = 0.5 * (h.patch[dr][dc] + v.patch[dr][dc]);
+                if !h.used_extrapolation && !v.used_extrapolation {
+                    // Bilinear Coons patch H + V - B preserves C0 continuity across all 4 edges.
+                    let r_top = sel.row_start - 1;
+                    let r_bottom = sel.row_end + 1;
+                    let c_left = sel.col_start - 1;
+                    let c_right = sel.col_end + 1;
+                    let b00 = matrix[r_top][c_left];
+                    let b01 = matrix[r_top][c_right];
+                    let b10 = matrix[r_bottom][c_left];
+                    let b11 = matrix[r_bottom][c_right];
+                    let r_span = (r_bottom - r_top) as f64;
+                    let c_span = (c_right - c_left) as f64;
+                    for (dr, r) in (sel.row_start..=sel.row_end).enumerate() {
+                        let vt = (r - r_top) as f64 / r_span;
+                        for (dc, c) in (sel.col_start..=sel.col_end).enumerate() {
+                            let ut = (c - c_left) as f64 / c_span;
+                            let b = (1.0 - vt) * (1.0 - ut) * b00
+                                + (1.0 - vt) * ut * b01
+                                + vt * (1.0 - ut) * b10
+                                + vt * ut * b11;
+                            blended[dr][dc] = h.patch[dr][dc] + v.patch[dr][dc] - b;
+                        }
+                    }
+                } else {
+                    for dr in 0..ph {
+                        for dc in 0..pw {
+                            blended[dr][dc] = 0.5 * (h.patch[dr][dc] + v.patch[dr][dc]);
+                        }
                     }
                 }
                 (
@@ -504,6 +581,11 @@ pub fn solve_linear_factor_offset(
     }
     let factor = (y2 - y1) / dx;
     let offset = y1 - factor * x1;
+    if !factor.is_finite() || !offset.is_finite() {
+        return Err(MapOpsError::DegenerateSolverInput(
+            "solved linear parameters are non-finite".to_string(),
+        ));
+    }
     Ok(FactorOffsetSolution {
         factor,
         offset,
@@ -544,14 +626,20 @@ pub fn solve_reciprocal_conversion(
     let lhs = (y1 - y2) * (x3 - x2);
     let rhs = (y2 - y3) * (x2 - x1);
     let denom_c = lhs - rhs;
-    if denom_c.abs() < 1e-12 {
+    let col_tol = 1e-12 * lhs.abs().max(rhs.abs()).max(1.0);
+    if denom_c.abs() < col_tol {
         return Err(MapOpsError::DegenerateSolverInput(
             "points are collinear (no reciprocal curve)".to_string(),
         ));
     }
 
     let c = (rhs * x3 - lhs * x1) / denom_c;
-    if (x1 + c).abs() < 1e-12 || (x2 + c).abs() < 1e-12 || (x3 + c).abs() < 1e-12 {
+    let asym_tol = 1e-12 * (1.0 + x1.abs().max(x2.abs()).max(x3.abs()).max(c.abs()));
+    if !c.is_finite()
+        || (x1 + c).abs() < asym_tol
+        || (x2 + c).abs() < asym_tol
+        || (x3 + c).abs() < asym_tol
+    {
         return Err(MapOpsError::DegenerateSolverInput(
             "vertical asymptote coincides with input X coordinate".to_string(),
         ));

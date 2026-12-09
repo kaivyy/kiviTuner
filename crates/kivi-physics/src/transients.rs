@@ -39,6 +39,15 @@ impl Default for DfcoController {
 impl DfcoController {
     /// Update DFCO state machine and return fuel multiplier (0.0 = full cut, 1.0 = normal delivery).
     pub fn update(&mut self, rpm: f64, tps_pct: f64, speed_kph: f64, ect_celsius: f64) -> f64 {
+        if !rpm.is_finite()
+            || !tps_pct.is_finite()
+            || !speed_kph.is_finite()
+            || !ect_celsius.is_finite()
+        {
+            self.state = DfcoState::Disabled;
+            return 1.0;
+        }
+
         // Pre-requisite condition: engine must be warm
         if ect_celsius < self.min_ect_celsius {
             self.state = DfcoState::Disabled;
@@ -68,9 +77,9 @@ impl DfcoController {
                 }
             }
             DfcoState::SoftRecoveryRamp { ramp_step } => {
-                if ramp_step >= 5 {
+                if tps_pct > self.max_tps_enable_pct * 3.0 || ramp_step >= 5 {
                     self.state = DfcoState::Monitoring;
-                    1.0 // Fully recovered to normal fueling
+                    1.0 // Abort on throttle demand or complete normal-fueling recovery
                 } else {
                     self.state = DfcoState::SoftRecoveryRamp { ramp_step: ramp_step + 1 };
                     0.35 + (ramp_step as f64 * 0.15) // Smooth linear ramp: 35% -> 50% -> 65% -> 80% -> 95% -> 100%
@@ -144,9 +153,18 @@ impl HighwayLeanCruise {
         delta_tps_abs: f64, // rate of throttle pedal movement (%/s)
         dt_seconds: f64,
     ) -> (f64, f64) {
+        if !speed_kph.is_finite()
+            || !delta_tps_abs.is_finite()
+            || !dt_seconds.is_finite()
+            || dt_seconds < 0.0
+        {
+            self.steady_timer_seconds = 0.0;
+            return (1.0, 0.0);
+        }
+
         let is_steady = speed_kph >= self.min_speed_kph
             && current_gear >= self.min_gear
-            && delta_tps_abs < 2.0; // Driver holding steady throttle
+            && delta_tps_abs.abs() < 2.0; // Driver holding steady throttle
 
         if is_steady {
             self.steady_timer_seconds += dt_seconds;
@@ -193,13 +211,13 @@ impl IdleAirAnticipator {
     ) -> u16 {
         let mut steps = base_target_steps;
         if ac_clutch_engaged {
-            steps += self.ac_compressor_adder_steps;
+            steps = steps.saturating_add(self.ac_compressor_adder_steps);
         }
         if radiator_fan_active {
-            steps += self.radiator_fan_adder_steps;
+            steps = steps.saturating_add(self.radiator_fan_adder_steps);
         }
         if in_drive_gear {
-            steps += self.drive_gear_adder_steps;
+            steps = steps.saturating_add(self.drive_gear_adder_steps);
         }
         steps
     }
@@ -225,10 +243,22 @@ impl Default for PiecewiseMafLinearizer {
 impl PiecewiseMafLinearizer {
     /// Calculate air mass flow rate in grams per second (g/s) from raw sensor voltage.
     pub fn voltage_to_airflow_gps(&self, sensor_volts: f64) -> f64 {
-        let v = sensor_volts.clamp(self.voltage_breakpoints[0], self.voltage_breakpoints[self.voltage_breakpoints.len() - 1]);
+        let len = self.voltage_breakpoints.len();
+        if len == 0 || len != self.airflow_gps_values.len() || !sensor_volts.is_finite() {
+            return 0.0;
+        }
+        if len == 1 {
+            let f0 = self.airflow_gps_values[0];
+            return if f0.is_finite() { f0 } else { 0.0 };
+        }
+
+        let v = sensor_volts.clamp(
+            self.voltage_breakpoints[0],
+            self.voltage_breakpoints[len - 1],
+        );
 
         let mut idx = 0;
-        while idx < self.voltage_breakpoints.len() - 1 && self.voltage_breakpoints[idx + 1] < v {
+        while idx + 1 < len - 1 && self.voltage_breakpoints[idx + 1] < v {
             idx += 1;
         }
 
@@ -236,8 +266,15 @@ impl PiecewiseMafLinearizer {
         let v1 = self.voltage_breakpoints[idx + 1];
         let f0 = self.airflow_gps_values[idx];
         let f1 = self.airflow_gps_values[idx + 1];
+        if !v0.is_finite() || !v1.is_finite() || !f0.is_finite() || !f1.is_finite() {
+            return 0.0;
+        }
 
-        let ratio = if (v1 - v0).abs() < 1e-6 { 0.0 } else { (v - v0) / (v1 - v0) };
+        let ratio = if (v1 - v0).abs() < 1e-9 {
+            0.0
+        } else {
+            ((v - v0) / (v1 - v0)).clamp(0.0, 1.0)
+        };
         f0 + ratio * (f1 - f0)
     }
 }

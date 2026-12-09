@@ -191,15 +191,9 @@ fn parity_spatial_smooth_alpha_validation() {
 }
 
 #[test]
-fn parity_spatial_smooth_nan_alpha_produces_all_nan() {
-    // Source quirk: NaN fails both `<= 0.0` and `>= 1.0`, so validation passes
-    // and every cell becomes NaN. Preserved verbatim.
-    let got = spatial_smooth_2d(&spike(), f64::NAN).expect("NaN alpha is not rejected");
-    for row in &got {
-        for v in row {
-            assert!(v.is_nan(), "expected NaN, got {}", v);
-        }
-    }
+fn parity_spatial_smooth_rejects_nan_alpha() {
+    let err = spatial_smooth_2d(&spike(), f64::NAN).expect_err("NaN alpha must be rejected");
+    assert_eq!(err, SmoothError::InvalidAlpha);
 }
 
 // ---------------------------------------------------------------------------
@@ -442,4 +436,22 @@ fn smoothing_functions_are_deterministic() {
             "laplacian determinism",
         );
     }
+}
+
+#[test]
+fn safest_row_handles_zero_cols_and_skips_nan_row() {
+    let zero_cols = vec![vec![], vec![], vec![]];
+    assert!(find_safest_row_to_remove(&zero_cols, &[0.0, 1.0, 2.0]).is_err());
+
+    let with_nan = vec![
+        vec![10.0, 10.0],
+        vec![f64::NAN, 20.0],
+        vec![30.0, 30.0],
+        vec![40.0, 40.0],
+        vec![50.0, 50.0],
+    ];
+    // Candidate r=1 and r=2 both depend on NaN row 1, so only finite neighborhood r=3 qualifies.
+    let res = find_safest_row_to_remove(&with_nan, &[0.0, 1.0, 2.0, 3.0, 4.0]).expect("valid row 3");
+    assert_eq!(res.best_row_index, 3);
+    assert!(res.min_max_error.is_finite());
 }

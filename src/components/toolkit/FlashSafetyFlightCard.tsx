@@ -21,6 +21,7 @@ import {
   type HardwareTargetCapability,
   type HardwareVerificationTier,
 } from '../../lib/flashBridge';
+import { downloadTextFile } from '../../lib/exportHelpers';
 
 function tierBadgeClass(tier: HardwareVerificationTier): string {
   switch (tier) {
@@ -44,16 +45,6 @@ function tierLabel(tier: HardwareVerificationTier): string {
     default:
       return 'Experimental (Untested)';
   }
-}
-
-function downloadTextFile(filename: string, content: string, mime = 'text/plain;charset=utf-8') {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
 }
 
 export interface FlashSafetyFlightCardProps {
@@ -116,7 +107,7 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
     try {
       const asc = await bridgeExportBusFlightLogAsc();
       if (!asc) return;
-      downloadTextFile(`kivituner-bus-trace-${Date.now()}.asc`, asc);
+      downloadTextFile(asc, `kivituner-bus-trace-${Date.now()}.asc`);
       onLog?.('ok', `Exported ${frames.length} bus trace records as CAN .ASC.`);
     } catch (err) {
       onLog?.('error', err instanceof Error ? err.message : String(err));
@@ -128,8 +119,8 @@ export const FlashSafetyFlightCard: React.FC<FlashSafetyFlightCardProps> = ({ on
       const jsonl = await bridgeExportBusFlightLogJsonl();
       if (!jsonl) return;
       downloadTextFile(
-        `kivituner-bus-trace-${Date.now()}.jsonl`,
         jsonl,
+        `kivituner-bus-trace-${Date.now()}.jsonl`,
         'application/x-ndjson;charset=utf-8'
       );
       onLog?.('ok', `Exported ${frames.length} bus trace records as JSONL.`);

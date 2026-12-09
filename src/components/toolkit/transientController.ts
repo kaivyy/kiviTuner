@@ -83,6 +83,12 @@ export async function runTransient(
   if (input.mafVolts < 0) {
     return { kind: 'error', message: 'MAF voltage cannot be negative.' };
   }
+  if (input.ectC <= -273.15) {
+    return { kind: 'error', message: 'ECT must be above absolute zero (-273.15 °C).' };
+  }
+  if (input.targetIdleRpm < 0) {
+    return { kind: 'error', message: 'Target idle RPM cannot be negative.' };
+  }
   return wrapToolkitCall(() =>
     bridgeComputeTransient(
       input.rpm,
@@ -121,6 +127,9 @@ export async function runInjectorRescale(
   }
   if (input.flowNewCc <= 0) {
     return { kind: 'error', message: 'New injector flow must be greater than zero.' };
+  }
+  if (input.deadOldMs < 0 || input.deadNewMs < 0) {
+    return { kind: 'error', message: 'Injector dead times cannot be negative.' };
   }
   return wrapToolkitCall(() =>
     bridgeRescaleInjector(
@@ -169,6 +178,17 @@ export async function runAxisResample(
     for (const value of axis) {
       const err = requireFinite(name, value);
       if (err) return { kind: 'error', message: err };
+    }
+  }
+  if (oldAxis.length > 1) {
+    let weaklyAsc = true;
+    let weaklyDesc = true;
+    for (let i = 1; i < oldAxis.length; i++) {
+      if (oldAxis[i] < oldAxis[i - 1]) weaklyAsc = false;
+      if (oldAxis[i] > oldAxis[i - 1]) weaklyDesc = false;
+    }
+    if (!weaklyAsc && !weaklyDesc) {
+      return { kind: 'error', message: 'The old axis must be monotonically ordered.' };
     }
   }
   return wrapToolkitCall(() => bridgeResampleAxis(oldAxis, oldValues, newAxis));

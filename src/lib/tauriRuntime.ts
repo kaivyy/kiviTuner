@@ -1,5 +1,7 @@
 import { isTauri } from '@tauri-apps/api/core';
 
+export const APP_VERSION = '0.1.14';
+
 /**
  * Checks whether the application is running inside a Tauri desktop container
  * without importing heavy domain/math modules into leaf UI or popup bundles.

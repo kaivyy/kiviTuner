@@ -630,9 +630,12 @@ pub fn restore_savepoint_inner(
         sp.restore_savepoint(id)?
     };
     let hashes = kivi_core::hash::compute_hashes(&bytes);
-    let mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
+    let mut mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
     {
         let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+        if let Some(base) = mem_guard.as_ref().and_then(|m| m.base_address()) {
+            mem.set_base_address(Some(base));
+        }
         let mut maps_guard = lock_or_err(&state.maps, "maps")?;
         let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
         let mut undo_guard = lock_or_err(&state.undo, "undo")?;

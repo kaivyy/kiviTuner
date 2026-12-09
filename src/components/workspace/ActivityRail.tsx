@@ -14,6 +14,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { KiviTheme } from '../../stores/useThemeStore';
+import { formatShortcutCombo } from '../../lib/keyboardPlatform';
 import {
   resolveActiveRailItem,
   type ActivityRailItemId,
@@ -240,7 +241,7 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
 
         <RailButton
           itemId="workbench"
-          label="Calibration Workbench (Ctrl+Shift+W)"
+          label={`Calibration Workbench (${formatShortcutCombo('Ctrl+Shift+W')})`}
           active={resolvedActive === 'workbench'}
           onClick={onOpenWorkbench}
         >
@@ -271,7 +272,7 @@ export const ActivityRail: React.FC<ActivityRailProps> = ({
 
         <RailButton
           itemId="palette"
-          label="Command Palette (Ctrl+K)"
+          label={`Command Palette (${formatShortcutCombo('Ctrl+K')})`}
           active={resolvedActive === 'palette'}
           onClick={onOpenCommandPalette}
         >

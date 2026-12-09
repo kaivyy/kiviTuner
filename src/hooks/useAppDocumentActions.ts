@@ -7,6 +7,7 @@ import type {
 } from '../components/editor';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import type { RightDockPanel } from '../components/workspace/rightDockModel';
+import { formatShortcutCombo } from '../lib/keyboardPlatform';
 import {
   bridgeSaveBinFile,
   type RomDocumentSummary,
@@ -46,6 +47,7 @@ import {
 import { useAppScannerActions } from './useAppScannerActions';
 import type { XdfChecksumDef } from '../lib/xdfParser';
 import { hydrateMapsAxesFromRom } from '../lib/xdfParser';
+import { flushWriteQueue } from '../stores/mapStoreState';
 import { useMapStore, type MapStoreState, type RecentRomEntry } from '../stores/useMapStore';
 import { useTelemetryStore, type TelemetryState } from '../stores/useTelemetryStore';
 import {
@@ -624,6 +626,7 @@ export function useAppDocumentActions({
       assessmentOverride?: ExportChecksumAssessment,
       opts?: { createBackup?: boolean }
     ) => {
+      await flushWriteQueue();
       const st = useMapStore.getState();
       const activeDoc = st.romDocuments.find((d) => d.id === st.activeDocId);
       if (isDesktopApp() && !forcePicker && activeDoc?.file_path) {
@@ -1013,7 +1016,7 @@ export function useAppDocumentActions({
         notify(`Re-opened ${rec.label}`);
         return;
       }
-      notify(`Select "${rec.label}" again via Open ROM (Ctrl+O) in Web mode.`);
+      notify(`Select "${rec.label}" again via Open ROM (${formatShortcutCombo('Ctrl+O')}) in Web mode.`);
       binFileInputRef.current?.click();
     },
     [recentRoms, romDocuments, switchRomDocument, openRomDocumentFile, handleOpenWaveformTab, notify]

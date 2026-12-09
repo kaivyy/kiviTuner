@@ -6,7 +6,7 @@
  */
 
 import { invoke } from '@tauri-apps/api/core';
-import { isDesktopApp } from './tauriBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 import { isMissingTauriHandlerError } from './bridge/romBridge.ts';
 import {
   type ClassificationStatus,

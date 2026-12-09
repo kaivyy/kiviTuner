@@ -242,7 +242,7 @@ fn external_corpus_stage9_performance_and_memory_benchmark() {
             address: 0,
             data: bytes.clone(),
         }];
-        let hex_out = export_intel_hex(&seg, None, 16);
+        let hex_out = export_intel_hex(&seg, None, 16).expect("ihex export");
         assert!(!hex_out.is_empty());
         if bytes.len() >= 2 && bytes.len().is_multiple_of(2) {
             let _ = swap_16bit_words(&bytes);

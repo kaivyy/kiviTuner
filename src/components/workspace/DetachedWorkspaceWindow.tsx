@@ -11,7 +11,8 @@ import {
 import type { MapDef } from '../../types/kivi';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../stores/useWorkspaceTabsStore';
 import { FloatingWindow } from '../layout/FloatingWindow';
-import { isDesktopApp, type DetectedMapCandidate, type DiffRegion } from '../../lib/tauriBridge';
+import type { DetectedMapCandidate, DiffRegion } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { popOutWorkspaceTab } from '../layout/toolWindowRegistry';
 import type {
   CellDisplayMode,

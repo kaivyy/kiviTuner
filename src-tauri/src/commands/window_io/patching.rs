@@ -1,7 +1,7 @@
 use super::types::{ByteWriteInput, CellWriteInput, PatchCommitOutcome};
 use crate::commands::rom::{
-    base_offset_from_xdf, plan_cell_write_with_context, resolve_authoritative_map_for_mutation,
-    rollback_mem_patches,
+    plan_cell_write_with_context, resolve_authoritative_map_for_mutation, rollback_mem_patches,
+    xdf_base_offset,
 };
 use crate::commands::AppState;
 use kivi_core::undo_history::BytePatch;
@@ -18,7 +18,8 @@ pub fn patch_map_cells_inner(
     crate::commands::rom::ensure_writable_map(map_def)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
-    let base_offset = base_offset_from_xdf(state)?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let base_offset = xdf_base_offset(xdf_defs_guard.as_ref());
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -80,7 +81,7 @@ pub fn patch_map_cells_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))
@@ -93,6 +94,7 @@ pub fn patch_rom_bytes_inner(
 ) -> Result<PatchCommitOutcome, String> {
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -148,7 +150,7 @@ pub fn patch_rom_bytes_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))
@@ -165,6 +167,7 @@ pub fn patch_map_raw_cells_inner(
     crate::commands::rom::ensure_writable_map(map_def)?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
@@ -230,7 +233,7 @@ pub fn patch_map_raw_cells_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))
@@ -251,6 +254,7 @@ pub fn revert_map_cells_to_original_inner(
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
     let orig_guard = crate::commands::lock_or_err(&state.original_memory, "original_memory")?;
     let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
 
     let mem = mem_guard
@@ -353,7 +357,7 @@ pub fn revert_map_cells_to_original_inner(
         tx_label,
         mem,
         &mut maps_guard,
-        None,
+        xdf_defs_guard.as_mut(),
         &mut undo_guard,
         state,
     ))

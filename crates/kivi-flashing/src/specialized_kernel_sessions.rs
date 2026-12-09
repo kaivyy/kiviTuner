@@ -259,6 +259,16 @@ impl KernelSession for HondaKLineKernelSession {
                 "read length {length} exceeds maximum binary bound"
             )));
         }
+        if length > 0 {
+            let last_addr = (address as usize)
+                .checked_add(length - 1)
+                .ok_or_else(|| KernelError::Protocol("read address overflow".to_string()))?;
+            if last_addr > 0x00FF_FFFF {
+                return Err(KernelError::Protocol(format!(
+                    "Honda K-Line 24-bit read range 0x{address:08X}+{length} exceeds 0x00FFFFFF"
+                )));
+            }
+        }
         let mut out = Vec::with_capacity(length);
         let mut offset = 0usize;
         while offset < length {
@@ -299,6 +309,17 @@ impl KernelSession for HondaKLineKernelSession {
     fn write_range(&mut self, address: u32, data: &[u8]) -> Result<(), KernelError> {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
+        }
+        if !data.is_empty() {
+            let last_addr = (address as usize)
+                .checked_add(data.len() - 1)
+                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
+            if last_addr > 0x00FF_FFFF {
+                return Err(KernelError::Protocol(format!(
+                    "Honda K-Line 24-bit write range 0x{address:08X}+{} exceeds 0x00FFFFFF",
+                    data.len()
+                )));
+            }
         }
         for (idx, chunk) in data.chunks(128).enumerate() {
             let delta = idx
@@ -686,6 +707,17 @@ impl KernelSession for RamKernelHardwareSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
+        if !data.is_empty() {
+            let last_addr = (address as usize)
+                .checked_add(data.len() - 1)
+                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
+            if last_addr > 0x00FF_FFFF {
+                return Err(KernelError::Protocol(format!(
+                    "Honda K-Line 24-bit write range 0x{address:08X}+{} exceeds 0x00FFFFFF",
+                    data.len()
+                )));
+            }
+        }
         for (idx, chunk) in data.chunks(256).enumerate() {
             let off = idx
                 .checked_mul(256)
@@ -932,6 +964,10 @@ mod tests {
         sess.start(KernelOperation::Write).unwrap();
         assert_eq!(sess.honda.current_baud, 62_500);
         sess.erase_range(0, 4).unwrap();
+        let over_24_read = sess.read_memory_block(0x0100_0000, 4);
+        assert!(matches!(over_24_read, Err(KernelError::Protocol(_))));
+        let over_24_write = sess.write_range(0x0100_0000, &[0xAA; 4]);
+        assert!(matches!(over_24_write, Err(KernelError::Protocol(_))));
         sess.cleanup().unwrap();
         assert!(!sess.honda.is_fast_baud_active);
         assert_eq!(sess.honda.current_baud, 10_400);

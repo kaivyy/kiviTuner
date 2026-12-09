@@ -399,19 +399,35 @@ export const ScalarFlagEditor: React.FC<ScalarFlagEditorProps> = ({
     if (lookupOnlyLocked) return;
     const clean = rawHexDraft.trim().replace(/^0x/i, '');
     if (!/^[0-9a-fA-F]+$/.test(clean)) return;
-    const parsedInt = Number.parseInt(clean, 16);
-    if (!Number.isFinite(parsedInt)) return;
+    const hexBig = BigInt(`0x${clean}`);
+    const bits = mapDef.dtype === 'f32' ? 32 : flagWidth;
+    const maxUint = (1n << BigInt(bits)) - 1n;
+    if (hexBig > maxUint) {
+      const seq = ++writeOpSeqRef.current;
+      errorContextRef.current = {
+        romRevision,
+        mapsRevision,
+        draft: authoritativeDraft,
+        rawHex: authoritativeRawHex,
+        definitionKey,
+        pendingSync: pendingValueSync,
+      };
+      setWriteErrorState({
+        seq,
+        message: `Raw hex 0x${clean.toUpperCase()} exceeds ${bits}-bit ${mapDef.dtype.toUpperCase()} width (max 0x${maxUint.toString(16).toUpperCase()}).`,
+      });
+      return;
+    }
     if (mapDef.dtype === 'f32') {
       const buf = new ArrayBuffer(4);
       const dv = new DataView(buf);
-      dv.setUint32(0, parsedInt >>> 0, false);
+      dv.setUint32(0, Number(hexBig), false);
       const fVal = dv.getFloat32(0, false);
       if (Number.isFinite(fVal)) commitRawOrScaled(fVal);
       return;
     }
-    const uBig = BigInt.asUintN(flagWidth, BigInt(parsedInt >>> 0));
     const isSigned = mapDef.dtype.startsWith('i');
-    const signedVal = isSigned ? Number(BigInt.asIntN(flagWidth, uBig)) : Number(uBig);
+    const signedVal = isSigned ? Number(BigInt.asIntN(bits, hexBig)) : Number(hexBig);
     commitRawOrScaled(signedVal);
   };
 

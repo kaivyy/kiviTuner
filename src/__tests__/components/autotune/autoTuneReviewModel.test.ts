@@ -297,3 +297,72 @@ test('autoTuneReviewModel: 10. buildAutoTuneCommitEdits builds verified batch an
   assert.strictEqual(useMapStore.getState().romData![0x1000 + 1 * 4 + 2], 86);
   assert.strictEqual(useMapStore.getState().romData![0x1000], 0);
 });
+
+test('autoTuneReviewModel: 11. Invalid and HighVariance badges and summary stats dedup/blocked map', () => {
+  const map = createTestMap();
+  const invalidRec = createCellRec({ row: 0, col: 0, proposed_value: Number.NaN });
+  const invalidRow = formatCellRecommendationRow({
+    rec: invalidRec,
+    mapDef: map,
+    config: DEFAULT_AUTOTUNE_CONFIG,
+    isSelected: false,
+  });
+  assert.strictEqual(invalidRow.statusBadge.status, 'Invalid');
+  assert.strictEqual(invalidRow.canSelect, false);
+
+  const clampedHighVar = createCellRec({
+    row: 0,
+    col: 1,
+    status: 'HighVarianceWarning',
+    is_clamped: true,
+    delta_percentage: 12.0,
+    std_dev_afr: 2.5,
+  });
+  const hvRow = formatCellRecommendationRow({
+    rec: clampedHighVar,
+    mapDef: map,
+    config: DEFAULT_AUTOTUNE_CONFIG,
+    isSelected: true,
+  });
+  assert.strictEqual(hvRow.statusBadge.status, 'HighVariance');
+
+  const readyRec = createCellRec({ row: 1, col: 2, delta_percentage: 8.0 });
+  const report = {
+    table_id: map.id,
+    total_frames_scanned: 20,
+    eligible_frames_used: 20,
+    cells: [readyRec, invalidRec],
+    rejections: {
+      rejected_stale: 0,
+      rejected_fault: 0,
+      rejected_out_of_bounds: 0,
+      rejected_cold_engine: 0,
+      rejected_fuel_cut: 0,
+      rejected_transient_throttle: 0,
+      rejected_sensor_out_of_range: 0,
+      rejected_non_finite: 0,
+    },
+    blocker_reason: null,
+  };
+  const dedupSummary = getReviewSummaryStats({
+    report,
+    mapDef: map,
+    selectedCoords: [
+      { row: 1, col: 2 },
+      { row: 1, col: 2 },
+      { row: 0, col: 0 }, // ineligible NaN cell must be excluded
+    ],
+    config: DEFAULT_AUTOTUNE_CONFIG,
+  });
+  assert.strictEqual(dedupSummary.selectedCount, 1);
+
+  const blockedSummary = getReviewSummaryStats({
+    report,
+    mapDef: createTestMap('Ignition'),
+    selectedCoords: [{ row: 1, col: 2 }],
+    config: DEFAULT_AUTOTUNE_CONFIG,
+  });
+  assert.strictEqual(blockedSummary.eligibleCount, 0);
+  assert.strictEqual(blockedSummary.selectedCount, 0);
+  assert.strictEqual(blockedSummary.expectedDeltaRangeStr, '--');
+});

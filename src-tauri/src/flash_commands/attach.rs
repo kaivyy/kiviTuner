@@ -69,6 +69,12 @@ fn attach_real_device(
     protocol: ProtocolId,
     baud_rate: u32,
 ) -> Result<(), String> {
+    if state.is_flash_in_progress() {
+        return Err(
+            "Cannot attach or switch flash transport while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     let mut device: Box<dyn Device + Send> =
         Box::new(RecordingDevice::new(device, state.flight_recorder()));
     if let Err(first_err) = try_open_and_connect(&mut *device, choice, protocol, baud_rate) {
@@ -134,6 +140,12 @@ pub fn configure_flash_session_inner(
     flash_state: &FlashEngineState,
     app_state: Option<&AppState>,
 ) -> Result<(), String> {
+    if flash_state.is_flash_in_progress() {
+        return Err(
+            "Cannot reconfigure flash session while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     let shindengen_rom = if let Some(app) = app_state {
         if matches!(protocol, SessionProtocolChoice::HondaShindengenKLine { .. }) {
             let guard = lock_or_err(&app.memory, "memory")?;
@@ -429,6 +441,12 @@ pub fn reconfigure_transport_protocol_inner(
     kline_no_checksum: Option<bool>,
     state: &FlashEngineState,
 ) -> Result<(), String> {
+    if state.is_flash_in_progress() {
+        return Err(
+            "Cannot reconfigure transport protocol while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     let proto = parse_protocol_name(protocol)?;
     let mut guard = lock_or_err(&state.session, "flash_session")?;
     let default_tx = guard.effective_tx_can_id();

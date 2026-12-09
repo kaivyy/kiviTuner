@@ -11,7 +11,7 @@ import {
   registerWorkspaceSessionSnapshotProvider,
   saveLocalRecentRoms,
 } from '../lib/bridge/sessionHistoryBridge';
-import { isDesktopApp } from '../lib/tauriBridge';
+import { isDesktopApp } from '../lib/tauriRuntime';
 import { getStandaloneTabParams, getStandaloneWindowId } from '../lib/windowControlsBridge';
 import { subscribeWorkspaceSyncEvents } from '../lib/workspaceSyncBridge';
 import { rt, saveDesktopDocMeta } from '../stores/mapStoreState';

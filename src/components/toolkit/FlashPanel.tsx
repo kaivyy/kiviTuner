@@ -76,7 +76,7 @@ import {
   bridgeListMotoEcuProfiles,
   type MotoEcuProfile,
 } from '../../lib/bridge/ecuToolsBridge';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { useMapStore } from '../../stores/useMapStore';
 import { FlashActivityLog } from './FlashActivityLog';
 import {
@@ -121,6 +121,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
 }) => {
   const romLoaded = useMapStore((s) => s.romLoaded);
   const romSize = useMapStore((s) => s.romSize);
+  const activeDocId = useMapStore((s) => s.activeDocId);
+  const romRevision = useMapStore((s) => s.romRevision);
+  const hashes = useMapStore((s) => s.hashes);
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
   const hasRom = romLoaded || rom !== null;
   const activeRomBytes = rom?.length ?? romSize;
@@ -148,6 +151,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   const busyRef = useRef(false);
   const boundarySeqRef = useRef(0);
   const milestoneRef = useRef<ProgressMilestoneState>({ lastStage: '', lastBucket: -1 });
+  const prevDocRevRef = useRef(`${activeDocId ?? ''}|${romRevision}`);
 
   const [doipHost, setDoipHost] = useState('192.168.0.10:13400');
   const [canIface, setCanIface] = useState('can0');
@@ -390,6 +394,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
   });
 
   const handleConfigureSession = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot reconfigure flash session while an ECU operation is in progress.');
+      return;
+    }
     const choice: SessionProtocolChoice =
       protocolKind === 'honda_keihin_k_line'
         ? { kind: 'honda_keihin_k_line', fast_baud: klineFastBaud }
@@ -630,7 +638,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       const err = await bridgeConfirmFlashSafetyContext({
         isKnownEcu: known,
         stockWrittenFirst: stock,
-        expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
+        expectedRomSize: selectedMotoProfile?.rom_size_bytes ?? null,
         checksumCorrectionEnabled: checksum,
         allowUnreadableVoltage: extendedSafety.allowUnreadableVoltage,
         allowUnrecognizedChecksum: extendedSafety.allowUnrecognizedChecksum,
@@ -681,7 +689,15 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       pushLog('error', 'Blocked: disconnect Virtual Bench Simulator before physical ECU flash.');
       return;
     }
-    if (!hasRom || busyRef.current || writeBoundaryError || !safetyKnownEcu || !safetyStockBackup) {
+    if (
+      !hasRom ||
+      busyRef.current ||
+      writeBoundaryError ||
+      !safetyKnownEcu ||
+      !safetyStockBackup ||
+      confirmText.trim() !== CONFIRM_WORD ||
+      !transportCanFlash(transport)
+    ) {
       return;
     }
     busyRef.current = true;
@@ -698,7 +714,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         const safetyErr = await bridgeConfirmFlashSafetyContext({
           isKnownEcu: safetyKnownEcu,
           stockWrittenFirst: safetyStockBackup,
-          expectedRomSize: activeRomBytes > 0 ? activeRomBytes : null,
+          expectedRomSize: selectedMotoProfile?.rom_size_bytes ?? null,
           checksumCorrectionEnabled: safetyChecksumEnabled,
           allowUnreadableVoltage: extendedSafety.allowUnreadableVoltage,
           allowUnrecognizedChecksum: extendedSafety.allowUnrecognizedChecksum,
@@ -727,7 +743,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
         const outcome = await bridgeFlashEcuWorkspaceStream(
           address,
           block,
-          recordStreamProgress
+          recordStreamProgress,
+          activeDocId,
+          hashes?.sha256 ?? null
         );
         if (outcome) {
           setFlashState({ kind: 'ok', data: outcome });
@@ -784,6 +802,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     startAddr,
     blockSize,
     activeRomBytes,
+    activeDocId,
+    hashes?.sha256,
+    confirmText,
+    transport,
     rom,
     romLoaded,
     romSize,
@@ -791,6 +813,27 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     pushLog,
     recordStreamProgress,
   ]);
+
+  useEffect(() => {
+    const key = `${activeDocId ?? ''}|${romRevision}`;
+    if (key !== prevDocRevRef.current) {
+      prevDocRevRef.current = key;
+      setConfirmText('');
+      setSafetyKnownEcu(false);
+      setSafetyStockBackup(false);
+    }
+  }, [activeDocId, romRevision]);
+
+  const handleCloseSafe = useCallback(() => {
+    if (busyRef.current) {
+      pushLog(
+        'warn',
+        'Blocked closing ECU Read & Flash while a hardware operation is still in progress.'
+      );
+      return;
+    }
+    onClose();
+  }, [onClose, pushLog]);
 
   const telemetryConnectionState = useTelemetryStore((s) => s.connectionState);
   const telemetrySource = useTelemetryStore((s) => s.telemetrySource);
@@ -818,6 +861,10 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
       ? parsedStart + parsedLen - 1
       : null;
 
+  const flashEndValid =
+    activeRomBytes <= 0 ||
+    (Number.isInteger(parsedStart) && parsedStart + activeRomBytes - 1 <= 0xffffffff);
+
   const canFlash =
     !isBusy &&
     !isSimulatorBlocked &&
@@ -830,6 +877,9 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     confirmText.trim() === CONFIRM_WORD &&
     Number.isInteger(parsedStart) &&
     parsedStart >= 0 &&
+    parsedStart <= 0xffffffff &&
+    (computedEnd === null || computedEnd <= 0xffffffff) &&
+    flashEndValid &&
     Number.isInteger(parsedBlock) &&
     parsedBlock > 0 &&
     writeBoundaryError === null;
@@ -838,7 +888,7 @@ export const FlashPanel: React.FC<FlashPanelProps> = ({
     <FloatingWindow
       windowId="flash"
       isOpen={isOpen}
-      onClose={onClose}
+      onClose={handleCloseSafe}
       title="ECU Read & Flash"
       titleId="flash-panel-title"
       badge="hardware path"

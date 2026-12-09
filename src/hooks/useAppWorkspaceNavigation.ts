@@ -3,7 +3,8 @@ import { openToolOrFloating } from '../components/layout/toolWindowRegistry';
 import { requestRestoreFloatingWindow } from '../components/layout/floatingWindowModel';
 import type { ActivityRailItemId } from '../components/workspace/activityRailModel';
 import { toggleRightDockPanel, type RightDockPanel } from '../components/workspace/rightDockModel';
-import { isDesktopApp, type DiffRegion } from '../lib/tauriBridge';
+import type { DiffRegion } from '../lib/tauriBridge';
+import { isDesktopApp } from '../lib/tauriRuntime';
 import {
   WORKSPACE_SYNC_SENDER_ID,
   emitWorkspaceSyncEvent,

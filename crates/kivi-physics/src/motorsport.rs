@@ -50,30 +50,40 @@ impl Default for GearRatioEstimator {
 }
 
 impl GearRatioEstimator {
-    /// Detect currently engaged gear based on vehicle speed (km/h) and engine RPM.
+    /// Detect currently engaged gear based on minimum ratio error within `tolerance_pct`.
     pub fn detect_gear(&self, vehicle_speed_kph: f64, engine_rpm: f64) -> TransmissionGear {
-        if vehicle_speed_kph < 3.0 || engine_rpm < 500.0 {
+        if !vehicle_speed_kph.is_finite()
+            || !engine_rpm.is_finite()
+            || vehicle_speed_kph < 3.0
+            || engine_rpm < 500.0
+        {
             return TransmissionGear::Neutral;
         }
 
         let ratio = engine_rpm / vehicle_speed_kph;
+        let mut best_match: Option<(usize, f64)> = None;
 
         for (idx, &nominal) in self.gear_ratios.iter().enumerate() {
+            if !nominal.is_finite() || nominal <= 0.0 {
+                continue;
+            }
             let error_pct = ((ratio - nominal) / nominal).abs() * 100.0;
-            if error_pct <= self.tolerance_pct {
-                return match idx {
-                    0 => TransmissionGear::Gear1,
-                    1 => TransmissionGear::Gear2,
-                    2 => TransmissionGear::Gear3,
-                    3 => TransmissionGear::Gear4,
-                    4 => TransmissionGear::Gear5,
-                    5 => TransmissionGear::Gear6,
-                    _ => TransmissionGear::Neutral,
-                };
+            if error_pct <= self.tolerance_pct
+                && best_match.is_none_or(|(_, best_err)| error_pct < best_err)
+            {
+                best_match = Some((idx, error_pct));
             }
         }
 
-        TransmissionGear::Neutral
+        match best_match.map(|(idx, _)| idx) {
+            Some(0) => TransmissionGear::Gear1,
+            Some(1) => TransmissionGear::Gear2,
+            Some(2) => TransmissionGear::Gear3,
+            Some(3) => TransmissionGear::Gear4,
+            Some(4) => TransmissionGear::Gear5,
+            Some(5) => TransmissionGear::Gear6,
+            _ => TransmissionGear::Neutral,
+        }
     }
 }
 
@@ -133,7 +143,10 @@ impl FlatShiftAndRollingAntilagController {
         current_rpm: f64,
         shift_rpm_trigger: f64,
     ) -> (bool, f64) {
-        if clutch_switch_pressed && tps_pct > 85.0 && current_rpm >= (shift_rpm_trigger - 500.0) {
+        if clutch_switch_pressed
+            && tps_pct > 85.0
+            && current_rpm >= (shift_rpm_trigger - self.nls_hold_rpm_offset)
+        {
             // NLS Engaged: Cut ignition and retard spark to hold RPM and spool turbo!
             (true, self.nls_spark_retard_deg)
         } else {
@@ -238,7 +251,8 @@ pub struct PopcornBurbleController {
     pub min_rpm: f64,
     pub max_rpm: f64,
     pub max_tps_threshold: f64,
-    pub spark_retard_atdc: f64, // Typically -10.0° to -25.0° (ATDC)
+    /// Target spark timing in BTDC coordinates (negative value = degrees ATDC retard, e.g. -15.0° BTDC = 15° ATDC).
+    pub spark_retard_atdc: f64,
     pub dfco_delay_ms: u32,     // Window duration (e.g. 1500 ms)
     pub max_safe_egt_celsius: f64, // Thermal protection clamp (e.g. 900°C)
     pub is_enabled: bool,
@@ -268,7 +282,11 @@ impl PopcornBurbleController {
         current_egt_celsius: f64,
         coast_elapsed_ms: u32,
     ) -> Option<(f64, bool)> {
-        if !self.is_enabled {
+        if !self.is_enabled
+            || !tps_pct.is_finite()
+            || !rpm.is_finite()
+            || !current_egt_celsius.is_finite()
+        {
             return None;
         }
 

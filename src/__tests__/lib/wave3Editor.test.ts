@@ -4,10 +4,12 @@ import {
   catmullRomCubic1D,
   flipSelectionHorizontal,
   flipSelectionVertical,
+  interpolate2D,
   interpolateMatrixRegionTs,
   mirrorSelectionLeftToRight,
   resample1D,
   resampleMatrixAlongAxis,
+  scaleSelection,
   transposeSelectionSquare,
 } from '../../lib/interpolation.ts';
 import { readAxisValuesFromRom, writeAxisAndResampleToRom } from '../../lib/matrixRom.ts';
@@ -103,9 +105,9 @@ test('interpolateMatrixRegionTs supports Linear, CubicCatmullRom, and rejects fu
     { mode: 'CubicCatmullRom', axes: 'AllFourSides', allow_extrapolation: true, fallback_all_sides: true }
   );
   assert.equal(cubic.applied_mode, 'CubicCatmullRom');
-  const expectedCubic =
-    0.5 * (catmullRomCubic1D(31, 32, 35, 36, 1 / 3) + catmullRomCubic1D(13, 23, 53, 63, 1 / 3));
-  assert.ok(Math.abs(cubic.matrix[2][2] - expectedCubic) < 1e-9);
+  // Non-uniform Barry-Goldman Catmull-Rom + Bilinear Coons patch reproduces a linear plane exactly.
+  assert.ok(Math.abs(cubic.matrix[2][2] - 33) < 1e-9);
+  assert.ok(Math.abs(cubic.matrix[3][3] - 44) < 1e-9);
 
   assert.throws(
     () =>
@@ -147,4 +149,15 @@ test('computeVertexDragDelta maps upward mouse drag to positive Z delta across i
   const topCam: CameraState = { yaw: 0, pitch: Math.PI / 2, scale: 20, panX: 0, panY: 0 };
   const dTop = computeVertexDragDelta(-20, topCam, 0.5, false);
   assert.ok(Number.isFinite(dTop) && dTop > 0);
+});
+
+test('selection ops handle out-of-range bounds safely and preserve tiny float magnitudes', () => {
+  const m = [
+    [1, 2],
+    [3, 4],
+  ];
+  assert.deepEqual(interpolate2D(m, 100, 200, 100, 200), m);
+  assert.deepEqual(interpolate2D(m, -5, -1, -5, -1), m);
+  const tiny = scaleSelection([[1e-8]], 0, 0, 0, 0, 10);
+  assert.ok(Math.abs(tiny[0][0] - 1.1e-8) < 1e-18, `expected 1.1e-8, got ${tiny[0][0]}`);
 });

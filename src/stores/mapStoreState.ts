@@ -21,7 +21,8 @@ import type {
   XdfIncludeDef,
   XdfMergeDef,
 } from '../types/kivi.ts';
-import { isDesktopApp, bridgeReconcileWorkspaceMaps } from '../lib/tauriBridge.ts';
+import { bridgeReconcileWorkspaceMaps } from '../lib/tauriBridge.ts';
+import { isDesktopApp } from '../lib/tauriRuntime.ts';
 import { tableByteSpan, type ReconcileSourceMetaInput } from '../lib/workspaceReconcileLocal.ts';
 import { effectiveAxisProvenance, normalizeUniqueId } from '../lib/xdf/xdfHelpers.ts';
 import {
@@ -502,10 +503,6 @@ export function assertWritableMap(mapDef: MapDef): void {
   }
 }
 
-export function normalizeUid(id: string | null | undefined): string {
-  return normalizeUniqueId(id ?? '');
-}
-
 export function collectSyncTargets(
   coupledLinks: CoupledLink[],
   syncGroups: SyncGroupDef[],
@@ -637,6 +634,15 @@ export function enqueueWrite<T>(fn: () => Promise<T>): Promise<T> {
   const next = writeQueue.then(fn, fn);
   writeQueue = next.catch(() => undefined);
   return next;
+}
+
+/** Resolves once all currently queued ROM/map writes (including chained tail writes) have settled. */
+export async function flushWriteQueue(): Promise<void> {
+  let settled: Promise<unknown>;
+  do {
+    settled = writeQueue;
+    await settled;
+  } while (writeQueue !== settled);
 }
 
 export function enqueueMapSync(targetDocSeq: number, targetDefSeq: number, maps: MapDef[]): void {
@@ -890,22 +896,6 @@ export function syncBrowserDocSlot(
   return slot;
 }
 
-export function mergeMapsById(existing: MapDef[], incoming: MapDef[]): MapDef[] {
-  const byId = new Map<string, number>();
-  const merged = [...existing];
-  merged.forEach((m, idx) => byId.set(m.id, idx));
-  for (const map of incoming) {
-    const idx = byId.get(map.id);
-    if (idx !== undefined) {
-      merged[idx] = map;
-    } else {
-      byId.set(map.id, merged.length);
-      merged.push(map);
-    }
-  }
-  return merged;
-}
-
 /**
  * Replaces loaded definition maps while keeping Blind Scan and Custom user maps
  * so importing an XDF never discards discovered tables in Map Explorer.
@@ -1063,12 +1053,6 @@ export interface MapStoreState extends XdfExtendedDocMeta {
   deleteMapDef: (mapId: string) => void;
   clearMapsBySource: (source: Exclude<MapSourceFilter, 'all'>) => void;
   selectMap: (id: string | null) => void;
-  setRomLoaded: (
-    loaded: boolean,
-    size?: number,
-    hashes?: BinaryHashes | null,
-    data?: Uint8Array | null
-  ) => void;
   setActiveMatrix: (matrix: number[][] | null) => void;
   setBaseMatrix: (matrix: number[][] | null) => void;
   updateCell: (row: number, col: number, value: number) => void;

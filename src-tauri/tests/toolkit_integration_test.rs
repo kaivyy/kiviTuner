@@ -33,7 +33,15 @@ fn fuel_pulse_returns_the_expected_decomposition() {
         (r.gross_ms - (r.effective_ms + r.dead_time_ms)).abs() < 1e-9,
         "gross must equal effective + dead time"
     );
-    assert!((r.stoich_afr - 14.13).abs() < 1e-9, "E10 stoich is 14.13");
+    assert!((r.stoich_afr - 14.09).abs() < 1e-9, "E10 stoich is 14.09");
+
+    let mut bad_rail = pulse_req();
+    bad_rail.rail_diff_kpa = 0.0;
+    assert!(compute_fuel_pulse_inner(&bad_rail).is_err());
+
+    let mut bad_dt = pulse_req();
+    bad_dt.cycle_dt_sec = 0.0;
+    assert!(compute_fuel_pulse_inner(&bad_dt).is_err());
 }
 
 #[test]
@@ -86,6 +94,7 @@ fn air_mass_rejects_zero_cylinders() {
 #[test]
 fn air_mass_rejects_zero_rpm() {
     assert!(compute_air_mass_inner(155.0, 1, 100.0, 0.85, 30.0, 85.0, 0.0).is_err());
+    assert!(compute_air_mass_inner(155.0, 1, 100.0, 0.85, -280.0, 85.0, 2000.0).is_err());
 }
 
 // ---------------------------------------------------------------------------

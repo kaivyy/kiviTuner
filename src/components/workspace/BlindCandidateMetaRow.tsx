@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Check, Copy } from 'lucide-react';
 import type { MapRelationshipRecord } from '../../lib/bridge/scannerV3Bridge';
 import { summarizeCandidateRelationships } from './blindDraftWorkflowModel';
@@ -13,8 +13,19 @@ interface BlindCandidateMetaRowProps {
 export const BlindCandidateMetaRow: React.FC<BlindCandidateMetaRowProps> = React.memo(
   ({ canonicalKey, relationships, isColumnMajor, majorStrideBits }) => {
     const [copied, setCopied] = useState(false);
+    const copyTimerRef = useRef<number | null>(null);
     const relBadge = summarizeCandidateRelationships(relationships, canonicalKey);
     const hasCustomLayout = Boolean(isColumnMajor) || Boolean(majorStrideBits && majorStrideBits !== 0);
+
+    useEffect(
+      () => () => {
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      },
+      []
+    );
 
     if (!canonicalKey && !relBadge && !hasCustomLayout) {
       return null;
@@ -30,7 +41,13 @@ export const BlindCandidateMetaRow: React.FC<BlindCandidateMetaRowProps> = React
         void navigator.clipboard.writeText(canonicalKey).catch(() => {});
       }
       setCopied(true);
-      window.setTimeout(() => setCopied(false), 1200);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopied(false);
+      }, 1200);
     };
 
     return (

@@ -37,6 +37,7 @@ import {
   describeVerification,
   type RomVerificationState,
 } from './romVerification';
+import { downloadBlob } from '../../lib/exportHelpers';
 import { DifferentialFlashPreview } from '../toolkit/DifferentialFlashPreview';
 
 export interface BinDiffModalProps {
@@ -199,18 +200,24 @@ export const BinDiffModal: React.FC<BinDiffModalProps> = ({
       return;
     }
     if (state.kind === 'ok') {
-      const blob = new Blob([state.bytes as BlobPart], { type: 'application/octet-stream' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'kivituner_export.vbf';
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(
+        new Blob([state.bytes as BlobPart], { type: 'application/octet-stream' }),
+        'kivituner_export.vbf'
+      );
       setVbfNotice('Exported a single-segment VBF container.');
       return;
     }
     setVbfNotice(state.message);
   };
+
+  useEffect(() => {
+    setReferenceRom(null);
+    setReferenceName(null);
+    setComparedTargetRom(null);
+    setVbfState(null);
+    setVbfFileName(null);
+    setVbfNotice(null);
+  }, [activeDocId]);
 
   // A reference belongs to the ROM it was chosen for. If the base ROM changes,
   // the previous comparison no longer describes anything on screen.

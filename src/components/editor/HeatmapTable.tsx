@@ -716,7 +716,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
     onRevertToOriginal,
   });
 
-  const { handleKeyDown, handleContainerPaste } = useHeatmapKeyboard({
+  const { handleKeyDown, handleContainerCopy, handleContainerPaste } = useHeatmapKeyboard({
     onRestoreFocus: () => containerRef.current?.focus({ preventScroll: true }),
     isPercentModalOpen,
     isPasteSpecialOpen,
@@ -888,6 +888,7 @@ export const HeatmapTable: React.FC<HeatmapTableProps> = React.memo(({
       ref={containerRef}
       tabIndex={0}
       onKeyDown={handleKeyDown}
+      onCopy={handleContainerCopy}
       onPaste={handleContainerPaste}
       className={`relative flex w-full min-w-0 flex-col overflow-hidden rounded-md border border-kiviBorder/60 bg-kiviSurface focus-visible:outline-2 focus-visible:outline-kiviAccent ${
         fillHeight ? 'h-full min-h-0 flex-1' : ''

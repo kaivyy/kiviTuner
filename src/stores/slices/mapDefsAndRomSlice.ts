@@ -43,6 +43,7 @@ import {
   enqueueWrite,
   extractExtendedXdfMeta,
   extractXdfPayloadFields,
+  flushWriteQueue,
   getActiveBrowserSlot,
   getCachedMatrix,
   mergePreservingNonDefinitionMaps,
@@ -616,20 +617,6 @@ export function createDefsAndRomSlice(
       matrixConversionError: null,
     });
     if (isDesktopApp()) saveDesktopDocMeta(get());
-  },
-
-  setRomLoaded: (loaded, size = 0, hashes = null, data = null) => {
-    const snap = data ? new Uint8Array(data) : null;
-    set({
-      romLoaded: loaded,
-      romSize: size,
-      hashes,
-      romData: snap,
-      originalRomData: snap,
-      matrixConversionError: null,
-      checksumStatus: null,
-      checksumNotice: null,
-    });
   },
 
   setActiveMatrix: (matrix) => set({ activeMatrix: matrix }),
@@ -1550,7 +1537,7 @@ export function createDefsAndRomSlice(
       }
 
       const prevRom = workingBuffer;
-      const res = await bridgeFixChecksum(prevRom);
+      const res = await bridgeFixChecksum(prevRom, targetDocId);
       if (isStaleChecksumOp()) {
         return false;
       }
@@ -1675,6 +1662,7 @@ export function createDefsAndRomSlice(
   },
 
   exportRom: async () => {
+    await flushWriteQueue();
     const state = get();
     return await bridgeSaveBinData(state.romData);
   },

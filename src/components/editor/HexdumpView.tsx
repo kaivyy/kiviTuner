@@ -103,6 +103,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const origPagesRef = useRef<Map<number, Uint8Array>>(new Map());
   const origInflightRef = useRef<Map<number, number>>(new Map());
   const pageGenRef = useRef<number>(0);
+  const prevRomRevisionRef = useRef<number>(romRevision);
   const searchSeqRef = useRef<number>(0);
   const committedEditRef = useRef<boolean>(false);
 
@@ -119,6 +120,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const [editingCell, setEditingCell] = useState<{
     offset: number;
     value: string;
+    initialValue: string;
     byteCount: 1 | 2 | 4;
   } | null>(null);
   const [cursorOffset, setCursorOffset] = useState<number>(0);
@@ -146,6 +148,7 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   }, []);
 
   useEffect(() => {
+    prevRomRevisionRef.current = romRevision;
     pageGenRef.current += 1;
     pagesRef.current.clear();
     inflightRef.current.clear();
@@ -155,10 +158,12 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   }, [activeDocId, effectiveLength]);
 
   useEffect(() => {
+    const isIncrementalStep = romRevision === prevRomRevisionRef.current + 1;
+    prevRomRevisionRef.current = romRevision;
     pageGenRef.current += 1;
     inflightRef.current.clear();
     const dirtyRanges = useMapStore.getState().lastDirtyRanges;
-    if (dirtyRanges.length > 0) {
+    if (isIncrementalStep && dirtyRanges.length > 0) {
       for (const pageIdx of Array.from(pagesRef.current.keys())) {
         const pageStart = pageIdx * PAGE_SIZE;
         if (byteRangesOverlap([[pageStart, pageStart + PAGE_SIZE]], dirtyRanges)) {
@@ -487,24 +492,29 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
   const commitByteEdit = async () => {
     if (!editingCell || committedEditRef.current) return;
     committedEditRef.current = true;
-    const { offset, value, byteCount } = editingCell;
+    const { offset, value, initialValue, byteCount } = editingCell;
     setEditingCell(null);
+    if (value.trim() === initialValue) return;
     const activeWordMode: HexWordMode =
       byteCount === 1 ? '8bit' : byteCount === 2 ? '16bit' : wordMode === 'f32' ? 'f32' : '32bit';
     const nextBytes = parseHexCellEdit(value, activeWordMode, inspectorEndian, numFormat, formatOpts);
     if (!nextBytes || nextBytes.length !== byteCount) return;
 
-    if (byteCount === 1 && onPatchByte) {
-      await onPatchByte(offset, nextBytes[0]);
-      return;
-    }
+    try {
+      if (byteCount === 1 && onPatchByte) {
+        await onPatchByte(offset, nextBytes[0]);
+        return;
+      }
 
-    await useMapStore
-      .getState()
-      .patchRomBytes(
-        [{ offset, bytes: nextBytes }],
-        `Hex ${activeWordMode} @ 0x${offset.toString(16).toUpperCase()}`
-      );
+      await useMapStore
+        .getState()
+        .patchRomBytes(
+          [{ offset, bytes: nextBytes }],
+          `Hex ${activeWordMode} @ 0x${offset.toString(16).toUpperCase()}`
+        );
+    } catch (err) {
+      console.error('Hexdump byte edit failed:', err);
+    }
   };
 
   const inspectorValues = useMemo(() => {
@@ -739,6 +749,8 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                               e.preventDefault();
                               void commitByteEdit();
                             } else if (e.key === 'Escape') {
+                              e.preventDefault();
+                              e.stopPropagation();
                               committedEditRef.current = true;
                               setEditingCell(null);
                             }
@@ -784,10 +796,12 @@ export const HexdumpView: React.FC<HexdumpViewProps> = ({
                           if (cellSpan !== byteCount) return;
                           committedEditRef.current = false;
                           setCursorOffset(cell.offset);
+                          const initial = displayVal.trim();
                           setEditingCell({
                             offset: cell.offset,
                             byteCount,
-                            value: displayVal.trim(),
+                            value: initial,
+                            initialValue: initial,
                           });
                         }}
                         title={`0x${cell.offset.toString(16).toUpperCase()}${origHint} - Click inspect, Shift+Click select, Double-Click edit`}

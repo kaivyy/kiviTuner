@@ -8,7 +8,8 @@ import type { ExportChecksumAssessment } from '../../lib/exportChecksumGuard';
 import type { DetailedContentVerdict } from '../../lib/pairVerifyLocal';
 import type { IdentityVerification } from '../../lib/romIdentityLocal';
 import type { SmartBatchImportOutcome, SmartImportFileInput } from '../../lib/smartImport';
-import { isDesktopApp, type DiffRegion } from '../../lib/tauriBridge';
+import type { DiffRegion } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { useMapStore, type MapStoreState } from '../../stores/useMapStore';
 import type { TelemetryState } from '../../stores/useTelemetryStore';
 import type { WorkspaceTabsState } from '../../stores/useWorkspaceTabsStore';
@@ -16,7 +17,11 @@ import type { BinaryHashes, MapDef, SignatureMatchResult } from '../../types/kiv
 import type { LayoutPreset } from '../../App';
 import type { ActivityRailItemId } from './activityRailModel';
 import type { RightDockPanel } from './rightDockModel';
-import { SmartImportConfirmationModal } from '../modals/SmartImportConfirmationModal';
+const SmartImportConfirmationModal = lazy(() =>
+  import('../modals/SmartImportConfirmationModal').then((m) => ({
+    default: m.SmartImportConfirmationModal,
+  }))
+);
 
 const FlashPanel = lazy(() =>
   import('../toolkit/FlashPanel').then((m) => ({ default: m.FlashPanel }))

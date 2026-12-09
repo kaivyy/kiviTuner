@@ -192,21 +192,39 @@ pub fn search_interval(axis: &[f64], target: f64) -> Result<AxisInterval, Interp
         return Err(InterpError::AxisTooShort);
     }
 
-    if target <= axis[0] {
-        return Ok(AxisInterval {
-            low: 0,
-            high: 1,
-            t: 0.0,
-        });
-    }
-
     let last = axis.len() - 1;
-    if target >= axis[last] {
-        return Ok(AxisInterval {
-            low: last - 1,
-            high: last,
-            t: 1.0,
-        });
+    let descending = axis[0] > axis[last];
+
+    if descending {
+        if target >= axis[0] {
+            return Ok(AxisInterval {
+                low: 0,
+                high: 1,
+                t: 0.0,
+            });
+        }
+        if target <= axis[last] {
+            return Ok(AxisInterval {
+                low: last - 1,
+                high: last,
+                t: 1.0,
+            });
+        }
+    } else {
+        if target <= axis[0] {
+            return Ok(AxisInterval {
+                low: 0,
+                high: 1,
+                t: 0.0,
+            });
+        }
+        if target >= axis[last] {
+            return Ok(AxisInterval {
+                low: last - 1,
+                high: last,
+                t: 1.0,
+            });
+        }
     }
 
     let mut low = 0usize;
@@ -214,7 +232,7 @@ pub fn search_interval(axis: &[f64], target: f64) -> Result<AxisInterval, Interp
 
     while high - low > 1 {
         let mid = (low + high) / 2;
-        if axis[mid] <= target {
+        if (descending && axis[mid] >= target) || (!descending && axis[mid] <= target) {
             low = mid;
         } else {
             high = mid;

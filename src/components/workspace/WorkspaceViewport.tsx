@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { LayoutPreset } from '../../App';
+import { formatShortcutCombo } from '../../lib/keyboardPlatform';
 import { KiviWaveform } from '../waveform';
 import {
   HeatmapTable,
@@ -331,7 +332,7 @@ export const WorkspaceViewport: React.FC<WorkspaceViewportProps> = React.memo(({
                   {
                     preset: 'split_3d' as const,
                     label: 'Split 3D',
-                    title: 'Side-by-side 2D Table & 3D Surface Mesh [Ctrl+\\]',
+                    title: `Side-by-side 2D Table & 3D Surface Mesh [${formatShortcutCombo('Ctrl+\\')}]`,
                     icon: <Columns className="h-3.5 w-3.5 shrink-0" />,
                   },
                   {

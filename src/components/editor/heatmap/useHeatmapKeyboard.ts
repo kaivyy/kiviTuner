@@ -1,6 +1,7 @@
 import React from 'react';
+import { isPrimaryModifierPressed, matchesShortcutKey } from '../../../lib/keyboardPlatform.ts';
 import type { SelectionRange } from '../HeatmapTable';
-import { shouldIgnoreHeatmapKeyTarget } from './heatmapEditorModel';
+import { shouldIgnoreHeatmapKeyTarget } from './heatmapEditorModel.ts';
 
 export interface UseHeatmapKeyboardParams {
   onRestoreFocus?: () => void;
@@ -35,7 +36,7 @@ export interface UseHeatmapKeyboardParams {
   setAnchorCell: React.Dispatch<React.SetStateAction<{ r: number; c: number } | null>>;
   setCursorCell: React.Dispatch<React.SetStateAction<{ r: number; c: number } | null>>;
   setSelection: (newSel: SelectionRange | null) => void;
-  handleCopyTSV: () => Promise<void>;
+  handleCopyTSV: (clipboardData?: DataTransfer | null) => Promise<void> | void;
   handlePasteTSV: (clipboardText?: string) => Promise<void>;
   handleSelectAll: () => void;
   handleStepAdjust: (direction: 1 | -1, multiplier?: number) => void;
@@ -92,6 +93,9 @@ export function useHeatmapKeyboard({
   handleOuterInterpolate,
 }: UseHeatmapKeyboardParams) {
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent?.isComposing || e.key === 'Dead' || e.key === 'Process') {
+      return;
+    }
     if (shouldIgnoreHeatmapKeyTarget(e.target)) {
       return;
     }
@@ -129,13 +133,14 @@ export function useHeatmapKeyboard({
     }
 
     const noModifier = !e.ctrlKey && !e.metaKey && !e.altKey;
+    const primary = isPrimaryModifierPressed(e);
 
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+    if (primary && !e.altKey && matchesShortcutKey(e, 'c', 'KeyC')) {
       e.preventDefault();
-      handleCopyTSV();
+      void handleCopyTSV();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+    if (primary && !e.altKey && matchesShortcutKey(e, 'v', 'KeyV')) {
       e.preventDefault();
       if (readOnly) return;
       if (e.shiftKey) {
@@ -146,17 +151,17 @@ export function useHeatmapKeyboard({
       }
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    if (primary && !e.shiftKey && !e.altKey && matchesShortcutKey(e, 'a', 'KeyA')) {
       e.preventDefault();
       handleSelectAll();
       return;
     }
-    if (e.key === '+' || (e.key === '=' && e.shiftKey)) {
+    if ((e.key === '+' || (e.key === '=' && e.shiftKey)) && noModifier) {
       e.preventDefault();
       handleStepAdjust(1, 1);
       return;
     }
-    if (e.key === 'PageUp') {
+    if (e.key === 'PageUp' && noModifier) {
       e.preventDefault();
       handleStepAdjust(1, coarseMultiplier);
       return;
@@ -171,7 +176,7 @@ export function useHeatmapKeyboard({
       setIsSetConstantOpen(true);
       return;
     }
-    if (e.key === '*') {
+    if (e.key === '*' && noModifier) {
       e.preventDefault();
       if (readOnly) return;
       if (conversionError && onGuardEngineeringAction?.()) return;
@@ -179,12 +184,12 @@ export function useHeatmapKeyboard({
       setIsPasteSpecialOpen(true);
       return;
     }
-    if (e.key === '-' || e.key === '_') {
+    if ((e.key === '-' || e.key === '_') && noModifier) {
       e.preventDefault();
       handleStepAdjust(-1, 1);
       return;
     }
-    if (e.key === 'PageDown') {
+    if (e.key === 'PageDown' && noModifier) {
       e.preventDefault();
       handleStepAdjust(-1, coarseMultiplier);
       return;
@@ -287,6 +292,16 @@ export function useHeatmapKeyboard({
     }
   };
 
+  const handleContainerCopy = (e: React.ClipboardEvent) => {
+    if (editingCell || shouldIgnoreHeatmapKeyTarget(e.target)) return;
+    const text = typeof window !== 'undefined' ? window.getSelection()?.toString() ?? '' : '';
+    if (text) return;
+    e.preventDefault();
+    const nativeClipboard =
+      e.clipboardData ?? (e.nativeEvent as ClipboardEvent | undefined)?.clipboardData ?? null;
+    void handleCopyTSV(nativeClipboard);
+  };
+
   const handleContainerPaste = (e: React.ClipboardEvent) => {
     if (editingCell || shouldIgnoreHeatmapKeyTarget(e.target)) return;
     const text = e.clipboardData.getData('text');
@@ -296,5 +311,5 @@ export function useHeatmapKeyboard({
     }
   };
 
-  return { handleKeyDown, handleContainerPaste };
+  return { handleKeyDown, handleContainerCopy, handleContainerPaste };
 }

@@ -123,19 +123,25 @@ export function useHeatmapCellEdit({
       if (displayMode === 'raw_hex') {
         const hexClean = trimmed.replace(/^0x/i, '');
         if (/^[0-9a-fA-F]+$/.test(hexClean)) {
-          const parsedInt = Number.parseInt(hexClean, 16);
-          if (Number.isFinite(parsedInt)) {
-            if (dtype === 'f32') {
-              const buf = new ArrayBuffer(4);
-              const dv = new DataView(buf);
-              dv.setUint32(0, parsedInt >>> 0, false);
-              rawVal = dv.getFloat32(0, false);
-            } else if (dtype === 'i8' || dtype === 'i16' || dtype === 'i32') {
-              const bits = dtype === 'i8' ? 8 : dtype === 'i16' ? 16 : 32;
-              rawVal = Number(BigInt.asIntN(bits, BigInt.asUintN(bits, BigInt(parsedInt >>> 0))));
-            } else {
-              rawVal = parsedInt;
-            }
+          const hexBig = BigInt(`0x${hexClean}`);
+          const bits = dtype === 'u8' || dtype === 'i8' ? 8 : dtype === 'u16' || dtype === 'i16' ? 16 : 32;
+          const maxUint = (1n << BigInt(bits)) - 1n;
+          if (hexBig > maxUint) {
+            showToast(
+              `Raw hex 0x${hexClean.toUpperCase()} exceeds ${bits}-bit ${(dtype ?? 'value').toUpperCase()} width (max 0x${maxUint.toString(16).toUpperCase()}). ROM was not modified.`
+            );
+            setEditingCell(null);
+            return;
+          }
+          if (dtype === 'f32') {
+            const buf = new ArrayBuffer(4);
+            const dv = new DataView(buf);
+            dv.setUint32(0, Number(hexBig), false);
+            rawVal = dv.getFloat32(0, false);
+          } else if (dtype === 'i8' || dtype === 'i16' || dtype === 'i32') {
+            rawVal = Number(BigInt.asIntN(bits, hexBig));
+          } else {
+            rawVal = Number(hexBig);
           }
         }
       } else {

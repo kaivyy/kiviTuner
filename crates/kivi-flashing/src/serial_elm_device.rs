@@ -754,9 +754,10 @@ impl ElmBridgeCore {
             return Err(DeviceError::NotOpen);
         }
         let trimmed = cmd.trim();
-        let is_at = trimmed.len() >= 2
-            && (trimmed[..2].eq_ignore_ascii_case("AT")
-                || trimmed[..2].eq_ignore_ascii_case("ST"));
+        let is_at = trimmed
+            .as_bytes()
+            .get(..2)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"AT") || prefix.eq_ignore_ascii_case(b"ST"));
         let timeout_ms = if is_at { 1800 } else { 4800 };
         let raw = self.exchange_raw(&ElmDevice::encode(trimmed), timeout_ms)?;
         Ok(strip_echo_line(&raw, trimmed))

@@ -54,7 +54,7 @@ pub enum SmoothError {
 /// `alpha` must be strictly between 0 and 1. **Note:** `alpha = NaN` passes the
 /// range check (source behavior) and yields an all-NaN matrix.
 pub fn spatial_smooth_2d(matrix: &[Vec<f64>], alpha: f64) -> Result<Vec<Vec<f64>>, SmoothError> {
-    if alpha <= 0.0 || alpha >= 1.0 {
+    if !(alpha > 0.0 && alpha < 1.0) {
         return Err(SmoothError::InvalidAlpha);
     }
     let rows = matrix.len();
@@ -217,6 +217,9 @@ pub fn find_safest_row_to_remove(
         return Err(SmoothError::AxisLengthMismatch);
     }
     let cols = matrix[0].len();
+    if cols == 0 || matrix.iter().any(|row| row.len() < cols) {
+        return Err(SmoothError::TooFewRows);
+    }
 
     let mut best_row = 1usize;
     let mut lowest_max_err = f64::INFINITY;
@@ -226,6 +229,9 @@ pub fn find_safest_row_to_remove(
         let x_prev = axis_values[r - 1];
         let x_curr = axis_values[r];
         let x_next = axis_values[r + 1];
+        if !x_prev.is_finite() || !x_curr.is_finite() || !x_next.is_finite() {
+            continue;
+        }
 
         let span = x_next - x_prev;
         if span.abs() < 1e-12 {
@@ -235,6 +241,7 @@ pub fn find_safest_row_to_remove(
 
         let mut row_max_err = 0.0f64;
         let mut row_err_sum = 0.0f64;
+        let mut row_valid = true;
 
         // Iterate the three rows by zipped slices so the accumulation order
         // matches the source exactly (left to right over `cols`).
@@ -243,12 +250,19 @@ pub fn find_safest_row_to_remove(
         let next_row = &matrix[r + 1][..cols];
 
         for ((&p, &n), &cur) in prev_row.iter().zip(next_row.iter()).zip(curr_row.iter()) {
+            if !p.is_finite() || !n.is_finite() || !cur.is_finite() {
+                row_valid = false;
+                break;
+            }
             let interp_val = p + ratio * (n - p);
             let err = (interp_val - cur).abs();
             row_err_sum += err;
             if err > row_max_err {
                 row_max_err = err;
             }
+        }
+        if !row_valid {
+            continue;
         }
 
         let row_avg_err = row_err_sum / cols as f64;

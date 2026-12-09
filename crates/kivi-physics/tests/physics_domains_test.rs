@@ -23,8 +23,8 @@ use kivi_physics::sensors::{
 #[test]
 fn combustion_fuel_afr_matches_the_source_table() {
     assert_eq!(CombustionFuel::GasolinePureE0.stoichiometric_afr(), 14.70);
-    assert_eq!(CombustionFuel::GasoholE10.stoichiometric_afr(), 14.08);
-    assert_eq!(CombustionFuel::FlexFuelE85.stoichiometric_afr(), 9.76);
+    assert_eq!(CombustionFuel::GasoholE10.stoichiometric_afr(), 14.09);
+    assert_eq!(CombustionFuel::FlexFuelE85.stoichiometric_afr(), 9.81);
     assert_eq!(CombustionFuel::EthanolPureE100.stoichiometric_afr(), 9.00);
     assert_eq!(CombustionFuel::MethanolPureM100.stoichiometric_afr(), 6.47);
     assert_eq!(CombustionFuel::Diesel.stoichiometric_afr(), 14.50);
@@ -289,4 +289,42 @@ fn axis_resampler_rejects_mismatched_lengths() {
     assert!(AxisResampler::resample_1d(&[0.0, 1.0], &[1.0], &[0.0]).is_err());
     assert!(AxisResampler::resample_1d(&[], &[], &[0.0]).is_err());
     assert!(AxisResampler::resample_1d(&[0.0], &[1.0], &[]).is_err());
+}
+
+#[test]
+fn flex_fuel_mass_fraction_egt_lean_cooling_and_steinhart_cubics() {
+    let e50_afr = FlexFuelCalculator::calculate_blend_stoich_afr(50.0);
+    let mass_frac = FlexFuelCalculator::ethanol_mass_fraction(50.0);
+    assert!((mass_frac - 0.7893 / (0.7893 + 0.737)).abs() < 1e-9);
+    assert!((e50_afr - (mass_frac * 9.00 + (1.0 - mass_frac) * 14.70)).abs() < 1e-9);
+    assert!(FlexFuelCalculator::calculate_fuel_volume_multiplier(100.0) > 1.4);
+
+    use kivi_physics::chemistry::ExhaustThermalProtection;
+    let egt_stoich = ExhaustThermalProtection::estimate_egt_celsius(850.0, 1.0, 0.0);
+    let egt_lean = ExhaustThermalProtection::estimate_egt_celsius(850.0, 1.25, 0.0);
+    assert!(egt_lean < egt_stoich, "lean mixture must cool EGT: {egt_lean} vs {egt_stoich}");
+
+    // Solve 3-point fit with negative C (synthetic curve) and C == 0 Beta curve
+    let beta_only = SteinhartHartModel { a: 1.0e-3, b: 2.5e-4, c: 0.0 };
+    let r_b = beta_only.celsius_to_resistance(25.0);
+    assert!((beta_only.resistance_to_celsius(r_b) - 25.0).abs() < 1e-6);
+
+    let neg_c = SteinhartHartModel::solve_from_three_points(-20.0, 15100.0, 20.0, 2500.0, 80.0, 380.0)
+        .expect("neg-C cubic fit");
+    assert!(neg_c.c < 0.0);
+    for (tc, expected_r) in [(-20.0, 15100.0), (20.0, 2500.0), (80.0, 380.0)] {
+        let r = neg_c.celsius_to_resistance(tc);
+        assert!((r - expected_r).abs() / expected_r < 1e-5, "at {tc}C got {r} expected {expected_r}");
+    }
+}
+
+#[test]
+fn boost_controller_avoids_initial_d_kick_and_rejects_nan() {
+    use kivi_physics::boost::BoostController;
+    let mut b = BoostController::default();
+    let (wgdc, p_term, _, d_term) = b.update(1500.0, 1000.0, 30.0, 0.02).expect("first boost update");
+    assert_eq!(d_term, 0.0, "first step must not emit derivative kick");
+    assert!((p_term - 500.0 * b.kp).abs() < 1e-9);
+    assert!(wgdc > 30.0);
+    assert!(b.update(1500.0, f64::NAN, 30.0, 0.02).is_err());
 }

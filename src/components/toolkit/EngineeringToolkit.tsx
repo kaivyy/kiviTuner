@@ -924,7 +924,7 @@ export const EngineeringToolkit: React.FC<EngineeringToolkitProps> = ({
                   )}
                 />
                 <p className="text-[10px] leading-relaxed text-kiviMuted">
-                  Assumes a 50 mm bore butterfly; effective area scales with sin(angle).
+                  Assumes a 50 mm bore butterfly; effective area scales with (1 - cos(angle)).
                 </p>
               </section>
             )}

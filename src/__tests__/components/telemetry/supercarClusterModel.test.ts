@@ -60,6 +60,9 @@ test('computeFlankArcPath and AFR / Gear helpers format edge inputs safely', () 
   assert.equal(classifyAfr(12.8), 'rich');
   assert.equal(classifyAfr(14.7), 'stoich');
   assert.equal(classifyAfr(16.2), 'lean');
+  assert.equal(classifyAfr(Number.POSITIVE_INFINITY), 'lean');
+  assert.equal(classifyAfr(Number.NEGATIVE_INFINITY), 'rich');
+  assert.equal(classifyAfr(Number.NaN), 'stoich');
 
   assert.equal(formatGearLabel(0), 'N');
   assert.equal(formatGearLabel(3), '3');

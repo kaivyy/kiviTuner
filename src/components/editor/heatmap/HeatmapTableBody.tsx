@@ -1,5 +1,6 @@
 import React, { useCallback, useRef } from 'react';
 import type { HitTracerState } from '../../../lib/hitTracerModel';
+import { formatShortcutCombo } from '../../../lib/keyboardPlatform';
 import type { HistogramOverlayMode, ZHistogramState } from '../../../lib/telemetryHistogram';
 import type { DType, ValueLookupTableDef } from '../../../types/kivi';
 import type { CellDisplayMode, SelectionRange, TablePalette } from '../HeatmapTable';
@@ -359,7 +360,7 @@ export const HeatmapTableBody: React.FC<HeatmapTableBodyProps> = React.memo(({
           <tr>
             <th
               onClick={handleSelectAll}
-              title="Click to select entire matrix [Ctrl+A]"
+              title={`Click to select entire matrix [${formatShortcutCombo('Ctrl+A')}]`}
               className="sticky top-0 left-0 z-30 min-w-[68px] whitespace-nowrap border border-kiviBorder bg-kiviSurface px-2.5 py-1.5 text-[11px] text-kiviSecondary cursor-pointer hover:bg-kiviElevated hover:text-kiviInk transition-colors"
             >
               <div className="flex flex-col items-center leading-tight">

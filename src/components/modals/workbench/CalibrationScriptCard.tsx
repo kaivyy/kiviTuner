@@ -98,7 +98,7 @@ export const CalibrationScriptCard: React.FC<CalibrationScriptCardProps> = ({ ro
     setBusy(true);
     setError(null);
     try {
-      const res = await bridgeApplyCalibrationScriptWorkspace(scriptJson);
+      const res = await bridgeApplyCalibrationScriptWorkspace(scriptJson, expectedDoc);
       if (!res) {
         if (seq === opSeqRef.current) {
           setError('Requires the kiviTuner desktop application.');

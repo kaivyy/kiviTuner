@@ -1,5 +1,6 @@
 import React from 'react';
 import { Check } from 'lucide-react';
+import { formatShortcutCombo } from '../../../lib/keyboardPlatform';
 
 export interface SelectionStats {
   count: number;
@@ -70,7 +71,7 @@ export const HeatmapFooterBar: React.FC<HeatmapFooterBarProps> = ({
         </span>
         <span className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap">
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">
-            Ctrl+C
+            {formatShortcutCombo('Ctrl+C')}
           </kbd>
           <span>/</span>
           <kbd className="rounded bg-kiviElevated px-1 py-0.5 font-sans text-[10px] text-kiviSecondary border border-kiviBorder">

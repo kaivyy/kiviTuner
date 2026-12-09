@@ -11,15 +11,6 @@ pub(crate) struct DefinitionsSafetyEvaluation {
     pub gate_reason: Option<String>,
 }
 
-#[allow(dead_code)]
-pub(crate) fn evaluate_safety_gate_from_parts(
-    verification: kivi_scanner::pair_verify::DetailedContentVerdict,
-    identity: kivi_scanner::rom_identity::IdentityVerification,
-    signature: SignatureMatchResult,
-) -> DefinitionsSafetyEvaluation {
-    evaluate_safety_gate_with_compat(verification, identity, signature, None)
-}
-
 pub(crate) fn evaluate_safety_gate_with_compat(
     verification: kivi_scanner::pair_verify::DetailedContentVerdict,
     identity: kivi_scanner::rom_identity::IdentityVerification,

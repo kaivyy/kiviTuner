@@ -92,6 +92,7 @@ export function bridgeSubscribeTelemetry(
     let unsubscribed = false;
 
     listen<TelemetryFrame>('kivi://telemetry', (event) => {
+      if (unsubscribed) return;
       callback(event.payload);
     })
       .then((unlisten) => {
@@ -107,7 +108,10 @@ export function bridgeSubscribeTelemetry(
 
     return () => {
       unsubscribed = true;
-      if (unlistenFn) unlistenFn();
+      if (unlistenFn) {
+        unlistenFn();
+        unlistenFn = null;
+      }
     };
   }
 
@@ -128,6 +132,7 @@ export function bridgeSubscribeEcuStatus(
     let unsubscribed = false;
 
     listen<ConnectionState>('kivi://ecu-status', (event) => {
+      if (unsubscribed) return;
       callback(event.payload);
     })
       .then((unlisten) => {
@@ -143,7 +148,10 @@ export function bridgeSubscribeEcuStatus(
 
     return () => {
       unsubscribed = true;
-      if (unlistenFn) unlistenFn();
+      if (unlistenFn) {
+        unlistenFn();
+        unlistenFn = null;
+      }
     };
   }
 

@@ -81,6 +81,10 @@ export function useFlashTransportHandlers({
 }: UseFlashTransportHandlersParams) {
   const attachOpenPort2 = useCallback(
     async (overridePort?: string) => {
+      if (busyRef.current) {
+        pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+        return;
+      }
       const targetPort = overridePort ?? serialPort;
       if (overridePort) setSerialPort(overridePort);
       const s = await runAttachOpenPort2(targetPort);
@@ -92,11 +96,15 @@ export function useFlashTransportHandlers({
       );
       await refreshDevices();
     },
-    [serialPort, setSerialPort, setTransport, setTransportError, refreshDevices, pushLog]
+    [busyRef, serialPort, setSerialPort, setTransport, setTransportError, refreshDevices, pushLog]
   );
 
   const attachJ2534 = useCallback(
     async (path: string) => {
+      if (busyRef.current) {
+        pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+        return;
+      }
       const s = await runAttachJ2534(path);
       setTransport(s.choice);
       setTransportError(s.error);
@@ -106,11 +114,15 @@ export function useFlashTransportHandlers({
       );
       await refreshDevices();
     },
-    [setTransport, setTransportError, refreshDevices, pushLog]
+    [busyRef, setTransport, setTransportError, refreshDevices, pushLog]
   );
 
   const attachSerial = useCallback(
     async (overridePort?: string) => {
+      if (busyRef.current) {
+        pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+        return;
+      }
       const targetPort = overridePort ?? serialPort;
       if (overridePort) setSerialPort(overridePort);
       setElmCapabilities(null);
@@ -129,10 +141,14 @@ export function useFlashTransportHandlers({
       }
       await refreshDevices();
     },
-    [serialPort, setSerialPort, setElmCapabilities, elmBaudRate, elmBusProfile, setTransport, setTransportError, setPanelTab, refreshDevices, pushLog]
+    [busyRef, serialPort, setSerialPort, setElmCapabilities, elmBaudRate, elmBusProfile, setTransport, setTransportError, setPanelTab, refreshDevices, pushLog]
   );
 
   const attachElmWifi = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+      return;
+    }
     setElmCapabilities(null);
     const s = await runAttachElmWifi(elmWifiEndpoint, elmBusProfile);
     setTransport(s.choice);
@@ -147,10 +163,14 @@ export function useFlashTransportHandlers({
       setPanelTab('diagnostics');
     }
     await refreshDevices();
-  }, [setElmCapabilities, elmWifiEndpoint, elmBusProfile, setTransport, setTransportError, setPanelTab, refreshDevices, pushLog]);
+  }, [busyRef, setElmCapabilities, elmWifiEndpoint, elmBusProfile, setTransport, setTransportError, setPanelTab, refreshDevices, pushLog]);
 
   const attachKLineSerial = useCallback(
     async (overridePort?: string) => {
+      if (busyRef.current) {
+        pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+        return;
+      }
       const targetPort = overridePort ?? serialPort;
       if (overridePort) setSerialPort(overridePort);
       setElmCapabilities(null);
@@ -165,10 +185,14 @@ export function useFlashTransportHandlers({
       );
       await refreshDevices();
     },
-    [serialPort, setSerialPort, setElmCapabilities, klineBaudRate, setTransport, setTransportError, refreshDevices, pushLog]
+    [busyRef, serialPort, setSerialPort, setElmCapabilities, klineBaudRate, setTransport, setTransportError, refreshDevices, pushLog]
   );
 
   const handleProbeElmCapabilities = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot probe adapter while an ECU operation is in progress.');
+      return;
+    }
     const res = await runProbeElmCapabilities();
     setElmCapabilities(res);
     if (res.kind === 'ok') {
@@ -179,7 +203,7 @@ export function useFlashTransportHandlers({
     } else {
       pushLog('warn', `ELM probe: ${res.message}`);
     }
-  }, [setElmCapabilities, pushLog]);
+  }, [busyRef, setElmCapabilities, pushLog]);
 
   const handleReconfigureTransport = useCallback(
     async (
@@ -189,6 +213,10 @@ export function useFlashTransportHandlers({
       rxCanIdHex: string,
       klineNoChecksum: boolean
     ) => {
+      if (busyRef.current) {
+        pushLog('warn', 'Cannot reconfigure transport while an ECU operation is in progress.');
+        return;
+      }
       const tx = parseOptionalCanId(txCanIdHex, 'TX');
       if (tx.error) {
         setTransportError(tx.error);
@@ -217,7 +245,7 @@ export function useFlashTransportHandlers({
       );
       await refreshDevices();
     },
-    [setTransportError, pushLog, refreshDevices]
+    [busyRef, setTransportError, pushLog, refreshDevices]
   );
 
   const handleAutoConnect = useCallback(async () => {
@@ -268,6 +296,10 @@ export function useFlashTransportHandlers({
   }, [busyRef, autoConnecting, setAutoConnecting, setTransportError, setTransport, setSerialPort, setPanelTab, pushLog, refreshDevices]);
 
   const attachDoIp = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+      return;
+    }
     const s = await runAttachDoIp(doipHost);
     setTransport(s.choice);
     setTransportError(s.error);
@@ -276,9 +308,13 @@ export function useFlashTransportHandlers({
       s.error ? `DoIP attach failed: ${s.error}` : `Attached DoIP gateway ${doipHost}.`
     );
     await refreshDevices();
-  }, [doipHost, setTransport, setTransportError, refreshDevices, pushLog]);
+  }, [busyRef, doipHost, setTransport, setTransportError, refreshDevices, pushLog]);
 
   const attachSocketCan = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot attach transport while an ECU operation is in progress.');
+      return;
+    }
     const s = await runAttachSocketCan(canIface);
     setTransport(s.choice);
     setTransportError(s.error);
@@ -287,9 +323,13 @@ export function useFlashTransportHandlers({
       s.error ? `SocketCAN attach failed: ${s.error}` : `Attached SocketCAN interface ${canIface}.`
     );
     await refreshDevices();
-  }, [canIface, setTransport, setTransportError, refreshDevices, pushLog]);
+  }, [busyRef, canIface, setTransport, setTransportError, refreshDevices, pushLog]);
 
   const detachTransport = useCallback(async () => {
+    if (busyRef.current) {
+      pushLog('warn', 'Cannot detach transport while an ECU operation is in progress.');
+      return;
+    }
     const s = await runDetachTransport();
     setTransport(s.choice);
     setTransportError(s.error);
@@ -299,7 +339,7 @@ export function useFlashTransportHandlers({
     setEcuResetState(null);
     pushLog(s.error ? 'warn' : 'info', s.error ? `Detach error: ${s.error}` : 'Transport detached.');
     await refreshDevices();
-  }, [setTransport, setTransportError, setEcuInfoState, setDtcReadState, setDtcClearState, setEcuResetState, refreshDevices, pushLog]);
+  }, [busyRef, setTransport, setTransportError, setEcuInfoState, setDtcReadState, setDtcClearState, setEcuResetState, refreshDevices, pushLog]);
 
   const runDiagnosticAction = useCallback(
     async <T,>(

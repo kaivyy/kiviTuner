@@ -144,3 +144,14 @@ test('valid resample input without a backend reports no-backend', async () => {
   assert.strictEqual(s.kind, 'no-backend');
   if (s.kind === 'no-backend') assert.match(s.message, /desktop/i);
 });
+
+test('transient, rescale, and resample reject unphysical temps, negative dead time, and non-monotonic axes', async () => {
+  const subZero = await runTransient(transient({ ectC: -273.15 }));
+  assert.strictEqual(subZero.kind, 'error');
+
+  const negDead = await runInjectorRescale(rescale({ deadOldMs: -0.5 }));
+  assert.strictEqual(negDead.kind, 'error');
+
+  const nonMono = await runAxisResample([0, 2000, 1000], [1, 2, 3], [0, 1500]);
+  assert.strictEqual(nonMono.kind, 'error');
+});

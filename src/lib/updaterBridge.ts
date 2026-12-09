@@ -2,9 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { check as checkSignedUpdater } from '@tauri-apps/plugin-updater';
 import { exit as exitProcess, relaunch as relaunchProcess } from '@tauri-apps/plugin-process';
-import { isDesktopApp } from './tauriBridge.ts';
+import { APP_VERSION, isDesktopApp } from './tauriRuntime.ts';
 
-export const APP_VERSION = '0.1.13';
+export { APP_VERSION };
 export const GITHUB_RELEASE_PAGE = 'https://github.com/kaivyy/kiviTuner/releases/latest';
 const GITHUB_API_LATEST = 'https://api.github.com/repos/kaivyy/kiviTuner/releases/latest';
 const UPDATE_PROGRESS_EVENT = 'kivituner:update-progress';

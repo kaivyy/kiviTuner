@@ -1,7 +1,8 @@
 //! Tauri commands for quick OBD-II / UDS diagnostics over any attached transport
 //! (including ELM327 USB/serial cables, OpenPort 2.0, J2534, DoIP, and SocketCAN).
 
-use crate::flash_commands::FlashEngineState;
+use crate::commands::AppState;
+use crate::flash_commands::{guard_physical_flash_against_simulator, FlashEngineState};
 use kivi_flashing::dtc_dictionary::{
     lookup_dtc_description, lookup_dtc_description_with_user_tsv, DtcDescription,
 };
@@ -180,7 +181,14 @@ pub fn diag_uds_routine_control_inner(
 ) -> Result<UdsRoutineOutcome, String> {
     let target = tx_can_id.unwrap_or(0x0000_07E0);
     let rec = option_record.unwrap_or_default();
+    let unlocked = state.is_experimental_write_unlocked();
     state.with_attached_device(|dev| {
+        if !dev.is_mock() && !unlocked {
+            return Err(
+                "Blocked by Protocol Firewall: UDS RoutineControl (0x31) on live hardware requires Expert Write Unlock."
+                    .to_string(),
+            );
+        }
         uds_routine_control(dev, target, subfunction, routine_id, &rec).map_err(|e| e.to_string())
     })
 }
@@ -290,33 +298,42 @@ pub fn diag_probe_elm_capabilities_inner(
     state.with_attached_device(|dev| probe_elm_capabilities(dev).map_err(|e| e.to_string()))
 }
 
+fn is_blocked_uds_sid_hex(sid_hex: &str) -> bool {
+    matches!(
+        sid_hex,
+        "27" | "2E" | "31" | "34" | "35" | "36" | "37" | "3D"
+    )
+}
+
 /// Protocol firewall checking raw ELM / K-Line / UDS terminal commands.
 pub fn validate_raw_diag_command(cmd: &str) -> Result<(), String> {
     let trimmed = cmd.trim();
     if trimmed.is_empty() {
         return Err("Raw command must not be empty".to_string());
     }
-    let upper = trimmed.to_ascii_uppercase();
-    if upper.starts_with("ATPP") {
+    if trimmed
+        .bytes()
+        .any(|b| !b.is_ascii() || b < 0x20 || b == 0x7F)
+    {
+        return Err(
+            "Blocked by Protocol Firewall: control characters and non-ASCII bytes are forbidden in raw commands."
+                .to_string(),
+        );
+    }
+
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .map(|c| c.to_ascii_uppercase())
+        .collect();
+    if compact.starts_with("ATPP") {
         return Err(
             "Blocked by Protocol Firewall: AT Programmable Parameter (ATPP) commands are disabled in safe mode."
                 .to_string(),
         );
     }
 
-    let payload_slice = if upper.starts_with("ATAL") {
-        trimmed[4..].trim()
-    } else if upper.starts_with("AT") || upper.starts_with("ST") {
-        return Ok(());
-    } else {
-        trimmed
-    };
-
-    if payload_slice.is_empty() {
-        return Ok(());
-    }
-
-    let tokens: Vec<String> = payload_slice
+    let tokens: Vec<String> = trimmed
         .split_whitespace()
         .map(|t| t.to_ascii_uppercase())
         .collect();
@@ -324,24 +341,38 @@ pub fn validate_raw_diag_command(cmd: &str) -> Result<(), String> {
         return Ok(());
     }
 
-    let sid_token = if (tokens[0].len() == 3 || tokens[0].len() == 8)
-        && tokens[0].chars().all(|c| c.is_ascii_hexdigit())
-        && tokens.get(1).is_some_and(|t| t.len() >= 2)
-    {
-        &tokens[1][..2]
-    } else if tokens[0].len() >= 2 && tokens[0].chars().all(|c| c.is_ascii_hexdigit()) {
-        &tokens[0][..2]
-    } else {
+    let hex_stream = if let Some(stripped) = compact.strip_prefix("ATAL") {
+        stripped.to_string()
+    } else if compact.starts_with("AT") || compact.starts_with("ST") {
         return Ok(());
+    } else if (tokens[0].len() == 3 || tokens[0].len() == 8)
+        && tokens.len() >= 2
+        && tokens[0].bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        tokens[1..].concat()
+    } else {
+        compact
     };
 
-    if matches!(
-        sid_token,
-        "27" | "2E" | "31" | "34" | "35" | "36" | "37" | "3D"
-    ) {
+    if hex_stream.len() < 2 || !hex_stream.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+
+    let b0 = &hex_stream[..2];
+    if is_blocked_uds_sid_hex(b0) {
         return Err(format!(
-            "Blocked by Protocol Firewall: raw UDS service 0x{sid_token} requires Expert Write Unlock and explicit unsafe override."
+            "Blocked by Protocol Firewall: raw UDS service 0x{b0} requires Expert Write Unlock and explicit unsafe override."
         ));
+    }
+    if let Ok(pci) = u8::from_str_radix(b0, 16) {
+        if (0x01..=0x07).contains(&pci) && hex_stream.len() >= 4 {
+            let b1 = &hex_stream[2..4];
+            if is_blocked_uds_sid_hex(b1) {
+                return Err(format!(
+                    "Blocked by Protocol Firewall: raw UDS service 0x{b1} requires Expert Write Unlock and explicit unsafe override."
+                ));
+            }
+        }
     }
 
     Ok(())
@@ -481,7 +512,9 @@ pub fn diag_uds_routine_control(
     routine_id: u16,
     option_record: Option<Vec<u8>>,
     state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
 ) -> Result<UdsRoutineOutcome, String> {
+    guard_physical_flash_against_simulator(&app_state)?;
     diag_uds_routine_control_inner(tx_can_id, subfunction, routine_id, option_record, &state)
 }
 
@@ -838,6 +871,11 @@ mod tests {
         assert!(validate_raw_diag_command("31 01 FF 00").is_err());
         assert!(validate_raw_diag_command("34 00 44").is_err());
         assert!(validate_raw_diag_command("ATPP 0C SV 01").is_err());
+        assert!(validate_raw_diag_command("AT PP 0C ON").is_err());
+        assert!(validate_raw_diag_command("0100\r\n2701").is_err());
+        assert!(validate_raw_diag_command("7E0 €").is_err());
+        assert!(validate_raw_diag_command("2 7 01").is_err());
+        assert!(validate_raw_diag_command("02 27 01").is_err());
 
         let dev = MockDevice::new(DeviceKind::Mock, "Mock ELM", TransportKind::Serial);
         let dummy = MockDevice::new(DeviceKind::Mock, "Dummy", TransportKind::Serial);

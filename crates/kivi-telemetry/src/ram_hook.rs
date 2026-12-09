@@ -24,6 +24,29 @@ pub struct TracerBubble3D {
 /// Monolithic ECU RAM Redirection & Live Surface Tracer.
 pub struct RamHookManager;
 
+fn find_axis_bracket(axis: &[f64], target: f64) -> (usize, f64, f64, f64) {
+    let len = axis.len();
+    let descending = axis[0] > axis[len - 1];
+    let mut idx = 0;
+    if descending {
+        while idx < len - 2 && axis[idx + 1] > target {
+            idx += 1;
+        }
+    } else {
+        while idx < len - 2 && axis[idx + 1] < target {
+            idx += 1;
+        }
+    }
+    let a0 = axis[idx];
+    let a1 = axis[idx + 1];
+    let ratio = if (a1 - a0).abs() < 1e-9 {
+        0.0
+    } else {
+        ((target - a0) / (a1 - a0)).clamp(0.0, 1.0)
+    };
+    (idx, a0, a1, ratio)
+}
+
 impl RamHookManager {
     /// Calculate the continuous 3D Tracer Bubble location for live telemetry (RPM, Load).
     pub fn calculate_tracer_bubble(
@@ -42,35 +65,19 @@ impl RamHookManager {
         if !current_x.is_finite() || !current_y.is_finite() {
             return Err("Current operating coordinates must be finite");
         }
+        if x_axis_cols.iter().any(|x| !x.is_finite()) || y_axis_rows.iter().any(|y| !y.is_finite()) {
+            return Err("Table axes must contain finite breakpoints");
+        }
         if table_z.len() != rows || table_z.iter().any(|row| row.len() != cols) {
             return Err("Table Z dimensions must match axis lengths");
         }
-
-        // 1. Locate column bounding interval (X)
-        let mut c = 0;
-        while c < cols - 2 && x_axis_cols[c + 1] < current_x {
-            c += 1;
+        if table_z.iter().any(|row| row.iter().any(|v| !v.is_finite())) {
+            return Err("Table Z values must be finite");
         }
-        let x0 = x_axis_cols[c];
-        let x1 = x_axis_cols[c + 1];
-        let u = if (x1 - x0).abs() < 1e-9 {
-            0.0
-        } else {
-            ((current_x - x0) / (x1 - x0)).clamp(0.0, 1.0)
-        };
 
-        // 2. Locate row bounding interval (Y)
-        let mut r = 0;
-        while r < rows - 2 && y_axis_rows[r + 1] < current_y {
-            r += 1;
-        }
-        let y0 = y_axis_rows[r];
-        let y1 = y_axis_rows[r + 1];
-        let v = if (y1 - y0).abs() < 1e-9 {
-            0.0
-        } else {
-            ((current_y - y0) / (y1 - y0)).clamp(0.0, 1.0)
-        };
+        // 1. Locate column and row bounding intervals (supporting ascending & descending axes)
+        let (c, x0, x1, u) = find_axis_bracket(x_axis_cols, current_x);
+        let (r, y0, y1, v) = find_axis_bracket(y_axis_rows, current_y);
 
         // 3. Bilinear Interpolation for Z (`bilinear_2d` expects q00, q10=(x1,y0), q01=(x0,y1), q11)
         let q_r0_c0 = table_z[r][c];

@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { useTelemetryStore } from '../../stores/useTelemetryStore.ts';
+import { downloadTextFile } from '../../lib/exportHelpers.ts';
 import { SupercarCluster } from './SupercarCluster.tsx';
 import {
   formatTimecode,
@@ -122,23 +123,11 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     }
   };
 
-  const triggerTextDownload = (content: string, mime: string, filename: string) => {
-    const blob = new Blob([content], { type: mime });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
   const handleExportCsv = async () => {
     try {
       const csv = await exportDatalogCsv();
       if (!csv) return;
-      triggerTextDownload(csv, 'text/csv;charset=utf-8;', 'kivi_datalog_session.csv');
+      downloadTextFile(csv, 'kivi_datalog_session.csv', 'text/csv;charset=utf-8;');
     } catch (err) {
       console.warn('Failed to export datalog CSV:', err);
     }
@@ -148,7 +137,7 @@ export const TelemetryDevPanel: React.FC<TelemetryDevPanelProps> = ({
     try {
       const xdl = await exportDatalogXdl();
       if (!xdl) return;
-      triggerTextDownload(xdl, 'application/xml;charset=utf-8;', 'kivi_datalog_session.xdl');
+      downloadTextFile(xdl, 'kivi_datalog_session.xdl', 'application/xml;charset=utf-8;');
     } catch (err) {
       console.warn('Failed to export datalog XDL:', err);
     }

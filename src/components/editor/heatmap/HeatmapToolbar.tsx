@@ -22,6 +22,7 @@ import {
   Spline,
 } from 'lucide-react';
 import type { CellDisplayMode, TablePalette } from '../HeatmapTable';
+import { formatShortcutCombo } from '../../../lib/keyboardPlatform';
 import {
   TELEMETRY_Z_CHANNELS,
   type HistogramOverlayMode,
@@ -490,7 +491,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = React.memo(({
           type="button"
           aria-label="Copy selection as TSV"
           onClick={onCopyTSV}
-          title="Copy selection as TSV [Ctrl+C]"
+          title={`Copy selection as TSV [${formatShortcutCombo('Ctrl+C')}]`}
           className="flex h-6 shrink-0 items-center rounded-md px-1.5 text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk"
         >
           <Copy className="h-3.5 w-3.5" />
@@ -500,7 +501,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = React.memo(({
           aria-label="Paste TSV"
           disabled={engDisabled}
           onClick={onPasteTSV}
-          title="Paste TSV [Ctrl+V]"
+          title={`Paste TSV [${formatShortcutCombo('Ctrl+V')}]`}
           className="flex h-6 shrink-0 items-center rounded-md px-1.5 text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
         >
           <ClipboardPaste className="h-3.5 w-3.5" />
@@ -509,7 +510,7 @@ export const HeatmapToolbar: React.FC<HeatmapToolbarProps> = React.memo(({
           type="button"
           disabled={engDisabled}
           onClick={onOpenPasteSpecial}
-          title="Paste Special (Add / Multiply) [Ctrl+Shift+V]"
+          title={`Paste Special (Add / Multiply) [${formatShortcutCombo('Ctrl+Shift+V')}]`}
           className="flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 text-[11px] text-kiviAccent transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:opacity-40"
         >
           <ClipboardList className="h-3.5 w-3.5 shrink-0" />

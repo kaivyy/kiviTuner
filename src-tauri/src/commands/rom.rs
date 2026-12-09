@@ -37,7 +37,7 @@ pub use rom_matrix_codec::{
 use rom_matrix_codec::plan_matrix_writes;
 #[allow(unused_imports)]
 pub(crate) use rom_matrix_codec::{
-    base_offset_from_xdf, cell_offset, extract_matrix_from_mem, extract_raw_matrix_from_mem,
+    cell_offset, extract_matrix_from_mem, extract_raw_matrix_from_mem,
     plan_cell_write_with_context,
 };
 pub(crate) use rom_mutation_guard::{
@@ -56,8 +56,7 @@ pub(crate) use rom_session_lifecycle::load_bin_data_with_meta;
 #[allow(unused_imports)]
 pub(crate) use rom_xdf_safety_gate::{
     compute_workspace_map_confirmations, evaluate_definitions_safety_gate,
-    evaluate_safety_gate_from_parts, evaluate_safety_gate_with_compat,
-    DefinitionsSafetyEvaluation,
+    evaluate_safety_gate_with_compat, DefinitionsSafetyEvaluation,
 };
 pub use rom_xdf_workspace::{
     hydrate_workspace_axes_inner, load_xdf_workspace_checked_inner, load_xdf_workspace_inner,
@@ -157,7 +156,7 @@ pub fn extract_original_map_matrix_f64_raw(
     Ok(tauri::ipc::Response::new(bytes))
 }
 
-fn xdf_base_offset(defs: Option<&kivi_defs::model::Definitions>) -> i64 {
+pub(crate) fn xdf_base_offset(defs: Option<&kivi_defs::model::Definitions>) -> i64 {
     defs.map(|d| if d.header.base_subtract { -d.header.base_offset } else { d.header.base_offset })
         .unwrap_or(0)
 }
@@ -232,8 +231,13 @@ pub fn verify_checksum_keihin(state: State<'_, AppState>) -> Result<bool, String
 }
 
 #[tauri::command]
-pub fn fix_checksum_keihin(state: State<'_, AppState>) -> Result<bool, String> {
-    fix_checksum_keihin_inner(&state)
+pub fn fix_checksum_keihin(
+    expected_doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<bool, String> {
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        fix_checksum_keihin_inner(&state)
+    })
 }
 
 /// Returns the loaded ROM's base address, or `null` when unknown.

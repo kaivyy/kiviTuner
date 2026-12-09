@@ -22,6 +22,17 @@ impl InjectorScaler {
         flow_new_cc: f64,
         dead_time_new_ms: f64,
     ) -> Result<f64, &'static str> {
+        if !pw_old_ms.is_finite()
+            || !dead_time_old_ms.is_finite()
+            || !flow_old_cc.is_finite()
+            || !flow_new_cc.is_finite()
+            || !dead_time_new_ms.is_finite()
+        {
+            return Err("All injector scaling parameters must be finite");
+        }
+        if pw_old_ms < 0.0 || dead_time_old_ms < 0.0 || dead_time_new_ms < 0.0 {
+            return Err("Pulse width and dead times must be non-negative");
+        }
         if flow_old_cc <= 0.0 || flow_new_cc <= 0.0 {
             return Err("Injector flow rate must be positive");
         }
@@ -50,19 +61,47 @@ impl AxisResampler {
         if new_axis.is_empty() {
             return Err("New axis cannot be empty");
         }
+        if old_axis.iter().any(|x| !x.is_finite())
+            || old_values.iter().any(|y| !y.is_finite())
+            || new_axis.iter().any(|x| !x.is_finite())
+        {
+            return Err("Axis and values must contain finite numbers");
+        }
+
+        if old_axis.len() == 1 {
+            return Ok(vec![old_values[0]; new_axis.len()]);
+        }
+
+        let descending = old_axis[0] > old_axis[old_axis.len() - 1];
+        let monotonic = if descending {
+            old_axis.windows(2).all(|w| w[1] <= w[0])
+        } else {
+            old_axis.windows(2).all(|w| w[1] >= w[0])
+        };
+        if !monotonic {
+            return Err("Old axis must be monotonic");
+        }
 
         let mut resampled = Vec::with_capacity(new_axis.len());
 
         for &target_x in new_axis {
-            if target_x <= old_axis[0] {
+            if (!descending && target_x <= old_axis[0]) || (descending && target_x >= old_axis[0]) {
                 resampled.push(old_values[0]);
-            } else if target_x >= old_axis[old_axis.len() - 1] {
+            } else if (!descending && target_x >= old_axis[old_axis.len() - 1])
+                || (descending && target_x <= old_axis[old_axis.len() - 1])
+            {
                 resampled.push(old_values[old_values.len() - 1]);
             } else {
-                // Find bounding interval
+                // Find bounding interval for monotonic ascending or descending axis
                 let mut idx = 0;
-                while idx < old_axis.len() - 1 && old_axis[idx + 1] < target_x {
-                    idx += 1;
+                if descending {
+                    while idx + 1 < old_axis.len() - 1 && old_axis[idx + 1] > target_x {
+                        idx += 1;
+                    }
+                } else {
+                    while idx + 1 < old_axis.len() - 1 && old_axis[idx + 1] < target_x {
+                        idx += 1;
+                    }
                 }
                 let x0 = old_axis[idx];
                 let x1 = old_axis[idx + 1];

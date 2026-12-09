@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { GitMerge, FolderTree, Upload } from 'lucide-react';
 import type { MapDef } from '../../../types/kivi';
 import type { XdfFullDefinitions } from '../../../lib/workbenchBridge';
-import { isDesktopApp } from '../../../lib/tauriBridge';
+import { isDesktopApp } from '../../../lib/tauriRuntime';
 import { parseXdfFull, hydrateMapsAxesFromRom } from '../../../lib/xdfParser';
 import {
   bridgeApplyXdfMerge,

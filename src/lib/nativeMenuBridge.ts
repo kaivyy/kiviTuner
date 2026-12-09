@@ -1,5 +1,5 @@
 import type { MenuBarCallbacks } from '../components/layout/menuModel.ts';
-import { isDesktopApp } from './bridge/romBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 
 export const NATIVE_MENU_EVENT = 'kivituner:native-menu';
 
@@ -214,17 +214,21 @@ export function subscribeNativeMenuEvents(getCallbacks: () => MenuBarCallbacks):
   let disposed = false;
   let unlistenFn: (() => void) | null = null;
 
-  void import('@tauri-apps/api/event').then(async ({ listen }) => {
-    const unlisten = await listen<string>(NATIVE_MENU_EVENT, (ev) => {
-      if (disposed || typeof ev.payload !== 'string') return;
-      dispatchNativeMenuAction(ev.payload, getCallbacks());
+  void import('@tauri-apps/api/event')
+    .then(async ({ listen }) => {
+      const unlisten = await listen<string>(NATIVE_MENU_EVENT, (ev) => {
+        if (disposed || typeof ev.payload !== 'string') return;
+        dispatchNativeMenuAction(ev.payload, getCallbacks());
+      });
+      if (disposed) {
+        unlisten();
+        return;
+      }
+      unlistenFn = unlisten;
+    })
+    .catch((err) => {
+      console.warn('Failed to subscribe native menu events:', err);
     });
-    if (disposed) {
-      unlisten();
-      return;
-    }
-    unlistenFn = unlisten;
-  });
 
   return () => {
     disposed = true;

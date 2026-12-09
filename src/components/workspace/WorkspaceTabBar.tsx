@@ -20,7 +20,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type { RomDocumentSummary } from '../../lib/bridge/windowBridge';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { formatShortcutCombo } from '../../lib/keyboardPlatform';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { isPopoutCapableTabKind } from '../layout/toolWindowRegistry';
 import type { WorkspaceTab, WorkspaceTabKind } from '../../stores/useWorkspaceTabsStore';
 import { useHorizontalStripScroll } from '../../hooks/useHorizontalStripScroll';
@@ -312,7 +313,7 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
                       aria-label={`Close ${tab.title}`}
                       onClick={() => onCloseTab(tab.id)}
                       className="rounded p-0.5 text-kiviMuted hover:bg-kiviElevated hover:text-kiviInk"
-                      title="Close tab (Ctrl+W)"
+                      title={`Close tab (${formatShortcutCombo('Ctrl+W')})`}
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -354,9 +355,9 @@ export const WorkspaceTabBar: React.FC<WorkspaceTabBarProps> = React.memo(({
             type="button"
             onClick={onOpenCommandPalette}
             className="hidden shrink-0 whitespace-nowrap rounded-md border border-kiviBorder/70 bg-kiviElevated px-2 py-0.5 font-sans text-[10px] text-kiviMuted hover:text-kiviInk lg:inline-flex"
-            title="Open Command Palette (Ctrl+K)"
+            title={`Open Command Palette (${formatShortcutCombo('Ctrl+K')})`}
           >
-            Ctrl+K
+            {formatShortcutCombo('Ctrl+K')}
           </button>
         </div>
       </div>

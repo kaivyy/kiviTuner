@@ -343,6 +343,8 @@ pub async fn dump_ecu_uds23_stream(
 pub async fn flash_ecu_workspace_stream(
     address: u32,
     block_size: usize,
+    expected_doc_id: Option<String>,
+    expected_sha256: Option<String>,
     on_progress: tauri::ipc::Channel<FlashProgressEvent>,
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
@@ -350,8 +352,26 @@ pub async fn flash_ecu_workspace_stream(
     guard_physical_flash_against_simulator(&app_state)?;
     let (image, active_doc_id, pre_flash_sha256) = {
         let docs_guard = lock_or_err(&app_state.documents, "documents")?;
+        if let Some(ref exp_doc) = expected_doc_id {
+            if docs_guard.active_id.as_deref() != Some(exp_doc.as_str()) {
+                return Err(format!(
+                    "Active ROM document changed during pre-flash preparation (expected {exp_doc}, active {:?}). Re-confirm before flashing.",
+                    docs_guard.active_id
+                ));
+            }
+        }
         let guard = lock_or_err(&app_state.memory, "memory")?;
         let mem = guard.as_ref().ok_or_else(|| "No binary loaded".to_string())?;
+        if let Some(ref exp_sha) = expected_sha256 {
+            if !exp_sha.trim().is_empty()
+                && !exp_sha.eq_ignore_ascii_case(&mem.hashes().sha256)
+            {
+                return Err(format!(
+                    "Workspace ROM checksum changed before flash start (expected {exp_sha}, got {}). Reload and re-confirm.",
+                    mem.hashes().sha256
+                ));
+            }
+        }
         (
             mem.as_slice().to_vec(),
             docs_guard.active_id.clone(),

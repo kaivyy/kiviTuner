@@ -756,13 +756,15 @@ export async function bridgeVerifyEdc17Crc32c(
 export async function bridgeRepairEdc17Crc32c(
   specs: OwnedTriCoreCrcBlockSpec[],
   data?: Uint8Array | null,
-  applyToLoaded = true
+  applyToLoaded = true,
+  expectedDocId?: string | null
 ): Promise<OemRepairPayload | null> {
   if (!isDesktopApp()) return null;
   return await invoke<OemRepairPayload>('repair_edc17_crc32c_cmd', {
     specs,
     data: data ? Array.from(data) : null,
     applyToLoaded,
+    expectedDocId: expectedDocId ?? null,
   });
 }
 
@@ -1005,13 +1007,15 @@ export async function bridgeVerifyCustomChecksumPlugin(
 export async function bridgeRepairCustomChecksumPlugin(
   pluginJson: string,
   data?: Uint8Array | null,
-  applyToLoaded = true
+  applyToLoaded = true,
+  expectedDocId?: string | null
 ): Promise<CustomChecksumRepairPayload | null> {
   if (!isDesktopApp()) return null;
   return await invoke<CustomChecksumRepairPayload>('repair_custom_checksum_plugin_workspace_cmd', {
     pluginJson,
     applyToLoaded,
     data: data ? Array.from(data) : null,
+    expectedDocId: expectedDocId ?? null,
   });
 }
 
@@ -1032,11 +1036,13 @@ export async function bridgeDryRunCalibrationScript(
 }
 
 export async function bridgeApplyCalibrationScriptWorkspace(
-  scriptJson: string
+  scriptJson: string,
+  expectedDocId?: string | null
 ): Promise<CalibrationScriptApplyPayload | null> {
   if (!isDesktopApp()) return null;
   return await invoke<CalibrationScriptApplyPayload>('apply_calibration_script_workspace_cmd', {
     scriptJson,
+    expectedDocId: expectedDocId ?? null,
   });
 }
 

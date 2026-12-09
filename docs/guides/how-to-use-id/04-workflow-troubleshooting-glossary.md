@@ -6,6 +6,8 @@
 
 ### Workflow 1: Pemula: Buka ROM + XDF, Edit Aman, Periksa Checksum & Save As
 
+> **Catatan Pintasan:** Di macOS, ganti `Ctrl` pada langkah di bawah menjadi `Cmd` (`⌘`).
+
 1. **Siapkan Backup:** Salin file ROM `.bin` asli ke folder aman terpisah sebelum mengedit apa pun.
 2. **Muat File Sekaligus:** Tekan `Ctrl+Shift+O` (`File -> Smart Open / Import...`) lalu pilih file `.bin` beserta `.xdf` pasangannya.
 3. **Verifikasi Kecocokan & Saring Peta:** Periksa banner **`Verified`** di Map Explorer. Dalam mode **Simple** bawaan, ketik kata kunci (misal `fuel`), atau buka tombol **`Filters`** untuk menyaring berdasarkan Sumber, Dimensi (`2D`/`1D`/`1x1`), Status, dan Visibility Level tanpa sintaks kueri rumit. Bila ada beberapa file definisi di workspace yang berbeda isi, periksa lencana **`Conflict`** lalu selesaikan lewat panel `Inspector -> Sources & Conflicts`.
@@ -55,7 +57,7 @@ Tabel ini disusun dari pesan error aktual yang dikeluarkan oleh kode frontend & 
 
 ## Bagian H: Batas Keamanan Operasional & Glosarium ECU Tuning
 
-### Matriks Batas Keamanan Fitur (`v0.1.13`)
+### Matriks Batas Keamanan Fitur (`v0.1.14`)
 
 | Sub-Sistem | Status Implementasi Saat Ini | Ketentuan Keselamatan Wajib |
 | --- | --- | --- |

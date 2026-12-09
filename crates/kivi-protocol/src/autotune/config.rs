@@ -18,6 +18,8 @@ pub enum AutoTuneConfigError {
     InvalidMaxDelta { value: f64 },
     #[error("Minimum samples per cell must be at least 1, got {value}")]
     InvalidMinSamples { value: usize },
+    #[error("Injector dead time must be finite and non-negative, got {value} ms")]
+    InvalidInjectorDeadTime { value: f64 },
 }
 
 /// Operational configuration for statistical auto-tune analysis.
@@ -45,6 +47,9 @@ pub struct AutoTuneConfig {
     pub max_cell_delta_pct: f64,
     /// Maximum acceptable standard deviation of AFR samples within a cell before warning
     pub max_afr_std_dev: f64,
+    /// Injector dead-time latency (ms) subtracted when scaling injection pulse-width maps
+    #[serde(default)]
+    pub injector_dead_time_ms: f64,
 }
 
 impl Default for AutoTuneConfig {
@@ -61,6 +66,7 @@ impl Default for AutoTuneConfig {
             min_samples_per_cell: 5,
             max_cell_delta_pct: 15.0,
             max_afr_std_dev: 1.5,
+            injector_dead_time_ms: 0.0,
         }
     }
 }
@@ -110,6 +116,12 @@ impl AutoTuneConfig {
         if self.min_samples_per_cell == 0 {
             return Err(AutoTuneConfigError::InvalidMinSamples {
                 value: self.min_samples_per_cell,
+            });
+        }
+
+        if !self.injector_dead_time_ms.is_finite() || self.injector_dead_time_ms < 0.0 {
+            return Err(AutoTuneConfigError::InvalidInjectorDeadTime {
+                value: self.injector_dead_time_ms,
             });
         }
 

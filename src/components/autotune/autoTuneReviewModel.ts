@@ -85,23 +85,29 @@ export function formatCellRecommendationRow(params: {
       label: 'Insufficient Evidence',
       badgeClass: 'bg-kiviElevated text-kiviMuted border border-kiviBorder/70',
     };
+  } else if (!cellEligibility.isEligible) {
+    statusBadge = {
+      status: 'Invalid',
+      label: 'Invalid Recommendation',
+      badgeClass: 'bg-kiviRed/10 text-kiviRed border border-kiviRed/40',
+    };
   } else if (rec.status === 'NoChange') {
     statusBadge = {
       status: 'NoChange',
       label: 'On Target (No Change)',
       badgeClass: 'bg-kiviElevated text-kiviGreen border border-kiviBorder/70',
     };
-  } else if (rec.is_clamped) {
-    statusBadge = {
-      status: 'Clamped',
-      label: `Clamped (${rec.delta_percentage >= 0 ? '+' : ''}${rec.delta_percentage.toFixed(1)}%)`,
-      badgeClass: 'bg-kiviWarn/10 text-kiviWarn border border-kiviWarn/40',
-    };
   } else if (rec.status === 'HighVarianceWarning') {
     statusBadge = {
       status: 'HighVariance',
       label: 'High Variance Warning',
       badgeClass: 'bg-kiviWarn/15 text-kiviWarn border border-kiviWarn/40',
+    };
+  } else if (rec.is_clamped) {
+    statusBadge = {
+      status: 'Clamped',
+      label: `Clamped (${rec.delta_percentage >= 0 ? '+' : ''}${rec.delta_percentage.toFixed(1)}%)`,
+      badgeClass: 'bg-kiviWarn/10 text-kiviWarn border border-kiviWarn/40',
     };
   } else {
     statusBadge = {
@@ -150,9 +156,9 @@ export function getReviewSummaryStats(params: {
 }): ReviewSummaryStats {
   const { report, mapDef, selectedCoords, config } = params;
 
-  if (!report || !mapDef) {
+  if (!report || !mapDef || !evaluateMapEligibility(mapDef).isEligible) {
     return {
-      totalCells: 0,
+      totalCells: report?.cells.length ?? 0,
       eligibleCount: 0,
       clampedCount: 0,
       insufficientCount: 0,
@@ -165,6 +171,8 @@ export function getReviewSummaryStats(params: {
   let clampedCount = 0;
   let insufficientCount = 0;
 
+  const selectedKeySet = new Set(selectedCoords.map((c) => `${c.row}:${c.col}`));
+  const seenSelectedKeys = new Set<string>();
   const selectedDeltas: number[] = [];
 
   for (const rec of report.cells) {
@@ -179,8 +187,14 @@ export function getReviewSummaryStats(params: {
       insufficientCount++;
     }
 
-    const isSel = selectedCoords.some((c) => c.row === rec.row && c.col === rec.col);
-    if (isSel && el.isEligible) {
+    const coordKey = `${rec.row}:${rec.col}`;
+    if (
+      selectedKeySet.has(coordKey) &&
+      !seenSelectedKeys.has(coordKey) &&
+      el.isEligible &&
+      rec.status !== 'InsufficientEvidence'
+    ) {
+      seenSelectedKeys.add(coordKey);
       selectedDeltas.push(rec.delta_percentage);
     }
   }
@@ -197,7 +211,7 @@ export function getReviewSummaryStats(params: {
     eligibleCount,
     clampedCount,
     insufficientCount,
-    selectedCount: selectedCoords.length,
+    selectedCount: seenSelectedKeys.size,
     expectedDeltaRangeStr,
   };
 }

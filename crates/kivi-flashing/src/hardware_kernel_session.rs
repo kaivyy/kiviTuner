@@ -291,7 +291,21 @@ impl UdsHardwareKernelSession {
         if !self.is_kernel_running() {
             return Err(KernelError::KernelNotRunning);
         }
-        self.uds_exchange_expect(&[uds_sid::ROUTINE_CONTROL, 0x01, 0xFF, 0x01])
+        let rep = self.uds_exchange_expect(&[uds_sid::ROUTINE_CONTROL, 0x01, 0xFF, 0x01])?;
+        if rep.len() < 4 || rep[1..4] != [0x01, 0xFF, 0x01] {
+            return Err(KernelError::Protocol(
+                "CheckProgrammingDependencies (0x31 0x01 0xFF01) echoed unexpected routine header"
+                    .to_string(),
+            ));
+        }
+        if let Some(&status) = rep.get(4) {
+            if status != 0x00 {
+                return Err(KernelError::Protocol(format!(
+                    "CheckProgrammingDependencies (0x31 0x01 0xFF01) reported failure status 0x{status:02X}"
+                )));
+            }
+        }
+        Ok(rep)
     }
 }
 
@@ -448,7 +462,19 @@ impl KernelSession for UdsHardwareKernelSession {
         let mut pdu = vec![uds_sid::ROUTINE_CONTROL, 0x01, 0xFF, 0x00, 0x44];
         pdu.extend_from_slice(&address.to_be_bytes());
         pdu.extend_from_slice(&len_u32.to_be_bytes());
-        let _ = self.uds_exchange_expect(&pdu)?;
+        let rep = self.uds_exchange_expect(&pdu)?;
+        if rep.len() < 4 || rep[1..4] != [0x01, 0xFF, 0x00] {
+            return Err(KernelError::Protocol(
+                "EraseMemory (0x31 0x01 0xFF00) echoed unexpected routine header".to_string(),
+            ));
+        }
+        if let Some(&status) = rep.get(4) {
+            if status != 0x00 {
+                return Err(KernelError::Protocol(format!(
+                    "EraseMemory (0x31 0x01 0xFF00) reported failure status 0x{status:02X}"
+                )));
+            }
+        }
         Ok(())
     }
 
@@ -583,13 +609,20 @@ impl KernelSession for UdsHardwareKernelSession {
     fn cleanup(&mut self) -> Result<(), KernelError> {
         self.cleanup_count += 1;
         if self.is_kernel_running() {
-            if let Err(e) = self.uds_exchange(&[uds_sid::ECU_RESET, 0x01]) {
+            let pdu: &[u8] = if matches!(self.operation, Some(KernelOperation::Read)) {
+                // Read-only dumps must return cleanly to Default Session without stalling a running
+                // engine or resetting vehicle modules via Hard Reset (0x11 0x01).
+                &[uds_sid::DIAGNOSTIC_SESSION_CONTROL, 0x01]
+            } else {
+                &[uds_sid::ECU_RESET, 0x01]
+            };
+            if let Err(e) = self.uds_exchange_expect(pdu) {
                 self.bus_silenced = false;
                 self.dependencies_verified = false;
                 self.phase = SessionPhase::RestoreFailed;
                 self.operation = None;
                 return Err(KernelError::RestoreFailed(format!(
-                    "ECU reset during cleanup failed: {e:?}"
+                    "ECU session restore during cleanup failed: {e:?}"
                 )));
             }
         }
@@ -652,6 +685,7 @@ mod tests {
         max_blk_len: usize,
         forbid_0x23_in_prog: bool,
         support_dep_check: bool,
+        dep_check_status: Option<u8>,
         fail_prog_session: bool,
         session: u8,
         unlocked: bool,
@@ -681,6 +715,7 @@ mod tests {
                 max_blk_len,
                 forbid_0x23_in_prog: false,
                 support_dep_check: true,
+                dep_check_status: None,
                 fail_prog_session: false,
                 session: 0x01,
                 unlocked: false,
@@ -786,7 +821,9 @@ mod tests {
                         self.push_can(self.rx_id, vec![0x71, 0x01, 0xFF, 0x00]);
                     } else if pdu[1..4] == [0x01, 0xFF, 0x01] {
                         self.stats.lock().unwrap().saw_dep_check = true;
-                        if self.support_dep_check {
+                        if let Some(status) = self.dep_check_status {
+                            self.push_can(self.rx_id, vec![0x71, 0x01, 0xFF, 0x01, status]);
+                        } else if self.support_dep_check {
                             self.push_can(self.rx_id, vec![0x71, 0x01, 0xFF, 0x01]);
                         } else {
                             self.push_nrc(0x31, 0x31);
@@ -992,5 +1029,30 @@ mod tests {
         let pdus = &stats_rb.lock().unwrap().sent_pdus;
         assert!(pdus.iter().any(|p| p == &[0x28, 0x00, 0x01]));
         assert!(pdus.iter().any(|p| p == &[0x85, 0x01]));
+    }
+
+    #[test]
+    fn uds_dep_check_rejects_nonzero_status_and_read_cleanup_avoids_ecu_reset() {
+        let (mut dep_boot, _) = ReactiveUdsBootloader::new(16, 10);
+        dep_boot.dep_check_status = Some(0x01);
+        let shared_dep = SharedDevice::new(Box::new(dep_boot));
+        let mut sess_dep = UdsHardwareKernelSession::new(shared_dep, 16);
+        sess_dep.start(KernelOperation::Write).unwrap();
+        let dep_err = sess_dep
+            .check_programming_dependencies()
+            .expect_err("0x71 01 FF 01 01 non-zero status must be rejected");
+        assert!(
+            matches!(dep_err, KernelError::Protocol(ref msg) if msg.contains("0x01")),
+            "unexpected error variant: {dep_err:?}"
+        );
+
+        let (read_boot, read_stats) = ReactiveUdsBootloader::new(16, 10);
+        let shared_read = SharedDevice::new(Box::new(read_boot));
+        let mut sess_read = UdsHardwareKernelSession::new(shared_read, 16);
+        sess_read.start(KernelOperation::Read).unwrap();
+        sess_read.cleanup().unwrap();
+        let pdus = &read_stats.lock().unwrap().sent_pdus;
+        assert!(pdus.iter().any(|p| p == &[0x10, 0x01]));
+        assert!(!pdus.iter().any(|p| p.first() == Some(&0x11)));
     }
 }

@@ -40,7 +40,8 @@ import {
 } from '../common/mapStatusModel';
 import type { DetailedContentVerdict, TableVerifyDiagnostic } from '../../lib/pairVerifyLocal';
 import { bridgeGetRomDeltaLedger } from '../../lib/bridge/windowBridge';
-import { isDesktopApp, type ScanProgressEvent } from '../../lib/tauriBridge';
+import type { ScanProgressEvent } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import { useDrawerAnimClass } from '../../hooks/useAnimatedPresence';
 import { useMapStore } from '../../stores/useMapStore';
 import type { DetectedMapCandidate, MapDef } from '../../types/kivi';

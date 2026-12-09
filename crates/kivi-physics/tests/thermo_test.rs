@@ -98,11 +98,25 @@ fn beta_falls_toward_beta_wot_as_airflow_rises() {
 
 #[test]
 fn beta_at_the_half_point_is_the_documented_blend() {
-    // normalized = 1, weight = exp(-1) = 0.36787944117144233
-    // beta = 0.10 + 0.65 * 0.36787944117144233 = 0.3391216367614375
+    // At airflow == airflow_half_point, exp(-ln(2) * 1) == 0.5 -> exact midpoint between idle & wot.
     let m = ChargeTemperatureModel::default();
-    let expected = 0.10 + 0.65 * (-1.0f64).exp();
+    let expected = 0.10 + 0.65 * 0.5;
     assert!((m.calculate_beta(25.0) - expected).abs() < 1e-12);
+}
+
+#[test]
+fn speed_density_and_maf_ve_invert_each_other_with_coupled_charge_temp() {
+    let eng = SpeedDensityEngine::new(2000.0, 4);
+    let rpm = 4000.0;
+    let map_kpa = 85.0;
+    let iat_c = 35.0;
+    let ect_c = 90.0;
+    let target_ve = 0.92;
+    let air_g = eng.calculate_cylinder_air_mass_grams(map_kpa, target_ve, iat_c, ect_c, rpm);
+    let strokes_per_sec = (rpm / 60.0) * (eng.num_cylinders as f64 / 2.0);
+    let recovered_ve = eng.calculate_ve_from_maf(air_g * strokes_per_sec, map_kpa, iat_c, ect_c, rpm);
+    assert!((recovered_ve - target_ve).abs() < 1e-6, "got {recovered_ve}");
+    assert!(eng.calculate_cylinder_air_mass_grams(map_kpa, target_ve, -300.0, ect_c, rpm).is_nan());
 }
 
 #[test]

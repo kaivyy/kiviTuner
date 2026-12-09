@@ -2,6 +2,30 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [0.1.14] - 2026-12-09
+
+Added OS-adaptive native window controls (`Windows` right-aligned vector icons; `macOS`/`Linux` enlarged left traffic lights), automatic macOS `Cmd` (`⌘`) keyboard shortcut mapping, a quarantine-free macOS quick-install script, multi-layer read/flash/edit/multi-window hardening, and a full chemistry, thermodynamics, physics, AutoTune, and math parser accuracy pass ([v0.1.14 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.14)).
+
+### Added
+
+- **OS-Adaptive Native Window Controls (`WindowTrafficLights.tsx`, `windowControlsBridge.ts`):** Auto-detects host OS via `getWindowControlsVariant()` — renders right-aligned pure background-free vector icons (`Minimize`, `Maximize/Restore`, `Close`) on Windows and enlarged `13 px` left-aligned traffic lights (`21x22 px` hit targets) on macOS and Linux, with generation-guarded (`syncRequestIdRef`) maximize/fullscreen state queries, window-focus sync (`subscribeWindowState`), double-click titlebar toggle (`KiviMenuBar.tsx`), and regression tests in `src/__tests__/components/layout/WindowControls.test.ts`.
+- **Cross-Platform macOS `Cmd` Keyboard Shortcuts (`src/lib/keyboardPlatform.ts`):** Automatically maps primary modifier shortcuts from `Ctrl` / `Alt` to `Cmd` (`⌘`) / `Option` (`⌥`) on macOS while keeping `Ctrl` / `Alt` on Windows and Linux across global navigation (`useGlobalShortcuts.ts`), `KiviMenuBar.tsx`, `CommandPalette.tsx`, `HeatmapTable` / `useHeatmapKeyboard.ts`, `ShortcutsModal.tsx`, `HowToUseModal.tsx`, and inline tutorial scenes (`keyboardPlatform.test.ts`).
+- **Quarantine-Free macOS Quick Installer (`packaging/macos/install.sh`, `build-desktop.yml`):** Added curl-ready shell installer supporting `--version`, `--arch` (`arm64`/`x64`), `--dir`, `--uninstall`, `--dry-run`, and `--self-check`, verifying GitHub Release `SHA256SUMS.txt` against published `.app.tar.gz` assets (`aarch64` / `x64`), preserving `~/Library/Application Support/com.kivituner.app`, and clearing `com.apple.quarantine` attributes (also cleared on in-app updater packages in `src-tauri/src/updater.rs`), verified offline via `packaging/macos/test_install_macos.py`.
+
+### Fixed & Hardened
+
+- **Read / Flash / Edit / Multi-Window Safety (`src-tauri/`, `crates/kivi-flashing`, `crates/kivi-formats`, `crates/kivi-checksum`):**
+  - Blocked transport attach/detach/reconfiguration, simulator bypasses in UDS diagnostics (`flash_diag.rs`), safety-context/recovery mutations, app exit/restart, and updater launches while `is_flash_in_progress()` is active, added pre-flash `expected_doc_id` and `expected_sha256` verification before streaming flash execution (`flash_stream.rs`), tracked `last_flashed_bytes` differential baselines (`flash_commands/ops.rs`), and added `sync_all()` staging in `updater.rs`.
+  - Guarded cross-document backend mutations via `with_expected_doc_guard` (`ecu_tools.rs`, `scanner.rs`, `rom.rs`, `formats.rs`, `project.rs`), synced flash UI document/revision resets in `FlashPanel.tsx`, cleaned up timers/unmount guards in `FlashActivityLog.tsx`, hardened UDS routine dependency status checks and read-only session cleanup without unintended `ECUReset` in `hardware_kernel_session.rs`, checked Intel HEX extended-segment overflow and Motorola S-Record export errors in `bmw_spdaten.rs`, and tightened `bosch_edc17` auto-block bounds.
+- **Chemistry, Thermodynamics, Physics, AutoTune & Math Kernel (`crates/kivi-physics`, `crates/kivi-defs`, `crates/kivi-protocol`, `crates/kivi-telemetry`, `src/lib/`):**
+  - Corrected flex-fuel stoichiometry & blend calculations in `chemistry.rs` using mass-fraction conversion (`ethanol_mass_fraction`, `calculate_blend_density_g_per_cc`, `calculate_blend_latent_heat_kj_kg`) and volumetric injector multiplier `(AFR_E0 / AFR_blend) * (rho_E0 / rho_blend)`, plus Kelvin domain guards in `TurbochargerThermodynamics`.
+  - Fixed coupled fixed-point charge-temperature speed-density airflow (`thermo.rs`), Bernoulli orifice fluid-density injector flow & zero-order-hold exponential wall-wetting discretization (`fuel.rs`), closed-form cubic/trigonometric inverse solver in `SteinhartHartModel` + bidirectional linear `ThrottlePositionSensor` (`sensors.rs`), atmospheric `1013.25 hPa` gauge-boost scaling (`stage2.rs`), cylinder firing-order phases (`multi_cylinder.rs`), Wiebe/knock-retard clamping (`ignition.rs`), compressor/ion units (`airflow_dynamics.rs`), HPFP rail dynamics (`supercar.rs`), boost/torque/transients/motorsport guards, and West reliability-weighted online variance accumulators, subtractive `injector_dead_time_ms` pulse scaling, and post-rounding clamps (`kivi-protocol/src/autotune/*`, `autoTuneReviewModel.ts`, `kivi-telemetry/src/ram_hook.rs`).
+  - Added `IF` / `?:` / `&&` / `||` short-circuit evaluation and 64-bit bit-wrapping in `crates/kivi-defs/src/ast.rs`, `dtype`-bounded root selection in `expr.rs`, non-uniform Barry-Goldman Catmull-Rom splines & 2D Coons patch interpolation in `map_ops.rs`, NaN-alpha/zero-column guards in `smoothing.rs`, projected `1 - cos(angle)` butterfly throttle area in `chemistryController.ts` / `EngineeringToolkit.tsx`, finite input guards in `toolkitController.ts`, and synchronized unit scaling in `correlationBridge.ts`.
+
+### Documentation
+
+- Bumped workspace version to `0.1.14` across Cargo/npm/Tauri/installer manifests and runtime constants, corrected updater version source path in [releasing.md](docs/guides/releasing.md) (`src/lib/tauriRuntime.ts`), and updated [README.md](README.md), [DESIGN.md](DESIGN.md), [CONTRIBUTING.md](CONTRIBUTING.md), [building-and-packaging.md](docs/guides/building-and-packaging.md), [tauri-enhancement-from-rune-and-slint.md](docs/guides/tauri-enhancement-from-rune-and-slint.md), and `docs/guides/how-to-use-id/`.
+
 ## [0.1.13] - 2026-12-08
 
 ### Added & Changed

@@ -95,7 +95,7 @@ impl EngineCylinderLayout {
         }
     }
 
-    /// Firing Top Dead Center (TDC) crank angle in degrees [0.0° .. 720.0°] for each cylinder.
+    /// Firing Top Dead Center (TDC) crank angle in degrees [0.0° .. 720.0°] indexed by cylinder (`cyl_idx`).
     pub fn firing_angles_degrees(&self) -> Vec<f64> {
         match self {
             EngineCylinderLayout::SingleCylinder => vec![0.0],
@@ -104,17 +104,23 @@ impl EngineCylinderLayout {
             EngineCylinderLayout::ParallelTwin270 => vec![0.0, 270.0], // Yamaha MT-07
             EngineCylinderLayout::VTwin45Uneven => vec![0.0, 315.0],   // Harley 45°
             EngineCylinderLayout::VTwin90Ducati => vec![0.0, 270.0],   // Ducati 90°
-            EngineCylinderLayout::BoxerFlat4 => vec![0.0, 180.0, 360.0, 540.0], // 1-3-2-4
-            EngineCylinderLayout::Inline4Flatplane => vec![0.0, 180.0, 360.0, 540.0], // 1-3-4-2
-            EngineCylinderLayout::Inline4Crossplane => vec![0.0, 270.0, 450.0, 540.0], // R1 crossplane
-            EngineCylinderLayout::Inline6Even => vec![0.0, 120.0, 240.0, 360.0, 480.0, 600.0], // 1-5-3-6-2-4
+            // Firing order 1-3-2-4 -> cyl1=0°, cyl2=360°, cyl3=180°, cyl4=540°
+            EngineCylinderLayout::BoxerFlat4 => vec![0.0, 360.0, 180.0, 540.0],
+            // Firing order 1-3-4-2 -> cyl1=0°, cyl2=540°, cyl3=180°, cyl4=360°
+            EngineCylinderLayout::Inline4Flatplane => vec![0.0, 540.0, 180.0, 360.0],
+            // R1 crossplane 270°-180°-90°-180° (1-3-2-4) -> cyl1=0°, cyl2=450°, cyl3=270°, cyl4=540°
+            EngineCylinderLayout::Inline4Crossplane => vec![0.0, 450.0, 270.0, 540.0],
+            // Firing order 1-5-3-6-2-4 -> cyl1=0°, cyl2=480°, cyl3=240°, cyl4=600°, cyl5=120°, cyl6=360°
+            EngineCylinderLayout::Inline6Even => vec![0.0, 480.0, 240.0, 600.0, 120.0, 360.0],
             EngineCylinderLayout::V6Even60 => vec![0.0, 120.0, 240.0, 360.0, 480.0, 600.0],
             EngineCylinderLayout::V6Odd90 => vec![0.0, 90.0, 240.0, 330.0, 480.0, 570.0],
+            // Firing order 1-8-7-2-6-5-4-3
             EngineCylinderLayout::V8Crossplane90 => {
-                vec![0.0, 90.0, 180.0, 270.0, 360.0, 450.0, 540.0, 630.0]
+                vec![0.0, 270.0, 630.0, 540.0, 450.0, 360.0, 180.0, 90.0]
             }
+            // Firing order 1-5-3-7-4-8-2-6
             EngineCylinderLayout::V8Flatplane180 => {
-                vec![0.0, 90.0, 180.0, 270.0, 360.0, 450.0, 540.0, 630.0]
+                vec![0.0, 540.0, 180.0, 360.0, 90.0, 630.0, 270.0, 450.0]
             }
             EngineCylinderLayout::V10Even72 => {
                 (0..10).map(|i| i as f64 * 72.0).collect()
@@ -173,17 +179,24 @@ impl IndividualCylinderTrimmer {
 
     /// Apply individual cylinder knock retard when detonation is detected in cylinder `cyl_idx`'s knock window.
     pub fn apply_individual_knock_retard(&mut self, cyl_idx: usize, step_retard_deg: f64) {
+        if !step_retard_deg.is_finite() || step_retard_deg <= 0.0 {
+            return;
+        }
         if cyl_idx < self.knock_retard_degrees.len() {
-            // Retard is subtracted (clamped to max -12.0°)
-            self.knock_retard_degrees[cyl_idx] = (self.knock_retard_degrees[cyl_idx] - step_retard_deg).max(-12.0);
+            self.knock_retard_degrees[cyl_idx] =
+                (self.knock_retard_degrees[cyl_idx] - step_retard_deg).clamp(-15.0, 0.0);
         }
     }
 
     /// Decay individual knock retards back towards 0.0° over time (IIR recovery).
     pub fn decay_knock_retards(&mut self, decay_factor: f64) {
+        if !decay_factor.is_finite() {
+            return;
+        }
+        let factor = decay_factor.clamp(0.0, 1.0);
         for retard in self.knock_retard_degrees.iter_mut() {
             if *retard < 0.0 {
-                *retard *= decay_factor; // e.g. 0.95
+                *retard *= factor;
                 if retard.abs() < 0.05 {
                     *retard = 0.0;
                 }
@@ -234,7 +247,15 @@ impl DualBankLambdaController {
         actual_lambda_bank2: f64,
         dt_seconds: f64,
     ) {
-        let dt = dt_seconds.clamp(0.005, 0.2);
+        if !target_lambda.is_finite()
+            || !actual_lambda_bank1.is_finite()
+            || !actual_lambda_bank2.is_finite()
+            || !dt_seconds.is_finite()
+            || dt_seconds <= 0.0
+        {
+            return;
+        }
+        let dt = dt_seconds.min(0.2);
 
         // Bank 1 PI Error (Error = Actual - Target; positive error means Lean -> need more fuel)
         let error_bank1 = actual_lambda_bank1 - target_lambda;
@@ -247,13 +268,14 @@ impl DualBankLambdaController {
         self.stft_bank2_pct = (self.kp * error_bank2 + self.integral_acc_bank2).clamp(-25.0, 25.0);
     }
 
-    /// Get total fuel scaling multiplier for a specific cylinder bank (0 = Bank 1, 1 = Bank 2).
+    /// Get total multiplicative fuel scaling factor for a specific cylinder bank (0 = Bank 1, 1 = Bank 2).
     pub fn bank_fuel_multiplier(&self, bank_idx: usize) -> f64 {
-        if bank_idx == 0 {
-            1.0 + (self.stft_bank1_pct + self.ltft_bank1_pct) / 100.0
+        let (stft, ltft) = if bank_idx == 0 {
+            (self.stft_bank1_pct, self.ltft_bank1_pct)
         } else {
-            1.0 + (self.stft_bank2_pct + self.ltft_bank2_pct) / 100.0
-        }
+            (self.stft_bank2_pct, self.ltft_bank2_pct)
+        };
+        ((1.0 + stft / 100.0) * (1.0 + ltft / 100.0)).max(0.0)
     }
 }
 

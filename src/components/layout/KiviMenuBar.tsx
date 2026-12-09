@@ -19,8 +19,8 @@ import {
   type MenuBarState,
 } from './menuModel.ts';
 import { WindowTrafficLights } from './WindowTrafficLights.tsx';
-import { isMacDesktop } from '../../lib/windowControlsBridge.ts';
-import { APP_VERSION } from '../../lib/updaterBridge.ts';
+import { getWindowControlsVariant, isMacDesktop } from '../../lib/windowControlsBridge.ts';
+import { APP_VERSION } from '../../lib/tauriRuntime.ts';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
 
 const COMPACT_MENU_LABELS: Record<string, string> = {
@@ -89,8 +89,11 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
   updateVersion = null,
   onUpdateClick,
 }) => {
+  const hideInWindowMenus = isMacDesktop();
+
   // Build menu hierarchy from props or defaults
   const menus = React.useMemo(() => {
+    if (hideInWindowMenus) return [];
     if (customMenus && customMenus.length > 0) return customMenus;
     const effectiveCallbacks: MenuBarCallbacks = {
       ...callbacks,
@@ -100,7 +103,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
       onFixChecksum: onFixChecksum || callbacks?.onFixChecksum,
     };
     return buildDefaultMenuTree(effectiveCallbacks, state);
-  }, [customMenus, callbacks, state, onOpenHowToUse, onOpenShortcuts, onVerifyChecksum, onFixChecksum]);
+  }, [hideInWindowMenus, customMenus, callbacks, state, onOpenHowToUse, onOpenShortcuts, onVerifyChecksum, onFixChecksum]);
 
   // Which root top-level menu is open ('file', 'edit', etc.)
   const [activeRootId, setActiveRootId] = useState<string | null>(null);
@@ -114,6 +117,7 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
 
   // Close menus on click outside
   useEffect(() => {
+    if (hideInWindowMenus || (activeRootId === null && !isMobileMenuOpen)) return;
     const handleOutsideClick = (e: MouseEvent) => {
       if (menuBarRef.current && !menuBarRef.current.contains(e.target as Node)) {
         setActiveRootId(null);
@@ -123,23 +127,22 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
     };
     document.addEventListener('mousedown', handleOutsideClick);
     return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
+  }, [hideInWindowMenus, activeRootId, isMobileMenuOpen]);
 
   // Close menus on Escape key (F1 is owned globally by useGlobalShortcuts)
   useEffect(() => {
+    if (hideInWindowMenus || (activeRootId === null && !isMobileMenuOpen)) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (activeRootId !== null || isMobileMenuOpen) {
-          e.preventDefault();
-          setActiveRootId(null);
-          setActiveSubmenuPath([]);
-          setIsMobileMenuOpen(false);
-        }
+        e.preventDefault();
+        setActiveRootId(null);
+        setActiveSubmenuPath([]);
+        setIsMobileMenuOpen(false);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [activeRootId, isMobileMenuOpen]);
+  }, [hideInWindowMenus, activeRootId, isMobileMenuOpen]);
 
   const handleRootClick = (menuId: string) => {
     if (activeRootId === menuId) {
@@ -165,7 +168,8 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
     setIsMobileMenuOpen(false);
   }, []);
 
-  const hideInWindowMenus = isMacDesktop();
+  const controlsVariant = getWindowControlsVariant();
+  const isWindowsControls = controlsVariant === 'windows';
 
   return (
     <div
@@ -181,13 +185,17 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
           }
         }
       }}
-      className="relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 border-b border-kiviBorderSubtle bg-kiviSurface px-2.5 text-xs text-kiviInk md:gap-2 md:px-3"
+      className={`relative z-[90] flex h-8 w-full shrink-0 select-none items-center justify-between gap-1.5 border-b border-kiviBorderSubtle bg-kiviSurface text-xs text-kiviInk md:gap-2 ${
+        isWindowsControls ? 'pl-2.5 pr-1.5 md:pl-3 md:pr-1.5' : 'px-2.5 md:px-3'
+      }`}
     >
-      {/* Left: Tahoe Traffic Lights + Brand Identity + Mobile Menu Trigger + Desktop Cascading Menus */}
+      {/* Left: OS Window Controls (macOS/Linux) + Brand Identity + Mobile Menu Trigger + Desktop Cascading Menus */}
       <div className="flex min-w-0 shrink-0 items-center gap-2">
-        <div className="flex shrink-0 items-center pr-1">
-          <WindowTrafficLights />
-        </div>
+        {!isWindowsControls && (
+          <div className="flex shrink-0 items-center pr-0.5">
+            <WindowTrafficLights variant={controlsVariant} />
+          </div>
+        )}
 
         {/* Brand Logo & Name */}
         <div className="flex shrink-0 items-center gap-1.5 pr-1 cursor-default">
@@ -393,6 +401,18 @@ export const KiviMenuBar: React.FC<KiviMenuBarProps> = ({
               : 'No ROM Loaded'}
           </span>
         </div>
+
+        {isWindowsControls && (
+          <>
+            <span
+              aria-hidden="true"
+              className={`mx-0.5 h-3.5 w-px shrink-0 bg-kiviBorder/60 ${
+                updateStatus && onUpdateClick ? 'block' : 'hidden sm:block'
+              }`}
+            />
+            <WindowTrafficLights variant={controlsVariant} />
+          </>
+        )}
       </div>
 
       {/* Mobile Full Accordion Sheet (< 768px) */}

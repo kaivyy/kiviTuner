@@ -1,6 +1,6 @@
-# Panduan Penggunaan kiviTuner (v0.1.13) - Bahasa Indonesia
+# Panduan Penggunaan kiviTuner (v0.1.14) - Bahasa Indonesia
 
-Dokumen ini adalah panduan pengguna resmi **kiviTuner v0.1.13** yang disusun langsung berdasarkan implementasi aplikasi desktop (**Rust + Tauri v2 + React**) maupun mode pratinjau browser (**Web Preview**).
+Dokumen ini adalah panduan pengguna resmi **kiviTuner v0.1.14** yang disusun langsung berdasarkan implementasi aplikasi desktop (**Rust + Tauri v2 + React**) maupun mode pratinjau browser (**Web Preview**).
 
 Seluruh nama menu, tombol, tab, pintasan keyboard, dan pesan error dalam panduan ini mempertahankan **label UI bahasa Inggris aslinya** agar mudah dicocokkan langsung dengan layar aplikasi.
 
@@ -40,10 +40,10 @@ Seluruh nama menu, tombol, tab, pintasan keyboard, dan pesan error dalam panduan
 | Engineering Toolkit (12 Tab Kalkulator) & Reference Super-Catalogue (15.752 entri) | Tersedia penuh | Menampilkan pesan aman: *membutuhkan desktop app* |
 | Hardware ECU Connect, Telemetry 20Hz Live, OBD/UDS Diagnostics, Motorcycle Lab, Read/Flash ROM | Tersedia penuh jika adapter & driver terpasang | Dinonaktifkan aman (*"This requires the desktop application. The browser build has no flash engine."*) |
 
-### Batas Keamanan Operasional Penting (`v0.1.13`)
+### Batas Keamanan Operasional Penting (`v0.1.14`)
 
 > [!IMPORTANT]
-> Sebelum bekerja pada ECU fisik atau file kendaraan pelanggan, pahami 4 batasan nyata pada versi **v0.1.13**:
+> Sebelum bekerja pada ECU fisik atau file kendaraan pelanggan, pahami 5 batasan nyata pada versi **v0.1.14**:
 > 1. **AFR Auto-Tune Apply Diblokir Permanen (Safety Policy Phase 1D.3):** Tab/jendela `AFR Auto-Tune Assistant` hanya bersifat **read-only / peninjauan diagnostik**. Tombol `Review & Apply` dikunci untuk seluruh **6 compatibility grades** sehingga rekomendasi AFR tidak dapat menulis langsung ke ROM atau ECU secara otomatis.
 > 2. **12 Algoritma Seed-Key Belum Terverifikasi di Hardware Fisik (`0 / 12` Live-Verified):** Seluruh 12 algoritma `SecurityAccess Seed/Key` internal masih berstatus **`verified_for_live_hardware: false`** (**belum pernah diuji pada hardware ECU fisik**; `bosch_edc16` & `calculate_kds_key` berstatus placeholder simulasi, dan baru `vag_sa2` yang terverifikasi vector eksternal offline). Penulisan live & unlock `SecurityAccess` di transport fisik diblokir *fail-closed* hingga ada pembuktian validasi bangku fisik (*hardware bench validation*).
 > 3. **Adapter ELM327 Hanya untuk Baca/Diagnostik:** Dongle ELM327 (USB, Bluetooth SPP, maupun Wi-Fi) diblokir dari penulisan (*flashing*) ROM karena keterbatasan buffering & timing protokol. Gunakan **OpenPort 2.0**, **SAE J2534**, **SocketCAN**, **DoIP**, atau **Raw K-Line FTDI** yang tervalidasi untuk transfer firmware.

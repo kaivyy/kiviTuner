@@ -346,9 +346,9 @@ export async function bridgeAnalyzeMapSmoothing(
     }
   }
 
-  if (!map || map.length === 0) return null;
-  // Same range check as Rust: NaN passes (source quirk) but 0/1/negative do not.
-  if (alpha <= 0 || alpha >= 1) return null;
+  if (!map || map.length === 0 || map[0].length === 0) return null;
+  if (map.some((row) => row.length !== map[0].length)) return null;
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 1) return null;
 
   const original = map.map((row) => [...row]);
   const smoothed = spatialSmooth2d(original, alpha);

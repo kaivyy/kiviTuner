@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Cpu, Download, Layers, ShieldCheck } from 'lucide-react';
 import { FloatingWindow } from '../layout/FloatingWindow';
 import { TOOL_WINDOW_SPECS } from '../layout/toolWindowRegistry';
-import { APP_VERSION } from '../../lib/updaterBridge';
+import { APP_VERSION } from '../../lib/tauriRuntime';
 import {
   bridgeExportDiagnosticBundle,
   bridgeGetCrashDiagnosticsSummary,

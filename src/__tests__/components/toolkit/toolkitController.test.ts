@@ -210,3 +210,30 @@ test('histogram without a backend reports no-backend', async () => {
   const s = await runHistogram([0, 1000], [0, 100], [[500, 50]]);
   assert.strictEqual(s.kind, 'no-backend');
 });
+
+test('toolkit validates rail pressure, sub-zero physics, and histogram NaN elements', async () => {
+  const { runFuelPulse, runSparkTiming, runTorque } = await import(
+    '../../../components/toolkit/toolkitController.ts'
+  );
+  const badPulse = await runFuelPulse({
+    air_mass_g: 0.15,
+    target_lambda: 1.0,
+    battery_volts: 13.8,
+    rail_diff_kpa: 0,
+    cycle_dt_sec: 0.02,
+    fuel: 'gasoline',
+  });
+  assert.strictEqual(badPulse.kind, 'error');
+
+  const coldAir = await runAirMass(155, 1, 100, 0.85, -280, 85, 7000);
+  assert.strictEqual(coldAir.kind, 'error');
+
+  const nanSpark = await runSparkTiming(20, NaN, 0, 0);
+  assert.strictEqual(nanSpark.kind, 'error');
+
+  const badTorque = await runTorque(50, 3000, 0, 85, 0, 100);
+  assert.strictEqual(badTorque.kind, 'error');
+
+  const badHist = await runHistogram([0, 1000], [0, 100], [[NaN, 50]]);
+  assert.strictEqual(badHist.kind, 'error');
+});

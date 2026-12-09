@@ -9,10 +9,10 @@ pub struct CellAccumulator {
     pub target_afr: f64,
     pub min_afr: f64,
     pub max_afr: f64,
-    weighted_afr_sum: f64,
-    // Welford's algorithm variables for variance
-    mean_afr: f64,
-    m2_afr: f64,
+    w2_sum: f64,
+    // West's reliability-weighted online variance accumulators
+    weighted_mean_afr: f64,
+    weighted_m2_afr: f64,
 }
 
 impl CellAccumulator {
@@ -26,17 +26,19 @@ impl CellAccumulator {
             target_afr,
             min_afr: f64::INFINITY,
             max_afr: f64::NEG_INFINITY,
-            weighted_afr_sum: 0.0,
-            mean_afr: 0.0,
-            m2_afr: 0.0,
+            w2_sum: 0.0,
+            weighted_mean_afr: 0.0,
+            weighted_m2_afr: 0.0,
         }
     }
 
     /// Adds a valid, weighted sample to this cell's statistics.
     pub fn push(&mut self, afr: f64, weight: f64) {
+        if !afr.is_finite() || !weight.is_finite() || weight <= 0.0 {
+            return;
+        }
+
         self.sample_count += 1;
-        self.effective_sample_count += weight;
-        self.weighted_afr_sum += afr * weight;
 
         if afr < self.min_afr {
             self.min_afr = afr;
@@ -45,26 +47,34 @@ impl CellAccumulator {
             self.max_afr = afr;
         }
 
-        // Welford's online algorithm for variance
-        let delta = afr - self.mean_afr;
-        self.mean_afr += delta / self.sample_count as f64;
-        let delta2 = afr - self.mean_afr;
-        self.m2_afr += delta * delta2;
+        // West's reliability-weighted online mean & M2 update
+        let prev_w = self.effective_sample_count;
+        let next_w = prev_w + weight;
+        let delta = afr - self.weighted_mean_afr;
+        let r = delta * weight / next_w;
+        self.weighted_mean_afr += r;
+        self.weighted_m2_afr += prev_w * delta * r;
+        self.effective_sample_count = next_w;
+        self.w2_sum += weight * weight;
     }
 
     /// Returns the weighted mean measured AFR, or None if no samples.
     pub fn mean_measured_afr(&self) -> Option<f64> {
         if self.effective_sample_count > 0.0 {
-            Some(self.weighted_afr_sum / self.effective_sample_count)
+            Some(self.weighted_mean_afr)
         } else {
             None
         }
     }
 
-    /// Returns sample standard deviation of measured AFR.
+    /// Returns Bessel-corrected reliability-weighted sample standard deviation of measured AFR.
     pub fn std_dev_afr(&self) -> f64 {
-        if self.sample_count >= 2 {
-            (self.m2_afr / (self.sample_count - 1) as f64).sqrt()
+        if self.sample_count < 2 || self.effective_sample_count <= 0.0 {
+            return 0.0;
+        }
+        let denom = self.effective_sample_count - (self.w2_sum / self.effective_sample_count);
+        if denom > 1e-12 {
+            (self.weighted_m2_afr.max(0.0) / denom).sqrt()
         } else {
             0.0
         }

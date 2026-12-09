@@ -330,19 +330,6 @@ export async function runAttachOpenPort2(
   }
 }
 
-export async function runAttachSerial(
-  port: string,
-  attachFn: (p: string) => Promise<string | null> = (p) => bridgeAttachSerialTransport(p)
-): Promise<TransportStatus> {
-  if (port.trim() === '') return { choice: null, error: 'A serial port is required.' };
-  try {
-    const err = await attachFn(port);
-    return err !== null ? { choice: null, error: err } : { choice: 'serial', error: null };
-  } catch (e) {
-    return { choice: null, error: String(e) };
-  }
-}
-
 export async function runAttachSerialConfigured(
   port: string,
   baudRate: number | undefined,

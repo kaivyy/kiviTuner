@@ -327,7 +327,12 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       ];
       if (repair) {
         const applyWorkspace = !rom && romLoaded;
-        const res = await bridgeRepairEdc17Crc32c(specs, rom, applyWorkspace);
+        const res = await bridgeRepairEdc17Crc32c(
+          specs,
+          rom,
+          applyWorkspace,
+          applyWorkspace ? activeDocId : null
+        );
         if (isStale()) return;
         if (!res) {
           setLocalError('Requires the kiviTuner desktop application.');
@@ -436,7 +441,12 @@ export const ChecksumsTab: React.FC<ChecksumsTabProps> = ({
       }
       if (repair) {
         const applyWorkspace = !rom && romLoaded;
-        const res = await bridgeRepairCustomChecksumPlugin(customPluginJson, rom, applyWorkspace);
+        const res = await bridgeRepairCustomChecksumPlugin(
+          customPluginJson,
+          rom,
+          applyWorkspace,
+          applyWorkspace ? activeDocId : null
+        );
         if (isStale()) return;
         if (!res) {
           setLocalError('Requires the kiviTuner desktop application.');

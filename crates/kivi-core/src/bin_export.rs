@@ -160,7 +160,7 @@ pub fn validate_dumped_bin_integrity(rom_bytes: &[u8]) -> Result<(), BinExportEr
 
     let ff_count = rom_bytes.iter().filter(|&&b| b == 0xFF).count();
     let zero_count = rom_bytes.iter().filter(|&&b| b == 0x00).count();
-    let threshold = (rom_bytes.len() * 98) / 100;
+    let threshold = ((rom_bytes.len() as u64) * 98 / 100) as usize;
 
     if ff_count >= threshold {
         return Err(BinExportError::BlankFlashDump);

@@ -50,7 +50,6 @@ pub fn run() {
 
     builder
         .setup(|app| {
-            use tauri::Manager;
             crash_diagnostics::install_panic_hook(app.handle().clone());
             #[cfg(debug_assertions)]
             debug_http::maybe_spawn_loopback_inspector(app.handle().clone());
@@ -84,9 +83,16 @@ pub fn run() {
             }
         })
         .on_window_event(|window, event| match event {
-            tauri::WindowEvent::CloseRequested { .. } => {
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 if window.label() == "main" {
                     let app = window.app_handle();
+                    if app
+                        .try_state::<flash_commands::FlashEngineState>()
+                        .is_some_and(|s| s.is_flash_in_progress())
+                    {
+                        api.prevent_close();
+                        return;
+                    }
                     workspace_session::save_workspace_session_best_effort(app);
                     for (label, w) in app.webview_windows() {
                         if label != "main" {

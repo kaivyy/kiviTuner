@@ -6,7 +6,6 @@ use super::state::FlashEngineState;
 use super::types::{
     AutoConnectOutcome, DiscoveredDriver, FlashDeviceDescriptor, SerialPortRow, TransportChoice,
 };
-use crate::commands::lock_or_err;
 use kivi_flashing::hardware_matrix::{hardware_verification_matrix, HardwareTargetCapability};
 use kivi_flashing::j2534_bridge::find_j2534_bridge_32_path;
 use kivi_flashing::j2534_loader::{
@@ -204,6 +203,17 @@ pub fn list_serial_ports_inner() -> Result<Vec<SerialPortRow>, String> {
 
 /// Automatically detects and attaches the best available ECU hardware interface.
 pub fn auto_connect_flash_transport_inner(state: &FlashEngineState) -> AutoConnectOutcome {
+    if state.is_flash_in_progress() {
+        return AutoConnectOutcome {
+            connected: false,
+            transport: state.selected_transport(),
+            device_name: None,
+            target: None,
+            attempts: vec![
+                "Skipped auto-connect while an ECU flash operation is in progress.".to_string(),
+            ],
+        };
+    }
     let mut attempts = Vec::new();
     let ports = discover_serial_ports();
     let drivers = list_j2534_drivers_inner().unwrap_or_default();
@@ -328,7 +338,13 @@ pub fn auto_connect_flash_transport_inner(state: &FlashEngineState) -> AutoConne
 
 /// Enumerate the currently attached flash device.
 pub fn list_flash_devices_inner(state: &FlashEngineState) -> Result<Vec<FlashDeviceDescriptor>, String> {
-    let guard = lock_or_err(&state.session, "flash_session")?;
+    let guard = match state.session.try_lock() {
+        Ok(guard) => guard,
+        Err(std::sync::TryLockError::WouldBlock) => {
+            return Err("Flash operation in progress; device query temporarily busy.".to_string());
+        }
+        Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
+    };
     let Some(bench) = guard.bench.as_ref() else {
         return Ok(Vec::new());
     };

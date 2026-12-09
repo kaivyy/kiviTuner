@@ -58,8 +58,11 @@ impl VariableValvetrainController {
             }
             VariableValvetrainType::BmwValvetronicLift { min_lift_mm, max_lift_mm } => {
                 // BMW Valvetronic replaces throttle butterfly: Valve lift controls cylinder filling
-                let target_lift = min_lift_mm + (max_lift_mm - min_lift_mm) * (commanded_torque_pct / 100.0);
-                self.current_valve_lift_mm = target_lift.clamp(min_lift_mm, max_lift_mm);
+                let lo = min_lift_mm.min(max_lift_mm);
+                let hi = min_lift_mm.max(max_lift_mm);
+                let load_ratio = (commanded_torque_pct / 100.0).clamp(0.0, 1.0);
+                let target_lift = lo + (hi - lo) * load_ratio;
+                self.current_valve_lift_mm = target_lift.clamp(lo, hi);
             }
             VariableValvetrainType::ContinuousDualCamPhaser { max_advance_deg, max_retard_deg } => {
                 // Cam phaser adjusts internal EGR (overlap) at part load, maximum cylinder filling at WOT
@@ -80,7 +83,12 @@ impl VariableValvetrainController {
                 if self.is_high_cam_active { 1.06 } else { 1.00 } // High-RPM short runners add +6%
             }
             VariableValvetrainType::BmwValvetronicLift { min_lift_mm, max_lift_mm } => {
-                0.20 + 0.80 * ((self.current_valve_lift_mm - min_lift_mm) / (max_lift_mm - min_lift_mm)).clamp(0.0, 1.0)
+                let span = (max_lift_mm - min_lift_mm).abs();
+                if span <= 1e-9 {
+                    return 1.0;
+                }
+                let lo = min_lift_mm.min(max_lift_mm);
+                0.20 + 0.80 * ((self.current_valve_lift_mm - lo) / span).clamp(0.0, 1.0)
             }
             VariableValvetrainType::ContinuousDualCamPhaser { .. } => {
                 1.0 + (self.intake_cam_advance_deg / 50.0) * 0.12
@@ -117,15 +125,26 @@ impl Default for DirectInjectionRailController {
 }
 
 impl DirectInjectionRailController {
-    /// Update HPFP spill valve PWM based on pressure rail error: Error = Target - Actual.
+    /// Update HPFP spill valve PWM based on pressure rail error: Error = Target - Actual,
+    /// integrating pump delivery against injector draw and active pressure relief bleed.
     pub fn update_rail_pressure(&mut self, dt_seconds: f64) {
+        if !dt_seconds.is_finite() || dt_seconds <= 0.0 {
+            return;
+        }
+        let dt = dt_seconds.min(0.1);
         let error = self.target_rail_pressure_bar - self.current_rail_pressure_bar;
-        self.integral_acc = (self.integral_acc + self.ki * error * dt_seconds).clamp(0.0, 1.0);
+        self.integral_acc = (self.integral_acc + self.ki * error * dt).clamp(0.0, 1.0);
         self.pump_spill_valve_duty = (self.kp * error + self.integral_acc).clamp(0.0, 1.0);
 
-        // Simulated rail pressure physics (pump delivery vs injector draw)
-        let pump_flow = self.pump_spill_valve_duty * 250.0 * dt_seconds;
-        self.current_rail_pressure_bar += pump_flow;
+        let pump_flow = self.pump_spill_valve_duty * 250.0 * dt;
+        let injector_draw = 45.0 * (self.current_rail_pressure_bar.max(0.0) / 200.0).sqrt() * dt;
+        let relief_bleed = if error < 0.0 {
+            (-error * 1.5).min(180.0) * dt
+        } else {
+            0.0
+        };
+        self.current_rail_pressure_bar =
+            (self.current_rail_pressure_bar + pump_flow - injector_draw - relief_bleed).max(0.0);
     }
 
     /// Calculate effective injector pulse width (ms) for GDI at high rail pressure via Bernoulli:
@@ -168,8 +187,8 @@ impl LaunchAndAntiLagController {
         vehicle_speed_kph: f64,
         tps_pct: f64,
     ) -> (bool, f64, f64) {
-        // Launch Control: Vehicle stationary, clutch depressed, full throttle
-        if clutch_engaged && vehicle_speed_kph < 5.0 && tps_pct > 80.0 {
+        // Launch Control: Active, vehicle stationary, clutch depressed, full throttle
+        if self.is_launch_active && clutch_engaged && vehicle_speed_kph < 5.0 && tps_pct > 80.0 {
             if current_rpm >= self.launch_rpm_limit {
                 // Hard spark cut (true), massive spark retard, +fuel
                 return (true, self.spark_retard_limit_deg, 1.0 + (self.fuel_enrichment_pct / 100.0));
@@ -181,8 +200,8 @@ impl LaunchAndAntiLagController {
 
         // Anti-Lag System (ALS): Off-throttle overrun at high speed
         if self.is_als_active && tps_pct < 5.0 && current_rpm > 3500.0 {
-            // Keep turbine spooled by detonating fuel directly in exhaust manifold
-            return (false, self.spark_retard_limit_deg, 1.25);
+            // Keep turbine spooled by igniting unburnt enrichment inside exhaust manifold
+            return (false, self.spark_retard_limit_deg, 1.0 + (self.fuel_enrichment_pct / 100.0));
         }
 
         (false, 0.0, 1.0) // Normal engine operation
@@ -225,7 +244,11 @@ impl QuickshifterController {
 
         if sensor_volts > 3.80 {
             // Upshift: Cut torque to unload dogbox dogs
-            let scaled_cut = if current_rpm > 10000.0 { 55.0 } else { self.upshift_cut_ms };
+            let scaled_cut = if current_rpm > 10000.0 {
+                self.upshift_cut_ms.min(55.0)
+            } else {
+                self.upshift_cut_ms
+            };
             QuickshiftAction::UpshiftCut { cut_duration_ms: scaled_cut }
         } else if sensor_volts < 1.20 {
             // Downshift: Rev-match auto-blip electronic throttle
@@ -264,14 +287,25 @@ impl ImuChassisSupervisor {
         rear_wheel_speed: f64,
         pitch_rate_rad_s: f64,
     ) -> (f64, &'static str) {
+        if !lean_angle_deg.is_finite()
+            || !front_wheel_speed.is_finite()
+            || !rear_wheel_speed.is_finite()
+            || !pitch_rate_rad_s.is_finite()
+        {
+            return (0.50, "IMU_SENSOR_FAULT");
+        }
+
         // 1. Wheelie Control Check (Front wheel lifting rapidly)
         if pitch_rate_rad_s > self.max_allowed_pitch_rate_rad_s {
             // Cut torque by 40% immediately to bring front wheel down gently
             return (0.60, "WHEELIE_CONTROL_INTERVENTION");
         }
 
-        // 2. Slip Ratio Calculation: S = (V_rear - V_front) / V_front * 100%
+        // 2. Slip Ratio / Launch Wheelspin Check
         if front_wheel_speed < 1.0 {
+            if rear_wheel_speed > 5.0 {
+                return (0.50, "LAUNCH_WHEELSPIN_CUT");
+            }
             return (1.0, "STANDSTILL");
         }
         let slip_pct = ((rear_wheel_speed - front_wheel_speed) / front_wheel_speed) * 100.0;

@@ -150,6 +150,11 @@ pub fn attach_socketcan_transport(
 
 #[tauri::command]
 pub fn detach_transport(state: State<'_, FlashEngineState>) -> Result<(), String> {
+    if state.is_flash_in_progress() {
+        return Err(
+            "Cannot detach flash transport while an ECU flash operation is in progress.".to_string(),
+        );
+    }
     detach_transport_inner(&state);
     Ok(())
 }

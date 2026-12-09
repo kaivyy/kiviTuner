@@ -358,3 +358,38 @@ test('correlation bridge parity: 1D table with cols=1 correlates col 0 without X
   assert.equal(resp.result.col_coordinate?.is_exact_match, true);
   assert.equal(resp.result.col_coordinate?.fractional_pos, 0.0);
 });
+
+test('correlation bridge fallback converts bar/mph/lambda units and computes real autotune stats safely', async () => {
+  const barMap = createTestMap('boost_bar_lookup');
+  barMap.x_axis!.scaling.unit = 'bar';
+  barMap.x_axis!.values = [0.2, 1.0];
+  const frameBar = createTestFrame(1000, 100.0, 14.7); // 100 kPa == 1.0 bar -> col 1
+  const corrBar = await bridgeCorrelateTelemetry({ map_def: barMap, frame: frameBar });
+  assert.equal(corrBar.result.is_valid, true);
+  assert.equal(corrBar.result.selected_col, 1);
+
+  const vehMap = createTestMap('speed_mph_lookup');
+  vehMap.x_axis!.scaling.unit = 'mph';
+  vehMap.x_axis!.values = [20.0, 62.138];
+  const frameMph = createTestFrame(1000, 20.0, 14.7);
+  frameMph.speed_kph = 100.0; // ~62.1371 mph -> col 1
+  const corrMph = await bridgeCorrelateTelemetry({ map_def: vehMap, frame: frameMph });
+  assert.equal(corrMph.result.is_valid, true);
+  assert.equal(corrMph.result.selected_col, 1);
+
+  const fuelMap = createTestMap();
+  const hvFrames = [12.0, 18.0, 12.0, 18.0, 15.0].map((afr, i) => ({
+    ...createTestFrame(1000, 20, afr),
+    timestamp_ms: (i + 1) * 100,
+  }));
+  const tune = await bridgeComputeAutoTuneRecommendations({
+    map_def: fuelMap,
+    config: { ...DEFAULT_AUTOTUNE_CONFIG, min_samples_per_cell: 5 },
+    frames: hvFrames,
+  });
+  const c00 = tune.report.cells.find((c) => c.row === 0 && c.col === 0)!;
+  assert.equal(c00.status, 'HighVarianceWarning');
+  assert.ok(c00.std_dev_afr > DEFAULT_AUTOTUNE_CONFIG.max_afr_std_dev);
+  assert.equal(c00.min_measured_afr, 12.0);
+  assert.equal(c00.max_measured_afr, 18.0);
+});

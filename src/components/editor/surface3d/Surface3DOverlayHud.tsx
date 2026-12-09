@@ -10,6 +10,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import type { SurfacePalette } from '../../../lib/surface3d';
+import { formatShortcutCombo } from '../../../lib/keyboardPlatform';
 import { ViewportIconMenu, ViewportIconPopover } from './ViewportOverlayControls';
 import {
   formatCompactTick,
@@ -153,7 +154,7 @@ export const Surface3DOverlayHud: React.FC<Surface3DOverlayHudProps> = ({
           aria-label="Drag Z Vertex Mode"
           aria-pressed={vertexDragMode}
           data-testid="surface3d-drag-toggle"
-          title="Drag surface vertices along Z axis (or hold Alt+Drag)"
+          title={`Drag surface vertices along Z axis (or hold ${formatShortcutCombo('Alt+Drag')})`}
           onClick={onToggleVertexDragMode}
           className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors disabled:opacity-40 ${
             vertexDragMode

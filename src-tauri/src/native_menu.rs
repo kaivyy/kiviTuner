@@ -110,8 +110,8 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let edit_menu = SubmenuBuilder::new(app, "Edit")
-        .item(&action_item(app, "edit.undo", "Undo Calibration Edit", Some("CmdOrCtrl+Z"))?)
-        .item(&action_item(app, "edit.redo", "Redo Calibration Edit", Some("CmdOrCtrl+Shift+Z"))?)
+        .item(&action_item(app, "edit.undo", "Undo Calibration Edit", None)?)
+        .item(&action_item(app, "edit.redo", "Redo Calibration Edit", None)?)
         .separator()
         .cut()
         .copy()
@@ -125,7 +125,7 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let def_menu = SubmenuBuilder::new(app, "Definition")
-        .item(&action_item(app, "def.load-xdf", "Load XDF / XML...", None)?)
+        .item(&action_item(app, "def.load-xdf", "Load XDF / XML...", Some("CmdOrCtrl+D"))?)
         .item(&action_item(app, "def.unload-xdf", "Unload Definitions (Keep ROM)", None)?)
         .item(&action_item(app, "def.verify-definitions", "Verify Active Definitions", None)?)
         .item(&action_item(app, "def.port-definitions", "Port Definitions Across ROMs...", None)?)
@@ -151,7 +151,7 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .build()?;
 
     let reverse_menu = SubmenuBuilder::new(app, "Reverse")
-        .item(&action_item(app, "rev.scanner", "Heuristic Auto-Scan", None)?)
+        .item(&action_item(app, "rev.scanner", "Heuristic Auto-Scan", Some("CmdOrCtrl+F"))?)
         .item(&action_item(app, "rev.diff", "Binary Diff...", Some("CmdOrCtrl+B"))?)
         .separator()
         .item(&action_item(app, "rev.verify-checksum", "Verify Checksum", None)?)
@@ -174,13 +174,11 @@ pub fn build_macos_menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .minimize()
         .maximize()
         .fullscreen()
-        .separator()
-        .close_window()
         .build()?;
 
     let help_menu = SubmenuBuilder::new(app, "Help")
         .item(&action_item(app, "help.guide", "How to Use", None)?)
-        .item(&action_item(app, "help.shortcuts", "Keyboard Shortcuts", Some("F1"))?)
+        .item(&action_item(app, "help.shortcuts", "Keyboard Shortcuts", Some("CmdOrCtrl+/"))?)
         .item(&action_item(app, "app.check-updates", "Check for Updates...", None)?)
         .separator()
         .item(&action_item(app, "help.reset-settings", "Reset UI Settings", None)?)

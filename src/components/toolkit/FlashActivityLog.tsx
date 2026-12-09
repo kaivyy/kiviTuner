@@ -56,6 +56,7 @@ export const FlashActivityLog: React.FC<FlashActivityLogProps> = ({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = React.useState(false);
   const copyTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef(true);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -63,10 +64,15 @@ export const FlashActivityLog: React.FC<FlashActivityLogProps> = ({
   }, [logs]);
 
   useEffect(
-    () => () => {
-      if (copyTimerRef.current !== null) {
-        window.clearTimeout(copyTimerRef.current);
-      }
+    () => {
+      isMountedRef.current = true;
+      return () => {
+        isMountedRef.current = false;
+        if (copyTimerRef.current !== null) {
+          window.clearTimeout(copyTimerRef.current);
+          copyTimerRef.current = null;
+        }
+      };
     },
     []
   );
@@ -76,14 +82,18 @@ export const FlashActivityLog: React.FC<FlashActivityLogProps> = ({
       .map((l) => `[${l.time}] [${l.level.toUpperCase()}] ${l.message}`)
       .join('\n');
     void navigator.clipboard?.writeText(text).then(() => {
+      if (!isMountedRef.current) return;
       setCopied(true);
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1500);
+      copyTimerRef.current = window.setTimeout(() => {
+        copyTimerRef.current = null;
+        if (isMountedRef.current) setCopied(false);
+      }, 1500);
     });
   };
 
   const badge = resolveStageBadge(activeStage ?? progress?.stage ?? null, isBusy, logs);
-  const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : isBusy ? 0 : 0;
+  const percent = progress ? Math.min(100, Math.max(0, progress.percent)) : 0;
   const barColor =
     badge.label === 'COMPLETE'
       ? 'bg-kiviGreen'

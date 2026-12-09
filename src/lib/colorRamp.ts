@@ -129,24 +129,6 @@ export function getHeatmapColor(
 }
 
 /**
- * Returns either high-contrast light or dark text color based on cell luminance.
- */
-export function getHeatmapTextColor(
-  value: number,
-  min: number,
-  max: number,
-  palette?: string
-): string {
-  if (min === max) {
-    return '#f8fafc';
-  }
-  const { r, g, b } = getPaletteRgb(value, min, max, palette);
-  // ITU-R BT.601 relative luminance formula
-  const luminance = 0.299 * r + 0.587 * g + 0.114 * b;
-  return luminance > 135 ? '#090d16' : '#f8fafc';
-}
-
-/**
  * Computes both background and foreground colors for a heatmap cell in a single palette stop lookup.
  */
 export function resolveHeatmapCellStyle(

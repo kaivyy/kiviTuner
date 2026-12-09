@@ -9,6 +9,7 @@ import {
 export { findMenuNode, collectShortcuts, calculateFlyoutPosition, type RectLike, type PositionResult };
 
 import React from 'react';
+import { formatShortcutCombo, isMacOS } from '../../lib/keyboardPlatform.ts';
 
 export type MenuNodeType = 'action' | 'submenu' | 'checkbox' | 'radio' | 'separator';
 
@@ -128,12 +129,22 @@ export interface MenuBarState {
   recentRoms?: MenuBarRecentRom[];
 }
 
+function applyPlatformShortcuts(nodes: MenuNode[], mac: boolean): MenuNode[] {
+  if (!mac) return nodes;
+  return nodes.map((node) => ({
+    ...node,
+    ...(node.shortcut ? { shortcut: formatShortcutCombo(node.shortcut, true) } : {}),
+    ...(node.children ? { children: applyPlatformShortcuts(node.children, true) } : {}),
+  }));
+}
+
 /**
  * Builds the complete 7-menu calibration studio hierarchy.
  */
 export function buildDefaultMenuTree(
   cb: MenuBarCallbacks = {},
-  state: MenuBarState = {}
+  state: MenuBarState = {},
+  mac = isMacOS()
 ): MenuNode[] {
   const currentLayout = state.currentLayout ?? 'standard';
   const displayMode = state.displayMode ?? 'eng';
@@ -168,7 +179,7 @@ export function buildDefaultMenuTree(
           },
         ];
 
-  return [
+  const tree: MenuNode[] = [
     // 1. FILE MENU
     {
       id: 'file',
@@ -854,4 +865,5 @@ export function buildDefaultMenuTree(
 
     ...buildEcuAndHelpMenus(ecuDriver, state, cb),
   ];
+  return applyPlatformShortcuts(tree, mac);
 }

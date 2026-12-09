@@ -52,10 +52,6 @@ const TONE_CLASSES: Record<ProvenanceTone, string> = {
   neutral: 'border-kiviBorder bg-kiviSurface text-kiviSecondary',
 };
 
-export function toneClassesFor(tone: ProvenanceTone): string {
-  return TONE_CLASSES[tone];
-}
-
 export function getDimensionConfidenceMeta(state: DimensionConfidence): BadgeDisplayMeta {
   switch (state) {
     case 'verified':

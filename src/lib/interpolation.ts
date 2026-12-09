@@ -2,6 +2,33 @@
  * 2D Matrix Interpolation and Adjustment Library for ECU Calibration
  */
 
+/** Clamp rectangle selection bounds to matrix dimensions; returns null when out of range. */
+function clampBounds(
+  matrix: number[][],
+  minR: number,
+  maxR: number,
+  minC: number,
+  maxC: number
+): { r1: number; r2: number; c1: number; c2: number } | null {
+  if (!matrix.length || !matrix[0]?.length) return null;
+  const loR = Math.min(minR, maxR);
+  const hiR = Math.max(minR, maxR);
+  const loC = Math.min(minC, maxC);
+  const hiC = Math.max(minC, maxC);
+  const r1 = Math.max(0, loR);
+  const r2 = Math.min(matrix.length - 1, hiR);
+  const c1 = Math.max(0, loC);
+  const c2 = Math.min(matrix[0].length - 1, hiC);
+  if (r1 > r2 || c1 > c2) return null;
+  return { r1, r2, c1, c2 };
+}
+
+function roundOptional(val: number, decimals?: number): number {
+  if (!Number.isFinite(val)) return val;
+  const out = decimals !== undefined ? Number(val.toFixed(decimals)) : Number(val.toPrecision(12));
+  return out === 0 ? 0 : out;
+}
+
 /**
  * Performs 2D Bilinear Interpolation across the specified rectangular bounds of a matrix.
  * Interpolates smoothly using the 4 corner values (v00, v01, v10, v11).
@@ -17,11 +44,9 @@ export function interpolate2D(
   if (!matrix.length || !matrix[0]?.length) return matrix;
 
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   if (r1 === r2 && c1 === c2) return result;
 
@@ -57,11 +82,9 @@ export function interpolateHorizontal(
   if (!matrix.length || !matrix[0]?.length) return matrix;
 
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   if (c1 === c2) return result;
 
@@ -91,11 +114,9 @@ export function interpolateVertical(
   if (!matrix.length || !matrix[0]?.length) return matrix;
 
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   if (r1 === r2) return result;
 
@@ -126,16 +147,13 @@ export function adjustSelection(
   if (!matrix.length || !matrix[0]?.length) return matrix;
 
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   for (let r = r1; r <= r2; r++) {
     for (let c = c1; c <= c2; c++) {
-      const val = result[r][c] + delta;
-      result[r][c] = decimals !== undefined ? Number(val.toFixed(decimals)) : Math.round(val * 1e6) / 1e6;
+      result[r][c] = roundOptional(result[r][c] + delta, decimals);
     }
   }
 
@@ -156,18 +174,14 @@ export function scaleSelection(
 ): number[][] {
   if (!matrix.length || !matrix[0]?.length) return matrix;
 
-  const factor = 1 + percentage / 100;
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   for (let r = r1; r <= r2; r++) {
     for (let c = c1; c <= c2; c++) {
-      const val = result[r][c] * factor;
-      result[r][c] = decimals !== undefined ? Number(val.toFixed(decimals)) : Math.round(val * 1e6) / 1e6;
+      result[r][c] = roundOptional((result[r][c] * (100 + percentage)) / 100, decimals);
     }
   }
 
@@ -224,11 +238,9 @@ export function smooth3x3(
   const numRows = matrix.length;
   const numCols = matrix[0].length;
   const result = matrix.map((row) => [...row]);
-
-  const r1 = Math.max(0, Math.min(rMin, rMax));
-  const r2 = Math.min(numRows - 1, Math.max(rMin, rMax));
-  const c1 = Math.max(0, Math.min(cMin, cMax));
-  const c2 = Math.min(numCols - 1, Math.max(cMin, cMax));
+  const bounds = clampBounds(matrix, rMin, rMax, cMin, cMax);
+  if (!bounds) return result;
+  const { r1, r2, c1, c2 } = bounds;
 
   for (let r = r1; r <= r2; r++) {
     for (let c = c1; c <= c2; c++) {
@@ -249,11 +261,7 @@ export function smooth3x3(
       }
 
       if (sumWeights > 0) {
-        const smoothed = sumWeighted / sumWeights;
-        result[r][c] =
-          decimals !== undefined
-            ? Number(smoothed.toFixed(decimals))
-            : Math.round(smoothed * 1e6) / 1e6;
+        result[r][c] = roundOptional(sumWeighted / sumWeights, decimals);
       }
     }
   }
@@ -335,8 +343,7 @@ export function resampleMatrixAlongAxis(
   decimals?: number
 ): number[][] {
   if (!matrix.length || !matrix[0]?.length) return matrix;
-  const roundVal = (v: number) =>
-    decimals !== undefined ? Number(v.toFixed(decimals)) : Math.round(v * 1e6) / 1e6;
+  const roundVal = (v: number) => roundOptional(v, decimals);
 
   if (axisKind === 'x') {
     return matrix.map((row) => resample1D(oldAxis, row, newAxis).map(roundVal));
@@ -407,6 +414,26 @@ interface AxisFillTs {
   usedExtrapolation: boolean;
 }
 
+/** Non-uniform 1D Catmull-Rom spline via Barry-Goldman pyramid at knot `t`. */
+function catmullRomNonuniform1DTs(
+  p0: number,
+  p1: number,
+  p2: number,
+  p3: number,
+  t0: number,
+  t1: number,
+  t2: number,
+  t3: number,
+  t: number
+): number {
+  const a1 = Math.abs(t1 - t0) < 1e-12 ? p1 : ((t1 - t) / (t1 - t0)) * p0 + ((t - t0) / (t1 - t0)) * p1;
+  const a2 = Math.abs(t2 - t1) < 1e-12 ? p1 : ((t2 - t) / (t2 - t1)) * p1 + ((t - t1) / (t2 - t1)) * p2;
+  const a3 = Math.abs(t3 - t2) < 1e-12 ? p2 : ((t3 - t) / (t3 - t2)) * p2 + ((t - t2) / (t3 - t2)) * p3;
+  const b1 = Math.abs(t2 - t0) < 1e-12 ? a2 : ((t2 - t) / (t2 - t0)) * a1 + ((t - t0) / (t2 - t0)) * a2;
+  const b2 = Math.abs(t3 - t1) < 1e-12 ? a2 : ((t3 - t) / (t3 - t1)) * a2 + ((t - t1) / (t3 - t1)) * a3;
+  return Math.abs(t2 - t1) < 1e-12 ? b1 : ((t2 - t) / (t2 - t1)) * b1 + ((t - t1) / (t2 - t1)) * b2;
+}
+
 function tryHorizontalFillTs(
   matrix: number[][],
   sel: RegionInterpSelectionTs,
@@ -431,10 +458,19 @@ function tryHorizontalFillTs(
       const p1 = matrix[r][cRight];
       for (let c = sel.col_start; c <= sel.col_end; c++) {
         const dc = c - sel.col_start;
-        const t = (c - cLeft) / span;
         patch[dr][dc] = canCubic
-          ? catmullRomCubic1D(matrix[r][sel.col_start - 2], p0, p1, matrix[r][sel.col_end + 2], t)
-          : p0 + t * (p1 - p0);
+          ? catmullRomNonuniform1DTs(
+              matrix[r][sel.col_start - 2],
+              p0,
+              p1,
+              matrix[r][sel.col_end + 2],
+              sel.col_start - 2,
+              cLeft,
+              cRight,
+              sel.col_end + 2,
+              c
+            )
+          : p0 + ((c - cLeft) / span) * (p1 - p0);
       }
     }
     return { patch, usedCubic: canCubic, usedExtrapolation: false };
@@ -497,10 +533,19 @@ function tryVerticalFillTs(
       const p1 = matrix[rBottom][c];
       for (let r = sel.row_start; r <= sel.row_end; r++) {
         const dr = r - sel.row_start;
-        const t = (r - rTop) / span;
         patch[dr][dc] = canCubic
-          ? catmullRomCubic1D(matrix[sel.row_start - 2][c], p0, p1, matrix[sel.row_end + 2][c], t)
-          : p0 + t * (p1 - p0);
+          ? catmullRomNonuniform1DTs(
+              matrix[sel.row_start - 2][c],
+              p0,
+              p1,
+              matrix[sel.row_end + 2][c],
+              sel.row_start - 2,
+              rTop,
+              rBottom,
+              sel.row_end + 2,
+              r
+            )
+          : p0 + ((r - rTop) / span) * (p1 - p0);
       }
     }
     return { patch, usedCubic: canCubic, usedExtrapolation: false };
@@ -602,7 +647,32 @@ export function interpolateMatrixRegionTs(
     const h = hFill();
     const v = vFill();
     if (h && v) {
-      patch = h.patch.map((row, dr) => row.map((hv, dc) => 0.5 * (hv + v.patch[dr][dc])));
+      if (!h.usedExtrapolation && !v.usedExtrapolation) {
+        const rTop = sel.row_start - 1;
+        const rBottom = sel.row_end + 1;
+        const cLeft = sel.col_start - 1;
+        const cRight = sel.col_end + 1;
+        const b00 = matrix[rTop][cLeft];
+        const b01 = matrix[rTop][cRight];
+        const b10 = matrix[rBottom][cLeft];
+        const b11 = matrix[rBottom][cRight];
+        const rSpan = rBottom - rTop;
+        const cSpan = cRight - cLeft;
+        patch = h.patch.map((row, dr) => {
+          const vt = (sel.row_start + dr - rTop) / rSpan;
+          return row.map((hv, dc) => {
+            const ut = (sel.col_start + dc - cLeft) / cSpan;
+            const b =
+              (1 - vt) * (1 - ut) * b00 +
+              (1 - vt) * ut * b01 +
+              vt * (1 - ut) * b10 +
+              vt * ut * b11;
+            return hv + v.patch[dr][dc] - b;
+          });
+        });
+      } else {
+        patch = h.patch.map((row, dr) => row.map((hv, dc) => 0.5 * (hv + v.patch[dr][dc])));
+      }
       appliedAxes = 'AllFourSides';
       usedCubic = h.usedCubic || v.usedCubic;
       usedExtrapolation = h.usedExtrapolation || v.usedExtrapolation;
@@ -641,11 +711,9 @@ export function flipSelectionHorizontal(
 ): number[][] {
   if (!matrix.length || !matrix[0]?.length) return matrix;
   const result = matrix.map((row) => [...row]);
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
-  if (c1 >= c2) return result;
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds || bounds.c1 >= bounds.c2) return result;
+  const { r1, r2, c1, c2 } = bounds;
   for (let r = r1; r <= r2; r++) {
     for (let c = c1; c <= c2; c++) {
       result[r][c] = matrix[r][c2 - (c - c1)];
@@ -664,11 +732,9 @@ export function flipSelectionVertical(
 ): number[][] {
   if (!matrix.length || !matrix[0]?.length) return matrix;
   const result = matrix.map((row) => [...row]);
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
-  if (r1 >= r2) return result;
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds || bounds.r1 >= bounds.r2) return result;
+  const { r1, r2, c1, c2 } = bounds;
   for (let r = r1; r <= r2; r++) {
     for (let c = c1; c <= c2; c++) {
       result[r][c] = matrix[r2 - (r - r1)][c];
@@ -687,11 +753,9 @@ export function mirrorSelectionLeftToRight(
 ): number[][] {
   if (!matrix.length || !matrix[0]?.length) return matrix;
   const result = matrix.map((row) => [...row]);
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
-  if (c1 >= c2) return result;
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds || bounds.c1 >= bounds.c2) return result;
+  const { r1, r2, c1, c2 } = bounds;
   const mid = Math.floor((c1 + c2) / 2);
   for (let r = r1; r <= r2; r++) {
     for (let c = mid + 1; c <= c2; c++) {
@@ -710,16 +774,15 @@ export function transposeSelectionSquare(
   maxC: number
 ): { matrix: number[][]; transposed: boolean } {
   if (!matrix.length || !matrix[0]?.length) return { matrix, transposed: false };
-  const r1 = Math.max(0, Math.min(minR, maxR));
-  const r2 = Math.min(matrix.length - 1, Math.max(minR, maxR));
-  const c1 = Math.max(0, Math.min(minC, maxC));
-  const c2 = Math.min(matrix[0].length - 1, Math.max(minC, maxC));
+  const result = matrix.map((row) => [...row]);
+  const bounds = clampBounds(matrix, minR, maxR, minC, maxC);
+  if (!bounds) return { matrix: result, transposed: false };
+  const { r1, r2, c1, c2 } = bounds;
   const spanR = r2 - r1;
   const spanC = c2 - c1;
   if (spanR !== spanC || spanR <= 0) {
-    return { matrix: matrix.map((row) => [...row]), transposed: false };
+    return { matrix: result, transposed: false };
   }
-  const result = matrix.map((row) => [...row]);
   for (let dr = 0; dr <= spanR; dr++) {
     for (let dc = 0; dc <= spanC; dc++) {
       result[r1 + dr][c1 + dc] = matrix[r1 + dc][c1 + dr];

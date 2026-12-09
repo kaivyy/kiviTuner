@@ -497,3 +497,32 @@ fn test_autotune_rom_and_project_isolation() {
     assert_eq!(project.current_rom, initial_rom);
     assert_eq!(project.history.len(), 0);
 }
+
+#[test]
+fn test_autotune_subtracts_injector_dead_time_for_ms_pulse_width_maps() {
+    let mut map_def = create_test_fuel_map();
+    map_def.scaling.equation = "X * 0.1".to_string();
+    map_def.scaling.unit = "ms".to_string();
+    map_def.scaling.decimals = 2;
+
+    // Raw 100 -> 10.0 ms gross PW; dead_time = 2.0 ms -> effective = 8.0 ms.
+    let mem = create_test_memory(100);
+    let config = AutoTuneConfig {
+        target_afr: TargetAfrSource::Constant(14.7),
+        parameter_type: TunableParameterType::InjectionTimeMs,
+        min_samples_per_cell: 5,
+        injector_dead_time_ms: 2.0,
+        ..Default::default()
+    };
+
+    // Measured AFR 16.17 (= 14.7 * 1.1) -> 2.0 + 8.0 * 1.1 = 10.80 ms (not 11.00 ms)
+    let mut frames = Vec::new();
+    for i in 0..6 {
+        frames.push(create_valid_frame(i * 100, 2000.0, 40.0, 16.17, 25.0));
+    }
+
+    let report = compute_recommendations(&frames, &map_def, Some(&mem), &config);
+    let cell = report.cell(1, 1).expect("cell (1,1)");
+    assert_eq!(cell.status, CellRecommendationStatus::Ready);
+    assert!((cell.proposed_value - 10.8).abs() < 1e-6, "got {}", cell.proposed_value);
+}

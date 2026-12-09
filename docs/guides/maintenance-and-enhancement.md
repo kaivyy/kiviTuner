@@ -223,6 +223,7 @@ Before tagging or releasing changes:
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo clippy -p kivituner --no-deps --all-targets -- -D warnings
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-core/Cargo.toml
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-defs/Cargo.toml
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-physics/Cargo.toml
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-protocol/Cargo.toml
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path src-tauri/Cargo.toml
    ```
@@ -234,6 +235,9 @@ Before tagging or releasing changes:
    npm run build
    python3 packaging/linux/kivituner-setup --self-check
    python3 packaging/linux/test_kivituner_setup.py -v
+   bash -n packaging/macos/install.sh
+   bash packaging/macos/install.sh --self-check
+   python3 packaging/macos/test_install_macos.py -v
    ```
 3. **Typography, Theme & View-Switch Invariants:**
    - Keep `font-mono` restricted strictly to the virtualized byte rows inside `HexdumpView.tsx` (`div.font-mono`); keep all menus, drawers, labels, buttons, toolbars, modals, and charts using `Google Sans Variable` (`font-sans`).

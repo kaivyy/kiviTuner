@@ -16,7 +16,7 @@ use kivi_core::sector::plan_differential_flash;
 use kivi_flashing::device::{Device, DeviceError};
 use kivi_flashing::flash_engine::{
     dump_ecu_with_progress as engine_dump_ecu_with_progress,
-    flash_ecu_with_options_and_progress, FlashExecutionOptions, FlashPlan,
+    flash_ecu_with_options_and_progress, FlashExecutionOptions, FlashPlan, FlashTransferStage,
 };
 use kivi_flashing::flash_safety::{
     check_bootloader_write_boundaries, check_checksum_attestation, check_flash_safety,
@@ -62,6 +62,7 @@ fn record_verified_dump_backup(
 
     s.stock_backup_bytes = Some(bytes.to_vec());
     s.stock_backup_sha256 = Some(hashes.sha256.clone());
+    s.last_flashed_bytes = Some(bytes.to_vec());
     s.last_dump_audit = Some(DumpAuditReport {
         sha256: hashes.sha256,
         integrity_checked,
@@ -464,50 +465,54 @@ where
         check_checksum_attestation(&prepared, Some(&attestation)).map_err(|e| e.to_string())?;
     }
 
-    let (plan, differential_sectors_written) = if ext_policy.prefer_differential && supports_partial_erase
-    {
-        if let Some(stock) = s
-            .stock_backup_bytes
-            .as_ref()
-            .filter(|sb| sb.len() == prepared.len())
-        {
-            let sec_size = if prepared.len() < 4096 {
-                prepared.len()
-            } else if prepared.len() <= 0x10_0000 {
-                4096
-            } else {
-                65_536
-            };
-            let layout = vec![sec_size; prepared.len().div_ceil(sec_size)];
-            if let Ok(plan_entries) = plan_differential_flash(stock, &prepared, &layout) {
-                let changed_res: Option<Vec<(u32, usize)>> = plan_entries
-                    .into_iter()
-                    .filter(|sec| sec.is_modified && sec.length > 0)
-                    .map(|sec| address.checked_add(sec.start_address).map(|abs| (abs, sec.length)))
-                    .collect();
-                match changed_res {
-                    Some(mut changed_ranges) if !changed_ranges.is_empty() => {
-                        // Place any bootloader-adjacent sector (< base + 16 KiB) LAST so interrupted
-                        // differential writes preserve vector/boot recovery longer.
-                        let boot_cutoff = address.saturating_add(0x4000);
-                        changed_ranges.sort_by_key(|&(start, _)| u8::from(start < boot_cutoff));
-                        let count = changed_ranges.len();
-                        (
-                            FlashPlan::differential(address, prepared.len(), &changed_ranges),
-                            Some(count),
-                        )
+    let (plan, differential_sectors_written) =
+        if ext_policy.prefer_differential && supports_partial_erase && is_mock {
+            if let Some(baseline) = s
+                .last_flashed_bytes
+                .as_ref()
+                .filter(|b| b.len() == prepared.len())
+            {
+                let sec_size = if prepared.len() < 4096 {
+                    prepared.len()
+                } else if prepared.len() <= 0x10_0000 {
+                    4096
+                } else {
+                    65_536
+                };
+                let layout = vec![sec_size; prepared.len().div_ceil(sec_size)];
+                if let Ok(plan_entries) = plan_differential_flash(baseline, &prepared, &layout) {
+                    let changed_res: Option<Vec<(u32, usize)>> = plan_entries
+                        .into_iter()
+                        .filter(|sec| sec.is_modified && sec.length > 0)
+                        .map(|sec| {
+                            address
+                                .checked_add(sec.start_address)
+                                .map(|abs| (abs, sec.length))
+                        })
+                        .collect();
+                    match changed_res {
+                        Some(mut changed_ranges) if !changed_ranges.is_empty() => {
+                            // Place any bootloader-adjacent sector (< base + 16 KiB) LAST so interrupted
+                            // differential writes preserve vector/boot recovery longer.
+                            let boot_cutoff = address.saturating_add(0x4000);
+                            changed_ranges.sort_by_key(|&(start, _)| u8::from(start < boot_cutoff));
+                            let count = changed_ranges.len();
+                            (
+                                FlashPlan::differential(address, prepared.len(), &changed_ranges),
+                                Some(count),
+                            )
+                        }
+                        _ => (FlashPlan::full(address, prepared.len()), None),
                     }
-                    _ => (FlashPlan::full(address, prepared.len()), None),
+                } else {
+                    (FlashPlan::full(address, prepared.len()), None)
                 }
             } else {
                 (FlashPlan::full(address, prepared.len()), None)
             }
         } else {
             (FlashPlan::full(address, prepared.len()), None)
-        }
-    } else {
-        (FlashPlan::full(address, prepared.len()), None)
-    };
+        };
 
     let mut protected_boot_ranges: Vec<(u32, u32)> = Vec::new();
     if let Some(ref pid) = ext_policy.ecm_profile_id {
@@ -583,19 +588,13 @@ where
     };
 
     let journal_path = state.recovery_journal_path();
-    {
-        let ecm_id = ext_policy
-            .ecm_profile_id
-            .clone()
-            .unwrap_or_else(|| format!("ecu@0x{address:06X}"));
-        let mut mgr = RecoveryJournalManager::new(&ecm_id, &prepared);
-        let ts = now_epoch_secs();
-        mgr.record_sector_erase_start(0, ts);
-        if let Some(ref jp) = journal_path {
-            mgr.save_to_path(jp)?;
-        }
-        s.recovery_journal = Some(mgr);
-    }
+    let ecm_id = ext_policy
+        .ecm_profile_id
+        .clone()
+        .unwrap_or_else(|| format!("ecu@0x{address:06X}"));
+    let mut local_journal = Some(RecoveryJournalManager::new(&ecm_id, &prepared));
+    s.recovery_journal = None;
+    let mut entered_erase = false;
 
     let exec_opts = FlashExecutionOptions {
         verify_blank_after_erase: !is_mock && !ext_policy.skip_blank_erase,
@@ -613,26 +612,59 @@ where
             block_size,
             &exec_opts,
             |stage, done, needed, blocks| {
+                match stage {
+                    FlashTransferStage::Erasing if !entered_erase => {
+                        entered_erase = true;
+                        if let Some(ref mut mgr) = local_journal {
+                            mgr.record_sector_erase_start(0, now_epoch_secs());
+                            if let Some(ref jp) = journal_path {
+                                let _ = mgr.save_to_path(jp);
+                            }
+                        }
+                    }
+                    FlashTransferStage::Writing => {
+                        if let Some(ref mut mgr) = local_journal {
+                            let prev_stage = mgr.checkpoint.stage;
+                            let prev_bytes = mgr.checkpoint.bytes_written;
+                            mgr.checkpoint.stage = JournalStage::WritingBlocks;
+                            mgr.checkpoint.bytes_written = done;
+                            mgr.checkpoint.timestamp_epoch_secs = now_epoch_secs();
+                            if prev_stage != JournalStage::WritingBlocks
+                                || done.saturating_sub(prev_bytes) >= 65_536
+                            {
+                                if let Some(ref jp) = journal_path {
+                                    let _ = mgr.save_to_path(jp);
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
                 on_stage(PreparedFlashPhase::Transfer(stage), done, needed, blocks);
             },
         );
         s.cleanup_count = bench.session.cleanup_count();
         result
     };
+    s.recovery_journal = local_journal;
 
     match outcome {
         Ok(res) => {
             let stage_label = if let Some(ref mut mgr) = s.recovery_journal {
-                mgr.record_block_written(res.bytes_written, now_epoch_secs());
+                mgr.checkpoint.bytes_written = res.bytes_written;
+                mgr.checkpoint.timestamp_epoch_secs = now_epoch_secs();
                 mgr.mark_completed();
                 journal_stage_label(mgr.checkpoint.stage).to_string()
             } else {
                 "FlashCompleted".to_string()
             };
             if res.verified {
+                s.last_flashed_bytes = Some(prepared.clone());
                 if let Some(ref jp) = journal_path {
                     let _ = RecoveryJournalManager::remove_at_path(jp);
                 }
+            } else {
+                s.last_flashed_bytes = None;
             }
             s.last_flash_audit = Some(FlashAuditReport {
                 voltage_mv,
@@ -656,14 +688,20 @@ where
             ))
         }
         Err(e) => {
-            let stage_label = if let Some(ref mut mgr) = s.recovery_journal {
-                mgr.checkpoint.stage = JournalStage::InterruptedAbnormally;
-                if let Some(ref jp) = journal_path {
-                    let _ = mgr.save_to_path(jp);
+            s.last_flashed_bytes = None;
+            let stage_label = if entered_erase {
+                if let Some(ref mut mgr) = s.recovery_journal {
+                    mgr.checkpoint.stage = JournalStage::InterruptedAbnormally;
+                    if let Some(ref jp) = journal_path {
+                        let _ = mgr.save_to_path(jp);
+                    }
+                    journal_stage_label(mgr.checkpoint.stage).to_string()
+                } else {
+                    "InterruptedAbnormally".to_string()
                 }
-                journal_stage_label(mgr.checkpoint.stage).to_string()
             } else {
-                "InterruptedAbnormally".to_string()
+                s.recovery_journal = None;
+                "AbortedBeforeErase".to_string()
             };
             s.last_flash_audit = Some(FlashAuditReport {
                 voltage_mv,
@@ -711,15 +749,30 @@ pub fn confirm_flash_safety_context_inner(
     checksum_correction_enabled: Option<bool>,
     state: &FlashEngineState,
 ) -> Result<(), String> {
+    if state.is_flash_in_progress() {
+        return Err(
+            "Cannot modify flash safety context while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     let mut s = lock_or_err(&state.session, "flash_session")?;
     if s.bench.is_none() {
         return Err("No flash device attached".to_string());
     }
-    s.safety.is_known_ecu = is_known_ecu;
-    s.safety.stock_written_first = stock_written_first;
-    if let Some(sz) = expected_rom_size {
+    if let Some(stock_len) = s.stock_backup_bytes.as_ref().map(|b| b.len()) {
+        if let Some(sz) = expected_rom_size {
+            if sz != stock_len {
+                return Err(format!(
+                    "ROM size mismatch: editor image ({sz} bytes) does not match verified ECU stock backup ({stock_len} bytes)."
+                ));
+            }
+        }
+        s.safety.expected_rom_size = Some(stock_len);
+    } else if let Some(sz) = expected_rom_size {
         s.safety.expected_rom_size = Some(sz);
     }
+    s.safety.is_known_ecu = is_known_ecu;
+    s.safety.stock_written_first = stock_written_first;
     if let Some(cc) = checksum_correction_enabled {
         s.safety.checksum_correction_enabled = cc;
     }
@@ -810,6 +863,12 @@ pub fn get_flash_recovery_status_inner(
 }
 
 pub fn clear_flash_recovery_journal_inner(state: &FlashEngineState) -> Result<(), String> {
+    if state.is_flash_in_progress() {
+        return Err(
+            "Cannot clear flash recovery journal while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     if let Some(ref jp) = state.recovery_journal_path() {
         RecoveryJournalManager::remove_at_path(jp)?;
     }

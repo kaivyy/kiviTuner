@@ -62,6 +62,7 @@ pub fn read_float_matrix(
     }
 
     let mut matrix = Vec::with_capacity(rows);
+
     let mut curr_offset = start_offset;
 
     for _ in 0..rows {
@@ -152,6 +153,21 @@ pub fn write_float_matrix_into(
         .is_none_or(|end| end > out.len())
     {
         return Err("Float matrix exceeds ROM buffer bounds");
+    }
+
+    for row in matrix {
+        for &val in row {
+            if !val.is_finite() {
+                return Err("Float matrix contains non-finite value");
+            }
+            if matches!(
+                format,
+                FloatMapFormat::Float32LittleEndian | FloatMapFormat::Float32BigEndian
+            ) && !(val as f32).is_finite()
+            {
+                return Err("Float matrix value overflows IEEE-754 f32 range");
+            }
+        }
     }
 
     let mut curr_offset = start_offset;

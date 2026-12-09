@@ -121,4 +121,14 @@ test('equationEval extended parity: LOG=ln, LOG10, SQR, TRUE/FALSE, non-finite b
   assert.strictEqual(tryInvertEquationStrict('X * 2', 600, 'u8'), null);
   assert.throws(() => invertEquationStrict('X', 300, 'u8'), /outside U8 range/);
   assert.throws(() => invertEquationStrict('X', -5, 'u8'), /outside U8 range/);
+
+  // Parity & solver regression checks:
+  assert.strictEqual(invertEquationStrict('X * X', 36, 'u8'), 6);
+  assert.strictEqual(evalEquation('IF(X == 0; 99; 100 / X)', 0), 99);
+  assert.strictEqual(evalEquation('X == 0 ? 7 : 100 / X', 0), 7);
+  assert.strictEqual(evalEquation('TRUE || (1 / 0 == 1)', 0), 1);
+  assert.strictEqual(evalEquation('FALSE && (1 / 0 == 1)', 0), 0);
+  assert.strictEqual(evalEquation('ROUND(-1.5)', 0), -2);
+  assert.strictEqual(evalEquation('MROUND(-2.5, 1)', 0), -3);
+  assert.throws(() => evalEquation('0x10000000000000000', 0), /overflow/i);
 });

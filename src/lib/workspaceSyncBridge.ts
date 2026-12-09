@@ -1,7 +1,7 @@
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import type { DiffRegion } from './tauriBridge.ts';
-import { isDesktopApp } from './tauriBridge.ts';
+import { isDesktopApp } from './tauriRuntime.ts';
 import type {
   FunctionDef,
   MapDef,
@@ -112,7 +112,8 @@ export async function emitWorkspaceSyncEvent(event: WorkspaceSyncEvent): Promise
 }
 
 export function subscribeWorkspaceSyncEvents(
-  handler: (event: WorkspaceSyncEvent) => void
+  handler: (event: WorkspaceSyncEvent) => void,
+  onReady?: () => void
 ): () => void {
   let active = true;
   let unlistenTauri: (() => void) | null = null;
@@ -123,13 +124,16 @@ export function subscribeWorkspaceSyncEvents(
       if (!active) return;
       const parsed = unwrapSyncEnvelope(ev?.payload);
       if (parsed) handler(parsed);
-    }).then((unsub) => {
-      if (!active) {
-        unsub();
-      } else {
-        unlistenTauri = unsub;
-      }
-    });
+    })
+      .then((unsub) => {
+        if (!active) {
+          unsub();
+        } else {
+          unlistenTauri = unsub;
+          onReady?.();
+        }
+      })
+      .catch(() => {});
   } else if (typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined') {
     try {
       channel = new BroadcastChannel(WORKSPACE_SYNC_CHANNEL);
@@ -138,6 +142,7 @@ export function subscribeWorkspaceSyncEvents(
         const parsed = unwrapSyncEnvelope(msg?.data);
         if (parsed) handler(parsed);
       };
+      onReady?.();
     } catch {
       channel = null;
     }

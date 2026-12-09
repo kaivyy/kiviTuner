@@ -16,9 +16,9 @@ use kivi_flashing::j2534_types::{PassThruMsg, ProtocolId};
 use kivi_flashing::uds::SeedKeyAlgorithm;
 use kivituner::commands::{load_bin_data_inner, update_map_matrix_inner, AppState};
 use kivituner::flash_commands::{
-    confirm_flash_extended_policy_inner, dump_ecu_inner, dump_ecu_uds23_inner, flash_ecu_inner,
-    reconfigure_transport_protocol_inner, FlashEngineState, FlashExtendedPolicy, SafetyContext,
-    TransportChoice,
+    confirm_flash_extended_policy_inner, confirm_flash_safety_context_inner, dump_ecu_inner,
+    dump_ecu_uds23_inner, flash_ecu_inner, reconfigure_transport_protocol_inner, FlashEngineState,
+    FlashExtendedPolicy, SafetyContext, TransportChoice,
 };
 use std::collections::VecDeque;
 use std::path::Path;
@@ -382,7 +382,7 @@ fn e2e_real_rom_sedot_ceksum_edit_ceksum_tulis_verifikasi() {
     assert_eq!(dump.bytes, stock_rom);
     assert!(core.lock().unwrap().saw_alfid_24, "block_size=512 must send ALFID=0x24");
     assert_eq!(flash_state.cleanup_count(), 1);
-    assert_eq!(core.lock().unwrap().ecu_reset_count, 1);
+    assert_eq!(core.lock().unwrap().ecu_reset_count, 0, "read-only dump must exit cleanly without hard ECU reset");
     assert_eq!(flash_state.stock_backup_sha256().as_deref(), Some(stock_hash.as_str()));
 
     let dump_audit = flash_state.last_dump_audit().expect("dump audit");
@@ -464,7 +464,7 @@ fn e2e_real_rom_sedot_ceksum_edit_ceksum_tulis_verifikasi() {
     let g = core.lock().unwrap();
     assert_eq!(g.erase_count, 1);
     assert_eq!(g.max_nrc78_burst, 12);
-    assert_eq!(g.ecu_reset_count, 2);
+    assert_eq!(g.ecu_reset_count, 1);
 
     // 5. POST-FLASH HARDWARE & CRYPTOGRAPHIC VERIFICATION
     let post_reports = auto_detect_oem_checksums(&g.flash);
@@ -733,4 +733,52 @@ fn e2e_uds23_dump_honors_reconfigured_can_ids_and_records_backup_audit() {
     assert!(audit.integrity_checked);
     assert!(flash_state.stock_backup_sha256().is_some());
     assert!(flash_state.flash_target(4096).has_stock_backup);
+}
+
+#[test]
+fn e2e_rejects_mismatched_expected_size_against_backup_and_reverts_diff_sector_to_stock() {
+    let (stock_rom, _) = load_real_keihin_or_fixture();
+    let rom_len = stock_rom.len();
+    let mut tuned = stock_rom.clone();
+    tuned[0x20000] ^= 0x55;
+
+    let core = Arc::new(Mutex::new(VirtualEcuCore::new(stock_rom.clone())));
+    let flash_state = FlashEngineState::default();
+    attach_virtual_uds(&flash_state, &core, "bosch_me7");
+
+    let dumped = dump_ecu_inner(0, rom_len, 512, &flash_state).expect("dump stock backup");
+    assert_eq!(dumped.bytes, stock_rom);
+
+    let mismatch_err = confirm_flash_safety_context_inner(
+        true,
+        true,
+        Some(rom_len + 16),
+        Some(false),
+        &flash_state,
+    )
+    .expect_err("expected_rom_size differing from stock_backup_bytes must be rejected");
+    assert!(!mismatch_err.is_empty());
+
+    confirm_flash_safety_context_inner(true, true, Some(rom_len), Some(true), &flash_state)
+        .expect("matching safety context");
+    confirm_flash_extended_policy_inner(
+        FlashExtendedPolicy {
+            prefer_differential: true,
+            ..Default::default()
+        },
+        &flash_state,
+    )
+    .expect("enable differential flash");
+
+    flash_ecu_inner(0, &tuned, 512, &flash_state).expect("first differential flash");
+    assert_eq!(core.lock().unwrap().flash[0x20000], tuned[0x20000]);
+
+    let revert_out =
+        flash_ecu_inner(0, &stock_rom, 512, &flash_state).expect("revert differential flash");
+    assert!(revert_out.verified);
+    assert_eq!(
+        core.lock().unwrap().flash,
+        stock_rom,
+        "second differential flash must overwrite modified sector back to stock"
+    );
 }

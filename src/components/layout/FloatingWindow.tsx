@@ -10,9 +10,10 @@ import { ExternalLink, Pin, PinOff } from 'lucide-react';
 import {
   bridgeOpenToolWindow,
   bridgeSetWindowAlwaysOnTop,
+  getWindowControlsVariant,
   type ToolWindowId,
 } from '../../lib/windowControlsBridge';
-import { isDesktopApp } from '../../lib/tauriBridge';
+import { isDesktopApp } from '../../lib/tauriRuntime';
 import {
   getDesktopWindowCornerClass,
   useDesktopWindowFrame,
@@ -81,12 +82,12 @@ export interface FloatingWindowProps {
 }
 
 const RESIZE_HANDLES: Array<{ edge: ResizeEdge; className: string }> = [
-  { edge: 'n', className: 'top-0 left-2 right-2 h-1.5 cursor-ns-resize' },
+  { edge: 'n', className: 'top-0 left-2.5 right-2.5 h-1 cursor-ns-resize' },
   { edge: 's', className: 'bottom-0 left-2 right-2 h-1.5 cursor-ns-resize' },
   { edge: 'e', className: 'top-2 bottom-2 right-0 w-1.5 cursor-ew-resize' },
   { edge: 'w', className: 'top-2 bottom-2 left-0 w-1.5 cursor-ew-resize' },
-  { edge: 'nw', className: 'top-0 left-0 h-3 w-3 cursor-nwse-resize' },
-  { edge: 'ne', className: 'top-0 right-0 h-3 w-3 cursor-nesw-resize' },
+  { edge: 'nw', className: 'top-0 left-0 h-2.5 w-2.5 cursor-nwse-resize' },
+  { edge: 'ne', className: 'top-0 right-0 h-2.5 w-2.5 cursor-nesw-resize' },
   { edge: 'sw', className: 'bottom-0 left-0 h-3 w-3 cursor-nesw-resize' },
   { edge: 'se', className: 'bottom-0 right-0 h-3.5 w-3.5 cursor-nwse-resize' },
 ];
@@ -260,10 +261,17 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   }, [isOpen, standalone, isMaximized, minWidth, minHeight]);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || standalone) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
-      if (!standalone && getTopFloatingWindowId() !== windowId) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (getTopFloatingWindowId() !== windowId) return;
       e.preventDefault();
       requestClose();
     };
@@ -340,6 +348,15 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
       const startX = e.clientX;
       const startY = e.clientY;
       const startRect = rectRef.current;
+      const el = e.currentTarget;
+      const pointerId = e.pointerId;
+      if (typeof el.setPointerCapture === 'function') {
+        try {
+          el.setPointerCapture(pointerId);
+        } catch {
+          // Synthetic test events may lack active pointer capture targets.
+        }
+      }
 
       const onMove = (ev: PointerEvent) => {
         const next = applyWindowResize(
@@ -360,6 +377,13 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
         window.removeEventListener('pointercancel', onUp);
         if (activePointerCleanupRef.current === cleanup) {
           activePointerCleanupRef.current = null;
+        }
+        if (typeof el.releasePointerCapture === 'function') {
+          try {
+            el.releasePointerCapture(pointerId);
+          } catch {
+            // Pointer may already be released.
+          }
         }
       };
 
@@ -442,6 +466,26 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
   const zIndex = standalone ? 50 : getWindowZIndex(windowId);
   const showDesktopPopout = !standalone && Boolean(popoutToolId) && isDesktopApp();
   const showBadge = Boolean(badge) && activeWidth >= 460;
+  const controlsVariant = getWindowControlsVariant();
+  const isWindowsControls = controlsVariant === 'windows';
+  const windowControls = standalone ? (
+    <WindowTrafficLights
+      variant={controlsVariant}
+      closeLabel={closeLabel}
+      onClose={requestClose}
+    />
+  ) : (
+    <WindowTrafficLights
+      variant={controlsVariant}
+      onClose={requestClose}
+      onMinimize={handleToggleMinimize}
+      onToggleMaximize={handleToggleMaximize}
+      isMaximized={isMaximized}
+      isMinimized={isMinimized}
+      closeLabel={closeLabel}
+    />
+  );
+  const hasUtilityActions = Boolean(headerActions) || standalone || showDesktopPopout;
 
   return (
     <FloatingWindowContext.Provider value={ctxValue}>
@@ -488,26 +532,12 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
           data-tauri-drag-region={standalone ? 'deep' : undefined}
           onPointerDown={standalone ? undefined : handleDragStart}
           onDoubleClick={standalone ? undefined : handleToggleMaximize}
-          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 border-b border-kiviBorder/50 bg-kiviSurface px-3 ${
-            standalone ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'
-          }`}
+          className={`flex h-8 shrink-0 select-none items-center justify-between gap-2 border-b border-kiviBorder/50 bg-kiviSurface ${
+            isWindowsControls ? (standalone ? 'pl-3 pr-1.5' : 'pl-3 pr-2.5') : 'px-3'
+          } ${standalone ? 'cursor-default' : 'touch-none cursor-grab active:cursor-grabbing'}`}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2">
-            {standalone ? (
-              <WindowTrafficLights
-                closeLabel={closeLabel}
-                onClose={requestClose}
-              />
-            ) : (
-              <WindowTrafficLights
-                onClose={requestClose}
-                onMinimize={handleToggleMinimize}
-                onToggleMaximize={handleToggleMaximize}
-                isMaximized={isMaximized}
-                isMinimized={isMinimized}
-                closeLabel={closeLabel}
-              />
-            )}
+            {!isWindowsControls && windowControls}
             {icon && (
               <span className="pointer-events-none flex shrink-0 items-center text-kiviAccent">
                 {icon}
@@ -528,9 +558,10 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
 
           <div
             data-tauri-drag-region={standalone ? 'false' : undefined}
-            className="flex shrink-0 items-center gap-1"
+            className="relative z-20 flex shrink-0 items-center gap-1"
             onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.stopPropagation()}
+            onDoubleClick={(e) => e.stopPropagation()}
           >
             {headerActions}
             {standalone && (
@@ -565,6 +596,14 @@ export const FloatingWindow: React.FC<FloatingWindowProps> = ({
                 <ExternalLink className="h-3 w-3 shrink-0" />
                 <span className="hidden sm:inline">Pop out</span>
               </button>
+            )}
+            {isWindowsControls && (
+              <>
+                {hasUtilityActions && (
+                  <span aria-hidden="true" className="mx-0.5 h-3.5 w-px shrink-0 bg-kiviBorder/60" />
+                )}
+                {windowControls}
+              </>
             )}
           </div>
         </div>

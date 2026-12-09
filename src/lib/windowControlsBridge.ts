@@ -1,5 +1,10 @@
 import { invoke } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
+import {
+  isMacOS,
+  isWindowsOS,
+  type PlatformNavigatorDeps,
+} from './keyboardPlatform.ts';
 import { isDesktopApp } from './tauriRuntime.ts';
 
 export const TOOL_WINDOW_IDS = [
@@ -60,16 +65,23 @@ function defaultIsDesktop(deps?: WindowControlsDeps): boolean {
   }
 }
 
+export type WindowControlsVariant = 'macos' | 'windows';
+
+/**
+ * Resolves native window-control styling & placement per OS:
+ * Windows uses pure vector icons on the right; macOS and Linux use traffic lights on the left.
+ */
+export function getWindowControlsVariant(
+  deps?: PlatformNavigatorDeps
+): WindowControlsVariant {
+  return isWindowsOS(deps) ? 'windows' : 'macos';
+}
+
 /** Returns `true` only when running inside the Tauri macOS desktop runtime. */
 export function isMacDesktop(
-  deps?: WindowControlsDeps & { platform?: string; userAgent?: string }
+  deps?: WindowControlsDeps & PlatformNavigatorDeps
 ): boolean {
-  if (!defaultIsDesktop(deps)) return false;
-  const plat =
-    deps?.platform ?? (typeof navigator !== 'undefined' ? navigator.platform ?? '' : '');
-  const ua =
-    deps?.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent ?? '' : '');
-  return /Mac/i.test(`${plat} ${ua}`);
+  return defaultIsDesktop(deps) && isMacOS(deps);
 }
 
 function desktopWindow(deps?: WindowControlsDeps): DesktopWindowLike {
@@ -234,8 +246,12 @@ export async function bridgeWindowToggleMaximize(
         await win.setFullscreen(nextFs);
         return nextFs;
       }
+      if (await win.isFullscreen()) {
+        await win.setFullscreen(false);
+        return false;
+      }
       await win.toggleMaximize();
-      return await win.isMaximized();
+      return (await win.isMaximized()) || (await win.isFullscreen());
     } catch {
       return false;
     }
@@ -284,21 +300,119 @@ export async function bridgeWindowStartDragging(deps?: WindowControlsDeps): Prom
   return false;
 }
 
+const windowStateListeners = new Set<(focused: boolean) => void>();
+let windowStateTeardown: (() => void) | null = null;
+let windowStateEpoch = 0;
+
+function ensureWindowStateSubscription(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+  const epoch = ++windowStateEpoch;
+  let rafId: number | null = null;
+  let microtaskQueued = false;
+  let unlistenResized: (() => void) | null = null;
+  let unlistenFocus: (() => void) | null = null;
+
+  const deliver = (focused: boolean) => {
+    if (epoch !== windowStateEpoch || windowStateListeners.size === 0) return;
+    for (const listener of Array.from(windowStateListeners)) {
+      listener(focused);
+    }
+  };
+
+  const flushLayout = () => {
+    rafId = null;
+    microtaskQueued = false;
+    deliver(typeof document.hasFocus === 'function' ? document.hasFocus() : true);
+  };
+
+  const scheduleLayoutNotify = () => {
+    if (rafId !== null || microtaskQueued) return;
+    if (typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(flushLayout);
+    } else {
+      microtaskQueued = true;
+      queueMicrotask(flushLayout);
+    }
+  };
+
+  const onFocus = () => deliver(true);
+  const onBlur = () => deliver(false);
+
+  window.addEventListener('focus', onFocus);
+  window.addEventListener('blur', onBlur);
+  window.addEventListener('resize', scheduleLayoutNotify);
+  document.addEventListener('fullscreenchange', scheduleLayoutNotify);
+  document.addEventListener('visibilitychange', scheduleLayoutNotify);
+
+  if (defaultIsDesktop()) {
+    try {
+      const win = getCurrentWindow();
+      void win
+        .onResized(() => {
+          if (epoch === windowStateEpoch) scheduleLayoutNotify();
+        })
+        .then((unsub) => {
+          if (epoch !== windowStateEpoch) {
+            unsub();
+          } else {
+            unlistenResized = unsub;
+          }
+        })
+        .catch(() => {});
+      void win
+        .onFocusChanged(({ payload }) => {
+          if (epoch === windowStateEpoch) deliver(Boolean(payload));
+        })
+        .then((unsub) => {
+          if (epoch !== windowStateEpoch) {
+            unsub();
+          } else {
+            unlistenFocus = unsub;
+          }
+        })
+        .catch(() => {});
+    } catch {
+      // Ignore outside an initialized Tauri window context.
+    }
+  }
+
+  return () => {
+    windowStateEpoch += 1;
+    if (rafId !== null && typeof window.cancelAnimationFrame === 'function') {
+      window.cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    window.removeEventListener('focus', onFocus);
+    window.removeEventListener('blur', onBlur);
+    window.removeEventListener('resize', scheduleLayoutNotify);
+    document.removeEventListener('fullscreenchange', scheduleLayoutNotify);
+    document.removeEventListener('visibilitychange', scheduleLayoutNotify);
+    if (unlistenResized) {
+      unlistenResized();
+      unlistenResized = null;
+    }
+    if (unlistenFocus) {
+      unlistenFocus();
+      unlistenFocus = null;
+    }
+  };
+}
+
 export function subscribeWindowState(onChange: (focused: boolean) => void): () => void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     return () => {};
   }
-  const onFocus = () => onChange(true);
-  const onBlur = () => onChange(false);
-  const onResize = () => onChange(document.hasFocus());
-  window.addEventListener('focus', onFocus);
-  window.addEventListener('blur', onBlur);
-  window.addEventListener('resize', onResize);
-  document.addEventListener('fullscreenchange', onResize);
+  windowStateListeners.add(onChange);
+  if (!windowStateTeardown) {
+    windowStateTeardown = ensureWindowStateSubscription();
+  }
   return () => {
-    window.removeEventListener('focus', onFocus);
-    window.removeEventListener('blur', onBlur);
-    window.removeEventListener('resize', onResize);
-    document.removeEventListener('fullscreenchange', onResize);
+    windowStateListeners.delete(onChange);
+    if (windowStateListeners.size === 0 && windowStateTeardown) {
+      windowStateTeardown();
+      windowStateTeardown = null;
+    }
   };
 }

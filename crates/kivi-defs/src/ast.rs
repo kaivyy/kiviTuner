@@ -268,6 +268,7 @@ pub(super) struct Parser<'a, 'b> {
     pos: usize,
     x_val: f64,
     pub(super) ctx: &'a EvalContext<'a>,
+    pub(super) eval_enabled: bool,
 }
 
 impl<'a, 'b> Parser<'a, 'b> {
@@ -296,13 +297,33 @@ impl<'a, 'b> Parser<'a, 'b> {
         let cond = self.parse_or(depth)?;
         if matches!(self.peek(), Some(Token::Question)) {
             self.next();
-            let when_true = self.parse_expr(depth + 1)?;
-            match self.next() {
-                Some(Token::Colon) => {}
-                _ => return Err("Expected ':' in ternary expression".to_string()),
-            }
-            let when_false = self.parse_expr(depth + 1)?;
-            Ok(if cond != 0.0 { when_true } else { when_false })
+            let prev_enabled = self.eval_enabled;
+            self.eval_enabled = prev_enabled && cond != 0.0;
+            let when_true = self.parse_expr(depth + 1);
+            let colon = self.next();
+            let when_false = match (when_true, colon) {
+                (Ok(wt), Some(Token::Colon)) => {
+                    self.eval_enabled = prev_enabled && cond == 0.0;
+                    let wf = self.parse_expr(depth + 1);
+                    self.eval_enabled = prev_enabled;
+                    (wt, wf?)
+                }
+                (Err(e), _) => {
+                    self.eval_enabled = prev_enabled;
+                    return Err(e);
+                }
+                (_, _) => {
+                    self.eval_enabled = prev_enabled;
+                    return Err("Expected ':' in ternary expression".to_string());
+                }
+            };
+            Ok(if !prev_enabled {
+                0.0
+            } else if cond != 0.0 {
+                when_false.0
+            } else {
+                when_false.1
+            })
         } else {
             Ok(cond)
         }
@@ -312,8 +333,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut lhs = self.parse_and(depth)?;
         while matches!(self.peek(), Some(Token::OrOr)) {
             self.next();
-            let rhs = self.parse_and(depth)?;
-            lhs = if lhs != 0.0 || rhs != 0.0 { 1.0 } else { 0.0 };
+            let prev_enabled = self.eval_enabled;
+            self.eval_enabled = prev_enabled && lhs == 0.0;
+            let rhs_res = self.parse_and(depth);
+            self.eval_enabled = prev_enabled;
+            let rhs = rhs_res?;
+            if prev_enabled {
+                lhs = if lhs != 0.0 || rhs != 0.0 { 1.0 } else { 0.0 };
+            }
         }
         Ok(lhs)
     }
@@ -322,8 +349,14 @@ impl<'a, 'b> Parser<'a, 'b> {
         let mut lhs = self.parse_bit_or(depth)?;
         while matches!(self.peek(), Some(Token::AndAnd)) {
             self.next();
-            let rhs = self.parse_bit_or(depth)?;
-            lhs = if lhs != 0.0 && rhs != 0.0 { 1.0 } else { 0.0 };
+            let prev_enabled = self.eval_enabled;
+            self.eval_enabled = prev_enabled && lhs != 0.0;
+            let rhs_res = self.parse_bit_or(depth);
+            self.eval_enabled = prev_enabled;
+            let rhs = rhs_res?;
+            if prev_enabled {
+                lhs = if lhs != 0.0 && rhs != 0.0 { 1.0 } else { 0.0 };
+            }
         }
         Ok(lhs)
     }
@@ -335,12 +368,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Token::Pipe) => {
                     self.next();
                     let rhs = self.parse_bit_and(depth)?;
-                    lhs = ((lhs as i64) | (rhs as i64)) as f64;
+                    if self.eval_enabled {
+                        lhs = (f64_to_i64_wrap(lhs)? | f64_to_i64_wrap(rhs)?) as f64;
+                    }
                 }
                 Some(Token::BitNor) => {
                     self.next();
                     let rhs = self.parse_bit_and(depth)?;
-                    lhs = (!((lhs as i64) | (rhs as i64))) as f64;
+                    if self.eval_enabled {
+                        lhs = (!(f64_to_i64_wrap(lhs)? | f64_to_i64_wrap(rhs)?)) as f64;
+                    }
                 }
                 _ => break,
             }
@@ -355,12 +392,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Token::Amp) => {
                     self.next();
                     let rhs = self.parse_eq(depth)?;
-                    lhs = ((lhs as i64) & (rhs as i64)) as f64;
+                    if self.eval_enabled {
+                        lhs = (f64_to_i64_wrap(lhs)? & f64_to_i64_wrap(rhs)?) as f64;
+                    }
                 }
                 Some(Token::BitNand) => {
                     self.next();
                     let rhs = self.parse_eq(depth)?;
-                    lhs = (!((lhs as i64) & (rhs as i64))) as f64;
+                    if self.eval_enabled {
+                        lhs = (!(f64_to_i64_wrap(lhs)? & f64_to_i64_wrap(rhs)?)) as f64;
+                    }
                 }
                 _ => break,
             }
@@ -425,14 +466,18 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Token::Shl) => {
                     self.next();
                     let rhs = self.parse_add(depth)?;
-                    let s = validate_shift(rhs)?;
-                    lhs = ((lhs as i64).wrapping_shl(s)) as f64;
+                    if self.eval_enabled {
+                        let s = validate_shift(rhs)?;
+                        lhs = f64_to_i64_wrap(lhs)?.wrapping_shl(s) as f64;
+                    }
                 }
                 Some(Token::Shr) => {
                     self.next();
                     let rhs = self.parse_add(depth)?;
-                    let s = validate_shift(rhs)?;
-                    lhs = ((lhs as i64).wrapping_shr(s)) as f64;
+                    if self.eval_enabled {
+                        let s = validate_shift(rhs)?;
+                        lhs = f64_to_i64_wrap(lhs)?.wrapping_shr(s) as f64;
+                    }
                 }
                 _ => break,
             }
@@ -447,12 +492,16 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Token::Plus) => {
                     self.next();
                     let rhs = self.parse_mul(depth)?;
-                    lhs = check_finite(lhs + rhs)?;
+                    if self.eval_enabled {
+                        lhs = check_finite(lhs + rhs)?;
+                    }
                 }
                 Some(Token::Minus) => {
                     self.next();
                     let rhs = self.parse_mul(depth)?;
-                    lhs = check_finite(lhs - rhs)?;
+                    if self.eval_enabled {
+                        lhs = check_finite(lhs - rhs)?;
+                    }
                 }
                 _ => break,
             }
@@ -467,23 +516,29 @@ impl<'a, 'b> Parser<'a, 'b> {
                 Some(Token::Star) => {
                     self.next();
                     let rhs = self.parse_unary(depth)?;
-                    lhs = check_finite(lhs * rhs)?;
+                    if self.eval_enabled {
+                        lhs = check_finite(lhs * rhs)?;
+                    }
                 }
                 Some(Token::Slash) => {
                     self.next();
                     let rhs = self.parse_unary(depth)?;
-                    if rhs == 0.0 {
-                        return Err("Division by zero".to_string());
+                    if self.eval_enabled {
+                        if rhs == 0.0 {
+                            return Err("Division by zero".to_string());
+                        }
+                        lhs = check_finite(lhs / rhs)?;
                     }
-                    lhs = check_finite(lhs / rhs)?;
                 }
                 Some(Token::Percent) => {
                     self.next();
                     let rhs = self.parse_unary(depth)?;
-                    if rhs == 0.0 {
-                        return Err("Modulo by zero".to_string());
+                    if self.eval_enabled {
+                        if rhs == 0.0 {
+                            return Err("Modulo by zero".to_string());
+                        }
+                        lhs = check_finite(lhs % rhs)?;
                     }
-                    lhs = check_finite(lhs % rhs)?;
                 }
                 _ => break,
             }
@@ -502,17 +557,26 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             Some(Token::Minus) => {
                 self.next();
-                Ok(-self.parse_unary(depth + 1)?)
+                let v = self.parse_unary(depth + 1)?;
+                if self.eval_enabled {
+                    check_finite(-v)
+                } else {
+                    Ok(0.0)
+                }
             }
             Some(Token::Bang) => {
                 self.next();
                 let v = self.parse_unary(depth + 1)?;
-                Ok(if v == 0.0 { 1.0 } else { 0.0 })
+                Ok(if self.eval_enabled && v == 0.0 { 1.0 } else { 0.0 })
             }
             Some(Token::Tilde) => {
                 self.next();
                 let v = self.parse_unary(depth + 1)?;
-                Ok((!(v as i64)) as f64)
+                if self.eval_enabled {
+                    Ok((!f64_to_i64_wrap(v)?) as f64)
+                } else {
+                    Ok(0.0)
+                }
             }
             _ => self.parse_power(depth),
         }
@@ -523,10 +587,70 @@ impl<'a, 'b> Parser<'a, 'b> {
         if matches!(self.peek(), Some(Token::Caret)) {
             self.next();
             let exp = self.parse_unary(depth + 1)?;
-            check_finite(base.powf(exp))
+            if self.eval_enabled {
+                check_finite(base.powf(exp))
+            } else {
+                Ok(0.0)
+            }
         } else {
             Ok(base)
         }
+    }
+
+    fn parse_if_call(&mut self, depth: usize) -> Result<f64, String> {
+        self.next(); // consume '('
+        if matches!(self.peek(), Some(Token::RParen | Token::Str(_))) {
+            return Err("IF() expects 3 numeric arguments".to_string());
+        }
+        let cond = self.parse_expr(depth + 1)?;
+        match self.next() {
+            Some(Token::Comma | Token::Semicolon) => {}
+            _ => return Err("Expected ',', ';' in call to IF (expects 3 arguments)".to_string()),
+        }
+        let prev_enabled = self.eval_enabled;
+        self.eval_enabled = prev_enabled && cond != 0.0;
+        if matches!(self.peek(), Some(Token::Str(_))) {
+            self.eval_enabled = prev_enabled;
+            return Err("IF() expects numeric branch arguments".to_string());
+        }
+        let when_true = match self.parse_expr(depth + 1) {
+            Ok(v) => v,
+            Err(e) => {
+                self.eval_enabled = prev_enabled;
+                return Err(e);
+            }
+        };
+        match self.next() {
+            Some(Token::Comma | Token::Semicolon) => {}
+            _ => {
+                self.eval_enabled = prev_enabled;
+                return Err("Expected ',', ';' in call to IF (expects 3 arguments)".to_string());
+            }
+        }
+        self.eval_enabled = prev_enabled && cond == 0.0;
+        if matches!(self.peek(), Some(Token::Str(_))) {
+            self.eval_enabled = prev_enabled;
+            return Err("IF() expects numeric branch arguments".to_string());
+        }
+        let when_false = match self.parse_expr(depth + 1) {
+            Ok(v) => v,
+            Err(e) => {
+                self.eval_enabled = prev_enabled;
+                return Err(e);
+            }
+        };
+        self.eval_enabled = prev_enabled;
+        match self.next() {
+            Some(Token::RParen) => {}
+            _ => return Err("Expected ')' in call to IF (expects 3 arguments)".to_string()),
+        }
+        Ok(if !prev_enabled {
+            0.0
+        } else if cond != 0.0 {
+            when_true
+        } else {
+            when_false
+        })
     }
 
     fn parse_primary(&mut self, depth: usize) -> Result<f64, String> {
@@ -534,7 +658,13 @@ impl<'a, 'b> Parser<'a, 'b> {
             return Err(format!("Equation exceeds maximum AST depth ({MAX_AST_DEPTH})"));
         }
         match self.next() {
-            Some(Token::Number(n)) => check_finite(n),
+            Some(Token::Number(n)) => {
+                if self.eval_enabled {
+                    check_finite(n)
+                } else {
+                    Ok(0.0)
+                }
+            }
             Some(Token::LParen) => {
                 let v = self.parse_expr(depth + 1)?;
                 match self.next() {
@@ -551,6 +681,9 @@ impl<'a, 'b> Parser<'a, 'b> {
             }
             Some(Token::Ident(name)) => {
                 if matches!(self.peek(), Some(Token::LParen)) {
+                    if name == "IF" {
+                        return self.parse_if_call(depth);
+                    }
                     self.next();
                     let mut args: Vec<CallArg> = Vec::new();
                     if !matches!(self.peek(), Some(Token::RParen)) {
@@ -577,6 +710,8 @@ impl<'a, 'b> Parser<'a, 'b> {
                     }
                     self.next(); // consume ')'
                     self.eval_function(&name, &args)
+                } else if !self.eval_enabled {
+                    Ok(0.0)
                 } else if name == "X" {
                     check_finite(self.x_val)
                 } else if let Some(vars) = self.ctx.vars {
@@ -623,11 +758,22 @@ impl<'a, 'b> Parser<'a, 'b> {
     }
 }
 
+pub(super) fn f64_to_i64_wrap(v: f64) -> Result<i64, String> {
+    if !v.is_finite() || v.abs() >= 1.701_411_834_604_692_3e38 {
+        return Err("Bitwise operation requires finite operand within integer range".to_string());
+    }
+    Ok((v.trunc() as i128) as i64)
+}
+
 pub(super) fn validate_shift(rhs: f64) -> Result<u32, String> {
-    if !rhs.is_finite() || rhs < 0.0 || rhs >= 64.0 || (rhs.fract().abs() > 1e-9) {
+    if !rhs.is_finite() || (rhs - rhs.round()).abs() > 1e-9 {
         return Err(format!("Invalid bit shift count: {rhs}"));
     }
-    Ok(rhs.round() as u32)
+    let shift = rhs.round() as i64;
+    if !(0..64).contains(&shift) {
+        return Err(format!("Invalid bit shift count: {rhs}"));
+    }
+    Ok(shift as u32)
 }
 
 pub(super) fn check_finite(v: f64) -> Result<f64, String> {
@@ -675,6 +821,7 @@ fn eval_tokens_with_context(
         pos: 0,
         x_val,
         ctx,
+        eval_enabled: true,
     };
     let val = parser.parse_expr(0)?;
     if parser.pos < parser.tokens.len() {
@@ -758,6 +905,34 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(eval_equation_with_context("CELL(2; 3)", 0.0, &ctx).unwrap(), 23.0);
+    }
+
+    #[test]
+    fn short_circuits_dead_branches_and_wraps_u64_hex_bits() {
+        let ctx = EvalContext {
+            row: 0,
+            col: 0,
+            rows: 4,
+            cols: 4,
+            cell_address: 0,
+            vars: None,
+            cell_reader: Some(&|r, c, _| {
+                if r >= 4 || c >= 4 {
+                    Err("oob".to_string())
+                } else {
+                    Ok((r * 10 + c) as f64)
+                }
+            }),
+            ..Default::default()
+        };
+        assert_eq!(eval_equation_with_context("IF(X == 0, 42, 100 / X)", 0.0, &ctx).unwrap(), 42.0);
+        assert_eq!(eval_equation_with_context("X == 0 ? 7 : CELL(99, 99)", 0.0, &ctx).unwrap(), 7.0);
+        assert_eq!(eval_equation_with_context("TRUE || (1 / 0 == 1)", 0.0, &ctx).unwrap(), 1.0);
+        assert_eq!(eval_equation_with_context("FALSE && (1 / 0 == 1)", 0.0, &ctx).unwrap(), 0.0);
+        assert_eq!(eval_calibration_equation("1 << 3.99999999999", 0.0).unwrap(), 16.0);
+        // 0xFFFFFFFFFFFFF800 fits 53-bit f64 mantissa cleanly and wraps to -2048 i64 (rather than saturating to i64::MAX).
+        assert_eq!(eval_calibration_equation("(0xFFFFFFFFFFFFF800) & 15", 0.0).unwrap(), 0.0);
+        assert_eq!(eval_calibration_equation("(0xFFFFFFFFFFFFF800) | 3", 0.0).unwrap(), -2045.0);
     }
 }
 

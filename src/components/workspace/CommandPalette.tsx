@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Command, CornerDownLeft, Search, X } from 'lucide-react';
 import type { MapDef } from '../../types/kivi';
 import { useAnimatedPresence } from '../../hooks/useAnimatedPresence';
+import { getShortcutSearchAliases, isMacOS } from '../../lib/keyboardPlatform';
 import { buildMapDefSearchPredicate } from '../editor/searchSyntax';
 
 export interface CommandPaletteAction {
@@ -43,15 +44,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   const presence = useAnimatedPresence(isOpen, 110);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery('');
-      setSelectedIdx(0);
-      setTimeout(() => inputRef.current?.focus(), 0);
-    }
+    if (!isOpen) return;
+    setQuery('');
+    setSelectedIdx(0);
+    const timer = window.setTimeout(() => inputRef.current?.focus(), 0);
+    return () => window.clearTimeout(timer);
   }, [isOpen]);
 
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase();
+    const mac = isMacOS();
     const actionItems: PaletteItem[] = actions
       .filter(
         (a) =>
@@ -59,7 +61,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           (!q ||
             a.label.toLowerCase().includes(q) ||
             a.category.toLowerCase().includes(q) ||
-            (a.shortcut?.toLowerCase().includes(q) ?? false))
+            (a.shortcut
+              ? a.shortcut.toLowerCase().includes(q) ||
+                getShortcutSearchAliases([a.shortcut], mac).some((alias) => alias.includes(q))
+              : false))
       )
       .map((a) => ({
         id: `act:${a.id}`,

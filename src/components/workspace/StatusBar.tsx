@@ -11,6 +11,7 @@ import {
 } from '../layout/floatingWindowModel';
 import { useHorizontalStripScroll } from '../../hooks/useHorizontalStripScroll';
 import { useMapStore } from '../../stores/useMapStore';
+import { formatShortcutCombo } from '../../lib/keyboardPlatform';
 import { formatCompactRomSize, formatLayoutPresetLabel } from './statusBarModel';
 
 const HairlineDivider: React.FC<{ className?: string }> = ({ className = '' }) => (
@@ -197,7 +198,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 type="button"
                 disabled={!undoStatus.can_undo}
                 onClick={onUndo}
-                title={`Undo edit (${undoStatus.undo_count}) - Ctrl+Z`}
+                title={`Undo edit (${undoStatus.undo_count}) - ${formatShortcutCombo('Ctrl+Z')}`}
                 aria-label="Undo edit"
                 className="flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-[11px] text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:pointer-events-none disabled:opacity-35"
               >
@@ -208,7 +209,7 @@ export const StatusBar: React.FC<StatusBarProps> = React.memo(
                 type="button"
                 disabled={!undoStatus.can_redo}
                 onClick={onRedo}
-                title={`Redo edit (${undoStatus.redo_count}) - Ctrl+Y`}
+                title={`Redo edit (${undoStatus.redo_count}) - ${formatShortcutCombo('Ctrl+Y')}`}
                 aria-label="Redo edit"
                 className="flex h-5 shrink-0 items-center gap-1 whitespace-nowrap rounded px-1.5 text-[11px] text-kiviSecondary transition-colors hover:bg-kiviElevated hover:text-kiviInk disabled:pointer-events-none disabled:opacity-35"
               >

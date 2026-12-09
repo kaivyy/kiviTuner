@@ -21,7 +21,7 @@ pub struct BoostController {
 
     // Internal controller state
     integral_acc: f64,
-    prev_error: f64,
+    prev_error: Option<f64>,
 }
 
 impl Default for BoostController {
@@ -36,7 +36,7 @@ impl Default for BoostController {
             wgdc_max: 95.0,       // Max safe solenoid duty cycle
             overboost_cutoff_hpa: 2600.0,
             integral_acc: 0.0,
-            prev_error: 0.0,
+            prev_error: None,
         }
     }
 }
@@ -59,9 +59,20 @@ impl BoostController {
         base_feedforward_wgdc: f64,
         dt_seconds: f64,
     ) -> Result<(f64, f64, f64, f64), &'static str> {
+        if !target_boost_hpa.is_finite()
+            || !actual_boost_hpa.is_finite()
+            || !base_feedforward_wgdc.is_finite()
+            || !dt_seconds.is_finite()
+        {
+            self.integral_acc = 0.0;
+            self.prev_error = None;
+            return Err("BOOST_SENSOR_FAULT: Non-finite boost controller input!");
+        }
+
         // 1. Overboost Safety Protection Check
         if actual_boost_hpa >= self.overboost_cutoff_hpa {
             self.integral_acc = 0.0; // Reset integrator on safety event
+            self.prev_error = None;
             return Err("OVERBOOST_CUTOFF_ACTIVE: Boost pressure exceeds hard engine safety limit!");
         }
 
@@ -75,9 +86,12 @@ impl BoostController {
         self.integral_acc = (self.integral_acc + self.ki * error * dt).clamp(self.i_min, self.i_max);
         let i_term = self.integral_acc;
 
-        // 4. Derivative Term (filtered on error rate of change)
-        let d_term = self.kd * ((error - self.prev_error) / dt);
-        self.prev_error = error;
+        // 4. Derivative Term (zero on first step / post-reset to prevent derivative kick)
+        let d_term = match self.prev_error {
+            Some(prev) => self.kd * ((error - prev) / dt),
+            None => 0.0,
+        };
+        self.prev_error = Some(error);
 
         // 5. Combine Feedforward Pre-Control + Closed-Loop Feedback PID
         let unconstrained_wgdc = base_feedforward_wgdc + p_term + i_term + d_term;
@@ -89,6 +103,6 @@ impl BoostController {
     /// Reset internal controller state.
     pub fn reset(&mut self) {
         self.integral_acc = 0.0;
-        self.prev_error = 0.0;
+        self.prev_error = None;
     }
 }
