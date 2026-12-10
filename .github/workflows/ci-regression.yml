@@ -5,6 +5,10 @@ on:
     branches: ['main', 'master']
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 # Corpus separation note:
 #   - This PR workflow runs strictly self-contained synthetic unit, contract parity,
 #     safety, protocol, and command regression gates (zero external ROM corpus needed).
@@ -18,7 +22,8 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
-      CARGO_BUILD_JOBS: '1'
+      CARGO_BUILD_JOBS: '4'
+      CARGO_INCREMENTAL: '0'
       CARGO_TERM_COLOR: always
 
     steps:
@@ -33,7 +38,7 @@ jobs:
 
       - name: Verify frontend TypeScript & UI/contract tests
         run: |
-          npm ci
+          npm ci --prefer-offline --no-audit --no-fund
           npx tsc --noEmit
           npm test
 
@@ -44,11 +49,13 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: '. -> target'
+          key: ci-regression-linux
+          cache-on-failure: true
 
       - name: Install Linux build deps for workspace crates and Tauri runtime tests
         run: |
           sudo apt-get update
-          sudo apt-get install -y \
+          sudo apt-get install -y --no-install-recommends \
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
@@ -59,15 +66,15 @@ jobs:
 
       - name: Run core library, format, Seed-Key safety & OBD protocol tests (serial)
         run: |
-          cargo test -j 1 --workspace --lib -- --test-threads=1
-          cargo test -j 1 -p kivi-core -p kivi-diff -p kivi-project -p kivi-physics -p kivi-j2534-bridge -p kivi-win-setup --tests -- --test-threads=1
-          cargo test -j 1 -p kivi-checksum \
+          cargo test --workspace --lib -- --test-threads=1
+          cargo test -p kivi-core -p kivi-diff -p kivi-project -p kivi-physics -p kivi-j2534-bridge -p kivi-win-setup --tests -- --test-threads=1
+          cargo test -p kivi-checksum \
             --test arithmetic_checksum_test --test bin_eof_crc32_test --test checksum_test \
             --test crc_parity_test --test denso_sh7xxx_descriptor_test --test modern_ecu_wave1_checksum_test \
             --test plugin_contract_v1_test --test rolling_rom_table_test --test unified_oem_registry_test \
             --test xdf_checksum_safety_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivi-defs \
+          cargo test -p kivi-defs \
             --test base_offset_semantics_test --test csv_import_extended_test --test equation_extended_parity_test \
             --test float_map_twin_maps_test --test interp_parity_test --test map_ops_test --test modern_ecu_wave3_defs_test \
             --test phase1c_axis_orientation_parity_test --test projection_test --test smoothing_parity_test \
@@ -75,12 +82,12 @@ jobs:
             --test xdf_merge_parity_test --test xdf_parity_wave1_test --test xdf_password_decrypt_test \
             --test xdf_phase1b_fidelity_test --test xdf_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivi-formats \
+          cargo test -p kivi-formats \
             --test bcb_test --test frf_container_structure_test --test modern_ecu_wave2_ingestion_test \
             --test odx_flash_test --test ols_wave2_test --test ols_export_roundtrip_test \
             --test phase3_formats_test --test vbf_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivi-flashing \
+          cargo test -p kivi-flashing \
             --test adaptations_test --test bench_bus_test --test bus_bench_test --test catalogue_test \
             --test chain_integration_test --test chip_catalogue_test --test device_test --test ecu_capabilities_test \
             --test ecu_cloning_test --test elm_device_test --test flash_engine_test --test flash_safety_test \
@@ -94,11 +101,11 @@ jobs:
             --test simos_uds_protocol_test --test transport_test --test uds_dump_test --test uds_pid_ext_test \
             --test universal_dumper_test --test vehicle_catalogue_test --test vid_block_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivi-protocol --tests -- --test-threads=1
+          cargo test -p kivi-protocol --tests -- --test-threads=1
 
       - name: Run Phase 1D.1-1D.3 synthetic scanner, provenance, compatibility & parity gates (no corpus)
         run: |
-          cargo test -j 1 -p kivi-scanner \
+          cargo test -p kivi-scanner \
             --test kp_parse_test --test differential_regression_gate_test --test a2l_kp_fidelity_test --test damos_ols_fidelity_test \
             --test boundary_snap_test --test code_xref_ext_test --test curve_scan_snap_integration_test \
             --test curve_scan_test --test decode_consistency_test --test denso_interleaved_test \
@@ -109,18 +116,18 @@ jobs:
             --test table_split_test --test xdf_real_format_test --test xdf_scanner_base_offset_test \
             --test xdf_stride_test --test zero_xdf_prefilter_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivi-scanner --test damos_parse_test --test damos_wave2_parity_test --test pair_verify_detailed_test -- --test-threads=1 --skip parses_real_audi_s4_ --skip real_audi_s4_ --skip real_factory_pairs_
-          cargo test -j 1 -p kivi-scanner --test mcu_arch_and_phf_test --test mcu_arch_ext_test --test ecu_fingerprint_ext_test --test phase1d1_ecu_identity_test --test phase1d2_rule_conflict_test --test phase1d2_rule_precedence_test --test phase1d2_parity_vectors_test --test confidence_provenance_test --test phase1d3_parity_vectors_test --test phase1d4_regression_benchmark_test -- --test-threads=1
-          cargo test -j 1 -p kivi-scanner --test rom_identity_test --test phase1d2_strict_rule_matching_test --test mcu_verification_test --test definition_compatibility_test --test map_confirmation_test -- --test-threads=1 --skip the_cbr_ --skip a_matching_pair_ --skip a_definition_without_ --skip a_full_part_number_ --skip real_suzuki_32990_ --skip honda_seven_rom_ --skip real_corpus_ --skip real_ecu_master_
+          cargo test -p kivi-scanner --test damos_parse_test --test damos_wave2_parity_test --test pair_verify_detailed_test -- --test-threads=1 --skip parses_real_audi_s4_ --skip real_audi_s4_ --skip real_factory_pairs_
+          cargo test -p kivi-scanner --test mcu_arch_and_phf_test --test mcu_arch_ext_test --test ecu_fingerprint_ext_test --test phase1d1_ecu_identity_test --test phase1d2_rule_conflict_test --test phase1d2_rule_precedence_test --test phase1d2_parity_vectors_test --test confidence_provenance_test --test phase1d3_parity_vectors_test --test phase1d4_regression_benchmark_test -- --test-threads=1
+          cargo test -p kivi-scanner --test rom_identity_test --test phase1d2_strict_rule_matching_test --test mcu_verification_test --test definition_compatibility_test --test map_confirmation_test -- --test-threads=1 --skip the_cbr_ --skip a_matching_pair_ --skip a_definition_without_ --skip a_full_part_number_ --skip real_suzuki_32990_ --skip honda_seven_rom_ --skip real_corpus_ --skip real_ecu_master_
 
       - name: Run Phase 2 blind V3 & identity closure synthetic regression gates (no corpus)
         run: |
-          cargo test -j 1 -p kivi-scanner --test map_classifier_test --test modern_ecu_wave1_identity_test --test modern_ecu_wave3_kp_a2l_test --test modern_ecu_wave4_blind_test --test phase2_blind_v3_benchmark_test --test phase2a_identity_closure_test --test phase2b_identity_closure_benchmark_test -- --test-threads=1
+          cargo test -p kivi-scanner --test map_classifier_test --test modern_ecu_wave1_identity_test --test modern_ecu_wave3_kp_a2l_test --test modern_ecu_wave4_blind_test --test phase2_blind_v3_benchmark_test --test phase2a_identity_closure_test --test phase2b_identity_closure_benchmark_test -- --test-threads=1
 
       - name: Run desktop Tauri safety, classifier, parity & telemetry command tests (serial)
         run: |
-          cargo test -j 1 -p kivituner --lib -- --test-threads=1
-          cargo test -j 1 -p kivituner \
+          cargo test -p kivituner --lib -- --test-threads=1
+          cargo test -p kivituner \
             --test address_diff_commands_test \
             --test adx_driver_and_sync_test \
             --test base_address_serde_test \
@@ -170,7 +177,7 @@ jobs:
             --test workspace_session_persistence_test \
             --test xdf_axis_interpolation_test \
             -- --test-threads=1
-          cargo test -j 1 -p kivituner --test phase1d1_safety_gates_test -- --test-threads=1 --skip real_corpus_k64_and_suzuki_variant_gates
+          cargo test -p kivituner --test phase1d1_safety_gates_test -- --test-threads=1 --skip real_corpus_k64_and_suzuki_variant_gates
 
       - name: Validate read-only corpus manifest schema (emits NOT_RUN_EXTERNAL_CORPUS when DB absent)
         run: |

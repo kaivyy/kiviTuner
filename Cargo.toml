@@ -71,12 +71,12 @@ opt-level = 2
 #   `worker_pool`, and `crash_diagnostics` rely on `std::panic::catch_unwind`.
 # - `strip = "symbols"` shrinks binaries without hiding `Location` metadata
 #   used by `crash_diagnostics::install_panic_hook`.
-# - `lto = "thin"` + `codegen-units = 4` cuts dead cross-crate code cleanly
-#   while keeping compiler peak RAM bounded on CI and low-RAM hosts.
+# - `lto = "thin"` + `codegen-units = 8` cuts dead cross-crate code cleanly
+#   while speeding up parallel release builds without blowing runner RAM.
 [profile.release]
 opt-level = "s"
 lto = "thin"
-codegen-units = 4
+codegen-units = 8
 strip = "symbols"
 panic = "unwind"
 

@@ -14,7 +14,7 @@ Defined in [.github/workflows/build-desktop.yml](../../.github/workflows/build-d
 | `kivituner-windows-x86` | `windows-latest` / `i686-pc-windows-msvc` | `*-setup.exe` (`kivi-win-setup`) | Native 32-bit self-contained workstation setup build for 32-bit Windows systems or direct in-process 32-bit J2534 DLL loading (cannot load 64-bit DLLs). |
 | `kivituner-linux` | `ubuntu-22.04` / `x86_64-unknown-linux-gnu` | `.deb`, `.rpm`, `.AppImage` | Uses `libwebkit2gtk-4.1`, `libudev`, and Linux inbox `SocketCAN`/`cdc_acm` transports. |
 | `kivituner-macos-arm64` | `macos-latest` / `aarch64-apple-darwin` | `.dmg`, `.app.tar.gz` | Native Apple Silicon build. |
-| `kivituner-macos-x64` | `macos-latest` / `x86_64-apple-darwin` | `.dmg`, `.app.tar.gz` | Intel x86_64 macOS build (`minimumSystemVersion: 10.15`); CI compiles `cargo test --no-run` for `x86_64-apple-darwin` and executes when `arch -x86_64` is available. |
+| `kivituner-macos-x64` | `macos-latest` / `x86_64-apple-darwin` | `.dmg`, `.app.tar.gz` | Intel x86_64 macOS cross-compiled release bundle (`minimumSystemVersion: 10.15`); full unit/integration tests run in `verify-release-gate` and native `install.sh` checks run on `macos-arm64`. |
 
 ### Triggering a GitHub Actions Build
 
