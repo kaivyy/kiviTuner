@@ -510,11 +510,14 @@ pub fn discover_blind_v3_with_db(
                 Some(&rule_mcu_index),
             );
             record_confirmation_outcome(&mut confirmation_summary, confirm_rep.outcome);
+            // Blind V3 `table.address` is already a raw ROM file offset (`0..rom.len()`),
+            // not a CPU virtual address. Passing `inferred_flash_base` here would subtract
+            // the base from file offsets >= base and collide unrelated tables.
             let canon_id = crate::map_identity::build_canonical_map_identity(
                 rom,
                 Some(&rom_sha),
                 Some(&priors.fingerprint),
-                Some(priors.inferred_flash_base),
+                None,
                 None,
                 &table,
                 struct_diag.is_column_major,

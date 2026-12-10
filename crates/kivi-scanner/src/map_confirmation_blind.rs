@@ -973,19 +973,21 @@ pub fn evaluate_blind_table_confirmation_with_rule_index(
     let direct_rom_address_sources = rom_addr_src.direct_independent_source_count;
     let conflicting_dimensions = contradicted_dimensions_of(&profile);
 
-    // Check family/MCU compatibility for the blind rule (if rule declares McuArch)
+    // Check family/MCU compatibility for the blind rule (if rule declares McuArch).
+    // A rule is compatible when one of its required arches matches either the
+    // ROM's inferred arch *or* an arch independently corroborated by code xref.
+    // The previous form compared the ROM's own inferred arch against xref, which
+    // says nothing about what the rule requires — a rule demanding TriCore was
+    // accepted on a SuperH ROM whenever xref agreed with the ROM.
+    let inferred_arch = ctx.mcu_assessment.actual_architecture.inferred_arch;
     let mcu_compatible = rule_mcu_arches.is_empty()
         || (!mcu_rule_contradicted
-            && ctx
-                .mcu_assessment
-                .actual_architecture
-                .inferred_arch
-                .is_some_and(|a| {
-                    rule_mcu_arches.contains(&a)
-                        || ctx
-                            .xref_report
-                            .is_some_and(|x| mcu_arch_matches_cpu_arch(a, x.arch))
-                }));
+            && rule_mcu_arches.iter().any(|rule_arch| {
+                inferred_arch == Some(*rule_arch)
+                    || ctx
+                        .xref_report
+                        .is_some_and(|x| mcu_arch_matches_cpu_arch(*rule_arch, x.arch))
+            }));
     let layer3_ok = !cls_conflict && !mcu_rule_contradicted && mcu_compatible;
 
     let has_valid_axis = x_valid || y_valid;

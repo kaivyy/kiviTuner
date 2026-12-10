@@ -88,9 +88,15 @@ export interface MapAnnotationRecord {
   updated_at_ms: number;
 }
 
-export async function bridgeCreateSavepoint(label?: string): Promise<SavepointMeta | null> {
+export async function bridgeCreateSavepoint(
+  label?: string,
+  expectedDocId?: string | null
+): Promise<SavepointMeta | null> {
   if (!isDesktopApp()) return null;
-  return await invoke<SavepointMeta>('create_savepoint_cmd', { label: label ?? null });
+  return await invoke<SavepointMeta>('create_savepoint_cmd', {
+    label: label ?? null,
+    ...(expectedDocId != null ? { expectedDocId } : {}),
+  });
 }
 
 export async function bridgeListSavepoints(): Promise<SavepointMeta[] | null> {

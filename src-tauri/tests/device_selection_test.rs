@@ -28,7 +28,7 @@ fn attaching_custom_transport_records_choice_and_detach_clears_it() {
     assert_eq!(devices.len(), 1);
     assert_eq!(devices[0].kind, "serial");
 
-    detach_transport_inner(&state);
+    detach_transport_inner(&state).expect("detach");
     assert!(!state.has_device());
     assert_eq!(state.selected_transport(), None);
 }

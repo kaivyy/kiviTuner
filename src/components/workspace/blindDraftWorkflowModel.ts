@@ -18,6 +18,7 @@ import type {
 import type { BlindTable, MapClassification } from '../../lib/workbenchBridge.ts';
 import {
   blindTableToMapDef,
+  filterCleanBlindEntriesForWorkspace,
   normalizeBlindCategoryName,
 } from '../modals/calibrationWorkbenchController.ts';
 
@@ -150,7 +151,11 @@ export interface DraftSourceEntry {
   table: BlindTable;
   classification: MapClassification | null;
   confirmation?: MapConfirmationReport | null;
-  structure_diagnostics?: { is_column_major?: boolean } | null;
+  structure_diagnostics?: {
+    is_column_major?: boolean;
+    packed_bitfield_suspected?: boolean;
+    has_high_erasure_fraction?: boolean;
+  } | null;
   canonical_identity?: (Partial<CanonicalMapIdentity> & { canonical_key?: string; is_column_major?: boolean }) | null;
   normalized_label?: (Partial<NormalizedMapLabel> & { folder_group?: string; semantic_category?: string; normalized_display_name?: string }) | null;
 }
@@ -256,7 +261,17 @@ export function buildBrowserFallbackDraft(
       category_confidence: entry.normalized_label?.category_confidence ?? (accepted ? 0.5 : 0.0),
     };
 
-    const contradicted = entry.confirmation?.outcome === 'contradicted' || entry.confirmation?.layer2_structural_gate_ok === false;
+    // A conflicting classification is as unloadable as a contradicted
+    // confirmation; omitting it let conflict maps into `workspace_maps`.
+    const contradicted =
+      entry.confirmation?.outcome === 'contradicted' ||
+      entry.confirmation?.layer2_structural_gate_ok === false ||
+      entry.classification?.status === 'conflict' ||
+      entry.classification?.rule_id === 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD' ||
+      entry.confirmation?.decision_rule_id === 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD' ||
+      entry.structure_diagnostics?.packed_bitfield_suspected === true ||
+      entry.structure_diagnostics?.has_high_erasure_fraction === true ||
+      t.is_flat === true;
 
     return {
       canonical_identity: identity,
@@ -285,18 +300,25 @@ export function buildBrowserFallbackDraft(
     };
   });
 
+  const cleanEntrySet = new Set(filterCleanBlindEntriesForWorkspace(entries, relationships));
+
   return {
     format_id: 'kivi_native_definition',
     schemaVersion: 2,
     title: title?.trim() || `kiviTuner Draft Definition (${ecuFamily || 'Unknown ECU'})`,
-    generator_version: '0.1.14',
+    generator_version: '0.1.15',
     rom_sha256: romSha256,
     rom_size: romSize,
     ecu_family: ecuFamily || 'Unknown ECU',
     mcu_arch: 'Unknown',
     generated_at_epoch_ms: Date.now(),
     maps: drafts,
-    workspace_maps: drafts.map((d) => d.map_def),
+    // Only verified-clean, deduplicated maps may be loaded straight into Map
+    // Explorer. Rejected/conflicting and suppressed duplicate drafts stay visible
+    // in `maps` for review but must not be bulk-loaded.
+    workspace_maps: drafts
+      .filter((d, idx) => d.maturity !== 'rejected_or_conflicting' && cleanEntrySet.has(entries[idx]))
+      .map((d) => d.map_def),
     relationships: [...relationships],
     warnings:
       drafts.length === 0

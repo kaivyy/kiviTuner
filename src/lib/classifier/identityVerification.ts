@@ -150,12 +150,18 @@ export function expectedCpuArchesForFamily(family: string): readonly CodeXrefCpu
   ) {
     return ['tricore'];
   }
+  // Keihin must be checked before the generic SuperH bucket: Honda PGM-FI
+  // spans Renesas SuperH (SH7055/SH7058/SH7254) *and* PowerPC e200/Book-E
+  // (MPC55xx/SPC56). Rust already allows all three; returning only `super_h`
+  // made TS mark PowerPC Keihin binaries (e.g. CBR500R MGZ) as an ISA conflict.
+  if (fam.includes('keihin')) {
+    return ['super_h', 'power_pc_vle', 'power_pc_book_e'];
+  }
   if (
     fam.includes('superh') ||
     fam.includes('sh705') ||
     fam.includes('sh725') ||
-    fam.includes('dcm3.7') ||
-    fam.includes('keihin')
+    fam.includes('dcm3.7')
   ) {
     return ['super_h'];
   }

@@ -271,8 +271,8 @@ pub fn verify_definition_document_offline(
     let mut warning_count = 0usize;
     let mut error_count = 0usize;
 
-    let rom_hash_matches =
-        doc.rom_sha256.trim().is_empty() || doc.rom_sha256.eq_ignore_ascii_case(&rom_sha);
+    let rom_hash_matches = !doc.rom_sha256.trim().is_empty()
+        && doc.rom_sha256.trim().eq_ignore_ascii_case(&rom_sha);
     if !rom_hash_matches {
         let issue = VerificationIssue {
             severity: VerificationSeverity::Error,

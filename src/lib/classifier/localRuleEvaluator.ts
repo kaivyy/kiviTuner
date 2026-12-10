@@ -449,6 +449,12 @@ function resolveMatchedCandidates(
   };
 }
 
+/** True for either boost-category spelling used in the rule packs. */
+function isBoostCategory(category: string): boolean {
+  const c = category.trim().toLowerCase();
+  return c === 'boost & turbo' || c === 'boost & torque' || c.startsWith('boost');
+}
+
 function isNaturallyAspiratedMotoFamily(ctx: ClassifierIdentityContext): boolean {
   if (
     (ctx.identity_state !== 'confirmed' && ctx.identity_state !== 'family_match_unverified') ||
@@ -540,7 +546,7 @@ export function prepareClassifierLocal(
         const tier = computeRuleSpecificityTier(group, rule);
         if (
           tier === 'generic_fallback' &&
-          rule.proposal.category === 'Boost & Turbo' &&
+          isBoostCategory(rule.proposal.category) &&
           isNaturallyAspiratedMotoFamily(ctx)
         ) {
           continue;

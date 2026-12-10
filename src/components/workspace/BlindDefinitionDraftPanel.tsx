@@ -260,10 +260,15 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
             map_def: updatedDef,
           };
         });
+        const allowedIds = new Set(prev.workspace_maps.map((m) => m.id));
         return {
           ...prev,
           maps: nextMaps,
-          workspace_maps: nextMaps.map((m) => m.map_def),
+          workspace_maps: nextMaps
+            .filter(
+              (m) => m.maturity !== 'rejected_or_conflicting' && allowedIds.has(m.map_def.id)
+            )
+            .map((m) => m.map_def),
         };
       });
     };
@@ -296,10 +301,15 @@ export const BlindDefinitionDraftPanel: React.FC<BlindDefinitionDraftPanelProps>
             map_def: nextMapDef,
           };
         });
+        const allowedIds = new Set(prev.workspace_maps.map((m) => m.id));
         return {
           ...prev,
           maps: nextMaps,
-          workspace_maps: nextMaps.map((m) => m.map_def),
+          workspace_maps: nextMaps
+            .filter(
+              (m) => m.maturity !== 'rejected_or_conflicting' && allowedIds.has(m.map_def.id)
+            )
+            .map((m) => m.map_def),
         };
       });
     };

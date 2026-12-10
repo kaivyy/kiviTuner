@@ -9,9 +9,14 @@ export interface BlindFilterableEntry {
 }
 
 /**
- * Shared pure filter predicate used by both the ScannerDrawer list view and
- * the "Import Filtered Tables to Explorer" action so UI display and bulk import
- * always operate on the exact same item set.
+ * Shared pure predicate used by the ScannerDrawer list view, the "Show All"
+ * pager, and as the *input* to "Import Filtered Tables to Explorer".
+ *
+ * It narrows by dimension and search text only. It deliberately says nothing
+ * about safety: callers that import into Map Explorer must still run the clean
+ * filter (`filterCleanBlindEntriesForWorkspace`) so flat, contradicted,
+ * conflicting, and packed-bitfield candidates never slip in when a query is
+ * active.
  */
 export function matchesBlindSearchFilter(
   entry: BlindFilterableEntry,

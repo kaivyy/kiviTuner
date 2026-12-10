@@ -197,6 +197,10 @@ Follow every rule below whenever adding commands, React views, store slices, or 
 4. **Protected / Frozen Files & Verification Discipline:**
    - Do **not** modify `ROADMAP.md`, `src-tauri/Cargo.toml`, or `crates/kivi-scanner/src/{mcu_arch,ecu_fingerprint,ecu_families_ext,rom_identity}.rs` unless formally unfrozen.
    - Execute Cargo workspace test commands **serially** (one manifest at a time) with `CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable`. Update `CHANGELOG.md` under `[Unreleased]` and this guide whenever architecture or IPC contracts change, then run `graphify update .` when using the local knowledge graph.
+5. **Modularity, Lock Order & Flash-Guard Invariants:**
+   - Keep every production and test source file in `src/`, `src-tauri/src/`, and `crates/` at **`<= 1,500` lines** (see [large-files-inventory.md](./large-files-inventory.md)).
+   - Preserve the canonical backend lock hierarchy (`documents -> memory -> original_memory -> maps -> xdf_definitions -> undo -> project_commits -> savepoints -> blind_reviews -> generated_definition_draft -> pending_a2l_source -> ui_session_cache`) and **never** acquire `app.memory` while holding `flash_session`.
+   - Guard every flash session/policy/detach mutation through `FlashEngineState::lock_session_for_mutation` (pre-lock fast-fail + under-lock TOCTOU re-check) and pass `expected_doc_id` (`with_expected_doc_guard`) on document-scoped commands including `verify_definition_draft_cmd`, `corroborate_definition_telemetry_cmd`, `export_definition_draft_cmd`, and `create_savepoint_cmd`.
 
 ---
 
@@ -225,7 +229,9 @@ Before tagging or releasing changes:
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-defs/Cargo.toml
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-physics/Cargo.toml
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path crates/kivi-protocol/Cargo.toml
-   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test --manifest-path src-tauri/Cargo.toml
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test -p kivi-scanner --lib --test map_classifier_test --test map_confirmation_test --test map_identity_and_dedup_test --test definition_generator_and_verifier_test --test phase1d2_strict_rule_matching_test --test phase2_blind_v3_benchmark_test
+   CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test -p kivituner --lib --test map_explorer_reconciliation_test --test windows_identity_definition_wave6_test
+   find src src-tauri/src crates -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) -exec wc -l {} + | awk '$1 > 1500 && $2 != "total" {print}'
    ```
    *(Note: all non-protected Rust library and binary code passes `cargo clippy --workspace --lib --bins` with zero code warnings; 2 advisory Rust code lints remain inside the protected files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `crates/kivi-scanner/src/rom_identity.rs`, plus 3 `Cargo.toml` manifest `unused_workspace_package_fields`/`unused_dependencies` advisories.)*
 2. **Frontend TypeScript, Tests (`ipcAllowlist` + `perfEnhancements`), Bundle & Packaging Checks:**

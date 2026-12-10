@@ -551,7 +551,7 @@ async fn test_ipc_commands_strict_rom_and_history_isolation() {
         CorrelateTelemetryRequest {
             table_id: None,
             map_def: Some(map.clone()),
-            frame: Some(frame.clone()),
+            frame: Some(frame),
             binding_config: None,
             source_epoch: None,
             request_id: None,

@@ -65,7 +65,7 @@ export const InspectorSavepointsSection: React.FC<InspectorSavepointsSectionProp
     setBusy(true);
     setStatus(null);
     try {
-      const created = await bridgeCreateSavepoint(label.trim() || undefined);
+      const created = await bridgeCreateSavepoint(label.trim() || undefined, activeDocId);
       if (seq !== opSeqRef.current) return;
       if (created) {
         setLabel('');

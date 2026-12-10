@@ -80,17 +80,17 @@ class TestMacOsInstallScript(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             apps = pathlib.Path(tmp) / "Applications"
             arm = run_installer(
-                ["--dry-run", "--version", "v0.1.14", "--arch", "arm64", "--dir", str(apps)]
+                ["--dry-run", "--version", "v0.1.15", "--arch", "arm64", "--dir", str(apps)]
             )
             self.assertEqual(arm.returncode, 0, arm.stderr)
-            self.assertIn("asset=kiviTuner_0.1.14_aarch64.app.tar.gz", arm.stdout)
+            self.assertIn("asset=kiviTuner_0.1.15_aarch64.app.tar.gz", arm.stdout)
             self.assertIn("arch=aarch64", arm.stdout)
 
             intel = run_installer(
-                ["--dry-run", "--version", "0.1.14", "--arch", "x86_64", "--dir", str(apps)]
+                ["--dry-run", "--version", "0.1.15", "--arch", "x86_64", "--dir", str(apps)]
             )
             self.assertEqual(intel.returncode, 0, intel.stderr)
-            self.assertIn("asset=kiviTuner_0.1.14_x64.app.tar.gz", intel.stdout)
+            self.assertIn("asset=kiviTuner_0.1.15_x64.app.tar.gz", intel.stdout)
             self.assertIn("arch=x64", intel.stdout)
 
     def test_offline_install_upgrade_and_uninstall_preserve_user_data(self) -> None:
@@ -104,7 +104,7 @@ class TestMacOsInstallScript(unittest.TestCase):
             history_file.write_text('{"recent":["tune.bin"]}\n', encoding="utf-8")
 
             repo_v1 = root / "repo_v1"
-            asset_v1 = "kiviTuner_0.1.14_aarch64.app.tar.gz"
+            asset_v1 = "kiviTuner_0.1.15_aarch64.app.tar.gz"
             _, hash_v1 = create_synthetic_release_tarball(repo_v1, asset_v1, "v1-build")
             (repo_v1 / "SHA256SUMS.txt").write_text(f"{hash_v1}  {asset_v1}\n", encoding="utf-8")
 
@@ -113,7 +113,7 @@ class TestMacOsInstallScript(unittest.TestCase):
                 "KIVI_RELEASE_BASE_URL": repo_v1.as_uri(),
             }
             install_res = run_installer(
-                ["--version", "v0.1.14", "--arch", "arm64", "--dir", str(apps_dir)],
+                ["--version", "v0.1.15", "--arch", "arm64", "--dir", str(apps_dir)],
                 extra_env=env_v1,
             )
             self.assertEqual(install_res.returncode, 0, install_res.stderr + install_res.stdout)
@@ -124,7 +124,7 @@ class TestMacOsInstallScript(unittest.TestCase):
             self.assertEqual(history_file.read_text(encoding="utf-8"), '{"recent":["tune.bin"]}\n')
 
             repo_v2 = root / "repo_v2"
-            asset_v2 = "kiviTuner_0.1.15_aarch64.app.tar.gz"
+            asset_v2 = "kiviTuner_0.1.16_aarch64.app.tar.gz"
             _, hash_v2 = create_synthetic_release_tarball(repo_v2, asset_v2, "v2-build")
             (repo_v2 / "SHA256SUMS.txt").write_text(f"{hash_v2}  {asset_v2}\n", encoding="utf-8")
 
@@ -133,7 +133,7 @@ class TestMacOsInstallScript(unittest.TestCase):
                 "KIVI_RELEASE_BASE_URL": repo_v2.as_uri(),
             }
             upgrade_res = run_installer(
-                ["--version", "v0.1.15", "--arch", "aarch64", "--dir", str(apps_dir)],
+                ["--version", "v0.1.16", "--arch", "aarch64", "--dir", str(apps_dir)],
                 extra_env=env_v2,
             )
             self.assertEqual(upgrade_res.returncode, 0, upgrade_res.stderr + upgrade_res.stdout)
@@ -157,13 +157,13 @@ class TestMacOsInstallScript(unittest.TestCase):
             existing_bin.write_text("existing-good-app", encoding="utf-8")
 
             repo = root / "bad_repo"
-            asset = "kiviTuner_0.1.14_x64.app.tar.gz"
+            asset = "kiviTuner_0.1.15_x64.app.tar.gz"
             archive_path, _ = create_synthetic_release_tarball(repo, asset, "tampered")
             (repo / "SHA256SUMS.txt").write_text(f"{'0' * 64}  {asset}\n", encoding="utf-8")
             self.assertTrue(archive_path.is_file())
 
             res = run_installer(
-                ["--version", "0.1.14", "--arch", "x64", "--dir", str(apps_dir)],
+                ["--version", "0.1.15", "--arch", "x64", "--dir", str(apps_dir)],
                 extra_env={"KIVI_RELEASE_BASE_URL": repo.as_uri()},
             )
             self.assertNotEqual(res.returncode, 0)
@@ -178,7 +178,7 @@ class TestMacOsInstallScript(unittest.TestCase):
             apps_dir = root / "Applications"
 
             # 1. Path traversal in --version must fail before network/disk access.
-            for bad_ver in ["../../etc/passwd", "0.1.14/foo", "v1.0;rm", "0.1"]:
+            for bad_ver in ["../../etc/passwd", "0.1.15/foo", "v1.0;rm", "0.1"]:
                 res = run_installer(
                     ["--dry-run", "--version", bad_ver, "--arch", "arm64", "--dir", str(apps_dir)]
                 )
@@ -188,7 +188,7 @@ class TestMacOsInstallScript(unittest.TestCase):
             # 2. Archive containing parent traversal entry (../escape) must be rejected before extraction.
             evil_repo = root / "evil_repo"
             evil_repo.mkdir(parents=True, exist_ok=True)
-            evil_asset = "kiviTuner_0.1.14_aarch64.app.tar.gz"
+            evil_asset = "kiviTuner_0.1.15_aarch64.app.tar.gz"
             evil_archive = evil_repo / evil_asset
             payload = root / "evil_payload.txt"
             payload.write_text("pwn", encoding="utf-8")
@@ -199,7 +199,7 @@ class TestMacOsInstallScript(unittest.TestCase):
                 f"{evil_hash} *{evil_asset}\n", encoding="utf-8"
             )
             res_evil = run_installer(
-                ["--version", "0.1.14", "--arch", "arm64", "--dir", str(apps_dir)],
+                ["--version", "0.1.15", "--arch", "arm64", "--dir", str(apps_dir)],
                 extra_env={"HOME": str(root / "home"), "KIVI_RELEASE_BASE_URL": evil_repo.as_uri()},
             )
             self.assertNotEqual(res_evil.returncode, 0)
@@ -208,13 +208,13 @@ class TestMacOsInstallScript(unittest.TestCase):
 
             # 3. Binary-mode SHA256SUMS (*filename) installs cleanly.
             star_repo = root / "star_repo"
-            star_asset = "kiviTuner_0.1.14_aarch64.app.tar.gz"
+            star_asset = "kiviTuner_0.1.15_aarch64.app.tar.gz"
             _, star_hash = create_synthetic_release_tarball(star_repo, star_asset, "star-ok")
             (star_repo / "SHA256SUMS.txt").write_text(
                 f"{star_hash} *{star_asset}\n", encoding="utf-8"
             )
             res_star = run_installer(
-                ["--version", "0.1.14", "--arch", "arm64", "--dir", str(apps_dir)],
+                ["--version", "0.1.15", "--arch", "arm64", "--dir", str(apps_dir)],
                 extra_env={"HOME": str(root / "home"), "KIVI_RELEASE_BASE_URL": star_repo.as_uri()},
             )
             self.assertEqual(res_star.returncode, 0, res_star.stderr + res_star.stdout)

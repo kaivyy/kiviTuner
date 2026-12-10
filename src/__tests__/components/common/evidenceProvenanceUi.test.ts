@@ -1059,4 +1059,12 @@ test('BlindScanTab compact card mode and BlindDefinitionDraftPanel render struct
     b.textContent?.includes('Add All (1)')
   ) as HTMLButtonElement | undefined;
   assert.equal(addAllBtn?.disabled, true);
+
+  // The disabled bulk action must explain itself: the Workbench previously had
+  // no stale banner (the Scanner Drawer did), so a disabled button had no cause.
+  const staleBanner = staleMount.container.querySelector(
+    '[data-testid="workbench-blind-stale-banner"]'
+  );
+  assert.ok(staleBanner, 'stale ROM must surface an explanatory banner');
+  assert.ok(staleBanner?.textContent?.includes('999'));
 });

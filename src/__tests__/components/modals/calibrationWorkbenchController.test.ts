@@ -655,3 +655,71 @@ test('filterCleanBlindEntriesForWorkspace drops flat/contradicted/conflict/bitfi
     ['k_win']
   );
 });
+
+test('dedup ranks accepted generic above non-accepted family-tier identically to Rust entry_rank_key', () => {
+  // The Rust `entry_rank_key` grants `not_generic` only to accepted rules.
+  // If TS ever grants it to a conflict/ambiguous family-tier rule, the two
+  // merge paths keep different twins and Map Explorer contents diverge.
+  const acceptedGeneric = {
+    table: { ...sampleTable, address: 0x9000, rows: 8, cols: 8, quality_score: 10 },
+    classification: { ...sampleCls, status: 'matched' as const, specificity_tier: 'generic_fallback' as const },
+    canonical_identity: { canonical_key: 'k_generic' },
+  };
+  const ambiguousFamily = {
+    table: { ...sampleTable, address: 0x9004, rows: 8, cols: 8, quality_score: 10 },
+    classification: { ...sampleCls, status: 'ambiguous' as const, specificity_tier: 'ecu_family' as const },
+    canonical_identity: { canonical_key: 'k_family' },
+  };
+
+  const kept = filterCleanBlindEntriesForWorkspace([ambiguousFamily, acceptedGeneric], [
+    { left_key: 'k_family', right_key: 'k_generic', relationship: 'OVERLAPPING_CANDIDATE' },
+  ]);
+
+  // accepted (rank field #2 = 1) must beat ambiguous (field #2 = 0)
+  assert.deepEqual(
+    kept.map((e) => e.canonical_identity?.canonical_key),
+    ['k_generic']
+  );
+
+  // Exact duplicates sharing one canonical key must collapse to a single winner
+  // both with and without an explicit self-edge in `relationships`.
+  const dupWeak = {
+    table: { ...sampleTable, address: 0x9100, rows: 8, cols: 8, quality_score: 0.5 },
+    classification: { ...sampleCls, status: 'matched' as const, specificity_tier: 'generic_fallback' as const },
+    canonical_identity: { canonical_key: 'k_dup' },
+  };
+  const dupStrong = {
+    table: { ...sampleTable, address: 0x9100, rows: 8, cols: 8, quality_score: 0.9 },
+    classification: { ...sampleCls, status: 'matched' as const, specificity_tier: 'ecu_family' as const },
+    canonical_identity: { canonical_key: 'k_dup' },
+  };
+  const keptDupWithEdge = filterCleanBlindEntriesForWorkspace([dupWeak, dupStrong], [
+    { left_key: 'k_dup', right_key: 'k_dup', relationship: 'EXACT_DUPLICATE' },
+  ]);
+  assert.equal(keptDupWithEdge.length, 1);
+  assert.equal(keptDupWithEdge[0], dupStrong);
+
+  const keptDupNoRel = filterCleanBlindEntriesForWorkspace([dupWeak, dupStrong], []);
+  assert.equal(keptDupNoRel.length, 1);
+  assert.equal(keptDupNoRel[0], dupStrong);
+
+  // Quality truncation parity (`Math.trunc` matches Rust `as u64`): 0.8759 and 0.8751
+  // both truncate to 875, so earlier index wins tiebreak identically to Rust.
+  const firstTrunc = {
+    table: { ...sampleTable, address: 0x9200, rows: 8, cols: 8, quality_score: 0.8751 },
+    classification: sampleCls,
+    canonical_identity: { canonical_key: 'k_t1' },
+  };
+  const secondTrunc = {
+    table: { ...sampleTable, address: 0x9204, rows: 8, cols: 8, quality_score: 0.8759 },
+    classification: sampleCls,
+    canonical_identity: { canonical_key: 'k_t2' },
+  };
+  const keptTrunc = filterCleanBlindEntriesForWorkspace([firstTrunc, secondTrunc], [
+    { left_key: 'k_t1', right_key: 'k_t2', relationship: 'OVERLAPPING_CANDIDATE' },
+  ]);
+  assert.deepEqual(
+    keptTrunc.map((e) => e.canonical_identity?.canonical_key),
+    ['k_t1']
+  );
+});

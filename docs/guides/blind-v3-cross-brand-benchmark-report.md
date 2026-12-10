@@ -13,7 +13,7 @@ This document summarizes the **Blind Auto V3** structural discovery, semantic cl
 3. **Naturally Aspirated Motorcycle Guard ([`map_classifier.rs`](../../crates/kivi-scanner/src/map_classifier.rs), [`localRuleEvaluator.ts`](../../src/lib/classifier/localRuleEvaluator.ts)):** Added `is_naturally_aspirated_moto_family` (`Confirmed` and `FamilyMatchUnverified` for `Honda PGM-FI`, `Suzuki Denso`, and `Yamaha`) to suppress `GenericFallback` `"Boost & Turbo"` rules on naturally aspirated motorcycles (~47 false Boost classifications removed across held-out Honda/Suzuki pairs).
 4. **Multi-ISA Honda Keihin Support ([`map_classifier_identity.rs`](../../crates/kivi-scanner/src/map_classifier_identity.rs)):** Updated `expected_cpu_arches_for_family` for `"keihin"` to accept `SuperH`, `PowerPcVle`, and `PowerPcBookE` (while continuing to reject `TriCore`/foreign ISAs). This prevents PowerPC Keihin binaries such as `Honda_CBR500R_MGZ` (`38770-MGZ-D02`) from triggering a false ISA contradiction, restoring workspace recall from `2/83` (`16` DTC-only maps) to **`24/83` (`388` workspace maps, `Confirmed`, `0` false Boost)**.
 5. **Confirmation Ambiguity vs. Conflict & `BootVectors` Guard ([`map_confirmation_blind.rs`](../../crates/kivi-scanner/src/map_confirmation_blind.rs)):** Kept `Ambiguous` semantic rule ties distinct from structural `Conflict` and guarded low-address `BootVectors` heuristics across legacy 8-bit/16-bit and modern binaries.
-6. **UI & Workspace Reconciliation Parity ([`definition_generator.rs`](../../crates/kivi-scanner/src/definition_generator.rs), [`calibrationWorkbenchController.ts`](../../src/components/modals/calibrationWorkbenchController.ts)):** Filtered `EXACT_DUPLICATE`, `SAME_ADDRESS_DIFFERENT_LAYOUT`, `POSSIBLE_ALIAS`, and `OVERLAPPING_CANDIDATE` relationships consistently, enabled `run_checksum_sweep: true`, gated action buttons when scans are stale, and aligned `Suspected` vs. `Unclassified` folder placement across Workbench, Discovery Scanner, and Map Explorer.
+6. **UI, Identity & Workspace Reconciliation Parity ([`definition_generator.rs`](../../crates/kivi-scanner/src/definition_generator.rs), [`map_identity.rs`](../../crates/kivi-scanner/src/map_identity.rs), [`xdf_export.rs`](../../crates/kivi-scanner/src/xdf_export.rs), [`calibrationWorkbenchController.ts`](../../src/components/modals/calibrationWorkbenchController.ts)):** Filtered `EXACT_DUPLICATE`, `SAME_ADDRESS_DIFFERENT_LAYOUT`, `POSSIBLE_ALIAS`, and `OVERLAPPING_CANDIDATE` relationships consistently with single-winner exact-duplicate deduplication and `Math.trunc` rank parity, normalized `byte_span_end` / `raw_data_fingerprint` offsets (`base_address: None` in `blind_v3.rs`), indexed aligned labels per candidate, enabled `run_checksum_sweep: true`, gated action buttons when scans are stale, rejected empty `rom_sha256` draft hashes, and aligned `Suspected` vs. `Unclassified` folder placement across Workbench, Discovery Scanner, and Map Explorer.
 
 ---
 
@@ -102,15 +102,15 @@ RUSTUP_TOOLCHAIN=stable ECU_MASTER_DB=/path/to/corpus \
 
 ## 5. Automated Verification Ledger
 
-All workspace checks below passed with **0 failures** after the final code changes:
+All workspace checks below passed with **0 failures** after the `v0.1.15` changes:
 
 | Suite | Result | Notes |
 |---|---|---|
-| `cargo clippy -p kivi-defs -p kivi-scanner -p kivituner --lib --tests` | Passed | Exit code `0` |
+| `cargo clippy -p kivituner --no-deps --all-targets -- -D warnings` | Passed | `0` warnings across all `kivituner` targets; `cargo clippy -p kivi-defs -p kivi-scanner -p kivituner --no-deps --lib --tests` also exited `0` |
 | `cargo test -p kivi-defs --lib` | `18 passed, 0 failed` | XDF/A2L/INI/scaling/interpolation |
-| `cargo test -p kivi-scanner --lib` | `55 passed, 0 failed` | `1 ignored` when `ECU_MASTER_DB` unset (`verify_and_inspect_phase2_corpus_distilled_groups`) |
-| `cargo test -p kivi-scanner --test map_classifier_test --test map_confirmation_test --test map_identity_and_dedup_test --test phase1d2_strict_rule_matching_test --test phase2_blind_v3_benchmark_test --test definition_generator_and_verifier_test` | `46 passed, 0 failed` | `20 + 4 + 3 + 12 + 6 + 1 = 46` across all 6 suites |
-| `cargo test -p kivituner --lib --test map_explorer_reconciliation_test --test windows_identity_definition_wave6_test` | `78 passed, 0 failed` | `65` lib + `10` reconciliation + `3` Wave 6 |
-| `ECU_MASTER_DB=... cargo test -p kivi-scanner --test blind_32990_48l20_eu_test --test blind_v3_ecu_master_test --test real_other_ecus_xdf_kp_a2l_test` | `6 passed, 0 failed` | `3 + 1 + 2 = 6` (`28.70s`–`61.30s`) |
-| `ECU_MASTER_DB=... KIVI_PHASE1D4_CORPUS=1 cargo test -p kivi-scanner --test phase1d4_regression_benchmark_test` | `4 passed, 0 failed` | `82.21s` |
-| `npx tsc --noEmit && npm test -- --run` | `864 passed, 0 failed` | `0` TS errors; `3` test suites (`40.39s`) |
+| `cargo test -p kivi-scanner --lib` | `60 passed, 0 failed` | `1 ignored` when `ECU_MASTER_DB` unset (`verify_and_inspect_phase2_corpus_distilled_groups`) |
+| `cargo test -p kivi-scanner --test map_classifier_test --test map_confirmation_test --test map_identity_and_dedup_test --test phase1d2_strict_rule_matching_test --test phase2_blind_v3_benchmark_test --test definition_generator_and_verifier_test` | `48 passed, 0 failed` | `20 + 4 + 3 + 14 + 6 + 1 = 48` across all 6 suites |
+| `cargo test -p kivituner --lib --test map_explorer_reconciliation_test --test windows_identity_definition_wave6_test` | `87 passed, 0 failed` | `74` lib + `10` reconciliation + `3` Wave 6 |
+| `npx tsc --noEmit && npm test -- --run && npm run build` | `870 passed, 0 failed` | `0` TS errors; `3` test suites (`55.96s`); clean Vite production bundle |
+| `ECU_MASTER_DB=... cargo test -p kivi-scanner --test blind_32990_48l20_eu_test --test blind_v3_ecu_master_test --test real_other_ecus_xdf_kp_a2l_test` *(optional local corpus)* | `6 passed, 0 failed` | `3 + 1 + 2 = 6` (`28.70s`–`61.30s` on local read-only `ECU_MASTER_DB`) |
+| `ECU_MASTER_DB=... KIVI_PHASE1D4_CORPUS=1 cargo test -p kivi-scanner --test phase1d4_regression_benchmark_test` *(optional local corpus)* | `4 passed, 0 failed` | `82.21s` on local read-only `ECU_MASTER_DB` |

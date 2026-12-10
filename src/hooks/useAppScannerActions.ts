@@ -11,8 +11,6 @@ import {
   type DiscoveredWindowMap,
   type ScanProgressEvent,
 } from '../lib/tauriBridge';
-import { isDesktopApp } from '../lib/bridge/romBridge';
-import { useBlindScanStore } from '../stores/useBlindScanStore';
 import { useMapStore, type MapStoreState } from '../stores/useMapStore';
 import type { WorkspaceTabsState } from '../stores/useWorkspaceTabsStore';
 import type { MapDef } from '../types/kivi';
@@ -245,14 +243,10 @@ export function useAppScannerActions({
     closeOverlayDrawersIfCompact();
     setRightPanel('scanner');
     setFocusedRailItem('scanner');
-    if (isDesktopApp()) {
-      const blind = useBlindScanStore.getState();
-      blind.setActiveTab('blind_v2');
-      setIsScanning(false);
-      setScanProgress(null);
-      await blind.runBlindV3Scan({ isDesktop: true });
-      return;
-    }
+    // `bridgeScanRomHeuristics` supports desktop (`scan_rom_heuristics_workspace`),
+    // so the Heuristics button must run heuristics. It previously forced the
+    // Auto-Scan V3 tab and ran V3 instead, making the Heuristics tab and the
+    // Sensitivity control unreachable on desktop.
     try {
       const minConfidence =
         scannerSensitivity === 'strict' ? 85 : scannerSensitivity === 'aggressive' ? 50 : 70;

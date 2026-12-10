@@ -42,6 +42,7 @@ npm run build
 | Write cross-platform tests and scripts | Never hardcode machine-local home paths in tests or docs; wrap globs in `package.json` with escaped double quotes (`\"src/**/*.test.ts\"`) so Windows `cmd.exe`, Linux, and macOS behave identically. |
 | Preserve runtime hot-path & IPC invariants | Subscribe with narrow `useShallow` selectors, transfer `>= 64`-cell matrices via binary IPC, keep interactive base `<canvas>` first and `backdrop-blur` off live canvases, and ensure zero dead `#[tauri::command]` / uncalled `bridge*` exports (`ipcAllowlist.test.ts`, `perfEnhancements.test.ts`). |
 | Keep maintenance docs & changelog current | Document architectural changes, new commands, and invariant updates in `CHANGELOG.md` (`[Unreleased]`) and `docs/guides/maintenance-and-enhancement.md`. |
+| Keep source files modular (`<= 1,500` lines) | Keep every production and test code file in `src/`, `src-tauri/src/`, and `crates/` at `<= 1,500` lines; split oversized modules along clear responsibility boundaries ([large-files-inventory.md](docs/guides/large-files-inventory.md)). |
 | Keep UI and docs vendor-neutral | Avoid third-party commercial tuning software names in UI labels, tutorials, code comments, and public documentation. |
 
 ## License

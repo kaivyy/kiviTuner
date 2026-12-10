@@ -87,7 +87,7 @@ fn attach_real_device(
                 .as_ref()
                 .is_some_and(|b| !b.device.is_mock())
                 && shares_hardware_port_family(s.transport, choice);
-            if has_conflicting_real {
+            if has_conflicting_real && !state.is_flash_in_progress() {
                 s.reset_hardware_session();
                 true
             } else {
@@ -103,6 +103,17 @@ fn attach_real_device(
     let shared = SharedDevice::new(device);
     let session = UdsHardwareKernelSession::new(shared.clone(), 0x40_0000);
 
+    // Fast-fail before taking the session lock if a flash began during the slow port open.
+    if state.is_flash_in_progress() {
+        if let Ok(mut dev) = shared.0.lock() {
+            let _ = dev.close();
+        }
+        return Err(
+            "Cannot attach or switch flash transport while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
+
     let mut s = match lock_or_err(&state.session, "flash_session") {
         Ok(guard) => guard,
         Err(err) => {
@@ -112,6 +123,16 @@ fn attach_real_device(
             return Err(err);
         }
     };
+    // Re-check under the session lock to close the TOCTOU window.
+    if state.is_flash_in_progress() {
+        if let Ok(mut dev) = shared.0.lock() {
+            let _ = dev.close();
+        }
+        return Err(
+            "Cannot attach or switch flash transport while an ECU flash operation is in progress."
+                .to_string(),
+        );
+    }
     s.reset_hardware_session();
     s.bench = Some(AttachedBench {
         device: Box::new(shared.clone()),
@@ -140,24 +161,19 @@ pub fn configure_flash_session_inner(
     flash_state: &FlashEngineState,
     app_state: Option<&AppState>,
 ) -> Result<(), String> {
-    if flash_state.is_flash_in_progress() {
-        return Err(
-            "Cannot reconfigure flash session while an ECU flash operation is in progress."
-                .to_string(),
-        );
-    }
+    // Snapshot any needed ROM bytes *before* taking `flash_session` so we never hold
+    // `flash_session -> app.memory` across subsystem lock hierarchies.
     let shindengen_rom = if let Some(app) = app_state {
         if matches!(protocol, SessionProtocolChoice::HondaShindengenKLine { .. }) {
-            let guard = lock_or_err(&app.memory, "memory")?;
-            guard.as_ref().map(|mem| mem.as_slice().to_vec())
+            let mem_guard = lock_or_err(&app.memory, "memory")?;
+            mem_guard.as_ref().map(|mem| mem.as_slice().to_vec())
         } else {
             None
         }
     } else {
         None
     };
-
-    let mut guard = lock_or_err(&flash_state.session, "flash_session")?;
+    let mut guard = flash_state.lock_session_for_mutation("reconfigure the flash session")?;
     let prev_tx = guard.effective_tx_can_id();
     let prev_rx = guard.configured_rx_can_id;
     let bench = guard.bench.as_mut().ok_or("No flash device attached")?;
@@ -373,9 +389,11 @@ pub fn attach_serial_configured_inner(
         ) {
             Ok(()) => return Ok(baud),
             Err(e) => {
+                let lower = e.to_ascii_lowercase();
                 if is_missing_driver_or_target(&e)
-                    || e.to_ascii_lowercase().contains("permission denied")
-                    || e.to_ascii_lowercase().contains("access is denied")
+                    || lower.contains("permission denied")
+                    || lower.contains("access is denied")
+                    || lower.contains("flash operation is in progress")
                 {
                     return Err(e);
                 }
@@ -441,14 +459,8 @@ pub fn reconfigure_transport_protocol_inner(
     kline_no_checksum: Option<bool>,
     state: &FlashEngineState,
 ) -> Result<(), String> {
-    if state.is_flash_in_progress() {
-        return Err(
-            "Cannot reconfigure transport protocol while an ECU flash operation is in progress."
-                .to_string(),
-        );
-    }
     let proto = parse_protocol_name(protocol)?;
-    let mut guard = lock_or_err(&state.session, "flash_session")?;
+    let mut guard = state.lock_session_for_mutation("reconfigure the transport protocol")?;
     let default_tx = guard.effective_tx_can_id();
     let prev_rx = guard.configured_rx_can_id;
     let effective_tx = tx_can_id.unwrap_or(default_tx);
@@ -515,6 +527,6 @@ pub fn attach_socketcan_inner(interface: &str, state: &FlashEngineState) -> Resu
 }
 
 /// Detach any currently attached flash transport.
-pub fn detach_transport_inner(state: &FlashEngineState) {
-    state.detach();
+pub fn detach_transport_inner(state: &FlashEngineState) -> Result<(), String> {
+    state.try_detach()
 }

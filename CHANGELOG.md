@@ -2,7 +2,9 @@
 
 All notable changes to kiviTuner are documented in this file.
 
-## [Unreleased]
+## [0.1.15] - 2026-12-10
+
+Improved Blind Auto V3 accuracy and multi-ISA Keihin priors, hardened identity/deduplication/UI parity, tightened flash/savepoint/review safety, modularized every source file to `<= 1,500` lines, and polished borderless desktop shell transitions ([v0.1.15 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.15)).
 
 ### Added & Improved
 - **Blind Auto V3 Accuracy, Multi-ISA Keihin & `.kp` V3 Parser (`crates/kivi-scanner`, `crates/kivi-defs`, `src/lib/classifier/`):**
@@ -16,6 +18,24 @@ All notable changes to kiviTuner are documented in this file.
   - Unified relationship-based deduplication (`EXACT_DUPLICATE`, `SAME_ADDRESS_DIFFERENT_LAYOUT`, `POSSIBLE_ALIAS`, `OVERLAPPING_CANDIDATE`), enabled `run_checksum_sweep: true`, normalized zero-padded hex formatting, synchronized `Suspected` / `Unclassified` routing and badges, added stale-scan disabling on action buttons (`Load Full Project`, `Add All`, `Load All`, `Save .xdf`, `Save .ols`, `Add & Open` / `Link & Open`), and displayed accurate post-filter workspace counts.
 - **Desktop Shell Polish, macOS Multi-ROM Menus & Release Optimization (`src/`, `src-tauri/`, `Cargo.toml`):**
   - Removed harsh outer window borders and menubar/panel dividers while retaining soft OS window shadows, introduced `DockDrawerAside.tsx` + refined `useAnimatedPresence.ts` transitions for glitch-free drawer open/close animations, made the `DifferentialFlashPreview` sector dropdown scrollable, synchronized macOS native top-menu ROM switching with `WorkspaceTabBar`, ensured deterministic `InFlightGuard` cleanup in `worker_pool.rs`, and added `[profile.release]` binary-size/LTO tuning (`opt-level = "s"`/`3`/`"z"`, `lto = "thin"`, `strip = "symbols"`, `panic = "unwind"`).
+- **Codebase Modularization (`<= 1,500` Lines per Source File):**
+  - Split oversized Rust and TypeScript modules so **0 source files** across `src/`, `src-tauri/src/`, and `crates/` exceed `1,500` lines (`scanner_v3_{reviews,tests}.rs`, `map_source_authority.rs`, `regression_benchmark_{fixtures,families,families_r3_r5,corpus}.rs`, `mapChecksumActionsSlice.ts`, `mapProjectActionsSlice.ts`, `phase1cComponentsHarness.ts`, `phase1cComponentsEfG.test.ts`, and `phase1cG11_1ScalarErrorScrub.test.ts`).
+
+### Fixed & Hardened
+- **Scanner Identity, Dedup & Verifier (`crates/kivi-scanner`, `calibrationWorkbenchController.ts`):**
+  - Normalized `byte_span_end` and `raw_data_fingerprint` slicing in `map_identity.rs` to use `normalized_address..end_off` rather than raw CPU addresses; passed `base_address: None` in `blind_v3.rs` because Blind V3 offsets are already raw ROM file offsets.
+  - Collapsed shared-`canonical_key` exact duplicates to the single highest-ranked survivor in both Rust (`xdf_export.rs`) and TypeScript (`filterCleanBlindEntriesForWorkspace`) even when `relationships` is empty, kept greedy best-first suppression transitive-safe, aligned `entry_rank_key` / `computeEntryRank` (`max(1)` dims, `is_finite` check, `Math.trunc` parity), indexed aligned labels per candidate index in `analyze_candidate_relationships`, and rejected empty `rom_sha256` headers in `definition_verifier.rs`.
+- **Frontend Blind Cache, Drawer, Drafts, Link Resolver & Status UI (`src/`):**
+  - Tracked `baselineRomSha256` in `useBlindScanStore` (`ScannerDrawer`, `CalibrationWorkbenchModal`, `useMapStore.subscribe`) so in-place cell edits preserve scan/filters for stale banners while same-size ROM replacement resets cached results cleanly.
+  - Switched `ScannerDrawer` clean-import filtering to object-identity `Set(filterCleanBlindEntriesForWorkspace(...))` so unclean siblings sharing a canonical key or address can never slip past filters; marked bitfield/high-erasure rows `rejected_or_conflicting` and deduplicated `workspace_maps` in `buildBrowserFallbackDraft` while preserving membership during `BlindDefinitionDraftPanel` inline edits.
+  - Expanded `mapHasUnresolvedLinks` (`mapStoreState.ts`) to catch `address <= 0` linked axes, axis `math_vars`, and inline `THAT(...)` / `ADDRESS(...)` formulas; aligned `BlindScanTab` / `ScannerDrawer` stale-button disable states, V2 fallback staleness, and `onError` feedback; gave `'contradicted'` a distinct `MapRowStatusKind` included in `mapExplorerFilterModel`'s `'issues'` filter; and formatted `'diff_inferred'` / `'definition'` tags in `mapStatusModel.ts`.
+- **Backend Flash, Savepoint & Draft Review Safety (`src-tauri/src/`):**
+  - Added pre-lock fast-fail + under-lock TOCTOU re-checks in `FlashEngineState::lock_session_for_mutation`, `Result`-propagating `try_detach` / `detach_transport_inner`, atomic `confirm_flash_safety_and_policy_inner` under one session lock, hardware close + immediate baud-loop exit on mid-flash attach abort in `attach.rs`, and pre-lock `app.memory` snapshotting in `configure_flash_session_inner`.
+  - Unified `restore_savepoint_inner` (`commands/project.rs`) into a single critical section following canonical lock order (`memory -> original_memory -> maps -> xdf_definitions -> undo -> savepoints`) with `original_memory` reconciliation and `expected_doc_id` guards on `create_savepoint_cmd`.
+  - Added `expected_doc_id` guards (`with_expected_doc_guard`) on `verify_definition_draft_cmd`, `corroborate_definition_telemetry_cmd`, and `export_definition_draft_cmd`, unconditionally rejected empty `doc.rom_sha256` on export, required a loaded ROM + baseline review reconciliation in `export_blind_v3_definition_cmd`, and upgraded `scanner_v3_reviews.rs` to bind via both `baseline_sha` and `current_sha`, store sanitized notes, and block manual `Confirm` / `Clear` overrides when structural contradictions exist.
+
+### Documentation
+- Bumped workspace version to `0.1.15` across Cargo/npm/Tauri/installer manifests and runtime constants, verified zero credential or host-path leaks, and updated [README.md](README.md), [DESIGN.md](DESIGN.md), [CONTRIBUTING.md](CONTRIBUTING.md), [large-files-inventory.md](docs/guides/large-files-inventory.md), [maintenance-and-enhancement.md](docs/guides/maintenance-and-enhancement.md), [building-and-packaging.md](docs/guides/building-and-packaging.md), [tauri-enhancement-from-rune-and-slint.md](docs/guides/tauri-enhancement-from-rune-and-slint.md), [blind-v3-cross-brand-benchmark-report.md](docs/guides/blind-v3-cross-brand-benchmark-report.md), and `docs/guides/how-to-use-id/`.
 
 ## [0.1.14] - 2026-12-09
 

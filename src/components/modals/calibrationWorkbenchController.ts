@@ -258,12 +258,12 @@ export function isCleanWorkspaceBlindEntry(entry: ClassifiedBlindEntry): boolean
   if (entry.confirmation?.outcome === 'contradicted') return false;
   if (entry.classification?.status === 'conflict') return false;
   if (entry.classification?.rule_id === 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD') return false;
-  if (
-    entry.structure_diagnostics?.packed_bitfield_suspected ||
-    entry.structure_diagnostics?.has_high_erasure_fraction
-  ) {
-    return false;
-  }
+  if (entry.structure_diagnostics?.packed_bitfield_suspected) return false;
+  if (entry.structure_diagnostics?.has_high_erasure_fraction) return false;
+  // M9 is emitted on the confirmation layer (`decision_rule_id`), never on the
+  // classification; checking only `classification.rule_id` let non-bitfield
+  // 3-way structural ambiguity leak into Map Explorer.
+  if (entry.confirmation?.decision_rule_id === 'M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD') return false;
   return true;
 }
 
@@ -276,12 +276,22 @@ const SUPPRESSED_DUP_RELATIONSHIPS = new Set<MapRelationshipKind>([
 
 type EntryRankTuple = readonly [number, number, number, number, number];
 
+/**
+ * Mirrors `entry_rank_key` in `crates/kivi-scanner/src/xdf_export.rs`.
+ * `Math.max(0, NaN)` is `NaN`, which would poison the lexicographic compare and
+ * evict a real twin; `Number.isFinite` keeps a missing score at zero instead.
+ */
 function computeEntryRank(idx: number, entry: ClassifiedBlindEntry): EntryRankTuple {
   const accepted = isAcceptedClassification(entry.classification) ? 1 : 0;
   const notGeneric =
     accepted && entry.classification?.specificity_tier !== 'generic_fallback' ? 1 : 0;
-  const cells = Math.max(1, entry.table.rows) * Math.max(1, entry.table.cols);
-  const quality = Math.round(Math.max(0, entry.table.quality_score ?? 0) * 1000);
+  const rows = Math.max(1, Math.trunc(entry.table.rows) || 1);
+  const cols = Math.max(1, Math.trunc(entry.table.cols) || 1);
+  const cells = rows * cols;
+  const rawQuality = entry.table.quality_score;
+  const quality = Number.isFinite(rawQuality)
+    ? Math.trunc(Math.max(0, rawQuality as number) * 1000)
+    : 0;
   return [notGeneric, accepted, cells, quality, -idx];
 }
 
@@ -296,27 +306,54 @@ export function filterCleanBlindEntriesForWorkspace<T extends ClassifiedBlindEnt
   entries: readonly T[],
   relationships: readonly Pick<MapRelationshipRecord, 'left_key' | 'right_key' | 'relationship'>[] = []
 ): T[] {
-  let suppressed: Set<string> | null = null;
+  // Clean first, rank second. Ranking an unclean entry lets it beat a clean
+  // twin; the unclean one is then dropped, so both disappear.
+  const clean = entries.filter(isCleanWorkspaceBlindEntry);
+  const rankByKey = new Map<string, EntryRankTuple>();
+  clean.forEach((e, idx) => {
+    const key = e.canonical_identity?.canonical_key;
+    if (!key) return;
+    const rank = computeEntryRank(idx, e);
+    const existing = rankByKey.get(key);
+    // Shared canonical key (exact duplicates): keep the stronger rank.
+    if (!existing || compareRankTuples(rank, existing) > 0) rankByKey.set(key, rank);
+  });
+  if (rankByKey.size === 0) return clean;
+
+  const suppressed = new Set<string>();
   if (relationships.length > 0) {
-    const rankByKey = new Map<string, EntryRankTuple>();
-    entries.forEach((e, idx) => {
-      const key = e.canonical_identity?.canonical_key;
-      if (key) rankByKey.set(key, computeEntryRank(idx, e));
-    });
-    suppressed = new Set<string>();
+    const edges = new Map<string, string[]>();
+    const addEdge = (from: string, to: string) => {
+      const list = edges.get(from);
+      if (list) list.push(to);
+      else edges.set(from, [to]);
+    };
     for (const rel of relationships) {
       if (!SUPPRESSED_DUP_RELATIONSHIPS.has(rel.relationship)) continue;
-      const ra = rankByKey.get(rel.left_key);
-      const rb = rankByKey.get(rel.right_key);
-      if (!ra || !rb) continue;
-      suppressed.add(compareRankTuples(ra, rb) >= 0 ? rel.right_key : rel.left_key);
+      // Self-edge: two exact duplicates sharing a canonical key. Suppressing the
+      // key would erase every copy; winning index deduplication happens below.
+      if (rel.left_key === rel.right_key) continue;
+      if (!rankByKey.has(rel.left_key) || !rankByKey.has(rel.right_key)) continue;
+      addEdge(rel.left_key, rel.right_key);
+      addEdge(rel.right_key, rel.left_key);
+    }
+
+    // Greedy best-first: a candidate already beaten cannot eliminate a third.
+    const order = [...rankByKey.entries()].sort((a, b) => -compareRankTuples(a[1], b[1]));
+    for (const [key] of order) {
+      if (suppressed.has(key)) continue;
+      for (const neighbour of edges.get(key) ?? []) {
+        if (neighbour !== key) suppressed.add(neighbour);
+      }
     }
   }
-  return entries.filter((entry) => {
-    if (!isCleanWorkspaceBlindEntry(entry)) return false;
+
+  return clean.filter((entry, idx) => {
     const key = entry.canonical_identity?.canonical_key;
-    if (suppressed && key && suppressed.has(key)) return false;
-    return true;
+    if (!key) return true;
+    if (suppressed.has(key)) return false;
+    const best = rankByKey.get(key);
+    return !best || best[4] === -idx;
   });
 }
 

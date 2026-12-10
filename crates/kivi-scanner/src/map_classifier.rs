@@ -518,6 +518,12 @@ impl<'a> PreparedMapClassifier<'a> {
     }
 }
 
+/// True for either boost-category spelling used in the rule packs.
+fn is_boost_category(category: &str) -> bool {
+    let c = category.trim().to_ascii_lowercase();
+    c == "boost & turbo" || c == "boost & torque" || c.starts_with("boost")
+}
+
 fn is_naturally_aspirated_moto_family(ctx: &ClassifierIdentityContext) -> bool {
     if !matches!(
         ctx.identity_state,
@@ -614,8 +620,12 @@ where
                 continue;
             }
             let tier = compute_rule_specificity_tier(group, rule);
+            // Both spellings occur: curated rules use "Boost & Turbo", the
+            // generic builtin `boost_torque_target_16bit` uses "Boost & Torque".
+            // Checking one let the other slip past the naturally-aspirated
+            // motorcycle guard and get normalized to "Boost & Turbo" later.
             if tier == SpecificityTier::GenericFallback
-                && rule.proposal.category == "Boost & Turbo"
+                && is_boost_category(&rule.proposal.category)
                 && is_naturally_aspirated_moto_family(identity_context)
             {
                 continue;

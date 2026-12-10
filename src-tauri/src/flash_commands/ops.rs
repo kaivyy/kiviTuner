@@ -749,13 +749,7 @@ pub fn confirm_flash_safety_context_inner(
     checksum_correction_enabled: Option<bool>,
     state: &FlashEngineState,
 ) -> Result<(), String> {
-    if state.is_flash_in_progress() {
-        return Err(
-            "Cannot modify flash safety context while an ECU flash operation is in progress."
-                .to_string(),
-        );
-    }
-    let mut s = lock_or_err(&state.session, "flash_session")?;
+    let mut s = state.lock_session_for_mutation("modify the flash safety context")?;
     if s.bench.is_none() {
         return Err("No flash device attached".to_string());
     }
@@ -791,9 +785,44 @@ pub fn confirm_flash_extended_policy_inner(
     policy: FlashExtendedPolicy,
     state: &FlashEngineState,
 ) -> Result<(), String> {
-    let mut s = lock_or_err(&state.session, "flash_session")?;
+    let mut s = state.lock_session_for_mutation("modify the extended flash policy")?;
     if s.bench.is_none() {
         return Err("No flash device attached".to_string());
+    }
+    s.extended_policy = policy;
+    Ok(())
+}
+
+/// Atomically updates both the flash safety context and the extended flash policy under one
+/// session lock so a concurrent flash cannot observe a half-applied policy pair.
+pub fn confirm_flash_safety_and_policy_inner(
+    is_known_ecu: bool,
+    stock_written_first: bool,
+    expected_rom_size: Option<usize>,
+    checksum_correction_enabled: Option<bool>,
+    policy: FlashExtendedPolicy,
+    state: &FlashEngineState,
+) -> Result<(), String> {
+    let mut s = state.lock_session_for_mutation("modify the flash safety context")?;
+    if s.bench.is_none() {
+        return Err("No flash device attached".to_string());
+    }
+    if let Some(stock_len) = s.stock_backup_bytes.as_ref().map(|b| b.len()) {
+        if let Some(sz) = expected_rom_size {
+            if sz != stock_len {
+                return Err(format!(
+                    "ROM size mismatch: editor image ({sz} bytes) does not match verified ECU stock backup ({stock_len} bytes)."
+                ));
+            }
+        }
+        s.safety.expected_rom_size = Some(stock_len);
+    } else if let Some(sz) = expected_rom_size {
+        s.safety.expected_rom_size = Some(sz);
+    }
+    s.safety.is_known_ecu = is_known_ecu;
+    s.safety.stock_written_first = stock_written_first;
+    if let Some(cc) = checksum_correction_enabled {
+        s.safety.checksum_correction_enabled = cc;
     }
     s.extended_policy = policy;
     Ok(())
@@ -863,16 +892,12 @@ pub fn get_flash_recovery_status_inner(
 }
 
 pub fn clear_flash_recovery_journal_inner(state: &FlashEngineState) -> Result<(), String> {
-    if state.is_flash_in_progress() {
-        return Err(
-            "Cannot clear flash recovery journal while an ECU flash operation is in progress."
-                .to_string(),
-        );
-    }
+    // Take the session lock *before* deleting the journal file, then re-check the flag under
+    // that lock: otherwise a flash could start after the check and find its journal gone.
+    let mut s = state.lock_session_for_mutation("clear the flash recovery journal")?;
     if let Some(ref jp) = state.recovery_journal_path() {
         RecoveryJournalManager::remove_at_path(jp)?;
     }
-    let mut s = lock_or_err(&state.session, "flash_session")?;
     s.recovery_journal = None;
     Ok(())
 }

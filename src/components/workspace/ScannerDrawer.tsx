@@ -317,7 +317,11 @@ const ScannerResultsList: React.FC<ScannerResultsListProps> = React.memo(
                   {(onAddMaps || (defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) || existingWsMap) && (
                     <button
                       type="button"
-                      disabled={isReportRevisionStale && !(defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) && !existingWsMap}
+                      disabled={
+                        isReportRevisionStale &&
+                        !(defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) &&
+                        !(existingWsMap && defMatch?.kind !== 'exact')
+                      }
                       onClick={() => {
                         if (defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) {
                           onSelectMap?.(defMatch.map.id);
@@ -658,31 +662,45 @@ export const ScannerDrawer: React.FC<ScannerDrawerProps> = React.memo(({
     ensureDefaultTab(isDesktop);
   }, [isDesktop, ensureDefaultTab]);
 
+  const effectiveBaselineSha = baselineRomSha256 ?? hashes?.sha256 ?? null;
+
   useEffect(() => {
-    syncBlindRomContext(activeDocId, romSize, romRevision, hasRomData);
-  }, [activeDocId, romSize, romRevision, hasRomData, syncBlindRomContext]);
+    syncBlindRomContext(activeDocId, romSize, romRevision, hasRomData, effectiveBaselineSha);
+  }, [activeDocId, romSize, romRevision, hasRomData, effectiveBaselineSha, syncBlindRomContext]);
 
   const isReportRevisionStale =
-    blindV3Report !== null &&
-    (blindV3Report.is_stale ||
-      (scanSnapshotRev !== null
-        ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
-        : blindV3Report.rom_revision !== romRevision));
+    blindV3Report !== null
+      ? blindV3Report.is_stale ||
+        (scanSnapshotRev !== null
+          ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
+          : blindV3Report.rom_revision !== romRevision)
+      : blindResults.length > 0 &&
+        scanSnapshotRev !== null &&
+        (scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision);
 
   const filteredBlindResults = useMemo(
     () => filterBlindScanResults(blindResults, blindDimFilter, blindSearchQuery),
     [blindResults, blindDimFilter, blindSearchQuery]
   );
 
-  const importableFilteredBlindResults = useMemo(
+  // Bulk import always applies the clean filter; search/dim narrowing only
+  // decides which visible rows are eligible, never whether an unclean
+  // (flat/contradicted/conflict/bitfield) row may enter Map Explorer.
+  //
+  // Dedup runs over the *full* result set first, and membership is checked by
+  // object identity so an unclean duplicate sharing a canonical key or address
+  // with a clean survivor can never be re-admitted.
+  const cleanBlindResultsSet = useMemo(
     () =>
-      blindSearchQuery.trim()
-        ? filteredBlindResults
-        : filterCleanBlindEntriesForWorkspace(
-            filteredBlindResults,
-            blindV3Report?.core.relationships
-          ),
-    [blindSearchQuery, filteredBlindResults, blindV3Report?.core.relationships]
+      new Set(
+        filterCleanBlindEntriesForWorkspace(blindResults, blindV3Report?.core.relationships)
+      ),
+    [blindResults, blindV3Report?.core.relationships]
+  );
+
+  const importableFilteredBlindResults = useMemo(
+    () => filteredBlindResults.filter((e) => cleanBlindResultsSet.has(e)),
+    [filteredBlindResults, cleanBlindResultsSet]
   );
 
   useEffect(() => {

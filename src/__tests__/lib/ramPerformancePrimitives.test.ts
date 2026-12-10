@@ -19,6 +19,7 @@ import {
   computeMapByteRanges,
   getCachedMatrix,
   invalidateMatrixCacheForRanges,
+  mapHasUnresolvedLinks,
   putCachedMatrix,
 } from '../../stores/mapStoreState.ts';
 import type { MapDef } from '../../types/kivi.ts';
@@ -203,5 +204,73 @@ test('invalidateMatrixCacheForRanges evicts overlapping maps, promotes disjoint 
   assert.deepEqual(getCachedMatrix(buildMatrixCacheKey('doc-1', 2, mapB, 1))?.active, [[2]]);
   assert.deepEqual(getCachedMatrix(kOtherDoc)?.active, [[9]]);
 
+  clearMatrixCache();
+});
+
+test('linked-table maps are always stale: unresolved links disable disjoint-range promotion', () => {
+  const plain = makeTestMap('plain', 0x100, 2, 2);
+  assert.equal(mapHasUnresolvedLinks(plain), false);
+
+  const linkedVar: MapDef = {
+    ...plain,
+    id: 'linked_var',
+    math_vars: [{ id: 'v1', kind: 'link', link_id: 'other_table' }],
+  };
+  assert.equal(mapHasUnresolvedLinks(linkedVar), true);
+
+  const linkedAxis: MapDef = {
+    ...plain,
+    id: 'linked_axis',
+    x_axis: {
+      address: 0,
+      length: 2,
+      dtype: 'u16',
+      endian: 'little',
+      values: undefined,
+      link_obj_id: 'axis_table',
+      scaling: { equation: 'X', unit: 'RPM', decimals: 0 },
+    },
+  };
+  assert.equal(mapHasUnresolvedLinks(linkedAxis), true);
+
+  const axisLinkedVar: MapDef = {
+    ...plain,
+    id: 'axis_linked_var',
+    x_axis: {
+      address: 0x300,
+      length: 2,
+      dtype: 'u16',
+      endian: 'little',
+      scaling: { equation: 'X', unit: 'RPM', decimals: 0 },
+      math_vars: [{ id: 'a1', kind: 'link', link_id: 'external_fn' }],
+    },
+  };
+  assert.equal(mapHasUnresolvedLinks(axisLinkedVar), true);
+
+  const inlineThatEq: MapDef = {
+    ...plain,
+    id: 'inline_that',
+    scaling: { equation: 'X + THAT(0x400)', unit: '', decimals: 1 },
+  };
+  assert.equal(mapHasUnresolvedLinks(inlineThatEq), true);
+
+  const inlineCellAddressEq: MapDef = {
+    ...plain,
+    id: 'inline_cell_addr',
+    cell_equations: [{ row: 0, col: 0, equation: 'X * ADDRESS(0x500)' }],
+  };
+  assert.equal(mapHasUnresolvedLinks(inlineCellAddressEq), true);
+
+  // A cached linked map gets no `ranges`, so invalidation evicts it on any dirty range
+  // instead of promoting it to the next revision with a stale matrix.
+  const kLinked = buildMatrixCacheKey('doc-1', 1, linkedVar, 1);
+  putCachedMatrix(kLinked, [[3]], [[3]], [[3]], null, undefined, [], {
+    docId: 'doc-1',
+    revision: 1,
+    mapDef: linkedVar,
+  });
+  invalidateMatrixCacheForRanges([[0x900, 0x904]], 'doc-1', 1, 2);
+  assert.equal(getCachedMatrix(kLinked), undefined);
+  assert.equal(getCachedMatrix(buildMatrixCacheKey('doc-1', 2, linkedVar, 1)), undefined);
   clearMatrixCache();
 });

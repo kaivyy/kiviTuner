@@ -75,9 +75,11 @@ fn minimal_entry(addr: usize, col_major: bool, major_stride: i32) -> BlindV3Tabl
         is_flat: false,
         quality_score: 0.9,
     };
-    let mut diag = BlindStructureDiagnostics::default();
-    diag.is_column_major = col_major;
-    diag.major_stride_bits = major_stride;
+    let diag = BlindStructureDiagnostics {
+        is_column_major: col_major,
+        major_stride_bits: major_stride,
+        ..Default::default()
+    };
     BlindV3TableEntry {
         table,
         classification: None,
@@ -124,7 +126,7 @@ fn desktop_baseline_sha256_tracks_original_across_edits_and_session_restore() {
     let dir = std::env::temp_dir().join(format!(
         "kivi_wave6_sess_{}_{}",
         std::process::id(),
-        orig_sha[..8].to_string()
+        &orig_sha[..8]
     ));
     let _ = std::fs::remove_dir_all(&dir);
     save_workspace_session_in_dir(&state, None, &dir).expect("save session");

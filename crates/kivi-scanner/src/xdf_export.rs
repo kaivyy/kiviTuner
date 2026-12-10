@@ -507,18 +507,83 @@ pub fn blind_v3_to_definitions(
     defs
 }
 
+/// Ranks two duplicate candidates so the same twin survives on every path.
+///
+/// Must stay byte-for-byte equivalent to `computeEntryRank` in
+/// `src/components/modals/calibrationWorkbenchController.ts`: a `not_generic`
+/// bonus is only earned by an *accepted* classification, otherwise a
+/// `conflict`/`ambiguous` family-tier rule would outrank an accepted generic
+/// one and the two UI paths would keep different addresses.
 fn entry_rank_key(idx: usize, e: &BlindV3TableEntry) -> (u8, u8, usize, u64, usize) {
-    let not_generic = e
-        .classification
-        .as_ref()
-        .is_some_and(|c| c.specificity_tier != SpecificityTier::GenericFallback) as u8;
     let accepted = e
         .classification
         .as_ref()
         .is_some_and(crate::map_classifier::is_accepted_classification) as u8;
-    let cells = e.table.rows.saturating_mul(e.table.cols);
-    let q = (e.table.quality_score.max(0.0) * 1000.0) as u64;
+    let not_generic = (accepted == 1
+        && e.classification
+            .as_ref()
+            .is_some_and(|c| c.specificity_tier != SpecificityTier::GenericFallback)) as u8;
+    let cells = e.table.rows.max(1).saturating_mul(e.table.cols.max(1));
+    let q = if e.table.quality_score.is_finite() {
+        (e.table.quality_score.max(0.0) * 1000.0).trunc() as u64
+    } else {
+        0
+    };
     (not_generic, accepted, cells, q, usize::MAX - idx)
+}
+
+/// Recovers the candidate index encoded in [`entry_rank_key`]'s last field.
+fn idx_from_rank(rank: &(u8, u8, usize, u64, usize)) -> usize {
+    usize::MAX - rank.4
+}
+
+/// Picks which canonical keys lose to a better-ranked neighbour.
+///
+/// Pure and edge-list driven so the transitive- and self-edge behaviour can be
+/// tested without a full [`BlindAutoCoreReport`]. Candidates are visited
+/// best-rank-first; once a key is suppressed it is skipped and cannot suppress
+/// anything else, so `A > B > C` keeps `A` and `C`. Self-edges are ignored so
+/// a shared key does not suppress itself; the emission pass retains only the
+/// single best-ranked index for each canonical key. Keys absent from
+/// `rank_by_key` (already filtered as unclean) never participate.
+fn greedy_suppressed<'a, I>(
+    rank_by_key: &HashMap<&'a str, (u8, u8, usize, u64, usize)>,
+    edges: I,
+) -> HashSet<&'a str>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    let mut neighbours: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+    for (left, right) in edges {
+        if left == right {
+            continue;
+        }
+        if !rank_by_key.contains_key(left) || !rank_by_key.contains_key(right) {
+            continue;
+        }
+        neighbours.entry(left).or_default().push(right);
+        neighbours.entry(right).or_default().push(left);
+    }
+    let mut order: Vec<&'a str> = rank_by_key.keys().copied().collect();
+    order.sort_by(|a, b| {
+        rank_by_key[*b]
+            .cmp(&rank_by_key[*a])
+            .then_with(|| idx_from_rank(&rank_by_key[*a]).cmp(&idx_from_rank(&rank_by_key[*b])))
+    });
+    let mut suppressed: HashSet<&'a str> = HashSet::new();
+    for key in order {
+        if suppressed.contains(key) {
+            continue;
+        }
+        if let Some(list) = neighbours.get(key) {
+            for n in list {
+                if *n != key {
+                    suppressed.insert(*n);
+                }
+            }
+        }
+    }
+    suppressed
 }
 
 /// Converts a Blind Auto V3 report into a noise-filtered workspace [`Definitions`] pack:
@@ -533,68 +598,102 @@ pub fn blind_v3_core_to_workspace_definitions(
     defs.header.title = title_header.to_string();
     defs.header.author = "kiviTuner Blind Auto V3".to_string();
 
-    let mut rank_by_key: HashMap<&str, (u8, u8, usize, u64, usize)> =
-        HashMap::with_capacity(core.tables.len());
-    for (idx, e) in core.tables.iter().enumerate() {
-        if let Some(ref cid) = e.canonical_identity {
-            rank_by_key.insert(cid.canonical_key.as_str(), entry_rank_key(idx, e));
+    // Clean filtering happens *before* rank/suppression. Ranking an unclean
+    // candidate (flat, contradicted, conflicted, bitfield, erased) lets it
+    // suppress a clean twin, and then the unclean one is dropped too — both
+    // copies vanish. Filtering first keeps the comparison set clean.
+    let is_clean = |e: &BlindV3TableEntry| -> bool {
+        if e.table.is_flat {
+            return false;
         }
-    }
-    let mut suppressed: HashSet<&str> = HashSet::new();
-    for rel in &core.relationships {
-        if !matches!(
-            rel.relationship,
-            MapRelationshipKind::ExactDuplicate
-                | MapRelationshipKind::SameAddressDifferentLayout
-                | MapRelationshipKind::PossibleAlias
-                | MapRelationshipKind::OverlappingCandidate
-        ) {
-            continue;
-        }
-        let (Some(&ra), Some(&rb)) = (
-            rank_by_key.get(rel.left_key.as_str()),
-            rank_by_key.get(rel.right_key.as_str()),
-        ) else {
-            continue;
-        };
-        if ra >= rb {
-            suppressed.insert(rel.right_key.as_str());
-        } else {
-            suppressed.insert(rel.left_key.as_str());
-        }
-    }
-
-    let mut map_idx = 0usize;
-    for entry in &core.tables {
-        if entry.table.is_flat {
-            continue;
-        }
-        if entry
-            .canonical_identity
-            .as_ref()
-            .is_some_and(|c| suppressed.contains(c.canonical_key.as_str()))
-        {
-            continue;
-        }
-        if entry
+        if e
             .confirmation
             .as_ref()
             .is_some_and(|c| c.outcome == MapConfirmationOutcome::Contradicted)
         {
-            continue;
+            return false;
         }
-        if entry.classification.as_ref().is_some_and(|c| {
+        if e.classification.as_ref().is_some_and(|c| {
             c.status == ClassificationStatus::Conflict
                 || c.rule_id == "M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD"
         }) {
-            continue;
+            return false;
         }
-        if entry
-            .structure_diagnostics
+        if e.structure_diagnostics
             .as_ref()
             .is_some_and(|d| d.packed_bitfield_suspected || d.has_high_erasure_fraction)
         {
+            return false;
+        }
+        // M9 is written to the confirmation layer, not the classification one.
+        if e.confirmation
+            .as_ref()
+            .is_some_and(|c| c.decision_rule_id == "M9_STRUCTURAL_AMBIGUITY_OR_BITFIELD")
+        {
+            return false;
+        }
+        true
+    };
+
+    let mut rank_by_key: HashMap<&str, (u8, u8, usize, u64, usize)> =
+        HashMap::with_capacity(core.tables.len());
+    for (idx, e) in core.tables.iter().enumerate() {
+        if !is_clean(e) {
             continue;
+        }
+        let Some(ref cid) = e.canonical_identity else {
+            continue;
+        };
+        let rank = entry_rank_key(idx, e);
+        // A canonical key may be shared by exact duplicates. Keep the strongest
+        // rank for that key, otherwise a weaker twin would decide the outcome.
+        rank_by_key
+            .entry(cid.canonical_key.as_str())
+            .and_modify(|existing| {
+                if rank > *existing {
+                    *existing = rank;
+                }
+            })
+            .or_insert(rank);
+    }
+
+    // Greedy descending-rank suppression. Walking best-first means a candidate
+    // already beaten by a stronger one can no longer eliminate a third: with
+    // `A > B > C`, `A` overlaps `B` and `B` overlaps `C`, `B` is gone before it
+    // can take `C` down. Self-edges (`left == right`, emitted when two exact
+    // duplicates share a canonical key) are skipped — suppressing that key
+    // would erase every copy.
+    let suppressed = greedy_suppressed(
+        &rank_by_key,
+        core.relationships
+            .iter()
+            .filter(|rel| {
+                matches!(
+                    rel.relationship,
+                    MapRelationshipKind::ExactDuplicate
+                        | MapRelationshipKind::SameAddressDifferentLayout
+                        | MapRelationshipKind::PossibleAlias
+                        | MapRelationshipKind::OverlappingCandidate
+                )
+            })
+            .map(|rel| (rel.left_key.as_str(), rel.right_key.as_str())),
+    );
+
+    let mut map_idx = 0usize;
+    for (idx, entry) in core.tables.iter().enumerate() {
+        if !is_clean(entry) {
+            continue;
+        }
+        if let Some(ref cid) = entry.canonical_identity {
+            let key = cid.canonical_key.as_str();
+            if suppressed.contains(key) {
+                continue;
+            }
+            // Collapse exact duplicates sharing one canonical key to the single
+            // highest-ranked index (mirrors `filterCleanBlindEntriesForWorkspace`).
+            if rank_by_key.get(key).is_some_and(|best| idx_from_rank(best) != idx) {
+                continue;
+            }
         }
         defs.maps.push(blind_entry_to_map_def(map_idx, entry));
         map_idx += 1;
@@ -935,4 +1034,257 @@ mod tests {
         assert_eq!(first_ax.values[0], 2200.0);
         assert_eq!(first_ax.raw_values[0], 5632.0);
     }
+
+    fn rank_classification(
+        status: ClassificationStatus,
+        tier: SpecificityTier,
+    ) -> MapClassification {
+        MapClassification {
+            rule_id: "rank_test".to_string(),
+            group_name: "Rank".to_string(),
+            role_name: "Rank Test".to_string(),
+            category: "Fuel & Injection".to_string(),
+            is_proposal: true,
+            status,
+            specificity_tier: tier,
+            ..Default::default()
+        }
+    }
+
+    fn rank_entry(
+        address: usize,
+        cells: usize,
+        cls: MapClassification,
+        quality: f64,
+    ) -> BlindV3TableEntry {
+        BlindV3TableEntry {
+            table: crate::blind_automap::BlindTable {
+                address,
+                rows: cells,
+                cols: 1,
+                cell_bits: 16,
+                little_endian: true,
+                major_stride_bits: 0,
+                minor_stride_bits: 0,
+                raw_min: 0.0,
+                raw_max: 100.0,
+                matrix: Vec::new(),
+                x_axis: None,
+                y_axis: None,
+                suggested_scaling: SuggestedScaling {
+                    equation: "X".to_string(),
+                    unit: String::new(),
+                    decimals: 0,
+                    rationale: "rank parity test".to_string(),
+                },
+                label: "rank".to_string(),
+                detector_source: "test".to_string(),
+                quality_score: quality,
+                is_flat: false,
+                is_signed: false,
+                is_float: false,
+                is_curve: false,
+            },
+            classification: Some(cls),
+            confirmation: None,
+            structure_diagnostics: None,
+            canonical_identity: None,
+            normalized_label: None,
+        }
+    }
+
+    #[test]
+    fn entry_rank_matches_typescript_compute_entry_rank() {
+        // `not_generic` is only earned by an accepted classification, so an
+        // ambiguous family-tier rule can never outrank an accepted generic one.
+        // Kept in lockstep with `computeEntryRank` in
+        // `src/components/modals/calibrationWorkbenchController.ts`.
+        let ambiguous_family = rank_entry(
+            0x1000,
+            64,
+            rank_classification(ClassificationStatus::Ambiguous, SpecificityTier::EcuFamily),
+            10.0,
+        );
+        let accepted_generic = rank_entry(
+            0x2000,
+            64,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::GenericFallback),
+            10.0,
+        );
+        assert!(
+            entry_rank_key(0, &accepted_generic) > entry_rank_key(1, &ambiguous_family),
+            "accepted generic must outrank ambiguous family-tier (TS parity)"
+        );
+
+        // A generic-fallback twin must never beat a specific one at equal shape.
+        let accepted_specific = rank_entry(
+            0x3000,
+            64,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::EcuFamily),
+            10.0,
+        );
+        assert!(
+            entry_rank_key(0, &accepted_specific) > entry_rank_key(0, &accepted_generic),
+            "specific accepted rule must outrank generic accepted rule"
+        );
+
+        // `not_generic` alone is not enough: shape/quality break ties after it.
+        let small_specific = rank_entry(
+            0x4000,
+            4,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::EcuFamily),
+            10.0,
+        );
+        let big_generic = rank_entry(
+            0x5000,
+            256,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::GenericFallback),
+            10.0,
+        );
+        assert!(
+            entry_rank_key(0, &small_specific) > entry_rank_key(0, &big_generic),
+            "specificity outranks cell count"
+        );
+    }
+
+    fn rank(v0: u8, v1: u8, cells: usize, q: u64, idx: usize) -> (u8, u8, usize, u64, usize) {
+        (v0, v1, cells, q, usize::MAX - idx)
+    }
+
+    #[test]
+    fn greedy_suppression_ignores_self_edges() {
+        // Two exact duplicates share canonical key K -> edge (K, K). Suppressing
+        // K would erase every copy, so the key must survive.
+        let mut ranks: HashMap<&str, (u8, u8, usize, u64, usize)> = HashMap::new();
+        ranks.insert("K", rank(1, 1, 64, 1000, 0));
+        let suppressed = greedy_suppressed(&ranks, vec![("K", "K")]);
+        assert!(!suppressed.contains("K"), "shared-key self edge must not self-suppress");
+    }
+
+    #[test]
+    fn greedy_suppression_is_transitive_safe() {
+        // A > B > C; A overlaps B, B overlaps C, A disjoint from C.
+        let mut ranks: HashMap<&str, (u8, u8, usize, u64, usize)> = HashMap::new();
+        ranks.insert("A", rank(1, 1, 16, 1000, 0));
+        ranks.insert("B", rank(1, 1, 8, 1000, 1));
+        ranks.insert("C", rank(1, 1, 4, 1000, 2));
+        let suppressed = greedy_suppressed(&ranks, vec![("A", "B"), ("B", "C")]);
+        assert!(suppressed.contains("B"), "weaker B loses to A");
+        assert!(!suppressed.contains("A"));
+        assert!(!suppressed.contains("C"), "beaten B must not also kill C");
+    }
+
+    #[test]
+    fn greedy_suppression_skips_unranked_neighbours() {
+        // An unclean candidate is absent from `rank_by_key`; its edge must not
+        // drag down a clean neighbour.
+        let mut ranks: HashMap<&str, (u8, u8, usize, u64, usize)> = HashMap::new();
+        ranks.insert("C", rank(1, 1, 4, 1000, 0));
+        let suppressed = greedy_suppressed(&ranks, vec![("U", "C")]);
+        assert!(suppressed.is_empty(), "unranked U cannot suppress C");
+    }
+
+    #[test]
+    fn exact_duplicate_canonical_keys_collapse_to_single_winner() {
+        let rom = vec![0x2Au8; 0x2000];
+        let mut weaker = rank_entry(
+            0x400,
+            64,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::GenericFallback),
+            0.50,
+        );
+        let mut stronger = rank_entry(
+            0x400,
+            64,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::EcuFamily),
+            0.85,
+        );
+        if let Some(ref mut c) = weaker.classification {
+            c.role_name = "Weaker Twin Role".to_string();
+        }
+        if let Some(ref mut c) = stronger.classification {
+            c.role_name = "Stronger Twin Role".to_string();
+        }
+        stronger.table.label = "Stronger Twin".to_string();
+        weaker.table.label = "Weaker Twin".to_string();
+        let id = crate::map_identity::build_canonical_map_identity(
+            &rom,
+            None,
+            None,
+            None,
+            None,
+            &weaker.table,
+            false,
+            weaker.classification.as_ref(),
+        );
+        weaker.canonical_identity = Some(id.clone());
+        stronger.canonical_identity = Some(id.clone());
+
+        let core = crate::blind_v3::BlindAutoCoreReport {
+            priors: crate::blind_v3::BlindV3Priors {
+                fingerprint: crate::ecu_fingerprint::EcuFingerprint {
+                    manufacturer: "Test".to_string(),
+                    family: "Test".to_string(),
+                    variant: None,
+                    cal_ids: Vec::new(),
+                    hw_numbers: Vec::new(),
+                    sw_numbers: Vec::new(),
+                    part_numbers: Vec::new(),
+                    confidence: 0.5,
+                    evidence: Vec::new(),
+                    identity_status: crate::ecu_fingerprint::EcuIdentityStatus::Unknown,
+                    secondary_part_numbers: Vec::new(),
+                    conflicts: Vec::new(),
+                },
+                arch: crate::code_xref::CpuArch::None,
+                inferred_flash_base: 0,
+                code_xref_count: 0,
+                is_bike: false,
+                prefer_little_endian: true,
+                preferred_include_8bit: false,
+                preferred_include_32bit: false,
+                preferred_shapes: Vec::new(),
+            },
+            tables: vec![weaker, stronger],
+            classified_count: 2,
+            limiters: Vec::new(),
+            dtc_tables: Vec::new(),
+            rulepack: crate::rule_distiller::RulepackSummary {
+                total_groups: 0,
+                total_rules: 0,
+                bundled_v3_rules: 0,
+                custom_rules: 0,
+                starter_rules: 0,
+                group_names: Vec::new(),
+                custom_rules_error: None,
+            },
+            mcu_assessment: None,
+            confirmation_summary: None,
+            relationships: vec![crate::map_identity::classify_candidate_pair(
+                &id, None, &id, None,
+            )],
+            duplicate_summary: None,
+        };
+
+        let defs = blind_v3_core_to_workspace_definitions("Dup Test", &core, &[]);
+        assert_eq!(defs.maps.len(), 1, "exact duplicate canonical keys must collapse to 1 survivor");
+        assert!(
+            defs.maps[0].name.contains("Stronger Twin Role"),
+            "stronger twin must win: got {}",
+            defs.maps[0].name
+        );
+
+        // NaN / truncation / zero-dim parity with TypeScript computeEntryRank
+        let mut nan_zero = rank_entry(
+            0x500,
+            0,
+            rank_classification(ClassificationStatus::Matched, SpecificityTier::EcuFamily),
+            f64::NAN,
+        );
+        nan_zero.table.cols = 0;
+        let rk = entry_rank_key(0, &nan_zero);
+        assert_eq!(rk.2, 1, "0x0 cells must clamp to 1 like TS");
+        assert_eq!(rk.3, 0, "NaN quality must map to 0 like TS");
+    }
+
 }

@@ -37,8 +37,13 @@ const SOURCE_ORDER: Array<Exclude<MapSourceFilter, 'all'>> = [
 
 /** Determines whether a map belongs to loaded definitions, blind scans, or user/diff creations. */
 export function classifyMapSource(map: MapDef): Exclude<MapSourceFilter, 'all'> {
-  if (map.origin === 'definition' || map.origin === 'blind_scan' || map.origin === 'custom') {
-    return map.origin;
+  if (
+    map.origin === 'definition' ||
+    map.origin === 'blind_scan' ||
+    map.origin === 'custom' ||
+    map.origin === 'diff_inferred'
+  ) {
+    return map.origin === 'diff_inferred' ? 'custom' : map.origin;
   }
   if (map.origin === 'blind_v3' || map.origin === 'blind_draft' || map.origin === 'zero_xdf') {
     return 'blind_scan';

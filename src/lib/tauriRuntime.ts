@@ -1,6 +1,6 @@
 import { isTauri } from '@tauri-apps/api/core';
 
-export const APP_VERSION = '0.1.14';
+export const APP_VERSION = '0.1.15';
 
 /**
  * Checks whether the application is running inside a Tauri desktop container

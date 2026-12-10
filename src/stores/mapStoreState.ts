@@ -377,17 +377,25 @@ export function computeMapByteRanges(mapDef: MapDef): Array<[number, number]> {
   const [ts, te] = tableByteSpan(mapDef);
   if (te > ts) ranges.push([ts, te]);
   for (const ax of [mapDef.x_axis, mapDef.y_axis]) {
-    if (!ax || ax.address === undefined || ax.length <= 0) continue;
-    const [as, ae] = tableByteSpan({
-      address: ax.address,
-      rows: 1,
-      cols: ax.length,
-      dtype: ax.dtype,
-      column_major: false,
-      major_stride_bits: ax.major_stride_bits,
-      minor_stride_bits: ax.minor_stride_bits,
-    });
-    if (ae > as) ranges.push([as, ae]);
+    if (!ax) continue;
+    if (ax.address !== undefined && ax.address > 0 && ax.length > 0) {
+      const [as, ae] = tableByteSpan({
+        address: ax.address,
+        rows: 1,
+        cols: ax.length,
+        dtype: ax.dtype,
+        column_major: false,
+        major_stride_bits: ax.major_stride_bits,
+        minor_stride_bits: ax.minor_stride_bits,
+      });
+      if (ae > as) ranges.push([as, ae]);
+    }
+    for (const mv of ax.math_vars ?? []) {
+      if (mv.kind === 'address' && mv.address != null) {
+        const byteLen = Math.max(1, Math.ceil((mv.size_bits ?? 8) / 8));
+        ranges.push([mv.address, mv.address + byteLen]);
+      }
+    }
   }
   for (const mv of mapDef.math_vars ?? []) {
     if (mv.kind === 'address' && mv.address != null) {
@@ -396,6 +404,38 @@ export function computeMapByteRanges(mapDef: MapDef): Array<[number, number]> {
     }
   }
   return ranges;
+}
+
+const INLINE_EXTERNAL_REF_RE = /\b(?:THAT|ADDRESS)\s*\(/i;
+
+/**
+ * True when `mapDef` reads ROM bytes we cannot enumerate: an axis whose values come from a
+ * linked object (`link_obj_id` / `da_link_id` with no direct positive address), a `kind: 'link'`
+ * math var on the map or either axis, or an inline `THAT(...)` / `ADDRESS(...)` formula. Such a
+ * map must be treated as always-stale rather than promoted on a disjoint dirty range, because a
+ * dependency edit would leave a stale matrix looking valid.
+ */
+export function mapHasUnresolvedLinks(mapDef: MapDef): boolean {
+  if (INLINE_EXTERNAL_REF_RE.test(mapDef.scaling?.equation ?? '')) {
+    return true;
+  }
+  for (const ce of mapDef.cell_equations ?? []) {
+    if (INLINE_EXTERNAL_REF_RE.test(ce.equation)) return true;
+  }
+  for (const ax of [mapDef.x_axis, mapDef.y_axis]) {
+    if (!ax) continue;
+    if (ax.address === undefined || ax.address <= 0) {
+      if (ax.link_obj_id || ax.da_link_id) return true;
+    }
+    if (INLINE_EXTERNAL_REF_RE.test(ax.scaling?.equation ?? '')) return true;
+    for (const mv of ax.math_vars ?? []) {
+      if (mv.kind === 'link') return true;
+    }
+  }
+  for (const mv of mapDef.math_vars ?? []) {
+    if (mv.kind === 'link') return true;
+  }
+  return false;
 }
 
 export function putCachedMatrix(
@@ -443,7 +483,10 @@ export function putCachedMatrix(
       ? {
           docId: meta.docId,
           revision: meta.revision,
-          ranges: meta.mapDef ? computeMapByteRanges(meta.mapDef) : undefined,
+          ranges:
+            meta.mapDef && !mapHasUnresolvedLinks(meta.mapDef)
+              ? computeMapByteRanges(meta.mapDef)
+              : undefined,
         }
       : {}),
   });
@@ -1145,6 +1188,14 @@ export type StoreSet = (
     | ((state: MapStoreState) => MapStoreState | Partial<MapStoreState>)
 ) => void;
 export type StoreGet = () => MapStoreState;
+/** Commits a checksum result for `targetDocId`, optionally merging extra state. */
+export type CommitChecksumOutcome = (
+  set: StoreSet,
+  get: StoreGet,
+  targetDocId: string | null,
+  meta: ChecksumMetaFields,
+  extra?: (state: MapStoreState) => Partial<MapStoreState>
+) => void;
 export type HydrateAndSyncFn = (
   maps: MapDef[],
   romData: Uint8Array | null,

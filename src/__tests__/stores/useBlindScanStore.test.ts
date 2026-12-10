@@ -294,3 +294,85 @@ test('encodeUint8ArrayToBase64 and desktop Smart Import IPC send bytes_b64 with 
     }
   );
 });
+
+test('syncRomContext clears per-document search and dimension filters on ROM switch', () => {
+  useMapStore.getState().reset();
+  useBlindScanStore.getState().reset();
+
+  const store = useBlindScanStore.getState();
+  store.syncRomContext('rom-a', 65536, 1, true);
+  store.setSearchQuery('0x1C10');
+  store.setDimFilter('1d');
+
+  assert.equal(useBlindScanStore.getState().searchQuery, '0x1C10');
+  assert.equal(useBlindScanStore.getState().dimFilter, '1d');
+
+  // A different ROM must not inherit the previous document's filters, otherwise
+  // the fresh scan renders as an empty list with no visible cause.
+  useBlindScanStore.getState().syncRomContext('rom-b', 131072, 2, true);
+
+  const next = useBlindScanStore.getState();
+  assert.equal(next.searchQuery, '');
+  assert.equal(next.dimFilter, 'all');
+  assert.equal(next.results.length, 0);
+  assert.equal(next.report, null);
+});
+
+test('syncRomContext preserves scan and filters across in-place edits but resets on same-size ROM replacement', () => {
+  useMapStore.getState().reset();
+  useBlindScanStore.getState().reset();
+
+  const store = useBlindScanStore.getState();
+  store.syncRomContext('rom-c', 65536, 4, true, 'sha-rom-1');
+  store.setWorkbenchResult({
+    docId: 'rom-c',
+    romSize: 65536,
+    romRevision: 4,
+    hasRomData: true,
+    baselineRomSha256: 'sha-rom-1',
+    results: [
+      {
+        table: {
+          address: 0x1000,
+          rows: 8,
+          cols: 8,
+          cell_bits: 16,
+          little_endian: true,
+          major_stride_bits: 0,
+          minor_stride_bits: 0,
+          raw_min: 10,
+          raw_max: 200,
+          matrix: [[10]],
+          x_axis: null,
+          y_axis: null,
+          suggested_scaling: { equation: 'X', unit: '', decimals: 0, rationale: 'test' },
+          label: 'Fuel',
+        },
+        classification: null,
+      },
+    ],
+    report: null,
+  });
+  store.setSearchQuery('fuel');
+  store.setDimFilter('2d');
+
+  // Same document, in-place cell edit (revision 4 -> 5) with same baseline SHA:
+  // results, snapshotRev, and filters survive so the stale banner can warn the user.
+  useBlindScanStore.getState().syncRomContext('rom-c', 65536, 5, true, 'sha-rom-1');
+  let next = useBlindScanStore.getState();
+  assert.equal(next.romRevision, 5);
+  assert.equal(next.results.length, 1);
+  assert.deepEqual(next.snapshotRev, { docId: 'rom-c', romRevision: 4 });
+  assert.equal(next.searchQuery, 'fuel');
+  assert.equal(next.dimFilter, '2d');
+
+  // Different same-size ROM loaded into the same doc slot (baseline SHA changed):
+  // cached results and filters MUST reset cleanly.
+  useBlindScanStore.getState().syncRomContext('rom-c', 65536, 6, true, 'sha-rom-2');
+  next = useBlindScanStore.getState();
+  assert.equal(next.baselineRomSha256, 'sha-rom-2');
+  assert.equal(next.results.length, 0);
+  assert.equal(next.snapshotRev, null);
+  assert.equal(next.searchQuery, '');
+  assert.equal(next.dimFilter, 'all');
+});

@@ -25,7 +25,7 @@ Usage: install.sh [OPTIONS]
 Install or update kiviTuner on macOS without triggering browser quarantine prompts.
 
 Options:
-  --version <tag>   Release tag (e.g. v0.1.14 or 0.1.14) or 'latest' (default: latest)
+  --version <tag>   Release tag (e.g. v0.1.15 or 0.1.15) or 'latest' (default: latest)
   --arch <arch>     Target arch: arm64, aarch64, x64, x86_64 (default: auto-detect)
   --dir <path>      Target Applications directory (default: /Applications, or ~/Applications)
   --open            Launch kiviTuner after installation completes
@@ -100,7 +100,7 @@ resolve_release_version() {
   local ver=""
   if [ "$requested" != "latest" ]; then
     ver="$(strip_v_prefix "$requested")"
-    validate_version "$ver" || die "Invalid version '${requested}': expected semver such as v0.1.14."
+    validate_version "$ver" || die "Invalid version '${requested}': expected semver such as v0.1.15."
     printf '%s\n' "$ver"
     return 0
   fi
@@ -224,8 +224,8 @@ done
 if [ "$SELF_CHECK" = "1" ]; then
   [ "$(normalize_arch arm64)" = "aarch64" ] || die "arch arm64 check failed"
   [ "$(normalize_arch x86_64)" = "x64" ] || die "arch x86_64 check failed"
-  [ "$(strip_v_prefix v0.1.14)" = "0.1.14" ] || die "version strip check failed"
-  validate_version "0.1.14" || die "valid version check failed"
+  [ "$(strip_v_prefix v0.1.15)" = "0.1.15" ] || die "version strip check failed"
+  validate_version "0.1.15" || die "valid version check failed"
   ! validate_version "../evil" || die "traversal version rejection failed"
   printf 'kivituner macos install self-check ok\n'
   exit 0

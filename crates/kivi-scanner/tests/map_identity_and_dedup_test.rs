@@ -383,3 +383,65 @@ fn h1_name_stem_normalization_handles_prefixes_suffixes_and_aliases() {
     assert_eq!(normalize_category_name("Engine Calibration"), "Engine Calibration");
     assert_eq!(normalize_category_name("VE / Volumetric"), "Airflow & Load");
 }
+
+#[test]
+fn c03_byte_span_end_is_normalized_with_address() {
+    // A CPU-addressed table (base subtract) and its file-offset twin must land
+    // on the same span. Before the fix, `byte_span_end` was computed from the raw
+    // CPU address, so the span was shifted up by `base` and the two never matched.
+    let rom = sample_rom_with_ramp(0x200_000, 0x10_1000, 256, 7);
+    let t_cpu = sample_table(0x0810_1000, 8, 8, "Twins");
+    let t_file = sample_table(0x10_1000, 8, 8, "Twins");
+
+    let id_cpu = build_canonical_map_identity(&rom, None, None, Some(0x0800_0000), None, &t_cpu, false, None);
+    let id_file = build_canonical_map_identity(&rom, None, None, None, None, &t_file, false, None);
+
+    assert_eq!(id_cpu.normalized_address, id_file.normalized_address);
+    assert_eq!(
+        id_cpu.byte_span_end, id_file.byte_span_end,
+        "span end must live in the same coordinate space as normalized_address"
+    );
+    assert_eq!(id_cpu.byte_span_end, id_file.normalized_address + 8 * 8 * 2);
+    assert!(
+        id_cpu.raw_data_fingerprint.is_some(),
+        "raw_data_fingerprint must slice using normalized_address, not raw CPU address"
+    );
+    assert_eq!(id_cpu.raw_data_fingerprint, id_file.raw_data_fingerprint);
+}
+
+#[test]
+fn c01_analyze_relationships_preserves_distinct_labels_on_shared_canonical_key() {
+    let rom = sample_rom_with_ramp(0x4000, 0x400, 128, 50);
+    let t_fuel = sample_table(0x400, 8, 8, "Main Fuel Map");
+    let t_ign = sample_table(0x400, 8, 8, "Base Spark Advance");
+
+    let cls_fuel = MapClassification {
+        rule_id: "r_fuel".to_string(),
+        role_name: "Main Fuel".to_string(),
+        category: "Fuel".to_string(),
+        is_proposal: true,
+        status: ClassificationStatus::Matched,
+        specificity_tier: SpecificityTier::EcuFamily,
+        ..Default::default()
+    };
+    let cls_ign = MapClassification {
+        rule_id: "r_ign".to_string(),
+        role_name: "Base Spark Advance".to_string(),
+        category: "Ignition".to_string(),
+        is_proposal: true,
+        status: ClassificationStatus::Matched,
+        specificity_tier: SpecificityTier::EcuFamily,
+        ..Default::default()
+    };
+
+    let id_a = build_canonical_map_identity(&rom, None, None, None, None, &t_fuel, false, Some(&cls_fuel));
+    let id_b = build_canonical_map_identity(&rom, None, None, None, None, &t_ign, false, Some(&cls_ign));
+    assert_eq!(id_a.canonical_key, id_b.canonical_key);
+
+    let lbl_a = build_normalized_map_label(&id_a, &t_fuel, Some(&cls_fuel), None);
+    let lbl_b = build_normalized_map_label(&id_b, &t_ign, Some(&cls_ign), None);
+
+    let (rels, summary) = analyze_candidate_relationships(&[id_a, id_b], &[lbl_a, lbl_b]);
+    assert_eq!(summary.same_map_different_name_count, 1);
+    assert!(rels.iter().any(|r| r.relationship == MapRelationshipKind::SameMapDifferentName));
+}

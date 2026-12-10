@@ -218,7 +218,7 @@ export const BlindV3SummaryBar: React.FC<BlindV3SummaryBarProps> = ({
                 title={
                   isStale
                     ? 'ROM edited since scan; re-run Auto-Scan V3 first'
-                    : 'Export discovered Blind V3 tables to a WinOLS .ols project file'
+                    : 'Save a WinOLS .ols snapshot: raw ROM image + project metadata. Discovered map/axis tables are NOT included — use Save .xdf for definitions'
                 }
                 className="flex min-w-[78px] flex-1 cursor-pointer items-center justify-center gap-1 whitespace-nowrap rounded border border-kiviBorder bg-kiviSurface px-2 py-1 text-kiviInk hover:border-kiviBorderStrong hover:bg-kiviElevated disabled:cursor-not-allowed disabled:opacity-50"
               >

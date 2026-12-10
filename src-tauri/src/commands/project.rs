@@ -583,14 +583,15 @@ pub fn create_savepoint_inner(
     label: Option<&str>,
     state: &AppState,
 ) -> Result<kivi_project::savepoints::SavepointMeta, String> {
-    let rom_bytes = {
-        let mem_guard = lock_or_err(&state.memory, "memory")?;
-        mem_guard
-            .as_ref()
-            .ok_or_else(|| "No binary loaded".to_string())?
-            .as_slice()
-            .to_vec()
-    };
+    // Snapshot the document id and its ROM bytes under one `memory` acquisition. Holding
+    // the guard until `create_savepoint` has copied the bytes means a document switch in
+    // between cannot save Doc A's ROM into Doc B's savepoint list.
+    let mem_guard = lock_or_err(&state.memory, "memory")?;
+    let rom_bytes = mem_guard
+        .as_ref()
+        .ok_or_else(|| "No binary loaded".to_string())?
+        .as_slice()
+        .to_vec();
     let mut sp = lock_or_err(&state.savepoints, "savepoints")?;
     Ok(sp.create_savepoint(
         label.unwrap_or("Savepoint"),
@@ -602,9 +603,12 @@ pub fn create_savepoint_inner(
 #[tauri::command]
 pub fn create_savepoint_cmd(
     label: Option<String>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<kivi_project::savepoints::SavepointMeta, String> {
-    create_savepoint_inner(label.as_deref(), &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        create_savepoint_inner(label.as_deref(), &state)
+    })
 }
 
 pub fn list_savepoints_inner(
@@ -625,55 +629,69 @@ pub fn restore_savepoint_inner(
     id: &str,
     state: &AppState,
 ) -> Result<RestoreSavepointOutcome, String> {
-    let bytes = {
-        let sp = lock_or_err(&state.savepoints, "savepoints")?;
-        sp.restore_savepoint(id)?
-    };
+    // Acquire locks in canonical workspace order (`memory -> original_memory -> maps ->
+    // xdf_definitions -> undo -> savepoints`) in a single critical section so no concurrent
+    // ROM swap or edit can interleave between reading the savepoint and applying it.
+    let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut orig_guard = lock_or_err(&state.original_memory, "original_memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+    let mut undo_guard = lock_or_err(&state.undo, "undo")?;
+    let sp_guard = lock_or_err(&state.savepoints, "savepoints")?;
+
+    let bytes = sp_guard.restore_savepoint(id)?;
     let hashes = kivi_core::hash::compute_hashes(&bytes);
     let mut mem = ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
-    {
-        let mut mem_guard = lock_or_err(&state.memory, "memory")?;
-        if let Some(base) = mem_guard.as_ref().and_then(|m| m.base_address()) {
-            mem.set_base_address(Some(base));
-        }
-        let mut maps_guard = lock_or_err(&state.maps, "maps")?;
-        let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
-        let mut undo_guard = lock_or_err(&state.undo, "undo")?;
-        let changed_ranges: Vec<(usize, usize)> = if let Some(ref old_mem) = *mem_guard {
-            if old_mem.len() == mem.len() {
-                let patches = compute_diff_patches(old_mem.as_slice(), mem.as_slice());
-                let ranges = patches
-                    .iter()
-                    .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
-                    .collect();
-                if !patches.is_empty() {
-                    undo_guard.push("Restore savepoint".to_string(), now_epoch_ms(), patches);
-                }
-                ranges
-            } else {
-                undo_guard.clear();
-                vec![(0, mem.len())]
+    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address());
+    if let Some(base) = base_addr {
+        mem.set_base_address(Some(base));
+    }
+
+    let changed_ranges: Vec<(usize, usize)> = if let Some(ref old_mem) = *mem_guard {
+        if old_mem.len() == mem.len() {
+            let patches = compute_diff_patches(old_mem.as_slice(), mem.as_slice());
+            let ranges = patches
+                .iter()
+                .map(|p| (p.offset, p.offset.saturating_add(p.new_bytes.len())))
+                .collect();
+            if !patches.is_empty() {
+                undo_guard.push("Restore savepoint".to_string(), now_epoch_ms(), patches);
             }
+            ranges
         } else {
             undo_guard.clear();
             vec![(0, mem.len())]
-        };
-        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-        if let Some(ref mut defs) = *xdf_defs_guard {
-            kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
         }
-        *mem_guard = Some(mem);
-        let rev = state.bump_both();
-        if !changed_ranges.is_empty() {
-            kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
-                &mut maps_guard,
-                &changed_ranges,
-                rev.rom_revision,
-                Some(&hashes.sha256),
-                rev.maps_revision,
-            );
+    } else {
+        undo_guard.clear();
+        vec![(0, mem.len())]
+    };
+
+    if orig_guard.as_ref().is_none_or(|orig| orig.len() != mem.len()) {
+        let mut new_orig =
+            ingest_binary(&bytes).map_err(|e| format!("Savepoint binary invalid: {e}"))?;
+        if let Some(base) = base_addr {
+            new_orig.set_base_address(Some(base));
         }
+        *orig_guard = Some(new_orig);
     }
+
+    kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
+    if let Some(ref mut defs) = *xdf_defs_guard {
+        kivi_defs::xdf::hydrate_definitions_axes_from_rom(defs, mem.as_slice());
+    }
+    *mem_guard = Some(mem);
+    let rev = state.bump_both();
+    if !changed_ranges.is_empty() {
+        kivi_scanner::workspace_reconcile::invalidate_verification_for_rom_edits(
+            &mut maps_guard,
+            &changed_ranges,
+            rev.rom_revision,
+            Some(&hashes.sha256),
+            rev.maps_revision,
+        );
+    }
+
     Ok(RestoreSavepointOutcome {
         id: id.to_string(),
         hashes,
@@ -730,4 +748,78 @@ pub fn list_map_annotations_cmd(
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
     list_map_annotations_inner(&state)
+}
+
+#[cfg(test)]
+mod savepoint_guard_tests {
+    use super::*;
+    use crate::commands::load_bin_data_inner;
+
+    /// A savepoint must be stamped against the document that was active when the command
+    /// was issued. A stale `expected_doc_id` is rejected instead of silently saving the
+    /// bytes into whatever document happens to be active now.
+    #[test]
+    fn create_savepoint_rejects_a_stale_expected_document() {
+        let state = AppState::default();
+        load_bin_data_inner(&vec![0x5Au8; 0x1000], &state).expect("load bin");
+        let active = state
+            .documents
+            .lock()
+            .unwrap()
+            .active_id
+            .clone()
+            .expect("an active document");
+
+        let saved = super::super::window_io::with_expected_doc_guard(
+            &state,
+            Some(active.as_str()),
+            || create_savepoint_inner(Some("matching"), &state),
+        )
+        .expect("matching document must be allowed");
+        assert_eq!(saved.label, "matching");
+
+        let err = super::super::window_io::with_expected_doc_guard(
+            &state,
+            Some("rom-does-not-exist"),
+            || create_savepoint_inner(Some("stale"), &state),
+        )
+        .expect_err("stale document must be rejected");
+        assert!(err.contains("Stale document write rejected"), "{err}");
+
+        let labels: Vec<_> = state
+            .savepoints
+            .lock()
+            .unwrap()
+            .list_savepoints()
+            .into_iter()
+            .map(|s| s.label)
+            .collect();
+        assert_eq!(labels, vec!["matching".to_string()]);
+    }
+
+    /// The bytes copied into the savepoint are the current document's ROM bytes, and a
+    /// subsequent document load clears the savepoint list rather than mixing documents.
+    #[test]
+    fn savepoint_snapshots_the_current_document_only() {
+        let state = AppState::default();
+        let first = vec![0x11u8; 0x400];
+        load_bin_data_inner(&first, &state).expect("load first");
+        let sp = create_savepoint_inner(Some("doc-a"), &state).expect("savepoint a");
+        assert_eq!(sp.byte_len, first.len());
+
+        let restored = state
+            .savepoints
+            .lock()
+            .unwrap()
+            .restore_savepoint(&sp.id)
+            .expect("restore while doc-a is active");
+        assert_eq!(restored.len(), first.len());
+        assert!(restored.iter().all(|b| *b == 0x11));
+
+        // Loading a different document resets the savepoint list, so a Doc B restore can
+        // never surface Doc A's bytes.
+        let second = vec![0x22u8; 0x800];
+        load_bin_data_inner(&second, &state).expect("load second");
+        assert!(state.savepoints.lock().unwrap().list_savepoints().is_empty());
+    }
 }

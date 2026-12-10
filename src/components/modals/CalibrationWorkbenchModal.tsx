@@ -154,6 +154,9 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   const storeRomSize = useMapStore((s) => s.romSize);
   const activeDocId = useMapStore((s) => s.activeDocId);
   const romRevision = useMapStore((s) => s.romRevision);
+  const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
+  const hashes = useMapStore((s) => s.hashes);
+  const effectiveBaselineSha = baselineRomSha256 ?? hashes?.sha256 ?? null;
   const refreshRomSession = useMapStore((s) => s.refreshRomSession);
   const romLoaded = Boolean(propRomLoaded || storeRomLoaded);
   const effectiveRomSize = propRomSize ?? storeRomSize ?? rom?.length ?? 0;
@@ -195,8 +198,8 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
   }, [activeDocId]);
 
   useEffect(() => {
-    syncBlindRomContext(activeDocId, syncedRomSize, romRevision, hasRom);
-  }, [activeDocId, romRevision, syncedRomSize, hasRom, syncBlindRomContext]);
+    syncBlindRomContext(activeDocId, syncedRomSize, romRevision, hasRom, effectiveBaselineSha);
+  }, [activeDocId, romRevision, syncedRomSize, hasRom, effectiveBaselineSha, syncBlindRomContext]);
 
   const [defFormat, setDefFormat] = useState<DefFormat>('a2l');
   const [defText, setDefText] = useState('');
@@ -311,6 +314,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
           romSize: syncedRomSize,
           romRevision,
           hasRomData: hasRom,
+          baselineRomSha256: effectiveBaselineSha,
           results: res.data,
           report: capturedV3Report,
         });
@@ -802,6 +806,7 @@ export const CalibrationWorkbenchModal: React.FC<CalibrationWorkbenchModalProps>
               onAddMaps={onAddMaps}
               onSelectMap={onSelectMap}
               onInfo={setInfoMessage}
+              onError={(msg) => setBannerState({ kind: 'error', message: msg })}
             />
           )}
 

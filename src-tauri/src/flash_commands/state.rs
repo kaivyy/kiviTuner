@@ -209,13 +209,18 @@ impl FlashEngineState {
     }
 
     /// Detaches the currently active device, closes its hardware handle, and clears session state.
+    ///
+    /// Fails fast if a flash operation is in progress and re-checks under the session lock so a
+    /// concurrent flash cannot have its transport torn out from under it.
+    pub fn try_detach(&self) -> Result<(), String> {
+        let mut s = self.lock_session_for_mutation("detach flash transport")?;
+        s.reset_hardware_session();
+        Ok(())
+    }
+
+    /// Best-effort detach wrapper for callers that do not surface a result.
     pub fn detach(&self) {
-        if self.is_flash_in_progress() {
-            return;
-        }
-        if let Ok(mut s) = self.session.lock() {
-            s.reset_hardware_session();
-        }
+        let _ = self.try_detach();
     }
 
     /// Build a [`FlashTarget`] from the recorded safety context for an image of `image_len`.
@@ -335,6 +340,27 @@ impl FlashEngineState {
         }
     }
 
+    /// Fast-fails if `is_flash_in_progress()` is already set (avoiding blocking behind a
+    /// long-running flash that holds `self.session`), then acquires `self.session` and
+    /// re-checks `is_flash_in_progress()` under the lock to close the TOCTOU window.
+    pub(super) fn lock_session_for_mutation(
+        &self,
+        what: &str,
+    ) -> Result<std::sync::MutexGuard<'_, FlashSessionState>, String> {
+        if self.is_flash_in_progress() {
+            return Err(format!(
+                "Cannot {what} while an ECU flash operation is in progress."
+            ));
+        }
+        let guard = lock_or_err(&self.session, "flash_session")?;
+        if self.is_flash_in_progress() {
+            return Err(format!(
+                "Cannot {what} while an ECU flash operation is in progress."
+            ));
+        }
+        Ok(guard)
+    }
+
     pub(crate) fn acquire_flash_guard(&self) -> Result<FlashInProgressGuard, String> {
         self.flash_in_progress
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
@@ -379,5 +405,71 @@ impl FlashEngineState {
     pub(crate) fn take_active_io_controls(&self) -> Vec<(u32, u16)> {
         let mut s = self.session.lock().unwrap_or_else(|e| e.into_inner());
         std::mem::take(&mut s.active_io_controls)
+    }
+}
+
+#[cfg(test)]
+mod flash_guard_tests {
+    use super::*;
+
+    /// `lock_session_for_mutation` must refuse while the flash flag is held, and must not
+    /// hand out the guard. This is the check that used to run *before* the lock.
+    #[test]
+    fn session_mutation_is_refused_while_a_flash_holds_the_flag() {
+        let state = FlashEngineState::default();
+        let guard = state.acquire_flash_guard().expect("acquire flash guard");
+        let err = match state.lock_session_for_mutation("modify the flash safety context") {
+            Ok(_) => panic!("must refuse while flashing"),
+            Err(err) => err,
+        };
+        assert!(err.contains("while an ECU flash operation is in progress"), "{err}");
+        drop(guard);
+        assert!(state.lock_session_for_mutation("modify the flash safety context").is_ok());
+    }
+
+    /// A concurrent `acquire_flash_guard` cannot start while a mutation holds the session
+    /// lock; the mutation sees the flag only after the flash guard has been released.
+    #[test]
+    fn only_one_flash_guard_can_be_held_at_a_time() {
+        let state = FlashEngineState::default();
+        let first = state.acquire_flash_guard().expect("first");
+        assert!(state.acquire_flash_guard().is_err());
+        assert!(state.is_flash_in_progress());
+        drop(first);
+        assert!(!state.is_flash_in_progress(), "dropping the guard clears the flag");
+    }
+
+    /// `detach` / `try_detach` must refuse while a flash holds the flag and even when
+    /// `self.session` is already locked by the running flash (no deadlock / hang).
+    #[test]
+    fn detach_does_not_tear_down_a_running_flash() {
+        let state = FlashEngineState::default();
+        let guard = state.acquire_flash_guard().expect("acquire");
+        state.set_transport_choice_for_test(Some(TransportChoice::OpenPort2));
+
+        // Simulate a running flash holding the session mutex concurrently:
+        // both `lock_session_for_mutation` and `try_detach` must fast-fail without blocking.
+        let held_session = state.session.lock().expect("lock session");
+        assert!(state.lock_session_for_mutation("clear journal").is_err());
+        assert!(state.try_detach().is_err());
+        drop(held_session);
+
+        assert!(state.try_detach().is_err());
+        state.detach();
+        let still_selected = state
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transport
+            .is_some();
+        assert!(still_selected, "detach must leave the transport in place mid-flash");
+        drop(guard);
+        assert!(state.try_detach().is_ok());
+        assert!(state
+            .session
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .transport
+            .is_none());
     }
 }

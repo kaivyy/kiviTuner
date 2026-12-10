@@ -30,7 +30,8 @@ pub use drivers::{
 pub(crate) use ops::flash_ecu_prepared_inner_with_progress;
 pub use ops::{
     clear_bus_flight_log_inner, clear_flash_recovery_journal_inner,
-    confirm_flash_extended_policy_inner, confirm_flash_safety_context_inner, dump_ecu_inner,
+    confirm_flash_extended_policy_inner, confirm_flash_safety_and_policy_inner,
+    confirm_flash_safety_context_inner, dump_ecu_inner,
     dump_ecu_inner_with_progress, dump_ecu_uds23_inner, dump_ecu_uds23_inner_with_progress,
     export_bus_flight_log_asc_inner, export_bus_flight_log_jsonl_inner, flash_ecu_inner,
     get_bus_flight_log_inner, get_experimental_write_unlock_inner,
@@ -150,13 +151,7 @@ pub fn attach_socketcan_transport(
 
 #[tauri::command]
 pub fn detach_transport(state: State<'_, FlashEngineState>) -> Result<(), String> {
-    if state.is_flash_in_progress() {
-        return Err(
-            "Cannot detach flash transport while an ECU flash operation is in progress.".to_string(),
-        );
-    }
-    detach_transport_inner(&state);
-    Ok(())
+    detach_transport_inner(&state)
 }
 
 #[tauri::command]
@@ -240,14 +235,11 @@ pub fn confirm_flash_safety_context(
     ecm_profile_id: Option<String>,
     state: State<'_, FlashEngineState>,
 ) -> Result<(), String> {
-    confirm_flash_safety_context_inner(
+    confirm_flash_safety_and_policy_inner(
         is_known_ecu,
         stock_written_first,
         expected_rom_size,
         checksum_correction_enabled,
-        &state,
-    )?;
-    confirm_flash_extended_policy_inner(
         FlashExtendedPolicy {
             allow_unreadable_voltage: allow_unreadable_voltage.unwrap_or(false),
             allow_unrecognized_checksum: allow_unrecognized_checksum.unwrap_or(false),

@@ -35,6 +35,7 @@ export interface BlindScanStoreState {
   romSize: number;
   romRevision: number;
   hasRomData: boolean;
+  baselineRomSha256: string | null;
   scanSeq: number;
   activeTab: ScannerDrawerTab;
   userSelectedTab: boolean;
@@ -55,7 +56,8 @@ export interface BlindScanStoreState {
     docId: string | null,
     romSize: number,
     romRevision: number,
-    hasRomData: boolean
+    hasRomData: boolean,
+    baselineRomSha256?: string | null
   ) => void;
   ensureDefaultTab: (isDesktop: boolean) => void;
   setActiveTab: (tab: ScannerDrawerTab) => void;
@@ -77,6 +79,7 @@ export interface BlindScanStoreState {
     romSize: number;
     romRevision: number;
     hasRomData: boolean;
+    baselineRomSha256?: string | null;
     results: BlindV3TableEntry[];
     report: BlindAutoWorkspaceReport | null;
   }) => void;
@@ -88,6 +91,7 @@ const INITIAL_BLIND_SCAN_FIELDS = {
   romSize: 0,
   romRevision: 0,
   hasRomData: false,
+  baselineRomSha256: null as string | null,
   scanSeq: 0,
   activeTab: 'blind_v2' as ScannerDrawerTab,
   userSelectedTab: false,
@@ -111,14 +115,46 @@ let rulepackFetchPromise: Promise<void> | null = null;
 export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
   ...INITIAL_BLIND_SCAN_FIELDS,
 
-  syncRomContext: (docId, romSize, romRevision, hasRomData) => {
+  syncRomContext: (docId, romSize, romRevision, hasRomData, baselineRomSha256) => {
     const cur = get();
     if (
       cur.docId === docId &&
       cur.romSize === romSize &&
       cur.romRevision === romRevision &&
-      cur.hasRomData === hasRomData
+      cur.hasRomData === hasRomData &&
+      (baselineRomSha256 === undefined || cur.baselineRomSha256 === baselineRomSha256)
     ) {
+      return;
+    }
+    // A revision-only bump means the *same* document was edited in place
+    // (cell edit, undo, checksum repair). Wiping `report`/`results` there would
+    // make `isReportRevisionStale` permanently false and kill both stale
+    // banners, and it would destroy the scan the user is reviewing. If the
+    // baseline ROM SHA-256 changed, however, a different same-size ROM replaced
+    // the document slot and cached scan results/filters must reset.
+    const sameBaseline =
+      baselineRomSha256 === undefined ||
+      cur.baselineRomSha256 === null ||
+      baselineRomSha256 === null ||
+      cur.baselineRomSha256 === baselineRomSha256;
+    const sameDocument =
+      cur.docId === docId &&
+      cur.romSize === romSize &&
+      cur.hasRomData === hasRomData &&
+      cur.docId !== null &&
+      sameBaseline;
+    if (sameDocument) {
+      const nextSeq = cur.scanSeq + 1;
+      if (cur.isRunning) {
+        void bridgeCancelBlindV3Scan();
+      }
+      set({
+        romRevision,
+        ...(baselineRomSha256 !== undefined ? { baselineRomSha256 } : {}),
+        scanSeq: nextSeq,
+        isRunning: false,
+        progress: null,
+      });
       return;
     }
     const nextSeq = cur.scanSeq + 1;
@@ -130,6 +166,7 @@ export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
       romSize,
       romRevision,
       hasRomData,
+      baselineRomSha256: baselineRomSha256 ?? null,
       scanSeq: nextSeq,
       isRunning: false,
       progress: null,
@@ -140,6 +177,10 @@ export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
       error: null,
       expandedKey: null,
       visibleCount: 150,
+      // Filters are per-document: a query or 1D/2D toggle left over from the
+      // previous ROM would silently hide every row of the new scan.
+      searchQuery: '',
+      dimFilter: 'all',
     });
   },
 
@@ -222,7 +263,8 @@ export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
       return null;
     }
 
-    get().syncRomContext(expectedDoc, expectedSize, expectedRevision, hasRom);
+    const expectedBaselineSha = mapState.baselineRomSha256 ?? mapState.hashes?.sha256 ?? null;
+    get().syncRomContext(expectedDoc, expectedSize, expectedRevision, hasRom, expectedBaselineSha);
     const seq = get().scanSeq + 1;
     const includeFlat = get().includeFlat;
     let abortedStale = false;
@@ -323,7 +365,15 @@ export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
     });
   },
 
-  setWorkbenchResult: ({ docId, romSize, romRevision, hasRomData, results, report }) => {
+  setWorkbenchResult: ({
+    docId,
+    romSize,
+    romRevision,
+    hasRomData,
+    baselineRomSha256,
+    results,
+    report,
+  }) => {
     const cur = get();
     if (cur.isRunning) {
       void bridgeCancelBlindV3Scan();
@@ -333,6 +383,7 @@ export const useBlindScanStore = create<BlindScanStoreState>((set, get) => ({
       romSize,
       romRevision,
       hasRomData,
+      baselineRomSha256: baselineRomSha256 !== undefined ? baselineRomSha256 : cur.baselineRomSha256,
       scanSeq: cur.scanSeq + 1,
       isRunning: false,
       results,
@@ -361,6 +412,7 @@ let prevSubDocId: string | null = null;
 let prevSubRomSize = 0;
 let prevSubRomRev = 0;
 let prevSubHasRom = false;
+let prevSubBaselineSha: string | null = null;
 let subInitialized = false;
 
 useMapStore.subscribe((state) => {
@@ -368,12 +420,14 @@ useMapStore.subscribe((state) => {
   const nextRomSize = state.romSize;
   const nextRomRev = state.romRevision;
   const nextHasRom = state.romLoaded || Boolean(state.romData);
+  const nextBaselineSha = state.baselineRomSha256 ?? state.hashes?.sha256 ?? null;
   if (
     subInitialized &&
     prevSubDocId === nextDocId &&
     prevSubRomSize === nextRomSize &&
     prevSubRomRev === nextRomRev &&
-    prevSubHasRom === nextHasRom
+    prevSubHasRom === nextHasRom &&
+    prevSubBaselineSha === nextBaselineSha
   ) {
     return;
   }
@@ -382,7 +436,8 @@ useMapStore.subscribe((state) => {
   prevSubRomSize = nextRomSize;
   prevSubRomRev = nextRomRev;
   prevSubHasRom = nextHasRom;
+  prevSubBaselineSha = nextBaselineSha;
   useBlindScanStore
     .getState()
-    .syncRomContext(nextDocId, nextRomSize, nextRomRev, nextHasRom);
+    .syncRomContext(nextDocId, nextRomSize, nextRomRev, nextHasRom, nextBaselineSha);
 });

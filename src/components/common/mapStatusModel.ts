@@ -4,6 +4,7 @@ import type { TableVerifyStatus } from '../../lib/pairVerifyLocal.ts';
 
 export type MapRowStatusKind =
   | 'conflict'
+  | 'contradicted'
   | 'axis_invalid'
   | 'stale'
   | 'needs_review'
@@ -84,16 +85,29 @@ export function resolveMapStatusPresentation(
 
   const diag = signals.diagStatus ?? null;
   const conf = signals.confirmationOutcome ?? null;
-  if (diag === 'axis_invalid' || diag === 'out_of_range' || conf === 'contradicted') {
-    const label = diag === 'out_of_range' ? 'Out of Range' : conf === 'contradicted' ? 'Contradicted' : 'Axis Warning';
+  if (diag === 'axis_invalid' || diag === 'out_of_range') {
+    const label = diag === 'out_of_range' ? 'Out of Range' : 'Axis Warning';
+    const shortLabel = diag === 'out_of_range' ? 'OOB' : 'Axis';
     return {
       kind: 'axis_invalid',
       label,
-      shortLabel: diag === 'out_of_range' ? 'OOB' : 'Axis',
+      shortLabel,
       tone: 'danger',
       badgeClasses: TONE_BADGE_CLASSES.danger,
       dotClass: TONE_DOT_CLASSES.danger,
       reason: signals.diagReason ?? undefined,
+    };
+  }
+  if (conf === 'contradicted') {
+    return {
+      kind: 'contradicted',
+      label: 'Contradicted',
+      shortLabel: 'Contra',
+      tone: 'danger',
+      badgeClasses: TONE_BADGE_CLASSES.danger,
+      dotClass: TONE_DOT_CLASSES.danger,
+      reason:
+        signals.diagReason ?? 'Candidate failed structural or semantic confirmation checks',
     };
   }
 
@@ -215,8 +229,16 @@ export function formatSourceFormatTag(sourceFormat: string): string {
     case 'blind_v2':
     case 'blind_scan':
       return 'Blind V2';
+    case 'blind_draft':
+      return 'Blind Draft';
+    case 'zero_xdf':
+      return 'Zero-XDF';
     case 'custom':
       return 'Custom';
+    case 'diff_inferred':
+      return 'Diff';
+    case 'definition':
+      return 'Definition';
     case 'ported':
       return 'Ported';
     default:

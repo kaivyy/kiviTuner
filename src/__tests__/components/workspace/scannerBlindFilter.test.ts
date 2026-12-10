@@ -5,6 +5,10 @@ import {
   matchesBlindSearchFilter,
   type BlindFilterableEntry,
 } from '../../../components/workspace/scannerBlindFilter.ts';
+import {
+  filterCleanBlindEntriesForWorkspace,
+  type ClassifiedBlindEntry,
+} from '../../../components/modals/calibrationWorkbenchController.ts';
 import type { BlindTable, MapClassification } from '../../../lib/workbenchBridge.ts';
 
 function makeEntry(
@@ -111,4 +115,67 @@ test('filterBlindScanResults keeps UI display and bulk-import filtering consiste
     [0x1000]
   );
   assert.equal(matchesBlindSearchFilter(entries[0], '1d', 'injection'), false);
+});
+
+test('an active search query cannot smuggle unclean entries past the clean filter', () => {
+  // ScannerDrawer narrows first (search/dim), then applies the production
+  // clean filter over the full result set. This asserts the *production*
+  // predicate, not a hand-rolled copy, so the test fails if the filter regresses.
+  const flatEntry: ClassifiedBlindEntry = {
+    table: { ...makeEntry(0x5000, 4, false, acceptedFuel).table, is_flat: true },
+    classification: acceptedFuel,
+  };
+  const contradictedEntry: ClassifiedBlindEntry = {
+    table: makeEntry(0x6000, 8, false, acceptedFuel).table,
+    classification: acceptedFuel,
+    confirmation: { outcome: 'contradicted' } as never,
+  };
+  const conflictEntry: ClassifiedBlindEntry = makeEntry(0x7000, 8, false, conflictCls);
+  const okEntry: ClassifiedBlindEntry = makeEntry(0x8000, 8, false, acceptedFuel);
+
+  const visible = filterBlindScanResults(
+    [flatEntry, contradictedEntry, conflictEntry, okEntry],
+    'all',
+    'map'
+  );
+  assert.equal(visible.length, 4, 'query matches every entry by label');
+
+  const importable = filterCleanBlindEntriesForWorkspace(visible);
+  assert.deepEqual(
+    importable.map((e) => e.table.address),
+    [0x8000],
+    'only the clean entry survives, even with an active query'
+  );
+});
+
+test('object-identity clean set blocks unclean sibling sharing canonical key or address with clean winner', () => {
+  const cleanWinner: ClassifiedBlindEntry = {
+    table: makeEntry(0x9000, 8, false, acceptedFuel).table,
+    classification: acceptedFuel,
+    canonical_identity: { canonical_key: 'cmap:shared_9000' },
+  };
+  const uncleanSameKey: ClassifiedBlindEntry = {
+    table: { ...makeEntry(0x9000, 8, false, conflictCls).table, is_flat: true },
+    classification: conflictCls,
+    canonical_identity: { canonical_key: 'cmap:shared_9000' },
+  };
+  const cleanNoKey: ClassifiedBlindEntry = {
+    table: makeEntry(0x9400, 8, false, acceptedFuel).table,
+    classification: acceptedFuel,
+  };
+  const uncleanSameAddrNoKey: ClassifiedBlindEntry = {
+    table: { ...makeEntry(0x9400, 8, false, conflictCls).table, is_flat: true },
+    classification: conflictCls,
+  };
+
+  const allEntries = [cleanWinner, uncleanSameKey, cleanNoKey, uncleanSameAddrNoKey];
+  const cleanSet = new Set(filterCleanBlindEntriesForWorkspace(allEntries, []));
+  const visible = filterBlindScanResults(allEntries, 'all', 'map');
+  const importable = visible.filter((e) => cleanSet.has(e));
+
+  assert.equal(importable.length, 2);
+  assert.ok(importable.includes(cleanWinner));
+  assert.ok(importable.includes(cleanNoKey));
+  assert.ok(!importable.includes(uncleanSameKey));
+  assert.ok(!importable.includes(uncleanSameAddrNoKey));
 });

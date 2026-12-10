@@ -52,6 +52,8 @@ export interface BlindScanTabProps {
   onAddMaps: (newMaps: MapDef[], selectFirst?: boolean) => void;
   onSelectMap: (mapId: string) => void;
   onInfo: (msg: string) => void;
+  /** Separate channel so draft failures are not painted in the green info banner. */
+  onError?: (msg: string) => void;
 }
 
 export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
@@ -75,6 +77,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   onAddMaps,
   onSelectMap,
   onInfo,
+  onError,
 }) => {
   const [visibleLimit, setVisibleLimit] = React.useState(80);
   const [expandedRowKey, setExpandedRowKey] = React.useState<string | null>(null);
@@ -88,11 +91,14 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
   const originalRomData = useMapStore((s) => s.originalRomData);
   const scanSnapshotRev = useBlindScanStore((s) => s.snapshotRev);
   const isReportRevisionStale =
-    blindV3Report !== null &&
-    (blindV3Report.is_stale ||
-      (scanSnapshotRev !== null
-        ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
-        : blindV3Report.rom_revision !== romRevision));
+    blindV3Report !== null
+      ? blindV3Report.is_stale ||
+        (scanSnapshotRev !== null
+          ? scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision
+          : blindV3Report.rom_revision !== romRevision)
+      : blindResults.length > 0 &&
+        scanSnapshotRev !== null &&
+        (scanSnapshotRev.docId !== activeDocId || scanSnapshotRev.romRevision !== romRevision);
   const baselineRomSha256 = useMapStore((s) => s.baselineRomSha256);
   const hashes = useMapStore((s) => s.hashes);
   const blindReviews = useMapStore((s) => s.blindReviews);
@@ -194,7 +200,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
           onSelectMap(defMatch.map.id);
           return;
         }
-        if (existingWsMap && !defMatch) {
+        if (existingWsMap && defMatch?.kind !== 'exact') {
           onSelectMap(existingWsMap.id);
           return;
         }
@@ -324,7 +330,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
               disabled={
                 isReportRevisionStale &&
                 !(defMatch?.kind === 'exact' && defMatch.isAlreadyLinked) &&
-                !existingWsMap
+                !(existingWsMap && defMatch?.kind !== 'exact')
               }
               onClick={handlePrimaryAction}
               className={`inline-flex w-full min-w-0 cursor-pointer items-center justify-center whitespace-nowrap rounded border border-kiviBorder/70 bg-kiviElevated px-2 text-[10px] font-medium text-kiviInk hover:border-kiviAccent focus-visible:outline-2 focus-visible:outline-kiviAccent disabled:cursor-not-allowed disabled:opacity-50 ${
@@ -353,7 +359,8 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
             review={manualReview}
             compact
             layout="grid"
-            onError={(msg) => onInfo(msg)}
+            disabled={isReportRevisionStale}
+            onError={(msg) => (onError ?? onInfo)(msg)}
           />
         </div>
       );
@@ -430,6 +437,15 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
 
   return (
   <div className="min-w-0 space-y-3">
+    {isReportRevisionStale && (
+      <div
+        data-testid="workbench-blind-stale-banner"
+        className="rounded border border-kiviWarn/50 bg-kiviWarn/15 px-2 py-1 text-[10px] text-kiviWarn"
+      >
+        ROM edited since last scan: results belong to revision #
+        {blindV3Report?.rom_revision}. Re-run Auto-Scan V3 to sync.
+      </div>
+    )}
     <div className="space-y-2.5 rounded border border-kiviBorder bg-kiviSurface p-3">
       <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
         <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap text-kiviSecondary">
@@ -599,7 +615,7 @@ export const BlindScanTab: React.FC<BlindScanTabProps> = React.memo(({
           romSha256={romShaCandidates?.[0] ?? ''}
           romSize={romSize > 0 ? romSize : romData?.length ?? 0}
           onNotice={onInfo}
-          onError={onInfo}
+          onError={onError ?? onInfo}
           onLoadDraftMaps={(maps) => onAddMaps(maps, true)}
         />
         <div className="min-w-0 overflow-hidden rounded border border-kiviBorder">

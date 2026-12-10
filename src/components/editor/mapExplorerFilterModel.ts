@@ -147,6 +147,7 @@ export function matchesMapExplorerStatus(
     case 'issues':
       return (
         status.kind === 'conflict' ||
+        status.kind === 'contradicted' ||
         status.kind === 'axis_invalid' ||
         status.kind === 'stale' ||
         status.kind === 'needs_review'

@@ -277,8 +277,16 @@ pub fn build_canonical_map_identity(
         }
     });
     let elem_bytes = usize::from((table.cell_bits.max(8) / 8).min(4)).max(1);
+    let normalized_address = match base_address {
+        Some(base) if table.address >= base as usize => table.address - base as usize,
+        _ => table.address,
+    };
+    // Span must live in the same coordinate space as `normalized_address`.
+    // Computing it from the raw address shifted every span by `base` bytes, so
+    // a map at file offset `X` appeared to overlap `X + base` and unrelated
+    // maps were flagged OverlappingCandidate / ExactDuplicate and suppressed.
     let end_off = surface_bounding_end_offset(
-        table.address,
+        normalized_address,
         table.rows,
         table.cols,
         elem_bytes,
@@ -286,10 +294,6 @@ pub fn build_canonical_map_identity(
         table.major_stride_bits,
         table.minor_stride_bits,
     );
-    let normalized_address = match base_address {
-        Some(base) if table.address >= base as usize => table.address - base as usize,
-        _ => table.address,
-    };
     let dtype = dtype_label_from_parts(table.cell_bits, table.is_signed, table.is_float).to_string();
     let dimensionality = if table.rows <= 1 && table.cols <= 1 {
         0
@@ -305,8 +309,15 @@ pub fn build_canonical_map_identity(
     let x_axis_fingerprint = table.x_axis.as_ref().and_then(|a| axis_fingerprint(rom, a));
     let y_axis_fingerprint = table.y_axis.as_ref().and_then(|a| axis_fingerprint(rom, a));
 
-    let raw_data_fingerprint = if !rom.is_empty() && table.address < rom.len() && end_off <= rom.len() && end_off > table.address {
-        Some(format!("raw:{}", &sha256_hex(&rom[table.address..end_off])[..24]))
+    let raw_data_fingerprint = if !rom.is_empty()
+        && normalized_address < rom.len()
+        && end_off <= rom.len()
+        && end_off > normalized_address
+    {
+        Some(format!(
+            "raw:{}",
+            &sha256_hex(&rom[normalized_address..end_off])[..24]
+        ))
     } else {
         None
     };
@@ -1004,6 +1015,17 @@ pub fn analyze_candidate_relationships(
     for l in labels {
         label_by_key.insert(l.canonical_identity_key.as_str(), l);
     }
+    let aligned_labels = labels.len() == identities.len();
+    let label_for = |idx: usize, key: &str| -> Option<&NormalizedMapLabel> {
+        if aligned_labels {
+            if let Some(l) = labels.get(idx) {
+                if l.canonical_identity_key == key {
+                    return Some(l);
+                }
+            }
+        }
+        label_by_key.get(key).copied()
+    };
 
     let mut summary = DuplicateAnalysisSummary {
         raw_candidate_count: identities.len(),
@@ -1086,7 +1108,7 @@ pub fn analyze_candidate_relationships(
     // 4. Normalized stem buckets (`SAME_NAME_DIFFERENT_MAP` visibility).
     let mut by_stem: HashMap<&str, Vec<usize>> = HashMap::new();
     for (idx, id) in identities.iter().enumerate() {
-        if let Some(lbl) = label_by_key.get(id.canonical_key.as_str()) {
+        if let Some(lbl) = label_for(idx, id.canonical_key.as_str()) {
             if lbl.normalized_stem != "unknown" {
                 by_stem.entry(lbl.normalized_stem.as_str()).or_default().push(idx);
             }
@@ -1108,8 +1130,8 @@ pub fn analyze_candidate_relationships(
     for (ia, ib) in candidate_pairs {
         let a = &identities[ia];
         let b = &identities[ib];
-        let la = label_by_key.get(a.canonical_key.as_str()).copied();
-        let lb = label_by_key.get(b.canonical_key.as_str()).copied();
+        let la = label_for(ia, a.canonical_key.as_str());
+        let lb = label_for(ib, b.canonical_key.as_str());
         let rec = classify_candidate_pair(a, la, b, lb);
         if rec.relationship == MapRelationshipKind::DistinctMap {
             continue;

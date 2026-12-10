@@ -27,7 +27,7 @@ from dataclasses import dataclass
 
 APP_ID = "com.kivituner.app"
 APP_NAME = "kiviTuner"
-FALLBACK_VERSION = "0.1.14"
+FALLBACK_VERSION = "0.1.15"
 ICON_REL = pathlib.Path("src-tauri/icons/icon.png")
 DESKTOP_REL = pathlib.Path("packaging/linux/com.kivituner.app.desktop")
 MIME_REL = pathlib.Path("packaging/linux/kivituner-mime.xml")
