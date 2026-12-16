@@ -163,7 +163,7 @@ impl SgoContainer {
         let meta_start = u32::from_le_bytes([data[0x29], data[0x2A], data[0x2B], data[0x2C]]) as usize;
         let end_of_blocks = u32::from_le_bytes([data[0x2D], data[0x2E], data[0x2F], data[0x30]]) as usize;
 
-        if idx_ident + 281 > data.len() {
+        if idx_ident.checked_add(281).is_none_or(|e| e > data.len()) {
             return Err("SGO idx_ident out of bounds".to_string());
         }
         let decode_sgo_ascii = |slice: &[u8]| -> String {
@@ -205,8 +205,9 @@ impl SgoContainer {
 
         // Detect real ODIS v2 tail block-offset directory pointed to by 0x2D (`end_of_blocks`):
         // `[n_blocks: u32_le, off_0: u32_le, ..., off_{n-1}: u32_le]`.
+        const MAX_SGO_BLOCKS: usize = 4096;
         let odis_block_offsets: Option<Vec<usize>> = if end_of_blocks > 0x39
-            && end_of_blocks + 4 <= data.len()
+            && end_of_blocks.checked_add(4).is_some_and(|e| e <= data.len())
         {
             let tbl_cnt = u32::from_le_bytes([
                 data[end_of_blocks],
@@ -214,17 +215,19 @@ impl SgoContainer {
                 data[end_of_blocks + 2],
                 data[end_of_blocks + 3],
             ]) as usize;
-            if (1..=4096).contains(&tbl_cnt) && end_of_blocks + 4 + tbl_cnt * 4 <= data.len() {
+            let tbl_end = tbl_cnt
+                .checked_mul(4)
+                .and_then(|bytes| end_of_blocks.checked_add(4)?.checked_add(bytes));
+            if (1..=MAX_SGO_BLOCKS).contains(&tbl_cnt) && tbl_end.is_some_and(|e| e <= data.len()) {
                 let offs: Vec<usize> = (0..tbl_cnt)
                     .map(|i| {
                         let p = end_of_blocks + 4 + i * 4;
                         u32::from_le_bytes([data[p], data[p + 1], data[p + 2], data[p + 3]]) as usize
                     })
                     .collect();
-                let valid_seq = offs
-                    .iter()
-                    .all(|&o| o >= 0x39 && o + 0x19 <= end_of_blocks)
-                    && offs.windows(2).all(|w| w[0] < w[1]);
+                let valid_seq = offs.iter().all(|&o| {
+                    o >= 0x39 && o.checked_add(0x19).is_some_and(|e| e <= end_of_blocks)
+                }) && offs.windows(2).all(|w| w[0] < w[1]);
                 if valid_seq {
                     Some(offs)
                 } else {
@@ -238,15 +241,19 @@ impl SgoContainer {
         };
 
         let mut sa2_bytecode = Vec::new();
-        if odis_block_offsets.is_none() && meta_start + 4 <= data.len() {
+        if odis_block_offsets.is_none()
+            && meta_start.checked_add(4).is_some_and(|e| e <= data.len())
+        {
             let meta_len = u32::from_le_bytes([
                 data[meta_start],
                 data[meta_start + 1],
                 data[meta_start + 2],
                 data[meta_start + 3],
             ]) as usize;
-            if meta_start + 4 + meta_len <= data.len() {
-                sa2_bytecode.extend_from_slice(&data[meta_start + 4..meta_start + 4 + meta_len]);
+            if let Some(meta_end) = meta_start.checked_add(4).and_then(|s| s.checked_add(meta_len)) {
+                if meta_end <= data.len() {
+                    sa2_bytecode.extend_from_slice(&data[meta_start + 4..meta_end]);
+                }
             }
         }
 
@@ -255,10 +262,11 @@ impl SgoContainer {
         };
 
         let decode_sgo_block = |b_idx: usize| -> Result<(SgoExtractedBlock, usize), String> {
-            if b_idx + 0x19 > data.len() {
-                return Err("SGO truncated inside block header".to_string());
-            }
-            let hdr = &data[b_idx..b_idx + 0x19];
+            let hdr_end = b_idx
+                .checked_add(0x19)
+                .filter(|&e| e <= data.len())
+                .ok_or_else(|| "SGO truncated inside block header".to_string())?;
+            let hdr = &data[b_idx..hdr_end];
             let mut block_address = read_u24_be(&hdr[0..3]);
             let crypt_mode = hdr[3];
             let expected_decompressed_len = read_u24_be(&hdr[4..7]);
@@ -268,10 +276,11 @@ impl SgoContainer {
             let prog_end = read_u24_be(&hdr[18..21]);
             let blob_len = u32::from_le_bytes([hdr[21], hdr[22], hdr[23], hdr[24]]) as usize;
 
-            if b_idx + 0x19 + blob_len > data.len() {
-                return Err("SGO block payload exceeds file bounds".to_string());
-            }
-            let blob = &data[b_idx + 0x19..b_idx + 0x19 + blob_len];
+            let blob_end = hdr_end
+                .checked_add(blob_len)
+                .filter(|&e| e <= data.len())
+                .ok_or_else(|| "SGO block payload exceeds file bounds".to_string())?;
+            let blob = &data[hdr_end..blob_end];
 
             let xff: Vec<u8> = blob.iter().map(|&b| b ^ 0xFF).collect();
             let decoded = if xff.starts_with(b"\x1A\x01") {
@@ -347,22 +356,28 @@ impl SgoContainer {
                     prog_end,
                     data: decoded,
                 },
-                b_idx + 0x19 + blob_len,
+                blob_end,
             ))
         };
 
         let mut blocks = Vec::new();
         if let Some(offs) = odis_block_offsets {
-            blocks.reserve(offs.len());
+            blocks.reserve(offs.len().min(256));
             for off in offs {
                 let (blk, _) = decode_sgo_block(off)?;
                 blocks.push(blk);
             }
         } else {
-            blocks.reserve(n_data);
+            let max_possible = data.len().saturating_sub(0x39) / 0x19;
+            if n_data > MAX_SGO_BLOCKS || n_data > max_possible {
+                return Err(format!(
+                    "SGO block count {n_data} exceeds safe bounds (max {max_possible})"
+                ));
+            }
+            blocks.reserve(n_data.min(256));
             let mut b_idx = 0x39usize;
             for _ in 0..n_data {
-                if b_idx >= end_of_blocks || b_idx + 0x19 > data.len() {
+                if b_idx >= end_of_blocks || b_idx.checked_add(0x19).is_none_or(|e| e > data.len()) {
                     break;
                 }
                 let (blk, next_idx) = decode_sgo_block(b_idx)?;

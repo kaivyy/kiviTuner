@@ -363,8 +363,9 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
         // Account for Subaru SH705x Diesel self-reference word overrides when validating table integrity.
         let mut diesel_ok = false;
         for &(table_off, ov_off) in &[(0x0FFB80usize, 0x0FFAFCusize), (0x17FB80usize, 0x17FAFCusize)] {
-            if off / DESCRIPTOR_RECORD_LEN * DESCRIPTOR_RECORD_LEN >= table_off
-                && off <= table_off + DESCRIPTOR_RECORD_LEN * 32
+            if off >= table_off
+                && (off - table_off).is_multiple_of(DESCRIPTOR_RECORD_LEN)
+                && off < table_off + DESCRIPTOR_RECORD_LEN * 32
                 && (start as usize) <= ov_off
                 && ov_off + 4 <= eff_end
                 && ov_off + 4 <= rom.len()
@@ -474,4 +475,50 @@ pub fn discover_denso_descriptor_table(rom: &[u8]) -> Option<(usize, Vec<Descrip
         k += 4;
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diesel_override_check_requires_exact_record_alignment() {
+        let mut rom = vec![0xAAu8; 0x10_1000];
+        let mut build_entries = |base_off: usize| {
+            let specs = [
+                (0x0010_0000u32, 0x0010_0FFF_u32),
+                (0x000F_F000u32, 0x000F_FFFB_u32),
+                (0x0010_1000u32, 0x0010_1FFF_u32),
+            ];
+            for (idx, (s, e)) in specs.into_iter().enumerate() {
+                let p = base_off + idx * DESCRIPTOR_RECORD_LEN;
+                rom[p..p + 4].copy_from_slice(&s.to_be_bytes());
+                rom[p + 4..p + 8].copy_from_slice(&e.to_be_bytes());
+                let entry = DescriptorEntry { start: s, end: e, stored: 0 };
+                let st = if idx == 1 {
+                    let mut sum = 0u32;
+                    for a in ((s as usize)..=(e as usize)).step_by(4) {
+                        let w = if a == 0x0FFAFC {
+                            0u32
+                        } else {
+                            u32::from_be_bytes([rom[a], rom[a + 1], rom[a + 2], rom[a + 3]])
+                        };
+                        sum = sum.wrapping_add(w);
+                    }
+                    DISABLED_MAGIC.wrapping_sub(sum)
+                } else {
+                    expected_stored(&rom, &entry)
+                };
+                rom[p + 8..p + 12].copy_from_slice(&st.to_be_bytes());
+            }
+        };
+
+        // Place table 4 bytes off 0x0FFB80 so record alignment relative to table_off fails.
+        build_entries(0x0FFB84);
+        let unaligned_found = discover_denso_descriptor_table(&rom);
+        assert!(
+            unaligned_found.as_ref().is_none_or(|(off, _)| *off != 0x0FFB84),
+            "unaligned table at 0x0FFB84 must not verify via 0x0FFB80 diesel override"
+        );
+    }
 }

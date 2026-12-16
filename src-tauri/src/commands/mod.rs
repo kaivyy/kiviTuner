@@ -16,6 +16,150 @@ pub fn lock_or_err<'a, T>(mutex: &'a Mutex<T>, name: &str) -> Result<MutexGuard<
     })
 }
 
+fn is_unc_network_path(raw: &str) -> bool {
+    let lower = raw.to_ascii_lowercase();
+    if lower.starts_with(r"\\?\unc\") {
+        return true;
+    }
+    raw.starts_with(r"\\") && !lower.starts_with(r"\\?\")
+}
+
+fn is_protected_os_system_path(canon: &std::path::Path, for_write: bool) -> bool {
+    let s = canon.to_string_lossy().replace('\\', "/").to_ascii_lowercase();
+    let stripped = s.strip_prefix("//?/").unwrap_or(s.as_str());
+    let without_drive = if stripped.len() >= 2
+        && stripped.as_bytes()[0].is_ascii_alphabetic()
+        && stripped.as_bytes()[1] == b':'
+    {
+        &stripped[2..]
+    } else {
+        stripped
+    };
+
+    const ALWAYS_SENSITIVE: &[&str] = &[
+        "/proc",
+        "/sys",
+        "/dev",
+        "/etc",
+        "/private/etc",
+        "/windows/system32",
+        "/windows/syswow64",
+        "/windows/system",
+        "/windows/winsxs",
+    ];
+    for prefix in ALWAYS_SENSITIVE {
+        if without_drive == *prefix || without_drive.starts_with(&format!("{prefix}/")) {
+            return true;
+        }
+    }
+    if for_write {
+        const WRITE_PROTECTED: &[&str] = &[
+            "/usr",
+            "/bin",
+            "/sbin",
+            "/system",
+            "/program files",
+            "/program files (x86)",
+        ];
+        for prefix in WRITE_PROTECTED {
+            if without_drive == *prefix || without_drive.starts_with(&format!("{prefix}/")) {
+                return true;
+            }
+        }
+        if without_drive == "/windows"
+            || (without_drive.starts_with("/windows/") && !without_drive.starts_with("/windows/temp/"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validates an untrusted user/IPC file path for reading (no traversal, UNC, device/system files).
+pub fn validate_safe_user_read_path(
+    raw: &str,
+    allowed_roots: Option<&[std::path::PathBuf]>,
+) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Empty or invalid file path".to_string());
+    }
+    if is_unc_network_path(trimmed) {
+        return Err(format!("Blocked UNC network path '{trimmed}'"));
+    }
+    let candidate = std::path::Path::new(trimmed);
+    for comp in candidate.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err(format!("Blocked path traversal segment in '{trimmed}'"));
+        }
+    }
+    let canon = std::fs::canonicalize(candidate)
+        .map_err(|e| format!("Failed to resolve path '{trimmed}': {e}"))?;
+    if !canon.is_file() {
+        return Err(format!("Path '{trimmed}' is not a regular file"));
+    }
+    if is_protected_os_system_path(&canon, false) {
+        return Err(format!("Blocked access to protected OS path '{trimmed}'"));
+    }
+    if let Some(roots) = allowed_roots {
+        let ok = roots.iter().any(|r| {
+            std::fs::canonicalize(r)
+                .map(|cr| canon.starts_with(cr))
+                .unwrap_or(false)
+        });
+        if !ok {
+            return Err(format!(
+                "Blocked path traversal outside allowed directories: '{trimmed}'"
+            ));
+        }
+    }
+    Ok(canon)
+}
+
+/// Validates an untrusted user/IPC destination path for writing.
+pub fn validate_safe_user_write_path(raw: &str) -> Result<std::path::PathBuf, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return Err("Empty or invalid output file path".to_string());
+    }
+    if is_unc_network_path(trimmed) {
+        return Err(format!("Blocked UNC output path '{trimmed}'"));
+    }
+    let candidate = std::path::Path::new(trimmed);
+    for comp in candidate.components() {
+        if matches!(comp, std::path::Component::ParentDir) {
+            return Err(format!("Blocked path traversal segment in '{trimmed}'"));
+        }
+    }
+    if let Ok(meta) = std::fs::symlink_metadata(candidate) {
+        if meta.file_type().is_symlink() || !meta.is_file() {
+            return Err(format!(
+                "Refusing to write to symlink or non-regular destination '{trimmed}'"
+            ));
+        }
+        let canon = std::fs::canonicalize(candidate)
+            .map_err(|e| format!("Failed to resolve output path '{trimmed}': {e}"))?;
+        if is_protected_os_system_path(&canon, true) {
+            return Err(format!("Blocked write to protected OS location '{trimmed}'"));
+        }
+        return Ok(canon);
+    }
+
+    let parent = match candidate.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let canon_parent = std::fs::canonicalize(parent)
+        .map_err(|e| format!("Output parent directory does not exist for '{trimmed}': {e}"))?;
+    if is_protected_os_system_path(&canon_parent, true) {
+        return Err(format!("Blocked write to protected OS location '{trimmed}'"));
+    }
+    let file_name = candidate
+        .file_name()
+        .ok_or_else(|| format!("Output path '{trimmed}' has no file name"))?;
+    Ok(canon_parent.join(file_name))
+}
+
 /// Read a regular file with pre-read metadata bounds and a hard `Read::take` cap.
 pub fn read_bounded_file_bytes(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
     use std::io::Read;
@@ -159,6 +303,7 @@ pub struct AppState {
     pub scan_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub analysis_pool: std::sync::Arc<crate::worker_pool::BoundedWorkerPool>,
     pub rom_snapshot_cache: Mutex<Option<(u64, std::sync::Arc<[u8]>)>>,
+    pub external_plugin_allowlist: Mutex<std::collections::HashSet<std::path::PathBuf>>,
 }
 
 impl AppState {
@@ -277,6 +422,7 @@ impl Default for AppState {
             scan_generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             analysis_pool: std::sync::Arc::new(crate::worker_pool::BoundedWorkerPool::default()),
             rom_snapshot_cache: Mutex::new(None),
+            external_plugin_allowlist: Mutex::new(std::collections::HashSet::new()),
         }
     }
 }

@@ -56,11 +56,26 @@ struct TempSandboxDir(PathBuf);
 
 impl TempSandboxDir {
     fn create() -> Result<Self, String> {
-        let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("kivituner_ext_{}_{}", std::process::id(), seq));
-        std::fs::create_dir_all(&dir)
-            .map_err(|e| format!("Failed to create temporary plugin directory: {e}"))?;
-        Ok(Self(dir))
+        let base = std::env::temp_dir();
+        for _ in 0..64 {
+            let seq = NEXT_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let dir = base.join(format!("kivituner_ext_{}_{}", std::process::id(), seq));
+            #[cfg(unix)]
+            let res = {
+                use std::os::unix::fs::DirBuilderExt;
+                std::fs::DirBuilder::new().mode(0o700).create(&dir)
+            };
+            #[cfg(not(unix))]
+            let res = std::fs::create_dir(&dir);
+            match res {
+                Ok(()) => return Ok(Self(dir)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(format!("Failed to create temporary plugin directory: {e}"));
+                }
+            }
+        }
+        Err("Exhausted unique temporary plugin sandbox names".to_string())
     }
 
     fn path(&self) -> &Path {
@@ -91,26 +106,35 @@ fn is_wine_available() -> bool {
 }
 
 fn validate_regular_file(path: &str, label: &str) -> Result<PathBuf, String> {
-    let trimmed = path.trim();
-    if trimmed.is_empty() {
-        return Err(format!("{label} path cannot be empty"));
-    }
-    let canon = std::fs::canonicalize(trimmed)
-        .map_err(|e| format!("Failed to resolve {label} path '{trimmed}': {e}"))?;
-    let meta = std::fs::metadata(&canon)
-        .map_err(|e| format!("Failed to inspect {label} '{}': {e}", canon.display()))?;
-    if !meta.is_file() {
+    let canon = super::validate_safe_user_read_path(path, None)
+        .map_err(|e| format!("Invalid {label} path: {e}"))?;
+    if !canon.is_file() {
         return Err(format!("{label} '{}' is not a regular file", canon.display()));
     }
     Ok(canon)
+}
+
+fn read_sandbox_output_rom(path: &Path) -> Result<Vec<u8>, String> {
+    let sym = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("Failed inspecting repaired ROM '{}': {e}", path.display()))?;
+    if sym.file_type().is_symlink() || !sym.is_file() {
+        return Err(format!(
+            "Refusing unsafe plugin output '{}' (symlink or non-regular file)",
+            path.display()
+        ));
+    }
+    read_bounded_file_bytes(&path.to_string_lossy(), MAX_FILE_READ_BYTES)
 }
 
 pub fn scan_external_checksum_plugins_inner(
     dir_path: &str,
 ) -> Result<ExternalPluginScanPayload, String> {
     let trimmed = dir_path.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed.contains('\0') {
         return Err("Plugin folder path cannot be empty".to_string());
+    }
+    if trimmed.contains("..") || (trimmed.starts_with(r"\\") && !trimmed.to_ascii_lowercase().starts_with(r"\\?\")) {
+        return Err("Invalid or blocked plugin folder path".to_string());
     }
     let canon_dir = std::fs::canonicalize(trimmed)
         .map_err(|e| format!("Failed to open plugin folder '{trimmed}': {e}"))?;
@@ -126,26 +150,42 @@ pub fn scan_external_checksum_plugins_inner(
 #[tauri::command]
 pub fn scan_external_checksum_plugins_cmd(
     dir_path: String,
+    state: State<'_, AppState>,
 ) -> Result<ExternalPluginScanPayload, String> {
-    scan_external_checksum_plugins_inner(&dir_path)
+    let payload = scan_external_checksum_plugins_inner(&dir_path)?;
+    if let Ok(mut allow) = lock_or_err(&state.external_plugin_allowlist, "external_plugin_allowlist") {
+        for p in &payload.plugins {
+            if let Ok(canon) = std::fs::canonicalize(&p.path) {
+                allow.insert(canon);
+            }
+        }
+    }
+    Ok(payload)
+}
+
+fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        if let Some(r) = pipe {
+            let _ = r.take(MAX_PLUGIN_STDOUT_BYTES).read_to_end(&mut out);
+        }
+        out
+    })
 }
 
 fn wait_with_timeout(
     mut child: std::process::Child,
     timeout: Duration,
 ) -> Result<(std::process::ExitStatus, String, String), String> {
+    // Drain stdout and stderr concurrently to avoid >64 KiB OS pipe deadlocks.
+    let stdout_handle = spawn_pipe_reader(child.stdout.take());
+    let stderr_handle = spawn_pipe_reader(child.stderr.take());
     let deadline = Instant::now() + timeout;
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let mut out_bytes = Vec::new();
-                if let Some(stdout) = child.stdout.take() {
-                    let _ = stdout.take(MAX_PLUGIN_STDOUT_BYTES).read_to_end(&mut out_bytes);
-                }
-                let mut err_bytes = Vec::new();
-                if let Some(stderr) = child.stderr.take() {
-                    let _ = stderr.take(MAX_PLUGIN_STDOUT_BYTES).read_to_end(&mut err_bytes);
-                }
+                let out_bytes = stdout_handle.join().unwrap_or_default();
+                let err_bytes = stderr_handle.join().unwrap_or_default();
                 return Ok((
                     status,
                     String::from_utf8_lossy(&out_bytes).into_owned(),
@@ -156,6 +196,8 @@ fn wait_with_timeout(
                 if Instant::now() >= deadline {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
                     return Err(format!(
                         "External checksum plugin timed out after {}s",
                         timeout.as_secs()
@@ -165,6 +207,8 @@ fn wait_with_timeout(
             }
             Err(e) => {
                 let _ = child.kill();
+                let _ = stdout_handle.join();
+                let _ = stderr_handle.join();
                 return Err(format!("Failed while waiting for external plugin: {e}"));
             }
         }
@@ -230,6 +274,17 @@ fn build_plugin_command(
                     "Bridge helper executable (`winols_bridge.exe`) path is required for external PE DLL plugins.".to_string()
                 })?;
             let canon_bridge = validate_regular_file(bridge_raw, "WinOLS bridge executable")?;
+            let bridge_name = canon_bridge
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if !matches!(bridge_name.as_str(), "winols_bridge.exe" | "winols_bridge") {
+                return Err(format!(
+                    "Refusing unapproved bridge binary '{}'; expected 'winols_bridge.exe' / 'winols_bridge'",
+                    canon_bridge.display()
+                ));
+            }
             let flag = if action == "repair" {
                 "--correct"
             } else {
@@ -368,7 +423,7 @@ pub fn run_external_checksum_plugin_inner(
     }
 
     if action_norm == "repair" && parsed.ok && out_rom.is_file() {
-        let repaired = read_bounded_file_bytes(&out_rom.to_string_lossy(), MAX_FILE_READ_BYTES)?;
+        let repaired = read_sandbox_output_rom(&out_rom)?;
         if repaired.len() != rom_bytes.len() {
             return Err(format!(
                 "External plugin changed ROM length from {} to {} bytes (rejected for safety)",
@@ -440,8 +495,17 @@ pub fn run_external_checksum_plugin_cmd(
     expected_rom_revision: Option<u64>,
     state: State<'_, AppState>,
 ) -> Result<ExternalPluginRunPayload, String> {
+    let canon_plugin = validate_regular_file(&plugin_path, "External plugin")?;
+    let is_scanned = lock_or_err(&state.external_plugin_allowlist, "external_plugin_allowlist")?
+        .contains(&canon_plugin);
+    if !is_scanned {
+        return Err(
+            "External checksum plugin must be scanned in the Plugins directory before execution."
+                .to_string(),
+        );
+    }
     run_external_checksum_plugin_inner(
-        &plugin_path,
+        &canon_plugin.to_string_lossy(),
         &action,
         bridge_path.as_deref(),
         apply_to_loaded.unwrap_or(true),

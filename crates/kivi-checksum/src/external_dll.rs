@@ -187,40 +187,42 @@ fn parse_pe(bytes: &[u8]) -> Option<PeSummary> {
         return None;
     }
     let lfanew = read_u32_le(bytes, 0x3C)? as usize;
-    if bytes.get(lfanew..lfanew + 4)? != b"PE\0\0" {
+    let lfanew_end = lfanew.checked_add(4)?;
+    if bytes.get(lfanew..lfanew_end)? != b"PE\0\0" {
         return None;
     }
-    let coff = lfanew + 4;
-    let num_sections = read_u16_le(bytes, coff + 2)? as usize;
-    let opt_size = read_u16_le(bytes, coff + 16)? as usize;
-    let characteristics = read_u16_le(bytes, coff + 18)?;
+    let coff = lfanew_end;
+    let num_sections = read_u16_le(bytes, coff.checked_add(2)?)? as usize;
+    let opt_size = read_u16_le(bytes, coff.checked_add(16)?)? as usize;
+    let characteristics = read_u16_le(bytes, coff.checked_add(18)?)?;
     let is_dll = (characteristics & 0x2000) != 0;
 
-    let opt = coff + 20;
+    let opt = coff.checked_add(20)?;
     let magic = read_u16_le(bytes, opt)?;
     let is_64bit = match magic {
         0x010B => false,
         0x020B => true,
         _ => return None,
     };
-    let dd_offset = if is_64bit { opt + 112 } else { opt + 96 };
+    let dd_offset = opt.checked_add(if is_64bit { 112 } else { 96 })?;
     let export_rva = read_u32_le(bytes, dd_offset).unwrap_or(0);
 
-    let sec_table = opt + opt_size;
+    let sec_table = opt.checked_add(opt_size)?;
     let max_secs = num_sections.min(64);
     let mut sections = Vec::with_capacity(max_secs);
     let mut upx_packed = false;
     for i in 0..max_secs {
-        let off = sec_table + i * 40;
-        let Some(name_slice) = bytes.get(off..off + 8) else {
+        let off = sec_table.checked_add(i.checked_mul(40)?)?;
+        let name_end = off.checked_add(8)?;
+        let Some(name_slice) = bytes.get(off..name_end) else {
             break;
         };
         let is_upx = name_slice.starts_with(b"UPX");
         upx_packed |= is_upx;
-        let vsize = read_u32_le(bytes, off + 8).unwrap_or(0);
-        let va = read_u32_le(bytes, off + 12).unwrap_or(0);
-        let raw_size = read_u32_le(bytes, off + 16).unwrap_or(0);
-        let raw_ptr = read_u32_le(bytes, off + 20).unwrap_or(0);
+        let vsize = read_u32_le(bytes, off.checked_add(8)?).unwrap_or(0);
+        let va = read_u32_le(bytes, off.checked_add(12)?).unwrap_or(0);
+        let raw_size = read_u32_le(bytes, off.checked_add(16)?).unwrap_or(0);
+        let raw_ptr = read_u32_le(bytes, off.checked_add(20)?).unwrap_or(0);
         sections.push(PeSection {
             va,
             vsize,
@@ -232,11 +234,21 @@ fn parse_pe(bytes: &[u8]) -> Option<PeSummary> {
     let mut exports = Vec::new();
     if export_rva != 0 {
         if let Some(exp_off) = rva_to_offset(export_rva, &sections) {
-            let n_names = read_u32_le(bytes, exp_off + 24).unwrap_or(0).min(512) as usize;
-            let names_rva = read_u32_le(bytes, exp_off + 32).unwrap_or(0);
+            let n_names = exp_off
+                .checked_add(24)
+                .and_then(|o| read_u32_le(bytes, o))
+                .unwrap_or(0)
+                .min(512) as usize;
+            let names_rva = exp_off
+                .checked_add(32)
+                .and_then(|o| read_u32_le(bytes, o))
+                .unwrap_or(0);
             if let Some(names_off) = rva_to_offset(names_rva, &sections) {
                 for i in 0..n_names {
-                    let Some(name_rva) = read_u32_le(bytes, names_off + i * 4) else {
+                    let Some(entry_off) = i.checked_mul(4).and_then(|d| names_off.checked_add(d)) else {
+                        break;
+                    };
+                    let Some(name_rva) = read_u32_le(bytes, entry_off) else {
                         break;
                     };
                     if let Some(str_off) = rva_to_offset(name_rva, &sections) {

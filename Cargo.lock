@@ -1960,11 +1960,11 @@ dependencies = [
 
 [[package]]
 name = "kivi-checksum"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "crc32fast",
  "kivi-core",
- "quick-xml 0.37.5",
+ "quick-xml",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1972,9 +1972,8 @@ dependencies = [
 
 [[package]]
 name = "kivi-core"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
- "byteorder",
  "md-5",
  "serde",
  "sha1",
@@ -1984,11 +1983,11 @@ dependencies = [
 
 [[package]]
 name = "kivi-defs"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
  "md-5",
- "quick-xml 0.37.5",
+ "quick-xml",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -1996,7 +1995,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-diff"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2007,14 +2006,14 @@ dependencies = [
 
 [[package]]
 name = "kivi-flashing"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-checksum",
  "kivi-core",
  "kivi-flashing",
  "kivi-scanner",
  "libc",
- "libloading 0.7.4",
+ "libloading",
  "serde",
  "serde_json",
  "serialport",
@@ -2024,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-formats"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-checksum",
  "kivi-core",
@@ -2034,14 +2033,14 @@ dependencies = [
 
 [[package]]
 name = "kivi-j2534-bridge"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-flashing",
 ]
 
 [[package]]
 name = "kivi-physics"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2050,10 +2049,9 @@ dependencies = [
 
 [[package]]
 name = "kivi-project"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
- "kivi-defs",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -2061,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-protocol"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "async-trait",
  "kivi-core",
@@ -2078,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "kivi-scanner"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
  "kivi-defs",
@@ -2093,18 +2091,18 @@ dependencies = [
 
 [[package]]
 name = "kivi-telemetry"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "kivi-core",
  "kivi-defs",
- "quick-xml 0.37.5",
+ "quick-xml",
  "serde",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "kivi-win-setup"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "flate2",
  "png",
@@ -2122,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "kivituner"
-version = "0.1.15"
+version = "0.1.16"
 dependencies = [
  "async-trait",
  "chrono",
@@ -2168,7 +2166,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b76d3d67eb285f611b14654cd097f52eb7e83acc2b59913147f8ac695b61149"
 dependencies = [
  "gtk-sys",
- "libloading 0.9.1",
+ "libloading",
 ]
 
 [[package]]
@@ -2184,16 +2182,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
 dependencies = [
  "pkg-config",
-]
-
-[[package]]
-name = "libloading"
-version = "0.7.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b67380fd3b2fbe7527a606e18729d21c6f3951633d0500574c4dc22d2d638b9f"
-dependencies = [
- "cfg-if",
- "winapi",
 ]
 
 [[package]]
@@ -2859,7 +2847,7 @@ checksum = "cb7a42747bbcc4374e6922a15040dccacf720e4ce48a77e668f7116b9aa19a0a"
 dependencies = [
  "base64 0.23.1",
  "indexmap 2.14.2",
- "quick-xml 0.42.0",
+ "quick-xml",
  "serde",
  "time",
 ]
@@ -2929,16 +2917,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "quick-xml"
-version = "0.37.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "331e97a1af0bf59823e6eadffe373d7b27f485be8748f71471c662c1f269b7fb"
-dependencies = [
- "memchr",
- "serde",
 ]
 
 [[package]]

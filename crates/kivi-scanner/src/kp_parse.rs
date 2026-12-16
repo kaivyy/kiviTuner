@@ -145,7 +145,11 @@ fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option
             .filter(|&cd_off| cd_pos >= cd_off)
             .map_or(0usize, |cd_off| cd_pos - cd_off);
         let mut off = cd_pos;
-        while off + 46 <= data.len() && &data[off..off + 4] == b"PK\x01\x02" {
+        while off
+            .checked_add(46)
+            .is_some_and(|e| e <= data.len())
+            && &data[off..off + 4] == b"PK\x01\x02"
+        {
             let method = u16::from_le_bytes([data[off + 10], data[off + 11]]);
             let comp = u32::from_le_bytes([data[off + 20], data[off + 21], data[off + 22], data[off + 23]]) as usize;
             let uncomp = u32::from_le_bytes([data[off + 24], data[off + 25], data[off + 26], data[off + 27]]) as usize;
@@ -155,37 +159,52 @@ fn extract_zip_entry_by_name(data: &[u8], expected_name: Option<&str>) -> Option
             let lfh_rel = u32::from_le_bytes([data[off + 42], data[off + 43], data[off + 44], data[off + 45]]) as usize;
             let lfh = zip_base
                 .checked_add(lfh_rel)
-                .filter(|&pos| data.get(pos..pos + 4) == Some(b"PK\x03\x04"))
+                .filter(|&pos| pos.checked_add(4).and_then(|e| data.get(pos..e)) == Some(b"PK\x03\x04"))
                 .unwrap_or(lfh_rel);
-            let name = String::from_utf8_lossy(data.get(off + 46..off + 46 + nlen)?);
-            if expected_name.is_none_or(|exp| name == exp) && lfh + 30 <= data.len() && &data[lfh..lfh + 4] == b"PK\x03\x04" {
+            let name_start = off.checked_add(46)?;
+            let name_end = name_start.checked_add(nlen)?;
+            let name = String::from_utf8_lossy(data.get(name_start..name_end)?);
+            if expected_name.is_none_or(|exp| name == exp)
+                && lfh
+                    .checked_add(30)
+                    .is_some_and(|e| e <= data.len() && data.get(lfh..lfh + 4) == Some(b"PK\x03\x04"))
+            {
                 let ln = u16::from_le_bytes([data[lfh + 26], data[lfh + 27]]) as usize;
                 let lx = u16::from_le_bytes([data[lfh + 28], data[lfh + 29]]) as usize;
-                let body_start = lfh + 30 + ln + lx;
-                if body_start + comp <= data.len() {
-                    let raw = &data[body_start..body_start + comp];
-                    return match method {
-                        0 => Some(raw.to_vec()),
-                        8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 * 1024 * 1024)
-                            .ok()
-                            .filter(|v| uncomp == 0 || v.len() == uncomp),
-                        _ => None,
-                    };
+                let body_start = lfh
+                    .checked_add(30)
+                    .and_then(|v| v.checked_add(ln))
+                    .and_then(|v| v.checked_add(lx));
+                let body_end = body_start.and_then(|b| b.checked_add(comp));
+                if let (Some(bs), Some(be)) = (body_start, body_end) {
+                    if let Some(raw) = data.get(bs..be) {
+                        return match method {
+                            0 => Some(raw.to_vec()),
+                            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 * 1024 * 1024)
+                                .ok()
+                                .filter(|v| uncomp == 0 || v.len() == uncomp),
+                            _ => None,
+                        };
+                    }
                 }
             }
-            off += 46 + nlen + xlen + clen;
+            off = name_end.checked_add(xlen)?.checked_add(clen)?;
         }
     }
 
     let start = data.windows(4).position(|w| w == b"PK\x03\x04")?;
-    let hdr = data.get(start..start + 30)?;
+    let hdr = data.get(start..start.checked_add(30)?)?;
     let method = u16::from_le_bytes([hdr[8], hdr[9]]);
     let comp = u32::from_le_bytes([hdr[18], hdr[19], hdr[20], hdr[21]]) as usize;
     let uncomp = u32::from_le_bytes([hdr[22], hdr[23], hdr[24], hdr[25]]) as usize;
     let nlen = u16::from_le_bytes([hdr[26], hdr[27]]) as usize;
     let xlen = u16::from_le_bytes([hdr[28], hdr[29]]) as usize;
-    let body_start = start + 30 + nlen + xlen;
-    let raw = data.get(body_start..body_start + comp)?;
+    let body_start = start
+        .checked_add(30)?
+        .checked_add(nlen)?
+        .checked_add(xlen)?;
+    let body_end = body_start.checked_add(comp)?;
+    let raw = data.get(body_start..body_end)?;
     match method {
         0 => Some(raw.to_vec()),
         8 => miniz_oxide::inflate::decompress_to_vec_with_limit(raw, 64 * 1024 * 1024)

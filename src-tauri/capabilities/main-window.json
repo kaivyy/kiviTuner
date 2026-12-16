@@ -1,0 +1,11 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-privileged",
+  "description": "Privileged updater and process lifecycle permissions restricted to main window",
+  "windows": ["main"],
+  "permissions": [
+    "updater:default",
+    "process:allow-restart",
+    "process:allow-exit"
+  ]
+}

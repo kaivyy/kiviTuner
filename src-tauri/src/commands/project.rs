@@ -204,7 +204,12 @@ pub fn project_commit_snapshot_inner(
     } else {
         compute_diff(orig_slice, mem.as_slice())
     };
-    let commit_id = commits_guard.len() + 1;
+    let commit_id = commits_guard
+        .iter()
+        .map(|c| c.id)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
     let timestamp = now_epoch_ms();
     let commit = Commit {
         id: commit_id,
@@ -731,9 +736,12 @@ pub fn set_map_annotation_cmd(
     map_id: String,
     author: Option<String>,
     note: String,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<Vec<kivi_project::savepoints::MapAnnotation>, String> {
-    set_map_annotation_inner(&map_id, author.as_deref(), &note, &state)
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        set_map_annotation_inner(&map_id, author.as_deref(), &note, &state)
+    })
 }
 
 pub fn list_map_annotations_inner(

@@ -28,6 +28,7 @@ struct TelemetrySessionState {
     active_driver: Option<Arc<dyn EcuDriver>>,
     telemetry_rx: Option<broadcast::Receiver<TelemetryFrame>>,
     connecting: bool,
+    connecting_is_simulated: bool,
     active_adx: Option<AdxDocument>,
 }
 
@@ -127,19 +128,20 @@ impl TelemetryManager {
     /// Returns `true` when telemetry is connected (or connecting) to an explicitly simulated source.
     pub fn is_simulated_active(&self) -> bool {
         let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        g.active_driver.as_ref().is_some_and(|driver| {
-            driver.descriptor().is_simulator
-                || matches!(
-                    driver.connection_state(),
-                    ConnectionState::Connected { ref identity } if identity.is_simulated
-                )
-        })
+        (g.connecting && g.connecting_is_simulated)
+            || g.active_driver.as_ref().is_some_and(|driver| {
+                driver.descriptor().is_simulator
+                    || matches!(
+                        driver.connection_state(),
+                        ConnectionState::Connected { ref identity } if identity.is_simulated
+                    )
+            })
     }
 
-    /// Returns `true` whenever any telemetry driver session is active on the bus.
+    /// Returns `true` whenever any telemetry driver session is connecting or active on the bus.
     pub fn is_bus_active(&self) -> bool {
         let g = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        g.active_driver.is_some()
+        g.connecting || g.active_driver.is_some()
     }
 
     /// Enumerates real hardware serial ports, Wi-Fi ELM327 targets, active ADX ports,
@@ -348,6 +350,7 @@ impl TelemetryManager {
                 }
             }
             st.connecting = true;
+            st.connecting_is_simulated = driver.descriptor().is_simulator;
             st.telemetry_rx = None;
             st.active_driver = None;
             self.connection_gen.fetch_add(1, Ordering::AcqRel) + 1
@@ -366,6 +369,7 @@ impl TelemetryManager {
                 let mut st = self.session.lock().unwrap_or_else(|e| e.into_inner());
                 if self.connection_gen.load(Ordering::Acquire) == my_gen {
                     st.connecting = false;
+                    st.connecting_is_simulated = false;
                 }
                 return Err(e.to_string());
             }
@@ -377,6 +381,7 @@ impl TelemetryManager {
                 Err(())
             } else {
                 st.connecting = false;
+                st.connecting_is_simulated = false;
                 let sub = driver.subscribe_telemetry();
                 st.telemetry_rx = Some(sub.resubscribe());
                 st.active_driver = Some(driver.clone());
@@ -610,5 +615,16 @@ mod coalescing_tests {
             interval
         ));
         assert!(should_emit_coalesced(Some(t0), t0 + interval, interval));
+    }
+
+    #[test]
+    fn connecting_flag_makes_bus_active_before_device_attach() {
+        let mgr = TelemetryManager::new();
+        assert!(!mgr.is_bus_active());
+        assert!(!mgr.is_simulated_active());
+        mgr.set_connecting_for_test(true);
+        assert!(mgr.is_bus_active());
+        mgr.set_connecting_for_test(false);
+        assert!(!mgr.is_bus_active());
     }
 }

@@ -216,13 +216,17 @@ pub fn parse_ecu_xml_from_path_inner(
     load_into_workspace: bool,
     state: &AppState,
 ) -> Result<DefinitionImportSummary, String> {
+    let safe_path = super::validate_safe_user_read_path(&path.to_string_lossy(), None)?;
+    let raw_bytes = super::read_bounded_file_bytes(
+        &safe_path.to_string_lossy(),
+        super::MAX_FILE_READ_BYTES,
+    )?;
     let rom_opt = {
         let g = super::lock_or_err(&state.memory, "memory")?;
         g.as_ref().map(|m| m.as_slice().to_vec())
     };
-    let mut res = parse_ecu_xml_from_path(path, rom_opt.as_deref())?;
-    let raw_bytes = std::fs::read(path).unwrap_or_default();
-    let label = path
+    let mut res = parse_ecu_xml_from_path(&safe_path, rom_opt.as_deref())?;
+    let label = safe_path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| res.rom_id.clone());

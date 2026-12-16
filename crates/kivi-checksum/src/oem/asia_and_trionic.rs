@@ -56,7 +56,6 @@ fn find_simk_layout(rom: &[u8]) -> Option<(usize, usize, usize, usize)> {
         return None;
     }
     let has_tag = find_subslice(rom, b"SIMK", 0).is_some()
-        || find_subslice(rom, b"5WP4", 0).is_some()
         || find_subslice(rom, b"ca65", 0).is_some()
         || find_subslice(rom, b"ca66", 0).is_some()
         || find_subslice(rom, b"ca67", 0).is_some();

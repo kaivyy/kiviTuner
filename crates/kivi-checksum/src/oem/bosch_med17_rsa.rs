@@ -423,7 +423,10 @@ pub fn verify_med17_rsa_blocks(rom: &[u8]) -> Med17RsaSummary {
         let bias = header_address - trailer_u32;
         let raw_s = u32_le(rom, header_offset + 0x38);
         let raw_e = u32_le(rom, header_offset + 0x3C);
-        if raw_s < bias || raw_e < bias.saturating_add(K_SIGNATURE_TRAILER as u32) {
+        let Some(min_end) = bias.checked_add(K_SIGNATURE_TRAILER as u32) else {
+            continue;
+        };
+        if raw_s < bias || raw_e < min_end {
             continue;
         }
         let crc_start = (raw_s - bias) as usize;

@@ -119,7 +119,7 @@ impl Device for LoopbackBridgeDevice {
 }
 
 fn main() {
-    let loopback = std::env::args().any(|a| a == "--self-test-loopback");
+    let loopback = cfg!(debug_assertions) && std::env::args().any(|a| a == "--self-test-loopback");
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
     let reader = BufReader::new(stdin.lock());

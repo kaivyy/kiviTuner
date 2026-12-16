@@ -66,7 +66,7 @@ type PassThruDisconnectFn = unsafe extern "system" fn(u32) -> u32;
 type PassThruReadMsgsFn =
     unsafe extern "system" fn(u32, *mut PassthruMsgAbi, *mut u32, u32) -> u32;
 type PassThruWriteMsgsFn =
-    unsafe extern "system" fn(u32, *const PassthruMsgAbi, *mut u32, u32) -> u32;
+    unsafe extern "system" fn(u32, *mut PassthruMsgAbi, *mut u32, u32) -> u32;
 type PassThruStartMsgFilterFn = unsafe extern "system" fn(
     u32,
     u32,
@@ -159,11 +159,31 @@ pub const SAFE_WINDOWS_LOAD_LIBRARY_FLAGS: u32 = 0x0000_0100 | 0x0000_0800;
 
 /// Validate that a shared-library path is safe to hand to the OS dynamic loader.
 ///
-/// Rejects empty paths, non-file targets, parent traversal components (`..`), and
-/// relative paths when `require_absolute` is set (always enforced on Windows).
+/// Rejects empty paths, UNC/network shares, non-file targets, parent traversal components (`..`),
+/// and relative paths when `require_absolute` is set.
 pub fn validate_safe_driver_load_path(path: &Path, require_absolute: bool) -> Result<(), String> {
     if path.as_os_str().is_empty() {
         return Err("Driver library path must not be empty".to_string());
+    }
+    let raw = path.to_string_lossy();
+    let is_unc = raw.starts_with("//")
+        || (raw.starts_with(r"\\") && !raw.starts_with(r"\\?\"))
+        || raw.starts_with(r"\\?\UNC\")
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(p)
+                    if matches!(
+                        p.kind(),
+                        std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..)
+                    )
+            )
+        });
+    if is_unc {
+        return Err(format!(
+            "Refusing remote UNC/network J2534 driver path '{}'",
+            path.display()
+        ));
     }
     if require_absolute && !path.is_absolute() {
         return Err(format!(
@@ -251,7 +271,7 @@ impl J2534EntryPoints {
         let path_ref = path.as_ref();
         let display = path_ref.display().to_string();
 
-        if let Err(reason) = validate_safe_driver_load_path(path_ref, cfg!(target_os = "windows")) {
+        if let Err(reason) = validate_safe_driver_load_path(path_ref, true) {
             return Err(FfiError::Load {
                 path: display,
                 message: reason,
@@ -372,15 +392,22 @@ impl J2534EntryPoints {
     /// Transmit one message. Returns the number of messages the driver accepted.
     pub fn write_msg(&self, channel_id: u32, msg: &PassthruMsgAbi, timeout_ms: u32) -> Result<u32, FfiError> {
         let mut count: u32 = 1;
+        let mut local_msg = *msg;
         let rc = unsafe {
             (self.write_msgs)(
                 channel_id,
-                msg as *const PassthruMsgAbi,
+                &mut local_msg as *mut PassthruMsgAbi,
                 &mut count,
                 timeout_ms,
             )
         };
         self.check(rc)?;
+        if count == 0 {
+            return Err(FfiError::DriverWithMessage {
+                code: 0x07,
+                message: "PassThruWriteMsgs returned status 0 but accepted 0 messages".to_string(),
+            });
+        }
         Ok(count)
     }
 
@@ -638,6 +665,8 @@ mod safety_tests {
         assert!(validate_safe_driver_load_path(Path::new(""), true).is_err());
         assert!(validate_safe_driver_load_path(Path::new("op20pt64.dll"), true).is_err());
         assert!(validate_safe_driver_load_path(Path::new("/opt/../evil/op20pt64.dll"), true).is_err());
+        assert!(validate_safe_driver_load_path(Path::new(r"\\server\share\op20pt64.dll"), true).is_err());
+        assert!(validate_safe_driver_load_path(Path::new("//server/share/op20pt64.dll"), true).is_err());
         assert!(validate_safe_driver_load_path(Path::new("/opt/tactrix/op20pt64.dll"), true).is_ok());
     }
 

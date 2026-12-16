@@ -1,7 +1,9 @@
 use kivi_core::memory_map::MemoryMap;
+use kivi_core::types::{DType, Endian};
 use kivi_core::undo_history::BytePatch;
 use kivi_defs::model::{
-    checked_axis_element_byte_offset, checked_cell_byte_offset, AxisDef, AxisProvenance, MapDef,
+    checked_axis_element_byte_offset, checked_cell_byte_offset, AxisDef, AxisProvenance,
+    Definitions, MapDef, MapKind,
 };
 
 pub(crate) fn ensure_writable_map(map_def: &MapDef) -> Result<(), String> {
@@ -157,6 +159,49 @@ pub(crate) fn collect_map_cell_ranges_for_overlap(
     ranges
 }
 
+fn check_ranges_against_protected_workspace(
+    caller_name: &str,
+    caller_ranges: &[(usize, usize)],
+    exclude_map_id: Option<&str>,
+    workspace_maps: &[MapDef],
+    rom_len: usize,
+    is_axis: bool,
+) -> Result<(), String> {
+    if caller_ranges.is_empty() || workspace_maps.is_empty() {
+        return Ok(());
+    }
+    let subject = if is_axis { "Target axis" } else { "Map" };
+    for ws_map in workspace_maps {
+        if exclude_map_id.is_some_and(|id| id == ws_map.id) {
+            continue;
+        }
+        if ws_map.read_only {
+            let ro_ranges = collect_map_cell_ranges_for_overlap(ws_map, rom_len);
+            if byte_ranges_overlap(caller_ranges, &ro_ranges) {
+                return Err(format!(
+                    "{subject} '{}' overlaps read-only workspace definition '{}'",
+                    caller_name, ws_map.name
+                ));
+            }
+        }
+        for ws_ax in [ws_map.x_axis.as_ref(), ws_map.y_axis.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if !ws_ax.is_rom_editable_for_len(rom_len) {
+                let protected_ax = collect_axis_byte_ranges(ws_ax, rom_len);
+                if byte_ranges_overlap(caller_ranges, &protected_ax) {
+                    return Err(format!(
+                        "{subject} '{}' overlaps non-editable workspace axis on '{}'",
+                        caller_name, ws_map.name
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validates a caller-supplied `MapDef` against registered `workspace_maps` and returns
 /// the authoritative `MapDef` when registered. Prevents forged `read_only`, geometry,
 /// or axis-provenance downgrades across IPC boundaries.
@@ -211,6 +256,22 @@ pub(crate) fn resolve_authoritative_map_for_mutation(
             &caller_map.name,
             "Y",
         )?;
+        let owned_ranges;
+        let auth_ranges = match explicit_z_ranges {
+            Some(r) => r,
+            None => {
+                owned_ranges = collect_map_cell_ranges_for_overlap(auth_map, rom_len);
+                &owned_ranges
+            }
+        };
+        check_ranges_against_protected_workspace(
+            &auth_map.name,
+            auth_ranges,
+            Some(&auth_map.id),
+            workspace_maps,
+            rom_len,
+            false,
+        )?;
         return Ok(auth_map.clone());
     }
 
@@ -226,44 +287,224 @@ pub(crate) fn resolve_authoritative_map_for_mutation(
             caller_map.name, caller_map.rows, caller_map.cols
         ));
     }
-    if !workspace_maps.is_empty() {
-        let owned_ranges;
-        let caller_z_ranges = match explicit_z_ranges {
-            Some(r) => r,
-            None => {
-                owned_ranges = collect_map_cell_ranges_for_overlap(caller_map, rom_len);
-                &owned_ranges
-            }
-        };
-        if !caller_z_ranges.is_empty() {
-            for ws_map in workspace_maps {
-                if ws_map.read_only {
-                    let ro_ranges = collect_map_cell_ranges_for_overlap(ws_map, rom_len);
-                    if byte_ranges_overlap(caller_z_ranges, &ro_ranges) {
-                        return Err(format!(
-                            "Map '{}' overlaps read-only workspace definition '{}'",
-                            caller_map.name, ws_map.name
-                        ));
-                    }
-                }
-                for ws_ax in [ws_map.x_axis.as_ref(), ws_map.y_axis.as_ref()]
-                    .into_iter()
-                    .flatten()
-                {
-                    if !ws_ax.is_rom_editable_for_len(rom_len) {
-                        let protected_ax = collect_axis_byte_ranges(ws_ax, rom_len);
-                        if byte_ranges_overlap(caller_z_ranges, &protected_ax) {
-                            return Err(format!(
-                                "Map '{}' overlaps non-editable workspace axis on '{}'",
-                                caller_map.name, ws_map.name
-                            ));
-                        }
-                    }
-                }
+    let owned_ranges;
+    let caller_z_ranges = match explicit_z_ranges {
+        Some(r) => r,
+        None => {
+            owned_ranges = collect_map_cell_ranges_for_overlap(caller_map, rom_len);
+            &owned_ranges
+        }
+    };
+    check_ranges_against_protected_workspace(
+        &caller_map.name,
+        caller_z_ranges,
+        None,
+        workspace_maps,
+        rom_len,
+        false,
+    )?;
+    Ok(caller_map.clone())
+}
+
+pub(crate) fn validate_map_cell_lookup_constraint(
+    map_def: &MapDef,
+    raw_val: f64,
+    scaled_opt: Option<f64>,
+    xdf_defs: Option<&Definitions>,
+) -> Result<(), String> {
+    if !map_def.disable_arbitrary_input {
+        return Ok(());
+    }
+    let table = map_def.inline_lookup.as_ref().or_else(|| {
+        let lid = map_def.lookup_ref_id.as_deref()?;
+        xdf_defs.and_then(|d| {
+            d.lookup_tables
+                .iter()
+                .find(|t| t.id.eq_ignore_ascii_case(lid.trim()))
+        })
+    });
+    let Some(tbl) = table else {
+        return Err(format!(
+            "Map '{}' restricts arbitrary input but its lookup table is missing",
+            map_def.name
+        ));
+    };
+    let parsed_inputs: Vec<f64> = tbl
+        .entries
+        .iter()
+        .filter_map(|e| e.input.trim().parse::<f64>().ok().filter(|v| v.is_finite()))
+        .collect();
+    if parsed_inputs.is_empty() {
+        return Err(format!(
+            "Map '{}' restricts arbitrary input but lookup table '{}' has no numeric choices",
+            map_def.name, tbl.title
+        ));
+    }
+    let tol = 1e-4;
+    let matches_any = |v: f64| parsed_inputs.iter().any(|&cand| (cand - v).abs() <= tol);
+    if matches_any(raw_val) || scaled_opt.is_some_and(matches_any) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Value {} is rejected for lookup-only map '{}' (disable_arbitrary_input enforced)",
+            scaled_opt.unwrap_or(raw_val),
+            map_def.name
+        ))
+    }
+}
+
+fn decode_word_bits_u32(slice: &[u8], dtype: DType, endian: Endian) -> Result<u32, String> {
+    let sz = dtype.byte_size();
+    if slice.len() < sz {
+        return Err(format!(
+            "Bitmask RMW buffer too small: expected {sz} bytes, got {}",
+            slice.len()
+        ));
+    }
+    match (dtype, endian) {
+        (DType::U8 | DType::I8, _) => Ok(u32::from(slice[0])),
+        (DType::U16 | DType::I16, Endian::Big) => Ok(u32::from(u16::from_be_bytes([slice[0], slice[1]]))),
+        (DType::U16 | DType::I16, Endian::Little) => Ok(u32::from(u16::from_le_bytes([slice[0], slice[1]]))),
+        (DType::U32 | DType::I32, Endian::Big) => {
+            Ok(u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]))
+        }
+        (DType::U32 | DType::I32, Endian::Little) => {
+            Ok(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
+        }
+        (DType::F32, _) => Err("Bitmask read-modify-write is unsupported on floating-point cells".to_string()),
+    }
+}
+
+fn encode_word_bits_u32(bits: u32, dtype: DType, endian: Endian) -> Result<Vec<u8>, String> {
+    match (dtype, endian) {
+        (DType::U8 | DType::I8, _) => Ok(vec![bits as u8]),
+        (DType::U16 | DType::I16, Endian::Big) => Ok((bits as u16).to_be_bytes().to_vec()),
+        (DType::U16 | DType::I16, Endian::Little) => Ok((bits as u16).to_le_bytes().to_vec()),
+        (DType::U32 | DType::I32, Endian::Big) => Ok(bits.to_be_bytes().to_vec()),
+        (DType::U32 | DType::I32, Endian::Little) => Ok(bits.to_le_bytes().to_vec()),
+        (DType::F32, _) => Err("Bitmask read-modify-write is unsupported on floating-point cells".to_string()),
+    }
+}
+
+pub(crate) fn write_map_cell_deferred_hash(
+    mem: &mut MemoryMap,
+    off: usize,
+    raw: f64,
+    map_def: &MapDef,
+    boolean_flag_mode: bool,
+) -> Result<(usize, Vec<u8>, Vec<u8>), String> {
+    let eff_mask = if map_def.kind == MapKind::Flag {
+        Some(map_def.bit_mask.filter(|&m| m != 0).unwrap_or(1))
+    } else {
+        map_def.bit_mask.filter(|&m| m != 0)
+    };
+    let Some(mask) = eff_mask else {
+        return mem
+            .write_value_deferred_hash(off, raw, map_def.dtype, map_def.endian)
+            .map_err(|e| e.to_string());
+    };
+    let sz = map_def.dtype.byte_size();
+    let rom = mem.as_slice();
+    let end = off
+        .checked_add(sz)
+        .filter(|&e| e <= rom.len())
+        .ok_or_else(|| format!("Masked cell write at 0x{off:X} exceeds ROM bounds"))?;
+    let cur_bits = decode_word_bits_u32(&rom[off..end], map_def.dtype, map_def.endian)?;
+    let target_bits = if map_def.kind == MapKind::Flag {
+        let raw_int = raw.round() as i64 as u32;
+        let active = (raw_int & mask) != 0 || (boolean_flag_mode && raw.round() == 1.0);
+        if active {
+            mask
+        } else {
+            0
+        }
+    } else {
+        raw.round() as i64 as u32
+    };
+    let next_bits = (cur_bits & !mask) | (target_bits & mask);
+    let encoded = encode_word_bits_u32(next_bits, map_def.dtype, map_def.endian)?;
+    let (old_bytes, new_bytes) = mem
+        .write_slice_deferred_hash(off, &encoded)
+        .map_err(|e| e.to_string())?;
+    Ok((off, old_bytes, new_bytes))
+}
+
+pub(crate) fn revert_map_cell_deferred_hash(
+    mem: &mut MemoryMap,
+    off: usize,
+    orig_bytes: &[u8],
+    map_def: &MapDef,
+) -> Result<(Vec<u8>, Vec<u8>), String> {
+    let eff_mask = if map_def.kind == MapKind::Flag {
+        Some(map_def.bit_mask.filter(|&m| m != 0).unwrap_or(1))
+    } else {
+        map_def.bit_mask.filter(|&m| m != 0)
+    };
+    let Some(mask) = eff_mask else {
+        return mem
+            .write_slice_deferred_hash(off, orig_bytes)
+            .map_err(|e| e.to_string());
+    };
+    let sz = map_def.dtype.byte_size();
+    let rom = mem.as_slice();
+    let end = off
+        .checked_add(sz)
+        .filter(|&e| e <= rom.len())
+        .ok_or_else(|| format!("Masked cell revert at 0x{off:X} exceeds ROM bounds"))?;
+    let cur_bits = decode_word_bits_u32(&rom[off..end], map_def.dtype, map_def.endian)?;
+    let orig_bits = decode_word_bits_u32(orig_bytes, map_def.dtype, map_def.endian)?;
+    let next_bits = (cur_bits & !mask) | (orig_bits & mask);
+    let encoded = encode_word_bits_u32(next_bits, map_def.dtype, map_def.endian)?;
+    mem.write_slice_deferred_hash(off, &encoded)
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn sync_group_peer_maps(
+    auth_map: &MapDef,
+    xdf_defs: Option<&Definitions>,
+    workspace_maps: &[MapDef],
+) -> Vec<MapDef> {
+    let Some(defs) = xdf_defs else {
+        return Vec::new();
+    };
+    let Some(uid) = auth_map
+        .unique_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    else {
+        return Vec::new();
+    };
+    let peer_groups = kivi_defs::xdf::find_sync_group_peers(defs, uid);
+    if peer_groups.is_empty() {
+        return Vec::new();
+    }
+    let mut peer_ids: Vec<String> = Vec::new();
+    for (_gname, members) in peer_groups {
+        for m in members {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(uid) && !peer_ids.contains(&trimmed.to_string()) {
+                peer_ids.push(trimmed.to_string());
             }
         }
     }
-    Ok(caller_map.clone())
+    let mut peers = Vec::new();
+    for peer in workspace_maps {
+        if peer.id == auth_map.id
+            || peer.read_only
+            || peer.rows != auth_map.rows
+            || peer.cols != auth_map.cols
+        {
+            continue;
+        }
+        let matches = peer.unique_id.as_deref().map(str::trim).is_some_and(|pu| {
+            peer_ids.iter().any(|pid| pid.eq_ignore_ascii_case(pu))
+        }) || peer_ids.iter().any(|pid| pid == &peer.id);
+        if matches {
+            peers.push(peer.clone());
+        }
+    }
+    peers
 }
 
 pub(crate) fn rollback_mem_patches(mem: &mut MemoryMap, patches: &[BytePatch]) {

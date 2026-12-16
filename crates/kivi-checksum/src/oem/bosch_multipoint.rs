@@ -480,6 +480,9 @@ fn repair_records_multipass(
                 build_report_min(&out, &tracked, 0, 1)
             }
             .ok_or_else(|| "multipoint post-repair verification returned empty report".to_string())?;
+            if !rep.all_ok {
+                return Err("multipoint post-repair verification reported unresolved stale block(s)".to_string());
+            }
             return Ok((out, rep));
         }
     }

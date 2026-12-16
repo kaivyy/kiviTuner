@@ -27,7 +27,7 @@ pub use drivers::{
     auto_connect_flash_transport_inner, list_flash_devices_inner, list_j2534_drivers_inner,
     list_hardware_verification_matrix_inner, list_serial_ports_inner,
 };
-pub(crate) use ops::flash_ecu_prepared_inner_with_progress;
+pub(crate) use ops::flash_ecu_prepared_guarded_with_progress;
 pub use ops::{
     clear_bus_flight_log_inner, clear_flash_recovery_journal_inner,
     confirm_flash_extended_policy_inner, confirm_flash_safety_and_policy_inner,
@@ -190,6 +190,7 @@ pub fn dump_ecu_uds23(
     state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<UdsDumpPayload, String> {
+    let _flash_guard = state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
     dump_ecu_uds23_inner(address, length, block_size, &state)
 }
@@ -202,6 +203,7 @@ pub fn dump_ecu(
     state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<DumpResultPayload, String> {
+    let _flash_guard = state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
     dump_ecu_inner(address, length, block_size, &state)
 }
@@ -214,8 +216,17 @@ pub fn flash_ecu(
     state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<FlashResultPayload, String> {
+    let flash_guard = state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
-    flash_ecu_inner(address, &image, block_size, &state)
+    let (res, _) = flash_ecu_prepared_guarded_with_progress(
+        address,
+        &image,
+        block_size,
+        &state,
+        flash_guard,
+        |_, _, _, _| {},
+    )?;
+    Ok(res)
 }
 
 

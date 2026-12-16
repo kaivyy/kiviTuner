@@ -79,9 +79,10 @@ fn parses_inline_table_lookup_flag_endian_and_exports_directives() {
     assert!(exported.contains("<INCLUDEOVERRIDE "), "export must preserve <INCLUDEOVERRIDE>");
     assert!(exported.contains("<MERGE file=\"stock_base.xdf\""), "export must preserve <MERGE>");
     assert!(exported.contains("<description>Transfer</description>"), "export must preserve function description");
-    assert!(exported.contains("offset=\"4096\""), "export must preserve BASEOFFSET");
+    assert!(exported.contains("<BASEOFFSET offset=\"0\" subtract=\"0\""), "export must normalize BASEOFFSET to prevent double-shifting");
 
     let reparsed = parse_xdf_full(&exported).expect("reparse exported");
+    assert_eq!(reparsed.constants[0].address, defs.constants[0].address);
     assert_eq!(reparsed.includes.len(), 1);
     assert_eq!(reparsed.include_overrides.len(), 1);
     assert_eq!(reparsed.merges.len(), 1);

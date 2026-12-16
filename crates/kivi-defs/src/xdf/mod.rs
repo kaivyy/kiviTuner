@@ -6,7 +6,7 @@ mod legacy_v111;
 mod merge;
 mod parser;
 mod parser_end;
-mod types;
+pub(crate) mod types;
 
 pub use finalize::{definitions_to_workspace_maps, maps_to_definitions};
 pub use hydrate::{hydrate_definitions_axes_from_rom, hydrate_maps_axes_from_rom};

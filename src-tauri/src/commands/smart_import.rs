@@ -325,7 +325,8 @@ fn resolve_input_bytes(file: &SmartImportFileInput) -> Result<Vec<u8>, String> {
         return Ok(raw.clone());
     }
     if let Some(ref p) = file.path {
-        return read_bounded_file_bytes(p, MAX_FILE_READ_BYTES);
+        let safe = super::validate_safe_user_read_path(p, None)?;
+        return read_bounded_file_bytes(&safe.to_string_lossy(), MAX_FILE_READ_BYTES);
     }
     Err(format!(
         "No bytes or readable file path supplied for '{}'",
@@ -603,10 +604,10 @@ pub async fn import_files_batch_smart_inner(
             }
             SmartFileCategory::Definition => {
                 let (rom_snap, rom_sha_snap, base_opt) = {
-                    let snap = state.shared_rom_snapshot().ok().map(|(bytes, _)| bytes);
+                    let _docs = lock_or_err(&state.documents, "documents")?;
                     let g = lock_or_err(&state.memory, "memory")?;
                     (
-                        snap,
+                        g.as_ref().map(|m| std::sync::Arc::<[u8]>::from(m.as_slice())),
                         g.as_ref().map(|m| m.hashes().sha256.clone()),
                         item.input
                             .base_address
@@ -886,24 +887,31 @@ pub async fn import_files_batch_smart_inner(
                             }
                             SmartFileKind::A2l => {
                                 let text = decode_utf8_or_latin1(&item.bytes);
-                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                                xdf_details = None;
-                                import_a2l_definitions_inner(&text, base_opt, true, state).map(|_| ())
+                                import_a2l_definitions_inner(&text, base_opt, true, state).map(|_| {
+                                    if let Ok(mut g) = lock_or_err(&state.xdf_definitions, "xdf_definitions") {
+                                        *g = None;
+                                    }
+                                    xdf_details = None;
+                                })
                             }
                             SmartFileKind::Damos => {
                                 let text = decode_utf8_or_latin1(&item.bytes);
-                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                                xdf_details = None;
-                                import_damos_definitions_inner(&text, base_opt, true, state).map(|_| ())
+                                import_damos_definitions_inner(&text, base_opt, true, state).map(|_| {
+                                    if let Ok(mut g) = lock_or_err(&state.xdf_definitions, "xdf_definitions") {
+                                        *g = None;
+                                    }
+                                    xdf_details = None;
+                                })
                             }
                             SmartFileKind::KpPack => {
-                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                                xdf_details = None;
-                                parse_kp_file_inner(&item.bytes, true, state).map(|_| ())
+                                parse_kp_file_inner(&item.bytes, true, state).map(|_| {
+                                    if let Ok(mut g) = lock_or_err(&state.xdf_definitions, "xdf_definitions") {
+                                        *g = None;
+                                    }
+                                    xdf_details = None;
+                                })
                             }
                             SmartFileKind::EcuXml => {
-                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                                xdf_details = None;
                                 let outcome = if let Some(ref p) = item.input.path {
                                     parse_ecu_xml_from_path_inner(std::path::Path::new(p), true, state)
                                 } else {
@@ -912,6 +920,10 @@ pub async fn import_files_batch_smart_inner(
                                 };
                                 match outcome {
                                     Ok(summary) => {
+                                        if let Ok(mut g) = lock_or_err(&state.xdf_definitions, "xdf_definitions") {
+                                            *g = None;
+                                        }
+                                        xdf_details = None;
                                         warnings.extend(summary.warnings.into_iter().map(|w| {
                                             format!("{}: {w}", item.input.file_name)
                                         }));
@@ -922,9 +934,12 @@ pub async fn import_files_batch_smart_inner(
                             }
                             SmartFileKind::EcuIni => {
                                 let text = decode_utf8_or_latin1(&item.bytes);
-                                *lock_or_err(&state.xdf_definitions, "xdf_definitions")? = None;
-                                xdf_details = None;
-                                parse_ecu_ini_inner(&text, &[], true, state).map(|_| ())
+                                parse_ecu_ini_inner(&text, &[], true, state).map(|_| {
+                                    if let Ok(mut g) = lock_or_err(&state.xdf_definitions, "xdf_definitions") {
+                                        *g = None;
+                                    }
+                                    xdf_details = None;
+                                })
                             }
                             SmartFileKind::KiviDefinitionJson => {
                                 let text = decode_utf8_or_latin1(&item.bytes);
@@ -1086,9 +1101,13 @@ pub async fn import_files_batch_smart_inner(
 #[tauri::command]
 pub async fn import_files_batch_smart_cmd(
     files: Vec<SmartImportFileInput>,
+    expected_doc_id: Option<String>,
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> Result<SmartBatchImportOutcome, String> {
+    if let Some(ref exp_doc) = expected_doc_id {
+        super::window_io::with_expected_doc_guard(&state, Some(exp_doc.as_str()), || Ok(()))?;
+    }
     import_files_batch_smart_inner(&files, Some(app), &state).await
 }
 
@@ -1284,7 +1303,8 @@ pub fn port_definitions_across_roms_inner(
                 is_active: false,
             }
         } else if let Some(ref tp) = req.target_rom_path {
-            let raw = read_bounded_file_bytes(tp, MAX_FILE_READ_BYTES)?;
+            let safe = super::validate_safe_user_read_path(tp, None)?;
+            let raw = read_bounded_file_bytes(&safe.to_string_lossy(), MAX_FILE_READ_BYTES)?;
             let mem = ingest_binary(&raw).map_err(|e| e.to_string())?;
             TargetLockInfo {
                 sha256: mem.hashes().sha256.clone(),

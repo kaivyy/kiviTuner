@@ -7,6 +7,6 @@ license.workspace = true
 [dependencies]
 kivi-core = { path = "../kivi-core" }
 kivi-defs = { path = "../kivi-defs" }
-quick-xml = "0.37"
+quick-xml = "0.42"
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "2.0"

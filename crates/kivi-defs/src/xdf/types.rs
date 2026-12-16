@@ -95,7 +95,7 @@ pub(super) fn build_literal_axis_labels(labels: &[(usize, String)], len: usize) 
         return Vec::new();
     }
     let max_idx = labels.iter().map(|(idx, _)| *idx).max().unwrap_or(0);
-    let target_len = len.max(max_idx + 1).min(MAX_AXIS_POINTS);
+    let target_len = len.max(max_idx.saturating_add(1)).min(MAX_AXIS_POINTS);
     let mut out = vec![String::new(); target_len];
     for (idx, val) in labels {
         if *idx < target_len {
@@ -112,20 +112,30 @@ pub(super) fn build_literal_axis_labels(labels: &[(usize, String)], len: usize) 
     }
 }
 
+pub(crate) fn push_xml_general_ref(dst: &mut String, e: &quick_xml::events::BytesRef<'_>) {
+    if let Ok(Some(ch)) = e.resolve_char_ref() {
+        dst.push(ch);
+    } else if let Some(ent) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
+        dst.push_str(ent);
+    } else {
+        dst.push('&');
+        dst.push_str(e.as_ref());
+        dst.push(';');
+    }
+}
+
 pub(super) fn read_base_offset(e: &quick_xml::events::BytesStart) -> (i64, i64, bool) {
     let mut offset = 0i64;
     let mut subtract = 0i64;
     let mut has_offset_attr = false;
     for attr in e.attributes().flatten() {
-        let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"OFFSET" => {
-                offset = parse_int(&val).unwrap_or(0);
-                has_offset_attr = true;
-            }
-            b"SUBTRACT" => subtract = parse_int(&val).unwrap_or(0),
-            _ => {}
+        let key = attr.key.into_inner();
+        let val = attr.value.as_ref();
+        if key.eq_ignore_ascii_case("OFFSET") {
+            offset = parse_int(val).unwrap_or(0);
+            has_offset_attr = true;
+        } else if key.eq_ignore_ascii_case("SUBTRACT") {
+            subtract = parse_int(val).unwrap_or(0);
         }
     }
     (offset, subtract, has_offset_attr)

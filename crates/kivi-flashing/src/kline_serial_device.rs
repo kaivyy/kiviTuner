@@ -247,14 +247,22 @@ impl Device for RawKLineDevice {
         while Instant::now() < echo_deadline && raw.len() < msg.data.len() {
             match port.read(&mut tmp) {
                 Ok(n) if n > 0 => raw.extend_from_slice(&tmp[..n]),
-                Ok(_) => break,
+                Ok(_) => std::thread::sleep(Duration::from_millis(2)),
                 Err(ref e)
                     if e.kind() == std::io::ErrorKind::TimedOut
-                        || e.kind() == std::io::ErrorKind::WouldBlock => {}
+                        || e.kind() == std::io::ErrorKind::WouldBlock =>
+                {
+                    std::thread::sleep(Duration::from_millis(2));
+                }
                 Err(e) => {
                     return Err(DeviceError::Transport(format!("K-Line echo read error: {e}")));
                 }
             }
+        }
+        if !raw.is_empty() && raw.len() < msg.data.len() && msg.data.starts_with(&raw) {
+            return Err(DeviceError::Transport(
+                "Incomplete K-Line TX echo timed out on single-wire bus".to_string(),
+            ));
         }
         let trailing = strip_kline_tx_echo(&raw, &msg.data);
         if !trailing.is_empty() {

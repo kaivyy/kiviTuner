@@ -61,13 +61,20 @@ pub fn load_bin_raw(
         .get("x-doc-path")
         .and_then(|v| v.to_str().ok())
         .map(ToString::to_string);
+    let expected_doc_id = request
+        .headers()
+        .get("x-expected-doc-id")
+        .and_then(|v| v.to_str().ok())
+        .map(ToString::to_string);
     let bytes = match request.body() {
         tauri::ipc::InvokeBody::Raw(data) => data.as_slice(),
         tauri::ipc::InvokeBody::Json(_) => {
             return Err("load_bin_raw expects raw binary body".to_string())
         }
     };
-    load_bin_data_with_meta(bytes, label.as_deref(), file_path.as_deref(), &state)
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        load_bin_data_with_meta(bytes, label.as_deref(), file_path.as_deref(), &state)
+    })
 }
 
 #[tauri::command]
@@ -112,16 +119,18 @@ pub fn open_rom_document_file(
     path: String,
     state: State<'_, AppState>,
 ) -> Result<RomSessionSummary, String> {
-    let data = super::read_bounded_file_bytes(&path, crate::commands::MAX_FILE_READ_BYTES)?;
+    let safe_path = super::validate_safe_user_read_path(&path, None)?;
+    let safe_str = safe_path.to_string_lossy().into_owned();
+    let data = super::read_bounded_file_bytes(&safe_str, crate::commands::MAX_FILE_READ_BYTES)?;
     let inferred_label = label.or_else(|| {
-        std::path::Path::new(&path)
+        safe_path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
     });
     open_rom_document_bytes_inner(
         doc_id.as_deref(),
         inferred_label.as_deref(),
-        Some(&path),
+        Some(&safe_str),
         &data,
         &state,
     )
@@ -158,8 +167,14 @@ pub fn get_rom_session_summary(state: State<'_, AppState>) -> Result<RomSessionS
 }
 
 #[tauri::command]
-pub fn sync_workspace_maps(maps: Vec<MapDef>, state: State<'_, AppState>) -> Result<usize, String> {
-    sync_workspace_maps_inner(maps, &state)
+pub fn sync_workspace_maps(
+    maps: Vec<MapDef>,
+    expected_doc_id: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        sync_workspace_maps_inner(maps, &state)
+    })
 }
 
 #[tauri::command]
@@ -178,14 +193,17 @@ pub fn save_bin_file(
     path: String,
     fix_keihin: Option<bool>,
     create_backup: Option<bool>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<BinaryHashes, String> {
-    save_bin_file_inner(
-        &path,
-        fix_keihin.unwrap_or(false),
-        create_backup.unwrap_or(false),
-        &state,
-    )
+    with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        save_bin_file_inner(
+            &path,
+            fix_keihin.unwrap_or(false),
+            create_backup.unwrap_or(false),
+            &state,
+        )
+    })
 }
 
 #[tauri::command]

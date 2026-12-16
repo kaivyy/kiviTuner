@@ -513,6 +513,9 @@ pub fn verify_custom_checksum_plugin(
     rom: &[u8],
     plugin: &CustomChecksumPlugin,
 ) -> Result<CustomChecksumReport, String> {
+    if plugin.blocks.is_empty() {
+        return Err("Custom checksum plugin defines zero blocks".to_string());
+    }
     check_rom_size(rom, plugin)?;
     let mut results = Vec::with_capacity(plugin.blocks.len());
     let mut all_valid = true;
@@ -544,20 +547,26 @@ pub fn verify_custom_checksum_plugin(
     })
 }
 
-/// Repairs every checksum block defined in `plugin` inside `rom` and re-verifies.
+/// Repairs every checksum block defined in `plugin` into a staged buffer and only commits to
+/// `rom` if every block converges to valid (no partial in-place corruption on error).
 pub fn repair_custom_checksum_plugin(
     rom: &mut [u8],
     plugin: &CustomChecksumPlugin,
 ) -> Result<CustomChecksumReport, String> {
+    if plugin.blocks.is_empty() {
+        return Err("Custom checksum plugin defines zero blocks".to_string());
+    }
     check_rom_size(rom, plugin)?;
+    let mut staged = rom.to_vec();
     for _pass in 0..2 {
         for blk in &plugin.blocks {
             validate_block_spec(blk)?;
-            let computed = compute_block_value(rom, blk)?;
-            write_stored_word(rom, blk, computed)?;
+            let computed = compute_block_value(&staged, blk)?;
+            write_stored_word(&mut staged, blk, computed)?;
         }
-        let report = verify_custom_checksum_plugin(rom, plugin)?;
+        let report = verify_custom_checksum_plugin(&staged, plugin)?;
         if report.all_valid {
+            rom.copy_from_slice(&staged);
             return Ok(report);
         }
     }

@@ -1,16 +1,17 @@
 use super::types::{CellWriteInput, CoupledSlaveInput, PatchCommitOutcome};
 use crate::commands::rom::{
     byte_ranges_overlap, collect_axis_byte_ranges, collect_map_cell_ranges_for_overlap,
-    extract_matrix_from_mem_with_context, extract_matrix_with_status_from_mem_with_context,
+    evaluate_axis_point_with_context, extract_unrounded_matrix_from_mem_with_context,
+    extract_unrounded_matrix_with_status_from_mem_with_context, invert_axis_point_with_context,
     plan_cell_write_with_context, resolve_authoritative_map_for_mutation, rollback_mem_patches,
-    xdf_base_offset,
+    write_map_cell_deferred_hash, xdf_base_offset,
 };
 use crate::commands::AppState;
+use kivi_core::types::DType;
 use kivi_core::undo_history::BytePatch;
-use kivi_defs::expr::{evaluate_scaling, invert_scaling_for_dtype_strict};
 use kivi_defs::model::{
     checked_axis_element_byte_offset, checked_cell_byte_offset, AxisDef, AxisProvenance,
-    AxisSource, MapDef,
+    AxisSource, MapDef, MapKind,
 };
 use kivi_defs::twin_maps::{apply_synchronized_edit, MapCouplingMode};
 use kivi_defs::xdf::hydrate_maps_axes_from_rom;
@@ -217,28 +218,64 @@ pub fn patch_map_axis_and_resample_inner(
     }
 
     let mut old_breakpoints = Vec::with_capacity(axis.length);
+    let mut actual_new_breakpoints = Vec::with_capacity(axis.length);
     let mut axis_writes = Vec::with_capacity(axis.length);
     for (idx, (&new_bp, &(off, _))) in new_breakpoints.iter().zip(axis_ranges.iter()).enumerate() {
         let raw_old = mem
             .read_value(off, axis.dtype, axis.endian)
             .map_err(|e| e.to_string())?;
-        let scaled_old =
-            evaluate_scaling(&axis.scaling.equation, raw_old).map_err(|e| e.to_string())?;
+        let scaled_old = evaluate_axis_point_with_context(
+            axis,
+            mem,
+            &maps_guard,
+            idx,
+            off,
+            base_offset,
+            raw_old,
+        )?;
         old_breakpoints.push(scaled_old);
-        let raw_new = invert_scaling_for_dtype_strict(&axis.scaling.equation, new_bp, axis.dtype, None)
-            .map_err(|e| e.to_string())?;
-        axis_writes.push((off, raw_new));
-        let _ = idx;
+        let raw_new = invert_axis_point_with_context(
+            axis,
+            mem,
+            &maps_guard,
+            idx,
+            off,
+            base_offset,
+            new_bp,
+        )?;
+        let quantized_raw = match axis.dtype {
+            DType::F32 => {
+                let f = raw_new as f32;
+                if !f.is_finite() {
+                    return Err(format!(
+                        "Axis breakpoint[{idx}] raw value {raw_new} overflows IEEE-754 f32"
+                    ));
+                }
+                f as f64
+            }
+            _ => raw_new.round(),
+        };
+        let actual_bp = evaluate_axis_point_with_context(
+            axis,
+            mem,
+            &maps_guard,
+            idx,
+            off,
+            base_offset,
+            quantized_raw,
+        )?;
+        actual_new_breakpoints.push(actual_bp);
+        axis_writes.push((off, quantized_raw));
     }
 
     let mut z_writes: Vec<(usize, f64)> = Vec::new();
     if resample_z {
-        if new_breakpoints.len() >= 2 {
-            let strictly_asc = new_breakpoints.windows(2).all(|w| w[1] > w[0]);
-            let strictly_desc = new_breakpoints.windows(2).all(|w| w[1] < w[0]);
+        if actual_new_breakpoints.len() >= 2 {
+            let strictly_asc = actual_new_breakpoints.windows(2).all(|w| w[1] > w[0]);
+            let strictly_desc = actual_new_breakpoints.windows(2).all(|w| w[1] < w[0]);
             if !strictly_asc && !strictly_desc {
                 return Err(
-                    "New axis breakpoints must be strictly monotonic when resampling Z values"
+                    "New axis breakpoints must be strictly monotonic after hardware quantization when resampling Z values"
                         .to_string(),
                 );
             }
@@ -271,7 +308,7 @@ pub fn patch_map_axis_and_resample_inner(
             );
         }
 
-        let status = extract_matrix_with_status_from_mem_with_context(
+        let status = extract_unrounded_matrix_with_status_from_mem_with_context(
             &auth_map,
             mem,
             &maps_guard,
@@ -292,12 +329,14 @@ pub fn patch_map_axis_and_resample_inner(
         let mut resampled_z = cur_z.clone();
         if is_x {
             for (r, row_vals) in cur_z.iter().enumerate() {
-                resampled_z[r] = resample_1d_monotonic(&old_breakpoints, row_vals, new_breakpoints)?;
+                resampled_z[r] =
+                    resample_1d_monotonic(&old_breakpoints, row_vals, &actual_new_breakpoints)?;
             }
         } else {
             for c in 0..auth_map.cols {
                 let col_vals: Vec<f64> = (0..auth_map.rows).map(|r| cur_z[r][c]).collect();
-                let next_col = resample_1d_monotonic(&old_breakpoints, &col_vals, new_breakpoints)?;
+                let next_col =
+                    resample_1d_monotonic(&old_breakpoints, &col_vals, &actual_new_breakpoints)?;
                 for (r, val) in next_col.into_iter().enumerate() {
                     resampled_z[r][c] = val;
                 }
@@ -445,10 +484,20 @@ pub fn patch_coupled_map_cells_inner(
         }
     }
 
-    let master_before = extract_matrix_from_mem_with_context(&auth_master, mem, &maps_guard, base_offset)?;
+    let master_before = extract_unrounded_matrix_from_mem_with_context(
+        &auth_master,
+        mem,
+        &maps_guard,
+        base_offset,
+    )?;
     let mut slave_matrices = Vec::with_capacity(auth_slaves.len());
     for auth_slave in &auth_slaves {
-        slave_matrices.push(extract_matrix_from_mem_with_context(auth_slave, mem, &maps_guard, base_offset)?);
+        slave_matrices.push(extract_unrounded_matrix_from_mem_with_context(
+            auth_slave,
+            mem,
+            &maps_guard,
+            base_offset,
+        )?);
     }
 
     let mut master_work = master_before;
@@ -486,38 +535,59 @@ pub fn patch_coupled_map_cells_inner(
         }
     }
 
-    let mut planned: Vec<(usize, f64, kivi_core::types::DType, kivi_core::types::Endian)> =
+    let mut planned: Vec<(usize, f64, &MapDef)> =
         Vec::with_capacity(edits.len() * (1 + auth_slaves.len()));
 
-    let plan_map_writes = |map_def: &MapDef,
-                           matrix: &[Vec<f64>],
-                           planned: &mut Vec<(usize, f64, kivi_core::types::DType, kivi_core::types::Endian)>|
-     -> Result<(), String> {
-        for &(r, c) in &touched_coords {
+    fn push_map_writes<'b>(
+        map_def: &'b MapDef,
+        matrix: &[Vec<f64>],
+        touched_coords: &[(usize, usize)],
+        mem: &kivi_core::memory_map::MemoryMap,
+        all_maps: &[MapDef],
+        base_offset: i64,
+        planned: &mut Vec<(usize, f64, &'b MapDef)>,
+    ) -> Result<(), String> {
+        for &(r, c) in touched_coords {
             let (off, raw) = plan_cell_write_with_context(
                 map_def,
                 mem,
-                &maps_guard,
+                all_maps,
                 base_offset,
                 r,
                 c,
                 matrix[r][c],
             )?;
-            planned.push((off, raw, map_def.dtype, map_def.endian));
+            planned.push((off, raw, map_def));
         }
         Ok(())
-    };
+    }
 
-    plan_map_writes(&auth_master, &master_work, &mut planned)?;
+    push_map_writes(
+        &auth_master,
+        &master_work,
+        &touched_coords,
+        mem,
+        &maps_guard,
+        base_offset,
+        &mut planned,
+    )?;
     for (idx, auth_slave) in auth_slaves.iter().enumerate() {
-        plan_map_writes(auth_slave, &slave_matrices[idx], &mut planned)?;
+        push_map_writes(
+            auth_slave,
+            &slave_matrices[idx],
+            &touched_coords,
+            mem,
+            &maps_guard,
+            base_offset,
+            &mut planned,
+        )?;
     }
 
     let applied_cells = planned.len();
     let mut patches = Vec::new();
     let mut changed_bytes = 0usize;
-    for (off, raw, dtype, endian) in planned {
-        match mem.write_value_deferred_hash(off, raw, dtype, endian) {
+    for (off, raw, target_def) in planned {
+        match write_map_cell_deferred_hash(mem, off, raw, target_def, true) {
             Ok((written_off, old_bytes, new_bytes)) => {
                 if old_bytes != new_bytes {
                     changed_bytes += new_bytes.len();
@@ -530,7 +600,7 @@ pub fn patch_coupled_map_cells_inner(
             }
             Err(e) => {
                 rollback_mem_patches(mem, &patches);
-                return Err(e.to_string());
+                return Err(e);
             }
         }
     }
@@ -593,7 +663,12 @@ pub fn copy_map_cells_from_document_checked_inner(
         let active_mem = mem_guard
             .as_ref()
             .ok_or_else(|| "Active document has no loaded binary".to_string())?;
-        extract_matrix_from_mem_with_context(source_map, active_mem, &maps_guard, base_offset)?
+        extract_unrounded_matrix_from_mem_with_context(
+            source_map,
+            active_mem,
+            &maps_guard,
+            base_offset,
+        )?
     } else {
         let entry = docs_guard
             .docs
@@ -615,7 +690,7 @@ pub fn copy_map_cells_from_document_checked_inner(
                 }
             })
             .unwrap_or(0);
-        extract_matrix_from_mem_with_context(source_map, src_mem, &entry.maps, src_base)?
+        extract_unrounded_matrix_from_mem_with_context(source_map, src_mem, &entry.maps, src_base)?
     };
 
     let target_mem = mem_guard
@@ -657,8 +732,21 @@ pub fn copy_map_cells_from_document_checked_inner(
         }
     }
 
+    let is_flag_transfer = auth_target.kind == MapKind::Flag || source_map.kind == MapKind::Flag;
+    let src_flag_mask = source_map.bit_mask.filter(|&m| m != 0).unwrap_or(1);
+    let target_flag_mask = auth_target.bit_mask.filter(|&m| m != 0).unwrap_or(1);
     let mut planned: Vec<(usize, f64)> = Vec::with_capacity(coords.len());
     for &(r, c) in &coords {
+        let copied_val = if is_flag_transfer && source_map.kind == MapKind::Flag {
+            let src_bits = source_matrix[r][c].round() as i64 as u32;
+            if (src_bits & src_flag_mask) != 0 {
+                f64::from(target_flag_mask)
+            } else {
+                0.0
+            }
+        } else {
+            source_matrix[r][c]
+        };
         planned.push(plan_cell_write_with_context(
             &auth_target,
             target_mem,
@@ -666,14 +754,14 @@ pub fn copy_map_cells_from_document_checked_inner(
             base_offset,
             r,
             c,
-            source_matrix[r][c],
+            copied_val,
         )?);
     }
 
     let mut patches = Vec::new();
     let mut changed_bytes = 0usize;
     for &(off, raw) in &planned {
-        match target_mem.write_value_deferred_hash(off, raw, auth_target.dtype, auth_target.endian) {
+        match write_map_cell_deferred_hash(target_mem, off, raw, &auth_target, !is_flag_transfer) {
             Ok((written_off, old_b, new_b)) => {
                 if old_b != new_b {
                     changed_bytes += new_b.len();
@@ -686,7 +774,7 @@ pub fn copy_map_cells_from_document_checked_inner(
             }
             Err(e) => {
                 rollback_mem_patches(target_mem, &patches);
-                return Err(e.to_string());
+                return Err(e);
             }
         }
     }

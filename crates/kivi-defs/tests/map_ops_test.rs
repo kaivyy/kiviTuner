@@ -205,9 +205,9 @@ fn factor_offset_solvers_cover_linear_reciprocal_and_swapped_inputs() {
 fn coons_patch_all_four_sides_preserves_curved_boundary_edges() {
     // Surface f(r, c) = 10 * sin(r) + 2 * c: additive in r and c -> H + V - B reproduces it closely!
     let mut grid = vec![vec![0.0; 6]; 6];
-    for r in 0..6 {
-        for c in 0..6 {
-            grid[r][c] = 10.0 * (r as f64 * 0.5).sin() + 2.0 * c as f64;
+    for (r, row) in grid.iter_mut().enumerate() {
+        for (c, cell) in row.iter_mut().enumerate() {
+            *cell = 10.0 * (r as f64 * 0.5).sin() + 2.0 * c as f64;
         }
     }
     let expected_2_2 = grid[2][2];

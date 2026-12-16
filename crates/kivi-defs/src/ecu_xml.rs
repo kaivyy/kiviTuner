@@ -10,12 +10,31 @@ use quick_xml::Reader;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
+const MAX_ECU_XML_DEPTH: usize = 64;
+const MAX_DQ250_AXIS_POINTS: usize = 4096;
+const MAX_ECU_XML_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_ECU_XML_SCAN_FILES: usize = 256;
+
 #[derive(Debug, Clone)]
 struct XmlNode {
     name: String,
     attrs: BTreeMap<String, String>,
     text: String,
     children: Vec<XmlNode>,
+}
+
+impl Drop for XmlNode {
+    fn drop(&mut self) {
+        if self.children.is_empty() {
+            return;
+        }
+        let mut stack = std::mem::take(&mut self.children);
+        while let Some(mut node) = stack.pop() {
+            if !node.children.is_empty() {
+                stack.append(&mut node.children);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,7 +46,6 @@ pub struct EcuXmlImportResult {
 
 fn parse_xml_tree(xml: &str) -> Result<Vec<XmlNode>, String> {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
     let mut stack: Vec<XmlNode> = Vec::new();
     let mut roots: Vec<XmlNode> = Vec::new();
     let mut buf = Vec::new();
@@ -35,11 +53,16 @@ fn parse_xml_tree(xml: &str) -> Result<Vec<XmlNode>, String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                if stack.len() >= MAX_ECU_XML_DEPTH {
+                    return Err(format!(
+                        "ECU XML nesting depth exceeds safe limit ({MAX_ECU_XML_DEPTH})"
+                    ));
+                }
+                let name = e.name().into_inner().to_string();
                 let mut attrs = BTreeMap::new();
                 for a in e.attributes().flatten() {
-                    let k = String::from_utf8_lossy(a.key.as_ref()).to_string();
-                    let v = a.unescape_value().map(|s| s.into_owned()).unwrap_or_default();
+                    let k = a.key.into_inner().to_string();
+                    let v = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|s| s.into_owned()).unwrap_or_default();
                     attrs.insert(k, v);
                 }
                 stack.push(XmlNode {
@@ -50,11 +73,11 @@ fn parse_xml_tree(xml: &str) -> Result<Vec<XmlNode>, String> {
                 });
             }
             Ok(Event::Empty(e)) => {
-                let name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                let name = e.name().into_inner().to_string();
                 let mut attrs = BTreeMap::new();
                 for a in e.attributes().flatten() {
-                    let k = String::from_utf8_lossy(a.key.as_ref()).to_string();
-                    let v = a.unescape_value().map(|s| s.into_owned()).unwrap_or_default();
+                    let k = a.key.into_inner().to_string();
+                    let v = a.normalized_value(quick_xml::XmlVersion::Implicit1_0).map(|s| s.into_owned()).unwrap_or_default();
                     attrs.insert(k, v);
                 }
                 let node = XmlNode {
@@ -70,16 +93,18 @@ fn parse_xml_tree(xml: &str) -> Result<Vec<XmlNode>, String> {
                 }
             }
             Ok(Event::Text(e)) => {
-                let t = e.unescape().map(|s| s.into_owned()).unwrap_or_default();
                 if let Some(top) = stack.last_mut() {
-                    if !top.text.is_empty() && !t.is_empty() {
-                        top.text.push(' ');
-                    }
-                    top.text.push_str(t.trim());
+                    top.text.push_str(e.as_ref());
+                }
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Some(top) = stack.last_mut() {
+                    crate::xdf::types::push_xml_general_ref(&mut top.text, &e);
                 }
             }
             Ok(Event::End(_)) => {
-                if let Some(done) = stack.pop() {
+                if let Some(mut done) = stack.pop() {
+                    done.text = done.text.trim().to_string();
                     if let Some(parent) = stack.last_mut() {
                         parent.children.push(done);
                     } else {
@@ -254,12 +279,15 @@ fn extract_scaling_from<'a>(
     (Scaling::default(), None)
 }
 
-fn collect_roms(node: &XmlNode, out: &mut Vec<XmlNode>) {
-    if node.name == "rom" {
-        out.push(node.clone());
-    } else {
-        for ch in &node.children {
-            collect_roms(ch, out);
+fn collect_roms(root: &XmlNode, out: &mut Vec<XmlNode>) {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if node.name == "rom" {
+            out.push(node.clone());
+        } else if depth < MAX_ECU_XML_DEPTH {
+            for ch in node.children.iter().rev() {
+                stack.push((ch, depth + 1));
+            }
         }
     }
 }
@@ -380,10 +408,13 @@ fn select_target_rom(rom_nodes: &[XmlNode], rom_bytes: Option<&[u8]>) -> (XmlNod
     (chosen, None)
 }
 
-fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
+fn merge_table_nodes_depth(base: &XmlNode, over: &XmlNode, depth: usize) -> XmlNode {
     let mut merged = base.clone();
     for (k, v) in &over.attrs {
         merged.attrs.insert(k.clone(), v.clone());
+    }
+    if depth >= MAX_ECU_XML_DEPTH {
+        return merged;
     }
     for ov_ch in &over.children {
         if ov_ch.name == "table" {
@@ -402,7 +433,7 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
                     _ => false,
                 }
             }) {
-                let m = merge_table_nodes(&merged.children[pos], ov_ch);
+                let m = merge_table_nodes_depth(&merged.children[pos], ov_ch, depth + 1);
                 merged.children[pos] = m;
             } else {
                 merged.children.push(ov_ch.clone());
@@ -418,12 +449,21 @@ fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
     merged
 }
 
-fn find_nodes<'a>(node: &'a XmlNode, tag: &str, out: &mut Vec<&'a XmlNode>) {
-    if node.name == tag {
-        out.push(node);
-    }
-    for ch in &node.children {
-        find_nodes(ch, tag, out);
+fn merge_table_nodes(base: &XmlNode, over: &XmlNode) -> XmlNode {
+    merge_table_nodes_depth(base, over, 0)
+}
+
+fn find_nodes<'a>(root: &'a XmlNode, tag: &str, out: &mut Vec<&'a XmlNode>) {
+    let mut stack = vec![(root, 0usize)];
+    while let Some((node, depth)) = stack.pop() {
+        if node.name == tag {
+            out.push(node);
+        }
+        if depth < MAX_ECU_XML_DEPTH {
+            for ch in node.children.iter().rev() {
+                stack.push((ch, depth + 1));
+            }
+        }
     }
 }
 
@@ -496,7 +536,9 @@ fn parse_dq250_ecu_struct_xml(roots: &[XmlNode]) -> Result<EcuXmlImportResult, S
             let Some(ax) = mnode.children.iter().find(|c| c.name == tag) else {
                 return (None, None);
             };
-            let count = parse_dec_size(ax.attrs.get("count").map(String::as_str)).unwrap_or(1);
+            let count = parse_dec_size(ax.attrs.get("count").map(String::as_str))
+                .unwrap_or(1)
+                .min(MAX_DQ250_AXIS_POINTS);
             let ax_scaling = Scaling {
                 equation: normalize_equation_x(
                     ax.attrs
@@ -604,17 +646,53 @@ pub fn parse_ecu_xml_for_rom(xml: &str, rom: Option<&[u8]>) -> Result<EcuXmlImpo
     parse_ecu_xml_with_resolver(xml, rom, |_| None)
 }
 
+fn read_bounded_ecu_xml(path: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let file = std::fs::File::open(path)
+        .map_err(|e| format!("Failed to read ECU XML '{}': {e}", path.display()))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Failed to inspect ECU XML '{}': {e}", path.display()))?;
+    if !meta.is_file() {
+        return Err(format!("ECU XML path '{}' is not a regular file", path.display()));
+    }
+    if meta.len() > MAX_ECU_XML_FILE_BYTES {
+        return Err(format!(
+            "ECU XML '{}' exceeds {} MiB limit",
+            path.display(),
+            MAX_ECU_XML_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    let mut buf = Vec::with_capacity(usize::try_from(meta.len().min(1024 * 1024)).unwrap_or(0));
+    file.take(MAX_ECU_XML_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed reading ECU XML '{}': {e}", path.display()))?;
+    if (buf.len() as u64) > MAX_ECU_XML_FILE_BYTES {
+        return Err(format!(
+            "ECU XML '{}' exceeds {} MiB limit",
+            path.display(),
+            MAX_ECU_XML_FILE_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Parses an ECU XML file from disk, resolving `<include>BASE</include>` sibling XML
 /// definitions safely within the same directory.
 pub fn parse_ecu_xml_from_path(path: &Path, rom: Option<&[u8]>) -> Result<EcuXmlImportResult, String> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("Failed to read ECU XML '{}': {e}", path.display()))?;
-    let xml = String::from_utf8_lossy(&bytes).into_owned();
+    let xml = read_bounded_ecu_xml(path)?;
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let canon_dir = std::fs::canonicalize(dir).ok();
 
     parse_ecu_xml_with_resolver(&xml, rom, |inc_name| {
         let clean = inc_name.trim();
-        if clean.is_empty() || clean.contains('/') || clean.contains('\\') || clean.contains("..") {
+        if clean.is_empty()
+            || clean.contains('/')
+            || clean.contains('\\')
+            || clean.contains("..")
+            || clean.contains(':')
+            || clean.contains('\0')
+        {
             return None;
         }
         let lower = clean.to_ascii_lowercase();
@@ -624,21 +702,31 @@ pub fn parse_ecu_xml_from_path(path: &Path, rom: Option<&[u8]>) -> Result<EcuXml
             dir.join(format!("{clean}_ECUFlash.xml")),
         ];
         for cand in candidates {
-            if cand.is_file() {
-                if let Ok(raw) = std::fs::read(&cand) {
-                    return Some(String::from_utf8_lossy(&raw).into_owned());
+            if let (Some(ref root), Ok(resolved)) = (&canon_dir, std::fs::canonicalize(&cand)) {
+                if !resolved.starts_with(root) {
+                    continue;
+                }
+                if let Ok(raw) = read_bounded_ecu_xml(&resolved) {
+                    return Some(raw);
                 }
             }
         }
-        if let Ok(entries) = std::fs::read_dir(dir) {
+        if let (Some(ref root), Ok(entries)) = (&canon_dir, std::fs::read_dir(dir)) {
             let needle = format!("<xmlid>{lower}</xmlid>");
-            for entry in entries.flatten() {
+            for entry in entries.flatten().take(MAX_ECU_XML_SCAN_FILES) {
                 let p = entry.path();
-                if p.extension().and_then(|s| s.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("xml")) {
-                    if let Ok(raw) = std::fs::read(&p) {
-                        let s = String::from_utf8_lossy(&raw);
-                        if s.to_ascii_lowercase().contains(&needle) {
-                            return Some(s.into_owned());
+                if p.extension()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+                {
+                    if let Ok(resolved) = std::fs::canonicalize(&p) {
+                        if !resolved.starts_with(root) {
+                            continue;
+                        }
+                        if let Ok(s) = read_bounded_ecu_xml(&resolved) {
+                            if s.to_ascii_lowercase().contains(&needle) {
+                                return Some(s);
+                            }
                         }
                     }
                 }

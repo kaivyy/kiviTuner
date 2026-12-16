@@ -368,3 +368,100 @@ fn nor_bit_transition_blank_check_and_kernel_preservation_work() {
     assert!(err.to_string().contains("blank verification"), "got: {err}");
     assert_eq!(sess.cleanup_count(), 0, "post-erase abort must preserve live kernel when configured");
 }
+
+#[test]
+fn mid_erase_abort_preserves_kernel_while_clean_pre_erase_refusal_cleans_up() {
+    use kivi_flashing::flash_engine::{flash_ecu_with_options_and_progress, FlashExecutionOptions};
+    use kivi_flashing::kernel_session::{KernelError, SessionPhase};
+
+    struct EraseFailSession {
+        fail_after_first_erase: bool,
+        erased_calls: usize,
+        cleanups: usize,
+        running: bool,
+        pre_erase_error: KernelError,
+    }
+    impl KernelSession for EraseFailSession {
+        fn phase(&self) -> SessionPhase {
+            if self.running { SessionPhase::KernelRunning } else { SessionPhase::Idle }
+        }
+        fn operation(&self) -> Option<KernelOperation> {
+            self.running.then_some(KernelOperation::Write)
+        }
+        fn is_kernel_running(&self) -> bool { self.running }
+        fn start(&mut self, _op: KernelOperation) -> Result<(), KernelError> {
+            self.running = true;
+            Ok(())
+        }
+        fn read_memory_block(&mut self, _a: u32, len: usize) -> Result<Vec<u8>, KernelError> {
+            Ok(vec![0xFF; len])
+        }
+        fn erase_range(&mut self, _a: u32, _len: usize) -> Result<(), KernelError> {
+            self.erased_calls += 1;
+            if self.fail_after_first_erase && self.erased_calls == 1 {
+                Ok(())
+            } else {
+                Err(self.pre_erase_error.clone())
+            }
+        }
+        fn write_range(&mut self, _a: u32, _d: &[u8]) -> Result<(), KernelError> { Ok(()) }
+        fn verify_image(&mut self, _a: u32, _e: &[u8]) -> Result<bool, KernelError> { Ok(true) }
+        fn compare_image(&mut self, _a: u32, _e: &[u8]) -> Result<Vec<(u32, u8, u8)>, KernelError> { Ok(vec![]) }
+        fn cleanup(&mut self) -> Result<(), KernelError> {
+            self.cleanups += 1;
+            self.running = false;
+            Ok(())
+        }
+        fn keep_alive(&mut self) -> Result<(), KernelError> { Ok(()) }
+        fn image_size(&self) -> usize { 0x200 }
+        fn protocol(&self) -> Option<ProtocolId> { Some(ProtocolId::Iso15765) }
+        fn cleanup_count(&self) -> usize { self.cleanups }
+    }
+
+    let opts = FlashExecutionOptions {
+        preserve_kernel_on_post_erase_abort: true,
+        ..FlashExecutionOptions::default()
+    };
+    let plan = FlashPlan::differential(0, 0x200, &[(0x0000, 0x100), (0x0100, 0x100)]);
+
+    // 1. Clean pre-erase refusal on sector 1 (erased_any == false) MUST run cleanup!
+    let mut pre_refusal = EraseFailSession {
+        fail_after_first_erase: false,
+        erased_calls: 0,
+        cleanups: 0,
+        running: false,
+        pre_erase_error: KernelError::UploadRejected,
+    };
+    let mut dev = MockDevice::new(DeviceKind::Mock, "Bench", TransportKind::InMemory);
+    dev.open().unwrap();
+    dev.connect(ProtocolId::Iso15765, 500_000).unwrap();
+    assert!(flash_ecu_with_options_and_progress(
+        &mut dev,
+        &mut pre_refusal,
+        &plan,
+        &vec![0x55; 0x200],
+        0x100,
+        &opts,
+        |_, _, _, _| {},
+    ).is_err());
+    assert_eq!(pre_refusal.cleanup_count(), 1);
+
+    // 2. Mid-erase failure on sector 2 (erased_any == true) MUST disarm CleanupGuard to avoid rebooting half-erased ECU!
+    let mut mid_abort = EraseFailSession {
+        fail_after_first_erase: true,
+        erased_calls: 0,
+        cleanups: 0,
+        running: false,
+        pre_erase_error: KernelError::NegativeResponse(0x22),
+    };
+    assert!(flash_ecu_with_options_and_progress(
+        &mut dev,
+        &mut mid_abort,
+        &plan,
+        &vec![0x55; 0x200],
+        0x100,
+        &opts,
+        |_, _, _, _| {},
+    ).is_err());
+    assert_eq!(mid_abort.cleanup_count(), 0);
+}

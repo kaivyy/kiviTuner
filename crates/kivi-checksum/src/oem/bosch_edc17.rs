@@ -283,7 +283,11 @@ fn solve_medc17_crc32_gf2(
     initial: u32,
     target_crc: u32,
 ) -> Option<u32> {
-    if patch_offset < start || patch_offset + 3 > end_incl || end_incl >= rom.len() {
+    if patch_offset < start
+        || patch_offset + 3 > end_incl
+        || end_incl >= rom.len()
+        || !(patch_offset - start).is_multiple_of(4)
+    {
         return None;
     }
     let intermediate = if patch_offset > start {
@@ -291,20 +295,25 @@ fn solve_medc17_crc32_gf2(
     } else {
         initial
     };
-    let baseline = crc32_medc17_step_dword(intermediate, 0);
+    let tail_start = patch_offset + 4;
+    let propagate_tail = |crc: u32| -> u32 {
+        if tail_start + 3 <= end_incl {
+            calc_medc17_crc32(rom, tail_start, end_incl, crc)
+        } else {
+            crc
+        }
+    };
+    let crc_zero = propagate_tail(crc32_medc17_step_dword(intermediate, 0));
     let mut matrix = [0u32; 32];
     for in_bit in 0..32 {
-        let effect = crc32_medc17_step_dword(intermediate, 1u32 << in_bit) ^ baseline;
+        let crc_bit = propagate_tail(crc32_medc17_step_dword(intermediate, 1u32 << in_bit));
+        let effect = crc_bit ^ crc_zero;
         for (out_bit, row) in matrix.iter_mut().enumerate() {
             if ((effect >> out_bit) & 1) != 0 {
                 *row |= 1u32 << in_bit;
             }
         }
     }
-    let mut zeroed = rom[start..=end_incl].to_vec();
-    let rel_patch = patch_offset - start;
-    zeroed[rel_patch..rel_patch + 4].copy_from_slice(&0u32.to_le_bytes());
-    let crc_zero = calc_medc17_crc32(&zeroed, 0, zeroed.len() - 1, initial);
     gf2_gauss_solve_32(&matrix, target_crc ^ crc_zero)
 }
 
@@ -805,20 +814,33 @@ where
     I: Iterator<Item = (&'a str, usize, usize, usize, bool)>,
 {
     let mut out = rom.to_vec();
-    let initial = verify_edc17_slices(&out, specs_fn());
-    for (b, (_lbl, _s, _e, store_offset, little_endian)) in initial.blocks.iter().zip(specs_fn()) {
-        if !b.correctable {
-            return Err(format!("Block '{}' out of range", b.label));
-        }
-        if let Some(val) = b.computed {
-            if little_endian {
-                write_u32_le(&mut out, store_offset, val);
-            } else {
-                write_u32_be(&mut out, store_offset, val);
+    for _pass in 0..4 {
+        let before = out.clone();
+        let current = verify_edc17_slices(&out, specs_fn());
+        for (b, (_lbl, _s, _e, store_offset, little_endian)) in current.blocks.iter().zip(specs_fn()) {
+            if !b.correctable {
+                return Err(format!("Block '{}' out of range", b.label));
             }
+            if let Some(val) = b.computed {
+                if little_endian {
+                    write_u32_le(&mut out, store_offset, val);
+                } else {
+                    write_u32_be(&mut out, store_offset, val);
+                }
+            }
+        }
+        let after = verify_edc17_slices(&out, specs_fn());
+        if after.all_ok {
+            return Ok((out, after));
+        }
+        if out == before {
+            break;
         }
     }
     let after = verify_edc17_slices(&out, specs_fn());
+    if !after.all_ok && after.blocks.iter().all(|b| b.correctable) {
+        return Err("EDC17 CRC-32C repair failed to converge across nested blocks".to_string());
+    }
     Ok((out, after))
 }
 
@@ -916,6 +938,13 @@ fn find_mg1_auto_blocks(rom: &[u8]) -> Vec<Mg1AutoBlock> {
 
 /// Verifies automotive Bosch MG1 / MD1 (PowerPC BE SPC5777M & TriCore LE TC298/TC3xx)
 /// `0x00090002` / `0x09000002` descriptor CRC-32 IEEE blocks.
+fn is_mg1_pki_cert_block(rom: &[u8], blk: &Mg1AutoBlock) -> bool {
+    rom.get(blk.start_file) == Some(&0x63)
+        && blk.start_file <= blk.end_file
+        && blk.end_file < rom.len()
+        && find_subslice(&rom[blk.start_file..=blk.end_file], b"RBA", 0).is_some()
+}
+
 pub fn verify_bosch_mg1_auto(rom: &[u8]) -> Option<OemChecksumReport> {
     let blks = find_mg1_auto_blocks(rom);
     if blks.is_empty() {
@@ -924,7 +953,10 @@ pub fn verify_bosch_mg1_auto(rom: &[u8]) -> Option<OemChecksumReport> {
     let is_le = blks[0].little_endian;
     let virt_base = blks[0].start_va.wrapping_sub(blks[0].start_file as u32);
     let mut blocks = Vec::with_capacity(blks.len());
+    let mut has_pki_cert_block = false;
     for (idx, b) in blks.iter().enumerate() {
+        let is_pki = is_mg1_pki_cert_block(rom, b);
+        has_pki_cert_block |= is_pki;
         let stored = if b.little_endian {
             u32_le(rom, b.store_file)
         } else {
@@ -940,26 +972,28 @@ pub fn verify_bosch_mg1_auto(rom: &[u8]) -> Option<OemChecksumReport> {
             stored: Some(stored),
             computed: Some(computed),
             width_bits: 32,
-            correctable: true,
+            correctable: !is_pki,
             ok,
-            status: if ok { "ok" } else { "stale" }.to_string(),
+            status: if ok {
+                "ok"
+            } else if is_pki {
+                "stale (PKI/HSM immutable)"
+            } else {
+                "stale"
+            }
+            .to_string(),
         });
     }
     let all_ok = blocks.iter().all(|b| b.ok);
     let has_rsa = find_subslice(rom, &[0xFE, 0xED, 0xAF, 0xFE], 0).is_some()
         || find_subslice(rom, &[0xFE, 0xAF, 0xED, 0xFE], 0).is_some();
-    let has_pki_cert_block = blks.iter().zip(blocks.iter()).any(|(raw, blk)| {
-        !blk.ok
-            && rom.get(raw.start_file) == Some(&0x63)
-            && find_subslice(&rom[raw.start_file..=raw.end_file], b"RBA", 0).is_some()
-    });
     let mut notes = vec![format!(
         "Bosch MG1/MD1 {} IEEE CRC-32 across {} descriptor block(s) (inferred flash base 0x{virt_base:08X}); secondary seeds & OEM RSA signatures are outside CRC repair.",
         if is_le { "TriCore LE" } else { "PowerPC BE" },
         blocks.len()
     )];
     if has_pki_cert_block {
-        notes.push("Failing block(s) with header tag 0x63 / PKI certificate (RBA*) are OEM HSM/security blocks; CRC repair must not alter PKI-protected regions.".to_string());
+        notes.push("Block(s) with header tag 0x63 / PKI certificate (RBA*) are OEM HSM/security blocks; CRC repair leaves PKI-protected regions untouched.".to_string());
     }
     if has_rsa {
         notes.push("OEM RSA signature trailer (FEEDAFFE/FEAFEDFE) detected — flasher unlock/resign required.".to_string());
@@ -985,6 +1019,9 @@ pub fn repair_bosch_mg1_auto(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport),
     }
     let mut out = rom.to_vec();
     for b in blks {
+        if is_mg1_pki_cert_block(&out, &b) {
+            continue;
+        }
         let computed = compute_crc32(&out[b.start_file..=b.end_file]);
         if b.little_endian {
             write_u32_le(&mut out, b.store_file, computed);
@@ -994,6 +1031,9 @@ pub fn repair_bosch_mg1_auto(rom: &[u8]) -> Result<(Vec<u8>, OemChecksumReport),
     }
     let rep = verify_bosch_mg1_auto(&out)
         .ok_or_else(|| "Bosch MG1 / MD1 post-repair verify failed".to_string())?;
+    if rep.blocks.iter().any(|b| b.correctable && !b.ok) {
+        return Err("Bosch MG1 / MD1 repair left one or more correctable blocks invalid".to_string());
+    }
     Ok((out, rep))
 }
 
@@ -1269,4 +1309,56 @@ pub fn blind_checksum_sweep(rom: &[u8]) -> Vec<SweepMatch> {
     }
     out.sort_by(|a, b| b.rate_bps.cmp(&a.rate_bps).then_with(|| a.algo.cmp(&b.algo)));
     out
+}
+
+#[cfg(test)]
+mod regression_tests {
+    use super::*;
+
+    #[test]
+    fn solve_medc17_crc32_gf2_handles_trailing_dwords_and_mg1_preserves_pki_blocks() {
+        // 1. Mid-block GF(2) CRC-32 patch at offset +8 with trailing dwords.
+        let mut buf = vec![0x11u8; 32];
+        buf[28..32].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+        let target = 0xCAFE_BABEu32;
+        let patch = solve_medc17_crc32_gf2(&buf, 0, 31, 8, 0x1234_5678, target)
+            .expect("GF(2) solve with trailing dwords must succeed");
+        buf[8..12].copy_from_slice(&patch.to_le_bytes());
+        assert_eq!(calc_medc17_crc32(&buf, 0, 31, 0x1234_5678), target);
+
+        // 2. MG1/MD1 PKI certificate block (0x63 + RBA) stays immutable & flagged even when CRC is stale or ok.
+        let mut mg1 = vec![0x00u8; 0x1_0000];
+        let write_mg1_block = |rom: &mut [u8], base: usize, start_rel: usize, end_rel: usize, valid_crc: bool| {
+            let s_va = 0x8000_0000u32 + (base + start_rel) as u32;
+            let e_va = 0x8000_0000u32 + (base + end_rel) as u32;
+            let st_va = e_va + 1;
+            let desc = base;
+            rom[desc..desc + 4].copy_from_slice(&s_va.to_le_bytes());
+            rom[desc + 4..desc + 8].copy_from_slice(&e_va.to_le_bytes());
+            rom[desc + 8..desc + 12].copy_from_slice(&[0x09, 0x00, 0x00, 0x02]);
+            rom[desc + 12..desc + 16].copy_from_slice(&st_va.to_le_bytes());
+            let fill_off = base + end_rel + 1 - 4;
+            rom[fill_off..fill_off + 4].copy_from_slice(&[0x12, 0x34, 0x56, 0x78]);
+            let crc = compute_crc32(&rom[base + start_rel..=base + end_rel]);
+            let stored = if valid_crc { crc } else { crc ^ 0x5555_5555 };
+            rom[base + end_rel + 1..base + end_rel + 5].copy_from_slice(&stored.to_le_bytes());
+        };
+        // Standard block @0x1000 (stale -> must be repaired)
+        mg1[0x1100..0x1104].copy_from_slice(&[0xAA, 0xBB, 0xCC, 0xDD]);
+        write_mg1_block(&mut mg1, 0x1000, 0x100, 0x2FF, false);
+        // PKI block @0x2000 (0x63 + RBA with stale CRC -> must stay immutable)
+        mg1[0x2100] = 0x63;
+        mg1[0x2110..0x2113].copy_from_slice(b"RBA");
+        write_mg1_block(&mut mg1, 0x2000, 0x100, 0x2FF, false);
+        let orig_pki_crc = u32_le(&mg1, 0x2300);
+
+        let pre = verify_bosch_mg1_auto(&mg1).expect("mg1 detect");
+        assert!(pre.blocks[0].correctable);
+        assert!(!pre.blocks[1].correctable);
+        assert!(pre.notes.iter().any(|n| n.contains("PKI")));
+
+        let (repaired, post) = repair_bosch_mg1_auto(&mg1).expect("repair mg1");
+        assert!(post.blocks[0].ok);
+        assert_eq!(u32_le(&repaired, 0x2300), orig_pki_crc, "PKI store word must remain untouched");
+    }
 }

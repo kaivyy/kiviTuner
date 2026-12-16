@@ -7,7 +7,7 @@
 Cross-platform ECU binary calibration, structural map discovery, multi-OEM checksum workbench, and hardware flashing studio built with Rust, Tauri, and React.
 
 [![Build Desktop Installers](https://github.com/kaivyy/kiviTuner/actions/workflows/build-desktop.yml/badge.svg)](https://github.com/kaivyy/kiviTuner/actions/workflows/build-desktop.yml)
-[![Release v0.1.15](https://img.shields.io/badge/release-v0.1.15-0369A1)](https://github.com/kaivyy/kiviTuner/releases)
+[![Release v0.1.16](https://img.shields.io/badge/release-v0.1.16-0369A1)](https://github.com/kaivyy/kiviTuner/releases)
 [![License GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-166534)](LICENSE)
 [![Stack Rust Tauri React](https://img.shields.io/badge/stack-Rust%20%7C%20Tauri%202%20%7C%20React%2018-1E293B)](Cargo.toml)
 

@@ -109,8 +109,17 @@ impl DType {
             (DType::I32, Endian::Little) => buf[..4].copy_from_slice(
                 &(val.round().clamp(i32::MIN as f64, i32::MAX as f64) as i32).to_le_bytes(),
             ),
-            (DType::F32, Endian::Big) => buf[..4].copy_from_slice(&(val as f32).to_be_bytes()),
-            (DType::F32, Endian::Little) => buf[..4].copy_from_slice(&(val as f32).to_le_bytes()),
+            (DType::F32, Endian::Big | Endian::Little) => {
+                let f = val as f32;
+                if !f.is_finite() {
+                    return Err(TypeError::NonFiniteValue(val));
+                }
+                let bytes = match endian {
+                    Endian::Big => f.to_be_bytes(),
+                    Endian::Little => f.to_le_bytes(),
+                };
+                buf[..4].copy_from_slice(&bytes);
+            }
         }
         Ok(())
     }
@@ -133,5 +142,19 @@ impl MemRange {
 
     pub fn contains(&self, address: u32) -> bool {
         address >= self.start && address < self.end()
+    }
+}
+
+#[cfg(test)]
+mod types_regression_tests {
+    use super::*;
+
+    #[test]
+    fn write_f64_rejects_f32_non_finite_overflow() {
+        let mut buf = [0u8; 4];
+        let err = DType::F32
+            .write_f64(1e300, &mut buf, Endian::Little)
+            .expect_err("value overflowing f32 finite range must fail");
+        assert!(matches!(err, TypeError::NonFiniteValue(_)));
     }
 }

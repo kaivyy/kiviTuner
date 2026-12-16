@@ -11,11 +11,11 @@ use quick_xml::Reader;
 
 fn attr_ci(e: &quick_xml::events::BytesStart<'_>, wanted: &str) -> Option<String> {
     for attr in e.attributes().flatten() {
-        if String::from_utf8_lossy(attr.key.as_ref()).eq_ignore_ascii_case(wanted) {
+        if attr.key.into_inner().eq_ignore_ascii_case(wanted) {
             let val = attr
-                .unescape_value()
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map(|v| v.into_owned())
-                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
+                .unwrap_or_else(|_| attr.value.into_owned());
             return Some(val.trim().to_string());
         }
     }
@@ -77,7 +77,6 @@ pub fn parse_adx_xml(xml: &str) -> Result<AdxDocument, String> {
         return Err("Not a valid ADX XML document (missing <ADXFORMAT>)".to_string());
     }
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
 
     let mut doc = AdxDocument::default();
     let mut st = AdxParseBuilder::default();
@@ -86,26 +85,35 @@ pub fn parse_adx_xml(xml: &str) -> Result<AdxDocument, String> {
     loop {
         match reader.read_event_into(&mut buf) {
             Ok(Event::Start(e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_ascii_uppercase();
+                let tag = e.name().into_inner().to_ascii_uppercase();
                 st.text_buf.clear();
                 handle_adx_start(&tag, &e, &mut doc, &mut st);
                 st.tag_stack.push(tag);
             }
             Ok(Event::Empty(e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_ascii_uppercase();
+                let tag = e.name().into_inner().to_ascii_uppercase();
                 handle_adx_start(&tag, &e, &mut doc, &mut st);
                 handle_adx_end(&tag, &mut doc, &mut st);
             }
             Ok(Event::Text(e)) => {
-                if let Ok(t) = e.unescape() {
-                    st.text_buf.push_str(&t);
+                st.text_buf.push_str(e.as_ref());
+            }
+            Ok(Event::GeneralRef(e)) => {
+                if let Ok(Some(ch)) = e.resolve_char_ref() {
+                    st.text_buf.push(ch);
+                } else if let Some(ent) = quick_xml::escape::resolve_predefined_entity(e.as_ref()) {
+                    st.text_buf.push_str(ent);
+                } else {
+                    st.text_buf.push('&');
+                    st.text_buf.push_str(e.as_ref());
+                    st.text_buf.push(';');
                 }
             }
             Ok(Event::CData(e)) => {
-                st.text_buf.push_str(&String::from_utf8_lossy(&e));
+                st.text_buf.push_str(e.as_ref());
             }
             Ok(Event::End(e)) => {
-                let tag = String::from_utf8_lossy(e.name().as_ref()).to_ascii_uppercase();
+                let tag = e.name().into_inner().to_ascii_uppercase();
                 handle_adx_text(&tag, &mut doc, &mut st);
                 handle_adx_end(&tag, &mut doc, &mut st);
                 st.tag_stack.pop();

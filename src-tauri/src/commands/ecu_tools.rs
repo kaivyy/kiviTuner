@@ -3,6 +3,7 @@
 //! 22+ OEM checksum engines, blind checksum sweep, XDF `<XDFCHECKSUM>`,
 //! unified Seed/Key challenge solver, and motorcycle flash boundary checks.
 
+use crate::flash_commands::{guard_physical_flash_against_simulator, FlashEngineState};
 use super::window_io::{mutate_active_rom_with_undo, ScanProgressEvent};
 use super::AppState;
 use kivi_checksum::custom_plugin::{
@@ -660,6 +661,12 @@ pub fn repair_custom_checksum_plugin_inner(
         |bytes| {
             let mut working = bytes.to_vec();
             let report = repair_custom_checksum_plugin(&mut working, &plugin)?;
+            if !report.all_valid {
+                return Err(format!(
+                    "Custom plugin '{}' verification remained invalid after repair",
+                    plugin.name
+                ));
+            }
             Ok((working, report))
         },
         |report, repaired_bytes, sha256| CustomChecksumRepairPayload {
@@ -773,6 +780,25 @@ pub async fn ostrich_probe_cmd(
     ostrich_probe_with_transport(transport).await
 }
 
+fn guard_ostrich_write_operation(
+    flash_state: &FlashEngineState,
+    app_state: &AppState,
+) -> Result<(), String> {
+    guard_physical_flash_against_simulator(app_state)?;
+    if flash_state.is_flash_in_progress() {
+        return Err(
+            "Cannot write to Ostrich 2.0 while an ECU flash operation is in progress.".to_string(),
+        );
+    }
+    if !flash_state.is_experimental_write_unlocked() {
+        return Err(
+            "Live hardware write is locked by default while targets are ExperimentalUntested. Enable 'Bench / Expert Write Unlock' before writing Ostrich 2.0 SRAM."
+                .to_string(),
+        );
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn ostrich_write_range_cmd(
     port: String,
@@ -780,7 +806,10 @@ pub async fn ostrich_write_range_cmd(
     start_addr: u16,
     bytes: Vec<u8>,
     baud_rate: Option<u32>,
+    flash_state: State<'_, FlashEngineState>,
+    app_state: State<'_, AppState>,
 ) -> Result<OstrichTransferSummary, String> {
+    guard_ostrich_write_operation(&flash_state, &app_state)?;
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
     let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
     validate_ostrich_sram_window(bank, start_addr, bytes.len())?;
@@ -794,12 +823,19 @@ pub async fn ostrich_upload_active_rom_cmd(
     bank: u8,
     base_addr: Option<u16>,
     baud_rate: Option<u32>,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
+    flash_state: State<'_, FlashEngineState>,
 ) -> Result<OstrichTransferSummary, String> {
+    guard_ostrich_write_operation(&flash_state, &state)?;
     let _hw_guard = OSTRICH_HARDWARE_LOCK.lock().await;
     let (valid_port, valid_baud) = validate_ostrich_connection_params(&port, baud_rate)?;
     let start_addr = base_addr.unwrap_or(0);
-    let (rom_bytes, pre_rev, pre_sha) = snapshot_active_rom_with_rev(&state)?;
+    let (rom_bytes, pre_rev, pre_sha) = super::window_io::with_expected_doc_guard(
+        &state,
+        expected_doc_id.as_deref(),
+        || snapshot_active_rom_with_rev(&state),
+    )?;
     validate_ostrich_sram_window(bank, start_addr, rom_bytes.len())?;
     let transport = SerialOstrichTransport::open(valid_port, valid_baud).map_err(|e| e.to_string())?;
     let summary = ostrich_write_range_with_transport(transport, bank, start_addr, &rom_bytes).await?;

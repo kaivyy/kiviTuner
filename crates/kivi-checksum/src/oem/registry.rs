@@ -227,8 +227,8 @@ pub fn list_oem_algorithms() -> Vec<OemAlgorithmInfo> {
             name: "VAG Bosch ME7.XX CRC-32".to_string(),
             family: "Bosch ME7".to_string(),
             supports_repair: true,
-            description: "C166 signature-driven 3-zone ME7.x CRC-32 verifier & repair".to_string(),
-            coverage: ChecksumCoverage::Full,
+            description: "C166 signature-driven 3-zone ME7.x CRC-32 verifier & repair (pair with bosch_multipoint for calibration pages)".to_string(),
+            coverage: ChecksumCoverage::Partial,
             flasher_may_be_required: false,
         },
         OemAlgorithmInfo {
@@ -487,16 +487,20 @@ pub fn are_reports_co_layered(reports: &[OemChecksumReport]) -> bool {
     if reports.len() == 2 {
         let mut ids = [reports[0].algorithm_id.as_str(), reports[1].algorithm_id.as_str()];
         ids.sort_unstable();
-        return ids == ["bosch_multipoint", "bosch_tricore_med17_auto"];
+        return ids == ["bosch_multipoint", "bosch_tricore_med17_auto"]
+            || ids == ["bosch_multipoint", "vag_me7xx_crc"];
     }
     false
 }
 
-/// Drops strictly superseded `Partial` subsets (such as `bosch_multipoint` when `vag_me7xx_crc`
-/// `Full` matches the same ME7.x ROM) while keeping independent co-layered reports intact.
+/// Keeps compatible co-layered reports (such as `vag_me7xx_crc` `Partial` + `bosch_multipoint`)
+/// intact while dropping stale heuristic `Experimental` hits when a stronger family matched.
 pub fn reconcile_oem_reports(mut reports: Vec<OemChecksumReport>) -> Vec<OemChecksumReport> {
-    if reports.iter().any(|r| r.algorithm_id == "vag_me7xx_crc") {
-        reports.retain(|r| r.algorithm_id != "bosch_multipoint");
+    let has_confirmed = reports
+        .iter()
+        .any(|r| r.coverage != ChecksumCoverage::Experimental);
+    if has_confirmed && reports.len() > 1 {
+        reports.retain(|r| !(r.algorithm_id == "subaru_hitachi_rh850" && !r.all_ok));
     }
     reports
 }
@@ -614,8 +618,12 @@ pub fn verify_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<OemChecksumRep
 }
 
 pub fn repair_oem_by_id(rom: &[u8], algorithm_id: &str) -> Result<(Vec<u8>, OemChecksumReport), String> {
-    if let Ok((bytes, m)) = repair_moto_by_id(rom, algorithm_id, ChecksumRepairMode::UpdateChecksum) {
-        return Ok((bytes, convert_moto_match(m)));
+    if list_supported_checksum_engines()
+        .iter()
+        .any(|engine| engine.id == algorithm_id)
+    {
+        return repair_moto_by_id(rom, algorithm_id, ChecksumRepairMode::UpdateChecksum)
+            .map(|(bytes, m)| (bytes, convert_moto_match(m)));
     }
     match algorithm_id {
         "suzuki_denso_rh850" => suzuki_rh850::repair_suzuki_rh850(rom),

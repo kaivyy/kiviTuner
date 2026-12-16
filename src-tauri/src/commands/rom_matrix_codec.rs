@@ -149,12 +149,13 @@ fn for_each_scaled_cell(
     mem: &MemoryMap,
     all_maps: &[MapDef],
     base_offset: i64,
+    round_to_decimals: bool,
     mut visit: impl FnMut(usize, usize, f64, CellEvalOutcome) -> Result<(), String>,
 ) -> Result<(), String> {
     let bytes_per_elem = map_def.dtype.byte_size();
     validate_matrix_bounds(map_def, mem, bytes_per_elem)?;
 
-    let decimals = map_def.scaling.decimals as i32;
+    let decimals = i32::from(map_def.scaling.decimals.min(15));
     let factor = 10f64.powi(decimals);
     let has_link_vars = map_def.math_vars.iter().any(|v| v.kind == "link");
     let addr_vars = resolve_math_vars_for_cell(map_def, mem, &[], 0, 0, base_offset, 0);
@@ -176,7 +177,7 @@ fn for_each_scaled_cell(
                 &addr_vars
             };
             let reader = |rr: usize, cc: usize, use_raw: bool| {
-                resolve_cell_ref(map_def, mem, vars_ref, rr, cc, use_raw)
+                resolve_cell_ref(map_def, mem, all_maps, vars_ref, rr, cc, base_offset, use_raw)
             };
             let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
                 rom_reader_callback(mem, addr, bits, lsb, signed)
@@ -199,12 +200,12 @@ fn for_each_scaled_cell(
             };
             let outcome = match scaling_cache.eval(map_def, r, c, raw, &ctx) {
                 Ok(scaled) if scaled.is_finite() => {
-                    let rounded = if decimals >= 0 {
+                    let out_val = if round_to_decimals && decimals >= 0 {
                         (scaled * factor).round() / factor
                     } else {
                         scaled
                     };
-                    CellEvalOutcome::Rounded(rounded)
+                    CellEvalOutcome::Rounded(out_val)
                 }
                 Ok(_) => CellEvalOutcome::NonFinite,
                 Err(err) => CellEvalOutcome::Err(err),
@@ -215,11 +216,12 @@ fn for_each_scaled_cell(
     Ok(())
 }
 
-pub fn extract_matrix_with_status_from_mem_with_context(
+fn extract_matrix_with_status_mode(
     map_def: &MapDef,
     mem: &MemoryMap,
     all_maps: &[MapDef],
     base_offset: i64,
+    round_to_decimals: bool,
 ) -> Result<MatrixExtractionStatus, String> {
     let mut matrix = vec![Vec::with_capacity(map_def.cols); map_def.rows];
     let mut engineering_matrix = vec![Vec::with_capacity(map_def.cols); map_def.rows];
@@ -227,33 +229,40 @@ pub fn extract_matrix_with_status_from_mem_with_context(
     let mut failed_cells = Vec::new();
     let mut first_error: Option<String> = None;
 
-    for_each_scaled_cell(map_def, mem, all_maps, base_offset, |r, c, raw, outcome| {
-        raw_matrix[r].push(raw);
-        match outcome {
-            CellEvalOutcome::Rounded(rounded) => {
-                matrix[r].push(rounded);
-                engineering_matrix[r].push(Some(rounded));
-            }
-            CellEvalOutcome::NonFinite => {
-                if first_error.is_none() {
-                    first_error =
-                        Some(format!("Cell ({r},{c}): Scaling produced non-finite value"));
+    for_each_scaled_cell(
+        map_def,
+        mem,
+        all_maps,
+        base_offset,
+        round_to_decimals,
+        |r, c, raw, outcome| {
+            raw_matrix[r].push(raw);
+            match outcome {
+                CellEvalOutcome::Rounded(val) => {
+                    matrix[r].push(val);
+                    engineering_matrix[r].push(Some(val));
                 }
-                failed_cells.push((r, c));
-                matrix[r].push(0.0);
-                engineering_matrix[r].push(None);
-            }
-            CellEvalOutcome::Err(err) => {
-                if first_error.is_none() {
-                    first_error = Some(format!("Cell ({r},{c}): {err}"));
+                CellEvalOutcome::NonFinite => {
+                    if first_error.is_none() {
+                        first_error =
+                            Some(format!("Cell ({r},{c}): Scaling produced non-finite value"));
+                    }
+                    failed_cells.push((r, c));
+                    matrix[r].push(0.0);
+                    engineering_matrix[r].push(None);
                 }
-                failed_cells.push((r, c));
-                matrix[r].push(0.0);
-                engineering_matrix[r].push(None);
+                CellEvalOutcome::Err(err) => {
+                    if first_error.is_none() {
+                        first_error = Some(format!("Cell ({r},{c}): {err}"));
+                    }
+                    failed_cells.push((r, c));
+                    matrix[r].push(0.0);
+                    engineering_matrix[r].push(None);
+                }
             }
-        }
-        Ok(())
-    })?;
+            Ok(())
+        },
+    )?;
 
     Ok(MatrixExtractionStatus {
         matrix,
@@ -264,6 +273,42 @@ pub fn extract_matrix_with_status_from_mem_with_context(
     })
 }
 
+pub fn extract_matrix_with_status_from_mem_with_context(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    all_maps: &[MapDef],
+    base_offset: i64,
+) -> Result<MatrixExtractionStatus, String> {
+    extract_matrix_with_status_mode(map_def, mem, all_maps, base_offset, true)
+}
+
+pub(crate) fn extract_unrounded_matrix_with_status_from_mem_with_context(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    all_maps: &[MapDef],
+    base_offset: i64,
+) -> Result<MatrixExtractionStatus, String> {
+    extract_matrix_with_status_mode(map_def, mem, all_maps, base_offset, false)
+}
+
+pub(crate) fn extract_unrounded_matrix_from_mem_with_context(
+    map_def: &MapDef,
+    mem: &MemoryMap,
+    all_maps: &[MapDef],
+    base_offset: i64,
+) -> Result<Vec<Vec<f64>>, String> {
+    let mut matrix = vec![Vec::with_capacity(map_def.cols); map_def.rows];
+    for_each_scaled_cell(map_def, mem, all_maps, base_offset, false, |r, _c, _raw, outcome| {
+        match outcome {
+            CellEvalOutcome::Rounded(val) => matrix[r].push(val),
+            CellEvalOutcome::NonFinite => return Err("Equation produced non-finite value".to_string()),
+            CellEvalOutcome::Err(err) => return Err(err),
+        }
+        Ok(())
+    })?;
+    Ok(matrix)
+}
+
 pub fn extract_matrix_from_mem_with_context(
     map_def: &MapDef,
     mem: &MemoryMap,
@@ -271,7 +316,7 @@ pub fn extract_matrix_from_mem_with_context(
     base_offset: i64,
 ) -> Result<Vec<Vec<f64>>, String> {
     let mut matrix = vec![Vec::with_capacity(map_def.cols); map_def.rows];
-    for_each_scaled_cell(map_def, mem, all_maps, base_offset, |r, _c, _raw, outcome| {
+    for_each_scaled_cell(map_def, mem, all_maps, base_offset, true, |r, _c, _raw, outcome| {
         match outcome {
             CellEvalOutcome::Rounded(rounded) => matrix[r].push(rounded),
             CellEvalOutcome::NonFinite => return Err("Equation produced non-finite value".to_string()),
@@ -294,7 +339,7 @@ fn extract_matrix_f64_raw_from_mem_with_context(
     let mut out = Vec::with_capacity(8usize.saturating_add(cells.saturating_mul(8)));
     out.extend_from_slice(&rows.to_le_bytes());
     out.extend_from_slice(&cols.to_le_bytes());
-    for_each_scaled_cell(map_def, mem, all_maps, base_offset, |_r, _c, _raw, outcome| {
+    for_each_scaled_cell(map_def, mem, all_maps, base_offset, true, |_r, _c, _raw, outcome| {
         match outcome {
             CellEvalOutcome::Rounded(rounded) => out.extend_from_slice(&rounded.to_le_bytes()),
             CellEvalOutcome::NonFinite => return Err("Equation produced non-finite value".to_string()),
@@ -323,7 +368,7 @@ fn extract_matrix_with_status_raw_from_mem_with_context(
 
     let mut first_error: Option<String> = None;
     let mut cell_idx = 0usize;
-    for_each_scaled_cell(map_def, mem, all_maps, base_offset, |r, c, raw, outcome| {
+    for_each_scaled_cell(map_def, mem, all_maps, base_offset, true, |r, c, raw, outcome| {
         let eng_val = match outcome {
             CellEvalOutcome::Rounded(rounded) => rounded,
             CellEvalOutcome::NonFinite => {
@@ -489,7 +534,7 @@ pub(crate) fn plan_cell_write_with_context(
     let (eq, _) = resolve_cell_equation(map_def, r, c);
     let vars = resolve_math_vars_for_cell(map_def, mem, all_maps, r, c, base_offset, 0);
     let reader = |rr: usize, cc: usize, use_raw: bool| {
-        resolve_cell_ref(map_def, mem, &vars, rr, cc, use_raw)
+        resolve_cell_ref(map_def, mem, all_maps, &vars, rr, cc, base_offset, use_raw)
     };
     let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
         rom_reader_callback(mem, addr, bits, lsb, signed)
@@ -552,7 +597,7 @@ pub(crate) fn plan_matrix_writes(
                 &addr_vars
             };
             let reader = |rr: usize, cc: usize, use_raw: bool| {
-                resolve_cell_ref(map_def, mem, vars_ref, rr, cc, use_raw)
+                resolve_cell_ref(map_def, mem, all_maps, vars_ref, rr, cc, base_offset, use_raw)
             };
             let rom_reader = |addr: usize, bits: u8, lsb: bool, signed: bool| {
                 rom_reader_callback(mem, addr, bits, lsb, signed)

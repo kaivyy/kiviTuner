@@ -429,8 +429,17 @@ where
     for &(range_addr, range_len) in &plan.ranges {
         on_progress(FlashTransferStage::Erasing, cursor, needed, blocks_written);
         if let Err(e) = guard.session.erase_range(range_addr, range_len) {
-            if erased_any && options.preserve_kernel_on_post_erase_abort {
-                guard.disarm();
+            if options.preserve_kernel_on_post_erase_abort {
+                let clean_pre_erase_refusal = !erased_any
+                    && matches!(
+                        e,
+                        KernelError::KernelNotRunning
+                            | KernelError::UploadRejected
+                            | KernelError::NegativeResponse(0x11 | 0x12 | 0x13 | 0x22 | 0x31 | 0x33)
+                    );
+                if !clean_pre_erase_refusal {
+                    guard.disarm();
+                }
             }
             return Err(e.into());
         }

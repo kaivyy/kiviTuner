@@ -2,6 +2,27 @@
 
 All notable changes to kiviTuner are documented in this file.
 
+## [0.1.16] - 2026-12-16
+
+Hardened backend dependencies, XML/binary parsers, Tauri IPC & path sandboxes, flash hardware/FFI guards, ROM mutation/XDF roundtrip safety, and multi-OEM checksum repair convergence ([v0.1.16 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.16)).
+
+### Fixed & Hardened
+- **Dependencies, Parsers & Capabilities (`quick-xml 0.42`, `libloading 0.9`, `kivi-formats`, `kivi-win-setup`, `src-tauri/`):**
+  - Migrated XML parsers (`ecu_xml.rs`, `xdf/{attrs,parser,parser_end,types,mod}.rs`, `xdf_checksum.rs`, `adx/parser.rs`) to `quick-xml 0.42` while preserving entity spacing (`&lt;`, `&amp;`) by trimming on element completion rather than `trim_text(true)`.
+  - Hardened container decoders (`sgo_frf_pack.rs`, `container.rs`, `ols_project.rs`, `gm_e92_rle.rs`, `vbf.rs`, `bmw_spdaten.rs`, `kp_parse.rs`), external DLL inspection (`external_dll.rs`), Windows setup helpers (`plan.rs`, `payload.rs`, `win_sys.rs`), `debug_http.rs`, `updater.rs`, workspace path/sandbox checks (`commands/`), and split desktop window capabilities into [main-window.json](src-tauri/capabilities/main-window.json) / [default.json](src-tauri/capabilities/default.json).
+  - Kept SmartScreen enabled in WebView2 flags (`webview_memory.rs` aligned with `tauri.conf.json`) and removed unused `Cargo.toml` manifest dependencies/fields (`authors`, `byteorder` in `kivi-core`, `kivi-defs` in `kivi-project`).
+- **Flash Hardware, J2534 FFI, Diagnostic Firewall & Telemetry (`crates/kivi-flashing`, `crates/kivi-j2534-bridge`, `src-tauri/`):**
+  - Blocked UNC/network/relative/`..`/symlink paths in `j2534_ffi.rs`, `j2534_bridge.rs`, and `flash_commands/attach.rs`; switched `PassThruWriteMsgsFn` to `*mut PassthruMsgAbi` with local mutable copy and zero-count rejection; added pre-eviction FIFO flow filter rotation (`j2534_device.rs`); gated `KIVI_J2534_BRIDGE_32` and loopback self-tests behind debug builds; and added bounded 15s bridge timeouts.
+  - Enforced `requires_write_unlock` on `transport_ostrich2` (`hardware_matrix.rs`), prevented mid-erase `CleanupGuard` reboots (`flash_engine.rs`), restored CAN state on silenced failures (`hardware_kernel_session.rs`), retained strict 24-bit bounds in `HondaKLineKernelSession::write_range` while allowing checked 32-bit `RamKernelHardwareSession::write_range`, replaced denylist raw diagnostic filtering with a strict read-only AT/ST + UDS/OBD allowlist (`flash_diag.rs`) handling both raw `"0100"` and ISO-TP frames, fixed `TelemetryManager` in-flight `connecting` race reporting, persisted pre-erase journals, and added foreign watermark (`check_foreign_watermark`) + sub-1 KiB blank payload live-flash guards (`flash_commands/ops.rs`).
+- **ROM Edit, Concurrency, Flag RMW & XDF Export (`crates/kivi-core`, `crates/kivi-defs`, `crates/kivi-project`, `src-tauri/`):**
+  - Rejected `f32` non-finite overflows (`DType::write_f64`), `0x0` map extraction (`extract_raw_matrix_from_bytes`), non-finite indices in `THIS()`/`CELL()`, and normalized `<BASEOFFSET offset="0" subtract="0" />` without double-shifting on XDF roundtrips.
+  - Added atomic bitmask read-modify-write for `MapKind::Flag`/`bit_mask`, `disable_arbitrary_input` lookup validation, `SYNCGROUP` peer propagation, duplicate-coordinate filtering in `revert_map_cells_to_original_inner`, authoritative `PatchDef` `read_only` checks, and `expected_doc_id` workspace guards across mutating commands.
+- **OEM Checksums & Keihin Save Path (`crates/kivi-checksum`, `src-tauri/`):**
+  - Fixed trailing-dword GF(2) propagation in `solve_medc17_crc32_gf2`, added multi-pass convergence to EDC17/XDF/multipoint repairers, protected Bosch MG1 `0x63`+`RBA` PKI blocks (`correctable: false`), classified `vag_me7xx_crc` as `Partial` co-layered with `bosch_multipoint`, preserved real `multi_ecu` errors in `repair_oem_by_id`, reordered Honda Keihin `MEL`/`MEE` layouts, tightened `denso_descriptor` alignment and `subaru_hitachi_mitsu` structural detection, and unified Keihin verify/repair/save commits via `compute_keihin_repair_patches` + `apply_byte_patches_to_mem`.
+
+### Maintenance & Verification
+- Bumped workspace version to `0.1.16` across Cargo, npm, Tauri, setup, and packaging manifests, updated guides, and added targeted regression tests covering hardware guards, firewall allowlist, XDF/expr bounds, Flag RMW/Keihin `MEL` save, Denso alignment, MG1 PKI blocks, and VAG ME7 co-layering.
+
 ## [0.1.15] - 2026-12-10
 
 Improved Blind Auto V3 accuracy and multi-ISA Keihin priors, hardened identity/deduplication/UI parity, tightened flash/savepoint/review safety, modularized every source file to `<= 1,500` lines, and polished borderless desktop shell transitions ([v0.1.15 Release](https://github.com/kaivyy/kiviTuner/releases/tag/v0.1.15)).

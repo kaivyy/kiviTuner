@@ -66,7 +66,10 @@ fn compute_simos_block_ranges(
     let init_crc = u32_le(block_data, hoff);
     let stored_crc = u32_le(block_data, hoff + 4);
     let n_areas = block_data[hoff + 8] as usize;
-    if n_areas == 0 || n_areas > 16 || hoff + 12 + n_areas * 8 > block_data.len() {
+    if n_areas == 0
+        || n_areas > 16
+        || (hoff + 12).checked_add(n_areas * 8).is_none_or(|end| end > block_data.len())
+    {
         return Err(format!("Invalid Simos CRC32 area count: {n_areas}"));
     }
 
@@ -262,7 +265,7 @@ fn eval_simos_descriptor_at(rom: &[u8], hoff: usize, blk_start: usize) -> Option
     let n_areas = rom[hoff + 8] as usize;
     if !(1..=16).contains(&n_areas)
         || rom[hoff + 9..hoff + 12] != [0, 0, 0]
-        || hoff + 12 + n_areas * 8 > rom.len()
+        || (hoff + 12).checked_add(n_areas * 8).is_none_or(|end| end > rom.len())
         || stored == 0xFFFF_FFFF
     {
         return None;

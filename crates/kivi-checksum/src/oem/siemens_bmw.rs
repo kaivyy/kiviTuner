@@ -898,9 +898,17 @@ fn matches_mss54_cal_markers(rom: &[u8], strict_auto_detect: bool) -> bool {
             rom[2..8] == rom[0x4002..0x4008] || crc16_arc(&rom[0..0x3FFC], 0x4400) == u16_be(rom, 0x3FFC)
         }
         MSS54_64K => {
-            rom[0x3FFE..0x4000] == [0xFF, 0xFF]
-                && rom[0xBFFE..0xC000] == [0xFF, 0xFF]
-                && matches!(rom[0], 0x01 | 0x02)
+            if rom[0x3FFE..0x4000] != [0xFF, 0xFF]
+                || rom[0xBFFE..0xC000] != [0xFF, 0xFF]
+                || !matches!(rom[0], 0x01 | 0x02)
+            {
+                return false;
+            }
+            if !strict_auto_detect {
+                return true;
+            }
+            matches!(rom[0x8000], 0x01 | 0x02)
+                && (rom[2..8] == rom[0x8002..0x8008] || mss54_cal_64k_crc(rom, 0) == u16_be(rom, 0x3FFC))
         }
         _ => false,
     }

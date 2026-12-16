@@ -151,7 +151,27 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
         return None;
     }
 
-    // 1. Legacy 512 KiB X-ADV 750 (`MKH`) & 768 KiB ADV350 (`KN6`).
+    // Specific fixed-offset 256 KiB layouts (MEL at n-4 and MEE at n-32) must run before
+    // the generic FF-tail (`n-8`) matcher so trailing 0xFF padding cannot steal them.
+    // 1. 256 KiB MEL-6xx/D01 (`end - 4` byte surrounded by 0xFF + ASCII ID at n-34).
+    if n == 0x40000
+        && rom[n - 34..n - 31] == *b"MEL"
+        && rom[n - 26..n - 4].iter().all(|&b| b == 0xFF)
+        && rom[n - 3..n] == [0xFF; 3]
+    {
+        return Some(("Honda Keihin MEL (256K end-4)", 0, n, n - 4));
+    }
+
+    // 2. 256 KiB MEE-6xx (`end - 32` byte surrounded by 0xFF with Keihin ID marker).
+    if n == 0x40000
+        && rom[n - 36..n - 32] == [0xFF; 4]
+        && rom[n - 31..n].iter().all(|&b| b == 0xFF)
+        && has_honda_keihin_cal_id(rom)
+    {
+        return Some(("Honda Keihin MEE (256K end-32)", 0, n, n - 32));
+    }
+
+    // 3. Legacy 512 KiB X-ADV 750 (`MKH`) & 768 KiB ADV350 (`KN6`).
     let loc_n8 = n - 8;
     let ff_n8_pad = rom[n - 16..loc_n8].iter().all(|&b| b == 0xFF)
         && rom[loc_n8 + 1..n].iter().all(|&b| b == 0xFF);
@@ -174,7 +194,7 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
         }
     }
 
-    // 2. 0xAAAAAAAA trailer (MKF, CBR250RR K64-ND1, CBR600RR/1000RR MEL/MFL/MFN/MGJ/MGM).
+    // 4. 0xAAAAAAAA trailer (MKF, CBR250RR K64-ND1, CBR600RR/1000RR MEL/MFL/MFN/MGJ/MGM).
     if matches!(n, 0x40000 | 0x80000 | 0x100000)
         && rom[n - 4..n] == [0xAA, 0xAA, 0xAA, 0xAA]
         && rom[n - 16..n - 8] == [0xFF; 8]
@@ -183,7 +203,7 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
         return Some(("Honda Keihin 4xAA trailer", 0, n, n - 8));
     }
 
-    // 3. Half-blank 1 MiB K64-N01/N04 (active 512 KiB ends at 0x80000, upper 512 KiB is 0xFF).
+    // 5. Half-blank 1 MiB K64-N01/N04 (active 512 KiB ends at 0x80000, upper 512 KiB is 0xFF).
     if n == 0x100000
         && rom[0x7FFFC..0x80000] == [0xAA, 0xAA, 0xAA, 0xAA]
         && rom[0x7FFF0..0x7FFF8] == [0xFF; 8]
@@ -193,16 +213,7 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
         return Some(("Honda Keihin K64 (512K active in 1M)", 0, 0x80000, 0x7FFF8));
     }
 
-    // 4. 256 KiB MEL-6xx/D01 (`end - 4` byte surrounded by 0xFF + ASCII ID at n-34).
-    if n == 0x40000
-        && rom[n - 34..n - 31] == *b"MEL"
-        && rom[n - 26..n - 4].iter().all(|&b| b == 0xFF)
-        && rom[n - 3..n] == [0xFF; 3]
-    {
-        return Some(("Honda Keihin MEL (256K end-4)", 0, n, n - 4));
-    }
-
-    // 5. 56 KiB KPP (`[csum][ID:8][00 00 FF FF FF FF AA AA]`).
+    // 6. 56 KiB KPP (`[csum][ID:8][00 00 FF FF FF FF AA AA]`).
     if n == 0xE000
         && rom[n - 8..n] == [0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xAA, 0xAA]
         && rom[n - 15..n - 8].iter().all(|&b| b.is_ascii_alphanumeric() || b == b' ')
@@ -210,7 +221,7 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
         return Some(("Honda Keihin KPP (56K)", 0, n, n - 16));
     }
 
-    // 6. 48 KiB Scooter/Small Moto (fixed `43 E2 00 FF ... 4D E2 00 <csum>` tail).
+    // 7. 48 KiB Scooter/Small Moto (fixed `43 E2 00 FF ... 4D E2 00 <csum>` tail).
     if n == 0xC000
         && rom[n - 16..n - 1]
             == [
@@ -219,15 +230,6 @@ fn honda_keihin_moto_layout(rom: &[u8]) -> Option<(&'static str, usize, usize, u
             ]
     {
         return Some(("Honda Keihin 48K", 0, n, n - 1));
-    }
-
-    // 7. 256 KiB MEE-6xx (`end - 32` byte surrounded by 0xFF with Keihin ID marker).
-    if n == 0x40000
-        && rom[n - 36..n - 32] == [0xFF; 4]
-        && rom[n - 31..n].iter().all(|&b| b == 0xFF)
-        && has_honda_keihin_cal_id(rom)
-    {
-        return Some(("Honda Keihin MEE (256K end-32)", 0, n, n - 32));
     }
 
     None
@@ -463,6 +465,7 @@ fn mse6_find_records(rom: &[u8]) -> Vec<Mse6Record> {
             && start < end
             && end < rom.len()
             && (end - start) >= MIN_SPAN
+            && (end < off || start > off + 15)
         {
             records.push(Mse6Record {
                 offset: off,
@@ -470,6 +473,8 @@ fn mse6_find_records(rom: &[u8]) -> Vec<Mse6Record> {
                 end,
                 stored: cs,
             });
+            off += 16;
+            continue;
         }
         off += 4;
     }

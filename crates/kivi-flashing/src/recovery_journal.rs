@@ -323,12 +323,21 @@ impl RecoveryJournalManager {
                 .open(&candidate)
             {
                 Ok(mut f) => {
-                    f.write_all(bytes).map_err(|e| {
-                        format!("Failed writing backup vault file {}: {e}", candidate.display())
-                    })?;
-                    f.sync_all().map_err(|e| {
-                        format!("Failed syncing backup vault file {}: {e}", candidate.display())
-                    })?;
+                    let write_res = f
+                        .write_all(bytes)
+                        .map_err(|e| {
+                            format!("Failed writing backup vault file {}: {e}", candidate.display())
+                        })
+                        .and_then(|()| {
+                            f.sync_all().map_err(|e| {
+                                format!("Failed syncing backup vault file {}: {e}", candidate.display())
+                            })
+                        });
+                    if let Err(err) = write_res {
+                        drop(f);
+                        let _ = std::fs::remove_file(&candidate);
+                        return Err(err);
+                    }
                     if let Ok(dir_handle) = std::fs::File::open(dir) {
                         let _ = dir_handle.sync_all();
                     }

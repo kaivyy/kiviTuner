@@ -112,7 +112,7 @@ pub fn hardware_verification_matrix() -> Vec<HardwareTargetCapability> {
             tier: HardwareVerificationTier::ExperimentalUntested,
             supports_read: true,
             supports_write: true,
-            requires_write_unlock: false,
+            requires_write_unlock: true,
             evidence_note: "256-byte page framing & checksum verified against mock SRAM; awaiting physical hardware probe.".into(),
         },
         HardwareTargetCapability {

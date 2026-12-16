@@ -10,9 +10,9 @@ use super::attrs::{
 use super::finalize::resolve_linked_axes;
 use super::types::{
     check_encrypted_header, normalize_unique_id, parse_f64_opt, parse_int, parse_usize,
-    read_base_offset, AxisState, ChecksumRegionState, ChecksumState, ConstantState, FlagState,
-    FunctionState, LookupTableState, MergeState, PatchState, SyncGroupState, TableState,
-    TextTarget, XdfError, MAX_AXIS_POINTS,
+    push_xml_general_ref, read_base_offset, AxisState, ChecksumRegionState, ChecksumState,
+    ConstantState, FlagState, FunctionState, LookupTableState, MergeState, PatchState,
+    SyncGroupState, TableState, TextTarget, XdfError, MAX_AXIS_POINTS,
 };
 use kivi_core::xdf_primitives::{
     normalize_checksum_byte_or_bit_size, normalize_checksum_exact_bits,
@@ -54,9 +54,9 @@ fn decode_cp1252_byte(b: u8) -> char {
     }
 }
 
-pub(crate) fn decode_xdf_bytes(bytes: &[u8]) -> String {
-    if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        return decode_xdf_bytes(&bytes[3..]);
+pub(crate) fn decode_xdf_bytes(mut bytes: &[u8]) -> String {
+    while let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
+        bytes = rest;
     }
     if bytes.len() >= 2 && matches!(&bytes[..2], [0xFF, 0xFE] | [0xFE, 0xFF]) {
         let le = bytes[0] == 0xFF;
@@ -229,14 +229,16 @@ fn recover_xdf_xml(input: &str) -> (String, Vec<String>) {
 
         // 3. Deduplicate repeated attributes on a single opening/empty XML tag line.
         if let (Some(lt), Some(gt)) = (cur.find('<'), cur.rfind('>')) {
-            let tag_inner = &cur[lt + 1..gt];
-            if !tag_inner.starts_with('/') && !tag_inner.starts_with('!') && !tag_inner.starts_with('?') {
-                if let Some((deduped, dup_names)) = dedup_xml_tag_attrs(tag_inner) {
-                    cur = format!("{}<{deduped}>{}", &cur[..lt], &cur[gt + 1..]);
-                    for name in dup_names {
-                        warnings.push(format!(
-                            "Deduplicated repeated attribute '{name}' in XDF tag at line {line_no}"
-                        ));
+            if gt > lt {
+                let tag_inner = &cur[lt + 1..gt];
+                if !tag_inner.starts_with('/') && !tag_inner.starts_with('!') && !tag_inner.starts_with('?') {
+                    if let Some((deduped, dup_names)) = dedup_xml_tag_attrs(tag_inner) {
+                        cur = format!("{}<{deduped}>{}", &cur[..lt], &cur[gt + 1..]);
+                        for name in dup_names {
+                            warnings.push(format!(
+                                "Deduplicated repeated attribute '{name}' in XDF tag at line {line_no}"
+                            ));
+                        }
                     }
                 }
             }
@@ -367,7 +369,6 @@ fn parse_xdf_full_str_with_warnings(xml_content: &str) -> Result<XdfParseOutcome
 
 fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
     let mut reader = Reader::from_str(trimmed);
-    reader.config_mut().trim_text(true);
 
     let mut header_categories: HashMap<usize, String> = HashMap::new();
     let mut definitions = Definitions::default();
@@ -408,8 +409,9 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
         match ev {
             Event::Start(ref e) => {
                 saw_element = true;
-                let tag_bytes = e.name().into_inner().to_ascii_uppercase();
-                match tag_bytes.as_slice() {
+                let tag_str = e.name().into_inner().to_ascii_uppercase();
+                let tag_bytes = tag_str.as_bytes();
+                match tag_bytes {
                     b"XDFFORMAT" => {
                         open_xdf_format = true;
                         read_header_attrs(e, &mut definitions);
@@ -445,11 +447,11 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         let mut file = String::new();
                         let mut guid = String::new();
                         for attr in e.attributes().flatten() {
-                            let k = attr.key.into_inner().to_ascii_uppercase();
-                            let v = String::from_utf8_lossy(&attr.value).trim().to_string();
-                            if k.as_slice() == b"FILE" {
+                            let k = attr.key.into_inner();
+                            let v = attr.value.trim().to_string();
+                            if k.eq_ignore_ascii_case("FILE") {
                                 file = v;
-                            } else if k.as_slice() == b"GUID" {
+                            } else if k.eq_ignore_ascii_case("GUID") {
                                 guid = v;
                             }
                         }
@@ -468,11 +470,11 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         let mut sg = SyncGroupState::default();
                         for attr in e.attributes().flatten() {
                             let k = attr.key.into_inner().to_ascii_uppercase();
-                            let v = String::from_utf8_lossy(&attr.value);
-                            match k.as_slice() {
-                                b"NAME" => sg.name = v.trim().to_string(),
-                                b"DESC" => sg.description = v.trim().to_string(),
-                                b"FLAGS" => sg.flags = parse_usize(&v).unwrap_or(0) as u32,
+                            let v = attr.value.as_ref();
+                            match k.as_str() {
+                                "NAME" => sg.name = v.trim().to_string(),
+                                "DESC" => sg.description = v.trim().to_string(),
+                                "FLAGS" => sg.flags = parse_usize(v).unwrap_or(0) as u32,
                                 _ => {}
                             }
                         }
@@ -491,13 +493,13 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         let mut flags = 0u32;
                         for attr in e.attributes().flatten() {
                             let k = attr.key.into_inner().to_ascii_uppercase();
-                            let v = String::from_utf8_lossy(&attr.value);
-                            if k.as_slice() == b"UNIQUEID" || k.as_slice() == b"ID" {
-                                id = normalize_unique_id(&v);
-                            } else if k.as_slice() == b"TITLE" {
+                            let v = attr.value.as_ref();
+                            if k == "UNIQUEID" || k == "ID" {
+                                id = normalize_unique_id(v);
+                            } else if k == "TITLE" {
                                 title = v.trim().to_string();
-                            } else if k.as_slice() == b"FLAGS" {
-                                flags = parse_usize(&v).unwrap_or(0) as u32;
+                            } else if k == "FLAGS" {
+                                flags = parse_usize(v).unwrap_or(0) as u32;
                             }
                         }
                         current_lookup = Some(LookupTableState {
@@ -578,11 +580,8 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         }
                         let mut axis_id = String::new();
                         for attr in e.attributes().flatten() {
-                            if attr.key.into_inner().eq_ignore_ascii_case(b"id") {
-                                axis_id = String::from_utf8_lossy(&attr.value)
-                                    .to_lowercase()
-                                    .trim()
-                                    .to_string();
+                            if attr.key.into_inner().eq_ignore_ascii_case("id") {
+                                axis_id = attr.value.to_lowercase().trim().to_string();
                             }
                         }
                         let (base_flags, vis_level) = read_base_vis_attrs(e);
@@ -751,11 +750,11 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         let mut idx_opt = None;
                         let mut name_opt = None;
                         for attr in e.attributes().flatten() {
-                            let key = attr.key.into_inner().to_ascii_uppercase();
-                            if key.as_slice() == b"INDEX" {
-                                idx_opt = parse_usize(&String::from_utf8_lossy(&attr.value));
-                            } else if key.as_slice() == b"NAME" {
-                                name_opt = Some(String::from_utf8_lossy(&attr.value).to_string());
+                            let key = attr.key.into_inner();
+                            if key.eq_ignore_ascii_case("INDEX") {
+                                idx_opt = parse_usize(attr.value.as_ref());
+                            } else if key.eq_ignore_ascii_case("NAME") {
+                                name_opt = Some(attr.value.to_string());
                             }
                         }
                         if let (Some(idx), Some(name)) = (idx_opt, name_opt) {
@@ -763,12 +762,12 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                                 definitions.categories.push((idx, name.clone()));
                             }
                             header_categories.insert(idx, name);
-                        } else if tag_bytes.as_slice() == b"CATEGORY" {
+                        } else if tag_bytes == b"CATEGORY" {
                             text_target = Some(TextTarget::Category);
                         }
                     }
                     b"CATEGORYINDEX" | b"CATEGORYMEM" => {
-                        let is_mem = tag_bytes.as_slice() == b"CATEGORYMEM";
+                        let is_mem = tag_bytes == b"CATEGORYMEM";
                         handle_category_ref(
                             e,
                             is_mem,
@@ -871,8 +870,9 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
             }
             Event::Empty(ref e) => {
                 saw_element = true;
-                let tag_bytes = e.name().into_inner().to_ascii_uppercase();
-                match tag_bytes.as_slice() {
+                let tag_str = e.name().into_inner().to_ascii_uppercase();
+                let tag_bytes = tag_str.as_bytes();
+                match tag_bytes {
                     b"BASEOFFSET" => {
                         let (off, sub, _) = read_base_offset(e);
                         base_offset = off;
@@ -947,11 +947,11 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         let mut idx_opt = None;
                         let mut name_opt = None;
                         for attr in e.attributes().flatten() {
-                            let key = attr.key.into_inner().to_ascii_uppercase();
-                            if key.as_slice() == b"INDEX" {
-                                idx_opt = parse_usize(&String::from_utf8_lossy(&attr.value));
-                            } else if key.as_slice() == b"NAME" {
-                                name_opt = Some(String::from_utf8_lossy(&attr.value).to_string());
+                            let key = attr.key.into_inner();
+                            if key.eq_ignore_ascii_case("INDEX") {
+                                idx_opt = parse_usize(attr.value.as_ref());
+                            } else if key.eq_ignore_ascii_case("NAME") {
+                                name_opt = Some(attr.value.to_string());
                             }
                         }
                         if let (Some(idx), Some(name)) = (idx_opt, name_opt) {
@@ -962,7 +962,7 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         }
                     }
                     b"CATEGORYINDEX" | b"CATEGORYMEM" => {
-                        let is_mem = tag_bytes.as_slice() == b"CATEGORYMEM";
+                        let is_mem = tag_bytes == b"CATEGORYMEM";
                         handle_category_ref(
                             e,
                             is_mem,
@@ -996,15 +996,15 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                 }
             }
             Event::Text(ref e) => {
+                let t = e.as_ref();
                 if let Some((ref _idx, ref mut val)) = current_label {
-                    let t = e.unescape().unwrap_or_default();
                     if val.is_empty() {
-                        val.push_str(&t);
+                        val.push_str(t);
                     }
                     continue;
                 }
                 if let Some(target) = text_target {
-                    let text = e.unescape().unwrap_or_default().to_string();
+                    let text = t.to_string();
                     match target {
                         TextTarget::FileVersion => {
                             let v = text.trim().to_string();
@@ -1057,15 +1057,15 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                         }
                         TextTarget::Category => {
                             if let Some(ref mut t) = current_table {
-                                t.category = text;
+                                t.category.push_str(&text);
                             } else if let Some(ref mut f) = current_function {
-                                f.category = text;
+                                f.category.push_str(&text);
                             } else if let Some(ref mut c) = current_constant {
-                                c.category = text;
+                                c.category.push_str(&text);
                             } else if let Some(ref mut fl) = current_flag {
-                                fl.category = text;
+                                fl.category.push_str(&text);
                             } else if let Some(ref mut p) = current_patch {
-                                p.category = text;
+                                p.category.push_str(&text);
                             }
                         }
                         TextTarget::Description => {
@@ -1353,13 +1353,81 @@ fn parse_xdf_xml_strict(trimmed: &str) -> Result<Definitions, XdfError> {
                     }
                 }
             }
+            Event::GeneralRef(ref e) => {
+                let mut resolved = String::new();
+                push_xml_general_ref(&mut resolved, e);
+                if let Some((ref _idx, ref mut val)) = current_label {
+                    val.push_str(&resolved);
+                    continue;
+                }
+                if let Some(target) = text_target {
+                    match target {
+                        TextTarget::DefTitle => definitions.header.title.push_str(&resolved),
+                        TextTarget::Author => definitions.header.author.push_str(&resolved),
+                        TextTarget::Title => {
+                            if let Some(ref mut lt) = current_lookup {
+                                lt.title.push_str(&resolved);
+                            } else if let Some(ref mut t) = current_table {
+                                t.title.push_str(&resolved);
+                            } else if let Some(ref mut f) = current_function {
+                                f.title.push_str(&resolved);
+                            } else if let Some(ref mut c) = current_constant {
+                                c.title.push_str(&resolved);
+                            } else if let Some(ref mut fl) = current_flag {
+                                fl.title.push_str(&resolved);
+                            } else if let Some(ref mut p) = current_patch {
+                                p.title.push_str(&resolved);
+                            } else if let Some(ref mut cs) = current_checksum {
+                                cs.title.push_str(&resolved);
+                            } else if in_xdf_header {
+                                definitions.header.title.push_str(&resolved);
+                            }
+                        }
+                        TextTarget::Category => {
+                            if let Some(ref mut t) = current_table {
+                                t.category.push_str(&resolved);
+                            } else if let Some(ref mut f) = current_function {
+                                f.category.push_str(&resolved);
+                            } else if let Some(ref mut c) = current_constant {
+                                c.category.push_str(&resolved);
+                            } else if let Some(ref mut fl) = current_flag {
+                                fl.category.push_str(&resolved);
+                            } else if let Some(ref mut p) = current_patch {
+                                p.category.push_str(&resolved);
+                            }
+                        }
+                        TextTarget::Description => {
+                            if let Some(ref mut p) = current_patch {
+                                p.description.push_str(&resolved);
+                            } else if let Some(ref mut t) = current_table {
+                                t.description.push_str(&resolved);
+                            } else if let Some(ref mut f) = current_function {
+                                f.description.push_str(&resolved);
+                            } else if let Some(ref mut c) = current_constant {
+                                c.description.push_str(&resolved);
+                            } else if in_xdf_header {
+                                definitions.header.description.push_str(&resolved);
+                            }
+                        }
+                        TextTarget::Units => {
+                            if let Some(ref mut a) = current_axis {
+                                a.unit.push_str(&resolved);
+                            } else if let Some(ref mut c) = current_constant {
+                                c.unit.push_str(&resolved);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
             Event::End(ref e) => {
-                let tag_bytes = e.name().into_inner().to_ascii_uppercase();
-                if tag_bytes.as_slice() == b"XDFFORMAT" {
+                let tag_str = e.name().into_inner().to_ascii_uppercase();
+                let tag_bytes = tag_str.as_bytes();
+                if tag_bytes == b"XDFFORMAT" {
                     open_xdf_format = false;
                 }
                 super::parser_end::handle_end_tag(
-                    tag_bytes.as_slice(),
+                    tag_bytes,
                     super::parser_end::EndTagContext {
                         definitions: &mut definitions,
                         base_offset,

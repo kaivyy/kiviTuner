@@ -506,8 +506,16 @@ pub fn repair_checksum(
     rom: Option<Vec<u8>>,
     algorithm_id: String,
     mode: kivi_checksum::multi_ecu::ChecksumRepairMode,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<RepairChecksumResult, String> {
+    if rom.is_none() {
+        return super::window_io::with_expected_doc_guard(
+            &state,
+            expected_doc_id.as_deref(),
+            || repair_checksum_inner(None, &algorithm_id, mode, &state),
+        );
+    }
     repair_checksum_inner(rom.as_deref(), &algorithm_id, mode, &state)
 }
 
@@ -596,6 +604,12 @@ pub fn apply_xdf_patch_inner(
     revert: bool,
     state: &AppState,
 ) -> Result<ApplyXdfPatchResult, String> {
+    if patch.read_only {
+        return Err(format!(
+            "XDF patch '{}' is marked read-only and cannot be applied",
+            patch.name
+        ));
+    }
     if let Some(bytes) = rom {
         let fixed = kivi_defs::patch::apply_patch_safe(bytes, patch, revert)?;
         let status_after = kivi_defs::patch::inspect_patch_status(&fixed, patch);
@@ -605,13 +619,32 @@ pub fn apply_xdf_patch_inner(
         });
     }
 
+    let eff_patch = {
+        let defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        if let Some(ref defs) = *defs_guard {
+            if let Some(auth) = defs.patches.iter().find(|p| p.id == patch.id || p.name == patch.name) {
+                if auth.read_only {
+                    return Err(format!(
+                        "XDF patch '{}' is marked read-only in workspace definitions",
+                        auth.name
+                    ));
+                }
+                auth.clone()
+            } else {
+                patch.clone()
+            }
+        } else {
+            patch.clone()
+        }
+    };
+
     let action = if revert { "Revert" } else { "Apply" };
     let (fixed, _hashes, _undo, status_after) = mutate_active_rom_with_undo(
         state,
-        &format!("{action} XDF patch {}", patch.name),
+        &format!("{action} XDF patch {}", eff_patch.name),
         |bytes| {
-            let fixed = kivi_defs::patch::apply_patch_safe(bytes, patch, revert)?;
-            let status_after = kivi_defs::patch::inspect_patch_status(&fixed, patch);
+            let fixed = kivi_defs::patch::apply_patch_safe(bytes, &eff_patch, revert)?;
+            let status_after = kivi_defs::patch::inspect_patch_status(&fixed, &eff_patch);
             Ok((fixed, status_after))
         },
     )?;
@@ -626,8 +659,16 @@ pub fn apply_xdf_patch(
     rom: Option<Vec<u8>>,
     patch: kivi_defs::model::PatchDef,
     revert: bool,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ApplyXdfPatchResult, String> {
+    if rom.is_none() {
+        return super::window_io::with_expected_doc_guard(
+            &state,
+            expected_doc_id.as_deref(),
+            || apply_xdf_patch_inner(None, &patch, revert, &state),
+        );
+    }
     apply_xdf_patch_inner(rom.as_deref(), &patch, revert, &state)
 }
 
@@ -638,14 +679,40 @@ pub fn apply_xdf_patch_workspace(
     expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<ApplyXdfPatchWorkspaceResult, String> {
+    if patch.read_only {
+        return Err(format!(
+            "XDF patch '{}' is marked read-only and cannot be applied",
+            patch.name
+        ));
+    }
     super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        let eff_patch = {
+            let defs_guard = super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+            if let Some(ref defs) = *defs_guard {
+                if let Some(auth) =
+                    defs.patches.iter().find(|p| p.id == patch.id || p.name == patch.name)
+                {
+                    if auth.read_only {
+                        return Err(format!(
+                            "XDF patch '{}' is marked read-only in workspace definitions",
+                            auth.name
+                        ));
+                    }
+                    auth.clone()
+                } else {
+                    patch.clone()
+                }
+            } else {
+                patch.clone()
+            }
+        };
         let action = if revert { "Revert" } else { "Apply" };
         let (_fixed, hashes, undo, status_after) = mutate_active_rom_with_undo(
             &state,
-            &format!("{action} XDF patch {}", patch.name),
+            &format!("{action} XDF patch {}", eff_patch.name),
             |bytes| {
-                let fixed = kivi_defs::patch::apply_patch_safe(bytes, &patch, revert)?;
-                let status_after = kivi_defs::patch::inspect_patch_status(&fixed, &patch);
+                let fixed = kivi_defs::patch::apply_patch_safe(bytes, &eff_patch, revert)?;
+                let status_after = kivi_defs::patch::inspect_patch_status(&fixed, &eff_patch);
                 Ok((fixed, status_after))
             },
         )?;
@@ -743,40 +810,48 @@ pub fn bulk_edit_workspace_maps_cmd(
     target_ids: Option<Vec<String>>,
     op: kivi_defs::bulk_edit::BulkEditOp,
     force_read_only: bool,
+    expected_doc_id: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<BulkEditWorkspaceOutcome, String> {
-    let mem_guard = super::lock_or_err(&state.memory, "memory")?;
-    let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
-    let old_maps = maps_guard.clone();
-    let report = kivi_defs::bulk_edit::bulk_edit_maps(
-        &mut maps_guard,
-        target_ids.as_deref(),
-        &op,
-        force_read_only,
-    );
-    if let Some(ref mem) = *mem_guard {
-        kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
-    }
-    let rom_rev = state.revisions().rom_revision;
-    let rev = state.bump_maps().maps_revision;
-    let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
-    let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
-    for new_map in maps_guard.iter_mut() {
-        new_map.canonical_key = Some(
-            kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
-                new_map, rom_slice, base_addr,
-            ),
+    super::window_io::with_expected_doc_guard(&state, expected_doc_id.as_deref(), || {
+        let mem_guard = super::lock_or_err(&state.memory, "memory")?;
+        let mut maps_guard = super::lock_or_err(&state.maps, "maps")?;
+        let mut xdf_defs_guard =
+            super::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
+        let old_maps = maps_guard.clone();
+        let report = kivi_defs::bulk_edit::bulk_edit_maps(
+            &mut maps_guard,
+            target_ids.as_deref(),
+            &op,
+            force_read_only,
         );
-        if let Some(prev) = old_maps.iter().find(|p| p.id == new_map.id) {
-            kivi_scanner::workspace_reconcile::apply_field_edit_invalidation(
-                prev, new_map, rom_rev, rev,
-            );
+        if let Some(ref mem) = *mem_guard {
+            kivi_defs::xdf::hydrate_maps_axes_from_rom(&mut maps_guard, mem.as_slice());
         }
-    }
-    Ok(BulkEditWorkspaceOutcome {
-        report,
-        maps: maps_guard.clone(),
-        maps_revision: rev,
+        let rom_rev = state.revisions().rom_revision;
+        let rev = state.bump_maps().maps_revision;
+        let rom_slice = mem_guard.as_ref().map(|m| m.as_slice());
+        let base_addr = mem_guard.as_ref().and_then(|m| m.base_address()).unwrap_or(0) as usize;
+        for new_map in maps_guard.iter_mut() {
+            new_map.canonical_key = Some(
+                kivi_scanner::workspace_reconcile::compute_workspace_canonical_key(
+                    new_map, rom_slice, base_addr,
+                ),
+            );
+            if let Some(prev) = old_maps.iter().find(|p| p.id == new_map.id) {
+                kivi_scanner::workspace_reconcile::apply_field_edit_invalidation(
+                    prev, new_map, rom_rev, rev,
+                );
+            }
+        }
+        if let Some(ref mut defs) = *xdf_defs_guard {
+            super::rom::merge_workspace_maps_into_definitions(defs, maps_guard.clone());
+        }
+        Ok(BulkEditWorkspaceOutcome {
+            report,
+            maps: maps_guard.clone(),
+            maps_revision: rev,
+        })
     })
 }
 

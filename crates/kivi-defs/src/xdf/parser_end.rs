@@ -52,6 +52,10 @@ pub(super) fn handle_end_tag(tag_bytes: &[u8], ctx: EndTagContext<'_>) -> Result
     } = ctx;
                     match tag_bytes {
                     b"XDFHEADER" => {
+                        definitions.header.title = definitions.header.title.trim().to_string();
+                        definitions.header.author = definitions.header.author.trim().to_string();
+                        definitions.header.description =
+                            definitions.header.description.trim().to_string();
                         *in_xdf_header = false;
                     }
                     b"FILEVERSION"

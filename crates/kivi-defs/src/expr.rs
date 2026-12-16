@@ -176,14 +176,27 @@ fn invert_scaling_inner(
         let expected_y10 = y0 + slope * 10.0;
         let expected_y100 = y0 + slope * 100.0;
         let lin_scale = 1e-8 * (1.0 + y100.abs());
+        let extra_bounds_linear = match preferred_bounds {
+            Some((lo, hi)) if lo.is_finite() && hi.is_finite() => {
+                let mid = 0.5 * (lo + hi);
+                [lo, mid, hi].into_iter().all(|pt| match eval_fn(pt) {
+                    Ok(yp) => (yp - (y0 + slope * pt)).abs() <= 1e-6 * (1.0 + yp.abs() + (y0 + slope * pt).abs()),
+                    Err(_) => false,
+                })
+            }
+            _ => true,
+        };
         if slope.is_finite()
             && slope.abs() > 1e-12
+            && extra_bounds_linear
             && (y2 - expected_y2).abs() <= lin_scale
             && (y10 - expected_y10).abs() <= lin_scale
             && (y100 - expected_y100).abs() <= lin_scale
         {
             let cand = (physical_value - y0) / slope;
-            if cand.is_finite() {
+            let in_pref = preferred_bounds
+                .is_none_or(|(lo, hi)| cand >= lo - 0.5 && cand <= hi + 0.5);
+            if cand.is_finite() && in_pref {
                 if let Ok(check) = eval_fn(cand) {
                     if (check - physical_value).abs() <= tol {
                         return Ok(cand);
@@ -591,9 +604,15 @@ pub fn invert_scaling_for_dtype(
 /// Extracts raw unscaled numeric cell values directly from `rom` using [`crate::model::cell_byte_offset`]
 /// and explicit signed stride bounds validation.
 pub fn extract_raw_matrix_from_bytes(rom: &[u8], map_def: &MapDef) -> Result<Vec<Vec<f64>>, String> {
+    if map_def.rows == 0 || map_def.cols == 0 {
+        return Err(format!(
+            "Map '{}' has invalid 0-sized dimensions ({}x{})",
+            map_def.name, map_def.rows, map_def.cols
+        ));
+    }
     let bytes_per_elem = map_def.dtype.byte_size();
-    let rows = map_def.rows.max(1);
-    let cols = map_def.cols.max(1);
+    let rows = map_def.rows;
+    let cols = map_def.cols;
     let mut matrix = Vec::with_capacity(rows);
     for r in 0..rows {
         let mut row = Vec::with_capacity(cols);
@@ -700,5 +719,38 @@ mod tests {
         assert!((root_u8 - 6.0).abs() < 1e-9, "got {root_u8}");
         let strict_u8 = invert_scaling_for_dtype_strict("X * X", 36.0, DType::U8, None).expect("strict u8 quadratic");
         assert!((strict_u8 - 6.0).abs() < 1e-9, "got {strict_u8}");
+    }
+
+    #[test]
+    fn inversion_bounded_linear_and_this_nan_guards() {
+        // Large offset linear expressions must still invert cleanly or error without garbage extrapolation.
+        let linear = invert_scaling_for_dtype_strict("X * 2.0 + 100.0", 200.0, DType::U16, None)
+            .expect("exact bounded linear inversion");
+        assert!((linear - 50.0).abs() < 1e-9, "got {linear}");
+
+        // Constant function with nonzero difference must not divide by near-zero slope.
+        let flat = invert_scaling_for_dtype_strict("X * 0.0 + 5.0", 6.0, DType::U8, None);
+        assert!(flat.is_err(), "unreachable target on constant formula must fail");
+
+        // Non-finite THIS index must return Eval error instead of clamping to 0.
+        let reader = |_r: usize, _c: usize, _raw: bool| -> Result<f64, String> { Ok(10.0) };
+        let ctx = EvalContext {
+            rows: 1,
+            cols: 2,
+            cell_reader: Some(&reader),
+            ..Default::default()
+        };
+        let err = evaluate_scaling_with_context("THIS(0.0 / 0.0; 0)", 0.0, &ctx)
+            .expect_err("NaN index in THIS() must fail");
+        assert!(matches!(err, ExprError::Eval(_)));
+
+        // 0x0 maps must fail dimension validation before indexing bytes.
+        let zero_map = crate::model::MapDef {
+            name: "Empty".to_string(),
+            rows: 0,
+            cols: 0,
+            ..Default::default()
+        };
+        assert!(extract_raw_matrix_from_bytes(&[0u8; 16], &zero_map).is_err());
     }
 }

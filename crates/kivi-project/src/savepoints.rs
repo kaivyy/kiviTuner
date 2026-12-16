@@ -231,6 +231,8 @@ impl SavepointManager {
     pub fn import_json(raw: &str) -> Result<Self, String> {
         let mut mgr: Self = serde_json::from_str(raw)
             .map_err(|e| format!("Invalid savepoint bundle JSON: {e}"))?;
+        mgr.max_entries = mgr.max_entries.clamp(1, 64);
+        mgr.max_bytes = mgr.max_bytes.min(MAX_SAVEPOINTS_BYTES.saturating_mul(2));
         mgr.enforce_budget();
         for rec in &mgr.savepoints {
             let actual = compute_hashes(&rec.rom_bytes).sha256;

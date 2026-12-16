@@ -229,6 +229,50 @@ pub fn is_absolute_install_path(raw: &str) -> bool {
     raw.starts_with('/') || raw.starts_with(r"\\")
 }
 
+fn normalize_path_for_guard(raw: &str) -> Option<(bool, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('\0') {
+        return None;
+    }
+    let mut slashed = trimmed.replace('/', "\\");
+    // Strip Windows extended-length device prefixes while blocking UNC network paths.
+    if slashed.starts_with(r"\\?\UNC\") || slashed.starts_with(r"\\?\unc\") {
+        return None;
+    }
+    if let Some(rest) = slashed.strip_prefix(r"\\?\").or_else(|| slashed.strip_prefix(r"\\.\")) {
+        slashed = rest.to_string();
+    } else if slashed.starts_with(r"\\") {
+        // UNC shares are forbidden as install targets.
+        return None;
+    }
+    // Reject parent traversal before collapsing.
+    for seg in slashed.split('\\') {
+        if seg == ".." {
+            return None;
+        }
+    }
+    let mut collapsed = String::with_capacity(slashed.len());
+    let mut prev_sep = false;
+    for ch in slashed.chars() {
+        if ch == '\\' {
+            if !prev_sep {
+                collapsed.push('\\');
+                prev_sep = true;
+            }
+        } else {
+            collapsed.push(ch);
+            prev_sep = false;
+        }
+    }
+    let trimmed_trail = collapsed.trim_end_matches('\\').to_ascii_lowercase();
+    if trimmed_trail.is_empty() {
+        return None;
+    }
+    let without_drive = strip_drive_prefix(&trimmed_trail).to_string();
+    let had_drive = without_drive.len() != trimmed_trail.len();
+    Some((had_drive, without_drive))
+}
+
 fn strip_drive_prefix(norm_lower: &str) -> &str {
     let bytes = norm_lower.as_bytes();
     if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
@@ -239,37 +283,43 @@ fn strip_drive_prefix(norm_lower: &str) -> &str {
 }
 
 pub fn is_forbidden_install_dir(raw: &str) -> bool {
-    let norm = raw.trim().replace('/', "\\");
-    let no_trail = norm.trim_end_matches('\\');
-    if no_trail.is_empty() {
+    let Some((had_drive, without_drive)) = normalize_path_for_guard(raw) else {
+        return true;
+    };
+    if without_drive.is_empty() || (had_drive && without_drive == "\\") {
         return true;
     }
-    // Reject bare drive roots like "C:" or "D:\"
-    if no_trail.len() == 2 && no_trail.as_bytes()[0].is_ascii_alphabetic() && no_trail.as_bytes()[1] == b':' {
+    if without_drive == r"\windows" || without_drive.starts_with(r"\windows\") {
         return true;
     }
-    let lower = no_trail.to_ascii_lowercase();
-    let without_drive = strip_drive_prefix(&lower);
     matches!(
-        without_drive,
-        r"\windows"
-            | r"\windows\system32"
-            | r"\windows\syswow64"
-            | r"\program files"
+        without_drive.as_str(),
+        r"\program files"
             | r"\program files (x86)"
+            | r"\programdata"
             | r"\users"
-            | "/usr"
-            | "/bin"
-            | "/etc"
-    )
+            | r"\usr"
+            | r"\bin"
+            | r"\sbin"
+            | r"\etc"
+    ) || without_drive.starts_with(r"\usr\")
+        || without_drive.starts_with(r"\bin\")
+        || without_drive.starts_with(r"\sbin\")
+        || without_drive.starts_with(r"\etc\")
 }
 
 pub fn targets_privileged_location(raw: &str) -> bool {
-    let lower = raw.trim().replace('/', "\\").to_ascii_lowercase();
-    let without_drive = strip_drive_prefix(&lower);
-    lower.contains(r"\program files")
-        || without_drive.starts_with(r"\programdata")
-        || without_drive.starts_with(r"\windows")
+    let Some((_had_drive, without_drive)) = normalize_path_for_guard(raw) else {
+        return false;
+    };
+    without_drive == r"\program files"
+        || without_drive.starts_with(r"\program files\")
+        || without_drive == r"\program files (x86)"
+        || without_drive.starts_with(r"\program files (x86)\")
+        || without_drive == r"\programdata"
+        || without_drive.starts_with(r"\programdata\")
+        || without_drive == r"\windows"
+        || without_drive.starts_with(r"\windows\")
 }
 
 pub fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {

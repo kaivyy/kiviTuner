@@ -363,36 +363,78 @@ impl<'a, 'b> Parser<'a, 'b> {
                 }
                 n => return Err(format!("ADDRESS() expects 0..=4 arguments, got {n}")),
             },
-            "THIS" => match args.len() {
-                0 => self.x_val,
-                1 => {
-                    let dr = args[0].round() as isize;
-                    let (tr, tc) = if self.ctx.rows <= 1 {
-                        (0isize, self.ctx.col as isize + dr)
-                    } else {
-                        (self.ctx.row as isize + dr, self.ctx.col as isize)
-                    };
-                    self.read_relative_cell(tr, tc, false)?
+            "THIS" => {
+                let checked_delta = |raw: f64, label: &str| -> Result<isize, String> {
+                    if !raw.is_finite() {
+                        return Err(format!("THIS() {label} index is non-finite"));
+                    }
+                    let rounded = raw.round();
+                    if rounded < (isize::MIN as f64) || rounded > (isize::MAX as f64) {
+                        return Err(format!("THIS() {label} offset overflows index range"));
+                    }
+                    Ok(rounded as isize)
+                };
+                match args.len() {
+                    0 => self.x_val,
+                    1 => {
+                        let dr = checked_delta(args[0], "row/col")?;
+                        let base_r = isize::try_from(self.ctx.row)
+                            .map_err(|_| "THIS() row index overflow".to_string())?;
+                        let base_c = isize::try_from(self.ctx.col)
+                            .map_err(|_| "THIS() col index overflow".to_string())?;
+                        let (tr, tc) = if self.ctx.rows <= 1 {
+                            (
+                                0isize,
+                                base_c
+                                    .checked_add(dr)
+                                    .ok_or_else(|| "THIS() col offset overflow".to_string())?,
+                            )
+                        } else {
+                            (
+                                base_r
+                                    .checked_add(dr)
+                                    .ok_or_else(|| "THIS() row offset overflow".to_string())?,
+                                base_c,
+                            )
+                        };
+                        self.read_relative_cell(tr, tc, false)?
+                    }
+                    2 => {
+                        let dr = checked_delta(args[0], "row")?;
+                        let dc = checked_delta(args[1], "col")?;
+                        let base_r = isize::try_from(self.ctx.row)
+                            .map_err(|_| "THIS() row index overflow".to_string())?;
+                        let base_c = isize::try_from(self.ctx.col)
+                            .map_err(|_| "THIS() col index overflow".to_string())?;
+                        let tr = base_r
+                            .checked_add(dr)
+                            .ok_or_else(|| "THIS() row offset overflow".to_string())?;
+                        let tc = base_c
+                            .checked_add(dc)
+                            .ok_or_else(|| "THIS() col offset overflow".to_string())?;
+                        self.read_relative_cell(tr, tc, false)?
+                    }
+                    n => return Err(format!("THIS() expects 0..2 arguments, got {n}")),
                 }
-                2 => {
-                    let dr = args[0].round() as isize;
-                    let dc = args[1].round() as isize;
-                    self.read_relative_cell(
-                        self.ctx.row as isize + dr,
-                        self.ctx.col as isize + dc,
-                        false,
-                    )?
-                }
-                n => return Err(format!("THIS() expects 0..2 arguments, got {n}")),
-            },
+            }
             "CELL" => {
                 if args.len() != 2 && args.len() != 3 {
                     return Err(format!("CELL() expects 2 or 3 arguments, got {}", args.len()));
                 }
-                let r = args[0].round() as isize;
-                let c = args[1].round() as isize;
+                if !args[0].is_finite() || !args[1].is_finite() {
+                    return Err("CELL() indices must be finite".to_string());
+                }
+                let r_f = args[0].round();
+                let c_f = args[1].round();
+                if r_f < (isize::MIN as f64)
+                    || r_f > (isize::MAX as f64)
+                    || c_f < (isize::MIN as f64)
+                    || c_f > (isize::MAX as f64)
+                {
+                    return Err("CELL() index overflows platform index range".to_string());
+                }
                 let use_raw = args.get(2).copied().unwrap_or(0.0) != 0.0;
-                self.read_relative_cell(r, c, use_raw)?
+                self.read_relative_cell(r_f as isize, c_f as isize, use_raw)?
             }
             _ => return Err(format!("Unknown function '{name}'")),
         };

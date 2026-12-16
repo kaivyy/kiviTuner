@@ -1,4 +1,4 @@
-use super::state::{journal_stage_label, now_epoch_secs, FlashEngineState};
+use super::state::{journal_stage_label, now_epoch_secs, FlashEngineState, FlashInProgressGuard};
 use super::types::{
     DumpAuditReport, DumpResultPayload, FlashAuditReport, FlashExtendedPolicy,
     FlashRecoveryStatusPayload, FlashResultPayload, RecoveryJournalSnapshot, UdsDumpPayload,
@@ -42,6 +42,10 @@ fn record_verified_dump_backup(
     if integrity_checked {
         validate_dumped_bin_integrity(bytes)
             .map_err(|e| format!("Dump integrity check failed: {e}"))?;
+    } else if !is_mock && !bytes.is_empty() && bytes.iter().all(|&b| b == 0xFF) {
+        return Err("Dump integrity check failed: short live ECU readout is entirely 0xFF (blank/unread)".to_string());
+    } else if !is_mock && !bytes.is_empty() && bytes.iter().all(|&b| b == 0x00) {
+        return Err("Dump integrity check failed: short live ECU readout is entirely 0x00 (locked/zero)".to_string());
     }
 
     if !is_mock {
@@ -233,7 +237,7 @@ fn verify_and_prepare_checksums(
         return Ok((current, Vec::new(), false, false));
     }
 
-    if reports.len() > 1 && reports.iter().any(|r| !r.all_ok) && !are_reports_co_layered(&reports) {
+    if reports.len() > 1 {
         if let Some(pref) = preferred_families.filter(|p| !p.is_empty()) {
             let filtered: Vec<_> = reports
                 .iter()
@@ -244,28 +248,28 @@ fn verify_and_prepare_checksums(
                 reports = filtered;
             }
         }
-        if reports.len() > 1 && reports.iter().any(|r| !r.all_ok) && !are_reports_co_layered(&reports) {
-            let ids: Vec<&str> = reports.iter().map(|r| r.algorithm_id.as_str()).collect();
-            return Err(format!(
-                "Ambiguous multi-family OEM checksum match [{}]; refusing blind auto-repair without explicit algorithm selection",
-                ids.join(", ")
-            ));
-        }
+    }
+    if reports.len() > 1 && reports.iter().any(|r| !r.all_ok) && !are_reports_co_layered(&reports) {
+        let ids: Vec<&str> = reports.iter().map(|r| r.algorithm_id.as_str()).collect();
+        return Err(format!(
+            "Ambiguous multi-family OEM checksum match [{}]; refusing blind auto-repair without explicit algorithm selection",
+            ids.join(", ")
+        ));
     }
 
-    let families: Vec<String> = reports.iter().map(|r| r.algorithm_id.clone()).collect();
-    // Order additive Bosch TriCore layers so inner multipoint tables settle before outer FADECAFE CRC32/ADD32 blocks.
-    let mut invalid_ids: Vec<String> = reports
-        .iter()
-        .filter(|r| !r.all_ok)
-        .map(|r| r.algorithm_id.clone())
-        .collect();
-    invalid_ids.sort_by_key(|id| usize::from(id != "bosch_multipoint"));
+    let mut families: Vec<String> = reports.iter().map(|r| r.algorithm_id.clone()).collect();
+    // Order additive/co-layered families so inner page sums (e.g. bosch_multipoint) settle before outer layers.
+    families.sort_by_key(|id| usize::from(id != "bosch_multipoint"));
 
-    if invalid_ids.is_empty() {
+    if reports.iter().all(|r| r.all_ok) {
         return Ok((current, families, false, true));
     }
     if !checksum_correction_enabled {
+        let invalid_ids: Vec<&str> = reports
+            .iter()
+            .filter(|r| !r.all_ok)
+            .map(|r| r.algorithm_id.as_str())
+            .collect();
         return Err(format!(
             "Pre-flash checksum verification failed for [{}] and checksum correction is disabled",
             invalid_ids.join(", ")
@@ -273,15 +277,28 @@ fn verify_and_prepare_checksums(
     }
 
     let mut prepared = current;
-    for id in &invalid_ids {
-        let (repaired, after) = repair_oem_by_id(&prepared, id)
-            .map_err(|e| format!("Pre-flash checksum repair failed for '{id}': {e}"))?;
-        if !after.all_ok {
-            return Err(format!(
-                "Pre-flash checksum repair verification remained invalid for '{id}'"
-            ));
+    let max_passes = if families.len() > 1 { 2 } else { 1 };
+    for _pass in 0..max_passes {
+        let mut repaired_any = false;
+        for id in &families {
+            let cur_status = verify_oem_by_id(&prepared, id)
+                .map_err(|e| format!("Pre-flash checksum verification failed for '{id}': {e}"))?;
+            if cur_status.all_ok {
+                continue;
+            }
+            let (repaired, after) = repair_oem_by_id(&prepared, id)
+                .map_err(|e| format!("Pre-flash checksum repair failed for '{id}': {e}"))?;
+            if !after.all_ok {
+                return Err(format!(
+                    "Pre-flash checksum repair verification remained invalid for '{id}'"
+                ));
+            }
+            prepared = repaired;
+            repaired_any = true;
         }
-        prepared = repaired;
+        if !repaired_any {
+            break;
+        }
     }
 
     for id in &families {
@@ -352,25 +369,34 @@ fn validate_flash_preconditions(
         checksum_correction_enabled: s.safety.checksum_correction_enabled,
     };
     check_flash_safety(&target, image, &policy).map_err(|e| e.to_string())?;
+    kivi_checksum::oem::diagnostics::check_foreign_watermark(image).map_err(|e| e.to_string())?;
 
     if image.len() >= 1024 {
         validate_dumped_bin_integrity(image)
             .map_err(|e| format!("Refusing to flash corrupted/blank ROM image: {e}"))?;
+    } else if !bench.device.is_mock()
+        && !image.is_empty()
+        && (image.iter().all(|&b| b == 0xFF) || image.iter().all(|&b| b == 0x00))
+    {
+        return Err(
+            "Refusing to flash uniform 0xFF/0x00 payload (< 1024 bytes) onto live hardware"
+                .to_string(),
+        );
     }
     Ok(target)
 }
 
-pub(crate) fn flash_ecu_prepared_inner_with_progress<F>(
+pub(crate) fn flash_ecu_prepared_guarded_with_progress<F>(
     address: u32,
     image: &[u8],
     block_size: usize,
     state: &FlashEngineState,
+    _flash_guard: FlashInProgressGuard,
     mut on_stage: F,
 ) -> Result<(FlashResultPayload, Vec<u8>), String>
 where
     F: FnMut(PreparedFlashPhase, usize, usize, usize),
 {
-    let _flash_guard = state.acquire_flash_guard()?;
     let total = image.len();
     on_stage(
         PreparedFlashPhase::Preparing("Validating flash safety policy & battery voltage..."),
@@ -447,16 +473,25 @@ where
 
     if !is_mock {
         let post_reports = reconcile_oem_reports(auto_detect_oem_checksums(&prepared));
-        let coverage_complete = !post_reports.is_empty()
-            && post_reports
+        let relevant_post: Vec<_> = if checksum_families.is_empty() {
+            post_reports
+        } else {
+            post_reports
+                .into_iter()
+                .filter(|r| checksum_families.contains(&r.algorithm_id))
+                .collect()
+        };
+        let coverage_complete = !relevant_post.is_empty()
+            && relevant_post
                 .iter()
                 .all(|r| r.coverage == ChecksumCoverage::Full);
+        let all_post_ok = relevant_post.iter().all(|r| r.all_ok);
         let attestation = ChecksumAttestation {
             image_fnv1a64: compute_image_fnv1a64(&prepared),
-            recognized_families: checksum_families.len(),
+            recognized_families: relevant_post.len(),
             coverage_complete,
-            all_blocks_verified: checksum_verified_ok || checksum_families.is_empty(),
-            allow_partial_or_unrecognized: if checksum_families.is_empty() {
+            all_blocks_verified: (checksum_verified_ok || checksum_families.is_empty()) && all_post_ok,
+            allow_partial_or_unrecognized: if relevant_post.is_empty() {
                 ext_policy.allow_unrecognized_checksum
             } else {
                 ext_policy.allow_partial_checksum
@@ -593,6 +628,11 @@ where
         .clone()
         .unwrap_or_else(|| format!("ecu@0x{address:06X}"));
     let mut local_journal = Some(RecoveryJournalManager::new(&ecm_id, &prepared));
+    if !is_mock {
+        if let (Some(ref jp), Some(ref mgr)) = (&journal_path, &local_journal) {
+            mgr.save_to_path(jp)?;
+        }
+    }
     s.recovery_journal = None;
     let mut entered_erase = false;
 
@@ -718,6 +758,20 @@ where
             Err(e.to_string())
         }
     }
+}
+
+pub(crate) fn flash_ecu_prepared_inner_with_progress<F>(
+    address: u32,
+    image: &[u8],
+    block_size: usize,
+    state: &FlashEngineState,
+    on_stage: F,
+) -> Result<(FlashResultPayload, Vec<u8>), String>
+where
+    F: FnMut(PreparedFlashPhase, usize, usize, usize),
+{
+    let guard = state.acquire_flash_guard()?;
+    flash_ecu_prepared_guarded_with_progress(address, image, block_size, state, guard, on_stage)
 }
 
 fn flash_ecu_prepared_inner(

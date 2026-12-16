@@ -1,6 +1,9 @@
 use super::super::lock_or_err;
-use super::super::window_io::now_epoch_ms;
+use super::super::window_io::{commit_patch_transaction_locked, compute_diff_patches};
 use super::super::AppState;
+use kivi_checksum::multi_ecu::{
+    repair_checksum_by_id, verify_checksum_by_id, ChecksumRepairMode,
+};
 use kivi_checksum::plugins::honda_keihin::{compute_keihin_checksum_byte, verify_keihin_checksum};
 use kivi_core::hash::BinaryHashes;
 use kivi_core::ingest::ingest_binary;
@@ -173,51 +176,79 @@ pub fn set_rom_base_address_inner(base: Option<u32>, state: &AppState) -> Result
 }
 
 
+pub(crate) fn compute_keihin_repair_patches(bytes: &[u8]) -> Result<(Vec<u8>, Vec<BytePatch>), String> {
+    if bytes.is_empty() {
+        return Err("Cannot repair Keihin checksum on an empty ROM image".to_string());
+    }
+    if let Ok((repaired, _)) = repair_checksum_by_id(bytes, "honda_keihin_moto", ChecksumRepairMode::UpdateChecksum) {
+        let patches = compute_diff_patches(bytes, &repaired);
+        return Ok((repaired, patches));
+    }
+    // Fallback for generic/synthetic 8-bit Keihin sums that store checksum at `len - 1`.
+    let target = compute_keihin_checksum_byte(bytes).map_err(|e| e.to_string())?;
+    let mut repaired = bytes.to_vec();
+    let last_idx = repaired.len() - 1;
+    repaired[last_idx] = target;
+    let patches = compute_diff_patches(bytes, &repaired);
+    Ok((repaired, patches))
+}
+
 pub fn verify_checksum_keihin_inner(state: &AppState) -> Result<bool, String> {
     let guard = lock_or_err(&state.memory, "memory")?;
     if let Some(ref mem) = *guard {
+        if let Ok(matched) = verify_checksum_by_id(mem.as_slice(), "honda_keihin_moto") {
+            return Ok(matched.all_ok);
+        }
         Ok(verify_keihin_checksum(mem.as_slice()))
     } else {
         Err("No binary loaded".to_string())
     }
 }
 
-fn fix_keihin_locked(
-    mem: &mut kivi_core::memory_map::MemoryMap,
-    undo_guard: &mut kivi_core::undo_history::UndoHistory,
-    label: &str,
-) -> Result<bool, String> {
-    let target = compute_keihin_checksum_byte(mem.as_slice()).map_err(|e| e.to_string())?;
-    let last_idx = mem.len() - 1;
-    let (old_bytes, new_bytes) = mem
-        .write_slice_deferred_hash(last_idx, &[target])
-        .map_err(|e| e.to_string())?;
-    let changed = old_bytes != new_bytes;
-    if changed {
-        undo_guard.push(
-            label.to_string(),
-            now_epoch_ms(),
-            vec![BytePatch {
-                offset: last_idx,
-                old_bytes,
-                new_bytes,
-            }],
-        );
-        mem.recompute_hashes();
-    }
-    Ok(changed)
-}
-
 pub fn fix_checksum_keihin_inner(state: &AppState) -> Result<bool, String> {
     let mut mem_guard = lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = lock_or_err(&state.undo, "undo")?;
     let mem = mem_guard
         .as_mut()
         .ok_or_else(|| "No binary loaded".to_string())?;
-    if fix_keihin_locked(mem, &mut undo_guard, "Fix Keihin Checksum")? {
-        state.bump_rom();
+    let (_repaired, patches) = compute_keihin_repair_patches(mem.as_slice())?;
+    let changed_bytes: usize = patches.iter().map(|p| p.new_bytes.len()).sum();
+    if !patches.is_empty() {
+        apply_byte_patches_to_mem(mem, &patches)?;
+        commit_patch_transaction_locked(
+            patches,
+            0,
+            changed_bytes,
+            "Fix Keihin Checksum".to_string(),
+            mem,
+            &mut maps_guard,
+            xdf_defs_guard.as_mut(),
+            &mut undo_guard,
+            state,
+        );
     }
     Ok(true)
+}
+
+pub(crate) fn apply_byte_patches_to_mem(
+    mem: &mut kivi_core::memory_map::MemoryMap,
+    patches: &[BytePatch],
+) -> Result<(), String> {
+    let mut applied: Vec<(usize, Vec<u8>)> = Vec::with_capacity(patches.len());
+    for patch in patches {
+        match mem.write_slice_deferred_hash(patch.offset, &patch.new_bytes) {
+            Ok((old_bytes, _)) => applied.push((patch.offset, old_bytes)),
+            Err(e) => {
+                for (off, old_bytes) in applied.into_iter().rev() {
+                    let _ = mem.write_slice_deferred_hash(off, &old_bytes);
+                }
+                return Err(e.to_string());
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn save_bin_data_inner(state: &AppState) -> Result<Vec<u8>, String> {

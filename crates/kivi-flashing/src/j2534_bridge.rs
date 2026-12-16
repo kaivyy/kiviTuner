@@ -11,12 +11,14 @@ use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 pub const BRIDGE_PROTOCOL_VERSION: &str = "1";
 pub const MAX_BRIDGE_LINE_BYTES: usize = 65_536;
 pub const BRIDGE_SHUTDOWN_GRACE_MS: u64 = 250;
+pub const BRIDGE_EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -184,31 +186,65 @@ fn read_bounded_line<R: BufRead>(
     }
 }
 
+fn is_safe_bridge_candidate_path(path: &Path) -> bool {
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return false;
+    }
+    let raw = path.to_string_lossy();
+    let is_unc = raw.starts_with("//")
+        || (raw.starts_with(r"\\") && !raw.starts_with(r"\\?\"))
+        || raw.starts_with(r"\\?\UNC\")
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(p)
+                    if matches!(
+                        p.kind(),
+                        std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..)
+                    )
+            )
+        });
+    if is_unc {
+        return false;
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return false;
+    }
+    path.is_file()
+}
+
 /// Locates the 32-bit out-of-process J2534 bridge helper binary, if installed.
 pub fn find_j2534_bridge_32_path() -> Option<PathBuf> {
+    #[cfg(debug_assertions)]
     if let Ok(explicit) = std::env::var("KIVI_J2534_BRIDGE_32") {
         let p = PathBuf::from(explicit.trim());
-        if p.is_file() {
+        if is_safe_bridge_candidate_path(&p) {
             return Some(p);
         }
     }
 
     let exe = std::env::current_exe().ok()?;
     let exe_dir = exe.parent()?;
-    let candidates = [
+    let mut candidates = vec![
         exe_dir.join("kivi-j2534-bridge-x86.exe"),
         exe_dir.join("binaries").join("kivi-j2534-bridge-x86.exe"),
         exe_dir.join("resources").join("binaries").join("kivi-j2534-bridge-x86.exe"),
         exe_dir.join("resources").join("kivi-j2534-bridge-x86.exe"),
-        exe_dir.join("..").join("binaries").join("kivi-j2534-bridge-x86.exe"),
     ];
-    candidates.into_iter().find(|p| p.is_file())
+    if let Some(parent_dir) = exe_dir.parent() {
+        candidates.push(parent_dir.join("binaries").join("kivi-j2534-bridge-x86.exe"));
+    }
+    candidates.into_iter().find(|p| is_safe_bridge_candidate_path(p))
 }
 
 struct BridgeProcess {
     child: Child,
     stdin: Option<BufWriter<ChildStdin>>,
-    stdout: BufReader<ChildStdout>,
+    stdout_rx: mpsc::Receiver<Result<Option<String>, String>>,
+    _reader_handle: Option<std::thread::JoinHandle<()>>,
 }
 
 impl BridgeProcess {
@@ -240,10 +276,25 @@ impl BridgeProcess {
             let _ = child.wait();
             DeviceError::Transport("32-bit J2534 bridge stdout unavailable".into())
         })?;
+        let (tx, stdout_rx) = mpsc::sync_channel::<Result<Option<String>, String>>(1);
+        let reader_handle = std::thread::Builder::new()
+            .name("kivi-j2534-bridge-stdout".to_string())
+            .spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                loop {
+                    let item = read_bounded_line(&mut reader, MAX_BRIDGE_LINE_BYTES);
+                    let stop = !matches!(&item, Ok(Some(_)));
+                    if tx.send(item).is_err() || stop {
+                        break;
+                    }
+                }
+            })
+            .ok();
         Ok(Self {
             child,
             stdin: Some(BufWriter::new(stdin)),
-            stdout: BufReader::new(stdout),
+            stdout_rx,
+            _reader_handle: reader_handle,
         })
     }
 
@@ -258,11 +309,21 @@ impl BridgeProcess {
             .and_then(|()| stdin.flush())
             .map_err(|e| DeviceError::Transport(format!("bridge pipe write error: {e}")))?;
 
-        let raw = read_bounded_line(&mut self.stdout, MAX_BRIDGE_LINE_BYTES)
-            .map_err(DeviceError::Transport)?
-            .ok_or_else(|| {
-                DeviceError::Transport("32-bit J2534 bridge exited unexpectedly".into())
-            })?;
+        let raw = match self.stdout_rx.recv_timeout(BRIDGE_EXCHANGE_TIMEOUT) {
+            Ok(Ok(Some(s))) => s,
+            Ok(Ok(None)) | Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(DeviceError::Transport(
+                    "32-bit J2534 bridge exited unexpectedly".into(),
+                ));
+            }
+            Ok(Err(e)) => return Err(DeviceError::Transport(e)),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                drop(self.stdin.take());
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+                return Err(DeviceError::Timeout);
+            }
+        };
         serde_json::from_str(raw.trim_end_matches(&['\r', '\n'][..]))
             .map_err(|e| DeviceError::Transport(format!("invalid bridge response JSON: {e}")))
     }

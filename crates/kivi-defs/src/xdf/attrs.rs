@@ -16,14 +16,14 @@ pub(super) fn read_label_attrs(e: &quick_xml::events::BytesStart) -> (usize, Str
     let mut idx = 0usize;
     let mut val = String::new();
     for attr in e.attributes().flatten() {
-        let key = attr.key.into_inner().to_ascii_uppercase();
-        if key.as_slice() == b"INDEX" {
-            idx = parse_usize(&String::from_utf8_lossy(&attr.value)).unwrap_or(0);
-        } else if key.as_slice() == b"VALUE" {
+        let key = attr.key.into_inner();
+        if key.eq_ignore_ascii_case("INDEX") {
+            idx = parse_usize(attr.value.as_ref()).unwrap_or(0);
+        } else if key.eq_ignore_ascii_case("VALUE") {
             val = attr
-                .unescape_value()
+                .normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .map(|v| v.into_owned())
-                .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
+                .unwrap_or_else(|_| attr.value.into_owned());
         }
     }
     (idx, val)
@@ -44,16 +44,16 @@ pub(super) fn handle_category_ref(
     let mut raw_cat: Option<usize> = None;
 
     for attr in e.attributes().flatten() {
-        let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        if key.as_slice() == b"INDEX" {
+        let key = attr.key.into_inner();
+        let val_str = attr.value.as_ref();
+        if key.eq_ignore_ascii_case("INDEX") {
             if is_mem {
-                level = parse_usize(&val_str).unwrap_or(0);
+                level = parse_usize(val_str).unwrap_or(0);
             } else {
-                raw_cat = parse_usize(&val_str);
+                raw_cat = parse_usize(val_str);
             }
-        } else if key.as_slice() == b"CATEGORY" {
-            raw_cat = parse_usize(&val_str);
+        } else if key.eq_ignore_ascii_case("CATEGORY") {
+            raw_cat = parse_usize(val_str);
         }
     }
 
@@ -98,15 +98,15 @@ pub(super) fn handle_embedinfo(e: &quick_xml::events::BytesStart, current_axis: 
     };
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"TYPE" | b"_TYPE" => {
-                if let Some(t) = parse_usize(&val_str) {
+        let val_str = attr.value.as_ref();
+        match key.as_str() {
+            "TYPE" | "_TYPE" => {
+                if let Some(t) = parse_usize(val_str) {
                     axis.embed_type = Some(t.min(255) as u8);
                 }
             }
-            b"LINKOBJID" => {
-                axis.link_obj_id = normalize_unique_id(&val_str);
+            "LINKOBJID" => {
+                axis.link_obj_id = normalize_unique_id(val_str);
             }
             _ => {}
         }
@@ -135,7 +135,7 @@ pub(super) fn handle_kivi_meta(e: &quick_xml::events::BytesStart, current_axis: 
                 break;
             }
         };
-        let key_lower = String::from_utf8_lossy(attr.key.into_inner()).to_ascii_lowercase();
+        let key_lower = attr.key.into_inner().to_ascii_lowercase();
         if !seen_keys.insert(key_lower.clone()) {
             attr_error = Some(if key_lower == "provenance" {
                 "duplicate provenance attribute in kiviTuner metadata element".to_string()
@@ -144,7 +144,7 @@ pub(super) fn handle_kivi_meta(e: &quick_xml::events::BytesStart, current_axis: 
             });
             break;
         }
-        let val = match attr.unescape_value() {
+        let val = match attr.normalized_value(quick_xml::XmlVersion::Implicit1_0) {
             Ok(v) => v.trim().to_string(),
             Err(err) => {
                 attr_error = Some(format!(
@@ -210,8 +210,8 @@ pub(super) fn handle_kivi_meta(e: &quick_xml::events::BytesStart, current_axis: 
 
 pub(super) fn read_flags_attr(e: &quick_xml::events::BytesStart) -> u32 {
     for attr in e.attributes().flatten() {
-        if attr.key.into_inner().eq_ignore_ascii_case(b"flags") {
-            return parse_usize(&String::from_utf8_lossy(&attr.value)).unwrap_or(0) as u32;
+        if attr.key.into_inner().eq_ignore_ascii_case("flags") {
+            return parse_usize(attr.value.as_ref()).unwrap_or(0) as u32;
         }
     }
     0
@@ -222,11 +222,11 @@ pub(super) fn read_base_vis_attrs(e: &quick_xml::events::BytesStart) -> (u32, u8
     let mut vis_level = 0u8;
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        if key.as_slice() == b"BASEFLAGS" {
-            base_flags = parse_usize(&val).unwrap_or(0) as u32;
-        } else if key.as_slice() == b"VISLEVEL" {
-            vis_level = parse_usize(&val).unwrap_or(0).min(255) as u8;
+        let val = attr.value.as_ref();
+        if key == "BASEFLAGS" {
+            base_flags = parse_usize(val).unwrap_or(0) as u32;
+        } else if key == "VISLEVEL" {
+            vis_level = parse_usize(val).unwrap_or(0).min(255) as u8;
         }
     }
     (base_flags, vis_level)
@@ -244,18 +244,18 @@ pub(super) fn read_header_region_attrs(
 
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value).trim().to_string();
+        let val = attr.value.trim().to_string();
         if val.is_empty() {
             continue;
         }
-        match key.as_slice() {
-            b"TYPE" => reg_type = val,
-            b"NAME" => name = val,
-            b"SIZE" => {
+        match key.as_str() {
+            "TYPE" => reg_type = val,
+            "NAME" => name = val,
+            "SIZE" => {
                 size_val = parse_usize(&val);
                 size_raw = Some(val);
             }
-            b"STARTADDRESS" => {
+            "STARTADDRESS" => {
                 start_addr = parse_usize(&val);
             }
             _ => {}
@@ -281,16 +281,16 @@ pub(super) fn read_header_region_attrs(
 pub(super) fn read_header_attrs(e: &quick_xml::events::BytesStart, definitions: &mut Definitions) {
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value).trim().to_string();
+        let val = attr.value.trim().to_string();
         if val.is_empty() {
             continue;
         }
-        match key.as_slice() {
-            b"FILEVERSION" => definitions.header.file_version = Some(val),
-            b"DEFGUID" => definitions.header.def_guid = Some(val),
-            b"DEFTITLE" => definitions.header.title = val,
-            b"AUTHOR" => definitions.header.author = val,
-            b"CODEPAGE" => {
+        match key.as_str() {
+            "FILEVERSION" => definitions.header.file_version = Some(val),
+            "DEFGUID" => definitions.header.def_guid = Some(val),
+            "DEFTITLE" => definitions.header.title = val,
+            "AUTHOR" => definitions.header.author = val,
+            "CODEPAGE" => {
                 if let Some(cp) = parse_usize(&val) {
                     definitions.header.code_page = Some(cp as u32);
                 }
@@ -304,11 +304,11 @@ pub(super) fn read_merge_map_attrs(e: &quick_xml::events::BytesStart) -> XdfMerg
     let mut map = XdfMergeMapDef::default();
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value).trim().to_string();
-        match key.as_slice() {
-            b"KIND" => map.kind = parse_usize(&val).unwrap_or(0) as u32,
-            b"FROM" => map.from = normalize_unique_id(&val),
-            b"TO" => map.to = normalize_unique_id(&val),
+        let val = attr.value.trim();
+        match key.as_str() {
+            "KIND" => map.kind = parse_usize(val).unwrap_or(0) as u32,
+            "FROM" => map.from = normalize_unique_id(val),
+            "TO" => map.to = normalize_unique_id(val),
             _ => {}
         }
     }
@@ -317,10 +317,10 @@ pub(super) fn read_merge_map_attrs(e: &quick_xml::events::BytesStart) -> XdfMerg
 
 pub(super) fn read_synced_item_id(e: &quick_xml::events::BytesStart) -> Option<String> {
     for attr in e.attributes().flatten() {
-        if attr.key.into_inner().eq_ignore_ascii_case(b"ID")
-            || attr.key.into_inner().eq_ignore_ascii_case(b"OBJID")
+        if attr.key.into_inner().eq_ignore_ascii_case("ID")
+            || attr.key.into_inner().eq_ignore_ascii_case("OBJID")
         {
-            let norm = normalize_unique_id(&String::from_utf8_lossy(&attr.value));
+            let norm = normalize_unique_id(attr.value.as_ref());
             if !norm.is_empty() {
                 return Some(norm);
             }
@@ -334,12 +334,12 @@ pub(super) fn read_lookup_entry_attrs(e: &quick_xml::events::BytesStart) -> Valu
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
         let val = attr
-            .unescape_value()
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|v| v.trim().to_string())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).trim().to_string());
-        match key.as_slice() {
-            b"INPUT" | b"VAL" | b"VALUE" => entry.input = val,
-            b"OUTPUT" | b"TEXT" | b"LABEL" => entry.output = val,
+            .unwrap_or_else(|_| attr.value.trim().to_string());
+        match key.as_str() {
+            "INPUT" | "VAL" | "VALUE" => entry.input = val,
+            "OUTPUT" | "TEXT" | "LABEL" => entry.output = val,
             _ => {}
         }
     }
@@ -351,11 +351,11 @@ pub(super) fn handle_include_tag(e: &quick_xml::events::BytesStart, defs: &mut D
     let mut flags = 0u32;
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        if key.as_slice() == b"PATH" {
+        let val = attr.value.as_ref();
+        if key == "PATH" {
             path = val.trim().to_string();
-        } else if key.as_slice() == b"FLAGS" {
-            flags = parse_usize(&val).unwrap_or(0) as u32;
+        } else if key == "FLAGS" {
+            flags = parse_usize(val).unwrap_or(0) as u32;
         }
     }
     if !path.is_empty() {
@@ -367,11 +367,11 @@ pub(super) fn handle_include_override_tag(e: &quick_xml::events::BytesStart, def
     let mut item = XdfIncludeOverrideDef::default();
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"PATH" => item.path = val.trim().to_string(),
-            b"ID" => item.id = normalize_unique_id(&val),
-            b"SRCID" => item.source_id = normalize_unique_id(&val),
+        let val = attr.value.as_ref();
+        match key.as_str() {
+            "PATH" => item.path = val.trim().to_string(),
+            "ID" => item.id = normalize_unique_id(val),
+            "SRCID" => item.source_id = normalize_unique_id(val),
             _ => {}
         }
     }
@@ -389,10 +389,10 @@ pub(super) fn handle_value_lookup_ref(
     let mut flags = 0u32;
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"ID" | b"OBJID" | b"LINKOBJID" => ref_id = normalize_unique_id(&val),
-            b"FLAGS" => flags = parse_usize(&val).unwrap_or(0) as u32,
+        let val = attr.value.as_ref();
+        match key.as_str() {
+            "ID" | "OBJID" | "LINKOBJID" => ref_id = normalize_unique_id(val),
+            "FLAGS" => flags = parse_usize(val).unwrap_or(0) as u32,
             _ => {}
         }
     }
@@ -419,17 +419,16 @@ pub(super) fn handle_dalink(
     let mut link_val: Option<String> = None;
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        let trimmed = val_str.trim();
+        let trimmed = attr.value.trim();
         if trimmed.is_empty() {
             continue;
         }
-        match key.as_slice() {
-            b"OBJID" | b"LINKOBJID" | b"ID" => {
+        match key.as_str() {
+            "OBJID" | "LINKOBJID" | "ID" => {
                 link_val = Some(normalize_unique_id(trimmed));
                 break;
             }
-            b"INDEX" if link_val.is_none() => {
+            "INDEX" if link_val.is_none() => {
                 link_val = Some(trimmed.to_string());
             }
             _ => {}
@@ -449,9 +448,8 @@ pub(super) fn handle_dalink(
 pub(super) fn read_defaults_bits(e: &quick_xml::events::BytesStart) -> Option<usize> {
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        if matches!(key.as_slice(), b"DATASIZEINBITS" | b"SIZEBITS" | b"MMEDELEMENTSIZEBITS") {
-            let val = String::from_utf8_lossy(&attr.value);
-            if let Some(bits) = parse_usize(&val).filter(|&b| matches!(b, 8 | 16 | 32)) {
+        if matches!(key.as_str(), "DATASIZEINBITS" | "SIZEBITS" | "MMEDELEMENTSIZEBITS") {
+            if let Some(bits) = parse_usize(attr.value.as_ref()).filter(|&b| matches!(b, 8 | 16 | 32)) {
                 return Some(bits);
             }
         }
@@ -482,40 +480,40 @@ pub(super) fn handle_embedded_data(
 
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"MMEDADDRESS" | b"ADDRESS" => {
-                address = parse_usize(&val_str).unwrap_or(0);
+        let val_str = attr.value.as_ref();
+        match key.as_str() {
+            "MMEDADDRESS" | "ADDRESS" => {
+                address = parse_usize(val_str).unwrap_or(0);
                 address_explicit = true;
             }
-            b"MMEDROWCOUNT" | b"ROWCOUNT" => {
-                rows = parse_usize(&val_str).unwrap_or(1);
+            "MMEDROWCOUNT" | "ROWCOUNT" => {
+                rows = parse_usize(val_str).unwrap_or(1);
                 rows_explicit = true;
             }
-            b"MMEDCOLCOUNT" | b"COLCOUNT" => {
-                cols = parse_usize(&val_str).unwrap_or(1);
+            "MMEDCOLCOUNT" | "COLCOUNT" => {
+                cols = parse_usize(val_str).unwrap_or(1);
                 cols_explicit = true;
             }
-            b"COUNT" => {
-                count_opt = parse_usize(&val_str).filter(|&n| n >= 1);
+            "COUNT" => {
+                count_opt = parse_usize(val_str).filter(|&n| n >= 1);
             }
-            b"TYPE" => {
-                embed_type_opt = parse_usize(&val_str).map(|t| t.min(255) as u8);
+            "TYPE" => {
+                embed_type_opt = parse_usize(val_str).map(|t| t.min(255) as u8);
             }
-            b"MMEDELEMENTSIZEBITS" | b"DATASIZEINBITS" | b"SIZEBITS" => {
-                bits = parse_usize(&val_str).unwrap_or(default_bits);
+            "MMEDELEMENTSIZEBITS" | "DATASIZEINBITS" | "SIZEBITS" => {
+                bits = parse_usize(val_str).unwrap_or(default_bits);
             }
-            b"MMEDTYPEFLAGS" | b"TYPEFLAGS" | b"FLAGS" => {
-                flags = parse_usize(&val_str).unwrap_or(0) as u32;
+            "MMEDTYPEFLAGS" | "TYPEFLAGS" | "FLAGS" => {
+                flags = parse_usize(val_str).unwrap_or(0) as u32;
             }
-            b"MASK" => {
-                mask_opt = parse_usize(&val_str);
+            "MASK" => {
+                mask_opt = parse_usize(val_str);
             }
-            b"MMEDMAJORSTRIDEBITS" => {
-                major_stride = parse_int(&val_str).unwrap_or(0) as i32;
+            "MMEDMAJORSTRIDEBITS" => {
+                major_stride = parse_int(val_str).unwrap_or(0) as i32;
             }
-            b"MMEDMINORSTRIDEBITS" => {
-                minor_stride = parse_int(&val_str).unwrap_or(0) as i32;
+            "MMEDMINORSTRIDEBITS" => {
+                minor_stride = parse_int(val_str).unwrap_or(0) as i32;
             }
             _ => {}
         }
@@ -568,15 +566,15 @@ pub(super) fn handle_math(
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
         let val = attr
-            .unescape_value()
+            .normalized_value(quick_xml::XmlVersion::Implicit1_0)
             .map(|v| v.into_owned())
-            .unwrap_or_else(|_| String::from_utf8_lossy(&attr.value).into_owned());
-        match key.as_slice() {
-            b"EQUATION" => equation = val.trim().to_string(),
-            b"ROW" => {
+            .unwrap_or_else(|_| attr.value.into_owned());
+        match key.as_str() {
+            "EQUATION" => equation = val.trim().to_string(),
+            "ROW" => {
                 row_opt = parse_usize(&val).map(|r| r.saturating_sub(1));
             }
-            b"COL" => {
+            "COL" => {
                 col_opt = parse_usize(&val).map(|c| c.saturating_sub(1));
             }
             _ => {}
@@ -623,27 +621,27 @@ pub(super) fn handle_math_var(
 
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"ID" => id = val.trim().to_ascii_uppercase(),
-            b"TYPE" => kind = val.trim().to_ascii_lowercase(),
-            b"ADDRESS" | b"MMEDADDRESS" => {
-                if let Some(addr) = parse_usize(&val) {
+        let val = attr.value.as_ref();
+        match key.as_str() {
+            "ID" => id = val.trim().to_ascii_uppercase(),
+            "TYPE" => kind = val.trim().to_ascii_lowercase(),
+            "ADDRESS" | "MMEDADDRESS" => {
+                if let Some(addr) = parse_usize(val) {
                     address = Some(apply_base_offset(addr, base_offset, base_subtract));
                 }
             }
-            b"SIZEINBITS" | b"SIZEBITS" | b"DATASIZEINBITS" | b"MMEDELEMENTSIZEBITS" => {
-                if let Some(b) = parse_usize(&val) {
+            "SIZEINBITS" | "SIZEBITS" | "DATASIZEINBITS" | "MMEDELEMENTSIZEBITS" => {
+                if let Some(b) = parse_usize(val) {
                     size_bits = b.clamp(8, 32) as u8;
                 }
             }
-            b"FLAGS" | b"MMEDTYPEFLAGS" => {
-                if let Some(f) = parse_usize(&val) {
+            "FLAGS" | "MMEDTYPEFLAGS" => {
+                if let Some(f) = parse_usize(val) {
                     flags = f as u32;
                 }
             }
-            b"LINKOBJID" | b"LINKID" => {
-                let norm = normalize_unique_id(&val);
+            "LINKOBJID" | "LINKID" => {
+                let norm = normalize_unique_id(val);
                 if !norm.is_empty() {
                     link_id = Some(norm);
                 }
@@ -687,8 +685,8 @@ pub(super) fn handle_math_var(
 
 pub(super) fn read_uniqueid(e: &quick_xml::events::BytesStart) -> String {
     for attr in e.attributes().flatten() {
-        if attr.key.into_inner().eq_ignore_ascii_case(b"uniqueid") {
-            return String::from_utf8_lossy(&attr.value).trim().to_string();
+        if attr.key.into_inner().eq_ignore_ascii_case("uniqueid") {
+            return attr.value.trim().to_string();
         }
     }
     String::new()
@@ -700,56 +698,56 @@ pub(super) fn handle_checksum_region(
 ) {
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"DATASTART" | b"STARTADDRESS" => {
-                if let Some(v) = parse_usize(&val_str) {
+        let val_str = attr.value.as_ref();
+        match key.as_str() {
+            "DATASTART" | "STARTADDRESS" => {
+                if let Some(v) = parse_usize(val_str) {
                     reg.start_address = v;
                 }
             }
-            b"DATAEND" | b"ENDADDRESS" => {
-                if let Some(v) = parse_usize(&val_str) {
+            "DATAEND" | "ENDADDRESS" => {
+                if let Some(v) = parse_usize(val_str) {
                     reg.end_address = v;
                 }
             }
-            b"STOREADDRESS" => {
-                if let Some(v) = parse_usize(&val_str) {
+            "STOREADDRESS" => {
+                if let Some(v) = parse_usize(val_str) {
                     reg.store_address = v;
                 }
             }
-            b"DATASIZEBITS" => match parse_usize(&val_str).and_then(normalize_checksum_exact_bits) {
+            "DATASIZEBITS" => match parse_usize(val_str).and_then(normalize_checksum_exact_bits) {
                 Some(bits) => reg.data_bits = bits,
                 None if reg.invalid_width.is_none() => {
                     reg.invalid_width = Some(format!("unsupported datasizebits '{val_str}'"));
                 }
                 None => {}
             },
-            b"STORESIZEBITS" => match parse_usize(&val_str).and_then(normalize_checksum_exact_bits) {
+            "STORESIZEBITS" => match parse_usize(val_str).and_then(normalize_checksum_exact_bits) {
                 Some(bits) => reg.sum_bits = bits,
                 None if reg.invalid_width.is_none() => {
                     reg.invalid_width = Some(format!("unsupported storesizebits '{val_str}'"));
                 }
                 None => {}
             },
-            b"DATASIZE" => match parse_usize(&val_str).and_then(normalize_checksum_byte_or_bit_size) {
+            "DATASIZE" => match parse_usize(val_str).and_then(normalize_checksum_byte_or_bit_size) {
                 Some(bits) => reg.data_bits = bits,
                 None if reg.invalid_width.is_none() => {
                     reg.invalid_width = Some(format!("unsupported datasize '{val_str}'"));
                 }
                 None => {}
             },
-            b"SUMSIZE" => match parse_usize(&val_str).and_then(normalize_checksum_byte_or_bit_size) {
+            "SUMSIZE" => match parse_usize(val_str).and_then(normalize_checksum_byte_or_bit_size) {
                 Some(bits) => reg.sum_bits = bits,
                 None if reg.invalid_width.is_none() => {
                     reg.invalid_width = Some(format!("unsupported sumsize '{val_str}'"));
                 }
                 None => {}
             },
-            b"CALCULATIONMETHOD" => {
+            "CALCULATIONMETHOD" => {
                 reg.calculation_method = val_str.trim().to_string();
             }
-            b"MMEDTYPEFLAGS" | b"FLAGS" => {
-                if let Some(f) = parse_usize(&val_str) {
+            "MMEDTYPEFLAGS" | "FLAGS" => {
+                if let Some(f) = parse_usize(val_str) {
                     reg.little_endian = (f & 0x02) != 0;
                 }
             }
@@ -774,24 +772,24 @@ pub(super) fn handle_patch_entry(
 
     for attr in e.attributes().flatten() {
         let key = attr.key.into_inner().to_ascii_uppercase();
-        let val_str = String::from_utf8_lossy(&attr.value);
-        match key.as_slice() {
-            b"NAME" => name = val_str.trim().to_string(),
-            b"OP" => op = PatchEntryOp::from_xdf_attr(&val_str),
-            b"ADDRESS" | b"MMEDADDRESS" => {
-                if let Some(addr) = parse_usize(&val_str) {
+        let val_str = attr.value.as_ref();
+        match key.as_str() {
+            "NAME" => name = val_str.trim().to_string(),
+            "OP" => op = PatchEntryOp::from_xdf_attr(val_str),
+            "ADDRESS" | "MMEDADDRESS" => {
+                if let Some(addr) = parse_usize(val_str) {
                     address = addr;
                     has_addr_or_patch = true;
                 }
             }
-            b"PATCHDATA" => {
-                patch_data = decode_hex_bytes(&val_str);
+            "PATCHDATA" => {
+                patch_data = decode_hex_bytes(val_str);
                 if !patch_data.is_empty() {
                     has_addr_or_patch = true;
                 }
             }
-            b"BASEDATA" => {
-                base_data = decode_hex_bytes(&val_str);
+            "BASEDATA" => {
+                base_data = decode_hex_bytes(val_str);
             }
             _ => {}
         }

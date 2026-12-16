@@ -388,8 +388,12 @@ impl KernelSession for UdsHardwareKernelSession {
         })();
         if let Err(err) = enter_and_unlock {
             if self.bus_silenced {
+                // Restore extended diagnostic session best-effort so ECUs that transitioned
+                // into 0x10 0x02 programming session before 0x27 failure still accept 0x28/0x85.
+                let _ = self.uds_exchange(&[uds_sid::DIAGNOSTIC_SESSION_CONTROL, 0x03]);
                 let _ = self.uds_exchange(&[0x28, 0x00, 0x01]);
                 let _ = self.uds_exchange(&[0x85, 0x01]);
+                let _ = self.uds_exchange(&[uds_sid::DIAGNOSTIC_SESSION_CONTROL, 0x01]);
                 self.bus_silenced = false;
             }
             return Err(err);
@@ -432,7 +436,10 @@ impl KernelSession for UdsHardwareKernelSession {
                 pdu.extend_from_slice(&(take as u16).to_be_bytes());
             }
             let rep = self.uds_exchange_expect(&pdu)?;
-            let data = &rep[1..];
+            let data = rep.get(1..).ok_or(KernelError::LengthMismatch {
+                expected: take,
+                got: 0,
+            })?;
             if data.len() != take {
                 return Err(KernelError::LengthMismatch {
                     expected: take,

@@ -598,8 +598,10 @@ pub fn verify_vag_me7xx_crc(rom: &[u8]) -> Option<OemChecksumReport> {
         variant: "Subtype 1".to_string(),
         blocks,
         all_ok,
-        notes: vec![],
-        coverage: ChecksumCoverage::Full,
+        notes: vec![
+            "ME7xx CRC32 checks 3-zone Flash/RSA regions; pair with bosch_multipoint for full calibration page coverage.".to_string(),
+        ],
+        coverage: ChecksumCoverage::Partial,
         flasher_may_be_required: false,
     })
 }

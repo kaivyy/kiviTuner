@@ -1,6 +1,6 @@
 # Repository Source-Size Budget & Large Files Inventory (`<= 1,500` Lines Policy)
 
-Verified across `crates/`, `src/`, and `src-tauri/src/` on **2026-12-10 (`v0.1.15`)**: **`0` source code files (`*.rs`, `*.ts`, `*.tsx`) exceed `1,500` lines**.
+Verified across `crates/`, `src/`, and `src-tauri/src/` on **2026-12-16 (`v0.1.16`)**: **`0` source code files (`*.rs`, `*.ts`, `*.tsx`) exceed `1,500` lines**.
 
 ---
 

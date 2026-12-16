@@ -84,6 +84,9 @@ pub struct WorkerPlanPayload {
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+const MAX_WIN_SETUP_PAYLOAD_BYTES: u64 = 512 * 1024 * 1024;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+
 fn system32_exe(exe_name: &str) -> PathBuf {
     let root = std::env::var_os("SystemRoot")
         .or_else(|| std::env::var_os("WINDIR"))
@@ -92,9 +95,71 @@ fn system32_exe(exe_name: &str) -> PathBuf {
     root.join("System32").join(exe_name)
 }
 
+fn system32_dir() -> PathBuf {
+    let root = std::env::var_os("SystemRoot")
+        .or_else(|| std::env::var_os("WINDIR"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+    root.join("System32")
+}
+
+/// Escapes one Windows CLI argument per `CommandLineToArgvW` quoting rules.
+fn quote_windows_cli_arg(arg: &str) -> String {
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut backslashes = 0usize;
+    for ch in arg.chars() {
+        if ch == '\\' {
+            backslashes += 1;
+        } else if ch == '"' {
+            for _ in 0..(backslashes * 2 + 1) {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push('"');
+        } else {
+            for _ in 0..backslashes {
+                out.push('\\');
+            }
+            backslashes = 0;
+            out.push(ch);
+        }
+    }
+    for _ in 0..(backslashes * 2) {
+        out.push('\\');
+    }
+    out.push('"');
+    out
+}
+
+fn has_reparse_point_in_ancestors(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    let mut cur = path.parent();
+    while let Some(p) = cur {
+        if p.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(meta) = fs::symlink_metadata(p) {
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return true;
+            }
+        }
+        cur = p.parent();
+    }
+    false
+}
+
 fn is_safe_regular_file(path: &Path, allow_missing: bool) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    if has_reparse_point_in_ancestors(path) {
+        return false;
+    }
     match fs::symlink_metadata(path) {
-        Ok(meta) => !meta.file_type().is_symlink() && meta.is_file(),
+        Ok(meta) => {
+            !meta.file_type().is_symlink()
+                && meta.is_file()
+                && (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) == 0
+        }
         Err(e) if allow_missing && e.kind() == std::io::ErrorKind::NotFound => true,
         Err(_) => false,
     }
@@ -180,8 +245,24 @@ fn wait_for_and_close_running_app<F>(
 }
 
 pub fn load_archive_bytes(override_path: Option<&Path>) -> Result<Vec<u8>, String> {
+    use std::io::Read;
     if let Some(p) = override_path {
-        return fs::read(p).map_err(|e| format!("Failed reading payload {}: {e}", p.display()));
+        if !is_safe_regular_file(p, false) {
+            return Err(format!("Unsafe or missing payload file {}", p.display()));
+        }
+        let file = File::open(p).map_err(|e| format!("Failed opening payload {}: {e}", p.display()))?;
+        let meta = file.metadata().map_err(|e| format!("Failed inspecting payload {}: {e}", p.display()))?;
+        if meta.len() > MAX_WIN_SETUP_PAYLOAD_BYTES {
+            return Err("Payload archive exceeds 512 MiB safety limit".to_string());
+        }
+        let mut buf = Vec::with_capacity(usize::try_from(meta.len()).unwrap_or(0));
+        file.take(MAX_WIN_SETUP_PAYLOAD_BYTES.saturating_add(1))
+            .read_to_end(&mut buf)
+            .map_err(|e| format!("Failed reading payload {}: {e}", p.display()))?;
+        if (buf.len() as u64) > MAX_WIN_SETUP_PAYLOAD_BYTES {
+            return Err("Payload archive exceeds 512 MiB safety limit".to_string());
+        }
+        return Ok(buf);
     }
     if let Some(bytes) = embedded_payload_bytes() {
         return Ok(bytes.to_vec());
@@ -829,13 +910,19 @@ where
 
     let verb = HSTRING::from("runas");
     let file = HSTRING::from(cur_exe.as_os_str());
+    let sys32 = HSTRING::from(system32_dir().as_os_str());
     let mut params_str = format!(
-        "--worker-plan \"{}\" --progress-file \"{}\"",
-        plan_path.display(),
-        progress_path.display()
+        "--worker-plan {} --progress-file {}",
+        quote_windows_cli_arg(&plan_path.to_string_lossy()),
+        quote_windows_cli_arg(&progress_path.to_string_lossy())
     );
-    if let Some(payload_p) = override_payload {
-        params_str.push_str(&format!(" --payload \"{}\"", payload_p.display()));
+    if cfg!(debug_assertions) {
+        if let Some(payload_p) = override_payload {
+            params_str.push_str(&format!(
+                " --payload {}",
+                quote_windows_cli_arg(&payload_p.to_string_lossy())
+            ));
+        }
     }
     let params = HSTRING::from(params_str);
 
@@ -845,6 +932,7 @@ where
         lpVerb: PCWSTR(verb.as_ptr()),
         lpFile: PCWSTR(file.as_ptr()),
         lpParameters: PCWSTR(params.as_ptr()),
+        lpDirectory: PCWSTR(sys32.as_ptr()),
         nShow: SW_HIDE.0,
         ..Default::default()
     };
@@ -949,17 +1037,21 @@ fn drain_worker_progress<F>(
 }
 
 pub fn run_elevated_worker(plan_path: &Path, progress_path: Option<&Path>, override_payload: Option<&Path>) -> i32 {
+    if !cfg!(debug_assertions) && override_payload.is_some() {
+        return 1;
+    }
+    let effective_payload = if cfg!(debug_assertions) { override_payload } else { None };
     if !is_safe_regular_file(plan_path, false) {
         return 1;
     }
     let Ok(bytes) = fs::read(plan_path) else { return 1; };
     let Ok(worker_plan) = serde_json::from_slice::<WorkerPlanPayload>(&bytes) else { return 1; };
-    let env = detect_windows_env(override_payload);
+    let env = detect_windows_env(effective_payload);
 
     let emit_line = |prefix: &str, json: String| {
         if let Some(pp) = progress_path {
-            if is_safe_regular_file(pp, true) {
-                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(pp) {
+            if is_safe_regular_file(pp, false) {
+                if let Ok(mut f) = OpenOptions::new().write(true).append(true).open(pp) {
                     let _ = writeln!(f, "{prefix}{json}");
                 }
             }
@@ -978,9 +1070,9 @@ pub fn run_elevated_worker(plan_path: &Path, progress_path: Option<&Path>, overr
             install_dir: worker_plan.install_dir,
             create_desktop_shortcut: worker_plan.create_desktop_shortcut,
             register_file_associations: worker_plan.register_file_associations,
-            verify_integrity: worker_plan.verify_integrity,
+            verify_integrity: true,
         };
-        execute_install(&plan, &env, override_payload, worker_plan.wait_pid, false, |ev| {
+        execute_install(&plan, &env, effective_payload, worker_plan.wait_pid, false, |ev| {
             if let Ok(j) = serde_json::to_string(&ev) {
                 emit_line("EVENT:", j);
             }
@@ -1172,11 +1264,12 @@ fn schedule_self_cleanup_if_inside(install_dir: &Path) {
             .is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&install_dir.to_string_lossy()));
         if same_dir {
             let _ = Command::new(system32_exe("cmd.exe"))
+                .env("KIVI_PING", system32_exe("ping.exe"))
                 .env("KIVI_SELF", &cur_exe)
                 .env("KIVI_DIR", install_dir)
                 .args([
                     "/C",
-                    r#"ping -n 2 127.0.0.1 >nul & del /f /q "%KIVI_SELF%" & rmdir "%KIVI_DIR%""#,
+                    r#""%KIVI_PING%" -n 2 127.0.0.1 >nul & del /f /q "%KIVI_SELF%" & rmdir "%KIVI_DIR%""#,
                 ])
                 .creation_flags(CREATE_NO_WINDOW)
                 .spawn();

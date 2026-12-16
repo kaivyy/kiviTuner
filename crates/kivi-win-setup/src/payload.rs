@@ -72,12 +72,49 @@ pub fn read_payload_manifest(archive_bytes: &[u8]) -> Result<PayloadManifest, Pa
     Ok(manifest)
 }
 
+/// Maximum uncompressed bytes accepted from any `.kivipkg` archive (512 MiB).
+const MAX_KIVIPKG_TOTAL_BYTES: u64 = 512 * 1024 * 1024;
+
+#[cfg(windows)]
+fn has_reparse_point_in_path(path: &Path) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+    let mut cur = Some(path);
+    while let Some(p) = cur {
+        if let Ok(meta) = fs::symlink_metadata(p) {
+            if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+                return true;
+            }
+        }
+        cur = p.parent();
+    }
+    false
+}
+
+#[cfg(not(windows))]
+fn has_reparse_point_in_path(_path: &Path) -> bool {
+    false
+}
+
 /// Validates every compressed entry against its expected uncompressed size and SHA-256 digest.
 pub fn verify_payload_integrity(archive_bytes: &[u8]) -> Result<PayloadManifest, PayloadError> {
     let (manifest, data_slice) = split_archive(archive_bytes)?;
+    if manifest.total_uncompressed_bytes > MAX_KIVIPKG_TOTAL_BYTES {
+        return Err(PayloadError::CorruptArchive(format!(
+            "archive declared uncompressed total ({} bytes) exceeds 512 MiB limit",
+            manifest.total_uncompressed_bytes
+        )));
+    }
     let mut buf = vec![0u8; CHUNK_SIZE];
+    let mut verified_sum = 0u64;
     for entry in &manifest.entries {
         validate_safe_rel_path(&entry.rel_path)?;
+        if entry.uncompressed_len > MAX_KIVIPKG_TOTAL_BYTES {
+            return Err(PayloadError::CorruptArchive(format!(
+                "entry {} declared size {} exceeds 512 MiB limit",
+                entry.rel_path, entry.uncompressed_len
+            )));
+        }
         let chunk = entry_slice(data_slice, entry)?;
         let mut dec = ZlibDecoder::new(chunk);
         let mut hasher = Sha256::new();
@@ -87,7 +124,13 @@ pub fn verify_payload_integrity(archive_bytes: &[u8]) -> Result<PayloadManifest,
             if n == 0 {
                 break;
             }
-            read_total += n as u64;
+            read_total = read_total.saturating_add(n as u64);
+            if read_total > entry.uncompressed_len {
+                return Err(PayloadError::CorruptArchive(format!(
+                    "decompressed stream for {} exceeds declared size {}",
+                    entry.rel_path, entry.uncompressed_len
+                )));
+            }
             hasher.update(&buf[..n]);
         }
         if read_total != entry.uncompressed_len {
@@ -95,6 +138,12 @@ pub fn verify_payload_integrity(archive_bytes: &[u8]) -> Result<PayloadManifest,
                 "size mismatch for {} (expected {}, got {})",
                 entry.rel_path, entry.uncompressed_len, read_total
             )));
+        }
+        verified_sum = verified_sum.saturating_add(read_total);
+        if verified_sum > MAX_KIVIPKG_TOTAL_BYTES {
+            return Err(PayloadError::CorruptArchive(
+                "total uncompressed archive bytes exceed 512 MiB limit".to_string(),
+            ));
         }
         let actual = hex_lower(&hasher.finalize());
         if !actual.eq_ignore_ascii_case(&entry.sha256_hex) {
@@ -119,8 +168,22 @@ where
     F: FnMut(u64, u64, &str),
 {
     let (manifest, data_slice) = split_archive(archive_bytes)?;
+    if manifest.total_uncompressed_bytes > MAX_KIVIPKG_TOTAL_BYTES {
+        return Err(PayloadError::CorruptArchive(
+            "archive exceeds 512 MiB limit".to_string(),
+        ));
+    }
     for entry in &manifest.entries {
         validate_safe_rel_path(&entry.rel_path)?;
+        if entry.uncompressed_len > MAX_KIVIPKG_TOTAL_BYTES {
+            return Err(PayloadError::CorruptArchive(format!(
+                "entry {} exceeds 512 MiB limit",
+                entry.rel_path
+            )));
+        }
+    }
+    if has_reparse_point_in_path(dest_dir) {
+        return Err(PayloadError::UnsafePath(dest_dir.display().to_string()));
     }
 
     fs::create_dir_all(dest_dir)?;
@@ -290,12 +353,23 @@ where
             if n == 0 {
                 break;
             }
+            written_entry = written_entry.saturating_add(n as u64);
+            if written_entry > entry.uncompressed_len {
+                return Err(PayloadError::CorruptArchive(format!(
+                    "decompressed stream for {} exceeds declared size {}",
+                    entry.rel_path, entry.uncompressed_len
+                )));
+            }
+            done_total = done_total.saturating_add(n as u64);
+            if done_total > MAX_KIVIPKG_TOTAL_BYTES {
+                return Err(PayloadError::CorruptArchive(
+                    "total extracted bytes exceed 512 MiB limit".to_string(),
+                ));
+            }
             out_file.write_all(&buf[..n])?;
             if verify_sha256 {
                 hasher.update(&buf[..n]);
             }
-            written_entry += n as u64;
-            done_total = done_total.saturating_add(n as u64);
             on_progress(done_total.min(total), total, &entry.rel_path);
         }
         out_file.flush()?;

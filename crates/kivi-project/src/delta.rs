@@ -123,7 +123,13 @@ impl ProjectSession {
         let base_rom = self.last_committed_rom();
         let deltas = compute_diff(&base_rom, &self.current_rom);
 
-        let commit_id = self.history.len() + 1;
+        let commit_id = self
+            .history
+            .iter()
+            .map(|c| c.id)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
         self.history.push(Commit {
             id: commit_id,
             message: message.to_string(),

@@ -161,6 +161,8 @@ pub struct RestoredWorkspaceSession {
     pub tabs_by_doc_id: BTreeMap<String, PersistedDocumentTabsSnapshot>,
     #[serde(default)]
     pub doc_meta: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 struct PendingBlobWrite {
@@ -630,6 +632,7 @@ struct RestoredPayloadRefs<'a> {
     draft_guard: &'a Option<KiviNativeDefinitionDocument>,
     ui_guard: &'a WorkspaceUiSessionSnapshot,
     revisions: crate::commands::WorkspaceRevisions,
+    warnings: Vec<String>,
 }
 
 fn build_restored_payload_locked(refs: RestoredPayloadRefs<'_>) -> RestoredWorkspaceSession {
@@ -665,6 +668,7 @@ fn build_restored_payload_locked(refs: RestoredPayloadRefs<'_>) -> RestoredWorks
         recent_roms: refs.ui_guard.recent_roms.clone(),
         tabs_by_doc_id: refs.ui_guard.tabs_by_doc_id.clone(),
         doc_meta: refs.ui_guard.doc_meta.clone(),
+        warnings: refs.warnings,
     }
 }
 
@@ -740,6 +744,7 @@ pub fn restore_workspace_session_in_dir(
             draft_guard: &draft_guard,
             ui_guard: &ui_guard,
             revisions: state.revisions(),
+            warnings: Vec::new(),
         })));
     }
 
@@ -752,6 +757,7 @@ pub fn restore_workspace_session_in_dir(
     };
 
     let mut restored_entries: Vec<RomDocumentEntry> = Vec::new();
+    let mut restore_warnings: Vec<String> = Vec::new();
     let mut max_parsed_seq = history.next_doc_seq;
     let mut remaining_budget = MAX_TOTAL_RESTORED_BYTES;
     for doc in history.documents.into_iter().take(MAX_PERSISTED_DOCS) {
@@ -759,20 +765,21 @@ pub fn restore_workspace_session_in_dir(
             Some(ref sha) => match load_verified_blob(&blobs_dir, sha, doc.base_address) {
                 Ok((bytes, mem)) => {
                     if bytes.len() > remaining_budget {
-                        eprintln!(
-                            "[workspace_session] Restore memory budget exhausted while loading '{}'",
+                        let msg = format!(
+                            "Session restore memory budget exhausted while loading '{}'",
                             doc.label
                         );
+                        eprintln!("[workspace_session] {msg}");
+                        restore_warnings.push(msg);
                         break;
                     }
                     remaining_budget -= bytes.len();
                     Some((bytes, mem))
                 }
                 Err(err) => {
-                    eprintln!(
-                        "[workspace_session] Skipping document '{}' ({err})",
-                        doc.label
-                    );
+                    let msg = format!("Skipped persisted document '{}' ({err})", doc.label);
+                    eprintln!("[workspace_session] {msg}");
+                    restore_warnings.push(msg);
                     None
                 }
             },
@@ -795,17 +802,21 @@ pub fn restore_workspace_session_in_dir(
                             Some(mem)
                         }
                         Ok(_) => {
-                            eprintln!(
-                                "[workspace_session] Restore budget tight for '{}' original blob; cloning current",
+                            let msg = format!(
+                                "Stock baseline ROM for '{}' skipped due to restore budget; original baseline unavailable",
                                 doc.label
                             );
+                            eprintln!("[workspace_session] {msg}");
+                            restore_warnings.push(msg);
                             cur_loaded.as_ref().map(|(_, mem)| mem.clone())
                         }
                         Err(err) => {
-                            eprintln!(
-                                "[workspace_session] Original ROM blob missing for '{}' ({err}); falling back to current buffer",
+                            let msg = format!(
+                                "Stock baseline ROM missing for '{}' ({err}); falling back to current buffer",
                                 doc.label
                             );
+                            eprintln!("[workspace_session] {msg}");
+                            restore_warnings.push(msg);
                             cur_loaded.as_ref().map(|(_, mem)| mem.clone())
                         }
                     }
@@ -965,6 +976,7 @@ pub fn restore_workspace_session_in_dir(
         draft_guard: &draft_guard,
         ui_guard: &ui_guard,
         revisions,
+        warnings: restore_warnings,
     })))
 }
 

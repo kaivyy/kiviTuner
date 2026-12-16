@@ -263,7 +263,11 @@ fn collect_e39_segments(rom: &[u8]) -> Result<(SegmentRangeList, SegmentRangeLis
     let mut seen_starts = Vec::with_capacity(CAL.len());
     for (name, addr_ptr, s_ptr, c_ptr) in CAL {
         let start = u32_be(rom, addr_ptr) as usize;
-        if start == 0 || (start & 1) != 0 || start + 0x22 > rom.len() || seen_starts.contains(&start) {
+        if start == 0
+            || (start & 1) != 0
+            || start.checked_add(0x22).is_none_or(|end| end > rom.len())
+            || seen_starts.contains(&start)
+        {
             return Err(());
         }
         seen_starts.push(start);
@@ -292,7 +296,14 @@ fn collect_e92_sums(rom: &[u8]) -> Result<(SegmentRangeList, SegmentRangeList), 
     for (name, ap, cvn_o, c_ptr, c_cnt, sum_o, s_ptr, s_cnt) in E92 {
         let start = u32_be(rom, ap) as usize;
         // Reject zeroed pointer tables (e.g. non-GM 4 MiB TriCore/MED17 dumps with zeroed 0xC0126..).
-        if start == 0 || (start & 1) != 0 || start + cvn_o + 2 > rom.len() || seen_starts.contains(&start) {
+        if start == 0
+            || (start & 1) != 0
+            || start
+                .checked_add(cvn_o)
+                .and_then(|v| v.checked_add(2))
+                .is_none_or(|end| end > rom.len())
+            || seen_starts.contains(&start)
+        {
             return Err(());
         }
         seen_starts.push(start);

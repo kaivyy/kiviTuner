@@ -23,6 +23,8 @@ pub fn parse_loopback_bind_addr(raw: &str) -> Result<SocketAddr, String> {
 }
 
 fn handle_client(mut stream: TcpStream, app: &AppHandle) {
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(2)));
     let mut buf = [0u8; 1024];
     let n = stream.read(&mut buf).unwrap_or(0);
     let req_line = std::str::from_utf8(&buf[..n])

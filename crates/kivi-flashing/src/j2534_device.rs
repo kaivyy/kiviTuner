@@ -107,18 +107,23 @@ impl Iso15765FlowFilterCache {
         self.entries.is_empty()
     }
 
-    /// Records a newly started hardware filter ID and returns an evicted `filter_id` if full.
+    /// Evicts and returns the oldest cached `filter_id` if the hardware limit is reached.
+    pub fn evict_oldest_if_full(&mut self) -> Option<u32> {
+        if self.entries.len() >= MAX_J2534_FLOW_FILTERS {
+            self.entries.pop_front().map(|(_, fid)| fid)
+        } else {
+            None
+        }
+    }
+
+    /// Records a newly started hardware filter ID and returns an evicted `filter_id` if replaced/full.
     pub fn insert(&mut self, tx_id: u32, rx_id: u32, filter_id: u32) -> Option<u32> {
         if let Some((_, existing)) = self.entries.iter_mut().find(|(p, _)| *p == (tx_id, rx_id)) {
             let old = *existing;
             *existing = filter_id;
             return (old != filter_id).then_some(old);
         }
-        let evicted = if self.entries.len() >= MAX_J2534_FLOW_FILTERS {
-            self.entries.pop_front().map(|(_, fid)| fid)
-        } else {
-            None
-        };
+        let evicted = self.evict_oldest_if_full();
         self.entries.push_back(((tx_id, rx_id), filter_id));
         evicted
     }
@@ -211,6 +216,9 @@ impl J2534Device {
             flags,
             tx_id.to_be_bytes().to_vec(),
         ));
+        if let Some(evicted) = flow_filters.evict_oldest_if_full() {
+            let _ = entry.stop_msg_filter(channel, evicted);
+        }
         let fid = entry.start_msg_filter(
             channel,
             filter_type::FLOW_CONTROL_FILTER,

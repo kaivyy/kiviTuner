@@ -153,21 +153,45 @@ pub fn apply_selection_edit(
 ) -> Result<Vec<Vec<f64>>, MapOpsError> {
     let (rows, cols) = validate_matrix(matrix)?;
     validate_selection(rows, cols, sel)?;
-    if let SelectionEditOp::ClampRange { min, max } = op {
-        if min > max || !min.is_finite() || !max.is_finite() {
+    match op {
+        SelectionEditOp::SetAbsolute(v) if !v.is_finite() => {
+            return Err(MapOpsError::DegenerateSolverInput(
+                "SetAbsolute target must be finite".to_string(),
+            ));
+        }
+        SelectionEditOp::AddDelta(d) if !d.is_finite() => {
+            return Err(MapOpsError::DegenerateSolverInput(
+                "AddDelta offset must be finite".to_string(),
+            ));
+        }
+        SelectionEditOp::ScalePercent(pct) if !pct.is_finite() => {
+            return Err(MapOpsError::DegenerateSolverInput(
+                "ScalePercent factor must be finite".to_string(),
+            ));
+        }
+        SelectionEditOp::ClampRange { min, max }
+            if min > max || !min.is_finite() || !max.is_finite() =>
+        {
             return Err(MapOpsError::InvalidClampRange { min, max });
         }
+        _ => {}
     }
 
     let mut out = matrix.to_vec();
     for row in out.iter_mut().take(sel.row_end + 1).skip(sel.row_start) {
         for cell in row.iter_mut().take(sel.col_end + 1).skip(sel.col_start) {
-            *cell = match op {
+            let updated = match op {
                 SelectionEditOp::SetAbsolute(v) => v,
                 SelectionEditOp::AddDelta(d) => *cell + d,
                 SelectionEditOp::ScalePercent(pct) => *cell * (1.0 + pct / 100.0),
                 SelectionEditOp::ClampRange { min, max } => cell.clamp(min, max),
             };
+            if !updated.is_finite() {
+                return Err(MapOpsError::DegenerateSolverInput(
+                    "selection edit produced non-finite cell value".to_string(),
+                ));
+            }
+            *cell = updated;
         }
     }
     Ok(out)
@@ -194,7 +218,13 @@ pub fn revert_selection_to_original(
     let mut out = current.to_vec();
     for r in sel.row_start..=sel.row_end {
         for c in sel.col_start..=sel.col_end {
-            out[r][c] = original[r][c];
+            let val = original[r][c];
+            if !val.is_finite() {
+                return Err(MapOpsError::DegenerateSolverInput(
+                    "original matrix contains non-finite cell value".to_string(),
+                ));
+            }
+            out[r][c] = val;
         }
     }
     Ok(out)

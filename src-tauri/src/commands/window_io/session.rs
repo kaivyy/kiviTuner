@@ -6,7 +6,6 @@ use super::types::{
 use crate::commands::rom::extract_matrix_from_mem;
 use crate::commands::{write_file_atomic, AppState, WorkspaceRevisions};
 use kivi_checksum::oem::registry::{auto_detect_oem_checksums, reconcile_oem_reports};
-use kivi_checksum::plugins::honda_keihin::compute_keihin_checksum_byte;
 use kivi_checksum::ChecksumCoverage;
 use kivi_core::hash::BinaryHashes;
 use kivi_core::ingest::ingest_binary;
@@ -564,8 +563,10 @@ fn create_non_overwriting_bak(path: &str) -> Result<(), String> {
     if !dest.exists() {
         return Ok(());
     }
-    let existing = std::fs::read(dest)
-        .map_err(|e| format!("Failed reading existing ROM '{path}' for backup: {e}"))?;
+    let existing = crate::commands::read_bounded_file_bytes(
+        path,
+        crate::commands::MAX_FILE_READ_BYTES,
+    )?;
     for idx in 1usize..=1000 {
         let bak_path = if idx == 1 {
             std::path::PathBuf::from(format!("{path}.bak"))
@@ -579,12 +580,14 @@ fn create_non_overwriting_bak(path: &str) -> Result<(), String> {
         {
             Ok(mut f) => {
                 use std::io::Write;
-                f.write_all(&existing).map_err(|e| {
-                    format!("Failed writing backup '{}': {e}", bak_path.display())
-                })?;
-                f.sync_all().map_err(|e| {
-                    format!("Failed syncing backup '{}': {e}", bak_path.display())
-                })?;
+                if let Err(e) = f.write_all(&existing).and_then(|()| f.sync_all()) {
+                    drop(f);
+                    let _ = std::fs::remove_file(&bak_path);
+                    return Err(format!(
+                        "Failed writing backup '{}': {e}",
+                        bak_path.display()
+                    ));
+                }
                 return Ok(());
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -605,78 +608,69 @@ pub fn save_bin_file_inner(
     create_backup: bool,
     state: &AppState,
 ) -> Result<BinaryHashes, String> {
-    let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patch, out_bytes, pre_hashes) = {
+    let (active_doc_id, pre_rom_rev, pre_sha256, keihin_patches, out_bytes, pre_hashes) = {
         let docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
         let mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
         let rom_rev = state.revisions().rom_revision;
         let mem = mem_guard
             .as_ref()
             .ok_or_else(|| "No binary loaded".to_string())?;
-        let mut bytes = mem.as_slice().to_vec();
-        if bytes.is_empty() {
+        let raw_bytes = mem.as_slice();
+        if raw_bytes.is_empty() {
             return Err("Cannot save an empty ROM image".to_string());
         }
-        let patch = if fix_keihin {
-            let len = bytes.len();
-            let target = compute_keihin_checksum_byte(&bytes).map_err(|e| e.to_string())?;
-            let last_idx = len - 1;
-            let old = bytes[last_idx];
-            if old != target {
-                bytes[last_idx] = target;
-                Some((last_idx, vec![old], vec![target]))
-            } else {
-                None
-            }
+        let (out_bytes, patches) = if fix_keihin {
+            crate::commands::rom::compute_keihin_repair_patches(raw_bytes)?
         } else {
-            None
+            (raw_bytes.to_vec(), Vec::new())
         };
         (
             docs_guard.active_id.clone(),
             rom_rev,
             mem.hashes().sha256.clone(),
-            patch,
-            bytes,
+            patches,
+            out_bytes,
             mem.hashes().clone(),
         )
     };
 
+    let safe_dest = crate::commands::validate_safe_user_write_path(path)?;
+    let safe_path_str = safe_dest.to_string_lossy().into_owned();
     {
         let _save_guard = crate::commands::lock_or_err(&SAVE_FILE_IO_LOCK, "save_file_io")?;
         if create_backup {
-            create_non_overwriting_bak(path)?;
+            create_non_overwriting_bak(&safe_path_str)?;
         }
-        write_file_atomic(path, &out_bytes)?;
+        write_file_atomic(&safe_path_str, &out_bytes)?;
     }
 
     let mut docs_guard = crate::commands::lock_or_err(&state.documents, "documents")?;
     let mut mem_guard = crate::commands::lock_or_err(&state.memory, "memory")?;
+    let mut maps_guard = crate::commands::lock_or_err(&state.maps, "maps")?;
+    let mut xdf_defs_guard = crate::commands::lock_or_err(&state.xdf_definitions, "xdf_definitions")?;
     let mut undo_guard = crate::commands::lock_or_err(&state.undo, "undo")?;
 
     let same_active_snapshot = docs_guard.active_id == active_doc_id
         && state.revisions().rom_revision == pre_rom_rev
         && mem_guard.as_ref().is_some_and(|m| m.hashes().sha256 == pre_sha256);
 
-    let saved_hashes = if let Some((last_idx, _old_bytes, ref new_bytes)) = keihin_patch {
+    let saved_hashes = if !keihin_patches.is_empty() {
         if same_active_snapshot {
             if let Some(mem) = mem_guard.as_mut() {
-                let (old_actual, new_actual) = mem
-                    .write_slice_deferred_hash(last_idx, new_bytes)
-                    .map_err(|e| e.to_string())?;
-                if old_actual != new_actual {
-                    undo_guard.push(
-                        "Fix Keihin Checksum (Save)".to_string(),
-                        now_epoch_ms(),
-                        vec![BytePatch {
-                            offset: last_idx,
-                            old_bytes: old_actual,
-                            new_bytes: new_actual,
-                        }],
-                    );
-                    state.bump_rom();
-                    mem.recompute_hashes().clone()
-                } else {
-                    mem.hashes().clone()
-                }
+                crate::commands::rom::apply_byte_patches_to_mem(mem, &keihin_patches)?;
+                let changed_bytes: usize = keihin_patches.iter().map(|p| p.new_bytes.len()).sum();
+                commit_patch_transaction_locked(
+                    keihin_patches,
+                    0,
+                    changed_bytes,
+                    "Fix Keihin Checksum (Save)".to_string(),
+                    mem,
+                    &mut maps_guard,
+                    xdf_defs_guard.as_mut(),
+                    &mut undo_guard,
+                    state,
+                )
+                .hashes
             } else {
                 kivi_core::hash::compute_hashes(&out_bytes)
             }

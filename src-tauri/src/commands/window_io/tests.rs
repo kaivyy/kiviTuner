@@ -408,3 +408,105 @@ fn memory_map_serde_roundtrip_and_workspace_vbf_serialization_work() {
     let header_str = String::from_utf8_lossy(&vbf_bytes[..vbf_bytes.len().min(256)]);
     assert!(header_str.contains("KIVITEST"));
 }
+
+#[test]
+fn flag_masked_rmw_lookup_constraint_and_keihin_mel_save_work_cleanly() {
+    use kivi_defs::model::{MapKind, ValueLookupEntry, ValueLookupTableDef};
+
+    let state = AppState::default();
+    let mut rom = vec![0x00u8; 256];
+    rom[0x10] = 0xA0;
+    open_rom_document_bytes_inner(None, Some("FlagAndLookup"), None, &rom, &state).expect("open");
+
+    let flag_map = MapDef {
+        id: "flag_bit2".to_string(),
+        name: "Immo Flag".to_string(),
+        address: 0x10,
+        rows: 1,
+        cols: 1,
+        dtype: DType::U8,
+        kind: MapKind::Flag,
+        bit_mask: Some(0x04),
+        scaling: Scaling {
+            equation: "X".to_string(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut restricted = sample_map();
+    restricted.id = "restricted".to_string();
+    restricted.address = 0x20;
+    restricted.rows = 1;
+    restricted.cols = 1;
+    restricted.dtype = DType::U8;
+    restricted.scaling.equation = "X".to_string();
+    restricted.disable_arbitrary_input = true;
+    restricted.inline_lookup = Some(ValueLookupTableDef {
+        id: "lut1".to_string(),
+        title: "Modes".to_string(),
+        flags: 0,
+        entries: vec![
+            ValueLookupEntry { input: "10".to_string(), output: "Low".to_string() },
+            ValueLookupEntry { input: "20".to_string(), output: "High".to_string() },
+        ],
+    });
+    sync_workspace_maps_inner(vec![flag_map.clone(), restricted.clone()], &state).expect("sync");
+
+    // 1. Flag RMW sets bit 0x04 while keeping 0xA0 bits intact, then clears back to 0xA0.
+    patch_map_cells_inner(
+        &flag_map,
+        &[CellWriteInput { row: 0, col: 0, value: 1.0 }],
+        None,
+        &state,
+    )
+    .expect("set flag bit");
+    let after_set = crate::commands::rom::save_bin_data_inner(&state).unwrap();
+    assert_eq!(after_set[0x10], 0xA4);
+
+    patch_map_cells_inner(
+        &flag_map,
+        &[CellWriteInput { row: 0, col: 0, value: 0.0 }],
+        None,
+        &state,
+    )
+    .expect("clear flag bit");
+    let after_clear = crate::commands::rom::save_bin_data_inner(&state).unwrap();
+    assert_eq!(after_clear[0x10], 0xA0);
+
+    // 2. disable_arbitrary_input rejects raw values missing from the lookup table.
+    assert!(patch_map_raw_cells_inner(
+        &restricted,
+        &[CellWriteInput { row: 0, col: 0, value: 15.0 }],
+        None,
+        &state,
+    ).is_err());
+    patch_map_raw_cells_inner(
+        &restricted,
+        &[CellWriteInput { row: 0, col: 0, value: 20.0 }],
+        None,
+        &state,
+    )
+    .expect("lookup-matched value succeeds");
+
+    // 3. Keihin 256 KiB MEL layout updates n-4 on save without touching n-1.
+    let n = 0x40000usize;
+    let mut mel = vec![0x00u8; n];
+    mel[0] = 0x12;
+    mel[n - 34..n - 26].copy_from_slice(b"MEL600D1");
+    mel[n - 26..n - 4].fill(0xFF);
+    mel[n - 4] = 0x00;
+    mel[n - 3..n].fill(0xFF);
+    open_rom_document_bytes_inner(None, Some("MEL"), None, &mel, &state).expect("open mel");
+    assert!(!crate::commands::rom::verify_checksum_keihin_inner(&state).unwrap());
+
+    let tmp_dir = std::env::temp_dir().join(format!("kivi_keihin_mel_{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap();
+    let dest = tmp_dir.join("mel_fixed.bin");
+    save_bin_file_inner(dest.to_str().unwrap(), true, false, &state).expect("save with keihin fix");
+    let on_disk = std::fs::read(&dest).unwrap();
+    let _ = std::fs::remove_dir_all(&tmp_dir);
+
+    assert_eq!(on_disk[n - 1], 0xFF, "MEL trailer n-1 must stay 0xFF");
+    assert_ne!(on_disk[n - 4], 0x00, "MEL checksum at n-4 must be repaired");
+    assert!(crate::commands::rom::verify_checksum_keihin_inner(&state).unwrap());
+}

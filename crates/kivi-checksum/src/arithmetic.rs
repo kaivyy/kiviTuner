@@ -197,7 +197,10 @@ pub fn calculate_simos_ecm3(cal_data: &[u8], intervals: &[(usize, usize)]) -> u6
     let mut sum: u64 = 0;
     for &(start, end) in intervals {
         let mut curr = start;
-        while curr + 4 <= end + 1 && curr + 4 <= cal_data.len() {
+        while curr
+        .checked_add(4)
+        .is_some_and(|next| next <= end.saturating_add(1) && next <= cal_data.len())
+    {
             let word = u32::from_le_bytes([
                 cal_data[curr],
                 cal_data[curr + 1],

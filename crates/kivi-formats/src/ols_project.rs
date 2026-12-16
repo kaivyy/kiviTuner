@@ -337,21 +337,21 @@ fn parse_descriptor(buf: &[u8], fade_off: usize) -> Option<OlsSegment> {
     if d[5] != SENTINEL_A || d[6] != SENTINEL_B {
         return None;
     }
-    let (fb, fe) = if d[3] < d[4] && (d[4] - d[3] + 1) <= MAX_SEG_SIZE {
-        (d[3], d[4])
+    let span_ok = |a: u32, b: u32| -> Option<u32> {
+        if a < b {
+            b.checked_sub(a)?.checked_add(1).filter(|&s| s <= MAX_SEG_SIZE)
+        } else {
+            None
+        }
+    };
+    let (fb, _fe, sz) = if let Some(sz) = span_ok(d[3], d[4]) {
+        (d[3], d[4], sz)
     } else {
         let fb_m = d[3] & 0x7FFF_FFFF;
         let fe_m = d[4] & 0x7FFF_FFFF;
-        if fb_m < fe_m && (fe_m - fb_m + 1) <= MAX_SEG_SIZE {
-            (fb_m, fe_m)
-        } else {
-            return None;
-        }
+        let sz = span_ok(fb_m, fe_m)?;
+        (fb_m, fe_m, sz)
     };
-    let sz = fe - fb + 1;
-    if sz > MAX_SEG_SIZE {
-        return None;
-    }
     let proj_off = desc_off - PROJ_SLOT_LEN;
     if !valid_proj_slot(buf, proj_off) {
         return None;
@@ -435,22 +435,33 @@ fn legacy_segments(buf: &[u8]) -> (Vec<OlsSegment>, bool) {
     (segs, has_magic_marker)
 }
 
-fn assemble_rom(buf: &[u8], segs: &[OlsSegment]) -> (Vec<u8>, u32) {
+const MAX_OLS_VERSIONS: usize = 64;
+const MAX_OLS_TOTAL_ROM_BYTES: usize = 128 * 1024 * 1024;
+
+fn assemble_rom(buf: &[u8], segs: &[OlsSegment], remaining_budget: &mut usize) -> (Vec<u8>, u32) {
     let mut min_base = u32::MAX;
     let mut max_end = 0u32;
+    let mut has_readable_src = false;
     for s in segs {
         if s.flash_size as usize <= s.framing_bytes {
             continue;
+        }
+        if s.data_start.saturating_add(s.framing_bytes) < buf.len() {
+            has_readable_src = true;
         }
         let eb = s.flash_base.saturating_add(s.framing_bytes as u32);
         let ee = s.flash_base.saturating_add(s.flash_size);
         min_base = min_base.min(eb);
         max_end = max_end.max(ee);
     }
-    if max_end <= min_base || (max_end - min_base) > 32 * 1024 * 1024 {
+    if !has_readable_src || max_end <= min_base || (max_end - min_base) > 32 * 1024 * 1024 {
         return (Vec::new(), 0);
     }
     let rom_sz = (max_end - min_base) as usize;
+    if rom_sz > *remaining_budget {
+        return (Vec::new(), 0);
+    }
+    *remaining_budget -= rom_sz;
     let mut rom = vec![0xFFu8; rom_sz];
     for s in segs {
         if s.flash_size as usize <= s.framing_bytes {
@@ -459,7 +470,7 @@ fn assemble_rom(buf: &[u8], segs: &[OlsSegment]) -> (Vec<u8>, u32) {
         let eb = s.flash_base + s.framing_bytes as u32;
         let ss = (s.flash_size as usize - s.framing_bytes).min(rom_sz);
         let dst = (eb - min_base) as usize;
-        let src = s.data_start + s.framing_bytes;
+        let src = s.data_start.saturating_add(s.framing_bytes);
         if src >= buf.len() || dst >= rom.len() {
             continue;
         }
@@ -671,9 +682,12 @@ fn parse_map(buf: &[u8], off: usize, hard_limit: usize, schema: u32) -> Option<(
 
     let (x_axis, next_x) = read_axis(buf, c.off, schema, x_sz)?;
     let (y_axis, next_y) = read_axis(buf, next_x, schema, y_sz)?;
+    if next_y > hard_limit || next_y > buf.len() {
+        return None;
+    }
     c.off = next_y;
 
-    let trailer_end = (c.off + 0x800).min(hard_limit).min(buf.len());
+    let trailer_end = c.off.saturating_add(0x800).min(hard_limit).min(buf.len());
     let trailer = buf[c.off..trailer_end]
         .windows(3)
         .position(|w| w == [1, 1, 1])
@@ -840,10 +854,11 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
     let segs = if used_legacy { legacy_segs } else { found_modern };
 
     let mut versions = Vec::new();
+    let mut rom_budget = MAX_OLS_TOTAL_ROM_BYTES;
     if used_legacy {
-        for (idx, seg) in segs.into_iter().enumerate() {
+        for (idx, seg) in segs.into_iter().take(MAX_OLS_VERSIONS).enumerate() {
             let group = vec![seg];
-            let (rom_data, base_address) = assemble_rom(data, &group);
+            let (rom_data, base_address) = assemble_rom(data, &group, &mut rom_budget);
             if !rom_data.is_empty() {
                 let name = if idx == 0 {
                     "Version 0 (Original)".to_string()
@@ -881,7 +896,7 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
                 secondary.push(seg);
             }
         }
-        let (rom_data, base_address) = assemble_rom(data, &active);
+        let (rom_data, base_address) = assemble_rom(data, &active, &mut rom_budget);
         if !rom_data.is_empty() {
             versions.push(OlsVersionImage {
                 index: 0,
@@ -915,7 +930,10 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
             }
         }
         for (tag, group) in groups {
-            let (rom_data, base_address) = assemble_rom(data, &group);
+            if versions.len() >= MAX_OLS_VERSIONS {
+                break;
+            }
+            let (rom_data, base_address) = assemble_rom(data, &group, &mut rom_budget);
             if !rom_data.is_empty() {
                 let idx = versions.len();
                 let name = if tag.is_empty() {
@@ -950,7 +968,11 @@ pub fn parse_ols(data: &[u8]) -> Result<OlsProject, String> {
                 }
             }
             maps.push(m);
-            off = next;
+            if next <= off {
+                off += 1;
+                continue;
+            }
+            off = next.min(rend);
             for _ in 0..64 {
                 if off + 4 > rend {
                     break;

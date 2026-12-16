@@ -49,7 +49,11 @@ fn parse_ms45_be_desc(
     }
     let stored = u32_be(rom, hoff);
     let cnt = u32_be(rom, hoff + 4) as usize;
-    if !(1..=8).contains(&cnt) || hoff + 8 + cnt * 8 > rom.len() || stored == 0 || stored == 0xFFFF_FFFF {
+    if !(1..=8).contains(&cnt)
+        || (hoff + 8).checked_add(cnt * 8).is_none_or(|end| end > rom.len())
+        || stored == 0
+        || stored == 0xFFFF_FFFF
+    {
         return None;
     }
     let mut areas = Vec::with_capacity(cnt);
@@ -183,7 +187,7 @@ fn parse_tricore_le_mpeg2_desc(
     let cnt = u32_le(rom, hoff + 8) as usize;
     if !(1..=max_cnt).contains(&cnt)
         || rom[hoff + 9..hoff + 12] != [0, 0, 0]
-        || hoff + 12 + cnt * 8 > rom.len()
+        || (hoff + 12).checked_add(cnt * 8).is_none_or(|end| end > rom.len())
         || stored == 0
         || stored == 0xFFFF_FFFF
     {
@@ -539,7 +543,9 @@ fn find_sid20x_parts(rom: &[u8]) -> Option<(Vec<Sid20xMpegDesc>, Vec<Sid20xMacSl
         let init = u32_le(rom, hoff);
         let stored = u32_le(rom, hoff + 4);
         let cnt = u32_le(rom, hoff + 8) as usize;
-        if !(1..=12).contains(&cnt) || hoff + 12 + cnt * 8 > rom.len() {
+        if !(1..=12).contains(&cnt)
+            || (hoff + 12).checked_add(cnt * 8).is_none_or(|end| end > rom.len())
+        {
             continue;
         }
         let mut ranges = Vec::with_capacity(cnt);
@@ -670,7 +676,11 @@ fn parse_sid803_desc(rom: &[u8], hoff: usize, label: &str) -> Option<(Mpeg2Desc,
     }
     let stored = u32_be(rom, hoff + 4);
     let cnt = u32_be(rom, hoff + 8) as usize;
-    if !(1..=32).contains(&cnt) || hoff + 12 + cnt * 8 > rom.len() || stored == 0 || stored == 0xFFFF_FFFF {
+    if !(1..=32).contains(&cnt)
+        || (hoff + 12).checked_add(cnt * 8).is_none_or(|end| end > rom.len())
+        || stored == 0
+        || stored == 0xFFFF_FFFF
+    {
         return None;
     }
     let mut areas = Vec::with_capacity(cnt);

@@ -47,7 +47,7 @@ use serde::{Deserialize, Serialize};
 #[path = "scanner_v3_reviews.rs"]
 mod reviews;
 use reviews::{apply_review_to_document, reconcile_baseline_reviews_onto_draft};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 
@@ -516,32 +516,7 @@ pub fn load_blind_v3_into_workspace_inner(
 }
 
 fn validate_user_path(raw: &str, allowed_roots: Option<&[PathBuf]>) -> Result<PathBuf, String> {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains('\0') {
-        return Err("Empty or invalid file path".to_string());
-    }
-    let candidate = Path::new(trimmed);
-    for comp in candidate.components() {
-        if matches!(comp, Component::ParentDir) {
-            return Err(format!("Blocked path traversal segment in '{trimmed}'"));
-        }
-    }
-    let canon = std::fs::canonicalize(candidate)
-        .map_err(|e| format!("Failed to resolve path '{trimmed}': {e}"))?;
-    if !canon.is_file() {
-        return Err(format!("Path '{trimmed}' is not a regular file"));
-    }
-    if let Some(roots) = allowed_roots {
-        let ok = roots.iter().any(|r| {
-            std::fs::canonicalize(r)
-                .map(|cr| canon.starts_with(cr))
-                .unwrap_or(false)
-        });
-        if !ok {
-            return Err(format!("Blocked path traversal outside allowed directories: '{trimmed}'"));
-        }
-    }
-    Ok(canon)
+    super::validate_safe_user_read_path(raw, allowed_roots)
 }
 
 fn parse_training_pair(

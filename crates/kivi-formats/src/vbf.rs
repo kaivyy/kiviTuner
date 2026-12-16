@@ -137,7 +137,10 @@ pub fn parse_vbf_segments(
         let payload_end = cursor
             .checked_add(len)
             .ok_or(VbfError::TruncatedPayload)?;
-        if payload_end + 2 > vbf_bytes.len() {
+        let crc_end = payload_end
+            .checked_add(2)
+            .ok_or(VbfError::TruncatedPayload)?;
+        if crc_end > vbf_bytes.len() {
             return Err(VbfError::TruncatedPayload);
         }
         let data = vbf_bytes[cursor..payload_end].to_vec();

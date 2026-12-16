@@ -107,9 +107,11 @@ pub fn compress(data: &[u8]) -> Vec<u8> {
     coded
 }
 
+const MAX_E92_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+
 /// Decompresses an E92 RLE-coded payload back into raw bytes.
 pub fn decompress(coded: &[u8]) -> Result<Vec<u8>, String> {
-    let mut data = Vec::with_capacity(coded.len() * 2);
+    let mut data = Vec::with_capacity(coded.len().saturating_mul(2).min(1024 * 1024));
     let mut pos = 0usize;
 
     while pos < coded.len() {
@@ -126,6 +128,9 @@ pub fn decompress(coded: &[u8]) -> Result<Vec<u8>, String> {
             if count > available {
                 return Err("E92 RLE module truncated inside literal run".to_string());
             }
+            if data.len().saturating_add(count) > MAX_E92_DECOMPRESSED_BYTES {
+                return Err("E92 RLE decompressed output exceeds 64 MiB limit".to_string());
+            }
             data.extend_from_slice(&coded[pos..pos + count]);
             pos += count;
             continue;
@@ -133,6 +138,10 @@ pub fn decompress(coded: &[u8]) -> Result<Vec<u8>, String> {
 
         if unit > available {
             return Err("E92 RLE module truncated inside repeat run".to_string());
+        }
+        let repeat_bytes = count.saturating_mul(unit);
+        if data.len().saturating_add(repeat_bytes) > MAX_E92_DECOMPRESSED_BYTES {
+            return Err("E92 RLE decompressed output exceeds 64 MiB limit".to_string());
         }
         let unit_bytes = &coded[pos..pos + unit];
         for _ in 0..count {

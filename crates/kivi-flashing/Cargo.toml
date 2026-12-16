@@ -25,7 +25,7 @@ j2534-ffi = ["dep:libloading"]
 test-doubles = []
 
 [dependencies.libloading]
-version = "0.7"
+version = "0.9"
 optional = true
 
 [dev-dependencies]

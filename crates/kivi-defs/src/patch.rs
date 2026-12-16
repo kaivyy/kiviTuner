@@ -50,13 +50,16 @@ pub struct SignatureMatchResult {
 }
 
 fn entry_is_applied(slice: &[u8], patch_data: &[u8], base_data: &[u8], op: PatchEntryOp) -> bool {
-    if patch_data.is_empty() || slice.len() != patch_data.len() {
+    if patch_data.is_empty()
+        || slice.len() != patch_data.len()
+        || (!base_data.is_empty() && base_data.len() != patch_data.len())
+    {
         return false;
     }
     match op {
         PatchEntryOp::Overwrite => slice == patch_data,
         PatchEntryOp::Lor => {
-            if base_data.len() == patch_data.len() && base_data != patch_data {
+            if base_data.len() == patch_data.len() {
                 slice
                     .iter()
                     .zip(base_data.iter().zip(patch_data.iter()))
@@ -69,7 +72,7 @@ fn entry_is_applied(slice: &[u8], patch_data: &[u8], base_data: &[u8], op: Patch
             }
         }
         PatchEntryOp::Land => {
-            if base_data.len() == patch_data.len() && base_data != patch_data {
+            if base_data.len() == patch_data.len() {
                 slice
                     .iter()
                     .zip(base_data.iter().zip(patch_data.iter()))
@@ -82,7 +85,7 @@ fn entry_is_applied(slice: &[u8], patch_data: &[u8], base_data: &[u8], op: Patch
             }
         }
         PatchEntryOp::Lxor => {
-            if base_data.len() == patch_data.len() && base_data != patch_data {
+            if base_data.len() == patch_data.len() {
                 slice
                     .iter()
                     .zip(base_data.iter().zip(patch_data.iter()))
@@ -92,7 +95,7 @@ fn entry_is_applied(slice: &[u8], patch_data: &[u8], base_data: &[u8], op: Patch
             }
         }
         PatchEntryOp::Lclr => {
-            if base_data.len() == patch_data.len() && base_data != patch_data {
+            if base_data.len() == patch_data.len() {
                 slice
                     .iter()
                     .zip(base_data.iter().zip(patch_data.iter()))

@@ -183,6 +183,9 @@ pub fn parse_hex_or_srec(text: &str) -> Result<HexImageDocument, String> {
             for chunk in hex_rest.as_chunks::<2>().0 {
                 raw.push(decode_hex_pair(chunk)?);
             }
+            if raw.is_empty() {
+                return Err(format!("Line {}: empty S-Record payload", line_no + 1));
+            }
             let count = raw[0] as usize;
             if raw.len() != count + 1 || count < 2 {
                 return Err(format!("Line {}: S-Record count mismatch", line_no + 1));
@@ -202,6 +205,9 @@ pub fn parse_hex_or_srec(text: &str) -> Result<HexImageDocument, String> {
                     }
                 }
                 b'1' => {
+                    if body.len() < 2 {
+                        return Err(format!("Line {}: truncated S1 address", line_no + 1));
+                    }
                     let addr = ((body[0] as u32) << 8) | (body[1] as u32);
                     push_segment_bytes(&mut doc.segments, addr, &body[2..]);
                 }

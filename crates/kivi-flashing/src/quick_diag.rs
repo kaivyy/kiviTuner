@@ -8,7 +8,7 @@
 //! - UDS `0x11` ECU reset (`Hard`, `KeyOffOn`, `Soft`)
 
 use crate::bus_silencing::BusSilencingInterlock;
-use crate::device::{Device, DeviceError};
+use crate::device::{rx_can_id_matches, Device, DeviceError};
 use crate::dtc_dictionary::lookup_dtc_description;
 use crate::j2534_types::{tx_flags, PassThruMsg, ProtocolId};
 use serde::{Deserialize, Serialize};
@@ -141,7 +141,9 @@ pub(crate) fn exchange_diag_target(
         0
     };
     device.send(&PassThruMsg::with_flags(proto, flags, wire))?;
-    for _ in 0..=MAX_PENDING_RETRIES {
+    let mut pending = 0usize;
+    let mut stray = 0usize;
+    while pending <= MAX_PENDING_RETRIES {
         let reply = device.receive()?;
         let body = if use_can_prefix {
             if reply.data.len() < 4 {
@@ -150,11 +152,25 @@ pub(crate) fn exchange_diag_target(
                 )
                 .into());
             }
+            let reply_can_id = u32::from_be_bytes([
+                reply.data[0],
+                reply.data[1],
+                reply.data[2],
+                reply.data[3],
+            ]);
+            if !rx_can_id_matches(reply_can_id, tx_can_id, None) {
+                stray += 1;
+                if stray > 64 {
+                    return Err(DeviceError::Timeout.into());
+                }
+                continue;
+            }
             &reply.data[4..]
         } else {
             reply.data.as_slice()
         };
         if body.len() >= 3 && body[0] == 0x7F && body[2] == 0x78 {
+            pending += 1;
             continue;
         }
         return Ok(body.to_vec());

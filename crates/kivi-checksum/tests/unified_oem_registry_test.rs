@@ -148,15 +148,22 @@ fn synthetic_report(id: &str, coverage: ChecksumCoverage, all_ok: bool) -> OemCh
 
 #[test]
 fn reconcile_and_co_layer_rules_behave_cleanly() {
-    let me7 = synthetic_report("vag_me7xx_crc", ChecksumCoverage::Full, true);
+    let me7 = synthetic_report("vag_me7xx_crc", ChecksumCoverage::Partial, true);
     let mp = synthetic_report("bosch_multipoint", ChecksumCoverage::Partial, false);
     let med17 = synthetic_report("bosch_tricore_med17_auto", ChecksumCoverage::Partial, true);
     let ms43 = synthetic_report("bmw_ms43", ChecksumCoverage::Full, false);
+    let exp_rh850 = synthetic_report("subaru_hitachi_rh850", ChecksumCoverage::Experimental, false);
 
-    // Full VAG ME7.x report suppresses the overlapping Partial bosch_multipoint subset.
+    // Partial VAG ME7.x report preserves co-layered bosch_multipoint calibration coverage.
     let reconciled_me7 = reconcile_oem_reports(vec![me7.clone(), mp.clone()]);
-    assert_eq!(reconciled_me7.len(), 1);
-    assert_eq!(reconciled_me7[0].algorithm_id, "vag_me7xx_crc");
+    assert_eq!(reconciled_me7.len(), 2);
+    assert!(are_reports_co_layered(&reconciled_me7));
+    assert!(are_reports_co_layered(&[mp.clone(), me7.clone()]));
+
+    // Stale experimental RH850 heuristics yield to confirmed families cleanly.
+    let reconciled_rh850 = reconcile_oem_reports(vec![ms43.clone(), exp_rh850]);
+    assert_eq!(reconciled_rh850.len(), 1);
+    assert_eq!(reconciled_rh850[0].algorithm_id, "bmw_ms43");
 
     // Additive Bosch TriCore FADECAFE + multipoint co-layering is preserved and permitted.
     let co_layered = reconcile_oem_reports(vec![med17.clone(), mp.clone()]);
@@ -169,4 +176,12 @@ fn reconcile_and_co_layer_rules_behave_cleanly() {
     // Unrelated competing families must never be treated as co-layered.
     assert!(!are_reports_co_layered(&[ms43.clone(), mp.clone()]));
     assert!(!are_reports_co_layered(&[med17, mp, ms43]));
+
+    // Real multi_ecu errors propagate intact instead of turning into unknown-algorithm errors.
+    let err = repair_oem_by_id(&[0u8; 64], "honda_keihin_moto")
+        .expect_err("real multi_ecu error must propagate");
+    assert!(
+        err.contains("Keihin"),
+        "expected genuine Keihin error, got: {err}"
+    );
 }

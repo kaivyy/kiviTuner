@@ -283,7 +283,8 @@ pub fn inspect_file_smart_inner(
         Some(b) => b,
         None => {
             let p = path.ok_or_else(|| "Either bytes or path must be provided".to_string())?;
-            owned_bytes = read_bounded_file_bytes(p, MAX_FILE_READ_BYTES)?;
+            let safe = super::validate_safe_user_read_path(p, None)?;
+            owned_bytes = read_bounded_file_bytes(&safe.to_string_lossy(), MAX_FILE_READ_BYTES)?;
             &owned_bytes
         }
     };

@@ -143,12 +143,10 @@ fn provenance_xml_token(prov: crate::model::AxisProvenance) -> &'static str {
 }
 
 fn axis_has_exportable_rom_address(ax: &crate::model::AxisDef) -> bool {
+    let eff = ax.effective_provenance();
     ax.length > 0
-        && ax.address > 0
-        && matches!(
-            ax.effective_provenance(),
-            crate::model::AxisProvenance::RomBacked | crate::model::AxisProvenance::Inferred
-        )
+        && (eff == crate::model::AxisProvenance::RomBacked
+            || (eff == crate::model::AxisProvenance::Inferred && ax.address > 0))
 }
 
 fn write_axis_tag(out: &mut String, spec: AxisXmlSpec<'_>) {
@@ -360,12 +358,9 @@ pub fn export_xdf_definitions(defs: &Definitions, title: &str) -> String {
         );
     }
     let _ = writeln!(out, "    <author>{}</author>", xml_escape(effective_author));
-    let sub_flag = i32::from(defs.header.base_subtract);
-    let _ = writeln!(
-        out,
-        "    <BASEOFFSET offset=\"{}\" subtract=\"{sub_flag}\" />",
-        defs.header.base_offset
-    );
+    // All addresses and MATH VAR offsets in `Definitions` are already rebased on parse;
+    // emit zero BASEOFFSET so re-importing the exported XDF never applies a second shift.
+    let _ = writeln!(out, "    <BASEOFFSET offset=\"0\" subtract=\"0\" />");
     for inc in &defs.includes {
         let _ = writeln!(
             out,
@@ -930,5 +925,54 @@ mod tests {
         assert_eq!(parsed.flags[0].mask, 0x04);
         assert_eq!(parsed.patches.len(), 1);
         assert_eq!(parsed.patches[0].entries[0].patch_data, vec![0xEA, 0x00]);
+    }
+
+    #[test]
+    fn export_normalizes_zero_baseoffset_and_preserves_rom_backed_axis_at_zero() {
+        use crate::model::{AxisDef, AxisProvenance, AxisSource};
+
+        let mut defs = Definitions::default();
+        defs.header.base_offset = 0x1000;
+        defs.constants.push(crate::model::ConstantDef {
+            id: "c0".to_string(),
+            name: "Scalar".to_string(),
+            category: "General".to_string(),
+            address: 0x2000,
+            dtype: DType::U8,
+            ..Default::default()
+        });
+        defs.maps.push(MapDef {
+            id: "m0".to_string(),
+            name: "Main".to_string(),
+            category: "Fuel".to_string(),
+            address: 0x3000,
+            rows: 1,
+            cols: 2,
+            dtype: DType::U8,
+            x_axis: Some(AxisDef {
+                address: 0x100,
+                length: 2,
+                dtype: DType::U16,
+                endian: Endian::Little,
+                values: vec![1000.0, 2000.0],
+                source: AxisSource::InternalPure,
+                provenance: AxisProvenance::RomBacked,
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+
+        let xml = export_xdf_definitions(&defs, "ZeroAxis");
+        assert!(
+            xml.contains(r#"<BASEOFFSET offset="0" subtract="0" />"#),
+            "expected zero BASEOFFSET header, got:\n{xml}"
+        );
+        assert!(
+            xml.contains(r#"<EMBEDDEDDATA mmedaddress="0x100""#),
+            "expected ROM-backed axis export, got:\n{xml}"
+        );
+        let parsed = parse_xdf_full(&xml).expect("roundtrip parse");
+        assert_eq!(parsed.constants[0].address, 0x2000);
+        assert_eq!(parsed.maps[0].address, 0x3000);
     }
 }

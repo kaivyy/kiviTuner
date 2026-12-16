@@ -16,7 +16,8 @@
  *      b. `await bridgeUpdateMapMatrix(...)`         <-- backend second
  *      c. `if (nextRom) set({ romData: nextRom })`
  * 4. `bridgeUpdateMapMatrix` (desktop) invokes `update_map_matrix`, which writes
- *    every cell into `AppState.memory` via `MemoryMap::write_value`.
+ *    every cell into `AppState.memory` via `write_map_cell_deferred_hash` and
+ *    commits the transaction via `commit_patch_transaction_locked`.
  *
  * So in the **happy path** the two are kept in step, and the preview is
  * consistent. The only window is step (a) before step (b) completes — and if
@@ -49,11 +50,18 @@ test('desktop edit path writes the matrix into AppState memory', () => {
   assert.match(bridge, /invoke\('update_map_matrix'/);
 
   const cmd = read('src-tauri/src/commands/rom.rs');
-  const inner = cmd.slice(cmd.indexOf('pub fn update_map_matrix_inner'));
+  const start = cmd.indexOf('pub fn update_map_matrix_inner');
+  const nextFn = cmd.indexOf('\npub ', start + 1);
+  const inner = nextFn > start ? cmd.slice(start, nextFn) : cmd.slice(start, start + 4000);
   assert.match(
-    inner.slice(0, 1500),
-    /mem\.write_value/,
+    inner,
+    /write_map_cell_deferred_hash\(mem,|mem\.write_value/,
     'the Rust command must write cells into MemoryMap'
+  );
+  assert.match(
+    inner,
+    /commit_patch_transaction_locked/,
+    'the Rust command must commit patches atomically to AppState'
   );
 });
 

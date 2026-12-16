@@ -8,16 +8,18 @@
 use crate::container::{frf_plaintext_kind, FrfPlaintext, SgoContainer};
 use kivi_checksum::primitives::compute_crc32;
 use miniz_oxide::deflate::compress_to_vec;
-use miniz_oxide::inflate::decompress_to_vec;
+use miniz_oxide::inflate::decompress_to_vec_with_limit;
 
 const LZSS_WINDOW_SIZE: usize = 1023;
 const LZSS_MAX_UNCODED: usize = 2;
 const LZSS_MAX_CODED: usize = 63;
+const MAX_LZSS_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
+const MAX_ODX_DECOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 
 /// Decompresses a VAG/Bosch sliding-window LZSS stream (`WINDOW_SIZE = 1023`).
 pub fn lzss_decompress(input: &[u8]) -> Result<Vec<u8>, String> {
     let mut window = [b' '; LZSS_WINDOW_SIZE];
-    let mut out = Vec::with_capacity(input.len() * 2);
+    let mut out = Vec::with_capacity(input.len().saturating_mul(2).min(1024 * 1024));
     let mut next_char = 0usize;
     let mut pos = 0usize;
     let mut flags = 0u8;
@@ -34,6 +36,12 @@ pub fn lzss_decompress(input: &[u8]) -> Result<Vec<u8>, String> {
         if (flags & 0x80) == 0 {
             if pos >= input.len() {
                 break;
+            }
+            if out.len() >= MAX_LZSS_DECOMPRESSED_BYTES {
+                return Err(format!(
+                    "LZSS decompressed payload exceeds {} byte limit",
+                    MAX_LZSS_DECOMPRESSED_BYTES
+                ));
             }
             let b = input[pos];
             pos += 1;
@@ -55,6 +63,12 @@ pub fn lzss_decompress(input: &[u8]) -> Result<Vec<u8>, String> {
             let len = b0 >> 2;
             if len == 0 {
                 continue;
+            }
+            if out.len().saturating_add(len) > MAX_LZSS_DECOMPRESSED_BYTES {
+                return Err(format!(
+                    "LZSS decompressed payload exceeds {} byte limit",
+                    MAX_LZSS_DECOMPRESSED_BYTES
+                ));
             }
             let mut tmp = [0u8; 64];
             for (i, slot) in tmp[..len].iter_mut().enumerate() {
@@ -271,7 +285,7 @@ pub fn pack_sgo_container(
 pub fn extract_first_zip_entry(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), String> {
     // Try Central Directory header PK\x01\x02 first (reliable even with data-descriptor bit 3).
     if let Some(cd_pos) = zip_bytes.windows(4).position(|w| w == b"PK\x01\x02") {
-        if cd_pos + 46 <= zip_bytes.len() {
+        if let Some(cd_hdr_end) = cd_pos.checked_add(46).filter(|&e| e <= zip_bytes.len()) {
             let method = u16::from_le_bytes([zip_bytes[cd_pos + 10], zip_bytes[cd_pos + 11]]);
             let crc_exp = u32::from_le_bytes([
                 zip_bytes[cd_pos + 16],
@@ -291,6 +305,12 @@ pub fn extract_first_zip_entry(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), St
                 zip_bytes[cd_pos + 26],
                 zip_bytes[cd_pos + 27],
             ]) as usize;
+            if uncomp_sz > MAX_ODX_DECOMPRESSED_BYTES {
+                return Err(format!(
+                    "ZIP entry uncompressed size ({uncomp_sz} bytes) exceeds {} byte limit",
+                    MAX_ODX_DECOMPRESSED_BYTES
+                ));
+            }
             let name_len = u16::from_le_bytes([zip_bytes[cd_pos + 28], zip_bytes[cd_pos + 29]]) as usize;
             let lfh_off = u32::from_le_bytes([
                 zip_bytes[cd_pos + 42],
@@ -298,29 +318,42 @@ pub fn extract_first_zip_entry(zip_bytes: &[u8]) -> Result<(String, Vec<u8>), St
                 zip_bytes[cd_pos + 44],
                 zip_bytes[cd_pos + 45],
             ]) as usize;
-            if lfh_off + 30 <= zip_bytes.len() && &zip_bytes[lfh_off..lfh_off + 4] == b"PK\x03\x04" {
-                let lname = u16::from_le_bytes([zip_bytes[lfh_off + 26], zip_bytes[lfh_off + 27]]) as usize;
-                let lextra = u16::from_le_bytes([zip_bytes[lfh_off + 28], zip_bytes[lfh_off + 29]]) as usize;
-                let data_off = lfh_off + 30 + lname + lextra;
-                if data_off + comp_sz <= zip_bytes.len() {
-                    let name = String::from_utf8_lossy(
-                        &zip_bytes[cd_pos + 46..(cd_pos + 46 + name_len).min(zip_bytes.len())],
-                    )
-                    .to_string();
-                    let raw = &zip_bytes[data_off..data_off + comp_sz];
-                    let plain = match method {
-                        0 => raw.to_vec(),
-                        8 => decompress_to_vec(raw)
-                            .map_err(|e| format!("ZIP DEFLATE error: {e:?}"))?,
-                        other => return Err(format!("Unsupported ZIP method {other}")),
-                    };
-                    if uncomp_sz != 0 && plain.len() != uncomp_sz {
-                        return Err("ZIP uncompressed length mismatch".to_string());
+            if let Some(lfh_hdr) = lfh_off
+                .checked_add(30)
+                .filter(|&e| e <= zip_bytes.len())
+                .and_then(|_| zip_bytes.get(lfh_off..lfh_off + 30))
+                .filter(|h| h.starts_with(b"PK\x03\x04"))
+            {
+                let lname = u16::from_le_bytes([lfh_hdr[26], lfh_hdr[27]]) as usize;
+                let lextra = u16::from_le_bytes([lfh_hdr[28], lfh_hdr[29]]) as usize;
+                let data_off = lfh_off
+                    .checked_add(30)
+                    .and_then(|v| v.checked_add(lname))
+                    .and_then(|v| v.checked_add(lextra));
+                let data_end = data_off.and_then(|d| d.checked_add(comp_sz));
+                if let (Some(d_off), Some(d_end)) = (data_off, data_end) {
+                    if let Some(raw) = zip_bytes.get(d_off..d_end) {
+                        let name_end = cd_hdr_end.saturating_add(name_len).min(zip_bytes.len());
+                        let name = String::from_utf8_lossy(&zip_bytes[cd_hdr_end..name_end]).to_string();
+                        let plain = match method {
+                            0 => {
+                                if raw.len() > MAX_ODX_DECOMPRESSED_BYTES {
+                                    return Err("ZIP stored entry exceeds decompressed size limit".to_string());
+                                }
+                                raw.to_vec()
+                            }
+                            8 => decompress_to_vec_with_limit(raw, MAX_ODX_DECOMPRESSED_BYTES)
+                                .map_err(|e| format!("ZIP DEFLATE error: {e:?}"))?,
+                            other => return Err(format!("Unsupported ZIP method {other}")),
+                        };
+                        if uncomp_sz != 0 && plain.len() != uncomp_sz {
+                            return Err("ZIP uncompressed length mismatch".to_string());
+                        }
+                        if crc_exp != 0 && compute_crc32(&plain) != crc_exp {
+                            return Err("ZIP CRC32 mismatch".to_string());
+                        }
+                        return Ok((name, plain));
                     }
-                    if crc_exp != 0 && compute_crc32(&plain) != crc_exp {
-                        return Err("ZIP CRC32 mismatch".to_string());
-                    }
-                    return Ok((name, plain));
                 }
             }
         }

@@ -289,8 +289,76 @@ pub fn configure_flash_session_inner(
 ///
 /// Automatically routes 32-bit x86 J2534 DLLs through the companion 32-bit
 /// out-of-process bridge when running inside a 64-bit Windows build.
+fn validate_and_canonicalize_j2534_path(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err("J2534 driver path must not be empty".to_string());
+    }
+    let path = std::path::Path::new(trimmed);
+    let unc = trimmed.starts_with("//")
+        || (trimmed.starts_with(r"\\") && !trimmed.starts_with(r"\\?\"))
+        || trimmed.starts_with(r"\\?\UNC\")
+        || path.components().any(|c| {
+            matches!(
+                c,
+                std::path::Component::Prefix(p)
+                    if matches!(
+                        p.kind(),
+                        std::path::Prefix::UNC(..) | std::path::Prefix::VerbatimUNC(..)
+                    )
+            )
+        });
+    if unc {
+        return Err(format!("Refusing remote UNC/network J2534 driver path '{trimmed}'"));
+    }
+    if !path.is_absolute() {
+        return Err(format!(
+            "Refusing relative J2534 driver path '{trimmed}'; require an absolute path"
+        ));
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err(format!(
+            "Refusing J2534 driver path with traversal '{trimmed}'"
+        ));
+    }
+    let meta = std::fs::symlink_metadata(path)
+        .map_err(|e| format!("J2534 driver library '{trimmed}' cannot be accessed: {e}"))?;
+    if meta.file_type().is_symlink() {
+        return Err(format!(
+            "Refusing symlinked J2534 driver path '{trimmed}'"
+        ));
+    }
+    if !meta.is_file() {
+        return Err(format!("J2534 driver path '{trimmed}' is not a regular file"));
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    let allowed_ext = if cfg!(target_os = "windows") {
+        ext == "dll"
+    } else if cfg!(target_os = "macos") {
+        matches!(ext.as_str(), "dylib" | "so")
+    } else {
+        ext == "so" || path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(".so."))
+    };
+    if !allowed_ext {
+        return Err(format!(
+            "Refusing non-library file extension on J2534 driver path '{trimmed}'"
+        ));
+    }
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|e| format!("Failed canonicalizing J2534 driver path '{trimmed}': {e}"))?;
+    Ok(canonical.to_string_lossy().into_owned())
+}
+
 pub fn attach_j2534_inner(path: &str, state: &FlashEngineState) -> Result<(), String> {
-    if let Ok(info) = read_library_binary_info(path) {
+    let canonical_path = validate_and_canonicalize_j2534_path(path)?;
+    if let Ok(info) = read_library_binary_info(&canonical_path) {
         if let Some(bridge_exe) = find_j2534_bridge_32_path() {
             if can_load_via_32bit_bridge(
                 &info,
@@ -300,7 +368,7 @@ pub fn attach_j2534_inner(path: &str, state: &FlashEngineState) -> Result<(), St
             ) {
                 return attach_real_device(
                     state,
-                    Box::new(BridgedJ2534Device::new(bridge_exe, path)),
+                    Box::new(BridgedJ2534Device::new(bridge_exe, &canonical_path)),
                     TransportChoice::J2534,
                     ProtocolId::Iso15765,
                     500_000,
@@ -313,7 +381,7 @@ pub fn attach_j2534_inner(path: &str, state: &FlashEngineState) -> Result<(), St
         use kivi_flashing::j2534_device::J2534Device;
         attach_real_device(
             state,
-            Box::new(J2534Device::unloaded(path)),
+            Box::new(J2534Device::unloaded(canonical_path)),
             TransportChoice::J2534,
             ProtocolId::Iso15765,
             500_000,
@@ -321,7 +389,7 @@ pub fn attach_j2534_inner(path: &str, state: &FlashEngineState) -> Result<(), St
     }
     #[cfg(not(feature = "j2534-ffi"))]
     {
-        let _ = (path, state);
+        let _ = (canonical_path, state);
         Err("this build has no J2534 support; rebuild with --features j2534-ffi".to_string())
     }
 }

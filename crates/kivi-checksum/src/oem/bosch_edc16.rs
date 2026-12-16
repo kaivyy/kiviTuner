@@ -27,7 +27,7 @@ fn try_edc16_base(rom: &[u8], start_addr: usize, end_addr: usize, base: usize) -
     }
     let start = start_addr - base;
     let end = end_addr - base;
-    if end >= rom.len() || end - start < 0x3F || !(end + 1 - start).is_multiple_of(4) {
+    if end >= rom.len() || end - start < 0x3F || !((end - start) + 1).is_multiple_of(4) {
         return None;
     }
     let sum = sum_u32_be_inclusive(rom, start, end);
@@ -47,7 +47,10 @@ pub fn find_edc16_regions(rom: &[u8]) -> Vec<Edc16Region> {
         }
         let start_addr = u32_be(rom, i - 8) as usize;
         let end_addr = u32_be(rom, i - 4) as usize;
-        if end_addr <= start_addr || end_addr - start_addr < 0x3F || !(end_addr - start_addr + 1).is_multiple_of(4) {
+        if end_addr <= start_addr
+            || end_addr - start_addr < 0x3F
+            || !((end_addr - start_addr) + 1).is_multiple_of(4)
+        {
             continue;
         }
         let legacy_base = i

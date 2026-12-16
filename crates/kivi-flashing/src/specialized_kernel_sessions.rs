@@ -278,6 +278,16 @@ impl KernelSession for HondaKLineKernelSession {
                 .ok_or_else(|| KernelError::Protocol("read address overflow".to_string()))?;
             let req = self.honda.build_read_chunk_request(req_addr, take as u8);
             let rep = self.exchange_frame(&req)?;
+            let expected_svc = match self.honda.vendor {
+                HondaEcuVendor::Keihin => 0x41u8,
+                HondaEcuVendor::Shindengen => 0x42u8,
+            };
+            if rep.get(2).copied() != Some(expected_svc) {
+                return Err(KernelError::Protocol(format!(
+                    "Unexpected Honda K-Line read response service byte: {:?}",
+                    rep.get(2).copied()
+                )));
+            }
             if rep.len() < take + 4 {
                 return Err(KernelError::LengthMismatch {
                     expected: take,
@@ -311,13 +321,12 @@ impl KernelSession for HondaKLineKernelSession {
             return Err(KernelError::KernelNotRunning);
         }
         if !data.is_empty() {
-            let last_addr = (address as usize)
+            let end_offset = (address as usize)
                 .checked_add(data.len() - 1)
-                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
-            if last_addr > 0x00FF_FFFF {
+                .ok_or_else(|| KernelError::Protocol("Honda K-Line write address overflow".to_string()))?;
+            if address > 0x00FF_FFFF || end_offset > 0x00FF_FFFF {
                 return Err(KernelError::Protocol(format!(
-                    "Honda K-Line 24-bit write range 0x{address:08X}+{} exceeds 0x00FFFFFF",
-                    data.len()
+                    "Honda K-Line 24-bit write range [0x{address:X}..=0x{end_offset:X}] exceeds 0xFFFFFF"
                 )));
             }
         }
@@ -663,9 +672,12 @@ impl KernelSession for RamKernelHardwareSession {
             let read_addr = address
                 .checked_add(off_u32)
                 .ok_or_else(|| KernelError::Protocol("ram read address overflow".to_string()))?;
-            if read_addr > 0x00FF_FFFF {
+            let read_end = read_addr
+                .checked_add((take.saturating_sub(1)) as u32)
+                .ok_or_else(|| KernelError::Protocol("ram read end address overflow".to_string()))?;
+            if read_end > 0x00FF_FFFF {
                 return Err(KernelError::Protocol(format!(
-                    "RAM kernel 24-bit read command cannot address 0x{read_addr:08X}"
+                    "RAM kernel 24-bit read range 0x{read_addr:08X}..=0x{read_end:08X} exceeds 0x00FFFFFF"
                 )));
             }
             let cmd = self
@@ -708,15 +720,11 @@ impl KernelSession for RamKernelHardwareSession {
             return Err(KernelError::KernelNotRunning);
         }
         if !data.is_empty() {
-            let last_addr = (address as usize)
-                .checked_add(data.len() - 1)
-                .ok_or_else(|| KernelError::Protocol("write address overflow".to_string()))?;
-            if last_addr > 0x00FF_FFFF {
-                return Err(KernelError::Protocol(format!(
-                    "Honda K-Line 24-bit write range 0x{address:08X}+{} exceeds 0x00FFFFFF",
-                    data.len()
-                )));
-            }
+            let last_off = u32::try_from(data.len() - 1)
+                .map_err(|_| KernelError::Protocol("write length overflows u32".to_string()))?;
+            let _ = address
+                .checked_add(last_off)
+                .ok_or_else(|| KernelError::Protocol("RAM kernel 32-bit write address overflow".to_string()))?;
         }
         for (idx, chunk) in data.chunks(256).enumerate() {
             let off = idx

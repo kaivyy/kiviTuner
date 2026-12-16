@@ -2,11 +2,12 @@
 
 use crate::commands::{
     load_bin_data_with_meta, lock_or_err, set_rom_base_address_inner,
-    window_io::apply_repaired_slice_if_unchanged, AppState,
+    window_io::{apply_repaired_slice_if_unchanged, with_expected_doc_guard},
+    AppState,
 };
 use crate::flash_commands::{
     dump_ecu_inner_with_progress, dump_ecu_uds23_inner_with_progress,
-    flash_ecu_prepared_inner_with_progress, guard_physical_flash_against_simulator,
+    flash_ecu_prepared_guarded_with_progress, guard_physical_flash_against_simulator,
     FlashEngineState, FlashResultPayload,
 };
 use kivi_core::bin_export::validate_dumped_bin_integrity;
@@ -146,16 +147,22 @@ fn finalize_streamed_dump(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn dump_ecu_stream(
     address: u32,
     length: usize,
     block_size: usize,
     load_into_workspace: Option<bool>,
+    expected_doc_id: Option<String>,
     on_progress: tauri::ipc::Channel<FlashProgressEvent>,
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<DumpStreamPayload, String> {
+    let flash_guard = flash_state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
+    if load_into_workspace.unwrap_or(true) {
+        with_expected_doc_guard(&app_state, expected_doc_id.as_deref(), || Ok(()))?;
+    }
     if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
         return Err(format!(
             "invalid dump options: length must be 1..={} bytes and block size positive",
@@ -178,6 +185,7 @@ pub async fn dump_ecu_stream(
     let flash_handle = flash_state.inner().clone_handle();
     let worker_channel = on_progress.clone();
     let dump = tauri::async_runtime::spawn_blocking(move || {
+        let _held_guard = flash_guard;
         let mut worker_throttler = FlashProgressThrottler::new(worker_channel);
         dump_ecu_inner_with_progress(
             address,
@@ -234,16 +242,22 @@ pub async fn dump_ecu_stream(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn dump_ecu_uds23_stream(
     address: u32,
     length: usize,
     block_size: usize,
     load_into_workspace: Option<bool>,
+    expected_doc_id: Option<String>,
     on_progress: tauri::ipc::Channel<FlashProgressEvent>,
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<UdsDumpStreamPayload, String> {
+    let flash_guard = flash_state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
+    if load_into_workspace.unwrap_or(true) {
+        with_expected_doc_guard(&app_state, expected_doc_id.as_deref(), || Ok(()))?;
+    }
     if length == 0 || block_size == 0 || length > kivi_core::ingest::MAX_BINARY_SIZE {
         return Err(format!(
             "invalid dump options: length must be 1..={} bytes and block size positive",
@@ -266,6 +280,7 @@ pub async fn dump_ecu_uds23_stream(
     let flash_handle = flash_state.inner().clone_handle();
     let worker_channel = on_progress.clone();
     let dump = tauri::async_runtime::spawn_blocking(move || {
+        let _held_guard = flash_guard;
         let mut worker_throttler = FlashProgressThrottler::new(worker_channel);
         dump_ecu_uds23_inner_with_progress(
             address,
@@ -349,6 +364,7 @@ pub async fn flash_ecu_workspace_stream(
     flash_state: State<'_, FlashEngineState>,
     app_state: State<'_, AppState>,
 ) -> Result<FlashResultPayload, String> {
+    let flash_guard = flash_state.acquire_flash_guard()?;
     guard_physical_flash_against_simulator(&app_state)?;
     let (image, active_doc_id, pre_flash_sha256) = {
         let docs_guard = lock_or_err(&app_state.documents, "documents")?;
@@ -385,11 +401,12 @@ pub async fn flash_ecu_workspace_stream(
     let (outcome, prepared) = tauri::async_runtime::spawn_blocking(move || {
         let mut worker_throttler = FlashProgressThrottler::new(worker_channel);
         let mut prep_step = 0u8;
-        flash_ecu_prepared_inner_with_progress(
+        flash_ecu_prepared_guarded_with_progress(
             address,
             &image,
             block_size,
             &flash_handle,
+            flash_guard,
             |phase, done, needed, blocks| match phase {
                 PreparedFlashPhase::Preparing(msg) => {
                     prep_step = if prep_step == 0 { 1 } else { 2 };

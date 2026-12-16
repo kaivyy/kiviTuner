@@ -160,9 +160,9 @@ pub fn detect_edc15_variant(rom: &[u8]) -> Option<Edc15Variant> {
     let v2_blocks = run_tdi41_array(rom, &TDI41V2_ADDRS, true);
     let c2002_blocks = run_tdi41_2002(rom);
 
-    let v1_ok = v1_blocks.iter().filter(|b| b.ok).count();
-    let v2_ok = v2_blocks.iter().filter(|b| b.ok).count();
-    let c2002_ok = c2002_blocks.iter().filter(|b| b.ok).count();
+    let v1_ok = v1_blocks.iter().filter(|b| b.ok && b.correctable).count();
+    let v2_ok = v2_blocks.iter().filter(|b| b.ok && b.correctable).count();
+    let c2002_ok = c2002_blocks.iter().filter(|b| b.ok && b.correctable).count();
 
     if c2002_ok > v1_ok && c2002_ok > v2_ok {
         return Some(Edc15Variant::Tdi41_2002);

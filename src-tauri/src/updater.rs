@@ -27,6 +27,8 @@ impl Drop for DownloadInFlightGuard {
 pub const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/kaivyy/kiviTuner/releases/latest";
 pub const UPDATE_PROGRESS_EVENT: &str = "kivituner:update-progress";
+pub const MAX_SHA256_MANIFEST_BYTES: u64 = 1024 * 1024;
+pub const MAX_UPDATE_DOWNLOAD_BYTES: u64 = 512 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReleaseAsset {
@@ -367,9 +369,35 @@ pub fn verify_required_sha256(expected: Option<&str>, actual: &str) -> Result<()
     Ok(())
 }
 
+pub fn is_allowed_redirect_url_strict(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && matches!(
+            url.host_str(),
+            Some(
+                "github.com"
+                    | "api.github.com"
+                    | "objects.githubusercontent.com"
+                    | "release-assets.githubusercontent.com"
+            )
+        )
+}
+
 fn build_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+    let policy = reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many HTTP redirects while fetching release asset")
+        } else if is_allowed_redirect_url_strict(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("blocked redirect to untrusted update host")
+        }
+    });
     reqwest::Client::builder()
         .https_only(true)
+        .redirect(policy)
         .user_agent(format!("kiviTuner/{}", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(timeout_secs))
         .build()
@@ -471,6 +499,13 @@ pub async fn download_and_install_update(
     sha256_url: Option<String>,
     app: AppHandle,
 ) -> Result<UpdateInstallResult, String> {
+    if has_signed_updater_config(&app) {
+        return Err(
+            "Unsigned update fallback is disabled when signed Tauri updater is configured."
+                .to_string(),
+        );
+    }
+
     if DOWNLOAD_IN_FLIGHT.swap(true, Ordering::SeqCst) {
         return Err("An update download is already in progress.".to_string());
     }
@@ -525,18 +560,37 @@ pub async fn download_and_install_update(
     emit_progress(&app, 0, None, "Connecting to release server...");
 
     let expected_sha = if let Some(ref sum_url) = sha256_url {
-        if let Ok(resp) = client.get(sum_url).send().await {
-            if resp.status().is_success() {
-                resp.text()
-                    .await
-                    .ok()
-                    .and_then(|txt| parse_sha256_for_asset(&txt, &clean_name))
-            } else {
-                None
-            }
-        } else {
-            None
+        let resp = client
+            .get(sum_url)
+            .send()
+            .await
+            .map_err(|e| format!("checksum manifest request failed: {e}"))?;
+        if !resp.status().is_success() {
+            return Err(format!(
+                "checksum manifest returned status {}",
+                resp.status()
+            ));
         }
+        if resp
+            .content_length()
+            .is_some_and(|len| len > MAX_SHA256_MANIFEST_BYTES)
+        {
+            return Err("checksum manifest exceeds maximum allowed size".to_string());
+        }
+        let mut sum_buf = Vec::new();
+        let mut sum_stream = resp.bytes_stream();
+        while let Some(chunk_res) = sum_stream.next().await {
+            let chunk = chunk_res.map_err(|e| format!("checksum manifest read failed: {e}"))?;
+            if (sum_buf.len() as u64).saturating_add(chunk.len() as u64)
+                > MAX_SHA256_MANIFEST_BYTES
+            {
+                return Err("checksum manifest exceeds 1 MiB limit".to_string());
+            }
+            sum_buf.extend_from_slice(&chunk);
+        }
+        let txt = String::from_utf8(sum_buf)
+            .map_err(|_| "checksum manifest is not valid UTF-8".to_string())?;
+        parse_sha256_for_asset(&txt, &clean_name)
     } else {
         None
     };
@@ -552,6 +606,12 @@ pub async fn download_and_install_update(
         .map_err(|e| format!("download failed: {e}"))?;
     if !resp.status().is_success() {
         return Err(format!("asset download returned status {}", resp.status()));
+    }
+    if resp
+        .content_length()
+        .is_some_and(|len| len > MAX_UPDATE_DOWNLOAD_BYTES)
+    {
+        return Err("Update download rejected: package exceeds 512 MiB safety limit".to_string());
     }
 
     let total = resp.content_length();
@@ -572,10 +632,16 @@ pub async fn download_and_install_update(
 
     while let Some(chunk_res) = stream.next().await {
         let chunk = chunk_res.map_err(|e| format!("stream error while downloading: {e}"))?;
+        let next_total = downloaded
+            .checked_add(chunk.len() as u64)
+            .ok_or_else(|| "Update download size overflow".to_string())?;
+        if next_total > MAX_UPDATE_DOWNLOAD_BYTES {
+            return Err("Update download aborted: exceeded 512 MiB safety limit".to_string());
+        }
         file.write_all(&chunk)
             .map_err(|e| format!("disk write error: {e}"))?;
         hasher.update(&chunk);
-        downloaded = downloaded.saturating_add(chunk.len() as u64);
+        downloaded = next_total;
         if last_emit.elapsed() >= Duration::from_millis(120) {
             emit_progress(&app, downloaded, total, "Downloading update package...");
             last_emit = Instant::now();
@@ -733,7 +799,12 @@ fn apply_downloaded_package(
                 );
             }
             let mut cmd = if lower.ends_with(".msi") {
-                let mut c = Command::new("msiexec");
+                let sys32_msiexec = std::env::var_os("SystemRoot")
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
+                    .join("System32")
+                    .join("msiexec.exe");
+                let mut c = Command::new(sys32_msiexec);
                 c.args(["/i", &path_str]);
                 c
             } else {
@@ -767,9 +838,6 @@ fn apply_downloaded_package(
 
     #[cfg(target_os = "macos")]
     {
-        let _ = Command::new("xattr")
-            .args(["-d", "com.apple.quarantine", &path_str])
-            .status();
         let _ = Command::new("open").arg(&path_str).spawn();
         return Ok(UpdateInstallResult {
             mode: "package_opened".to_string(),

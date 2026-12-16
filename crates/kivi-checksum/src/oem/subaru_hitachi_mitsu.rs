@@ -602,6 +602,15 @@ fn is_diesel_descriptor_mode(
     if offset != 0x0FFB80 && offset != 0x17FB80 {
         return false;
     }
+    let ov_off = if offset == 0x0FFB80 { 0x0FFAFCusize } else { 0x17FAFCusize };
+    let has_diesel_override = entries.iter().any(|e| {
+        !(e.start == 0 && e.end == 0)
+            && (e.start as usize) <= ov_off
+            && ov_off + 4 <= (e.end as usize).saturating_add(1)
+    });
+    if !has_diesel_override {
+        return false;
+    }
     let mut std_ok = 0usize;
     let mut diesel_ok = 0usize;
     for e in entries {
@@ -735,20 +744,27 @@ pub fn verify_hitachi_rh850(rom: &[u8]) -> Result<OemChecksumReport, String> {
     })
 }
 
-/// Auto-detects valid 4 MiB Subaru Hitachi RH850 ROMs without triggering on uniform fill buffers.
+/// Auto-detects 4 MiB Subaru Hitachi RH850 ROMs (including tuned/edited images with stale
+/// checksums) using structural checks instead of requiring `all_ok == true`.
 pub fn auto_detect_hitachi_rh850(rom: &[u8]) -> Option<OemChecksumReport> {
     if rom.len() != SUBARU_RH850_LEN {
         return None;
     }
     let first_word = crate::oem::u32_le(rom, 0);
+    if matches!(first_word, 0x0000_0000 | 0xFFFF_FFFF) {
+        return None;
+    }
     let non_uniform = rom[..0x40]
-        .chunks_exact(4)
-        .any(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]) != first_word);
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .any(|&c| u32::from_le_bytes(c) != first_word);
     if !non_uniform {
         return None;
     }
     let rep = verify_hitachi_rh850(rom).ok()?;
-    if rep.all_ok {
+    let bal = crate::oem::u16_le(rom, SUBARU_RH850_BALANCE_OFF);
+    if rep.all_ok || !matches!(bal, 0x0000 | 0xFFFF) {
         Some(rep)
     } else {
         None

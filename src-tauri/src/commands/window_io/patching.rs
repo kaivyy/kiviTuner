@@ -1,7 +1,8 @@
 use super::types::{ByteWriteInput, CellWriteInput, PatchCommitOutcome};
 use crate::commands::rom::{
-    plan_cell_write_with_context, resolve_authoritative_map_for_mutation, rollback_mem_patches,
-    xdf_base_offset,
+    plan_cell_write_with_context, resolve_authoritative_map_for_mutation,
+    revert_map_cell_deferred_hash, rollback_mem_patches, sync_group_peer_maps,
+    validate_map_cell_lookup_constraint, write_map_cell_deferred_hash, xdf_base_offset,
 };
 use crate::commands::AppState;
 use kivi_core::undo_history::BytePatch;
@@ -35,10 +36,10 @@ pub fn patch_map_cells_inner(
         ));
     }
 
-    let mut planned: Vec<(usize, f64)> = Vec::with_capacity(edits.len());
+    let mut planned: Vec<(usize, f64, &MapDef)> = Vec::with_capacity(edits.len());
 
     for edit in edits {
-        planned.push(plan_cell_write_with_context(
+        let (off, raw) = plan_cell_write_with_context(
             &auth_map,
             mem,
             &maps_guard,
@@ -46,13 +47,43 @@ pub fn patch_map_cells_inner(
             edit.row,
             edit.col,
             edit.value,
-        )?);
+        )?;
+        validate_map_cell_lookup_constraint(
+            &auth_map,
+            raw,
+            Some(edit.value),
+            xdf_defs_guard.as_ref(),
+        )?;
+        planned.push((off, raw, &auth_map));
+    }
+    let sync_peers = sync_group_peer_maps(&auth_map, xdf_defs_guard.as_ref(), &maps_guard);
+    let mut peer_planned: Vec<(usize, f64, MapDef)> =
+        Vec::with_capacity(edits.len().saturating_mul(sync_peers.len()));
+    for peer in &sync_peers {
+        for edit in edits {
+            let (off, raw) = plan_cell_write_with_context(
+                peer,
+                mem,
+                &maps_guard,
+                base_offset,
+                edit.row,
+                edit.col,
+                edit.value,
+            )?;
+            validate_map_cell_lookup_constraint(
+                peer,
+                raw,
+                Some(edit.value),
+                xdf_defs_guard.as_ref(),
+            )?;
+            peer_planned.push((off, raw, peer.clone()));
+        }
     }
 
     let mut patches = Vec::new();
     let mut changed_bytes = 0usize;
-    for &(off, raw) in &planned {
-        match mem.write_value_deferred_hash(off, raw, auth_map.dtype, auth_map.endian) {
+    for &(off, raw, target_def) in &planned {
+        match write_map_cell_deferred_hash(mem, off, raw, target_def, true) {
             Ok((written_off, old_bytes, new_bytes)) => {
                 if old_bytes != new_bytes {
                     changed_bytes += new_bytes.len();
@@ -65,7 +96,25 @@ pub fn patch_map_cells_inner(
             }
             Err(e) => {
                 rollback_mem_patches(mem, &patches);
-                return Err(e.to_string());
+                return Err(e);
+            }
+        }
+    }
+    for (off, raw, peer_def) in &peer_planned {
+        match write_map_cell_deferred_hash(mem, *off, *raw, peer_def, true) {
+            Ok((written_off, old_bytes, new_bytes)) => {
+                if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
+                    patches.push(BytePatch {
+                        offset: written_off,
+                        old_bytes,
+                        new_bytes,
+                    });
+                }
+            }
+            Err(e) => {
+                rollback_mem_patches(mem, &patches);
+                return Err(e);
             }
         }
     }
@@ -198,13 +247,32 @@ pub fn patch_map_raw_cells_inner(
             ));
         }
         let normalized = if is_int { edit.value.round() } else { edit.value };
+        validate_map_cell_lookup_constraint(&auth_map, normalized, None, xdf_defs_guard.as_ref())?;
         planned.push((off, normalized));
     }
+    let sync_peers = sync_group_peer_maps(&auth_map, xdf_defs_guard.as_ref(), &maps_guard);
+    let mut peer_planned: Vec<(usize, f64, MapDef)> =
+        Vec::with_capacity(edits.len().saturating_mul(sync_peers.len()));
+    for peer in &sync_peers {
+        let (plo, phi, pis_int) = dtype_numeric_bounds(peer.dtype);
+        for edit in edits {
+            let off = checked_cell_byte_offset(peer, edit.row, edit.col, rom_len)?;
+            if edit.value < plo || edit.value > phi {
+                return Err(format!(
+                    "Raw cell value {} exceeds synced peer '{}' range [{}, {}]",
+                    edit.value, peer.name, plo, phi
+                ));
+            }
+            let norm = if pis_int { edit.value.round() } else { edit.value };
+            validate_map_cell_lookup_constraint(peer, norm, None, xdf_defs_guard.as_ref())?;
+            peer_planned.push((off, norm, peer.clone()));
+        }
+    }
 
-    let mut patches: Vec<BytePatch> = Vec::with_capacity(planned.len());
+    let mut patches: Vec<BytePatch> = Vec::with_capacity(planned.len() + peer_planned.len());
     let mut changed_bytes = 0usize;
     for (off, raw) in planned {
-        match mem.write_value_deferred_hash(off, raw, auth_map.dtype, auth_map.endian) {
+        match write_map_cell_deferred_hash(mem, off, raw, &auth_map, true) {
             Ok((written_off, old_bytes, new_bytes)) => {
                 if old_bytes != new_bytes {
                     changed_bytes += new_bytes.len();
@@ -217,7 +285,25 @@ pub fn patch_map_raw_cells_inner(
             }
             Err(e) => {
                 rollback_mem_patches(mem, &patches);
-                return Err(e.to_string());
+                return Err(e);
+            }
+        }
+    }
+    for (off, raw, peer_def) in peer_planned {
+        match write_map_cell_deferred_hash(mem, off, raw, &peer_def, true) {
+            Ok((written_off, old_bytes, new_bytes)) => {
+                if old_bytes != new_bytes {
+                    changed_bytes += new_bytes.len();
+                    patches.push(BytePatch {
+                        offset: written_off,
+                        old_bytes,
+                        new_bytes,
+                    });
+                }
+            }
+            Err(e) => {
+                rollback_mem_patches(mem, &patches);
+                return Err(e);
             }
         }
     }
@@ -267,7 +353,7 @@ pub fn revert_map_cells_to_original_inner(
     let rom_len = mem.len().min(orig.len());
     let auth_map = resolve_authoritative_map_for_mutation(map_def, &maps_guard, rom_len, None)?;
     let elem_bytes = auth_map.dtype.byte_size();
-    let mut coords: Vec<(usize, usize)> = match cells {
+    let coords: Vec<(usize, usize)> = match cells {
         Some([]) => Vec::new(),
         Some(list) => {
             if list.len() > MAX_REVERT_CELLS {
@@ -277,7 +363,8 @@ pub fn revert_map_cells_to_original_inner(
                     MAX_REVERT_CELLS
                 ));
             }
-            list.to_vec()
+            let mut seen = std::collections::HashSet::with_capacity(list.len());
+            list.iter().copied().filter(|&rc| seen.insert(rc)).collect()
         }
         None => {
             if auth_map.rows == 0 || auth_map.cols == 0 {
@@ -313,22 +400,34 @@ pub fn revert_map_cells_to_original_inner(
         ));
     }
 
-    let mut seen_offsets: HashSet<usize> = HashSet::with_capacity(coords.len());
-    let mut planned: Vec<(usize, Vec<u8>)> = Vec::with_capacity(coords.len());
+    let mut seen_offsets: HashSet<(usize, u32)> = HashSet::with_capacity(coords.len());
+    let mut planned: Vec<(usize, Vec<u8>, MapDef)> = Vec::with_capacity(coords.len());
     let orig_slice = orig.as_slice();
+    let auth_mask = auth_map.bit_mask.unwrap_or(0);
 
-    for (r, c) in coords.drain(..) {
+    for &(r, c) in &coords {
         let off = checked_cell_byte_offset(&auth_map, r, c, rom_len)?;
-        if seen_offsets.insert(off) {
-            planned.push((off, orig_slice[off..off + elem_bytes].to_vec()));
+        if seen_offsets.insert((off, auth_mask)) {
+            planned.push((off, orig_slice[off..off + elem_bytes].to_vec(), auth_map.clone()));
+        }
+    }
+    let sync_peers = sync_group_peer_maps(&auth_map, xdf_defs_guard.as_ref(), &maps_guard);
+    for peer in &sync_peers {
+        let pelem = peer.dtype.byte_size();
+        let pmask = peer.bit_mask.unwrap_or(0);
+        for &(r, c) in &coords {
+            let off = checked_cell_byte_offset(peer, r, c, rom_len)?;
+            if seen_offsets.insert((off, pmask)) {
+                planned.push((off, orig_slice[off..off + pelem].to_vec(), peer.clone()));
+            }
         }
     }
 
     let mut patches = Vec::new();
     let mut changed_bytes = 0usize;
-    let applied_cells = planned.len();
-    for (off, bytes) in planned {
-        match mem.write_slice_deferred_hash(off, &bytes) {
+    let applied_cells = coords.len();
+    for (off, bytes, target_def) in planned {
+        match revert_map_cell_deferred_hash(mem, off, &bytes, &target_def) {
             Ok((old_bytes, new_bytes)) => {
                 if old_bytes != new_bytes {
                     changed_bytes += new_bytes.len();
@@ -341,7 +440,7 @@ pub fn revert_map_cells_to_original_inner(
             }
             Err(e) => {
                 rollback_mem_patches(mem, &patches);
-                return Err(e.to_string());
+                return Err(e);
             }
         }
     }

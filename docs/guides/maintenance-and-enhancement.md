@@ -233,7 +233,7 @@ Before tagging or releasing changes:
    CARGO_INCREMENTAL=0 RUSTUP_TOOLCHAIN=stable cargo test -p kivituner --lib --test map_explorer_reconciliation_test --test windows_identity_definition_wave6_test
    find src src-tauri/src crates -type f \( -name '*.ts' -o -name '*.tsx' -o -name '*.rs' \) -exec wc -l {} + | awk '$1 > 1500 && $2 != "total" {print}'
    ```
-   *(Note: all non-protected Rust library and binary code passes `cargo clippy --workspace --lib --bins` with zero code warnings; 2 advisory Rust code lints remain inside the protected files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `crates/kivi-scanner/src/rom_identity.rs`, plus 3 `Cargo.toml` manifest `unused_workspace_package_fields`/`unused_dependencies` advisories.)*
+   *(Note: all non-protected Rust library and binary code passes `cargo clippy --workspace --lib --bins` with zero code warnings; 2 advisory Rust code lints remain inside the protected files `crates/kivi-scanner/src/ecu_fingerprint.rs` and `crates/kivi-scanner/src/rom_identity.rs`, while `Cargo.toml` manifest `unused_workspace_package_fields`/`unused_dependencies` advisories are resolved in `v0.1.16`.)*
 2. **Frontend TypeScript, Tests (`ipcAllowlist` + `perfEnhancements`), Bundle & Packaging Checks:**
    ```bash
    npx tsc --noEmit

@@ -3,9 +3,9 @@
 
 use tauri::WebviewWindow;
 
-/// Shared WebView2/Chromium flags preserving wry's disabled UI/SmartScreen features
-/// alongside process/cache/JS memory limits so all windows reuse one environment.
-pub const WEBVIEW_LOW_MEM_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,Translate,BackForwardCache,MediaRouter,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,OptimizationHints --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disk-cache-size=16777216 --renderer-process-limit=2 --js-flags=--optimize-for-size";
+/// Shared WebView2/Chromium flags preserving wry's disabled UI features and SmartScreen
+/// defaults alongside process/cache/JS memory limits so all windows reuse one environment.
+pub const WEBVIEW_LOW_MEM_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,Translate,BackForwardCache,MediaRouter,CalculateNativeWinOcclusion,InterestFeedContentSuggestions,OptimizationHints --disable-extensions --disable-component-update --disable-background-networking --disable-sync --disk-cache-size=16777216 --renderer-process-limit=2 --js-flags=--optimize-for-size";
 
 #[cfg(target_os = "linux")]
 mod linux_webkit {
@@ -173,7 +173,6 @@ mod tests {
         for flag in [
             "msWebOOUI",
             "msPdfOOUI",
-            "msSmartScreenProtection",
             "--renderer-process-limit=2",
             "--disk-cache-size=16777216",
             "--js-flags=--optimize-for-size",

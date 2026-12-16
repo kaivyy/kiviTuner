@@ -104,7 +104,11 @@ pub fn merge_odd_even_eprom(even_lo: &[u8], odd_hi: &[u8]) -> Result<Vec<u8>, Bi
     if even_lo.len() != odd_hi.len() {
         return Err(BinExportError::BankSizeMismatch);
     }
-    let mut merged = Vec::with_capacity(even_lo.len() * 2);
+    let total = even_lo
+        .len()
+        .checked_mul(2)
+        .ok_or(BinExportError::PartialExceedsTarget)?;
+    let mut merged = Vec::with_capacity(total);
     for (&lo, &hi) in even_lo.iter().zip(odd_hi.iter()) {
         merged.push(lo);
         merged.push(hi);

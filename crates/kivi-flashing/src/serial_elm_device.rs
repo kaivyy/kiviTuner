@@ -434,9 +434,15 @@ impl ElmBridgeCore {
                     std::thread::sleep(Duration::from_millis(5));
                 }
                 Ok(n) => {
+                    const MAX_ELM_RESPONSE_BYTES: usize = 64 * 1024;
                     eof_reads = 0;
                     for &b in &chunk[..n] {
                         if b != 0x00 {
+                            if buf.len() >= MAX_ELM_RESPONSE_BYTES {
+                                return Err(DeviceError::Transport(
+                                    "ELM response exceeded 64 KiB limit".to_string(),
+                                ));
+                            }
                             buf.push(b);
                         }
                     }
