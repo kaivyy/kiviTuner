@@ -1,7 +1,7 @@
 use std::io;
 
 use lutara::prelude::*;
-use lutara::{DataGrid, HexSelection, HexView, Scene, TextEngine, Theme};
+use lutara::{DataGrid, HexPane, HexSelection, HexStyle, HexView, Scene, TextEngine, Theme};
 
 use crate::app::{PilotApp, PilotTab};
 use crate::fixture::{short_sha, ROM_LEN};
@@ -25,6 +25,7 @@ pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
             Column::nested("map_table").data_grid(grid)
         }
         PilotTab::Hex => {
+            let show_ascii = width >= 620;
             let mut hex = HexView::new("rom_hex", "ROM Hex Inspector", app.hex_source.clone())
                 .height(height)
                 .row_height(20)
@@ -32,12 +33,13 @@ pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
                 .scroll_row(0x40)
                 .caret(0x0400)
                 .editable(false)
-                .show_ascii(width >= 530);
+                .style(HexStyle::new().compact())
+                .show_ascii(show_ascii);
             if let Some(state) = app.hex_state {
                 hex = hex
                     .scroll_row(state.visible_range.0 / 16)
                     .caret(state.caret_offset)
-                    .pane(state.pane);
+                    .pane(if show_ascii { state.pane } else { HexPane::Hex });
                 if let Some((lo, hi)) = state.selection {
                     let selection = if state.caret_offset == lo {
                         HexSelection::range(hi, lo)
