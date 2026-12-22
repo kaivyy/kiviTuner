@@ -1,6 +1,6 @@
 # kiviTuner — Lutara Phase 6A/6B Read-Only Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to hardened `dev` candidate `099dd360f09e4bf3f8942f82e8ec08ef4436b6e7` with minimal `features = ["desktop-cpu", "visualization"]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, promoted to published **`crates.io` `lutara = "=0.1.0-dev.6"`** with minimal `features = ["desktop-cpu", "visualization"]`).
 
 - **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `245` packages).
 - **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap`, `RomImage`, `LiveEmulator`, `sha256_bytes`), `kivi-defs` (`MapDef`, `MapDimensions`, `MapDataType`, `evaluate_scaling`), `kivi-checksum` (`crc32`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
@@ -10,13 +10,7 @@ See [MIGRATION.md](MIGRATION.md) for the complete architecture, paired LKG (`eca
 
 ## Commands
 
-Run the full isolated qualification script (checks upstream pin, `54` domain unit tests, `11` pilot tests, `--headless-bench`, and root lockfile immutability):
-
-```sh
-./scripts/check-lutara-pilot.sh --expect-lutara-rev 099dd360f09e4bf3f8942f82e8ec08ef4436b6e7
-```
-
-Post-publication crates.io version guard (verified to fail cleanly while pinned to Git):
+Run the full isolated qualification script against the published `crates.io` version (checks `crates.io` pin, `54` domain unit tests, `11` pilot tests, `--headless-bench`, and root lockfile immutability):
 
 ```sh
 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6

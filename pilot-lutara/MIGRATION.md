@@ -2,7 +2,7 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Pinned Lutara Revision (`dev` hardened candidate):** `099dd360f09e4bf3f8942f82e8ec08ef4436b6e7`
+- **Pinned Lutara Release (`crates.io`):** `lutara = "=0.1.0-dev.6"` (`source = registry+https://github.com/rust-lang/crates.io-index`, zero Git dependencies)
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded in this read-only pilot.
@@ -32,13 +32,17 @@ Run the automated qualification script (uses `-j1`, `--locked --offline`, and is
 ./scripts/check-lutara-pilot.sh --expect-lutara-rev 099dd360f09e4bf3f8942f82e8ec08ef4436b6e7
 ```
 
-Post-publication registry verification flag (added in `scripts/check-lutara-pilot.sh`):
+Post-publication registry verification (verified **PASS** after `0.1.0-dev.6` went live on `crates.io` via OIDC run `51139142659`):
 
 ```sh
 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
 ```
 
-Negative guard verification: running `./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6` while `pilot-lutara` is still pinned to Git revision `099dd360f09e4bf3f8942f82e8ec08ef4436b6e7` fails cleanly (enforcing `crates.io` source and rejecting mixed versions).
+Verified result on published `crates.io` `0.1.0-dev.6`:
+- `[check-lutara-pilot] PASS (lutara_version=0.1.0-dev.6, source=crates.io, root_cargo_lock=untouched)`
+- All `6` `lutara*` packages resolved from `registry+https://github.com/rust-lang/crates.io-index` at `0.1.0-dev.6` (zero mixed Git/version entries).
+- Single-run headless check (`1200x760`, CPU): `VmRSS = 13,060 KiB`, `VmHWM = 13,060 KiB`, `Pss = 10,964 KiB`, `inc_tab_us = 1,714 us` (`mode=Full`), primed `RedrawMode::Unchanged` `inc_noop_us`: `overview` `99 us`, `config` `103 us`, `maps` `207 us`, `hex` `208 us`, `telemetry` `106 us`, `safety` `75 us`.
+- Domain unit tests: `54/54` PASS (`18` `kivi-core`, `20` `kivi-defs`, `12` `kivi-checksum`, `4` `kivi-telemetry`).
 
 ### Paired Compatibility Comparison (LKG vs Hardened Candidate)
 

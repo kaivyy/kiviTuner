@@ -743,8 +743,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lutara"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1a4ae0a407c0b8e108a1ce1e7d4548ffe096b20b3764c44a550fedb4ea2a07d"
 dependencies = [
  "lutara-core",
  "lutara-editor",
@@ -755,13 +756,15 @@ dependencies = [
 
 [[package]]
 name = "lutara-core"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0a3ce949c98392d2958af5d3c1e235884085fb944a8c7dfdbb60fd6ad2212c0f"
 
 [[package]]
 name = "lutara-editor"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b199f58c8d9cd8d52c424a5f1041f8ef145096d1c8fb982b184a96f13be8136e"
 dependencies = [
  "lutara-core",
  "lutara-ui",
@@ -769,8 +772,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-platform"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9d9a22f6a24f114b23483ec07d0266ab46effc001342032a795c140f7856a5e"
 dependencies = [
  "lutara-core",
  "lutara-render-cpu",
@@ -781,8 +785,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-render-cpu"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4571c4fecd9899bd58c89a4162a3be31d58731920908a383248aa32c9481a4eb"
 dependencies = [
  "lutara-core",
  "tiny-skia",
@@ -790,8 +795,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-ui"
-version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=099dd360f09e4bf3f8942f82e8ec08ef4436b6e7#099dd360f09e4bf3f8942f82e8ec08ef4436b6e7"
+version = "0.1.0-dev.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "88b53866c0e5d7d6f246755994d16ae95dfa86faa9afa538b52cfb27b1dc6d0a"
 dependencies = [
  "cosmic-text",
  "lutara-core",
