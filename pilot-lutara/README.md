@@ -8,15 +8,30 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
 
+## Phase 6B-0
+
+The pilot now uses kiviTuner's menu hierarchy, ROM workspace tabs, Map
+Explorer, Inspector, status bar and Carbon Dark or Lab Light palette.
+Use **View** for theme and panel controls. The **Read-only** indicator
+opens the session scope dialog. Narrow windows use a consolidated menu.
+See [design tokens](DESIGN.md) and [parity coverage](PARITY.md).
+
 ## Commands
 
-Run the full isolated qualification script against the published `crates.io` version (checks `crates.io` pin, `54` domain unit tests, `11` pilot tests, `--headless-bench`, and root lockfile immutability):
+Run the full isolated qualification script against the published `crates.io` version (checks `crates.io` pin, `54` domain unit tests, pilot regression tests, `--headless-bench`, and root lockfile immutability):
 
 ```sh
 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
 ```
 
-Run zero-warning pilot tests, release benchmark, or capture all 6 real views manually:
+The dev.6 pin declares a minimum Rust version of 1.100.1. On hosts with an
+older default toolchain, select a separately installed supported toolchain:
+
+```sh
+KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
+```
+
+Run pilot tests, a release benchmark, or capture all six views manually:
 
 ```sh
 CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target RUSTFLAGS="-D warnings" \
@@ -37,7 +52,10 @@ CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target \
   cargo +stable run --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml -- --trace
 ```
 
-## Latest Measured Summary (`099dd360f09e4bf3f8942f82e8ec08ef4436b6e7`)
+For review captures, append `--light`, `--compact` (640 × 480), or
+`--scale-125` to `--dump-ppm <new-dir>`. The default is 1280 × 800 at scale 1.
+
+## Historical Measured Summary (`099dd360f09e4bf3f8942f82e8ec08ef4436b6e7`)
 
 - **Tests (`RUSTFLAGS="-D warnings"`):** `11/11` `pilot-lutara` tests PASS (`0` warnings); `54/54` existing domain tests (`18` `kivi-core`, `20` `kivi-defs`, `12` `kivi-checksum`, `4` `kivi-telemetry`) PASS.
 - **Release executable (`kivituner-lutara-pilot`):** `9,340,208 B` (`8.91 MiB`) raw / **`6,688,688 B` (`6.38 MiB`) stripped**.

@@ -7,7 +7,23 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded in this read-only pilot.
 
-## Architecture & Slice Coverage (Phase 6A / 6B Read-Only)
+## Phase 6B-0 — Native UI Parity & Design System
+
+The native checkpoint adds a responsive shell around the existing six
+read-only views. `app.rs` owns routing and restorable view state, `shell.rs`
+composes the chrome and workspace, `views.rs` paints the active view,
+`theme.rs` translates kiviTuner tokens, and `fixture.rs` retains direct
+typed domain calls. `qualify.rs` and `tests.rs` hold the diagnostic and test paths.
+Application logic stays independent of the framework.
+
+- [Native design system](DESIGN.md)
+- [Component and interaction parity inventory](PARITY.md)
+- [Qualification](phase-6b-0-ui-parity-qualification.md)
+- [Task record](phase-6b-0-task-record.md)
+
+The measurements and source counts below are retained as the pre-6B-0 baseline.
+
+## Historical Architecture & Slice Coverage (Phase 6A / 6B Read-Only)
 
 `pilot-lutara/src/` comprises **`1,479` Rust LOC** across three files (`fixture.rs`: `571`, `main.rs`: `420`, `views.rs`: `488`), calling kiviTuner domain crates directly with zero JSON IPC serialization:
 
@@ -89,7 +105,7 @@ Verified result on published `crates.io` `0.1.0-dev.6`:
 
 **Explicit Non-Equivalence Disclaimer:** These numbers do **not** claim feature parity with the full production Tauri application or a measured runtime RAM ratio against WebKitGTK/WebView2. Comparable live comparison requires executing matched workflows on a physical desktop target (including Windows Console Session `1+`, currently `BLOCKED` pending credential rotation).
 
-## Next Gated Phases (`Phase 6B` Execution Plan)
+## Historical Phase 6B scope retained by the numbered roadmap
 
 All editing qualification must start on synthetic or isolated file-backed data before any real hardware operation; `kiviTuner` production `main` stays untouched until each gate passes:
 
@@ -156,3 +172,20 @@ git diff --quiet Cargo.lock .gitignore
 | **Upstream Lutara (`881985c`)** | Parallel GPU parity suite overwrite collision + missing offline `.crate` extraction consumer smoke check | **Fixed in Lutara (`4129a69`, `881985c`):** isolated capture suites via `src/capture_isolation.rs` (`45` manifests) and added `tools/verify-packages.py --verify-extract` |
 | **Upstream Lutara (`099dd36`)** | Unused Frame-1 blob fingerprinting on `viewport != key` and byte-at-a-time FNV hashing slowed unchanged-frame checks; Linux DRM fdinfo double-counted shared client IDs | **Fixed in Lutara (`099dd36`):** skipped Frame-1 fingerprinting (`Cold -> Priming`), upgraded `Fnv::write_bytes` to 8-byte `chunks_exact(8)`, and deduplicated `drm-client-id:` in `sample_os_memory_domains` |
 | **Downstream `pilot-lutara` (`099dd36` update)** | Unprimed `inc_noop_us` timed Frame-1 `Full`, missing post-publication `--expect-lutara-version` guard, and no direct view PPM dumper | **Fixed in kiviTuner:** primed damage tracker before `inc_noop_us` (`12.9x–25.1x` `RedrawMode::Unchanged`), added `--expect-lutara-version <semver>` (negative guard verified), and added `--dump-ppm <dir>` (`1,479` Rust LOC, `11/11` pilot + `54/54` domain tests) |
+
+
+### Phase 6B-0 feedback
+
+| Owner | Finding | Disposition |
+| --- | --- | --- |
+| kiviTuner | Production frameless title bar and platform menus differ from the pilot's native OS frame. | Use ordinary dev.6 window decorations for this checkpoint. Investigate physical capabilities with the Phase 6B-3 workspace changes. |
+| kiviTuner | Production Google Sans assets are WOFF2. The pilot uses the existing Liberation Sans font. | Review a compatible, licensed native font asset separately. No new decoder or framework dependency. |
+| kiviTuner | Grid inspection state is available through hierarchy export in dev.6. | Capture it only when leaving or rebuilding a mounted grid. Use the narrower HexView semantic snapshot where available. |
+| Qualification environment | Installed Rust 1.99.1 falls below the published dev.6 minimum 1.100.1. | Keep manifests and lockfiles pinned. The compatibility script accepts an installed toolchain through `KIVI_PILOT_TOOLCHAIN`; use 1.100.1 for the published minimum. |
+| Platform API | The dev.6 responsive CPU callback exposes logical bounds. Its public wrapper offers no minimum-window argument or raster-scale callback. | Qualify layout at 640 × 480 and offscreen rasterization at 125%. Leave OS enforcement and physical scale transitions to the platform track. |
+| Physical platform | Tauri/WebKitGTK has no usable desktop frame in the current Xvfb probe. | Compare the React runtime and retained guide images. Measure a matched Tauri desktop workload separately. |
+
+No framework patch or dependency override is required for the implemented
+native shell. To roll back the UI checkpoint, revert its reviewed commits
+on the migration branch or reproduce the prior published-pin pilot at
+`e2e9c43f2348f28e5f774761d27f218081453e36` in a separate checkout.
