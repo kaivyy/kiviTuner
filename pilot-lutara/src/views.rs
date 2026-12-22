@@ -76,7 +76,12 @@ pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
         .spacing(8, 6)
         .label(Label::themed("page_title", app.active_tab.title()).tone(LabelTone::Subheading))
         .separator(Separator::new("content_divider"))
-        .card(crate::theme::panel("Workspace", body, theme.colors.surface))
+        .card(crate::theme::panel(
+            "Workspace",
+            body,
+            theme.colors.surface,
+            0,
+        ))
 }
 
 pub fn details<const N: usize>(

@@ -86,11 +86,11 @@ pub fn tool(key: &'static str, label: &str) -> Button {
         })
 }
 
-pub fn panel(label: &str, content: Column, fill: Color) -> Card {
+pub fn panel(label: &str, content: Column, fill: Color, padding: u8) -> Card {
     Card::new(label, content).style(CardStyle {
         fill: Some(fill),
         radius: Some(0),
-        padding: Some(0),
+        padding: Some(padding),
         border_width: Some(0),
         elevation: Some(0),
         ..CardStyle::default()

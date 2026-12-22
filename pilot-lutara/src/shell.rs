@@ -36,11 +36,17 @@ pub fn view(app: &PilotApp) -> Column {
                 .button(tool("telemetry", "Live"))
                 .button(tool("inspector", "Info").disabled(width < 1180)),
             theme.colors.surface,
+            0,
         ))
         .width(Width::Fixed(RAIL_WIDTH));
     if show_explorer {
         workspace = workspace
-            .card(panel("Map Explorer", explorer(app), theme.colors.surface))
+            .card(panel(
+                "Map Explorer",
+                explorer(app),
+                theme.colors.surface,
+                10,
+            ))
             .width(Width::Fixed(EXPLORER_WIDTH));
     }
     workspace = workspace
@@ -52,7 +58,7 @@ pub fn view(app: &PilotApp) -> Column {
         .width(Width::flex(1));
     if show_inspector {
         workspace = workspace
-            .card(panel("Inspector", inspector(app), theme.colors.surface))
+            .card(panel("Inspector", inspector(app), theme.colors.surface, 10))
             .width(Width::Fixed(INSPECTOR_WIDTH));
     }
 
@@ -65,6 +71,7 @@ pub fn view(app: &PilotApp) -> Column {
                 .height(MENU_HEIGHT)
                 .row(menubar(app, width)),
             theme.colors.surface,
+            0,
         ))
         .card(panel(
             "Open ROM",
@@ -72,13 +79,18 @@ pub fn view(app: &PilotApp) -> Column {
                 .height(DOCUMENT_HEIGHT)
                 .row(document(app)),
             theme.colors.surface,
+            0,
         ))
         .card(panel(
             "ROM workspace tabs",
-            Column::nested("tab_strip")
-                .height(TAB_HEIGHT)
-                .row(tabs(app)),
+            Column::nested("tab_strip").height(TAB_HEIGHT).row(
+                Row::new("tab_lane")
+                    .spacing(0, 0)
+                    .row(tabs(app))
+                    .width(Width::Fixed(width.min(610))),
+            ),
             theme.colors.surface,
+            0,
         ))
         .row(workspace)
         .card(panel(
@@ -87,6 +99,7 @@ pub fn view(app: &PilotApp) -> Column {
                 .height(STATUS_HEIGHT)
                 .row(status(app)),
             theme.colors.surface,
+            0,
         ))
 }
 
@@ -187,14 +200,26 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
         .row(menus)
         .width(Width::flex(1))
         .overlay(
-            Overlay::dialog(
-                "session",
-                "Read-only",
-                "This workspace uses a synthetic ROM and offline replay. Device connections, flashing, and calibration writes are unavailable.",
-            )
-            .fill(colors.surface)
-            .border(colors.border)
-            .option(MenuItem::new(101, "Close")),
+            Overlay::dialog("session", "Read-only", "Read-only session")
+                .content(|| {
+                    Column::nested("read_only_details")
+                        .spacing(6, 4)
+                        .label(Label::themed(
+                            "sample_scope",
+                            "Synthetic ROM and offline replay.",
+                        ))
+                        .label(
+                            Label::themed(
+                                "device_scope",
+                                "ECU connection, calibration writes and flashing",
+                            )
+                            .wrap(),
+                        )
+                        .label(Label::themed("device_policy", "are unavailable."))
+                })
+                .fill(colors.surface)
+                .border(colors.border)
+                .option(MenuItem::new(101, "Close")),
         )
         .width(Width::Fixed(94))
 }
@@ -205,7 +230,7 @@ fn document(app: &PilotApp) -> Row {
         .align(Align::Center)
         .spacing(4, 8)
         .label(Label::themed("rom_label", "ROM").tone(LabelTone::Caption))
-        .width(Width::Content)
+        .width(Width::Fixed(28))
         .badge(Badge::new("rom_name", "Synthetic ROM").variant(BadgeVariant::Accent))
         .width(Width::Content)
         .label(
@@ -249,7 +274,7 @@ fn explorer(app: &PilotApp) -> Column {
                         Label::themed("offset", format!("0x{:04X}", def.address))
                             .tone(LabelTone::Caption),
                     )
-                    .width(Width::Content),
+                    .width(Width::Fixed(52)),
             )
         },
     );
