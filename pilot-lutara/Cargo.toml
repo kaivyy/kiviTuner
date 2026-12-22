@@ -12,4 +12,4 @@ kivi-core = { path = "../crates/kivi-core" }
 kivi-defs = { path = "../crates/kivi-defs" }
 kivi-checksum = { path = "../crates/kivi-checksum" }
 kivi-telemetry = { path = "../crates/kivi-telemetry" }
-lutara = { git = "https://github.com/kaivyy/lutara", rev = "ecacdc301494144d58cdb831f71420621d9677ca", default-features = false, features = ["cpu-headless", "desktop-cpu", "visualization"] }
+lutara = { git = "https://github.com/kaivyy/lutara", rev = "881985c17ed54fa7644c7778757ebb84b1d6be08", default-features = false, features = ["desktop-cpu", "visualization"] }

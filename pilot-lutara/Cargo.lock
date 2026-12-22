@@ -744,7 +744,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 [[package]]
 name = "lutara"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 dependencies = [
  "lutara-core",
  "lutara-editor",
@@ -756,12 +756,12 @@ dependencies = [
 [[package]]
 name = "lutara-core"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 
 [[package]]
 name = "lutara-editor"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 dependencies = [
  "lutara-core",
  "lutara-ui",
@@ -770,7 +770,7 @@ dependencies = [
 [[package]]
 name = "lutara-platform"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 dependencies = [
  "lutara-core",
  "lutara-render-cpu",
@@ -782,7 +782,7 @@ dependencies = [
 [[package]]
 name = "lutara-render-cpu"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 dependencies = [
  "lutara-core",
  "tiny-skia",
@@ -791,7 +791,7 @@ dependencies = [
 [[package]]
 name = "lutara-ui"
 version = "0.1.0-dev.5"
-source = "git+https://github.com/kaivyy/lutara?rev=ecacdc301494144d58cdb831f71420621d9677ca#ecacdc301494144d58cdb831f71420621d9677ca"
+source = "git+https://github.com/kaivyy/lutara?rev=881985c17ed54fa7644c7778757ebb84b1d6be08#881985c17ed54fa7644c7778757ebb84b1d6be08"
 dependencies = [
  "cosmic-text",
  "lutara-core",

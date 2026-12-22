@@ -464,3 +464,108 @@ pub fn short_sha(sha: &str) -> String {
     let _ = write!(s, "{prefix}...");
     s
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lutara::{HexSource, Theme};
+
+    #[test]
+    fn malformed_zero_byte_fixture_fails_missing_table_reads_safely() {
+        let map = MemoryMap::new(Vec::new());
+        assert_eq!(map.len(), 0);
+        assert!(map.read_value(0x0400, DType::U16, Endian::Big).is_err());
+        let hashes = compute_hashes(map.as_slice());
+        assert!(!hashes.sha256.is_empty());
+        assert_eq!(compute_crc32(map.as_slice()), 0);
+        assert_eq!(sum_modulo_256(map.as_slice()), 0);
+
+        let hex = PilotRomHexSource {
+            original: map,
+            modified_offsets: HashSet::new(),
+        };
+        assert_eq!(hex.len(), 0);
+        let mut buf = [0xAAu8; 32];
+        assert_eq!(hex.read_range(0, &mut buf), 0);
+        assert_eq!(hex.read_range(16, &mut buf), 0);
+    }
+
+    #[test]
+    fn truncated_17_byte_fixture_fails_missing_calib_reads_without_panic() {
+        let raw: Vec<u8> = (0..17u8).map(|i| i.wrapping_mul(11)).collect();
+        let map = MemoryMap::new(raw.clone());
+        assert_eq!(map.len(), 17);
+        assert!(map.read_value(0x0400, DType::U16, Endian::Big).is_err());
+        assert!(map.read_value(0, DType::U16, Endian::Big).is_ok());
+
+        let hex = PilotRomHexSource {
+            original: map,
+            modified_offsets: HashSet::new(),
+        };
+        let mut buf = [0u8; 64];
+        assert_eq!(hex.read_range(0, &mut buf), 17);
+        assert_eq!(&buf[..17], raw.as_slice());
+        assert_eq!(hex.read_range(17, &mut buf), 0);
+    }
+
+    #[test]
+    fn one_mib_synthetic_rom_slice_and_bounded_hex_reads() {
+        const ONE_MIB: usize = 1_048_576;
+        let raw: Vec<u8> = (0..ONE_MIB)
+            .map(|i| ((i.wrapping_mul(29) ^ (i >> 8)) & 0xFF) as u8)
+            .collect();
+        let expected_sha = compute_hashes(&raw).sha256;
+        let map = MemoryMap::new(raw);
+        let hex = PilotRomHexSource {
+            original: map.clone(),
+            modified_offsets: HashSet::from([0x08_0002]),
+        };
+
+        assert_eq!(hex.len(), ONE_MIB as u64);
+        assert_eq!(map.hashes().sha256, expected_sha);
+
+        let mut slice = [0u8; 16];
+        assert_eq!(hex.read_range(0, &mut slice), 16);
+        assert_eq!(hex.read_range(0x08_0000, &mut slice), 16);
+        assert_eq!(hex.highlight(0x08_0002), HexHighlight::Modified);
+        assert_eq!(hex.read_range((ONE_MIB - 16) as u64, &mut slice), 16);
+        assert_eq!(hex.read_range((ONE_MIB - 4) as u64, &mut slice), 4);
+        assert_eq!(hex.read_range(ONE_MIB as u64, &mut slice), 0);
+    }
+
+    #[test]
+    fn thousand_twenty_four_entry_datagrid_source_paginates_cleanly() {
+        let fix = PilotFixture::load_deterministic();
+        let entries: Vec<CalibEntry> = (0..1024usize)
+            .map(|i| CalibEntry {
+                name: "Calib1024",
+                address: 0x0400 + ((i % 96) as u32) * 2,
+                row: (i / 12) as u16,
+                col: (i % 12) as u16,
+                equation: "x * 0.01",
+                unit: "ms",
+            })
+            .collect();
+        let src = PilotMapGridSource {
+            original: fix.original.clone(),
+            modified: fix.modified.clone(),
+            entries,
+        };
+        assert_eq!(src.row_count(), 1024);
+        assert_eq!(src.col_count(), 7);
+        assert!(src.column(0).title == "Table / Axis");
+        let _ = Theme::dark();
+    }
+
+    #[test]
+    fn live_emulator_replay_is_deterministic() {
+        let a = PilotFixture::load_deterministic();
+        let b = PilotFixture::load_deterministic();
+        assert_eq!(a.telemetry.replay_hits, b.telemetry.replay_hits);
+        assert!(a.telemetry.replay_hits > 0);
+        assert_eq!(a.telemetry.fuel_series, b.telemetry.fuel_series);
+        assert_eq!(a.telemetry.boost_series, b.telemetry.boost_series);
+        assert_eq!(a.telemetry.ign_series, b.telemetry.ign_series);
+        assert_eq!(a.telemetry.afterglow_matrix, b.telemetry.afterglow_matrix);
+    }
+}

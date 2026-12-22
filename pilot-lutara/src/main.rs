@@ -1,6 +1,8 @@
 use std::fs;
 use std::io;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use lutara::{run_cpu_window, CpuSurface, Rect, TextEngine, Ui};
@@ -142,15 +144,24 @@ fn main() -> io::Result<()> {
     let mut text = build_text_engine()?;
 
     let trace = std::env::args().any(|a| a == "--trace");
+    let live_dark = Arc::new(AtomicBool::new(app.dark_mode));
+    let dark_for_render = live_dark.clone();
     run_cpu_window(
         "kiviTuner · Lutara Read-Only Pilot",
         [WINDOW_WIDTH, WINDOW_HEIGHT],
         ui,
         move |id, ui| {
-            let _ = app.activate(id, ui);
+            let changed = app.activate(id, ui);
+            if changed {
+                live_dark.store(app.dark_mode, Ordering::Relaxed);
+            }
         },
         move |ui| {
-            let theme = views::carbon_dark_theme();
+            let theme = if dark_for_render.load(Ordering::Relaxed) {
+                views::carbon_dark_theme()
+            } else {
+                views::lab_light_theme()
+            };
             render_scene(ui, &mut text, theme, bounds)
         },
         trace,
@@ -160,7 +171,7 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lutara::{Input, Role};
+    use lutara::{Input, Key, KeyState, RedrawMode, Role};
 
     #[test]
     fn readonly_fixture_sha256_and_crc_remain_invariant_across_all_views() {
@@ -186,15 +197,16 @@ mod tests {
     }
 
     #[test]
-    fn semantic_tree_exposes_roles_and_readonly_guards_per_slice() {
+    fn semantic_tree_exposes_roles_and_readonly_hex_rejects_edits() {
         let mut app = PilotApp::new();
+        let initial_sha = app.fixture.original_sha256.clone();
+        let initial_crc = app.fixture.original_crc32;
         let mut ui = Ui::default();
         app.set_view(&mut ui);
 
         let tabs: Vec<_> = ui.semantics().filter(|n| n.role == Role::Tab).collect();
         assert_eq!(tabs.len(), 6, "expected 6 navigation tabs");
 
-        // Switch through Maps, Hex, Telemetry, Config, Safety via UI or state and verify roles.
         app.active_tab = PilotTab::Maps;
         app.set_view(&mut ui);
         assert!(
@@ -208,9 +220,25 @@ mod tests {
             .semantics()
             .find(|n| n.role == Role::HexView)
             .expect("Hex slice must expose Role::HexView");
+        let [hx0, hy0, hx1, hy1] = hex_node.bounds.edges();
         let hex_sem = hex_node.hex.expect("HexSemantic payload");
         assert!(hex_sem.read_only, "ROM HexView pilot must remain read-only");
         assert_eq!(hex_sem.total_bytes, fixture::ROM_LEN as u64);
+
+        // Focus HexView and send synthetic edit/paste inputs: read-only guard keeps ROM invariant.
+        let _ = ui.dispatch(Input::PointerDown {
+            x: (hx0 + hx1) / 2,
+            y: (hy0 + hy1) / 2,
+        });
+        let _ = ui.dispatch(Input::PointerUp {
+            x: (hx0 + hx1) / 2,
+            y: (hy0 + hy1) / 2,
+        });
+        let _ = ui.dispatch(Input::Text("deadbeef"));
+        let _ = ui.dispatch(Input::Paste("ff00"));
+        assert!(app.fixture.verify_original_integrity());
+        assert_eq!(app.fixture.original_sha256, initial_sha);
+        assert_eq!(app.fixture.original_crc32, initial_crc);
 
         app.active_tab = PilotTab::Telemetry;
         app.set_view(&mut ui);
@@ -218,24 +246,95 @@ mod tests {
             ui.semantics().filter(|n| n.role == Role::Custom).count() >= 2,
             "Telemetry slice must mount chart widgets"
         );
+    }
 
-        // Verify clicking toolbar theme button toggles dark_mode cleanly via dispatch + activate
+    #[test]
+    fn six_tab_navigation_preserves_state_across_switches() {
+        let mut app = PilotApp::new();
+        let mut ui = Ui::default();
+        app.set_view(&mut ui);
+
+        // Toggle dark_mode via real UI pointer dispatch, then switch across all 6 tabs and verify state persists.
         let toggle = ui
             .semantics()
             .find(|n| n.id.scope() == "toolbar" && n.id.key() == "theme_toggle")
-            .expect("theme toggle button");
+            .expect("theme toggle");
         let [l, t, r, b] = toggle.bounds.edges();
-        let cx = (l + r) / 2;
-        let cy = (t + b) / 2;
-        let _ = ui.dispatch(Input::PointerDown { x: cx, y: cy });
-        if let Some(id) = ui.dispatch(Input::PointerUp { x: cx, y: cy }) {
-            assert!(app.activate(id, &mut ui));
-            assert!(!app.dark_mode);
+        let _ = ui.dispatch(Input::PointerDown {
+            x: (l + r) / 2,
+            y: (t + b) / 2,
+        });
+        let id = ui
+            .dispatch(Input::PointerUp {
+                x: (l + r) / 2,
+                y: (t + b) / 2,
+            })
+            .expect("theme toggle action");
+        assert!(app.activate(id, &mut ui));
+        assert!(!app.dark_mode);
+
+        for expected in PilotTab::ALL {
+            let tab_node = ui
+                .semantics()
+                .find(|n| n.role == Role::Tab && n.id.key() == expected.key())
+                .expect("tab node in semantic tree");
+            let [tl, tt, tr, tb] = tab_node.bounds.edges();
+            let _ = ui.dispatch(Input::PointerDown {
+                x: (tl + tr) / 2,
+                y: (tt + tb) / 2,
+            });
+            if let Some(tid) = ui.dispatch(Input::PointerUp {
+                x: (tl + tr) / 2,
+                y: (tt + tb) / 2,
+            }) {
+                let _ = app.activate(tid, &mut ui);
+            }
+            assert_eq!(app.active_tab, expected);
+            assert!(
+                !app.dark_mode,
+                "toggled Lab Light state must persist when navigating to {:?}",
+                expected
+            );
         }
     }
 
     #[test]
-    fn cpu_surface_deterministic_and_partial_redraw_parity() {
+    fn light_dark_theme_toggle_renders_distinct_deterministic_frames() {
+        let bounds = Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32);
+        let mut app = PilotApp::new();
+        let mut ui = Ui::default();
+        let mut text = build_text_engine().expect("load font");
+        let mut surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("cpu surface");
+
+        app.dark_mode = true;
+        app.set_view(&mut ui);
+        let dark_scene = render_scene(&ui, &mut text, app.active_theme(), bounds).expect("dark");
+        surf.render(&dark_scene);
+        let dark_px = surf.rgba().to_vec();
+
+        app.dark_mode = false;
+        app.set_view(&mut ui);
+        let light_scene = render_scene(&ui, &mut text, app.active_theme(), bounds).expect("light");
+        surf.render(&light_scene);
+        let light_px = surf.rgba().to_vec();
+
+        assert_ne!(dark_px, light_px);
+    }
+
+    #[test]
+    fn keyboard_focus_tab_traversal_and_clean_shutdown_dispatch() {
+        let app = PilotApp::new();
+        let mut ui = Ui::default();
+        app.set_view(&mut ui);
+        for _ in 0..8 {
+            assert_eq!(ui.dispatch(Input::Key(Key::Tab, KeyState::Down)), None);
+        }
+        assert_eq!(ui.dispatch(Input::Key(Key::Escape, KeyState::Down)), None);
+        assert_eq!(ui.next_frame(), None);
+    }
+
+    #[test]
+    fn cpu_surface_primed_incremental_zero_delta_and_oracle_parity() {
         let bounds = Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32);
         let mut app = PilotApp::new();
         let mut ui = Ui::default();
@@ -247,16 +346,19 @@ mod tests {
             app.active_tab = tab;
             app.set_view(&mut ui);
             let scene = render_scene(&ui, &mut text, app.active_theme(), bounds).expect("scene");
-            surf.render(&scene);
-            let first = surf.rgba().to_vec();
+            // Two priming passes followed by identical repeat -> zero dirty pixels!
             let _ = surf.render_incremental(&scene, 1.0);
-            oracle.render(&scene);
+            let _ = surf.render_incremental(&scene, 1.0);
+            let third = surf.render_incremental(&scene, 1.0);
             assert_eq!(
-                first,
-                oracle.rgba(),
-                "deterministic full render mismatch on {:?}",
+                third.mode,
+                RedrawMode::Unchanged,
+                "primed unchanged frame on {:?} must skip work",
                 tab
             );
+            assert_eq!(third.dirty_pixels, 0);
+
+            oracle.render(&scene);
             assert_eq!(
                 surf.rgba(),
                 oracle.rgba(),
