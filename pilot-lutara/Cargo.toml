@@ -1,0 +1,15 @@
+[workspace]
+
+[package]
+name = "kivituner-lutara-pilot"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Isolated Phase 6A/6B read-only native UI pilot for kiviTuner using Lutara"
+
+[dependencies]
+kivi-core = { path = "../crates/kivi-core" }
+kivi-defs = { path = "../crates/kivi-defs" }
+kivi-checksum = { path = "../crates/kivi-checksum" }
+kivi-telemetry = { path = "../crates/kivi-telemetry" }
+lutara = { git = "https://github.com/kaivyy/lutara", rev = "ecacdc301494144d58cdb831f71420621d9677ca", default-features = false, features = ["cpu-headless", "desktop-cpu", "visualization"] }

@@ -3,6 +3,7 @@ members = [
     "crates/*",
     "src-tauri",
 ]
+exclude = ["pilot-lutara"]
 resolver = "2"
 
 [workspace.package]
