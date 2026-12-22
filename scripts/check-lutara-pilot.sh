@@ -6,6 +6,8 @@ cd "$ROOT_DIR"
 
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/var/tmp/kivituner-lutara-target}"
 
+CARGO_TOOLCHAIN="${KIVI_PILOT_TOOLCHAIN:-stable}"
+
 EXPECT_REV="${EXPECT_LUTARA_REV:-}"
 EXPECT_VER="${EXPECT_LUTARA_VERSION:-}"
 while [ "$#" -gt 0 ]; do
@@ -71,16 +73,16 @@ PY
 fi
 
 echo "[check-lutara-pilot] 2. Check pilot formatting"
-cargo +stable fmt --manifest-path pilot-lutara/Cargo.toml -- --check
+cargo "+$CARGO_TOOLCHAIN" fmt --manifest-path pilot-lutara/Cargo.toml -- --check
 
 echo "[check-lutara-pilot] 3. Run pilot locked tests (offline-safe)"
-cargo +stable test --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml
+cargo "+$CARGO_TOOLCHAIN" test --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml
 
 echo "[check-lutara-pilot] 4. Run domain kivi-{core,defs,checksum,telemetry} non-regression tests"
-cargo +stable test --locked --offline -j1 --manifest-path Cargo.toml -p kivi-core -p kivi-defs -p kivi-checksum -p kivi-telemetry --lib
+cargo "+$CARGO_TOOLCHAIN" test --locked --offline -j1 --manifest-path Cargo.toml -p kivi-core -p kivi-defs -p kivi-checksum -p kivi-telemetry --lib
 
 echo "[check-lutara-pilot] 5. Build/verify release pilot binary and run headless benchmark"
-cargo +stable build --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml
+cargo "+$CARGO_TOOLCHAIN" build --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml
 "$CARGO_TARGET_DIR/release/kivituner-lutara-pilot" --headless-bench
 
 if [ -n "$EXPECT_VER" ]; then
