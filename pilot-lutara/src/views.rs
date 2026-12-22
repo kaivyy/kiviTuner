@@ -458,7 +458,7 @@ impl PilotApp {
             "Independent validation of Lutara as UI host while kiviTuner's React/Tauri frontend and domain crates stay intact.",
         )
         .into_column()
-        .row(KeyValue::new("s1", "Lutara Pin", "git rev 881985c17ed54fa7644c7778757ebb84b1d6be08 (dedicated workspace + Cargo.lock)").view())
+        .row(KeyValue::new("s1", "Lutara Pin", "git rev 099dd360f09e4bf3f8942f82e8ec08ef4436b6e7 (dedicated workspace + Cargo.lock)").view())
         .row(KeyValue::new("s2", "Root Lockfile Impact", "kiviTuner root Cargo.toml adds exclude = [\"pilot-lutara\"]; root Cargo.lock untouched").view())
         .row(KeyValue::new("s3", "ECU Hardware I/O", "Strictly blocked — deterministic read-only 64 KiB fixture only").view())
         .row(KeyValue::new("s4", "Tauri / React UI", "Preserved intact on main and migration/lutara branches for incremental parity evaluation").view());

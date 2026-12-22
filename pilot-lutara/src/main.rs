@@ -89,10 +89,18 @@ fn run_headless_bench() -> io::Result<()> {
         let warm_hash = fnv1a_64(surface.rgba());
         assert_eq!(cold_hash, warm_hash, "non-deterministic repeat frame");
 
-        // Incremental repeat (zero diff) vs small status/theme flip
+        // Prime incremental damage state (2 frames) so `inc_noop_us` measures a genuine
+        // `RedrawMode::Unchanged` repeat frame (`surface.render()` intentionally resets damage).
+        let _ = surface.render_incremental(&scene, 1.0);
+        let _ = surface.render_incremental(&scene, 1.0);
         let t_inc_noop = Instant::now();
         let stats_noop = surface.render_incremental(&scene, 1.0);
         let inc_noop_us = t_inc_noop.elapsed().as_micros();
+        assert_eq!(
+            stats_noop.mode,
+            lutara::RedrawMode::Unchanged,
+            "primed repeat frame must take Unchanged fast path"
+        );
 
         println!(
             "pilot_view tab={} sem_nodes={} scene_us={} cold_us={} warm_us={} inc_noop_us={} mode={:?} hash=0x{:016x}",
@@ -107,11 +115,12 @@ fn run_headless_bench() -> io::Result<()> {
         );
     }
 
-    // Small status switch incremental test: Overview Carbon Dark -> Lab Light vs small toggle
+    // Small status switch incremental test: primed Maps -> Safety switch
     app.active_tab = PilotTab::Maps;
     app.set_view(&mut ui);
     let base_scene = render_scene(&ui, &mut text, app.active_theme(), bounds)?;
-    surface.render(&base_scene);
+    let _ = surface.render_incremental(&base_scene, 1.0);
+    let _ = surface.render_incremental(&base_scene, 1.0);
 
     let t_full = Instant::now();
     app.active_tab = PilotTab::Safety;
@@ -132,9 +141,50 @@ fn run_headless_bench() -> io::Result<()> {
     Ok(())
 }
 
+fn dump_all_views_ppm(dir: &std::path::Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let bounds = Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32);
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    let mut text = build_text_engine()?;
+    let mut surface = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT)
+        .map_err(|e| io::Error::other(e.to_string()))?;
+
+    for (idx, tab) in PilotTab::ALL.iter().enumerate() {
+        app.active_tab = *tab;
+        app.set_view(&mut ui);
+        let scene = render_scene(&ui, &mut text, app.active_theme(), bounds)?;
+        surface.render(&scene);
+        let mut ppm = Vec::new();
+        surface
+            .write_ppm(&mut ppm)
+            .map_err(|e| io::Error::other(e.to_string()))?;
+        let fname = format!("{:02}-{}.ppm", idx + 1, tab.key());
+        fs::write(dir.join(&fname), &ppm)?;
+        println!(
+            "dumped_ppm={} bytes={} hash=0x{:016x}",
+            fname,
+            ppm.len(),
+            fnv1a_64(surface.rgba())
+        );
+    }
+    assert!(app.fixture.verify_original_integrity());
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
-    if std::env::args().any(|a| a == "--headless-bench") {
+    let args: Vec<String> = std::env::args().collect();
+    if args.iter().any(|a| a == "--headless-bench") {
         return run_headless_bench();
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--dump-ppm") {
+        let dir = args.get(pos + 1).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--dump-ppm requires a directory",
+            )
+        })?;
+        return dump_all_views_ppm(std::path::Path::new(dir));
     }
 
     let bounds = Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32);
