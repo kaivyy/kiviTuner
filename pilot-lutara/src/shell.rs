@@ -3,8 +3,8 @@ use lutara::{Image, MenuItem, Overlay};
 
 use crate::app::{Action, PilotApp, PilotTab};
 use crate::theme::{
-    panel, tool, EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, RAIL_WIDTH, STATUS_HEIGHT,
-    TAB_HEIGHT,
+    panel, tool, DOCUMENT_HEIGHT, EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, RAIL_WIDTH,
+    STATUS_HEIGHT, TAB_HEIGHT,
 };
 use crate::views::{content, details};
 
@@ -15,7 +15,8 @@ pub fn view(app: &PilotApp) -> Column {
     let show_explorer = app.explorer_open && width >= 900;
     let show_inspector = app.inspector_open && width >= 1180;
     let theme = app.active_theme();
-    let workspace_height = height.saturating_sub(MENU_HEIGHT + TAB_HEIGHT + STATUS_HEIGHT);
+    let workspace_height =
+        height.saturating_sub(MENU_HEIGHT + DOCUMENT_HEIGHT + TAB_HEIGHT + STATUS_HEIGHT);
     let workspace_width = width.saturating_sub(
         RAIL_WIDTH
             + u16::from(show_explorer) * EXPLORER_WIDTH
@@ -63,6 +64,13 @@ pub fn view(app: &PilotApp) -> Column {
             Column::nested("top_chrome")
                 .height(MENU_HEIGHT)
                 .row(menubar(app, width)),
+            theme.colors.surface,
+        ))
+        .card(panel(
+            "Open ROM",
+            Column::nested("rom_strip")
+                .height(DOCUMENT_HEIGHT)
+                .row(document(app)),
             theme.colors.surface,
         ))
         .card(panel(
@@ -189,6 +197,25 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
             .option(MenuItem::new(101, "Close")),
         )
         .width(Width::Fixed(94))
+}
+
+fn document(app: &PilotApp) -> Row {
+    Row::new("rom_document")
+        .height(DOCUMENT_HEIGHT)
+        .align(Align::Center)
+        .spacing(4, 8)
+        .label(Label::themed("rom_label", "ROM").tone(LabelTone::Caption))
+        .width(Width::Content)
+        .badge(Badge::new("rom_name", "Synthetic ROM").variant(BadgeVariant::Accent))
+        .width(Width::Content)
+        .label(
+            Label::themed(
+                "rom_bytes",
+                format!("{} KiB", app.fixture.original.len() / 1024),
+            )
+            .tone(LabelTone::Caption),
+        )
+        .width(Width::Content)
 }
 
 fn tabs(app: &PilotApp) -> Row {
