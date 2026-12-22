@@ -66,3 +66,50 @@ Run the automated qualification script (uses `-j1`, `--locked --offline`, and is
 1. Interactive `shadow_ram` + `undo_history` editing for `DataGrid` and `HexView` under non-hardware fixtures.
 2. Large XDF/BIN (`>= 1 MiB`) multi-map stress & scrolling benchmarks under Lutara `desktop-cpu` and `desktop-gpu`.
 3. Physical Windows desktop qualification (`desktop-cpu` + DX12 `m3_16k`) strictly separated from `kivi-protocol` J2534/flash paths until explicitly approved.
+
+## `.gitignore` Investigation & Documentation Layout
+
+Root `/root/kiviTuner/.gitignore` intentionally ignores `docs/migration/` (so local workspace notes inside `docs/migration/` stay private and untracked without altering `.gitignore`). To ensure migration instructions remain intentionally version-controlled on branch `migration/lutara` without exposing local notes or unrelated ignored files, the authoritative version-controlled migration documentation lives at `pilot-lutara/MIGRATION.md` and `pilot-lutara/README.md`, while `docs/migration/lutara-migration.md` mirrors local verification notes outside Git.
+
+## Upgrade & Registry Migration Procedure
+
+1. **Pre-release immutable Git pin upgrades (before `0.1.0-dev.6` publication):**
+   - Update only the `lutara` `rev = "<verified-full-sha>"` entry in `pilot-lutara/Cargo.toml` (keep `features = ["desktop-cpu", "visualization"]`; never use floating `branch = "dev"` or `branch = "main"`).
+   - Refresh only the isolated lockfile (`cargo update --manifest-path pilot-lutara/Cargo.toml -p lutara ...`), leaving root `/root/kiviTuner/Cargo.lock` untouched (`git diff --quiet Cargo.lock`).
+   - Run the compatibility gate before keeping any pin bump:
+     ```sh
+     ./scripts/check-lutara-pilot.sh --expect-lutara-rev <verified-full-sha>
+     ```
+2. **Post-publication migration to `crates.io` `0.1.0-dev.6` (only after all 7 crates pass publication & consumer checks):**
+   - Replace the Git dependency in `pilot-lutara/Cargo.toml` with the exact pinned version:
+     ```toml
+     lutara = { version = "=0.1.0-dev.6", features = ["desktop-cpu", "visualization"] }
+     ```
+   - Regenerate `pilot-lutara/Cargo.lock`, run `cargo +stable test --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml` and `./scripts/check-lutara-pilot.sh`, and confirm root `Cargo.lock` remains untouched.
+
+## Rollback Procedure
+
+If an upstream Lutara pin introduces a build break, behavioral regression, or test failure, roll back atomically by restoring **both** `pilot-lutara/Cargo.toml` and `pilot-lutara/Cargo.lock` together to the last-known-good pinned commit (for example prior verified baseline `ecacdc301494144d58cdb831f71420621d9677ca`, or `f7966810480ee9ee8e19c4b2b8d6d7097dfad10c` for `881985c17ed54fa7644c7778757ebb84b1d6be08`):
+
+```sh
+git checkout <last-known-good-kiviTuner-sha> -- pilot-lutara/Cargo.toml pilot-lutara/Cargo.lock
+./scripts/check-lutara-pilot.sh --expect-lutara-rev <last-known-good-lutara-sha>
+git diff --quiet Cargo.lock
+```
+
+## Known Gaps & Framework Feedback Ledger
+
+### Explicit Known Gaps
+- **Read-only synthetic scope:** `HexView` enforces `editable = false`, fixtures are synthetic (`64 KiB` / `1 MiB`), and all J2534/serial/flashing/ECU hardware write paths remain intentionally excluded (`Phase 6A/6B` remains partial pre-release validation).
+- **Platform & renderer scope:** Verified on Linux headless CPU + Xvfb (`desktop-cpu`); physical Linux X11 DRI3/Wayland, Windows DX12 / Console Session `1+` (`EXP-6 = BLOCKED`), and macOS Metal are unexecuted here.
+- **Tauri runtime baseline:** Existing Tauri/WebKitGTK live memory on Linux was not launched or measured on this headless host, so no runtime RAM equivalence or multiplier against Tauri is claimed.
+
+### Framework Feedback Ledger (`ecacdc3` -> `881985c` + `pilot-lutara`)
+
+| Side | Item / Finding | Status / Resolution |
+| --- | --- | --- |
+| **Upstream Lutara (`881985c`)** | `SoftPresenter` called full `render()` instead of `render_incremental()`, plus allocator pointer-reuse ABA hazard on `Command::Image`/`Command::Mask` | **Fixed in Lutara (`97dd92c`):** wired `SoftPresenter::draw` to `cpu.render_incremental` and added `DamageState::blob_hashes` + `tests/damage_aba.rs` |
+| **Upstream Lutara (`881985c`)** | `MAX_SPATIAL_GROUPS` overflow left stale `active_spatial`, `update_colors` mismatch under compact glyphs, and `Resized` spurious restore hazard | **Fixed in Lutara (`97dd92c`):** reset `active_spatial = 0` (`tests/spatial_overflow.rs`), added `quad_index_map` guard, and gated restore on `is_minimized() && !occluded` |
+| **Upstream Lutara (`881985c`)** | Parallel GPU parity suite overwrite collision + missing offline `.crate` extraction consumer smoke check | **Fixed in Lutara (`4129a69`, `881985c`):** isolated capture suites via `src/capture_isolation.rs` (`45` manifests) and added `tools/verify-packages.py --verify-extract` |
+| **Downstream `pilot-lutara` (`f796681`)** | Unneeded `"cpu-headless"` feature duplication in manifest, floating pin check, and limited 3-test smoke coverage | **Fixed in kiviTuner:** trimmed features to `["desktop-cpu", "visualization"]`, enforced `--expect-lutara-rev` & all `54` domain unit tests in `scripts/check-lutara-pilot.sh`, and expanded `pilot-lutara` to `11` zero-warning tests (`1,429` Rust LOC) |
+
