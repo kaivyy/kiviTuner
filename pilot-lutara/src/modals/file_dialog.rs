@@ -11,7 +11,17 @@ use crate::theme::{
     action_btn, badge_chip, bordered_card, input_surface, mono, sans, sans_bold, KiviTokens,
 };
 
-const MAX_BROWSER_VISIBLE: usize = 8;
+const MAX_BROWSER_VISIBLE: usize = 4;
+
+fn truncate_left(s: &str, max_chars: usize) -> String {
+    let total = s.chars().count();
+    if total <= max_chars {
+        return s.to_owned();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let tail: String = s.chars().skip(total.saturating_sub(keep)).collect();
+    format!("...{tail}")
+}
 
 /// Renders the interactive offline file open / XDF import modal.
 pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
@@ -201,7 +211,7 @@ pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToken
     floating_modal_frame(
         ctx,
         "Smart Open & Import (Offline)",
-        "Load BIN/ROM images, import XDF/JSON definitions, or run synthetic large-dataset presets",
+        "Open BIN/ROM images, import XDF/JSON defs, or load synthetic presets",
         body,
         active_badge,
         k,
@@ -230,7 +240,7 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             .row(modal_kv(
                 "sa_src",
                 "Immutable Source",
-                src_display.chars().take(54).collect(),
+                truncate_left(&src_display, 46),
                 k,
             ))
             .row(modal_kv(
@@ -324,7 +334,7 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
     floating_modal_frame(
         ctx,
         "Offline Save As",
-        "Write an isolated offline copy with atomic temp-file replacement (never overwrites source ROM)",
+        "Isolated offline copy (source ROM is never overwritten)",
         body,
         Some(("OFFLINE", k.accent_tint, k.accent)),
         k,

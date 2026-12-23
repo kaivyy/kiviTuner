@@ -3,7 +3,7 @@ use lutara::prelude::*;
 use lutara::{ButtonStyle, Card, Column, Label, Row, Width};
 
 use crate::app::{PilotApp, ScannerTab};
-use crate::fixture::{short_sha, ROM_LEN};
+use crate::fixture::short_sha;
 use crate::icons;
 use crate::theme::{
     action_btn, badge_chip, bordered_card, mono, mono_bold, panel, sans, sans_bold, segmented_btn,
@@ -79,7 +79,11 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
             .row(kv_row(
                 "ip_sz",
                 "Size",
-                format!("{} KiB ({ROM_LEN} B)", ROM_LEN / 1024),
+                format!(
+                    "{} KiB ({} B)",
+                    s.shadow().len().div_ceil(1024),
+                    s.shadow().len()
+                ),
                 true,
                 k,
             ))

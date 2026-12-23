@@ -283,8 +283,8 @@ impl ModalKind {
             Self::CommandPalette => [660, 480],
             Self::About => [520, 540],
             Self::Updater => [620, 500],
-            Self::SmartOpen => [580, 340],
-            Self::ExportChecksum => [560, 350],
+            Self::SmartOpen => [640, 440],
+            Self::ExportChecksum => [620, 360],
             Self::SessionScope => [520, 350],
             Self::UnsavedChanges => [500, 260],
         }
