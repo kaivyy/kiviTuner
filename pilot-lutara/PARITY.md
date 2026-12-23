@@ -37,3 +37,16 @@ behind the published Lutara facade.
 | Hex | Same stock ROM at offset 0x0400, 8-bit initial display and 16-byte pitch. Goto, hex search, BE/LE interpretation, type selection, ASCII, diff, range and ROM ruler. Visible row count depends on chrome and row height. Decimal applies to interpreted numeric readout. |
 | Waveform | Same ROM, range 0–1024 and 8-bit initial interpretation. Uses min/max bins for peaks, with 16-bit BE, pan, zoom and ROM map. Production path drawing, direct plot manipulation and split views differ. |
 | Platform/reference | React runtime captures are valid comparison inputs. The desktop Tauri probe produced black pixels in both root and correct-window captures. |
+
+## Phase 6B-0C full UI coverage
+
+See [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md) for the complete surface-by-surface mapping across all `92` `.tsx` files, `12` tool windows, and menu entries. Key upgrades over 6B-0B:
+
+| Surface | 6B-0C status (read-only pilot) |
+| --- | --- |
+| Workspace modes | `2D Table`, `Split 3D` (CPU isometric quad mesh + Painter's algorithm), `Split Wave`, `Full Waveform`, `Full 3D`, `Memory Map` (entropy-classified segments + `Hex`/`Wave` jumps). |
+| Matrix & scalar | Real X/Y engineering axes (`kPa/RPM`), `1D` curve profile chart, `1x1` scalar + decoded `16-bit` bitmask grid, `Compare`, `Thermal`/`Spectrum`/`Mono` palettes, keyboard shortcut keycaps. |
+| Explorer & right dock | `Simple`/`Adv` toggle, live query (`addr:`, `cat:`, `unit:`), dimension chips, `2D/1D/1x1/BIT` badges, exclusive `Inspector` (with clickable Change Ledger) and `Map Scanner` (`Blind V3`, `Heuristics`, `16-bit Win`). |
+| Menus & modals | Flat chevron-free flyout menus + `14` centered `Stack` modals (`CommandPalette`, `10`-tab `Toolkit`, `BinDiff`, `6`-tab `Workbench`, `Telemetry` with arc gauge, locked `Flash`, `MapProperties`, `MultiRomCompare`, `Shortcuts`, `HowToUse` EN/ID, `About`, `SmartOpen`, `ExportChecksum`, `SessionScope`). |
+| Responsive & HiDPI | Verified across `640x480`, `1280x800`, `1440x900`, `1920x1080`, and `1.0x`/`1.25x`/`1.5x`/`2.0x`. |
+| Still deferred | Disk file dialogs, ROM editing, undo/redo, live ECU/serial/CAN/J2534/flashing, multi-window pop-out/docking (Phase 6B-1 to 6B-4). |

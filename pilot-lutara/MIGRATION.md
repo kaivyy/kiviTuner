@@ -7,6 +7,17 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded in this read-only pilot.
 
+## Phase 6B-0C — Full Application UI Audit, Visual Fidelity & Design Excellence
+
+Expands `pilot-lutara/` to complete read-only native UI coverage matching the forensic React `v0.1.16` audit ([UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md)) and live Chromium geometry ([VISUAL_SPEC.md](VISUAL_SPEC.md)), keeping `lutara = "=0.1.0-dev.6"` unchanged on `crates.io`.
+
+- [Phase 6B-0C qualification (Indonesian)](phase-6b-0c-full-ui-audit-qualification.md)
+- [Phase 6B-0C task record](phase-6b-0c-task-record.md)
+- Isolated generic Lutara ergonomics branch (not merged/published): `feat/phase6b0c-ui-ergonomics` (`ae32c27`) adding `HexStyle::font_family`, `GridStyle::font_family`, `Overlay::hide_chevron`, and `Overlay::min_width` (`110/110` `lutara-ui` tests pass).
+- Verified release 3-run medians: `7,286,344 B` stripped (`+5.6%` vs `6B-0B`), `15,328 KiB` `VmRSS`, `13,303 KiB` `Pss`, `14,187 us` first frame, `0` idle redraws on Xvfb `1.0x` and `1.25x`.
+- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`11,104,484 B`, SHA-256 `2b506496600e69ec2931b0857190ddee429c61c4cf24843ee10aa568fe441130`, untracked).
+- Pending owner visual acceptance before Phase 6B-1.
+
 ## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish
 
 The native pilot supports three synthetic document states, compact icon

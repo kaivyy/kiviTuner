@@ -8,6 +8,16 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
 
+## Phase 6B-0C
+
+Full application UI audit, live Chromium React `v0.1.16` geometry extraction, and native Lutara UI implementation inside `pilot-lutara/` (still pinned to published `lutara = "=0.1.0-dev.6"`, strictly read-only):
+
+- Complete chrome & workspace: `32px` menubar, `38px` ROM strip, `40px` tab bar (inline close/pin/split + `Ctrl+K`), `44px` Activity Rail / `46px` mobile nav (`<768px`), `264px` Map Explorer (`Simple`/`Adv`, search, filters), `40px` viewbar (`2D Table`, `Split 3D`, `Split Wave`, `Waveform`, `Full 3D`, `Memory Map`), exclusive `Inspector` and `Map Scanner` right docks, and `26px` status bar.
+- `14` floating `Stack` modals (Command Palette, 10-tab Engineering Toolkit, BIN Diff, 6-tab Workbench, Telemetry Replay with arc gauge, locked read-only Flash, Map Properties, Multi-ROM Compare, Shortcuts, EN/ID Guide, About, Smart Open, Export Checksum Guard, Session Safety Scope).
+- Assets & design system: `assets/kivi-mark-16.rgba`, `15` cached SVG stroke icons, Liberation Sans/Mono Regular/Bold, WCAG AA contrast verified by unit tests in both Carbon Dark and Lab Light.
+- See [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md), [VISUAL_SPEC.md](VISUAL_SPEC.md), [phase-6b-0c-full-ui-audit-qualification.md](phase-6b-0c-full-ui-audit-qualification.md), and [phase-6b-0c-task-record.md](phase-6b-0c-task-record.md).
+- Review captures: run `--dump-review <new-dir>` to generate all `32` lossless scenes across Dark/Light, `4` viewports, and `1.0x/1.25x/1.5x/2.0x` HiDPI scales.
+
 ## Phase 6B-0B
 
 Start with an empty native workspace. Open **Sample + definitions** for the

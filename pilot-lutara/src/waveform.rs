@@ -2,18 +2,20 @@ use std::sync::Arc;
 
 use kivi_core::types::{DType, Endian};
 use lutara::prelude::*;
-use lutara::{Custom, Rect, TextStyle};
+use lutara::{Canvas, Custom, Ink, Path, Rect, Stroke};
 
 use crate::app::PilotApp;
-use crate::fixture::PilotFixture;
-use crate::theme::tool;
+use crate::fixture::{PilotFixture, SegmentClass};
+use crate::icons;
+use crate::theme::{action_btn, mono, sans, sans_bold, segmented_btn};
 
-const MAX_BINS: usize = 384;
+const MAX_BINS: usize = 360;
 
 pub struct Waveform {
     pub offset: usize,
     pub zoom: u8,
     pub wide: bool,
+    pub big_endian: bool,
 }
 
 impl Default for Waveform {
@@ -22,6 +24,7 @@ impl Default for Waveform {
             offset: 0,
             zoom: 4,
             wide: false,
+            big_endian: true,
         }
     }
 }
@@ -41,7 +44,16 @@ impl Waveform {
             "next" => self.offset = range.start.saturating_add(step),
             "zoom_in" if self.zoom < 5 => self.zoom += 1,
             "zoom_out" if self.zoom > 0 => self.zoom -= 1,
+            "fit" => {
+                self.offset = 0;
+                self.zoom = 0;
+            }
             "depth" => self.wide = !self.wide,
+            "bit_8" => self.wide = false,
+            "bit_16" => self.wide = true,
+            "endian" => self.big_endian = !self.big_endian,
+            "end_le" => self.big_endian = false,
+            "end_be" => self.big_endian = true,
             _ => return false,
         }
         self.offset = self.range(length).start;
@@ -49,18 +61,34 @@ impl Waveform {
     }
 }
 
-fn envelope(slice: &[u8], wide: bool, bins: usize, mut emit: impl FnMut(usize, f64, f64)) {
+fn envelope(
+    slice: &[u8],
+    wide: bool,
+    big_endian: bool,
+    bins: usize,
+    mut emit: impl FnMut(usize, f64, f64),
+) {
     let stride = if wide { 2 } else { 1 };
     let dtype = if wide { DType::U16 } else { DType::U8 };
+    let endian = if big_endian {
+        Endian::Big
+    } else {
+        Endian::Little
+    };
     let max: f64 = if wide { 65535.0 } else { 255.0 };
     let count = slice.len() / stride;
-    let bins = bins.min(count);
+    if count == 0 {
+        return;
+    }
+    let bins = bins.min(count).max(1);
     for col in 0..bins {
         let start = col * count / bins * stride;
-        let end = (col + 1) * count / bins * stride;
+        let end = ((col + 1) * count / bins * stride)
+            .max(start + stride)
+            .min(slice.len());
         let (min, peak) = slice[start..end]
             .chunks_exact(stride)
-            .filter_map(|v| dtype.read_f64(v, Endian::Big).ok())
+            .filter_map(|v| dtype.read_f64(v, endian).ok())
             .fold((max, 0.0_f64), |(min, peak), sample| {
                 (min.min(sample), peak.max(sample))
             });
@@ -68,133 +96,374 @@ fn envelope(slice: &[u8], wide: bool, bins: usize, mut emit: impl FnMut(usize, f
     }
 }
 
-pub fn rom_strip(fixture: Arc<PilotFixture>, start: usize, end: usize, show_defs: bool) -> Custom {
-    Custom::graphic("rom_layout", "ROM address ranges", 200, 20)
-        .value(format!("0x{start:04X} – 0x{end:04X}"))
+/// Shared titled ROM Layout card used across Hex, Waveform, and Memory Map views.
+pub fn rom_layout_card(
+    fixture: Arc<PilotFixture>,
+    start: usize,
+    end: usize,
+    show_defs: bool,
+    show_legend: bool,
+    width: u16,
+    dark: bool,
+) -> Custom {
+    let k = crate::theme::tokens(dark);
+    let height = if show_legend { 70u16 } else { 48u16 };
+    let mapped_bytes: usize = fixture
+        .defs
+        .iter()
+        .filter(|_| show_defs)
+        .map(|d| d.rows * d.cols * d.dtype.byte_size())
+        .sum();
+    let cal_bytes: usize = fixture
+        .segments
+        .iter()
+        .filter(|s| s.class == SegmentClass::Calibration)
+        .map(|s| s.len())
+        .sum();
+    let mapped_pct = if cal_bytes > 0 && show_defs {
+        ((mapped_bytes as f64 / cal_bytes as f64) * 100.0).min(100.0)
+    } else {
+        0.0
+    };
+    let cursor_str = format!("Cursor 0x{start:04X}");
+    let value_str = format!("0x{start:04X} - 0x{end:04X}");
+
+    Custom::graphic("rom_layout", "ROM address ranges", width, height)
+        .value(value_str)
         .paint(move |ctx| {
             let [l, t, r, _] = ctx.bounds.edges();
-            let width = (r - l).max(1);
-            let length = fixture.original.len().max(1);
-            let x = |n: usize| l + ((n.min(length) as u64 * width as u64) / length as u64) as i32;
-            let c = ctx.theme.colors;
+            ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 6, k.surface);
             ctx.scene
-                .rect(Rect::new(l, t + 7, width, 7), ctx.clip, c.surface_elevated);
-            ctx.scene.rect(
-                Rect::new(x(start), t + 7, (x(end) - x(start)).max(1), 7),
+                .rounded_border(ctx.bounds, ctx.clip, 6, 1, k.border);
+
+            ctx.text.append_text(
+                ctx.scene,
+                "ROM Layout",
+                sans_bold(11, k.ink),
+                Rect::new(l + 10, t + 6, 86, 16),
                 ctx.clip,
-                c.accent,
-            );
-            for def in fixture.defs.iter().filter(|_| show_defs) {
-                let map_end = def.address + def.rows * def.cols * def.dtype.byte_size();
+            )?;
+            ctx.text.append_text(
+                ctx.scene,
+                &format!("Mapped {mapped_pct:.1}% of Cal"),
+                sans(10, k.muted),
+                Rect::new(l + 96, t + 7, 160, 14),
+                ctx.clip,
+            )?;
+            ctx.text.append_text_right(
+                ctx.scene,
+                &cursor_str,
+                mono(10, k.secondary),
+                Rect::new(r - 128, t + 7, 118, 14),
+                ctx.clip,
+            )?;
+
+            let bar_l = l + 10;
+            let bar_w = (r - l - 20).max(1);
+            let bar_t = t + 26;
+            let bar_h = 10;
+            let total = fixture.original.len().max(1);
+            let x_of =
+                |n: usize| bar_l + ((n.min(total) as u64 * bar_w as u64) / total as u64) as i32;
+
+            ctx.scene
+                .rounded_rect(Rect::new(bar_l, bar_t, bar_w, bar_h), ctx.clip, 3, k.bg);
+            for seg in &fixture.segments {
+                let sx0 = x_of(seg.start);
+                let sx1 = x_of(seg.end);
+                let c = match seg.class {
+                    SegmentClass::Calibration => k.accent.opacity(210),
+                    SegmentClass::Code => k.border_strong,
+                    SegmentClass::BootVectors => k.warn.opacity(210),
+                    SegmentClass::HighEntropy => k.danger.opacity(190),
+                    SegmentClass::Blank => k.border_subtle,
+                };
                 ctx.scene.rect(
-                    Rect::new(
-                        x(def.address),
-                        t + 7,
-                        (x(map_end) - x(def.address)).max(1),
-                        7,
-                    ),
+                    Rect::new(sx0, bar_t, (sx1 - sx0).max(1), bar_h),
                     ctx.clip,
-                    c.warning,
+                    c,
                 );
+            }
+            if show_defs {
+                for def in &fixture.defs {
+                    let map_end = def.address + def.rows * def.cols * def.dtype.byte_size();
+                    let sx0 = x_of(def.address);
+                    let sx1 = x_of(map_end);
+                    ctx.scene.rect(
+                        Rect::new(sx0, bar_t, (sx1 - sx0).max(2), bar_h),
+                        ctx.clip,
+                        k.ok,
+                    );
+                }
+            }
+            // Active viewport marker overlay
+            let vx0 = x_of(start);
+            let vx1 = x_of(end);
+            ctx.scene.rounded_border(
+                Rect::new(vx0, bar_t - 2, (vx1 - vx0).max(3), bar_h + 4),
+                ctx.clip,
+                2,
+                1,
+                k.ink,
+            );
+
+            if show_legend {
+                let items: [(&str, Color); 5] = [
+                    ("Mapped Tables", k.ok),
+                    ("Calibration", k.accent),
+                    ("Code", k.border_strong),
+                    ("Boot / Checksum", k.warn),
+                    ("High Entropy", k.danger),
+                ];
+                let mut lx = l + 10;
+                let ly = t + 46;
+                for (name, color) in items {
+                    if lx + 92 > r - 6 {
+                        break;
+                    }
+                    ctx.scene
+                        .rounded_rect(Rect::new(lx, ly + 2, 8, 8), ctx.clip, 2, color);
+                    ctx.text.append_text(
+                        ctx.scene,
+                        name,
+                        sans(10, k.secondary),
+                        Rect::new(lx + 12, ly, 92, 14),
+                        ctx.clip,
+                    )?;
+                    lx += (name.len() as i32 * 6) + 28;
+                }
             }
             Ok(())
         })
 }
 
 pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
+    let k = app.tokens();
     let range = app.waveform.range(app.fixture.original.len());
-    let mut tools = Row::toolbar("wave_tools", "Waveform navigation").spacing(2, 4);
-    for (key, label, disabled) in [
-        (
-            "depth",
-            if app.waveform.wide {
-                "16-bit BE"
-            } else {
-                "8-bit"
-            },
+    let wide = app.waveform.wide;
+    let be = app.waveform.big_endian;
+
+    let hdr = Row::new("wave_hdr")
+        .align(Align::Center)
+        .spacing(0, 6)
+        .icon(Icon::from_source("wave_ico", "Waveform", icons::activity_wave(15)).color(k.accent))
+        .width(Width::Fixed(18))
+        .label(
+            Label::themed("wave_title", "2D Binary ROM Waveform Explorer")
+                .text_style(sans_bold(13, k.ink)),
+        )
+        .width(Width::Content)
+        .label(Label::themed("wave_hsp", ""))
+        .width(Width::flex(1))
+        .label(
+            Label::themed(
+                "wave_meta",
+                format!(
+                    "Overlay: green mapped tables · red diffs · {} bytes",
+                    range.len()
+                ),
+            )
+            .text_style(sans(10, k.muted)),
+        )
+        .width(Width::Content);
+
+    let tools = Row::toolbar("wave_tools", "Waveform navigation")
+        .align(Align::Center)
+        .spacing(0, 4)
+        .button(segmented_btn("bit_8", "8-Bit", !wide, false, k))
+        .width(Width::Content)
+        .button(segmented_btn("bit_16", "16-Bit", wide, false, k))
+        .width(Width::Content)
+        .button(segmented_btn("end_le", "LE", !be, false, k))
+        .width(Width::Content)
+        .button(segmented_btn("end_be", "BE", be, false, k))
+        .width(Width::Content)
+        .label(Label::themed("wt_sp", ""))
+        .width(Width::flex(1))
+        .button(action_btn("back", "Prev", false, range.start == 0, k))
+        .width(Width::Content)
+        .button(action_btn(
+            "next",
+            "Next",
             false,
-        ),
-        ("back", "Prev", range.start == 0),
-        ("next", "Next", range.end == app.fixture.original.len()),
-        ("zoom_in", "Zoom +", app.waveform.zoom == 5),
-        ("zoom_out", "Zoom −", app.waveform.zoom == 0),
-    ] {
-        tools = tools
-            .button(tool(key, label).disabled(disabled))
-            .width(Width::Content);
-    }
+            range.end == app.fixture.original.len(),
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn(
+            "zoom_in",
+            "Zoom +",
+            false,
+            app.waveform.zoom == 5,
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn(
+            "zoom_out",
+            "Zoom -",
+            false,
+            app.waveform.zoom == 0,
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn("fit", "Fit", false, false, k))
+        .width(Width::Content);
 
     let source = app.fixture.clone();
     let samples = range.clone();
-    let wide = app.waveform.wide;
+    let show_defs = app.document.has_defs();
+    let plot_h = height.saturating_sub(116).max(96);
     let plot = Custom::graphic(
         "binary_trace",
-        "ROM waveform · minimum and maximum by visible bin",
+        "ROM waveform polyline and min/max envelope",
         width,
-        height.saturating_sub(88).max(80),
+        plot_h,
     )
     .value(format!("{} bytes", range.len()))
     .paint(move |ctx| {
         let [l, t, r, b] = ctx.bounds.edges();
-        let top = t + 14;
-        let plot_height = (b - top - 21).max(1);
-        let plot_width = (r - l - 42).max(1);
-        let left = l + 38;
-        let c = ctx.theme.colors;
-        ctx.scene.rect(ctx.bounds, ctx.clip, c.surface);
+        ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 6, k.surface);
+        ctx.scene
+            .rounded_border(ctx.bounds, ctx.clip, 6, 1, k.border);
+
+        let left = l + 52;
+        let right = r - 12;
+        let top = t + 12;
+        let bottom = b - 24;
+        let plot_w = (right - left).max(1);
+        let plot_h = (bottom - top).max(1);
+        let max_val = if wide { 65535u32 } else { 255u32 };
+
         for row in 0..=4 {
-            let y = top + plot_height * row / 4;
+            let y = top + plot_h * row / 4;
             ctx.scene
-                .rect(Rect::new(left, y, plot_width, 1), ctx.clip, c.border_subtle);
-            let max = if wide { 65535 } else { 255 };
+                .rect(Rect::new(left, y, plot_w, 1), ctx.clip, k.border_subtle);
+            let v = max_val * (4 - row as u32) / 4;
+            let lbl = if wide {
+                format!("0x{v:04X}")
+            } else {
+                format!("0x{v:02X}")
+            };
             ctx.text.append_text_right(
                 ctx.scene,
-                &(max * (4 - row) / 4).to_string(),
-                TextStyle::new(9, c.muted),
-                Rect::new(l, y - 5, 34, 13),
+                &lbl,
+                mono(9, k.muted),
+                Rect::new(l + 4, y - 5, 44, 12),
                 ctx.clip,
             )?;
         }
         for col in 0..=4 {
-            let x = left + (plot_width - 1) * col / 4;
+            let x = left + plot_w * col / 4;
             ctx.scene
-                .rect(Rect::new(x, top, 1, plot_height), ctx.clip, c.border_subtle);
+                .rect(Rect::new(x, top, 1, plot_h), ctx.clip, k.border_subtle);
+            let addr = samples.start + samples.len() * col as usize / 4;
+            if col < 4 {
+                ctx.text.append_text(
+                    ctx.scene,
+                    &format!("0x{addr:06X}"),
+                    mono(9, k.muted),
+                    Rect::new(x - 2, bottom + 4, 68, 13),
+                    ctx.clip,
+                )?;
+            } else {
+                ctx.text.append_text_right(
+                    ctx.scene,
+                    &format!("0x{addr:06X}"),
+                    mono(9, k.muted),
+                    Rect::new(x - 68, bottom + 4, 70, 13),
+                    ctx.clip,
+                )?;
+            }
         }
-        let pixels = (plot_width as usize).min(MAX_BINS);
+
+        // Overlay highlights for mapped definitions & diff clusters inside visible window
+        let span = samples.len().max(1);
+        if show_defs {
+            for def in &source.defs {
+                let d_end = def.address + def.rows * def.cols * def.dtype.byte_size();
+                if d_end > samples.start && def.address < samples.end {
+                    let s0 = def.address.max(samples.start) - samples.start;
+                    let s1 = d_end.min(samples.end) - samples.start;
+                    let x0 = left + (s0 as i32 * plot_w) / span as i32;
+                    let x1 = left + (s1 as i32 * plot_w) / span as i32;
+                    ctx.scene.rect(
+                        Rect::new(x0, top, (x1 - x0).max(2), plot_h),
+                        ctx.clip,
+                        k.ok.opacity(30),
+                    );
+                }
+            }
+        }
+        for cl in &source.diff_clusters {
+            if cl.end > samples.start && cl.start < samples.end {
+                let s0 = cl.start.max(samples.start) - samples.start;
+                let s1 = cl.end.min(samples.end) - samples.start;
+                let x0 = left + (s0 as i32 * plot_w) / span as i32;
+                let x1 = left + (s1 as i32 * plot_w) / span as i32;
+                ctx.scene.rect(
+                    Rect::new(x0, top, (x1 - x0).max(2), plot_h),
+                    ctx.clip,
+                    k.danger.opacity(40),
+                );
+            }
+        }
+
+        // Build connected min/max envelope polygon + anti-aliased polyline trace
         let bytes = &source.original.as_slice()[samples.clone()];
-        let count = pixels.min(bytes.len() / if wide { 2 } else { 1 });
-        envelope(bytes, wide, pixels, |col, min, max| {
-            let x = left + (col as i32 * plot_width) / count as i32;
-            let y = top + ((1.0 - max) * f64::from(plot_height)).round() as i32;
-            let height = (((max - min) * f64::from(plot_height)).round() as i32).max(1);
-            ctx.scene
-                .rect(Rect::new(x, y, 1, height), ctx.clip, c.accent);
+        let bins = (plot_w as usize).clamp(2, MAX_BINS);
+        let mut upper = Vec::with_capacity(bins);
+        let mut lower = Vec::with_capacity(bins);
+        let stride = if wide { 2 } else { 1 };
+        let count = bins.min(bytes.len() / stride).max(1);
+        envelope(bytes, wide, be, bins, |col, min, max| {
+            let x = f64::from(left)
+                + f64::from(plot_w) * (col as f64 / (count.saturating_sub(1).max(1)) as f64);
+            let y_top = f64::from(top) + (1.0 - max) * f64::from(plot_h);
+            let y_bot = f64::from(top) + (1.0 - min) * f64::from(plot_h);
+            upper.push([x, y_top]);
+            lower.push([x, y_bot]);
         });
-        ctx.text.append_text(
-            ctx.scene,
-            &format!("0x{:04X}", samples.start),
-            TextStyle::new(10, c.muted),
-            Rect::new(left, b - 18, 80, 17),
-            ctx.clip,
-        )?;
-        ctx.text.append_text_right(
-            ctx.scene,
-            &format!("0x{:04X}", samples.end),
-            TextStyle::new(10, c.muted),
-            Rect::new(r - 86, b - 18, 81, 17),
-            ctx.clip,
-        )?;
+        if !upper.is_empty() {
+            let mut canvas = Canvas::new(ctx.scene, ctx.clip, ctx.text.scale())
+                .map_err(|e| std::io::Error::other(format!("{e:?}")))?;
+            if upper.len() >= 2 {
+                let mut band = Path::new();
+                band.move_to(upper[0]);
+                for &pt in &upper[1..] {
+                    band.line_to(pt);
+                }
+                for &pt in lower.iter().rev() {
+                    band.line_to(pt);
+                }
+                band.close();
+                let _ = canvas.draw(&band, Ink::Fill, k.accent.opacity(58));
+                let _ = canvas.draw(
+                    &Path::polyline(&upper),
+                    Ink::Stroke(Stroke::new(1.5)),
+                    k.accent,
+                );
+                let _ = canvas.draw(
+                    &Path::polyline(&lower),
+                    Ink::Stroke(Stroke::new(1.0)),
+                    k.accent.opacity(165),
+                );
+            }
+        }
         Ok(())
     });
 
     Column::nested("waveform")
-        .spacing(2, 3)
+        .spacing(0, 5)
+        .row(hdr)
         .row(tools)
-        .custom(rom_strip(
+        .custom(rom_layout_card(
             app.fixture.clone(),
             range.start,
             range.end,
-            app.document.has_defs(),
+            show_defs,
+            false,
+            width,
+            app.dark_mode,
         ))
         .custom(plot)
 }
@@ -205,9 +474,13 @@ mod tests {
     #[test]
     fn decimation_preserves_spikes_and_navigation_stays_in_rom() {
         let mut peaks = Vec::new();
-        envelope(&[0, 0, 255, 0, 0, 0, 0, 0], false, 2, |_, low, high| {
-            peaks.push((low, high))
-        });
+        envelope(
+            &[0, 0, 255, 0, 0, 0, 0, 0],
+            false,
+            true,
+            2,
+            |_, low, high| peaks.push((low, high)),
+        );
         assert_eq!(peaks, [(0.0, 1.0), (0.0, 0.0)]);
         let mut wave = Waveform {
             zoom: 0,

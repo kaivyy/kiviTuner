@@ -1,0 +1,302 @@
+use lutara::prelude::*;
+use lutara::{Card, Column, Label, Row, Width};
+
+use crate::app::PilotApp;
+use crate::fixture::SegmentClass;
+use crate::icons;
+use crate::matrix::badge_chip;
+use crate::theme::{
+    action_btn, bordered_card, mono, mono_bold, sans, sans_bold, segmented_btn, KiviTokens,
+};
+
+pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
+    let k = app.tokens();
+    let total = app.fixture.original.len().max(1);
+    let sum_class = |cls: SegmentClass| -> usize {
+        app.fixture
+            .segments
+            .iter()
+            .filter(|s| s.class == cls)
+            .map(|s| s.len())
+            .sum()
+    };
+    let code_b = sum_class(SegmentClass::Code);
+    let cal_b = sum_class(SegmentClass::Calibration);
+    let ent_b = sum_class(SegmentClass::HighEntropy);
+    let blank_b = sum_class(SegmentClass::Blank);
+
+    let pct = |b: usize| (b as f64 / total as f64) * 100.0;
+    let kb = |b: usize| format!("{:.1} KiB", b as f64 / 1024.0);
+
+    let hdr = Row::new("mm_hdr")
+        .align(Align::Center)
+        .spacing(0, 6)
+        .icon(Icon::from_source("mm_ico", "Memory map", icons::hard_drive(16)).color(k.accent))
+        .width(Width::Fixed(20))
+        .label(
+            Label::themed("mm_title", "ECU Firmware Memory Map").text_style(sans_bold(14, k.ink)),
+        )
+        .width(Width::Content)
+        .card(badge_chip(
+            "mm_arch",
+            "Generic / Synthetic",
+            k.bg,
+            k.secondary,
+        ))
+        .width(Width::Content)
+        .card(badge_chip("mm_base", "Base 0x0", k.bg, k.muted))
+        .width(Width::Content)
+        .label(Label::themed("mm_sp", ""))
+        .width(Width::flex(1))
+        .button(action_btn("scan_unmapped", "Scan Unmapped", true, false, k))
+        .width(Width::Content);
+
+    let cards_row = if width >= 720 {
+        Row::new("mm_cards")
+            .spacing(0, 8)
+            .card(stat_box(
+                "sb_code",
+                "EXECUTABLE CODE",
+                kb(code_b),
+                format!("{:.1}% of ROM", pct(code_b)),
+                k.ink,
+                k,
+            ))
+            .width(Width::flex(1))
+            .card(stat_box(
+                "sb_cal",
+                "CALIBRATION ZONES",
+                kb(cal_b),
+                format!("{} mapped defs", app.fixture.defs.len()),
+                k.accent,
+                k,
+            ))
+            .width(Width::flex(1))
+            .card(stat_box(
+                "sb_ent",
+                "HIGH ENTROPY",
+                kb(ent_b),
+                format!("{:.1}% of ROM", pct(ent_b)),
+                k.danger,
+                k,
+            ))
+            .width(Width::flex(1))
+            .card(stat_box(
+                "sb_blank",
+                "BLANK / PADDING",
+                kb(blank_b),
+                format!("{:.1}% of ROM", pct(blank_b)),
+                k.secondary,
+                k,
+            ))
+            .width(Width::flex(1))
+    } else {
+        Row::new("mm_cards")
+            .spacing(0, 6)
+            .card(stat_box(
+                "sb_code",
+                "CODE",
+                kb(code_b),
+                format!("{:.0}%", pct(code_b)),
+                k.ink,
+                k,
+            ))
+            .width(Width::flex(1))
+            .card(stat_box(
+                "sb_cal",
+                "CAL",
+                kb(cal_b),
+                format!("{} defs", app.fixture.defs.len()),
+                k.accent,
+                k,
+            ))
+            .width(Width::flex(1))
+    };
+
+    let active_f = app.memory_filter;
+    let filters = Row::toolbar("memory_filters", "Segment filters")
+        .align(Align::Center)
+        .spacing(0, 4)
+        .label(
+            Label::themed(
+                "mm_seg_title",
+                format!("Structural Segments ({})", app.fixture.segments.len()),
+            )
+            .text_style(sans_bold(11, k.ink)),
+        )
+        .width(Width::Content)
+        .label(Label::themed("mf_sp", ""))
+        .width(Width::flex(1))
+        .button(segmented_btn(
+            "seg_all",
+            "All",
+            active_f.is_none(),
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "seg_cal",
+            "Cal",
+            active_f == Some("calibration"),
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "seg_code",
+            "Code",
+            active_f == Some("code"),
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "seg_boot",
+            "Boot",
+            active_f == Some("boot"),
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "seg_ent",
+            "Entropy",
+            active_f == Some("entropy"),
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "seg_blank",
+            "Blank",
+            active_f == Some("blank"),
+            false,
+            k,
+        ))
+        .width(Width::Content);
+
+    let mut rows = Column::nested("memory_rows").spacing(0, 0).row(
+        Row::new("mm_tbl_hdr")
+            .align(Align::Center)
+            .spacing(0, 6)
+            .label(Label::themed("h_reg", "REGION").text_style(sans_bold(10, k.muted)))
+            .width(Width::flex(2))
+            .label(Label::themed("h_cls", "CLASS").text_style(sans_bold(10, k.muted)))
+            .width(Width::Fixed(128))
+            .label(Label::themed("h_rng", "RANGE").text_style(sans_bold(10, k.muted)))
+            .width(Width::Fixed(112))
+            .label(Label::themed("h_ent", "ENTROPY").text_style(sans_bold(10, k.muted)))
+            .width(Width::Fixed(64))
+            .label(Label::themed("h_act", "INSPECT").text_style(sans_bold(10, k.muted)))
+            .width(Width::Fixed(104)),
+    );
+
+    for (idx, seg) in app.fixture.segments.iter().enumerate() {
+        if let Some(f) = active_f {
+            if seg.class.filter_key() != f {
+                continue;
+            }
+        }
+        let dot_color = match seg.class {
+            SegmentClass::Calibration => k.accent,
+            SegmentClass::Code => k.border_strong,
+            SegmentClass::BootVectors => k.warn,
+            SegmentClass::HighEntropy => k.danger,
+            SegmentClass::Blank => k.muted,
+        };
+        rows = rows.row(
+            Row::new("memory_rows")
+                .keyed(idx as u64 + 1)
+                .height(30)
+                .align(Align::Center)
+                .spacing(0, 6)
+                .card(
+                    Card::new("dot", Column::nested("d")).style(lutara::CardStyle {
+                        fill: Some(dot_color),
+                        radius: Some(2),
+                        padding: Some(0),
+                        border_width: Some(0),
+                        elevation: Some(0),
+                        ..lutara::CardStyle::default()
+                    }),
+                )
+                .width(Width::Fixed(8))
+                .label(Label::themed("seg_name", &seg.name).text_style(sans(11, k.ink)))
+                .width(Width::flex(2))
+                .label(
+                    Label::themed(
+                        "seg_cls",
+                        if seg.mapped_tables > 0 {
+                            format!("{} ({})", seg.class.label(), seg.mapped_tables)
+                        } else {
+                            seg.class.label().to_owned()
+                        },
+                    )
+                    .text_style(sans(10, k.secondary)),
+                )
+                .width(Width::Fixed(128))
+                .label(
+                    Label::themed("seg_rng", format!("0x{:04X}..0x{:04X}", seg.start, seg.end))
+                        .text_style(mono(10, k.muted)),
+                )
+                .width(Width::Fixed(112))
+                .label(
+                    Label::themed("seg_ent", format!("{:.2} b/B", seg.entropy))
+                        .text_style(mono(10, k.secondary)),
+                )
+                .width(Width::Fixed(64))
+                .button(action_btn("jump_hex", "Hex", false, false, k))
+                .width(Width::Fixed(46))
+                .button(action_btn("jump_wave", "Wave", false, false, k))
+                .width(Width::Fixed(52)),
+        );
+    }
+
+    Column::nested("memory_map_view")
+        .spacing(0, 8)
+        .custom(crate::waveform::rom_layout_card(
+            app.fixture.clone(),
+            0,
+            total,
+            app.document.has_defs(),
+            true,
+            width,
+            app.dark_mode,
+        ))
+        .row(hdr)
+        .row(cards_row)
+        .card(bordered_card(
+            "Structural segments",
+            Column::nested("mm_tbl_wrap")
+                .spacing(6, 6)
+                .row(filters)
+                .column(rows),
+            k.surface,
+            k.border,
+            4,
+            6,
+        ))
+}
+
+fn stat_box(
+    key: &'static str,
+    title: &'static str,
+    value: String,
+    sub: String,
+    value_color: Color,
+    k: KiviTokens,
+) -> Card {
+    bordered_card(
+        title,
+        Column::nested(key)
+            .spacing(4, 3)
+            .label(Label::themed("sb_t", title).text_style(sans_bold(9, k.muted)))
+            .label(Label::themed("sb_v", value).text_style(mono_bold(15, value_color)))
+            .label(Label::themed("sb_s", sub).text_style(sans(10, k.muted))),
+        k.surface,
+        k.border,
+        6,
+        6,
+    )
+}

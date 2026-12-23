@@ -3,10 +3,10 @@ use kivi_core::{
     types::{DType, Endian},
 };
 use lutara::prelude::*;
-use lutara::{Custom, HexPane, HexSelection, HexStyle, HexView};
+use lutara::{Custom, HexPane, HexSelection, HexStyle, HexView, Rect};
 
 use crate::app::PilotApp;
-use crate::theme::tool;
+use crate::theme::{action_btn, bordered_card, input_surface, mono, sans, segmented_btn};
 
 #[derive(Debug)]
 pub struct HexTools {
@@ -66,9 +66,13 @@ impl HexTools {
                         self.message = "No matching bytes";
                     }
                 } else {
-                    self.message = "Use 1–16 two-digit hex bytes";
+                    self.message = "Use 1-16 hex bytes";
                 }
             }
+            "k_u8" => self.kind = DType::U8,
+            "k_u16" => self.kind = DType::U16,
+            "k_u32" => self.kind = DType::U32,
+            "k_f32" => self.kind = DType::F32,
             "kind" => {
                 self.kind = match self.kind {
                     DType::U8 => DType::U16,
@@ -85,6 +89,8 @@ impl HexTools {
                 }
             }
             "base" => self.decimal = !self.decimal,
+            "base_hex" => self.decimal = false,
+            "base_dec" => self.decimal = true,
             "pitch" => self.pitch = if self.pitch == 16 { 8 } else { 16 },
             "diff" => self.diff = !self.diff,
             _ => return false,
@@ -92,18 +98,33 @@ impl HexTools {
         true
     }
 
-    pub fn interpreted(&self, rom: &MemoryMap) -> String {
-        let value = rom.read_value(self.address, self.kind, self.endian);
-        match value {
-            Ok(value) if self.kind == DType::F32 => format!("{value:.6}"),
-            Ok(value) if self.decimal => format!("{value:.0}"),
-            Ok(value) => format!(
-                "0x{:0width$X}",
-                value as u32,
-                width = self.kind.byte_size() * 2
-            ),
-            Err(_) => "Outside ROM".to_owned(),
-        }
+    pub fn inspector_line(&self, rom: &MemoryMap, addr: usize) -> String {
+        let bytes = rom.as_slice();
+        let b0 = bytes.get(addr).copied().unwrap_or(0);
+        let i8v = b0 as i8;
+        let u16v = rom.read_value(addr, DType::U16, self.endian).unwrap_or(0.0) as u16;
+        let u32v = rom.read_value(addr, DType::U32, self.endian).unwrap_or(0.0) as u32;
+        let f32v = rom
+            .read_value(addr, DType::F32, self.endian)
+            .unwrap_or(f64::NAN);
+        let ch = if (0x20..=0x7E).contains(&b0) {
+            b0 as char
+        } else {
+            '.'
+        };
+        let end_lbl = if self.endian == Endian::Big {
+            "BE"
+        } else {
+            "LE"
+        };
+        let f_str = if f32v.is_finite() && f32v.abs() < 1e9 {
+            format!("{f32v:.3}")
+        } else {
+            "NaN".to_owned()
+        };
+        format!(
+            "@ 0x{addr:06X}  [{end_lbl}]  u8:{b0}  i8:{i8v}  u16:{u16v}  u32:{u32v}  f32:{f_str}  bin:{b0:08b}  chr:'{ch}'"
+        )
     }
 }
 
@@ -129,21 +150,35 @@ fn parse_pattern(value: &str) -> Option<Vec<u8>> {
 }
 
 pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
+    let k = app.tokens();
     let settings = &app.hex_tools;
-    let ascii = width >= if settings.pitch == 16 { 620 } else { 360 };
+    let ascii = width >= if settings.pitch == 16 { 600 } else { 360 };
     let source = if settings.diff {
         app.hex_source.clone()
     } else {
         app.plain_hex_source.clone()
     };
+    let hex_style = HexStyle {
+        surface: input_surface(k).radius(6),
+        header_fill: Some(k.elevated),
+        offset_ink: Some(k.muted),
+        hex_ink: Some(k.ink),
+        zero_ink: Some(k.muted),
+        ascii_ink: Some(k.secondary),
+        selection_fill: Some(k.accent_tint),
+        caret_color: Some(k.accent),
+        divider: Some(k.border_subtle),
+        compact: true,
+    };
+    let table_h = height.saturating_sub(168).max(120);
     let mut table = HexView::new("rom_hex", "ROM Hex Inspector", source)
-        .height(height.saturating_sub(171))
+        .height(table_h)
         .row_height(20)
         .bytes_per_row(settings.pitch)
         .scroll_row(settings.address as u64 / u64::from(settings.pitch))
         .caret(settings.address as u64)
         .editable(false)
-        .style(HexStyle::new().compact())
+        .style(hex_style)
         .show_ascii(ascii);
     if let Some(state) = app.hex_state {
         table = table
@@ -158,81 +193,191 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             });
         }
     }
-    let mut display = Row::toolbar("hex_display", "Hex interpretation").spacing(0, 3);
-    for (key, label) in [
-        ("kind", format!("{:?}", settings.kind)),
-        (
+
+    let mut top_row = Row::toolbar("hex_display", "Hex interpretation")
+        .align(Align::Center)
+        .spacing(0, 4)
+        .button(segmented_btn(
+            "k_u8",
+            "8b",
+            settings.kind == DType::U8,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "k_u16",
+            "16b",
+            settings.kind == DType::U16,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "k_u32",
+            "32b",
+            settings.kind == DType::U32,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "k_f32",
+            "F32",
+            settings.kind == DType::F32,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn(
+            "base_hex",
+            "Hex",
+            !settings.decimal,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(segmented_btn("base_dec", "Dec", settings.decimal, false, k))
+        .width(Width::Content)
+        .button(action_btn(
             "endian",
             if settings.endian == Endian::Big {
-                "BE".into()
+                "BE"
             } else {
-                "LE".into()
+                "LE"
             },
-        ),
-        (
-            "base",
-            if settings.decimal {
-                "Dec".into()
-            } else {
-                "Hex".into()
-            },
-        ),
-        ("pitch", format!("{} B/row", settings.pitch)),
-        (
+            false,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn(
+            "pitch",
+            &format!("{} B", settings.pitch),
+            false,
+            false,
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn(
             "diff",
-            if settings.diff {
-                "Diff on".into()
-            } else {
-                "Diff off".into()
-            },
-        ),
-    ] {
-        display = display.button(tool(key, &label)).width(Width::Content);
+            if settings.diff { "Diff" } else { "No Diff" },
+            settings.diff,
+            false,
+            k,
+        ))
+        .width(Width::Content);
+
+    if width >= 880 {
+        top_row = top_row
+            .label(Label::themed("hd_sp", ""))
+            .width(Width::flex(1))
+            .button(action_btn(
+                "create_map_ro",
+                "Create Map (K)",
+                false,
+                true,
+                k,
+            ))
+            .width(Width::Content);
     }
-    let navigation = Row::toolbar("hex_nav", "Hex navigation")
-        .spacing(1, 4)
-        .text_input(TextInput::new("offset", "Offset", &settings.input).placeholder("0400"))
-        .width(Width::Fixed(108))
-        .button(tool("goto", "Go"))
+
+    let nav_row = Row::toolbar("hex_nav", "Hex navigation")
+        .align(Align::Center)
+        .spacing(0, 5)
+        .label(Label::themed("off_lbl", "Offset").text_style(sans(11, k.muted)))
+        .width(Width::Content)
+        .text_input(
+            TextInput::new("offset", "Offset", &settings.input)
+                .hide_label(true)
+                .placeholder("0400")
+                .text_style(mono(11, k.ink))
+                .surface(input_surface(k)),
+        )
+        .width(Width::Fixed(96))
+        .button(action_btn("goto", "Go", false, false, k))
         .width(Width::Fixed(40))
-        .text_input(TextInput::new("pattern", "Find bytes", &settings.needle).placeholder("04 B0"))
+        .text_input(
+            TextInput::new("pattern", "Find bytes", &settings.needle)
+                .hide_label(true)
+                .placeholder("Search hex bytes (e.g. 04 B0)")
+                .text_style(mono(11, k.ink))
+                .surface(input_surface(k)),
+        )
         .width(Width::flex(1))
-        .button(tool("search", "Find"))
-        .width(Width::Fixed(50));
+        .button(action_btn("search", "Find", true, false, k))
+        .width(Width::Fixed(52));
+
     let range = app.hex_state.map_or(
         (settings.address as u64, (settings.address + 256) as u64),
         |state| state.visible_range,
     );
+    let caret_addr = app
+        .hex_state
+        .map_or(settings.address, |s| s.caret_offset as usize);
+    let msg = settings.message;
+    let rom_len = app.fixture.original.len();
+    let inspector_txt = settings.inspector_line(&app.fixture.original, caret_addr);
+    let sel_summary = app.hex_state.and_then(|s| s.selection).map_or_else(
+        || "No range selected".into(),
+        |(lo, hi)| format!("Sel 0x{lo:04X}-0x{hi:04X} ({} B)", hi - lo + 1),
+    );
+
+    let footer = Custom::graphic("hex_inspector_footer", "Hex data inspector", width, 38).paint(
+        move |ctx| {
+            let [l, t, r, _] = ctx.bounds.edges();
+            ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 5, k.surface);
+            ctx.scene
+                .rounded_border(ctx.bounds, ctx.clip, 5, 1, k.border_subtle);
+            ctx.text.append_text(
+                ctx.scene,
+                &inspector_txt,
+                mono(10, k.accent),
+                Rect::new(l + 8, t + 4, (r - l - 16).max(1), 14),
+                ctx.clip,
+            )?;
+            let status_line = if msg.is_empty() {
+                format!("Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Read-only")
+            } else {
+                format!(
+                    "{msg}  |  Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Read-only"
+                )
+            };
+            ctx.text.append_text(
+                ctx.scene,
+                &status_line,
+                sans(10, k.muted),
+                Rect::new(l + 8, t + 20, (r - l - 16).max(1), 14),
+                ctx.clip,
+            )?;
+            Ok(())
+        },
+    );
+
     Column::nested("hex_table")
-        .spacing(2, 4)
-        .row(navigation)
-        .row(display)
-        .custom(crate::waveform::rom_strip(
+        .spacing(0, 5)
+        .card(bordered_card(
+            "Hex toolbar",
+            Column::nested("hex_tb_col")
+                .spacing(2, 5)
+                .row(nav_row)
+                .row(top_row),
+            k.surface,
+            k.border_subtle,
+            6,
+            6,
+        ))
+        .custom(crate::waveform::rom_layout_card(
             app.fixture.clone(),
             range.0 as usize,
             range.1 as usize,
             app.document.has_defs(),
+            false,
+            width,
+            app.dark_mode,
         ))
-        .label(
-            Label::themed(
-                "inspection",
-                format!(
-                    "@ {:04X}   ·   {}   ·   {} bytes   {}",
-                    settings.address,
-                    settings.interpreted(&app.fixture.original),
-                    app.fixture.original.len(),
-                    settings.message
-                ),
-            )
-            .tone(LabelTone::Caption),
-        )
         .hex_view(table)
-        .custom(Custom::graphic(
-            "cursor_info",
-            "Live hex cursor and selection",
-            160,
-            17,
-        ))
+        .custom(footer)
 }
 
 #[cfg(test)]
@@ -242,11 +387,9 @@ mod tests {
     fn offset_and_search_are_bounded_and_interpret_backend_values() {
         let rom = crate::fixture::PilotFixture::load_deterministic().original;
         let mut tools = HexTools::default();
-        assert_eq!(tools.interpreted(&rom), "0x04");
-        tools.navigate("kind", &rom);
-        assert_eq!(tools.interpreted(&rom), "0x04B0");
+        assert!(tools.inspector_line(&rom, 0x0400).contains("u16:1200"));
         tools.navigate("endian", &rom);
-        assert_eq!(tools.interpreted(&rom), "0xB004");
+        assert!(tools.inspector_line(&rom, 0x0400).contains("[LE]"));
         tools.input = "FFFFF".into();
         assert!(tools.navigate("goto", &rom));
         assert_eq!(tools.address, 0x400);

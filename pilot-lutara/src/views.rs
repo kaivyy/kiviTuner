@@ -1,87 +1,166 @@
 use std::io;
 
 use lutara::prelude::*;
-use lutara::{Scene, TextEngine, TextStyle, Theme};
+use lutara::{Image, Scene, TextEngine, Theme};
 
-use crate::app::{PilotApp, PilotTab};
+use crate::app::{PilotApp, PilotTab, WorkspaceMode};
 use crate::fixture::{short_sha, ROM_LEN};
+use crate::icons;
+use crate::matrix::badge_chip;
+use crate::theme::{action_btn, bordered_card, mono, sans, sans_bold, KiviTokens, WORKSPACE_INSET};
 
 pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
-    let theme = app.active_theme();
+    let k = app.tokens();
+    let inner_w = width.saturating_sub(u16::from(WORKSPACE_INSET) * 2);
+    let inner_h = height.saturating_sub(u16::from(WORKSPACE_INSET) * 2);
+
     let body = match app.active_tab {
-        PilotTab::Overview if !app.document.has_rom() => Column::nested("empty_workspace")
-            .height(height)
+        PilotTab::Overview if !app.document.has_rom() => empty_workspace(app, inner_h, k),
+        PilotTab::Overview => overview(app, k),
+        PilotTab::Config if !app.document.has_defs() => bordered_card(
+            "No definitions",
+            Column::nested("no_definitions")
+                .spacing(12, 6)
+                .label(
+                    Label::themed("no_definition_data", "No definitions loaded for this ROM")
+                        .text_style(sans_bold(12, k.ink)),
+                )
+                .label(
+                    Label::themed(
+                        "no_def_hint",
+                        "Open the sample ROM with definitions to inspect scaling, axes, and calibration tables.",
+                    )
+                    .text_style(sans(11, k.muted)),
+                ),
+            k.surface,
+            k.border,
+            12,
+            8,
+        )
+        .into_body(),
+        PilotTab::Config => definitions(app, k),
+        PilotTab::Maps if !app.document.has_defs() => empty_workspace(app, inner_h, k),
+        PilotTab::Maps => match app.workspace_mode {
+            WorkspaceMode::Full3D => crate::surface3d::view(app, inner_w, inner_h),
+            WorkspaceMode::Split3D => {
+                let half_h = inner_h.saturating_sub(10) / 2;
+                Column::nested("split_3d_col")
+                    .spacing(0, 8)
+                    .column(crate::matrix::view(app, inner_w, half_h))
+                    .column(crate::surface3d::view(app, inner_w, half_h))
+            }
+            WorkspaceMode::SplitWave => {
+                let half_h = inner_h.saturating_sub(10) / 2;
+                Column::nested("split_wave_col")
+                    .spacing(0, 8)
+                    .column(crate::matrix::view(app, inner_w, half_h))
+                    .column(crate::waveform::view(app, inner_w, half_h))
+            }
+            _ => crate::matrix::view(app, inner_w, inner_h),
+        },
+        PilotTab::Hex => crate::hex_tools::view(app, inner_w, inner_h),
+        PilotTab::Waveform => crate::waveform::view(app, inner_w, inner_h),
+        PilotTab::MemoryMap => crate::memory_map::view(app, inner_w, inner_h),
+        PilotTab::Telemetry => telemetry(app, inner_w, inner_h, k),
+        PilotTab::Safety => safety_scope(k),
+    };
+
+    Column::nested("workspace_content")
+        .spacing(i32::from(WORKSPACE_INSET), 6)
+        .column(body)
+}
+
+pub fn split_pane(app: &PilotApp, tab: PilotTab, width: u16, height: u16) -> Column {
+    let k = app.tokens();
+    let iw = width.saturating_sub(12);
+    let ih = height.saturating_sub(36);
+    match tab {
+        PilotTab::Hex => crate::hex_tools::view(app, iw, ih),
+        PilotTab::Waveform => crate::waveform::view(app, iw, ih),
+        PilotTab::MemoryMap => crate::memory_map::view(app, iw, ih),
+        PilotTab::Maps if app.document.has_defs() => crate::matrix::view(app, iw, ih),
+        PilotTab::Telemetry => telemetry(app, iw, ih, k),
+        PilotTab::Safety => safety_scope(k),
+        _ => overview(app, k),
+    }
+}
+
+trait IntoColumn {
+    fn into_body(self) -> Column;
+}
+
+impl IntoColumn for lutara::Card {
+    fn into_body(self) -> Column {
+        Column::nested("card_wrap").card(self)
+    }
+}
+
+fn empty_workspace(app: &PilotApp, height: u16, k: KiviTokens) -> Column {
+    let dropzone = bordered_card(
+        "Empty workspace",
+        Column::nested("empty_workspace")
             .align(Align::Center)
             .justify(Justify::Center)
-            .spacing(12, 7)
+            .spacing(24, 10)
+            .row(
+                Row::new("ew_logo_row")
+                    .justify(Justify::Center)
+                    .image(Image::new("ew_logo", "kiviTuner", app.logo_32.clone()))
+                    .width(Width::Fixed(32)),
+            )
             .label(
-                Label::themed("empty_title", "No ROM opened")
-                    .tone(LabelTone::Subheading)
+                Label::themed("empty_title", "kiviTuner Calibration Studio")
+                    .text_style(sans_bold(18, k.ink))
                     .align(lutara::TextAlign::Center),
             )
             .label(
                 Label::themed(
                     "empty_note",
-                    "Inspect calibration and ROM bytes using the sample.",
+                    "Inspect deterministic 64 KiB ROM bytes, entropy segments, calibration tables, 3D surfaces, and replay telemetry offline.",
                 )
-                .tone(LabelTone::Muted)
+                .text_style(sans(12, k.muted))
                 .align(lutara::TextAlign::Center),
             )
             .row(
-                Row::toolbar("empty_actions", "Synthetic document")
+                Row::new("empty_actions")
                     .justify(Justify::Center)
-                    .button(Button::themed(
+                    .spacing(0, 8)
+                    .button(action_btn(
                         "load_sample",
                         "Open sample ROM + definitions",
+                        true,
+                        false,
+                        k,
                     ))
                     .width(Width::Content)
-                    .button(crate::theme::tool("load_rom", "ROM only"))
-                    .width(Width::Fixed(90)),
+                    .button(action_btn("load_rom", "ROM only", false, false, k))
+                    .width(Width::Content)
+                    .button(action_btn("smart_open", "Smart Open", false, false, k))
+                    .width(Width::Content),
+            )
+            .row(
+                Row::new("empty_badges")
+                    .justify(Justify::Center)
+                    .spacing(0, 6)
+                    .card(badge_chip("eb1", "Read-only pilot", k.ok_tint, k.ok))
+                    .width(Width::Content)
+                    .card(badge_chip("eb2", "Offline fixture", k.accent_tint, k.accent))
+                    .width(Width::Content)
+                    .card(badge_chip("eb3", "Lutara 0.1.0-dev.6", k.elevated, k.muted))
+                    .width(Width::Content),
             ),
-        PilotTab::Overview => overview(app),
-        PilotTab::Config if !app.document.has_defs() => Column::nested("no_definitions")
-            .spacing(12, 4)
-            .label(Label::themed(
-                "no_definition_data",
-                "No definitions loaded for this ROM",
-            )),
-        PilotTab::Config => definitions(app),
-        PilotTab::Maps => crate::matrix::view(app, width, height),
-        PilotTab::Hex => crate::hex_tools::view(app, width, height),
-        PilotTab::Waveform => crate::waveform::view(app, width, height),
-        PilotTab::Telemetry => telemetry(app, width, height),
-        PilotTab::Safety => details(
-            "session_safety",
-            [
-                (
-                    "safe_source",
-                    "Source",
-                    "Deterministic sample ROM and emulator replay",
-                ),
-                (
-                    "safe_connection",
-                    "Connection",
-                    "Offline · no device transport",
-                ),
-                ("safe_access", "Access", "Read-only"),
-                (
-                    "safe_programming",
-                    "Programming",
-                    "Calibration writes and flashing unavailable",
-                ),
-            ],
-        ),
-    };
-    Column::nested("workspace_content")
-        .spacing(i32::from(crate::theme::WORKSPACE_INSET), 6)
-        .label(Label::themed("page_title", app.active_tab.title()).tone(LabelTone::Subheading))
-        .separator(Separator::new("content_divider"))
-        .card(crate::theme::panel(
-            "Workspace",
-            body,
-            theme.colors.surface,
-            0,
-        ))
+        k.surface,
+        k.border,
+        24,
+        10,
+    );
+
+    Column::nested("empty_center")
+        .height(height)
+        .align(Align::Center)
+        .justify(Justify::Center)
+        .spacing(20, 0)
+        .card(dropzone)
 }
 
 pub fn details<const N: usize>(
@@ -94,85 +173,170 @@ pub fn details<const N: usize>(
     )
 }
 
-fn overview(app: &PilotApp) -> Column {
+fn overview(app: &PilotApp, k: KiviTokens) -> Column {
     let f = &app.fixture;
-    let size = format!("{} KiB", ROM_LEN / 1024);
+    let size = format!("{} KiB ({ROM_LEN} bytes)", ROM_LEN / 1024);
     let cells = if app.document.has_defs() {
         format!("{} definitions / {} cells", f.defs.len(), f.entries.len())
     } else {
         "No definitions loaded".to_owned()
     };
-    let changes = format!("{} fixture bytes differ", f.modified_byte_count);
+    let changes = format!(
+        "{} fixture bytes differ ({} clusters)",
+        f.modified_byte_count,
+        f.diff_clusters.len()
+    );
     let replay = format!("{} addresses sampled", f.telemetry.replay_hits);
     let crc = format!("0x{:08X} / 0x{:08X}", f.original_crc32, f.modified_crc32);
     let sum = format!("0x{:02X} / 0x{:02X}", f.original_mod256, f.modified_mod256);
-    details(
-        "rom_project",
-        [
-            ("project_document", "Document", "Synthetic sample ROM"),
-            ("project_size", "Image size", &size),
-            ("project_coverage", "Definition coverage", &cells),
-            (
-                "project_sha",
-                "Original SHA-256",
-                &short_sha(&f.original_sha256),
-            ),
-            ("project_crc", "CRC32 · stock / comparison", &crc),
-            ("project_sum", "Byte sum · stock / comparison", &sum),
-            (
-                "project_cmp_sha",
-                "Comparison SHA-256",
-                &short_sha(&f.modified_sha256),
-            ),
-            ("project_changes", "Change ledger", &changes),
-            ("project_replay", "Telemetry replay", &replay),
-        ],
-    )
-}
 
-fn definitions(app: &PilotApp) -> Column {
-    app.fixture.defs.iter().enumerate().fold(
-        Column::nested("definitions").spacing(8, 4),
-        |column, (index, def)| {
-            column.row(
-                KeyValue::new(
-                    "definition",
-                    format!("{} ({})", def.name, def.category),
-                    format!(
-                        "0x{:04X} · {} × {} · {:?}",
-                        def.address, def.rows, def.cols, def.dtype
-                    ),
+    Column::nested("overview_wrap")
+        .spacing(0, 8)
+        .row(
+            Row::new("ov_hdr")
+                .align(Align::Center)
+                .spacing(0, 6)
+                .icon(Icon::from_source("ov_i", "Project", icons::hard_drive(15)).color(k.accent))
+                .width(Width::Fixed(18))
+                .label(
+                    Label::themed("page_title", app.active_tab.title())
+                        .text_style(sans_bold(14, k.ink)),
                 )
-                .view()
-                .keyed(index as u64 + 1),
-            )
-        },
-    )
+                .width(Width::flex(1))
+                .card(badge_chip("ov_ro", "READ-ONLY", k.ok_tint, k.ok))
+                .width(Width::Content),
+        )
+        .card(bordered_card(
+            "ROM Project Summary",
+            details(
+                "rom_project",
+                [
+                    ("project_document", "Document", "Synthetic sample ROM"),
+                    ("project_size", "Image size", &size),
+                    ("project_coverage", "Definition coverage", &cells),
+                    (
+                        "project_sha",
+                        "Original SHA-256",
+                        &short_sha(&f.original_sha256),
+                    ),
+                    ("project_crc", "CRC32 (stock / comparison)", &crc),
+                    ("project_sum", "Byte sum (stock / comparison)", &sum),
+                    (
+                        "project_cmp_sha",
+                        "Comparison SHA-256",
+                        &short_sha(&f.modified_sha256),
+                    ),
+                    ("project_changes", "Change ledger", &changes),
+                    ("project_replay", "Telemetry replay", &replay),
+                ],
+            ),
+            k.surface,
+            k.border,
+            10,
+            8,
+        ))
 }
 
-fn telemetry(app: &PilotApp, width: u16, height: u16) -> Column {
+fn definitions(app: &PilotApp, k: KiviTokens) -> Column {
+    let mut rows = Column::nested("definitions").spacing(6, 5);
+    for (index, def) in app.fixture.defs.iter().enumerate() {
+        rows = rows.row(
+            Row::new("def_row")
+                .align(Align::Center)
+                .spacing(0, 8)
+                .label(
+                    Label::themed("d_addr", format!("0x{:04X}", def.address))
+                        .text_style(mono(11, k.accent)),
+                )
+                .width(Width::Fixed(64))
+                .label(Label::themed("d_name", &def.name).text_style(sans_bold(11, k.ink)))
+                .width(Width::flex(1))
+                .card(badge_chip("d_cat", &def.category, k.elevated, k.secondary))
+                .width(Width::Content)
+                .label(
+                    Label::themed(
+                        "d_shape",
+                        format!(
+                            "{} x {}  {:?}  {}",
+                            def.rows, def.cols, def.dtype, def.scaling.unit
+                        ),
+                    )
+                    .text_style(mono(10, k.muted)),
+                )
+                .width(Width::Content)
+                .keyed(index as u64 + 1),
+        );
+    }
+
+    Column::nested("defs_wrap")
+        .spacing(0, 8)
+        .label(Label::themed("page_title", app.active_tab.title()).text_style(sans_bold(14, k.ink)))
+        .card(bordered_card(
+            "Definitions",
+            rows,
+            k.surface,
+            k.border,
+            10,
+            8,
+        ))
+}
+
+fn safety_scope(k: KiviTokens) -> Column {
+    Column::nested("safety_wrap")
+        .spacing(0, 8)
+        .label(Label::themed("page_title", "Safety Scope").text_style(sans_bold(14, k.ink)))
+        .card(bordered_card(
+            "Session Safety Boundaries",
+            details(
+                "session_safety",
+                [
+                    (
+                        "safe_source",
+                        "Source",
+                        "Deterministic sample ROM and emulator replay",
+                    ),
+                    (
+                        "safe_connection",
+                        "Connection",
+                        "Offline (no device transport)",
+                    ),
+                    ("safe_access", "Access", "Read-only"),
+                    (
+                        "safe_programming",
+                        "Programming",
+                        "Calibration writes and flashing unavailable",
+                    ),
+                ],
+            ),
+            k.surface,
+            k.border,
+            10,
+            8,
+        ))
+}
+
+fn telemetry(app: &PilotApp, width: u16, height: u16, k: KiviTokens) -> Column {
     let t = &app.fixture.telemetry;
-    let chart_height = height.saturating_sub(8) / 2;
-    let theme = app.active_theme();
+    let chart_height = height.saturating_sub(40).max(160) / 2;
     let line = LineChart::new(
         "emul_trace",
-        format!("Replay channels · {}", t.active_bank_label),
+        format!("Replay channels  |  {}", t.active_bank_label),
     )
     .categories(&t.timestamps)
     .series(ChartSeries::new(
         "Fuel (ms)",
         t.fuel_series.clone(),
-        theme.colors.accent,
+        k.accent,
     ))
     .series(ChartSeries::new(
         "Boost (scaled)",
         t.boost_series.clone(),
-        theme.colors.success,
+        k.ok,
     ))
     .series(ChartSeries::new(
         "Ignition (deg)",
         t.ign_series.clone(),
-        theme.colors.warning,
+        k.warn,
     ))
     .smooth(true)
     .stroke_width(2.2)
@@ -182,17 +346,12 @@ fn telemetry(app: &PilotApp, width: u16, height: u16) -> Column {
 
     let heat = HeatmapChart::new(
         "afterglow_map",
-        "Boost target · replay cell activity @ 3.3 s",
+        "Boost target  |  replay cell activity @ 3.3 s",
     )
     .rows(&t.afterglow_rows)
     .cols(&t.afterglow_cols)
     .values(t.afterglow_matrix.clone())
-    .color_scale(&[
-        theme.colors.surface_elevated,
-        theme.colors.accent,
-        theme.colors.success,
-        theme.colors.warning,
-    ])
+    .color_scale(&[k.elevated, k.accent, k.ok, k.warn])
     .cell_radius(4)
     .cell_gap(3)
     .size(width, chart_height)
@@ -200,6 +359,7 @@ fn telemetry(app: &PilotApp, width: u16, height: u16) -> Column {
 
     Column::nested("telemetry_col")
         .spacing(0, 8)
+        .label(Label::themed("page_title", "Telemetry Replay").text_style(sans_bold(14, k.ink)))
         .custom(line)
         .custom(heat)
 }
@@ -213,20 +373,5 @@ pub fn render_scene(
     let mut scene = Scene::default();
     scene.rect(bounds, bounds, theme.colors.background);
     text.append_ui(&mut scene, ui)?;
-    if let Some(frame) = ui.semantics().find(|node| node.id.key() == "cursor_info") {
-        if let Some(hex) = ui.semantics().find_map(|node| node.hex) {
-            let selection = hex.selection.map_or_else(
-                || "No range selected".into(),
-                |(lo, hi)| format!("Selection 0x{lo:04X}–0x{hi:04X}  ·  {} bytes", hi - lo + 1),
-            );
-            text.append_text(
-                &mut scene,
-                &format!("Cursor 0x{:04X}  ·  {selection}", hex.caret_offset),
-                TextStyle::new(11, theme.colors.muted),
-                frame.layout_bounds,
-                frame.bounds,
-            )?;
-        }
-    }
     Ok(scene)
 }

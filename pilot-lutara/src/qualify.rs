@@ -1,10 +1,15 @@
 use std::fs;
 use std::io::{self, Write};
+use std::path::Path;
 use std::time::Instant;
 
-use lutara::{CpuSurface, Input, Rect, Ui};
+use lutara::{CpuSurface, Rect, TextEngine, Ui};
 
-use crate::app::{Document, PilotApp, PilotTab, WINDOW_HEIGHT, WINDOW_WIDTH};
+use crate::app::{
+    DisplayMode, Document, MenuGroup, ModalKind, PilotApp, PilotTab, RightDock, WorkspaceMode,
+    WINDOW_HEIGHT, WINDOW_WIDTH,
+};
+use crate::theme::HeatmapPalette;
 use crate::{build_text_engine, views::render_scene};
 
 pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -54,7 +59,7 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
     for tab in PilotTab::ALL {
         app.open_view(tab);
         let layout_start = Instant::now();
-        app.set_view(&mut ui);
+        app.set_measured_view(&mut ui, &mut text);
         let layout_us = layout_start.elapsed().as_micros();
         let sem_nodes = ui.semantics().count();
 
@@ -77,7 +82,7 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
         assert_eq!(cold_hash, warm_hash, "non-deterministic repeat frame");
 
         // Prime incremental damage state (2 frames) so `inc_noop_us` measures a genuine
-        // `RedrawMode::Unchanged` repeat frame (`surface.render()` intentionally resets damage).
+        // `RedrawMode::Unchanged` repeat frame.
         let _ = surface.render_incremental(&scene, 1.0);
         let _ = surface.render_incremental(&scene, 1.0);
         let t_inc_noop = Instant::now();
@@ -105,20 +110,22 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
 
     // Small status switch incremental test: primed Maps -> Safety switch
     app.active_tab = PilotTab::Maps;
-    app.set_view(&mut ui);
+    app.set_measured_view(&mut ui, &mut text);
     let base_scene = render_scene(&ui, &mut text, app.active_theme(), bounds)?;
     let _ = surface.render_incremental(&base_scene, 1.0);
     let _ = surface.render_incremental(&base_scene, 1.0);
 
     let t_full = Instant::now();
     app.active_tab = PilotTab::Safety;
-    app.set_view(&mut ui);
+    app.set_measured_view(&mut ui, &mut text);
     let next_scene = render_scene(&ui, &mut text, app.active_theme(), bounds)?;
     let inc = surface.render_incremental(&next_scene, 1.0);
     let inc_tab_us = t_full.elapsed().as_micros();
 
     let (glyph_entries, glyph_bytes, rasterizations, evictions) = text.mask_stats();
-    println!("pilot_glyph_cache entries={glyph_entries} mask_bytes={glyph_bytes} rasterizations={rasterizations} evictions={evictions}");
+    println!(
+        "pilot_glyph_cache entries={glyph_entries} mask_bytes={glyph_bytes} rasterizations={rasterizations} evictions={evictions}"
+    );
     assert!(app.fixture.verify_original_integrity());
 
     let vm_rss_kib = read_proc_kib("/proc/self/status", "VmRSS");
@@ -131,21 +138,49 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
     Ok(())
 }
 
-fn write_ppm(dir: &std::path::Path, name: &str, surface: &CpuSurface) -> io::Result<()> {
-    let file = fs::File::create_new(dir.join(name))?;
+fn write_ppm(dir: &Path, name: &str, surface: &CpuSurface) -> io::Result<()> {
+    let file = fs::File::create(dir.join(name))?;
     let mut writer = io::BufWriter::new(file);
     surface.write_ppm(&mut writer)?;
     writer.flush()
 }
 
+#[cfg(test)]
 pub(crate) fn activate_at(ui: &mut Ui, bounds: Rect) -> Option<lutara::ElementId> {
     let [l, t, r, b] = bounds.edges();
     let (x, y) = (l + (r - l) / 2, t + (b - t) / 2);
-    ui.dispatch(Input::PointerDown { x, y });
-    ui.dispatch(Input::PointerUp { x, y })
+    ui.dispatch(lutara::Input::PointerDown { x, y });
+    ui.dispatch(lutara::Input::PointerUp { x, y })
 }
 
-pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::Result<()> {
+fn capture(
+    dir: &Path,
+    name: &str,
+    app: &PilotApp,
+    text: &mut TextEngine,
+    scale: f32,
+) -> io::Result<()> {
+    let (w, h) = app.viewport_size();
+    let mut ui = Ui::default();
+    text.set_scale(scale);
+    app.set_measured_view(&mut ui, text);
+    let scene = render_scene(&ui, text, app.active_theme(), app.bounds)?;
+    let mut surface = CpuSurface::new(
+        (f32::from(w) * scale).round() as u32,
+        (f32::from(h) * scale).round() as u32,
+    )
+    .map_err(|e| io::Error::other(e.to_string()))?;
+    let _ = surface.render_incremental(&scene, scale);
+    write_ppm(dir, name, &surface)?;
+    println!(
+        "{name} logical={w}x{h} scale={scale} dark={} hash=0x{:016x}",
+        app.dark_mode,
+        fnv1a_64(surface.rgba())
+    );
+    Ok(())
+}
+
+pub(crate) fn dump_all_views_ppm(dir: &Path, args: &[String]) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let has_arg = |option| args.iter().any(|arg| arg == option);
     let (width, height) = if has_arg("--compact") {
@@ -159,14 +194,7 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
     let mut app = PilotApp::new();
     app.dark_mode = !has_arg("--light");
     app.bounds = Rect::new(0, 0, width, height);
-    let mut ui = Ui::default();
     let mut text = build_text_engine()?;
-    text.set_scale(scale);
-    let mut surface = CpuSurface::new(
-        (width as f32 * scale) as u32,
-        (height as f32 * scale) as u32,
-    )
-    .map_err(|error| io::Error::other(error.to_string()))?;
 
     for (idx, tab) in PilotTab::ALL.into_iter().enumerate() {
         app.open_views = match tab {
@@ -175,61 +203,206 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
             _ => vec![tab],
         };
         app.open_view(tab);
-        app.set_view(&mut ui);
-        let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
-        surface.render_incremental(&scene, scale);
-        let index = if tab == PilotTab::Waveform {
-            9
-        } else {
-            idx + 1
-        };
-        let name = format!("{index:02}-{}.ppm", tab.key());
-        write_ppm(dir, &name, &surface)?;
-        println!(
-            "{name} logical={width}x{height} scale={scale} dark={} hash=0x{:016x}",
-            app.dark_mode,
-            fnv1a_64(surface.rgba())
-        );
+        capture(
+            dir,
+            &format!("{:02}-{}.ppm", idx + 1, tab.key()),
+            &app,
+            &mut text,
+            scale,
+        )?;
     }
 
-    app.open_view(PilotTab::Overview);
-    for (scope, key, name) in [
-        (
-            "menus",
-            if width >= 860 { "file" } else { "compact" },
-            "07-menu.ppm",
-        ),
-        ("menu_chrome", "session", "08-scope-dialog.ppm"),
-    ] {
-        app.set_view(&mut ui);
-        let trigger = ui
-            .semantics()
-            .find(|n| n.id.scope() == scope && n.id.key() == key)
-            .expect("capture target mounted")
-            .bounds;
-        activate_at(&mut ui, trigger);
-        let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
-        surface.render_incremental(&scene, scale);
-        write_ppm(dir, name, &surface)?;
-        ui.dispatch(Input::Key(lutara::Key::Escape, lutara::KeyState::Down));
-    }
+    app.open_view(PilotTab::Maps);
+    app.open_menu = Some(if width >= 768 {
+        MenuGroup::File
+    } else {
+        MenuGroup::Compact
+    });
+    capture(dir, "09-menu.ppm", &app, &mut text, scale)?;
+    app.open_menu = None;
+    app.active_modal = Some(ModalKind::SessionScope);
+    capture(dir, "10-scope-dialog.ppm", &app, &mut text, scale)?;
+    app.active_modal = None;
+
     for (state, file) in [
-        (Document::Empty, "10-empty.ppm"),
-        (Document::Rom, "11-rom-only.ppm"),
+        (Document::Empty, "11-empty.ppm"),
+        (Document::Rom, "12-rom-only.ppm"),
     ] {
         app.load_document(state);
-        ui = Ui::default();
-        app.set_view(&mut ui);
-        let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
-        surface.render_incremental(&scene, scale);
-        write_ppm(dir, file, &surface)?;
+        capture(dir, file, &app, &mut text, scale)?;
     }
-    app.open_view(PilotTab::Hex);
-    app.hex_tools.diff = false;
-    app.set_view(&mut ui);
-    let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
-    surface.render_incremental(&scene, scale);
-    write_ppm(dir, "12-hex-rom-only.ppm", &surface)?;
     assert!(app.fixture.verify_original_integrity());
+    Ok(())
+}
+
+pub(crate) fn dump_review_suite_ppm(dir: &Path) -> io::Result<()> {
+    fs::create_dir_all(dir)?;
+    let mut text = build_text_engine()?;
+
+    let base = |dark: bool, w: u16, h: u16| {
+        let mut a = PilotApp::new();
+        a.dark_mode = dark;
+        a.bounds = Rect::new(0, 0, i32::from(w), i32::from(h));
+        a
+    };
+
+    // 1. Core matched workspace states (Dark & Light, 1280x800)
+    capture(
+        dir,
+        "01-matrix-dark.ppm",
+        &base(true, 1280, 800),
+        &mut text,
+        1.0,
+    )?;
+    capture(
+        dir,
+        "02-matrix-light.ppm",
+        &base(false, 1280, 800),
+        &mut text,
+        1.0,
+    )?;
+
+    // 2. Compare + Thermal heatmap
+    {
+        let mut a = base(true, 1280, 800);
+        a.matrix_compare = true;
+        a.palette = HeatmapPalette::Thermal;
+        a.display_mode = DisplayMode::Delta;
+        capture(dir, "03-matrix-compare-thermal.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 3. 1D Curve profile
+    {
+        let mut a = base(true, 1280, 800);
+        if let Some(pos) = a
+            .fixture
+            .defs
+            .iter()
+            .position(|d| d.rows == 1 && d.cols > 1)
+        {
+            a.selected_map = pos;
+        }
+        a.show_slice_chart = true;
+        capture(dir, "04-curve-1d-dark.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 4. Scalar + 16-bit Flag bitmask
+    {
+        let mut a = base(true, 1280, 800);
+        if let Some(pos) = a
+            .fixture
+            .defs
+            .iter()
+            .position(|d| d.kind == kivi_defs::MapKind::Flag)
+        {
+            a.selected_map = pos;
+        }
+        capture(dir, "05-scalar-flag-dark.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 5. Split 3D, Full 3D, Split Wave, Full Waveform, Memory Map, Hex
+    {
+        let mut a = base(true, 1280, 800);
+        a.set_mode(WorkspaceMode::Split3D);
+        capture(dir, "06-split-3d-dark.ppm", &a, &mut text, 1.0)?;
+
+        a.set_mode(WorkspaceMode::Full3D);
+        capture(dir, "07-full-3d-dark.ppm", &a, &mut text, 1.0)?;
+
+        a.set_mode(WorkspaceMode::SplitWave);
+        capture(dir, "08-split-wave-dark.ppm", &a, &mut text, 1.0)?;
+
+        a.set_mode(WorkspaceMode::FullWaveform);
+        capture(dir, "09-full-waveform-dark.ppm", &a, &mut text, 1.0)?;
+
+        a.set_mode(WorkspaceMode::MemoryMap);
+        capture(dir, "10-memory-map-dark.ppm", &a, &mut text, 1.0)?;
+
+        a.open_view(PilotTab::Hex);
+        capture(dir, "11-hex-dark.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 6. Right docks (Inspector & Scanner) + Expanded 1440x900
+    {
+        let mut a = base(true, 1440, 900);
+        a.right_dock = RightDock::Inspector;
+        capture(
+            dir,
+            "12-expanded-1440-inspector-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+
+        a.right_dock = RightDock::Scanner;
+        capture(dir, "13-expanded-1440-scanner-dark.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 7. Flat flyout menu + key modals
+    for (name, modal) in [
+        ("15-modal-command-palette.ppm", ModalKind::CommandPalette),
+        ("16-modal-toolkit.ppm", ModalKind::Toolkit),
+        ("17-modal-bin-diff.ppm", ModalKind::BinDiff),
+        ("18-modal-workbench.ppm", ModalKind::Workbench),
+        ("19-modal-telemetry.ppm", ModalKind::Telemetry),
+        ("20-modal-flash-locked.ppm", ModalKind::Flash),
+        ("21-modal-map-props.ppm", ModalKind::MapProperties),
+        ("22-modal-shortcuts.ppm", ModalKind::Shortcuts),
+        ("23-modal-guide.ppm", ModalKind::HowToUse),
+        ("24-modal-about.ppm", ModalKind::About),
+        ("25-modal-scope.ppm", ModalKind::SessionScope),
+    ] {
+        let mut a = base(true, 1280, 800);
+        a.active_modal = Some(modal);
+        capture(dir, name, &a, &mut text, 1.0)?;
+    }
+    {
+        let mut a = base(true, 1280, 800);
+        a.open_menu = Some(MenuGroup::View);
+        capture(dir, "14-menu-view-dark.ppm", &a, &mut text, 1.0)?;
+    }
+
+    // 8. Empty, ROM-only, Compact 640x480, 1920x1080, HiDPI 1.25x & 1.5x & 2.0x
+    {
+        let mut a = base(true, 1280, 800);
+        a.load_document(Document::Empty);
+        capture(dir, "26-empty-dark.ppm", &a, &mut text, 1.0)?;
+        a.load_document(Document::Rom);
+        capture(dir, "27-rom-only-dark.ppm", &a, &mut text, 1.0)?;
+    }
+    capture(
+        dir,
+        "28-compact-640x480-dark.ppm",
+        &base(true, 640, 480),
+        &mut text,
+        1.0,
+    )?;
+    {
+        let mut a = base(true, 1920, 1080);
+        a.right_dock = RightDock::Inspector;
+        capture(dir, "29-desktop-1920x1080-dark.ppm", &a, &mut text, 1.0)?;
+    }
+    capture(
+        dir,
+        "30-scale-125-dark.ppm",
+        &base(true, 1280, 800),
+        &mut text,
+        1.25,
+    )?;
+    capture(
+        dir,
+        "31-scale-150-light.ppm",
+        &base(false, 1280, 800),
+        &mut text,
+        1.5,
+    )?;
+    capture(
+        dir,
+        "32-scale-200-dark.ppm",
+        &base(true, 1280, 800),
+        &mut text,
+        2.0,
+    )?;
+
     Ok(())
 }
