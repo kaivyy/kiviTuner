@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use lutara::{CpuSurface, Input, Rect, Ui};
 
-use crate::app::{PilotApp, PilotTab, WINDOW_HEIGHT, WINDOW_WIDTH};
+use crate::app::{Document, PilotApp, PilotTab, WINDOW_HEIGHT, WINDOW_WIDTH};
 use crate::{build_text_engine, views::render_scene};
 
 pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
@@ -52,7 +52,7 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
     );
 
     for tab in PilotTab::ALL {
-        app.active_tab = tab;
+        app.open_view(tab);
         let layout_start = Instant::now();
         app.set_view(&mut ui);
         let layout_us = layout_start.elapsed().as_micros();
@@ -150,6 +150,8 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
     let has_arg = |option| args.iter().any(|arg| arg == option);
     let (width, height) = if has_arg("--compact") {
         (640, 480)
+    } else if has_arg("--expanded") {
+        (1440, 900)
     } else {
         (1280, 800)
     };
@@ -167,11 +169,21 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
     .map_err(|error| io::Error::other(error.to_string()))?;
 
     for (idx, tab) in PilotTab::ALL.into_iter().enumerate() {
-        app.active_tab = tab;
+        app.open_views = match tab {
+            PilotTab::Maps => vec![PilotTab::Waveform, PilotTab::Hex, PilotTab::Maps],
+            PilotTab::Hex => vec![PilotTab::Waveform, PilotTab::Hex],
+            _ => vec![tab],
+        };
+        app.open_view(tab);
         app.set_view(&mut ui);
         let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
         surface.render_incremental(&scene, scale);
-        let name = format!("{:02}-{}.ppm", idx + 1, tab.key());
+        let index = if tab == PilotTab::Waveform {
+            9
+        } else {
+            idx + 1
+        };
+        let name = format!("{index:02}-{}.ppm", tab.key());
         write_ppm(dir, &name, &surface)?;
         println!(
             "{name} logical={width}x{height} scale={scale} dark={} hash=0x{:016x}",
@@ -180,7 +192,7 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
         );
     }
 
-    app.active_tab = PilotTab::Overview;
+    app.open_view(PilotTab::Overview);
     for (scope, key, name) in [
         (
             "menus",
@@ -201,6 +213,23 @@ pub(crate) fn dump_all_views_ppm(dir: &std::path::Path, args: &[String]) -> io::
         write_ppm(dir, name, &surface)?;
         ui.dispatch(Input::Key(lutara::Key::Escape, lutara::KeyState::Down));
     }
+    for (state, file) in [
+        (Document::Empty, "10-empty.ppm"),
+        (Document::Rom, "11-rom-only.ppm"),
+    ] {
+        app.load_document(state);
+        ui = Ui::default();
+        app.set_view(&mut ui);
+        let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
+        surface.render_incremental(&scene, scale);
+        write_ppm(dir, file, &surface)?;
+    }
+    app.open_view(PilotTab::Hex);
+    app.hex_tools.diff = false;
+    app.set_view(&mut ui);
+    let scene = render_scene(&ui, &mut text, app.active_theme(), app.bounds)?;
+    surface.render_incremental(&scene, scale);
+    write_ppm(dir, "12-hex-rom-only.ppm", &surface)?;
     assert!(app.fixture.verify_original_integrity());
     Ok(())
 }

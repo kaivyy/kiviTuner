@@ -59,7 +59,7 @@ fn semantic_tree_exposes_roles_and_readonly_hex_rejects_edits() {
     app.set_view(&mut ui);
 
     let tabs: Vec<_> = ui.semantics().filter(|n| n.role == Role::Tab).collect();
-    assert_eq!(tabs.len(), 4, "expected 4 document tabs");
+    assert_eq!(tabs.len(), 1, "only the open document view gets a tab");
 
     app.active_tab = PilotTab::Maps;
     app.set_view(&mut ui);
@@ -118,11 +118,16 @@ fn workspace_navigation_preserves_theme_across_switches() {
         PilotTab::Telemetry,
         PilotTab::Overview,
     ] {
-        click(&mut app, &mut ui, "workspace_tabs", expected.key());
+        if expected == PilotTab::Overview {
+            click(&mut app, &mut ui, "workspace_tabs", "overview");
+        } else {
+            click(&mut app, &mut ui, "workspace_modes", expected.key());
+        }
         assert_eq!(app.active_tab, expected);
         assert!(!app.dark_mode);
     }
-    click(&mut app, &mut ui, "explorer_links", "config");
+    click(&mut app, &mut ui, "menus", "xdf");
+    select_menu_item(&mut app, &mut ui, "Definitions");
     assert_eq!(app.active_tab, PilotTab::Config);
 }
 
@@ -174,10 +179,7 @@ fn responsive_shell_keeps_supported_content_inside_the_viewport() {
             assert!(nodes
                 .iter()
                 .any(|n| n.id.key() == "mode" && n.bounds.edges()[3] > height - 26));
-            assert_eq!(
-                nodes.iter().any(|n| n.id.key() == "inspector_title"),
-                width >= 1180
-            );
+            assert!(!nodes.iter().any(|n| n.id.key() == "inspector_title"));
             assert_eq!(
                 nodes.iter().any(|n| n.id.key() == "explorer_title"),
                 width >= 900
@@ -204,8 +206,8 @@ fn hex_caret_survives_navigation_and_resize() {
     activate_at(&mut ui, bounds);
     ui.dispatch(Input::Key(Key::ArrowRight, KeyState::Down));
     let before = ui.semantics().find_map(|n| n.hex).unwrap();
-    click(&mut app, &mut ui, "workspace_tabs", "maps");
-    click(&mut app, &mut ui, "workspace_tabs", "hex");
+    click(&mut app, &mut ui, "workspace_modes", "maps");
+    click(&mut app, &mut ui, "workspace_modes", "hex");
     app.resize(Rect::new(0, 0, 640, 480), &mut ui);
     let after = ui.semantics().find_map(|n| n.hex).unwrap();
     assert_eq!(before.caret_offset, after.caret_offset);
@@ -303,4 +305,38 @@ fn cpu_surface_primed_incremental_zero_delta_and_oracle_parity() {
             tab
         );
     }
+}
+
+#[test]
+fn sample_document_search_filter_and_close_use_real_dispatch() {
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    app.document = crate::app::Document::Empty;
+    app.set_view(&mut ui);
+    assert!(ui.semantics().any(|n| n.id.key() == "empty_title"));
+    click(&mut app, &mut ui, "empty_actions", "load_sample");
+    assert!(app.document.has_defs());
+    assert_eq!(app.active_tab, PilotTab::Maps);
+    let target = ui
+        .semantics()
+        .find(|n| n.id.key() == "query")
+        .unwrap()
+        .target;
+    ui.dispatch(Input::Focus(target));
+    let id = ui.dispatch(Input::Text("ignition")).unwrap();
+    assert!(app.activate(id, &mut ui));
+    assert!(ui.semantics().any(|n| n.label == "Base Ignition Advance"));
+    assert!(!ui.semantics().any(|n| n.label == "Torque Envelope Cap"));
+    let bounds = ui.semantics().find(|n| n.id.key() == "map").unwrap().bounds;
+    let id = activate_at(&mut ui, bounds).unwrap();
+    assert!(app.activate(id, &mut ui));
+    assert_eq!(app.selected_map, 1);
+    click(&mut app, &mut ui, "definition_filter", "filters");
+    select_menu_item(&mut app, &mut ui, "Boost");
+    assert!(ui.semantics().any(|n| n.id.key() == "no_results"));
+    click(&mut app, &mut ui, "workspace_modes", "waveform");
+    assert_eq!(app.active_tab, PilotTab::Waveform);
+    click(&mut app, &mut ui, "workspace_close", "close");
+    assert_eq!(app.active_tab, PilotTab::Maps);
+    assert!(app.fixture.verify_original_integrity());
 }

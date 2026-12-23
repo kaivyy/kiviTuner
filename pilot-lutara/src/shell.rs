@@ -1,7 +1,7 @@
 use lutara::prelude::*;
-use lutara::{Image, MenuItem, Overlay};
+use lutara::{IconKind, IconStyle, Image, MenuItem, Overlay, TextStyle};
 
-use crate::app::{Action, PilotApp, PilotTab};
+use crate::app::{Action, Document, PilotApp, PilotTab};
 use crate::theme::{
     panel, tool, DOCUMENT_HEIGHT, EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, RAIL_WIDTH,
     STATUS_HEIGHT, TAB_HEIGHT,
@@ -13,7 +13,7 @@ pub fn view(app: &PilotApp) -> Column {
     let width = right.saturating_sub(left).clamp(0, i32::from(u16::MAX)) as u16;
     let height = bottom.saturating_sub(top).clamp(0, i32::from(u16::MAX)) as u16;
     let show_explorer = app.explorer_open && width >= 900;
-    let show_inspector = app.inspector_open && width >= 1180;
+    let show_inspector = app.document.has_rom() && app.inspector_open && width >= 1180;
     let theme = app.active_theme();
     let workspace_height =
         height.saturating_sub(MENU_HEIGHT + DOCUMENT_HEIGHT + TAB_HEIGHT + STATUS_HEIGHT);
@@ -29,12 +29,7 @@ pub fn view(app: &PilotApp) -> Column {
         .height(workspace_height)
         .card(panel(
             "Activity rail",
-            Column::nested("activity_rail")
-                .spacing(2, 4)
-                .button(tool("explorer", "Map").disabled(width < 900))
-                .button(tool("hex", "Hex"))
-                .button(tool("telemetry", "Live"))
-                .button(tool("inspector", "Info").disabled(width < 1180)),
+            rail(app, width),
             theme.colors.surface,
             0,
         ))
@@ -50,11 +45,16 @@ pub fn view(app: &PilotApp) -> Column {
             .width(Width::Fixed(EXPLORER_WIDTH));
     }
     workspace = workspace
-        .column(content(
-            app,
-            workspace_width,
-            workspace_height.saturating_sub(46),
-        ))
+        .column(
+            Column::nested("editor_lane")
+                .spacing(0, 0)
+                .row(modes(app, width))
+                .column(content(
+                    app,
+                    workspace_width,
+                    workspace_height.saturating_sub(84),
+                )),
+        )
         .width(Width::flex(1));
     if show_inspector {
         workspace = workspace
@@ -83,12 +83,9 @@ pub fn view(app: &PilotApp) -> Column {
         ))
         .card(panel(
             "ROM workspace tabs",
-            Column::nested("tab_strip").height(TAB_HEIGHT).row(
-                Row::new("tab_lane")
-                    .spacing(0, 0)
-                    .row(tabs(app))
-                    .width(Width::Fixed(width.min(610))),
-            ),
+            Column::nested("tab_strip")
+                .height(TAB_HEIGHT)
+                .row(tab_strip(app, width)),
             theme.colors.surface,
             0,
         ))
@@ -101,6 +98,118 @@ pub fn view(app: &PilotApp) -> Column {
             theme.colors.surface,
             0,
         ))
+}
+
+fn icon(key: &'static str, title: &str, glyph: IconKind, on: bool, disabled: bool) -> Button {
+    tool(key, "")
+        .accessible_name(title)
+        .icon(glyph)
+        .icon_style(IconStyle::new().size(16))
+        .variant(if on {
+            ButtonVariant::Secondary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .disabled(disabled)
+}
+
+fn rail(app: &PilotApp, width: u16) -> Column {
+    Column::nested("rail")
+        .spacing(0, 0)
+        .column(
+            Column::nested("activity_rail")
+                .spacing(3, 4)
+                .button(icon(
+                    "explorer",
+                    "Map Explorer",
+                    IconKind::Folder,
+                    app.explorer_open && width >= 900,
+                    width < 900,
+                ))
+                .button(icon(
+                    "scanner",
+                    "Scanner · desktop production only",
+                    IconKind::Search,
+                    false,
+                    true,
+                ))
+                .button(icon(
+                    "hex",
+                    "Hex Viewer",
+                    IconKind::Grid,
+                    app.active_tab == PilotTab::Hex,
+                    !app.document.has_rom(),
+                ))
+                .button(icon(
+                    "waveform",
+                    "2D Binary Waveform",
+                    IconKind::Sliders,
+                    app.active_tab == PilotTab::Waveform,
+                    !app.document.has_rom(),
+                ))
+                .button(icon(
+                    "inspector",
+                    "Inspector",
+                    IconKind::Layers,
+                    app.inspector_open,
+                    width < 1180 || !app.document.has_rom(),
+                ))
+                .separator(Separator::new("rail_rule"))
+                .button(icon(
+                    "flash",
+                    "Hardware tools unavailable",
+                    IconKind::Lock,
+                    false,
+                    true,
+                )),
+        )
+        .column(Column::nested("rail_space").flex_height(0, u16::MAX))
+        .column(Column::nested("rail_utilities").spacing(3, 3).button(icon(
+            "theme",
+            "Switch light or dark theme",
+            if app.dark_mode {
+                IconKind::Sun
+            } else {
+                IconKind::Moon
+            },
+            false,
+            false,
+        )))
+}
+
+fn modes(app: &PilotApp, width: u16) -> Row {
+    let available = app.document.has_rom();
+    let show_all = width >= 1020;
+    let mut row = Row::toolbar("workspace_modes", "Workspace mode")
+        .height(34)
+        .spacing(4, 3);
+    for (tab, label, icon) in [
+        (PilotTab::Maps, "2D Table", IconKind::Grid),
+        (PilotTab::Hex, "Hex", IconKind::Grid),
+        (PilotTab::Waveform, "Waveform", IconKind::Sliders),
+        (PilotTab::Telemetry, "Replay", IconKind::Play),
+    ] {
+        row = row
+            .button(
+                tool(tab.key(), label)
+                    .icon(icon)
+                    .variant(if tab == app.active_tab && available {
+                        ButtonVariant::Primary
+                    } else {
+                        ButtonVariant::Ghost
+                    })
+                    .disabled(!available || (tab == PilotTab::Maps && !app.document.has_defs())),
+            )
+            .width(Width::Content);
+    }
+    if show_all {
+        row = row
+            .button(tool("split", "Split").icon(IconKind::Layers).disabled(true))
+            .width(Width::Content)
+            .button(tool("full3d", "3D").icon(IconKind::Cube).disabled(true))
+            .width(Width::Content);
+    }
+    row
 }
 
 fn command(action: Action, label: &str) -> MenuItem {
@@ -121,8 +230,11 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
             "file",
             "File",
             vec![
-                command(Action::View(PilotTab::Overview), "ROM project"),
-                unavailable("Smart Open / Import… (Tauri only)"),
+                unavailable("Smart Open / Import…"),
+                command(Action::Load(Document::Defined), "Sample + definitions"),
+                command(Action::Load(Document::Rom), "Sample ROM only"),
+                command(Action::Load(Document::Empty), "Close ROM")
+                    .disabled(!app.document.has_rom()),
             ],
         ),
         (
@@ -139,9 +251,14 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
             "view",
             "View",
             vec![
-                command(Action::View(PilotTab::Maps), "Calibration Maps"),
-                command(Action::View(PilotTab::Hex), "Hex Inspector"),
-                command(Action::View(PilotTab::Telemetry), "Telemetry Replay"),
+                command(Action::View(PilotTab::Maps), "Calibration Maps")
+                    .disabled(!app.document.has_defs()),
+                command(Action::View(PilotTab::Hex), "Hex Inspector")
+                    .disabled(!app.document.has_rom()),
+                command(Action::View(PilotTab::Waveform), "2D Binary Waveform")
+                    .disabled(!app.document.has_rom()),
+                command(Action::View(PilotTab::Telemetry), "Telemetry Replay")
+                    .disabled(!app.document.has_rom()),
                 command(Action::Explorer, "Toggle Map Explorer").disabled(width < 900),
                 command(Action::Inspector, "Toggle Inspector").disabled(width < 1180),
                 command(
@@ -186,10 +303,15 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
             .collect();
         vec![menu("compact", "Menu", branches)]
     };
+    let mut chrome = app.active_theme();
+    chrome.colors.background = colors.surface;
+    chrome.colors.border = colors.surface;
+    chrome.button_radius = 4;
     let menus = Row::menu_bar("menus", "Application menus", menus)
-        .spacing(0, 0)
+        .theme(chrome)
+        .spacing(0, 1)
         .align(Align::Center);
-    Row::new("menu_chrome")
+    let mut bar = Row::new("menu_chrome")
         .height(MENU_HEIGHT)
         .align(Align::Center)
         .spacing(0, 7)
@@ -197,31 +319,51 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
         .width(Width::Fixed(32))
         .label(Label::themed("wordmark", "kiviTuner").tone(LabelTone::Subheading))
         .width(Width::Content)
+        .label(Label::themed("version", "v0.1.16").tone(LabelTone::Caption))
+        .width(Width::Fixed(51))
         .row(menus)
-        .width(Width::flex(1))
-        .overlay(
-            Overlay::dialog("session", "Read-only", "Read-only session")
-                .content(|| {
-                    Column::nested("read_only_details")
-                        .spacing(6, 4)
-                        .label(Label::themed(
-                            "sample_scope",
-                            "Synthetic ROM and offline replay.",
-                        ))
-                        .label(
-                            Label::themed(
-                                "device_scope",
-                                "ECU connection, calibration writes and flashing",
-                            )
-                            .wrap(),
+        .width(Width::flex(1));
+    if width >= 1080 {
+        let (checksum, deltas, rom) = if app.document.has_rom() {
+            (
+                format!("CRC {:08X}", app.fixture.original_crc32),
+                format!("{} deltas", app.fixture.modified_byte_count),
+                "64 KiB ROM",
+            )
+        } else {
+            ("CRC —".to_owned(), "0 deltas".to_owned(), "No ROM")
+        };
+        bar = bar
+            .label(Label::themed("checksum", checksum).tone(LabelTone::Caption))
+            .width(Width::Fixed(89))
+            .label(Label::themed("deltas", deltas).tone(LabelTone::Caption))
+            .width(Width::Fixed(65))
+            .label(Label::themed("rom_status", rom).tone(LabelTone::Caption))
+            .width(Width::Fixed(69));
+    }
+    bar.overlay(
+        Overlay::dialog("session", "Read-only", "Read-only session")
+            .content(|| {
+                Column::nested("read_only_details")
+                    .spacing(6, 4)
+                    .label(Label::themed(
+                        "sample_scope",
+                        "Synthetic ROM and offline replay.",
+                    ))
+                    .label(
+                        Label::themed(
+                            "device_scope",
+                            "ECU connection, calibration writes and flashing",
                         )
-                        .label(Label::themed("device_policy", "are unavailable."))
-                })
-                .fill(colors.surface)
-                .border(colors.border)
-                .option(MenuItem::new(101, "Close")),
-        )
-        .width(Width::Fixed(94))
+                        .wrap(),
+                    )
+                    .label(Label::themed("device_policy", "are unavailable."))
+            })
+            .fill(colors.surface)
+            .border(colors.border)
+            .option(MenuItem::new(101, "Close")),
+    )
+    .width(Width::Fixed(94))
 }
 
 fn document(app: &PilotApp) -> Row {
@@ -229,76 +371,184 @@ fn document(app: &PilotApp) -> Row {
         .height(DOCUMENT_HEIGHT)
         .align(Align::Center)
         .spacing(4, 8)
-        .label(Label::themed("rom_label", "ROM").tone(LabelTone::Caption))
-        .width(Width::Fixed(28))
-        .badge(Badge::new("rom_name", "Synthetic ROM").variant(BadgeVariant::Accent))
-        .width(Width::Content)
-        .label(
-            Label::themed(
-                "rom_bytes",
-                format!("{} KiB", app.fixture.original.len() / 1024),
-            )
-            .tone(LabelTone::Caption),
+        .label(Label::themed("rom_label", "ROMS").tone(LabelTone::Caption))
+        .width(Width::Fixed(31))
+        .label(Label::themed(
+            "rom_name",
+            if app.document.has_rom() {
+                "synthetic-pilot.bin  ·  64 KiB"
+            } else {
+                "No ROM loaded"
+            },
+        ))
+        .width(Width::Fixed(162))
+        .overlay(
+            Overlay::dropdown("open_rom", "Open ROM")
+                .text_style(TextStyle::new(11, app.active_theme().colors.foreground))
+                .option(command(
+                    Action::Load(Document::Defined),
+                    "Sample + definitions",
+                ))
+                .option(command(Action::Load(Document::Rom), "Sample ROM only"))
+                .option(
+                    command(Action::Load(Document::Empty), "Close ROM")
+                        .disabled(!app.document.has_rom()),
+                ),
         )
-        .width(Width::Content)
+        .width(Width::Fixed(102))
 }
 
-fn tabs(app: &PilotApp) -> Row {
-    Row::tabs(
+fn tab_strip(app: &PilotApp, width: u16) -> Row {
+    if !app.document.has_rom() {
+        return Row::new("empty_tabs")
+            .spacing(5, 0)
+            .label(Label::themed("empty_tabs_note", "No open tabs").tone(LabelTone::Caption));
+    }
+    let tabs = Row::tabs(
         "workspace_tabs",
-        "Open workspace views",
+        "Open document views",
         app.active_tab.key(),
-        [
-            PilotTab::Overview,
-            PilotTab::Maps,
-            PilotTab::Hex,
-            PilotTab::Telemetry,
-        ]
-        .into_iter()
-        .map(|tab| tool(tab.key(), tab.title())),
+        app.open_views.iter().copied().map(|tab| {
+            let (label, glyph) = match tab {
+                PilotTab::Maps => (
+                    if width >= 1000 {
+                        app.fixture.defs[app.selected_map].name.as_str()
+                    } else {
+                        "Map"
+                    },
+                    IconKind::Grid,
+                ),
+                PilotTab::Overview => ("ROM Project", IconKind::File),
+                PilotTab::Config => ("Definitions", IconKind::Folder),
+                PilotTab::Hex => ("Hex Viewer", IconKind::Grid),
+                PilotTab::Telemetry => ("Replay", IconKind::Play),
+                PilotTab::Safety => ("Safety", IconKind::Lock),
+                PilotTab::Waveform => ("Waveform", IconKind::Sliders),
+            };
+            let tab_button = tool(tab.key(), label);
+            if width >= 1000 {
+                tab_button.icon(glyph).icon_style(IconStyle::new().size(14))
+            } else {
+                tab_button
+            }
+        }),
     )
-    .spacing(3, 3)
+    .spacing(2, 3);
+    let tabs_width = (app.open_views.len() as u16 * if width >= 1000 { 155 } else { 106 })
+        .min(width.saturating_sub(49));
+    Row::new("workspace_close")
+        .align(Align::Center)
+        .spacing(1, 6)
+        .row(tabs)
+        .width(Width::Fixed(tabs_width))
+        .button(icon(
+            "close",
+            "Close active view",
+            IconKind::Close,
+            false,
+            false,
+        ))
+        .width(Width::Fixed(28))
 }
 
 fn explorer(app: &PilotApp) -> Column {
-    let definitions = app.fixture.defs.iter().enumerate().fold(
-        Column::nested("definition_list").spacing(0, 2),
-        |column, (idx, def)| {
-            column.row(
-                Row::new("definition_entry")
-                    .keyed(idx as u64 + 1)
-                    .spacing(0, 4)
-                    .label(Label::themed("name", &def.name))
-                    .width(Width::flex(1))
-                    .label(
-                        Label::themed("offset", format!("0x{:04X}", def.address))
-                            .tone(LabelTone::Caption),
-                    )
-                    .width(Width::Fixed(52)),
-            )
-        },
-    );
-    Column::nested("map_explorer")
-        .spacing(10, 8)
-        .label(Label::themed("explorer_title", "Map Explorer").tone(LabelTone::Subheading))
-        .label(
-            Label::themed(
-                "definition_count",
-                format!("Definitions · {}", app.fixture.defs.len()),
-            )
-            .tone(LabelTone::Caption),
+    let number = if app.document.has_defs() {
+        app.fixture.defs.len()
+    } else {
+        0
+    };
+    let mut panel = Column::nested("map_explorer")
+        .spacing(0, 4)
+        .row(
+            Row::new("explorer_header")
+                .align(Align::Center)
+                .spacing(0, 4)
+                .label(Label::themed("explorer_title", "MAP EXPLORER").tone(LabelTone::Subheading))
+                .width(Width::flex(1))
+                .label(Label::themed("map_count", number.to_string()).tone(LabelTone::Caption))
+                .width(Width::Fixed(26)),
         )
-        .separator(Separator::new("explorer_rule"))
-        .column(definitions)
-        .column(Column::sidebar(
-            "explorer_links",
-            "Definition tools",
-            app.active_tab.key(),
-            [
-                tool("config", "Config & Definitions"),
-                tool("maps", "Calibration Maps"),
-            ],
-        ))
+        .row(
+            Row::new("explorer_query").text_input(
+                TextInput::new("query", "Search maps", &app.find_map)
+                    .placeholder("Name, folder, 0x…")
+                    .disabled(number == 0),
+            ),
+        );
+    if number == 0 {
+        let note = if app.document.has_rom() {
+            "No definitions loaded for this ROM."
+        } else {
+            "Open a ROM to inspect its definitions."
+        };
+        return panel.separator(Separator::new("map_divider")).label(
+            Label::themed("empty_explorer", note)
+                .tone(LabelTone::Muted)
+                .wrap(),
+        );
+    }
+    let mut filter = Overlay::dropdown(
+        "filters",
+        app.category_filter
+            .map_or("Filters", |i| app.fixture.defs[i].category.as_str()),
+    )
+    .option(command(Action::Category(None), "All definitions"));
+    for (idx, def) in app.fixture.defs.iter().enumerate() {
+        filter = filter.option(command(Action::Category(Some(idx)), &def.category));
+    }
+    panel = panel.row(
+        Row::new("definition_filter")
+            .spacing(0, 4)
+            .overlay(filter)
+            .width(Width::Fixed(100))
+            .label(Label::themed("source_kind", "Defs").tone(LabelTone::Caption))
+            .width(Width::Fixed(42))
+            .label(Label::themed("read_only_filter", "Read-only").tone(LabelTone::Caption)),
+    );
+    let mut visible = 0;
+    for (idx, def) in app.fixture.defs.iter().enumerate() {
+        if !app.definition_matches(idx) {
+            continue;
+        }
+        visible += 1;
+        let expanded = app.collapsed_maps & (1 << idx) == 0;
+        panel = panel.column(
+            Column::nested("explorer_group")
+                .keyed(idx as u64 + 1)
+                .spacing(0, 1)
+                .collapsible(
+                    tool("group", &def.category).icon(if expanded {
+                        IconKind::ChevronDown
+                    } else {
+                        IconKind::ChevronRight
+                    }),
+                    expanded,
+                    || {
+                        Column::sidebar(
+                            "map_entries",
+                            "Maps",
+                            if app.selected_map == idx { "map" } else { "" },
+                            [tool("map", &def.name).align(lutara::TextAlign::Start)],
+                        )
+                        .label(
+                            Label::themed(
+                                "address",
+                                format!(
+                                    "      0x{:04X}  ·  {}×{}",
+                                    def.address, def.rows, def.cols
+                                ),
+                            )
+                            .tone(LabelTone::Caption),
+                        )
+                    },
+                ),
+        );
+    }
+    if visible == 0 {
+        panel = panel
+            .label(Label::themed("no_results", "No matching definitions").tone(LabelTone::Muted));
+    }
+    panel
 }
 
 fn inspector(app: &PilotApp) -> Column {
@@ -351,8 +601,18 @@ fn status(app: &PilotApp) -> Row {
                 .font_size(11),
         )
         .width(Width::Content)
-        .label(Label::themed("document", "Synthetic ROM").tone(LabelTone::Caption))
-        .width(Width::Content)
+        .label(
+            Label::themed(
+                "document",
+                if app.document.has_rom() {
+                    "Synthetic ROM"
+                } else {
+                    "No ROM"
+                },
+            )
+            .tone(LabelTone::Caption),
+        )
+        .width(Width::Fixed(94))
         .label(Label::themed("view", app.active_tab.title()).tone(LabelTone::Caption))
         .width(Width::flex(1))
         .label(

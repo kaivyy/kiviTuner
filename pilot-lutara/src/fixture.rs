@@ -450,8 +450,6 @@ impl HexSource for PilotRomHexSource {
         };
         if self.modified_offsets.contains(&addr) {
             HexHighlight::Modified
-        } else if (0x0400..0x0C00).contains(&addr) {
-            HexHighlight::Accent
         } else {
             HexHighlight::None
         }

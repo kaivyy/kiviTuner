@@ -1,7 +1,7 @@
 use std::io;
 
 use lutara::prelude::*;
-use lutara::{DataGrid, HexPane, HexSelection, HexStyle, HexView, Scene, TextEngine, Theme};
+use lutara::{Scene, TextEngine, TextStyle, Theme};
 
 use crate::app::{PilotApp, PilotTab};
 use crate::fixture::{short_sha, ROM_LEN};
@@ -9,48 +9,46 @@ use crate::fixture::{short_sha, ROM_LEN};
 pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
     let theme = app.active_theme();
     let body = match app.active_tab {
+        PilotTab::Overview if !app.document.has_rom() => Column::nested("empty_workspace")
+            .height(height)
+            .align(Align::Center)
+            .justify(Justify::Center)
+            .spacing(12, 7)
+            .label(
+                Label::themed("empty_title", "No ROM opened")
+                    .tone(LabelTone::Subheading)
+                    .align(lutara::TextAlign::Center),
+            )
+            .label(
+                Label::themed(
+                    "empty_note",
+                    "Inspect calibration and ROM bytes using the sample.",
+                )
+                .tone(LabelTone::Muted)
+                .align(lutara::TextAlign::Center),
+            )
+            .row(
+                Row::toolbar("empty_actions", "Synthetic document")
+                    .justify(Justify::Center)
+                    .button(Button::themed(
+                        "load_sample",
+                        "Open sample ROM + definitions",
+                    ))
+                    .width(Width::Content)
+                    .button(crate::theme::tool("load_rom", "ROM only"))
+                    .width(Width::Fixed(90)),
+            ),
         PilotTab::Overview => overview(app),
+        PilotTab::Config if !app.document.has_defs() => Column::nested("no_definitions")
+            .spacing(12, 4)
+            .label(Label::themed(
+                "no_definition_data",
+                "No definitions loaded for this ROM",
+            )),
         PilotTab::Config => definitions(app),
-        PilotTab::Maps => {
-            let mut grid = DataGrid::new("maps", "Calibration map cells", app.grid_source.clone())
-                .height(height)
-                .row_height(22)
-                .header_height(26)
-                .frozen(0, 1);
-            if let Some(state) = &app.grid_state {
-                grid = grid
-                    .scroll(state.scroll.0, state.scroll.1)
-                    .selection(state.focused_cell, state.selection.clone());
-            }
-            Column::nested("map_table").data_grid(grid)
-        }
-        PilotTab::Hex => {
-            let show_ascii = width >= 620;
-            let mut hex = HexView::new("rom_hex", "ROM Hex Inspector", app.hex_source.clone())
-                .height(height)
-                .row_height(20)
-                .bytes_per_row(16)
-                .scroll_row(0x40)
-                .caret(0x0400)
-                .editable(false)
-                .style(HexStyle::new().compact())
-                .show_ascii(show_ascii);
-            if let Some(state) = app.hex_state {
-                hex = hex
-                    .scroll_row(state.visible_range.0 / 16)
-                    .caret(state.caret_offset)
-                    .pane(if show_ascii { state.pane } else { HexPane::Hex });
-                if let Some((lo, hi)) = state.selection {
-                    let selection = if state.caret_offset == lo {
-                        HexSelection::range(hi, lo)
-                    } else {
-                        HexSelection::range(lo, hi)
-                    };
-                    hex = hex.selection(selection);
-                }
-            }
-            Column::nested("hex_table").hex_view(hex)
-        }
+        PilotTab::Maps => crate::matrix::view(app, width, height),
+        PilotTab::Hex => crate::hex_tools::view(app, width, height),
+        PilotTab::Waveform => crate::waveform::view(app, width, height),
         PilotTab::Telemetry => telemetry(app, width, height),
         PilotTab::Safety => details(
             "session_safety",
@@ -99,7 +97,11 @@ pub fn details<const N: usize>(
 fn overview(app: &PilotApp) -> Column {
     let f = &app.fixture;
     let size = format!("{} KiB", ROM_LEN / 1024);
-    let cells = format!("{} definitions / {} cells", f.defs.len(), f.entries.len());
+    let cells = if app.document.has_defs() {
+        format!("{} definitions / {} cells", f.defs.len(), f.entries.len())
+    } else {
+        "No definitions loaded".to_owned()
+    };
     let changes = format!("{} fixture bytes differ", f.modified_byte_count);
     let replay = format!("{} addresses sampled", f.telemetry.replay_hits);
     let crc = format!("0x{:08X} / 0x{:08X}", f.original_crc32, f.modified_crc32);
@@ -186,10 +188,10 @@ fn telemetry(app: &PilotApp, width: u16, height: u16) -> Column {
     .cols(&t.afterglow_cols)
     .values(t.afterglow_matrix.clone())
     .color_scale(&[
-        Color::rgb(24, 30, 44),
-        Color::rgb(14, 116, 144),
-        Color::rgb(52, 211, 153),
-        Color::rgb(251, 191, 36),
+        theme.colors.surface_elevated,
+        theme.colors.accent,
+        theme.colors.success,
+        theme.colors.warning,
     ])
     .cell_radius(4)
     .cell_gap(3)
@@ -211,5 +213,20 @@ pub fn render_scene(
     let mut scene = Scene::default();
     scene.rect(bounds, bounds, theme.colors.background);
     text.append_ui(&mut scene, ui)?;
+    if let Some(frame) = ui.semantics().find(|node| node.id.key() == "cursor_info") {
+        if let Some(hex) = ui.semantics().find_map(|node| node.hex) {
+            let selection = hex.selection.map_or_else(
+                || "No range selected".into(),
+                |(lo, hi)| format!("Selection 0x{lo:04X}–0x{hi:04X}  ·  {} bytes", hi - lo + 1),
+            );
+            text.append_text(
+                &mut scene,
+                &format!("Cursor 0x{:04X}  ·  {selection}", hex.caret_offset),
+                TextStyle::new(11, theme.colors.muted),
+                frame.layout_bounds,
+                frame.bounds,
+            )?;
+        }
+    }
     Ok(scene)
 }

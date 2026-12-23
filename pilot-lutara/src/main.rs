@@ -1,3 +1,5 @@
+#![forbid(unsafe_code)]
+
 use std::cell::RefCell;
 use std::fs;
 use std::io;
@@ -7,10 +9,13 @@ use lutara::{run_responsive_cpu_window, TextEngine, Ui};
 
 mod app;
 mod fixture;
+mod hex_tools;
+mod matrix;
 mod qualify;
 mod shell;
 mod theme;
 mod views;
+mod waveform;
 
 use app::{PilotApp, WINDOW_HEIGHT, WINDOW_WIDTH};
 use views::render_scene;
@@ -44,7 +49,9 @@ fn main() -> io::Result<()> {
         return qualify::dump_all_views_ppm(std::path::Path::new(dir), &args);
     }
 
-    let app = RefCell::new(PilotApp::new());
+    let mut pilot = PilotApp::new();
+    pilot.document = app::Document::Empty;
+    let app = RefCell::new(pilot);
     let mut ui = Ui::default();
     app.borrow().set_view(&mut ui);
     let mut text = build_text_engine()?;
