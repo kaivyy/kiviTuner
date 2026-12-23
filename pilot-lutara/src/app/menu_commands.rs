@@ -80,7 +80,7 @@ impl PilotApp {
         self.open_menu = None;
         if let Some(rest) = key.strip_prefix("cmd_map_") {
             if let Ok(idx) = rest.parse::<usize>() {
-                if idx < self.fixture.defs.len() && self.document.has_defs() {
+                if idx < self.session.defs.len() && self.document.has_defs() {
                     self.selected_map = idx;
                     self.force_scalar_grid = false;
                     self.active_modal = None;
@@ -324,7 +324,7 @@ impl PilotApp {
             _ => {
                 if let Some(rest) = key.strip_prefix("cat_") {
                     if let Ok(idx) = rest.parse::<usize>() {
-                        if idx < self.fixture.defs.len() {
+                        if idx < self.session.defs.len() {
                             self.category_filter = Some(idx);
                             return true;
                         }

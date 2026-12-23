@@ -7,6 +7,7 @@ mod autotune;
 mod bindiff;
 mod catalogue;
 mod chrome;
+mod file_dialog;
 mod flash;
 mod guide;
 mod map_props;
@@ -77,8 +78,8 @@ fn render_modal_with_ctx(
         ModalKind::HowToUse => guide::how_to_use(app, ctx, k),
         ModalKind::About => about::about_modal(app, ctx, k),
         ModalKind::Updater => updater::updater_modal(app, ctx, k),
-        ModalKind::SmartOpen => about::smart_open(app, ctx, k),
-        ModalKind::ExportChecksum => about::export_guard(app, ctx, k),
+        ModalKind::SmartOpen => file_dialog::smart_open_modal(app, ctx, k),
+        ModalKind::ExportChecksum => file_dialog::save_as_modal(app, ctx, k),
         ModalKind::SessionScope => about::session_scope(app, ctx, k),
         ModalKind::UnsavedChanges => about::unsaved_changes(app, ctx, k),
     }

@@ -306,7 +306,7 @@ fn overview(app: &PilotApp, k: KiviTokens) -> Column {
 
 fn definitions(app: &PilotApp, k: KiviTokens) -> Column {
     let mut rows = Column::nested("definitions").spacing(6, 5);
-    for (index, def) in app.fixture.defs.iter().enumerate() {
+    for (index, def) in app.session.defs.iter().take(64).enumerate() {
         rows = rows.row(
             Row::new("def_row")
                 .align(Align::Center)

@@ -13,6 +13,8 @@ impl PilotApp {
             }
             let field = match (id.scope(), id.key()) {
                 ("explorer_query", "query") => &mut self.find_map,
+                ("file_open_bar", "file_path") => &mut self.file_path_input,
+                ("save_as_bar", "save_path") => &mut self.save_path_input,
                 ("hex_nav", "offset") => &mut self.hex_tools.input,
                 ("hex_nav", "pattern") => &mut self.hex_tools.needle,
                 ("palette_search", "query") => &mut self.palette_query,
@@ -115,7 +117,7 @@ impl PilotApp {
                     };
                     true
                 } else {
-                    false
+                    self.handle_file_action(scope, key, id.item())
                 }
             }
             "flyout" | "filter_pop" | "cmd_palette_list" => self.handle_menu_command(key),
@@ -256,11 +258,14 @@ impl PilotApp {
                     true
                 }
                 "expand_all" => {
-                    self.collapsed_categories = 0;
+                    self.collapsed_categories.clear();
+                    self.explorer_scroll = 0;
                     true
                 }
                 "collapse_all" => {
-                    self.collapsed_categories = u32::MAX;
+                    let cats = self.unique_categories();
+                    self.collapsed_categories = cats.into_iter().map(|(_, n, _)| n).collect();
+                    self.explorer_scroll = 0;
                     true
                 }
                 "dim_all" => {
@@ -286,10 +291,18 @@ impl PilotApp {
                     .item()
                     .and_then(|item| usize::try_from(item.checked_sub(1)?).ok())
                 {
-                    if key == "cat_toggle" && idx < 32 {
-                        self.collapsed_categories ^= 1 << idx;
-                        true
-                    } else if key == "map" && idx < self.fixture.defs.len() {
+                    if key == "cat_toggle" {
+                        let cats = self.unique_categories();
+                        if let Some((_, name, _)) = cats.get(idx) {
+                            if !self.collapsed_categories.remove(name) {
+                                self.collapsed_categories.insert(name.clone());
+                            }
+                            self.explorer_scroll = 0;
+                            true
+                        } else {
+                            false
+                        }
+                    } else if key == "map" && idx < self.session.defs.len() {
                         if self.selected_map != idx {
                             self.selected_map = idx;
                             self.matrix_focused_cell = (0, 0);
@@ -347,7 +360,10 @@ impl PilotApp {
                     self.active_modal = Some(ModalKind::Workbench);
                     true
                 }
-                _ => self.handle_edit_action(scope, key, id.item(), ui),
+                _ => {
+                    self.handle_file_action(scope, key, id.item())
+                        || self.handle_edit_action(scope, key, id.item(), ui)
+                }
             },
             "surface_hud" | "surface_cam_pop" | "surface_opt_pop" | "op_modes" | "op_ov"
             | "op_pal1" | "op_pal2" | "op_z" | "surface_zoom" => {
@@ -543,8 +559,10 @@ impl PilotApp {
                     true
                 }
                 "view_hex" => {
-                    let addr = self.fixture.defs[self.selected_map].address;
-                    self.jump_hex(addr);
+                    if let Some(d) = self.session.defs.get(self.selected_map) {
+                        let addr = d.address;
+                        self.jump_hex(addr);
+                    }
                     true
                 }
                 "diff_modal" => {
@@ -916,7 +934,10 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            _ => self.handle_edit_action(scope, key, id.item(), ui),
+            _ => {
+                self.handle_file_action(scope, key, id.item())
+                    || self.handle_edit_action(scope, key, id.item(), ui)
+            }
         };
 
         if handled {

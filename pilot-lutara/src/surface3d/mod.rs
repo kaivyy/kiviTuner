@@ -294,7 +294,7 @@ fn options_popover(cam: &Surface3DState, app: &PilotApp, k: KiviTokens) -> Card 
 
 pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let k = app.tokens();
-    let def = &app.fixture.defs[app.selected_map];
+    let def = &app.session.defs[app.selected_map];
     let cam = app.surface_3d.clone();
     let palette = app.palette;
     let grid = extract_3d_grid(&app.session, app.selected_map, app.matrix_compare);

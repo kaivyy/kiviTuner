@@ -5,7 +5,11 @@ use crate::app::PilotApp;
 use crate::theme::{bordered_card, modal_surface, mono, sans, KiviTokens};
 
 pub(super) fn map_properties(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
-    let def = &app.fixture.defs[app.selected_map];
+    let def = app
+        .session
+        .defs
+        .get(app.selected_map)
+        .unwrap_or(&app.fixture.defs[0]);
     let field = |id: u64, lbl: &'static str, val: String, is_mono: bool| {
         Column::nested("mp_f")
             .keyed(id)

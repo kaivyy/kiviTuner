@@ -7,8 +7,8 @@ use lutara::{
 use crate::app::{DimFilter, PilotApp};
 use crate::icons;
 use crate::theme::{
-    bordered_card, input_surface, mono, panel, sans, sans_bold, segmented_btn, KiviTokens,
-    PANEL_TITLE_HEIGHT,
+    action_btn, bordered_card, input_surface, mono, panel, sans, sans_bold, segmented_btn,
+    KiviTokens, PANEL_TITLE_HEIGHT,
 };
 
 fn explorer_icon_btn(
@@ -75,7 +75,7 @@ fn verified_dot(color: Color) -> Custom {
 
 pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
     let total_defs = if app.document.has_defs() {
-        app.fixture.defs.len()
+        app.session.defs.len()
     } else {
         0
     };
@@ -278,6 +278,14 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
             6,
         ));
     } else {
+        let ver_text = if let Some(ref rep) = app.session.xdf_report {
+            format!(
+                "Valid {}/{} ({} RO)",
+                rep.valid_count, rep.total_parsed, rep.rejected_count
+            )
+        } else {
+            format!("Verified ({total_defs}/{total_defs})")
+        };
         body = body.card(bordered_card(
             "Verified",
             Column::nested("exp_vw").row(
@@ -288,10 +296,7 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                         Icon::from_source("ev_i", "Verified", icons::shield_check(13)).color(k.ok),
                     )
                     .width(Width::Fixed(14))
-                    .label(
-                        Label::themed("ev_t", format!("Verified ({total_defs}/{total_defs})"))
-                            .text_style(sans_bold(10, k.ok)),
-                    )
+                    .label(Label::themed("ev_t", ver_text).text_style(sans_bold(10, k.ok)))
                     .width(Width::flex(1))
                     .button(banner_action_btn("reverify_ro", "Re-verify", k))
                     .width(Width::Content)
@@ -305,153 +310,188 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
         ));
 
         let cats = app.unique_categories();
-        let mut total_shown = 0usize;
+        let cat_filter = app
+            .category_filter
+            .and_then(|i| cats.get(i))
+            .map(|(_, name, _)| name.as_str());
+        let rows = app.session.def_index.build_visible_rows_ref(
+            &app.session.defs,
+            &app.find_map,
+            cat_filter,
+            app.dim_filter,
+            &app.collapsed_categories,
+        );
+        let total_rows = rows.len();
+        let win = crate::app::EXPLORER_WINDOW_ROWS;
+        let max_scroll = total_rows.saturating_sub(win);
+        let start = app.explorer_scroll.min(max_scroll);
+        let end = (start + win).min(total_rows);
         let mut tree = Column::nested("exp_tree").spacing(2, 2);
-        for (cat_idx, (_first_def_idx, cat_label, _count)) in cats.iter().enumerate() {
-            let matching: Vec<usize> = app
-                .fixture
-                .defs
-                .iter()
-                .enumerate()
-                .filter(|(i, d)| d.category == *cat_label && app.definition_matches(*i))
-                .map(|(i, _)| i)
-                .collect();
-            if matching.is_empty() {
-                continue;
-            }
-            total_shown += matching.len();
-            let collapsed = (app.collapsed_categories & (1 << cat_idx)) != 0;
-            let folder_icon = if collapsed {
-                icons::folder(14)
-            } else {
-                icons::folder_open(14)
-            };
-            let folder_color = if collapsed { k.warn } else { k.accent };
-            let chev_icon = if collapsed {
-                icons::chevron_right(12)
-            } else {
-                icons::chevron_down(12)
-            };
 
+        if total_rows > win {
             tree = tree.row(
-                Row::new("explorer_group")
-                    .keyed(cat_idx as u64 + 1)
+                Row::new("exp_pager")
                     .align(Align::Center)
-                    .spacing(0, 4)
-                    .icon(Icon::from_source("cg_c", "", chev_icon).color(k.muted))
-                    .width(Width::Fixed(12))
-                    .icon(Icon::from_source("cg_f", "", folder_icon).color(folder_color))
-                    .width(Width::Fixed(15))
-                    .button(
-                        Button::themed("cat_toggle", *cat_label)
-                            .variant(ButtonVariant::Ghost)
-                            .size(ButtonSize::Compact)
-                            .align(TextAlign::Start)
-                            .text_style(sans_bold(11, k.ink))
-                            .style(ButtonStyle {
-                                fill: Some(k.surface),
-                                foreground: Some(k.ink),
-                                hover_fill: Some(k.elevated),
-                                hover_foreground: Some(k.ink),
-                                border_width: Some(0),
-                                radius: Some(4),
-                                padding: Some((2, 3)),
-                                ..ButtonStyle::default()
-                            }),
+                    .spacing(4, 4)
+                    .button(action_btn("exp_prev", "Prev", false, start == 0, k))
+                    .width(Width::Content)
+                    .label(
+                        Label::themed("exp_rng", format!("{}-{}/{}", start + 1, end, total_rows))
+                            .text_style(mono(9, k.muted)),
                     )
                     .width(Width::flex(1))
-                    .label(
-                        Label::themed("cg_n", format!("{}", matching.len()))
-                            .text_style(mono(10, k.muted)),
-                    )
+                    .button(action_btn("exp_next", "Next", false, end >= total_rows, k))
                     .width(Width::Content),
             );
-
-            if !collapsed {
-                for def_idx in matching {
-                    let def = &app.session.defs[def_idx];
-                    let selected = app.selected_map == def_idx;
-                    let dirty_cells = app.session.map_changed_cell_count(def_idx);
-                    let is_scalar = def.kind == MapKind::Flag || (def.rows == 1 && def.cols == 1);
-                    let dims_label = if dirty_cells > 0 {
-                        format!("*{dirty_cells} {}x{}", def.rows, def.cols)
-                    } else {
-                        format!("{}x{}", def.rows, def.cols)
-                    };
-                    let row_bg = if selected { k.accent_tint } else { k.surface };
-                    let row_fg = if selected { k.accent } else { k.secondary };
-
-                    let mut entry = Row::new("map_entries")
-                        .keyed(def_idx as u64 + 1)
-                        .align(Align::Center)
-                        .spacing(0, 3)
-                        .label(Label::themed("me_ind", ""))
-                        .width(Width::Fixed(12));
-
-                    if dirty_cells > 0 {
-                        entry = entry.custom(verified_dot(k.warn)).width(Width::Fixed(8));
-                    } else if !is_scalar {
-                        entry = entry.custom(verified_dot(k.ok)).width(Width::Fixed(8));
-                    } else {
-                        entry = entry
-                            .label(Label::themed("me_ds", ""))
-                            .width(Width::Fixed(8));
-                    }
-
-                    if def.read_only {
-                        entry = entry
-                            .icon(
-                                Icon::from_source("me_lk", "Read-only", icons::lock(11))
-                                    .color(k.warn),
-                            )
-                            .width(Width::Fixed(12));
-                    } else {
-                        entry = entry
-                            .label(Label::themed("me_rw", ""))
-                            .width(Width::Fixed(4));
-                    }
-                    entry = entry
-                        .button(
-                            Button::themed("map", def.name.clone())
-                                .variant(ButtonVariant::Ghost)
-                                .size(ButtonSize::Compact)
-                                .align(TextAlign::Start)
-                                .text_style(if selected {
-                                    sans_bold(11, k.accent)
-                                } else {
-                                    sans(11, k.secondary)
-                                })
-                                .style(ButtonStyle {
-                                    fill: Some(row_bg),
-                                    foreground: Some(row_fg),
-                                    hover_fill: Some(if selected {
-                                        k.accent_tint
-                                    } else {
-                                        k.elevated
-                                    }),
-                                    hover_foreground: Some(if selected { k.accent } else { k.ink }),
-                                    border_width: Some(0),
-                                    radius: Some(4),
-                                    padding: Some((4, 3)),
-                                    ..ButtonStyle::default()
-                                }),
-                        )
-                        .width(Width::flex(1))
-                        .label(
-                            Label::themed("me_dim", dims_label)
-                                .text_style(mono(10, if selected { k.accent } else { k.muted })),
-                        )
-                        .width(Width::Content);
-
-                    tree = tree.row(entry);
-                }
-            }
         }
-        if total_shown == 0 {
+
+        if total_rows == 0 {
             tree = tree.label(
                 Label::themed("exp_none", "No maps match current search or filter.")
                     .text_style(sans(10, k.muted)),
             );
+        } else {
+            for row in &rows[start..end] {
+                match row {
+                    crate::search_index::ExplorerRow::Group {
+                        category,
+                        count,
+                        collapsed,
+                    } => {
+                        let cat_idx = cats.iter().position(|(_, n, _)| n == category).unwrap_or(0);
+                        let folder_icon = if *collapsed {
+                            icons::folder(14)
+                        } else {
+                            icons::folder_open(14)
+                        };
+                        let folder_color = if *collapsed { k.warn } else { k.accent };
+                        let chev_icon = if *collapsed {
+                            icons::chevron_right(12)
+                        } else {
+                            icons::chevron_down(12)
+                        };
+                        tree = tree.row(
+                            Row::new("explorer_group")
+                                .keyed(cat_idx as u64 + 1)
+                                .align(Align::Center)
+                                .spacing(0, 4)
+                                .icon(Icon::from_source("cg_c", "", chev_icon).color(k.muted))
+                                .width(Width::Fixed(12))
+                                .icon(
+                                    Icon::from_source("cg_f", "", folder_icon).color(folder_color),
+                                )
+                                .width(Width::Fixed(15))
+                                .button(
+                                    Button::themed("cat_toggle", category.clone())
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Compact)
+                                        .align(TextAlign::Start)
+                                        .text_style(sans_bold(11, k.ink))
+                                        .style(ButtonStyle {
+                                            fill: Some(k.surface),
+                                            foreground: Some(k.ink),
+                                            hover_fill: Some(k.elevated),
+                                            hover_foreground: Some(k.ink),
+                                            border_width: Some(0),
+                                            radius: Some(4),
+                                            padding: Some((2, 3)),
+                                            ..ButtonStyle::default()
+                                        }),
+                                )
+                                .width(Width::flex(1))
+                                .label(
+                                    Label::themed("cg_n", format!("{count}"))
+                                        .text_style(mono(10, k.muted)),
+                                )
+                                .width(Width::Content),
+                        );
+                    }
+                    crate::search_index::ExplorerRow::Map(def_idx) => {
+                        let def_idx = *def_idx;
+                        let def = &app.session.defs[def_idx];
+                        let selected = app.selected_map == def_idx;
+                        let dirty_cells = app.session.map_changed_cell_count(def_idx);
+                        let is_scalar =
+                            def.kind == MapKind::Flag || (def.rows == 1 && def.cols == 1);
+                        let dims_label = if dirty_cells > 0 {
+                            format!("*{dirty_cells} {}x{}", def.rows, def.cols)
+                        } else {
+                            format!("{}x{}", def.rows, def.cols)
+                        };
+                        let row_bg = if selected { k.accent_tint } else { k.surface };
+                        let row_fg = if selected { k.accent } else { k.secondary };
+
+                        let mut entry = Row::new("map_entries")
+                            .keyed(def_idx as u64 + 1)
+                            .align(Align::Center)
+                            .spacing(0, 3)
+                            .label(Label::themed("me_ind", ""))
+                            .width(Width::Fixed(12));
+
+                        if dirty_cells > 0 {
+                            entry = entry.custom(verified_dot(k.warn)).width(Width::Fixed(8));
+                        } else if !is_scalar {
+                            entry = entry.custom(verified_dot(k.ok)).width(Width::Fixed(8));
+                        } else {
+                            entry = entry
+                                .label(Label::themed("me_ds", ""))
+                                .width(Width::Fixed(8));
+                        }
+
+                        if def.read_only {
+                            entry = entry
+                                .icon(
+                                    Icon::from_source("me_lk", "Read-only", icons::lock(11))
+                                        .color(k.warn),
+                                )
+                                .width(Width::Fixed(12));
+                        } else {
+                            entry = entry
+                                .label(Label::themed("me_rw", ""))
+                                .width(Width::Fixed(4));
+                        }
+                        entry =
+                            entry
+                                .button(
+                                    Button::themed("map", def.name.clone())
+                                        .variant(ButtonVariant::Ghost)
+                                        .size(ButtonSize::Compact)
+                                        .align(TextAlign::Start)
+                                        .text_style(if selected {
+                                            sans_bold(11, k.accent)
+                                        } else {
+                                            sans(11, k.secondary)
+                                        })
+                                        .style(ButtonStyle {
+                                            fill: Some(row_bg),
+                                            foreground: Some(row_fg),
+                                            hover_fill: Some(if selected {
+                                                k.accent_tint
+                                            } else {
+                                                k.elevated
+                                            }),
+                                            hover_foreground: Some(if selected {
+                                                k.accent
+                                            } else {
+                                                k.ink
+                                            }),
+                                            border_width: Some(0),
+                                            radius: Some(4),
+                                            padding: Some((4, 3)),
+                                            ..ButtonStyle::default()
+                                        }),
+                                )
+                                .width(Width::flex(1))
+                                .label(Label::themed("me_dim", dims_label).text_style(mono(
+                                    10,
+                                    if selected { k.accent } else { k.muted },
+                                )))
+                                .width(Width::Content);
+
+                        tree = tree.row(entry);
+                    }
+                }
+            }
         }
         body = body.column(tree);
     }

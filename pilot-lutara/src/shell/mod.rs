@@ -11,6 +11,7 @@ use crate::theme::{
 mod chrome;
 mod explorer;
 mod menus;
+mod rom_strip;
 pub(crate) mod window_controls;
 
 #[cfg(test)]
@@ -119,7 +120,7 @@ pub fn view(app: &PilotApp) -> Column {
         .height(vh)
         .spacing(0, 0)
         .card(chrome::menu_bar(app, vw, k))
-        .card(chrome::rom_strip(app, vw, k))
+        .card(rom_strip::rom_strip(app, vw, k))
         .card(chrome::tab_bar(app, vw, k))
         .separator(Separator::new("sep_tab"))
         .row(workbench_row);

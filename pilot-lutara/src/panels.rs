@@ -226,9 +226,27 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .spacing(0, 6)
                     .card(badge_chip(
                         "ic_badge",
-                        if crc_match { "CLEAN" } else { "DIRTY" },
-                        if crc_match { k.ok_tint } else { k.warn_tint },
-                        if crc_match { k.ok } else { k.warn },
+                        if s.checksums_dirty() {
+                            "PENDING"
+                        } else if crc_match {
+                            "CLEAN"
+                        } else {
+                            "DIRTY"
+                        },
+                        if s.checksums_dirty() {
+                            k.accent_tint
+                        } else if crc_match {
+                            k.ok_tint
+                        } else {
+                            k.warn_tint
+                        },
+                        if s.checksums_dirty() {
+                            k.accent
+                        } else if crc_match {
+                            k.ok
+                        } else {
+                            k.warn
+                        },
                     ))
                     .width(Width::Content)
                     .label(
@@ -244,9 +262,23 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     )
                     .width(Width::flex(1)),
             )
-            .label(
-                Label::themed("ic_note", "Offline check; ECU writes blocked.")
-                    .text_style(sans(10, k.muted)),
+            .row(
+                Row::new("inspector_csum")
+                    .align(Align::Center)
+                    .spacing(0, 6)
+                    .label(
+                        Label::themed("ic_note", "Offline check; ECU writes blocked.")
+                            .text_style(sans(10, k.muted)),
+                    )
+                    .width(Width::flex(1))
+                    .button(action_btn(
+                        "verify_crc",
+                        "Verify",
+                        false,
+                        !s.checksums_dirty(),
+                        k,
+                    ))
+                    .width(Width::Content),
             ),
         k.bg,
         k.border,

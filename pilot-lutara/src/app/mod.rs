@@ -1,8 +1,11 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use lutara::{GridSemantic, HexSemantic, Rect, RgbaImage, SemanticTreeNode, Theme, Ui};
 
 use crate::document::DocumentSession;
+use crate::file_workflow::{AsyncFileLoader, BrowserEntry};
 use crate::fixture::{PilotFixture, PilotMapGridSource, PilotRomHexSource};
 use crate::hex_tools::HexTools;
 use crate::theme::{self, HeatmapPalette, KiviTokens};
@@ -14,11 +17,13 @@ use crate::{
 
 mod actions;
 mod edit_actions;
+mod file_actions;
 mod menu_commands;
 mod pointer;
 mod state;
 mod toolkit_math;
 
+pub use file_actions::EXPLORER_WINDOW_ROWS;
 pub use state::*;
 
 pub struct PilotApp {
@@ -29,7 +34,8 @@ pub struct PilotApp {
     pub split_tab: Option<PilotTab>,
     pub document: Document,
     pub selected_map: usize,
-    pub collapsed_categories: u32,
+    pub collapsed_categories: HashSet<String>,
+    pub explorer_scroll: usize,
     pub find_map: String,
     pub explorer_advanced: bool,
     pub dim_filter: DimFilter,
@@ -62,6 +68,16 @@ pub struct PilotApp {
     pub pending_discard: Option<PendingDocumentAction>,
     pub diff_source: DiffSourceMode,
     pub session: DocumentSession,
+    pub other_docs: Vec<DocumentSession>,
+    pub next_doc_id: u64,
+    pub recent_files: Vec<PathBuf>,
+    pub file_loader: AsyncFileLoader,
+    pub file_browser_dir: PathBuf,
+    pub file_browser_entries: Vec<BrowserEntry>,
+    pub file_path_input: String,
+    pub save_path_input: String,
+    pub save_overwrite: bool,
+    pub file_feedback: Option<EditFeedback>,
     synced_revision: u64,
     pub matrix_focused_cell: (usize, usize),
     pub matrix_selection: Option<kivi_defs::map_ops::CellSelection>,
@@ -149,7 +165,8 @@ impl PilotApp {
             split_tab: None,
             document: Document::Defined,
             selected_map: 0,
-            collapsed_categories: 0,
+            collapsed_categories: HashSet::new(),
+            explorer_scroll: 0,
             find_map: String::new(),
             explorer_advanced: false,
             dim_filter: DimFilter::All,
@@ -194,6 +211,19 @@ impl PilotApp {
             scalar_feedback: None,
             last_grid_click: None,
             session,
+            other_docs: Vec::new(),
+            next_doc_id: 2,
+            recent_files: Vec::new(),
+            file_loader: AsyncFileLoader::default(),
+            file_browser_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
+            file_browser_entries: Vec::new(),
+            file_path_input: String::new(),
+            save_path_input: std::env::temp_dir()
+                .join("kivituner-offline-modified.bin")
+                .display()
+                .to_string(),
+            save_overwrite: false,
+            file_feedback: None,
             palette_query: String::new(),
             scanner_tab: ScannerTab::Heuristics,
             scanner_sensitivity: 1,
@@ -294,11 +324,17 @@ impl PilotApp {
         )
     }
 
+    #[allow(dead_code)]
     pub fn definition_matches(&self, index: usize) -> bool {
-        let def = &self.fixture.defs[index];
-        let cat_ok = self
-            .category_filter
-            .is_none_or(|c| self.fixture.defs[c].category == def.category);
+        let Some(def) = self.session.defs.get(index) else {
+            return false;
+        };
+        let cat_ok = self.category_filter.is_none_or(|c| {
+            self.session
+                .defs
+                .get(c)
+                .is_some_and(|cd| cd.category == def.category)
+        });
         let dim_ok = match self.dim_filter {
             DimFilter::All => true,
             DimFilter::D2 => def.rows > 1 && def.cols > 1,
@@ -331,16 +367,13 @@ impl PilotApp {
         cat_ok && dim_ok && q_ok
     }
 
-    pub fn unique_categories(&self) -> Vec<(usize, &'static str, usize)> {
-        let mut out: Vec<(usize, &'static str, usize)> = Vec::new();
-        for (idx, def) in self.fixture.defs.iter().enumerate() {
-            let label = match def.category.as_str() {
-                "Boost" => "Boost",
-                "Fuel" => "Fuel",
-                "Ignition" => "Ignition",
-                "Torque" => "Torque",
-                "Limiters & Flags" => "Limiters & Flags",
-                _ => "Other",
+    pub fn unique_categories(&self) -> Vec<(usize, String, usize)> {
+        let mut out: Vec<(usize, String, usize)> = Vec::new();
+        for (idx, def) in self.session.defs.iter().enumerate() {
+            let label = if def.category.trim().is_empty() {
+                "Uncategorized".to_owned()
+            } else {
+                def.category.clone()
             };
             if let Some(entry) = out.iter_mut().find(|e| e.1 == label) {
                 entry.2 += 1;
@@ -348,7 +381,7 @@ impl PilotApp {
                 out.push((idx, label, 1));
             }
         }
-        out.sort_by_key(|e| e.1);
+        out.sort_by(|a, b| a.1.cmp(&b.1));
         out
     }
 
@@ -419,7 +452,8 @@ impl PilotApp {
             }
         }
         self.selected_map = 0;
-        self.collapsed_categories = 0;
+        self.collapsed_categories.clear();
+        self.explorer_scroll = 0;
         self.find_map.clear();
         self.category_filter = None;
         self.dim_filter = DimFilter::All;

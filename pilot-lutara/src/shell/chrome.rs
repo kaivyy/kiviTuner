@@ -5,8 +5,8 @@ use crate::app::{MenuGroup, PilotApp, PilotTab, WindowControlsStyle, WorkspaceMo
 use crate::icons;
 use crate::theme::{
     badge_chip, menu_trigger_btn, mono, panel, pill_btn, sans, sans_bold, segmented_btn,
-    KiviTokens, CHROME_INSET, MENU_HEIGHT, MOBILE_NAV_HEIGHT, ROM_STRIP_HEIGHT, STATUS_HEIGHT,
-    TAB_BAR_HEIGHT, TAB_INSET, VIEWBAR_HEIGHT,
+    KiviTokens, CHROME_INSET, MENU_HEIGHT, MOBILE_NAV_HEIGHT, STATUS_HEIGHT, TAB_BAR_HEIGHT,
+    TAB_INSET, VIEWBAR_HEIGHT,
 };
 use crate::views;
 
@@ -145,7 +145,7 @@ fn tab_icon(tab: PilotTab) -> lutara::IconSource {
     }
 }
 
-fn bottom_accent_bar(key: &'static str, color: Color) -> Row {
+pub(super) fn bottom_accent_bar(key: &'static str, color: Color) -> Row {
     Row::new(key)
         .height(2)
         .custom(Custom::graphic(key, "", 8, 2).paint(move |ctx| {
@@ -153,94 +153,6 @@ fn bottom_accent_bar(key: &'static str, color: Color) -> Row {
             Ok(())
         }))
         .width(Width::flex(1))
-}
-
-pub(super) fn rom_strip(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
-    let mut row = Row::new("rom_strip")
-        .align(Align::Center)
-        .spacing(0, 6)
-        .label(Label::themed("rs_lbl", "ROMS").text_style(sans_bold(10, k.muted)))
-        .width(Width::Content);
-
-    if app.document.has_rom() {
-        let mut inner = Row::new("rom_pill_in")
-            .height(26)
-            .align(Align::Center)
-            .spacing(0, 5)
-            .label(Label::themed("rs_pl", ""))
-            .width(Width::Fixed(4))
-            .icon(Icon::from_source("rs_ic", "ROM", icons::file_code(12)).color(k.accent))
-            .width(Width::Fixed(13))
-            .label(Label::themed("rs_name", "synthetic-pilot.bin").text_style(sans_bold(11, k.ink)))
-            .width(Width::Content)
-            .label(Label::themed("rs_sz", "64 KiB").text_style(mono(10, k.muted)))
-            .width(Width::Content);
-        let edited_bytes = app.session.changed_byte_count();
-        if edited_bytes > 0 {
-            inner = inner
-                .card(badge_chip(
-                    "rs_mod",
-                    &format!("*{edited_bytes}"),
-                    k.warn_tint,
-                    k.warn,
-                ))
-                .width(Width::Content);
-        }
-        inner = inner
-            .label(Label::themed("rs_pr", ""))
-            .width(Width::Fixed(4));
-        let rom_tab = Card::new(
-            "Active ROM",
-            Column::nested("rs_tab_col")
-                .spacing(0, 0)
-                .row(inner)
-                .row(bottom_accent_bar("rs_bar", k.accent)),
-        )
-        .style(CardStyle {
-            fill: Some(k.surface),
-            border: Some(k.border),
-            border_width: Some(1),
-            radius: Some(6),
-            padding: Some(0),
-            elevation: Some(0),
-            ..CardStyle::default()
-        });
-        row = row.card(rom_tab).width(Width::Content);
-    } else {
-        row = row
-            .label(Label::themed("rs_empty", "No ROM loaded").text_style(sans(11, k.muted)))
-            .width(Width::Content);
-    }
-
-    row = row
-        .button(
-            Button::themed("open_rom", "Open ROM")
-                .icon_source(icons::plus(11))
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .text_style(sans(11, k.secondary))
-                .style(ButtonStyle {
-                    fill: Some(k.surface),
-                    foreground: Some(k.secondary),
-                    hover_fill: Some(k.elevated),
-                    hover_foreground: Some(k.ink),
-                    border: Some(k.border.opacity(185)),
-                    border_width: Some(1),
-                    radius: Some(6),
-                    padding: Some((7, 4)),
-                    ..ButtonStyle::default()
-                }),
-        )
-        .width(Width::Content)
-        .label(Label::themed("rs_sp", ""))
-        .width(Width::flex(1));
-
-    panel(
-        "ROM strip",
-        chrome_row("rs_col", ROM_STRIP_HEIGHT, vw, TAB_INSET, row),
-        k.surface,
-        0,
-    )
 }
 
 pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
