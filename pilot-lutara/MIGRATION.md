@@ -7,6 +7,30 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded in this read-only pilot.
 
+## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish
+
+The native pilot supports three synthetic document states, compact icon
+navigation, document-scoped tabs, and a contextual Inspector. The workbench
+routes the matrix, stock Hex viewer, binary waveform, and offline replay
+to separate views. Calibration remains read-only.
+
+- [Phase 6B-0B qualification](phase-6b-0b-visual-parity-qualification.md)
+- [Phase 6B-0B task record](phase-6b-0b-task-record.md)
+- [Design system](DESIGN.md) and [visual parity inventory](PARITY.md)
+
+Run the compatibility gate from the repository root with the installed
+published minimum Rust version. Keep the manifest and both lockfiles
+pinned. Reproduce the 6B-0 rollback anchor at
+`461db68fff218dfea2df45dbe61e79a8e7eb79a5` in a separate checkout or
+revert this checkpoint's commits on the migration branch.
+
+```sh
+KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
+```
+
+Owner visual review and the matched Tauri desktop gate remain open.
+Phase 6B-1 editing follows those applicable gates.
+
 ## Phase 6B-0 — Native UI Parity & Design System
 
 The native checkpoint adds a responsive shell around the existing six
@@ -189,3 +213,13 @@ No framework patch or dependency override is required for the implemented
 native shell. To roll back the UI checkpoint, revert its reviewed commits
 on the migration branch or reproduce the prior published-pin pilot at
 `e2e9c43f2348f28e5f774761d27f218081453e36` in a separate checkout.
+
+
+### Phase 6B-0B feedback
+
+| Owner | Reproducer and disposition |
+| --- | --- |
+| Lutara styling | Mount `Row::menu_bar("menus", "Application menus", [Overlay::dropdown("file", "File")])`. Published dev.6 uses the generic dropdown trigger and paints a chevron. `Overlay::fill` affects the open panel. The application uses a scoped chrome palette and compact text. A dedicated flat trigger remains a reusable candidate. |
+| kiviTuner application | Definition search learns only the bounded fixtures. Numeric row and column indices reflect definitions without explicit breakpoint axes. Advanced discovery, imported files, cross-document state and matching split remain gated. |
+| Lutara styling / application | HexView renders the byte grid with the dev.6 font path. Decimal mode changes the application readout. A byte-grid formatter and custom monospace face remain separate gaps. |
+| Platform | A deliberately captured 1280 × 800 depth-32 Tauri window remained black under Xvfb, including direct-window capture with the DMA-BUF renderer disabled and software GL requested. Chromium captures use identical synthetic bytes and four definitions for the matrix pair. |

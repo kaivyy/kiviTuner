@@ -47,3 +47,21 @@ muted/panel and accent/accent ink is **16.55:1, 7.07:1, 8.75:1** in
 Carbon Dark and **17.85:1, 7.58:1, 5.93:1** in Lab Light. These values
 cover the listed token pairs. They do not qualify every rendered state
 or assistive-technology transport.
+
+
+## Phase 6B-0B workbench
+
+The menu palette merges the resting trigger surface into the chrome.
+The 44 px activity rail uses 16 px Lutara icons with accessible names.
+The Map Explorer uses 264 px at desktop widths. The 280 px Inspector is
+closed by default and can open from the rail or View menu on wide layouts.
+Document tabs mount as views open. The toolbar uses the same compact
+button tokens and separates view modes from document tabs.
+
+The matrix maps the original classic blue/green/red ramp onto the theme's
+surface, with amber for changed cells when Compare is active. Stock is
+the default. Rows are 25 px and headers 26 px. Hex uses compact 20 px rows,
+with ASCII gated by available width and pitch. Highlighting marks changed
+bytes when Diff is enabled. The waveform uses the theme accent, muted axes
+and the theme border for rulers. Fixture bytes and measurement ranges stay
+independent from the theme. Liberation Sans remains the native test font.

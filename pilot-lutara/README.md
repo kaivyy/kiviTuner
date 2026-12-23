@@ -8,6 +8,24 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
 
+## Phase 6B-0B
+
+Start with an empty native workspace. Open **Sample + definitions** for the
+read-only calibration matrix, or **Sample ROM only** for binary inspection
+without definitions. The view toolbar opens Hex, waveform and replay tabs.
+Use Map Explorer to search names, categories and hexadecimal addresses.
+Use the activity rail to toggle the Inspector or theme.
+
+The matrix has Stock/Compare, Eng/Raw and Cells modes. Hex supports goto,
+hex-byte search, interpretation type, endianness, pitch and comparison
+highlights. The binary waveform uses the same ROM bytes, with bounded
+min/max bins, pan and zoom. See the [parity inventory](PARITY.md).
+
+Capture with `--dump-ppm <new-dir>`, optionally adding `--light`,
+`--compact`, `--expanded` or `--scale-125`. The native runtime remains a
+synthetic, read-only pilot. The production app owns real file and device
+workflows.
+
 ## Phase 6B-0
 
 The pilot now uses kiviTuner's menu hierarchy, ROM workspace tabs, Map

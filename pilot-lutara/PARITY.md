@@ -25,3 +25,15 @@ Source paths are under [`src/components`](../src/components),
 [`src/App.tsx`](../src/App.tsx), [`src/stores`](../src/stores) and
 [`src/styles`](../src/styles). Component colors and optical rendering stay
 behind the published Lutara facade.
+
+
+## Phase 6B-0B follow-through
+
+| Surface | Qualified scope and differences |
+| --- | --- |
+| Chrome and rail | Compact menu palette, application version, CRC and delta indicators, and icon rail. Native window decorations remain OS-owned. Top-menu hover switching and the production command palette are open. |
+| Explorer and tabs | Empty, ROM-only and ROM-plus-definitions states. Live search, category filter, collapsible groups, selected metadata, open and close of view tabs. One fixture document. |
+| Matrix | Virtualized selection by row and column, stock and comparison, raw and engineering units. Ordinal axes follow the fixture. Live calibration edits and advanced axis workflows are gated. |
+| Hex | Same stock ROM at offset 0x0400, 8-bit initial display and 16-byte pitch. Goto, hex search, BE/LE interpretation, type selection, ASCII, diff, range and ROM ruler. Visible row count depends on chrome and row height. Decimal applies to interpreted numeric readout. |
+| Waveform | Same ROM, range 0–1024 and 8-bit initial interpretation. Uses min/max bins for peaks, with 16-bit BE, pan, zoom and ROM map. Production path drawing, direct plot manipulation and split views differ. |
+| Platform/reference | React runtime captures are valid comparison inputs. The desktop Tauri probe produced black pixels in both root and correct-window captures. |
