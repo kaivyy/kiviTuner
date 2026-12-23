@@ -6,7 +6,17 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 - **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap` 4 KiB CoW, `UndoHistory`, `LiveEmulator`, `compute_hashes`), `kivi-defs` (`MapDef`, `evaluate_scaling`, `invert_scaling_for_dtype_strict`, `apply_selection_edit`, `interpolate_matrix_region`, `gaussian_smooth_3x3`), `kivi-checksum` (`compute_crc32`, `sum_modulo_256`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
 - **Safety boundary:** Offline synthetic shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md) and [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), and [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Phase 6B-2
+
+Adds real offline file workflows, XDF/JSON validation, multi-document switching, indexed search, virtualized Map Explorer, and scalable large-dataset editing (still strictly on published **`crates.io` `lutara = "=0.1.0-dev.6"`**, zero `[patch.crates-io]`):
+
+- `Smart Open` (`src/modals/file_dialog.rs`): `FileUpload::native_drop` dropzone, path bar + `Up`/`Cancel`, directory browser, recent files, progress bar, and clearly labeled `SYNTHETIC` presets (`64 KiB`, `1 MiB`, `4 MiB`, `16 MiB`).
+- Bounded `256 KiB` chunked BIN loader (max `64 MiB`), `kivi_defs` XDF/kivi-JSON validation (`src/xdf_import.rs`: duplicate `id`/`unique_id` tracking, OOB/invalid maps locked `read_only = true`), and `std::thread` `AsyncFileLoader` with cancellation and stale-job discard.
+- Incremental diff & lazy checksums (`> 256 KiB`), precomputed `DefinitionIndex` (`src/search_index.rs`), virtualized Map Explorer (`EXPLORER_WINDOW_ROWS = 18`, fixed top `exp_pager`), and O(1) multi-document swap (`session` + `other_docs` + keyed `rom_strip`).
+- Safe atomic Offline Save As (`save_shadow_as`: refuses source overwrite even with `overwrite = true`, rejects traversal/symlinks/dirs, sibling temp + `sync_all()` + `fs::rename`, zero ECU writes or auto-checksum repair).
+- Verification: `39/39` `pilot-lutara` tests (`0` Clippy warnings), `9,505,488 B` stripped, `16 MiB` (`2,000` maps) single-cell edit **`22 us`** (`4,096 B` CoW), `query_us = 73 us`, `explorer_2k_layout_us = 1,786 us`, 14-scene `kiviTuner-Phase6B2-File-Workflow-Review.zip` (`--dump-file-review <new-dir>`).
 
 ## Phase 6B-1
 

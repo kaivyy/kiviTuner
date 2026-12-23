@@ -64,3 +64,17 @@ See [EDITING_ARCHITECTURE.md](EDITING_ARCHITECTURE.md) for ownership, CoW shadow
 | Cross-view sync | O(1) CoW `Arc` refresh syncs Matrix, Scalar/Flag, Hex, Waveform, 3D Surface, Inspector (`CoW Shadow` + `CHANGE LEDGER`), Explorer (`*n` badges), ROM strip, Tab bar, Status bar, and BIN Diff (`Session Edits` vs `Donor Fixture`). |
 | Revert & safety | Atomic `revert_cell`, `revert_hex_range`, `revert_map`, `revert_all` (with undo-of-revert), `UnsavedChanges` modal (`Keep Editing` / `Revert & Continue` / `Discard & Continue`), active runtime `reject_hardware_write()` guard. |
 | Tests & review | `32/32` `pilot-lutara` tests (12 new in `src/edit_tests.rs` covering all 14 categories), `54/54` domain tests, 14-scene `kiviTuner-Phase6B1-Editing-Review.zip` (`4.14 MiB`). |
+
+## Phase 6B-2 large dataset & file workflows
+
+See [FILE_WORKFLOW_ARCHITECTURE.md](FILE_WORKFLOW_ARCHITECTURE.md) for format support, validation, incremental diff/lazy checksums, and Save As safety boundaries.
+
+| Surface | Phase 6B-2 status (offline file workflows on `=0.1.0-dev.6`) |
+| --- | --- |
+| Smart Open & native drop | `FileUpload::native_drop(true)` dropzone, path bar + `Up`/`Cancel`, directory browser (`4` visible rows), recent files, progress bar, clearly labeled `SYNTHETIC` presets (`64 KiB`, `1 MiB`, `4 MiB`, `16 MiB`). |
+| BIN & XDF/JSON import | Bounded `256 KiB` chunked BIN loader (max `64 MiB`); `kivi_defs` XDF & kivi-JSON validation with duplicate `id`/`unique_id` tracking and `read_only = true` lock on OOB/invalid maps; A2L/OLS/KP/DAMOS explicitly deferred. |
+| Async loading | Lightweight `std::thread` `AsyncFileLoader` with `AtomicBool` cancel, progress counters, and `active_job_id` stale-job discard. |
+| Search & virtualization | Precomputed `DefinitionIndex` + virtualized Map Explorer (`EXPLORER_WINDOW_ROWS = 18`, fixed top `exp_pager`). `2,000`-map layout median `1.79 ms` (`241` semantic nodes). |
+| Multi-document ROMs | O(1) `session` + `other_docs` swap with keyed `rom_strip` tabs, independent dirty/undo state, and `UnsavedChanges` guard. |
+| Safe Offline Save As | Atomic sibling temp + `sync_all()` + `fs::rename`; refuses source overwrite even with `overwrite = true`; rejects traversal/symlinks/dirs; lazy CRC32/SHA-256 verification above `256 KiB`. |
+| Tests & review | `39/39` `pilot-lutara` tests (`0` Clippy warnings), 14-scene `kiviTuner-Phase6B2-File-Workflow-Review.zip` (`4.08 MB`, SHA-256 `bd3334d3...5c313`), `9,505,488 B` stripped. |

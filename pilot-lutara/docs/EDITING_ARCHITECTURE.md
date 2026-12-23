@@ -46,4 +46,8 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 2. `Key` enum lacks `Key::Undo` / `Key::Redo` and `lutara-platform` lacks `Ctrl+Z` / `Ctrl+Shift+Z` / `Ctrl+Y` mapping.
 3. `GridState` lacks double-click-to-edit on editable cells.
 
-**Mitigation:** `pilot-lutara` stays strictly on published `crates.io` `=0.1.0-dev.6` by draining `drain_widget_events(ui)` in `src/windows.rs` and providing integrated `TextInput` + `Apply`/`Cancel`/`Orig`/`Undo`/`Redo` bars. The generic upstream fixes and 3 regression tests are staged cleanly on isolated local branch `/root/lutara` `fix/phase6b1-grid-hex-dispatch` (`ccdb793`, unpushed, awaiting future `0.1.0-dev.7`).
+**Mitigation:** `pilot-lutara` stays strictly on published `crates.io` `=0.1.0-dev.6` by draining `drain_widget_events(ui)` in `src/windows.rs` and providing integrated `TextInput` + `Apply`/`Cancel`/`Orig`/`Undo`/`Redo` bars. The generic upstream fixes (exact-once dispatch, focus-aware `Key::{Undo, Redo}` + `Ui::take_shortcut()`, and `!is_editing`-guarded double-click grid edit) have since been hardened and merged into Lutara `dev` (`a2fd734`, unpublished `0.1.0-dev.7` candidate; see Stage A closure).
+
+## 6. Phase 6B-2 Incremental Diff & Lazy Checksum Update
+
+`commit_patches` now updates `changed_offsets`, `changed_ranges`, `diff_clusters`, and `shadow_mod256` incrementally (`O(changed_bytes + k log k)`) and defers full-ROM CRC32/SHA-256 recomputation (`checksums_dirty = true`) for ROMs larger than `256 KiB` (`LAZY_HASH_THRESHOLD_BYTES`). Single-cell edits on `16 MiB` ROMs drop to **`22 us`** median (`4,096 B` single CoW page). Note: `DocumentSession::undo()` still runs eager full-ROM hash updates (`9.9/39.5/154.8 ms` on `1/4/16 MiB`) and is flagged as a low-risk Phase 6B-3 follow-up. See [FILE_WORKFLOW_ARCHITECTURE.md](FILE_WORKFLOW_ARCHITECTURE.md).
