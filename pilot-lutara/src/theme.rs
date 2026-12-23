@@ -9,6 +9,10 @@ pub const STATUS_HEIGHT: u16 = 26;
 pub const EXPLORER_WIDTH: u16 = 264;
 pub const INSPECTOR_WIDTH: u16 = 280;
 pub const RAIL_WIDTH: u16 = 44;
+pub const CHROME_INSET: u16 = 12;
+pub const TAB_INSET: u16 = 8;
+pub const WORKSPACE_INSET: u8 = 10;
+pub const WORKBENCH_GAP: u16 = 1;
 
 const fn rgb(hex: u32) -> Color {
     Color::rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)

@@ -6,10 +6,12 @@ use lutara::{
 
 use crate::app::{Action, Document, PilotApp, PilotTab};
 use crate::theme::{
-    panel, tool, DOCUMENT_HEIGHT, EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, RAIL_WIDTH,
-    STATUS_HEIGHT, TAB_HEIGHT,
+    panel, tool, CHROME_INSET, DOCUMENT_HEIGHT, EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT,
+    RAIL_WIDTH, STATUS_HEIGHT, TAB_HEIGHT, TAB_INSET, WORKBENCH_GAP, WORKSPACE_INSET,
 };
 use crate::views::{content, details};
+
+const MODE_PADDING: u16 = 4;
 
 pub fn view(app: &PilotApp) -> Column {
     let [left, top, right, bottom] = app.bounds.edges();
@@ -20,14 +22,15 @@ pub fn view(app: &PilotApp) -> Column {
     let theme = app.active_theme();
     let workspace_height =
         height.saturating_sub(MENU_HEIGHT + DOCUMENT_HEIGHT + TAB_HEIGHT + STATUS_HEIGHT);
-    let workspace_width = width.saturating_sub(
+    let editor_width = width.saturating_sub(
         RAIL_WIDTH
             + u16::from(show_explorer) * EXPLORER_WIDTH
             + u16::from(show_inspector) * INSPECTOR_WIDTH
-            + 24,
+            + (1 + u16::from(show_explorer) + u16::from(show_inspector)) * WORKBENCH_GAP,
     );
+    let workspace_width = editor_width.saturating_sub(2 * u16::from(WORKSPACE_INSET));
     let mut workspace = Row::new("workbench")
-        .spacing(0, 1)
+        .spacing(0, i32::from(WORKBENCH_GAP))
         .align(Align::Stretch)
         .height(workspace_height)
         .card(panel(
@@ -43,7 +46,7 @@ pub fn view(app: &PilotApp) -> Column {
                 "Map Explorer",
                 explorer(app),
                 theme.colors.surface,
-                10,
+                WORKSPACE_INSET,
             ))
             .width(Width::Fixed(EXPLORER_WIDTH));
     }
@@ -51,17 +54,27 @@ pub fn view(app: &PilotApp) -> Column {
         .column(
             Column::nested("editor_lane")
                 .spacing(0, 0)
+                .align(Align::Center)
                 .row(modes(app, width))
+                .width(Width::Fixed(
+                    workspace_width.saturating_add(2 * MODE_PADDING),
+                ))
                 .column(content(
                     app,
                     workspace_width,
                     workspace_height.saturating_sub(84),
-                )),
+                ))
+                .width(Width::Fixed(editor_width)),
         )
         .width(Width::flex(1));
     if show_inspector {
         workspace = workspace
-            .card(panel("Inspector", inspector(app), theme.colors.surface, 10))
+            .card(panel(
+                "Inspector",
+                inspector(app),
+                theme.colors.surface,
+                WORKSPACE_INSET,
+            ))
             .width(Width::Fixed(INSPECTOR_WIDTH));
     }
 
@@ -70,37 +83,61 @@ pub fn view(app: &PilotApp) -> Column {
         .spacing(0, 0)
         .card(panel(
             "Application menu",
-            Column::nested("top_chrome")
-                .height(MENU_HEIGHT)
-                .row(menubar(app, width)),
+            chrome_row(
+                "top_chrome",
+                MENU_HEIGHT,
+                width,
+                CHROME_INSET,
+                menubar(app, width),
+            ),
             theme.colors.surface,
             0,
         ))
         .card(panel(
             "Open ROM",
-            Column::nested("rom_strip")
-                .height(DOCUMENT_HEIGHT)
-                .row(document(app)),
+            chrome_row(
+                "rom_strip",
+                DOCUMENT_HEIGHT,
+                width,
+                TAB_INSET,
+                document(app),
+            ),
             theme.colors.surface,
             0,
         ))
         .card(panel(
             "ROM workspace tabs",
-            Column::nested("tab_strip")
-                .height(TAB_HEIGHT)
-                .row(tab_strip(app, width)),
+            chrome_row(
+                "tab_strip",
+                TAB_HEIGHT,
+                width,
+                TAB_INSET,
+                tab_strip(app, width),
+            ),
             theme.colors.surface,
             0,
         ))
         .row(workspace)
         .card(panel(
             "Session status",
-            Column::nested("bottom_chrome")
-                .height(STATUS_HEIGHT)
-                .row(status(app)),
+            chrome_row(
+                "bottom_chrome",
+                STATUS_HEIGHT,
+                width,
+                CHROME_INSET,
+                status(app),
+            ),
             theme.colors.surface,
             0,
         ))
+}
+
+fn chrome_row(scope: &'static str, height: u16, width: u16, inset: u16, row: Row) -> Column {
+    Column::nested(scope)
+        .height(height)
+        .align(Align::Center)
+        .row(row)
+        .width(Width::Fixed(width.saturating_sub(2 * inset)))
 }
 
 fn icon(key: &'static str, title: &str, glyph: IconKind, on: bool, disabled: bool) -> Button {
@@ -185,7 +222,7 @@ fn modes(app: &PilotApp, width: u16) -> Row {
     let show_all = width >= 1020;
     let mut row = Row::toolbar("workspace_modes", "Workspace mode")
         .height(34)
-        .spacing(4, 3);
+        .spacing(i32::from(MODE_PADDING), 3);
     for (tab, label, icon) in [
         (PilotTab::Maps, "2D Table", IconKind::Grid),
         (PilotTab::Hex, "Hex", IconKind::Grid),
@@ -379,7 +416,7 @@ fn document(app: &PilotApp) -> Row {
     let mut strip = Row::new("rom_document")
         .height(DOCUMENT_HEIGHT)
         .align(Align::Center)
-        .spacing(1, 5)
+        .spacing(0, 4)
         .label(Label::themed("rom_label", "ROMS").tone(LabelTone::Caption))
         .width(Width::Fixed(32));
     if app.document.has_rom() {
@@ -433,7 +470,9 @@ fn document(app: &PilotApp) -> Row {
 fn tab_strip(app: &PilotApp, width: u16) -> Row {
     if !app.document.has_rom() {
         return Row::new("empty_tabs")
-            .spacing(5, 0)
+            .height(TAB_HEIGHT)
+            .align(Align::Center)
+            .spacing(0, 0)
             .label(Label::themed("empty_tabs_note", "No open tabs").tone(LabelTone::Caption));
     }
     let colors = app.active_theme().colors;
@@ -489,8 +528,9 @@ fn tab_strip(app: &PilotApp, width: u16) -> Row {
         )
     });
     Row::new("workspace_close")
+        .height(TAB_HEIGHT)
         .align(Align::Center)
-        .spacing(4, 4)
+        .spacing(0, 4)
         .card(tabs.view())
         .width(Width::Content)
         .button(icon(
@@ -661,7 +701,7 @@ fn inspector(app: &PilotApp) -> Column {
     let deltas = app.fixture.modified_byte_count.to_string();
     let crc = format!("0x{:08X}", app.fixture.original_crc32);
     Column::nested("inspector")
-        .spacing(10, 8)
+        .spacing(0, 8)
         .label(Label::themed("inspector_title", "Inspector").tone(LabelTone::Subheading))
         .card(Card::titled(
             "inspector_rom",
@@ -699,7 +739,7 @@ fn status(app: &PilotApp) -> Row {
     let colors = app.active_theme().colors;
     Row::status_bar("session_status", "Session status")
         .height(STATUS_HEIGHT)
-        .spacing(4, 14)
+        .spacing(0, 8)
         .label(
             Label::themed("offline", "●  ECU disconnected")
                 .color(colors.muted)

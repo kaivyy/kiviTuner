@@ -73,7 +73,7 @@ pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
         ),
     };
     Column::nested("workspace_content")
-        .spacing(8, 6)
+        .spacing(i32::from(crate::theme::WORKSPACE_INSET), 6)
         .label(Label::themed("page_title", app.active_tab.title()).tone(LabelTone::Subheading))
         .separator(Separator::new("content_divider"))
         .card(crate::theme::panel(

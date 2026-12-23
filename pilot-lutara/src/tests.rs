@@ -193,6 +193,72 @@ fn responsive_shell_keeps_supported_content_inside_the_viewport() {
 }
 
 #[test]
+fn chrome_and_editor_keep_their_horizontal_insets_when_resized() {
+    use crate::theme::{
+        CHROME_INSET, EXPLORER_WIDTH, INSPECTOR_WIDTH, RAIL_WIDTH, TAB_INSET, WORKBENCH_GAP,
+        WORKSPACE_INSET,
+    };
+
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    app.open_view(PilotTab::Maps);
+    for (width, inspector) in [(640, false), (960, false), (1280, false), (1440, true)] {
+        app.inspector_open = inspector;
+        app.resize(Rect::new(0, 0, width, 760), &mut ui);
+        let bounds = |scope, key| {
+            ui.semantics()
+                .find(|node| node.id.scope() == scope && node.id.key() == key)
+                .unwrap_or_else(|| panic!("missing {scope}/{key} at {width}"))
+                .bounds
+                .edges()
+        };
+        assert_eq!(
+            bounds("menu_chrome", "kivi_mark")[0],
+            i32::from(CHROME_INSET)
+        );
+        assert_eq!(
+            bounds("menu_chrome", "session")[2],
+            width - i32::from(CHROME_INSET)
+        );
+        assert_eq!(bounds("rom_document", "rom_label")[0], i32::from(TAB_INSET));
+        assert_eq!(
+            bounds("session_status", "offline")[0],
+            i32::from(CHROME_INSET)
+        );
+        assert_eq!(
+            bounds("session_status", "mode")[2],
+            width - i32::from(CHROME_INSET)
+        );
+
+        let editor_left = i32::from(RAIL_WIDTH + WORKBENCH_GAP)
+            + if width >= 900 {
+                i32::from(EXPLORER_WIDTH + WORKBENCH_GAP)
+            } else {
+                0
+            };
+        let editor_right = width
+            - if inspector {
+                i32::from(INSPECTOR_WIDTH + WORKBENCH_GAP)
+            } else {
+                0
+            };
+        let inset = i32::from(WORKSPACE_INSET);
+        let grid = ui
+            .semantics()
+            .find(|node| node.role == Role::DataGrid)
+            .unwrap()
+            .bounds
+            .edges();
+        assert_eq!(
+            (grid[0], grid[2]),
+            (editor_left + inset, editor_right - inset)
+        );
+        assert_eq!(bounds("workspace_modes", "maps")[0], grid[0]);
+        assert_eq!(bounds("workspace_content", "page_title")[0], grid[0]);
+    }
+}
+
+#[test]
 fn hex_caret_survives_navigation_and_resize() {
     let mut app = PilotApp::new();
     let mut ui = Ui::default();
