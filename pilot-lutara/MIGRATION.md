@@ -14,8 +14,8 @@ Expands `pilot-lutara/` to complete read-only native UI coverage matching the fo
 - [Phase 6B-0C qualification (Indonesian)](phase-6b-0c-full-ui-audit-qualification.md)
 - [Phase 6B-0C task record](phase-6b-0c-task-record.md)
 - Isolated generic Lutara ergonomics branch (not merged/published): `feat/phase6b0c-ui-ergonomics` (`ae32c27`) adding `HexStyle::font_family`, `GridStyle::font_family`, `Overlay::hide_chevron`, and `Overlay::min_width` (`110/110` `lutara-ui` tests pass).
-- Verified release 3-run medians: `7,286,344 B` stripped (`+5.6%` vs `6B-0B`), `15,328 KiB` `VmRSS`, `13,303 KiB` `Pss`, `14,187 us` first frame, `0` idle redraws on Xvfb `1.0x` and `1.25x`.
-- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`11,104,484 B`, SHA-256 `2b506496600e69ec2931b0857190ddee429c61c4cf24843ee10aa568fe441130`, untracked).
+- Verified release 3-run medians (secondary-window parity follow-up): `7,517,368 B` stripped (`+8.9%` vs `6B-0B`), `15,344 KiB` `VmRSS`, `13,285 KiB` `Pss`, `14,063 us` first frame, `0` idle redraws on Xvfb `1.0x` and `1.25x` (`16/16` pilot tests, `54/54` domain tests, `15` modals including `SupercarCluster` telemetry & `Reference Super-Catalogue`).
+- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`15,318,815 B`, SHA-256 `5c0611b79aad1ca9ccfa5fced959ebc330ecd017b32c7a21a72c0b29c8734e3c`, `81` files incl. `sheet-06-secondary-windows-parity.png`, untracked).
 - Pending owner visual acceptance before Phase 6B-1.
 
 ## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish

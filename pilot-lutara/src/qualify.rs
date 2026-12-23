@@ -351,10 +351,48 @@ pub(crate) fn dump_review_suite_ppm(dir: &Path) -> io::Result<()> {
         ("23-modal-guide.ppm", ModalKind::HowToUse),
         ("24-modal-about.ppm", ModalKind::About),
         ("25-modal-scope.ppm", ModalKind::SessionScope),
+        ("33-modal-catalogue.ppm", ModalKind::Catalogue),
+        ("34-modal-multi-rom.ppm", ModalKind::MultiRomCompare),
     ] {
         let mut a = base(true, 1280, 800);
         a.active_modal = Some(modal);
         capture(dir, name, &a, &mut text, 1.0)?;
+    }
+    // Additional modal state captures (Telemetry Track/Fault, Workbench subtabs, Toolkit computed, Flash Diagnostics)
+    {
+        let mut a = base(true, 1280, 800);
+        a.active_modal = Some(ModalKind::Telemetry);
+        a.telemetry_mode = crate::app::TelemetryViewMode::Track;
+        capture(dir, "35-modal-telemetry-track.ppm", &a, &mut text, 1.0)?;
+
+        a.telemetry_mode = crate::app::TelemetryViewMode::Arc;
+        a.telemetry_scenario = crate::app::TelemetryScenario::LowBattery;
+        capture(dir, "36-modal-telemetry-fault.ppm", &a, &mut text, 1.0)?;
+    }
+    {
+        let mut a = base(true, 1280, 800);
+        a.active_modal = Some(ModalKind::Workbench);
+        a.workbench_tab = crate::app::WorkbenchTab::Checksums;
+        capture(dir, "37-modal-workbench-checksums.ppm", &a, &mut text, 1.0)?;
+
+        a.workbench_tab = crate::app::WorkbenchTab::MatrixSolver;
+        capture(
+            dir,
+            "38-modal-workbench-edit-solver.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+    }
+    {
+        let mut a = base(true, 1280, 800);
+        a.active_modal = Some(ModalKind::Toolkit);
+        a.compute_toolkit();
+        capture(dir, "39-modal-toolkit-computed.ppm", &a, &mut text, 1.0)?;
+
+        a.active_modal = Some(ModalKind::Flash);
+        a.flash_section = crate::app::FlashSection::Diagnostics;
+        capture(dir, "40-modal-flash-diagnostics.ppm", &a, &mut text, 1.0)?;
     }
     {
         let mut a = base(true, 1280, 800);

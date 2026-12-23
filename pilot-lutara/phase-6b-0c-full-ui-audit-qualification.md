@@ -17,12 +17,12 @@ Pekerjaan mencakup:
 - `37` ikon vektor SVG stroke yang di-cache via `OnceLock` (dipangkas ke `15` fungsi aktif di `src/icons.rs` untuk zero dead-code warnings) dan logo `16x16` (`assets/kivi-mark-16.rgba`, `1024 B`).
 - Sistem desain Carbon Dark dan Lab Light dengan **semua pasangan kontras utama lulus WCAG AA >= 4.5:1** (diuji otomatis di `src/tests.rs`).
 - Cakupan workspace penuh: Menubar (`32px`), ROM strip (`38px`), Tab bar (`40px`, inline close/pin/split + `Ctrl+K`), Activity Rail (`44px`) / Mobile Bottom Nav (`46px` di `<768px`), Map Explorer (`264px`, `Simple`/`Adv`, search, filter, badge `2D/1D/1x1/BIT`), Viewbar (`40px`, `2D Table`, `Split 3D`, `Split Wave`, `Waveform`, `Full 3D`, `Memory Map`), Split Pane, Right Dock eksklusif (`Inspector` dan `Map Scanner`), dan Status Bar (`26px`).
-- Seluruh **14 modal melayang** dengan layer `Stack` + scrim: Command Palette, Engineering Toolkit (`10` tab kalkulator pure Rust), BIN Diff & Change Ledger, Reverse Engineering Workbench (`6` tab), Live Telemetry Replay (arc gauge Canvas + 6 kartu metrik + grafik), ECU Flash & Diagnostics (terkunci read-only, semua tombol berbahaya `disabled`), Map Properties, Multi-ROM Compare, Shortcuts, How To Use (`EN/ID`), About, Smart Open, Export Checksum Guard, dan Session Safety Scope.
+- Seluruh **15 modal melayang** dengan layer `Stack` + scrim (diperbarui penuh mengikuti review owner atas fidelitas jendela sekunder): Command Palette, Engineering Toolkit (`12` tab kalkulator pure Rust + grid input 3 kolom + hasil hitung real-time), Binary ROM Difference Analyzer (`4` kartu KPI, filter hitungan, pencarian, pratinjau sektor diferensial), Calibration Workbench (`6` tab: `Auto-Scan` dengan 5 checkbox + kandidat, `A2L / DAMOS / XDF`, `Similar & Migration`, `Auto Checksums`, `Edit & Scaling` dengan Conversion Solver, `ECU Tools`), Live Telemetry `SupercarCluster` (kokpit lebar 3 kolom, 16 shift LED miring, bezel tapal kuda terbuka, flank arc TPS/MAP, tachometer `36` segmen mode `ARC` & `24` segmen mode `TRACK`, 6 annunciator diagnostik, oscilloscope buffer `100` frame, toolbar datalogger read-only, skenario `Dyno`/`Street`/`Idle`/`Fault`), ECU Read & Flash (kartu kabel/J2534, matriks keamanan + ikon gembok, mode `Read & Flash ROM | Diagnostics (ELM327 / OBD)`, semua aksi tulis/kirim `disabled`), Reference Super-Catalogue (`5` tab + input JEDEC), Map Properties (form 2 kolom lengkap), Multi-ROM Compare (matriks delta berdampingan), Keyboard Shortcuts Cheatsheet (pencarian + `7` tab kategori dengan jumlah + grid kartu 2 kolom), How To Use (`EN/ID`, `8` bab + `Glossary` + diagram potongan workspace), About kiviTuner (kartu info 7 baris + 2 tile kapabilitas + diagnostik), Smart Open, Export Checksum Guard, dan Session Safety Scope.
 - Penyempurnaan generik di cabang terisolasi `lutara` `feat/phase6b0c-ui-ergonomics` (`ae32c27`): `HexStyle::font_family`, `GridStyle::font_family`, `Overlay::hide_chevron`, dan `Overlay::min_width` + `2` unit test baru (`110/110` test `lutara-ui` lulus).
 
-## 2. Validasi Visual & Perbaikan Poles (Step B2)
+## 2. Validasi Visual & Perbaikan Poles (Step B2 + Follow-Up Jendela Sekunder)
 
-`32` render PNG lossless dibuat via `--dump-review` (`lutara-review-png/`) dan dibandingkan berdampingan dengan `21` referensi Chromium React `v0.1.16` (`react-refs/`). Inspeksi visual menemukan dan memperbaiki `11` cacat:
+`40` render PNG lossless dibuat via `--dump-review` (`lutara-review-png/`) dan dibandingkan berdampingan dengan `34` referensi Chromium React `v0.1.16` (`react-refs/`), termasuk sheet paritas berdampingan baru `sheet-06-secondary-windows-parity.png`. Inspeksi visual memperbaiki `11` cacat workspace awal ditambah poles menyeluruh pada seluruh jendela sekunder:
 1. Kontras teks tab aktif dan peta terpilih di tema Light maupun Dark (`ButtonVariant::Ghost` + `foreground` eksplisit).
 2. Overlap footer `cursor_info` dengan Data Inspector pada Hex View (digabung ke satu footer 2 baris bersih).
 3. Pemotongan sudut tabel `kPa \ RPM` (dilebarkan ke `78px`, label `kPa/RPM`).
@@ -30,28 +30,30 @@ Pekerjaan mencakup:
 5. Teks kosong Explorer terpotong di lebar `264px` (diringkas).
 6. Badge `Cranking Fuel Curve` (`1x12`) diperbaiki dari `2D` menjadi `1D`.
 7. Skala dan posisi kamera proyeksi 3D isometrik diperbesar (`0.44 -> 0.58`) agar mengisi `Split 3D` dan `Full 3D` secara proporsional.
-8. Pemotongan baris bawah di Command Palette (dibatasi `8` baris agar muat di `440px`).
-9. Label kapital ditambahkan di 4 kartu ringkasan BIN Diff.
-10. Label `5,420 RPM` di modal Telemetry dipusatkan di bawah arc gauge.
+8. Pemotongan baris bawah di Command Palette dan penambahan subtabel kategori + shortcut chip ala React.
+9. Label kapital dan statistik `MAX DELTA` / `MEAN DELTA` lengkap di 4 kartu ringkasan BIN Diff.
+10. Rekonstruksi penuh `Live Telemetry` dari tampilan kartu bertumpuk menjadi kokpit 3 kolom `SupercarCluster` (`ARC` & `TRACK` + skenario `Fault`).
 11. Logo `32x32` di layar Empty Workspace dipusatkan dan status bar/menubar menyembunyikan CRC/deltas palsu saat ROM belum dimuat.
+12. Perbaikan parameter `bordered_card(..., padding, radius)` dari `(0, 0)` menjadi `(10, 6)` / `(8, 6)` sehingga seluruh kartu modal memiliki sudut membulat dan padding simetris.
+13. Penyesuaian lebar modal (`Telemetry` `1040x720`, `Shortcuts` `920`, `HowToUse` `980`, `About` `520`, `Catalogue` `900`), ikon gembok di Safety Matrix Flash, dan mini ilustrasi heatmap + kurva pada diagram `How To Use`.
 
 ## 3. Paket Review Visual
 
 - Arsip: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (untracked, tidak di-commit ke Git)
-- Ukuran: `11,104,484 B` (`10.59 MiB`)
-- SHA-256: `2b506496600e69ec2931b0857190ddee429c61c4cf24843ee10aa568fe441130`
-- Verifikasi manifest internal: `SHA256SUMS_VERIFIED=60 files`
-  - `4` contact sheet resolusi tinggi (`sheet-01` s/d `sheet-04`, sudah diinspeksi visual)
-  - `32` PNG full-res Lutara (`1280x800`, `1440x900`, `1920x1080`, `640x480`, `1.25x`, `1.5x`, `2.0x`)
-  - `21` PNG referensi Chromium React `v0.1.16`
-  - `UI_AUDIT_INVENTORY.md`, `VISUAL_SPEC.md`, `INDEX.md`, `SHA256SUMS`
+- Ukuran: `15,318,815 B` (`14.61 MiB`)
+- SHA-256: `5c0611b79aad1ca9ccfa5fced959ebc330ecd017b32c7a21a72c0b29c8734e3c`
+- Verifikasi manifest internal: `SHA256SUMS_VERIFIED=80 files` (`81` total file di ZIP termasuk `SHA256SUMS`)
+  - `6` contact sheet resolusi tinggi (`sheet-01` s/d `sheet-06`, sudah diinspeksi visual)
+  - `40` PNG full-res Lutara (`1280x800`, `1440x900`, `1920x1080`, `640x480`, `1.25x`, `1.5x`, `2.0x`) + tangkapan workspace sebelumnya
+  - `34` PNG referensi Chromium React `v0.1.16`
+  - `README-REVIEW.txt`, `SHA256SUMS`
 
 ## 4. Hasil Pengujian & Tolok Ukur Performa
 
 ### Gerbang Verifikasi
 - `RUSTUP_HOME=/root/.rustup CARGO_HOME=/root/.cargo KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`: **PASS**
   - `6` paket `lutara*` terverifikasi dari `crates.io` pada versi `0.1.0-dev.6`
-  - `15/15` test `pilot-lutara` **PASS** (`RUSTFLAGS="-D warnings"`, `0` warning)
+  - `16/16` test `pilot-lutara` **PASS** (`0` warning, mencakup 15 modal, guard `Flash`/`Diagnostics`, interaksi `Telemetry`, `Toolkit` 12 tab, `Workbench` 6 tab, dan `Shortcuts`)
   - `clippy --all-targets -- -D warnings`: **0** warning
   - `54/54` test domain non-regresi **PASS** (`12` `kivi-checksum`, `18` `kivi-core`, `20` `kivi-defs`, `4` `kivi-telemetry`)
 - Protected files (`Cargo.lock`, `Cargo.toml`, `.gitignore`, `src/`, `src-tauri/`, `pilot-lutara/Cargo.toml`, `pilot-lutara/Cargo.lock`): **0 diff**
@@ -59,25 +61,25 @@ Pekerjaan mencakup:
 
 ### Perbandingan Release (Median 3 Run vs Baseline 6B-0B)
 
-| Metrik | Sebelum (6B-0B) | Sesudah (6B-0C) | Delta |
-| --- | ---: | ---: | ---: |
-| Binary release stripped | `6,899,920 B` (`6.58 MiB`) | `7,286,344 B` (`6.95 MiB`) | `+5.6%` |
-| Binary release unstripped | N/A | `10,011,344 B` (`9.55 MiB`) | - |
-| `pilot_first_frame_us` | `9,010 us` | `14,187 us` | `+5.18 ms` (4 font face) |
-| `VmRSS` (median) | `13,392 KiB` (`13.08 MiB`) | `15,328 KiB` (`14.97 MiB`) | `+1.89 MiB` |
-| `VmHWM` (median) | `13,392 KiB` (`13.08 MiB`) | `16,252 KiB` (`15.87 MiB`) | `+2.80 MiB` |
-| `PSS` (median) | `11,290 KiB` (`11.03 MiB`) | `13,303 KiB` (`12.99 MiB`) | `+1.96 MiB` |
-| `inc_tab_us` (median, Full) | `2,025 us` | `6,120 us` | `+4.10 ms` |
-| `glyph_cache` | `417` / `19,326 B` / `evictions=1` | `143` / `5,955 B` / `evictions=8` | bounded |
+| Metrik | Sebelum (6B-0B) | 6B-0C Awal (`e61b92e`) | 6B-0C Follow-Up | Delta vs 6B-0B |
+| --- | ---: | ---: | ---: | ---: |
+| Binary release stripped | `6,899,920 B` (`6.58 MiB`) | `7,286,344 B` (`6.95 MiB`) | `7,517,368 B` (`7.17 MiB`) | `+8.9%` |
+| Binary release unstripped | N/A | `10,011,344 B` (`9.55 MiB`) | `10,253,808 B` (`9.78 MiB`) | - |
+| `pilot_first_frame_us` | `9,010 us` | `14,187 us` | `14,063 us` | `+5.05 ms` (4 font face) |
+| `VmRSS` (median) | `13,392 KiB` (`13.08 MiB`) | `15,328 KiB` (`14.97 MiB`) | `15,344 KiB` (`14.98 MiB`) | `+1.91 MiB` |
+| `VmHWM` (median) | `13,392 KiB` (`13.08 MiB`) | `16,252 KiB` (`15.87 MiB`) | `16,484 KiB` (`16.10 MiB`) | `+3.02 MiB` |
+| `PSS` (median) | `11,290 KiB` (`11.03 MiB`) | `13,303 KiB` (`12.99 MiB`) | `13,285 KiB` (`12.97 MiB`) | `+1.95 MiB` |
+| `inc_tab_us` (median, Full) | `2,025 us` | `6,120 us` | `5,790 us` | `+3.77 ms` |
+| `glyph_cache` | `417` / `19,326 B` / `evictions=1` | `143` / `5,955 B` / `evictions=8` | `143` / `5,955 B` / `evictions=8` | bounded |
 
 Data mentah `bench-after-{1,2,3}.txt`:
-- Run 1: `first=14187`, `rss=15324`, `hwm=16200`, `pss=13303`, `inc_tab=5874`
-- Run 2: `first=13989`, `rss=15328`, `hwm=16252`, `pss=13220`, `inc_tab=6145`
-- Run 3: `first=14279`, `rss=15504`, `hwm=16408`, `pss=13349`, `inc_tab=6120`
+- Run 1: `first=14034`, `rss=15344`, `hwm=16484`, `pss=13285`, `inc_tab=5790`
+- Run 2: `first=14106`, `rss=15428`, `hwm=16616`, `pss=13287`, `inc_tab=5821`
+- Run 3: `first=14063`, `rss=15208`, `hwm=16008`, `pss=13215`, `inc_tab=5782`
 
 ### Live Xvfb Native Window Smoke (`--trace`)
-- **`1.0x` (`1280x800`):** `redraws=1 submissions=1 presentation_requests=1 render_us=3322 convert_us=3316 present_us=6`, `0` idle redraws, shutdown bersih.
-- **`1.25x` (`1600x1000`):** `redraws=1 submissions=1 presentation_requests=1 render_us=5289 convert_us=5128 present_us=6`, `0` idle redraws, shutdown bersih.
+- **`1.0x` (`1280x800`):** `redraws=1 submissions=1 presentation_requests=1 render_us=3125 convert_us=3289 present_us=7`, `0` idle redraws, shutdown bersih.
+- **`1.25x` (`1600x1000`):** `redraws=1 submissions=1 presentation_requests=1 render_us=5240 convert_us=5116 present_us=6`, `0` idle redraws, shutdown bersih.
 
 ## 5. Penyebab Probe Tauri/Xvfb Hitam & Batasan Yang Tersisa
 

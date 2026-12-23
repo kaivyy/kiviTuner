@@ -200,6 +200,7 @@ pub enum ModalKind {
     Workbench,
     Telemetry,
     Flash,
+    Catalogue,
     MapProperties,
     MultiRomCompare,
     Shortcuts,
@@ -208,6 +209,188 @@ pub enum ModalKind {
     SmartOpen,
     ExportChecksum,
     SessionScope,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TelemetryViewMode {
+    #[default]
+    Arc,
+    Track,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TelemetryScenario {
+    #[default]
+    Dyno,
+    Street,
+    Idle,
+    LowBattery,
+}
+
+impl TelemetryScenario {
+    pub const ALL: [Self; 4] = [Self::Dyno, Self::Street, Self::Idle, Self::LowBattery];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Dyno => "tel_sc_dyno",
+            Self::Street => "tel_sc_street",
+            Self::Idle => "tel_sc_idle",
+            Self::LowBattery => "tel_sc_lowbatt",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dyno => "Dyno",
+            Self::Street => "Street",
+            Self::Idle => "Idle",
+            Self::LowBattery => "Fault",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlashSection {
+    #[default]
+    ReadWrite,
+    Diagnostics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CatalogueTab {
+    #[default]
+    EcuFamilies,
+    Vehicles,
+    MemoryChips,
+    FlasherCaps,
+    RefModules,
+}
+
+impl CatalogueTab {
+    pub const ALL: [Self; 5] = [
+        Self::EcuFamilies,
+        Self::Vehicles,
+        Self::MemoryChips,
+        Self::FlasherCaps,
+        Self::RefModules,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::EcuFamilies => "cat_ecu",
+            Self::Vehicles => "cat_veh",
+            Self::MemoryChips => "cat_chip",
+            Self::FlasherCaps => "cat_flash",
+            Self::RefModules => "cat_mod",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EcuFamilies => "ECU Families",
+            Self::Vehicles => "Vehicles",
+            Self::MemoryChips => "Memory Chips",
+            Self::FlasherCaps => "Flasher Capabilities",
+            Self::RefModules => "Reference Modules",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuideMode {
+    #[default]
+    Guide,
+    Glossary,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkbenchState {
+    pub scan_1d: bool,
+    pub scan_8bit: bool,
+    pub scan_32bit: bool,
+    pub scan_flat: bool,
+    pub scan_dynamic: bool,
+    pub scan_ran: bool,
+    pub def_format: usize,
+    pub def_base_offset: String,
+    pub sim_cross_rom: bool,
+    pub sim_addr: String,
+    pub sim_rows: String,
+    pub sim_cols: String,
+    pub sim_pearson: String,
+    pub sim_nrmse: String,
+    pub checksum_search: String,
+    pub checksum_cov: usize,
+    pub edit_op: usize,
+    pub edit_delta: String,
+    pub solver_raw_lo: String,
+    pub solver_eng_lo: String,
+    pub solver_raw_hi: String,
+    pub solver_eng_hi: String,
+    pub solver_result: String,
+    pub vin_input: String,
+    pub seed_input: String,
+}
+
+impl Default for WorkbenchState {
+    fn default() -> Self {
+        Self {
+            scan_1d: true,
+            scan_8bit: true,
+            scan_32bit: true,
+            scan_flat: false,
+            scan_dynamic: true,
+            scan_ran: true,
+            def_format: 0,
+            def_base_offset: "0x0".into(),
+            sim_cross_rom: false,
+            sim_addr: "0x0400".into(),
+            sim_rows: "8".into(),
+            sim_cols: "12".into(),
+            sim_pearson: "0.9".into(),
+            sim_nrmse: "0.2".into(),
+            checksum_search: String::new(),
+            checksum_cov: 0,
+            edit_op: 0,
+            edit_delta: "1.0".into(),
+            solver_raw_lo: "0".into(),
+            solver_eng_lo: "0".into(),
+            solver_raw_hi: "100".into(),
+            solver_eng_hi: "10".into(),
+            solver_result: "y = X * 0.1000 + 0.0000".into(),
+            vin_input: "1FA6P8CF2H5200001".into(),
+            seed_input: "1234".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ToolkitState {
+    pub air_mass_g: String,
+    pub target_lambda: String,
+    pub battery_v: String,
+    pub rail_dp_kpa: String,
+    pub cycle_dt_s: String,
+    pub fuel_type: String,
+    pub output_line_1: String,
+    pub output_line_2: String,
+    pub computed: bool,
+}
+
+impl Default for ToolkitState {
+    fn default() -> Self {
+        Self {
+            air_mass_g: "0.15".into(),
+            target_lambda: "0.88".into(),
+            battery_v: "13.8".into(),
+            rail_dp_kpa: "300".into(),
+            cycle_dt_s: "0.017".into(),
+            fuel_type: "E10".into(),
+            output_line_1: "Enter values and run the calculation.".into(),
+            output_line_2: String::new(),
+            computed: false,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -230,11 +413,11 @@ pub enum ScannerTab {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WorkbenchTab {
     #[default]
-    Checksums,
-    Definitions,
     BlindScan,
-    MatrixSolver,
+    Definitions,
     Similarity,
+    Checksums,
+    MatrixSolver,
     EcuTools,
 }
 
@@ -261,10 +444,12 @@ pub enum ToolkitTab {
     Chemistry,
     Sensor,
     FlashChip,
+    HitMap,
+    Dtc,
 }
 
 impl ToolkitTab {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::FuelPulse,
         Self::AirMass,
         Self::ThrottleFlow,
@@ -275,6 +460,8 @@ impl ToolkitTab {
         Self::Chemistry,
         Self::Sensor,
         Self::FlashChip,
+        Self::HitMap,
+        Self::Dtc,
     ];
 
     pub const fn key(self) -> &'static str {
@@ -289,6 +476,8 @@ impl ToolkitTab {
             Self::Chemistry => "tk_chem",
             Self::Sensor => "tk_sensor",
             Self::FlashChip => "tk_chip",
+            Self::HitMap => "tk_hitmap",
+            Self::Dtc => "tk_dtc",
         }
     }
 
@@ -304,6 +493,8 @@ impl ToolkitTab {
             Self::Chemistry => "Chemistry",
             Self::Sensor => "Sensor",
             Self::FlashChip => "Flash chip",
+            Self::HitMap => "Hit map",
+            Self::Dtc => "DTC",
         }
     }
 
@@ -315,6 +506,7 @@ impl ToolkitTab {
             Self::SparkTiming | Self::Torque | Self::Transients => "Ignition & Torque",
             Self::Chemistry => "Boost & Fuel",
             Self::Sensor | Self::FlashChip => "Diagnostics & Flash",
+            Self::HitMap | Self::Dtc => "Calibration & DTC",
         }
     }
 
@@ -359,9 +551,22 @@ pub struct PilotApp {
     pub scanner_tab: ScannerTab,
     pub scanner_sensitivity: u8,
     pub workbench_tab: WorkbenchTab,
+    pub workbench: WorkbenchState,
+    pub flash_section: FlashSection,
     pub flash_tab: FlashTab,
     pub toolkit_tab: ToolkitTab,
-    pub shortcuts_filter: &'static str,
+    pub toolkit: ToolkitState,
+    pub telemetry_mode: TelemetryViewMode,
+    pub telemetry_scenario: TelemetryScenario,
+    pub catalogue_tab: CatalogueTab,
+    pub catalogue_query: String,
+    pub jedec_mfr: String,
+    pub jedec_dev: String,
+    pub diff_query: String,
+    pub shortcuts_query: String,
+    pub shortcuts_category: usize,
+    pub guide_mode: GuideMode,
+    pub guide_query: String,
     pub guide_lang_id: bool,
     pub guide_chapter: u8,
     pub logo_16: RgbaImage,
@@ -418,10 +623,23 @@ impl PilotApp {
             palette_query: String::new(),
             scanner_tab: ScannerTab::Heuristics,
             scanner_sensitivity: 1,
-            workbench_tab: WorkbenchTab::Checksums,
-            flash_tab: FlashTab::ReadWrite,
+            workbench_tab: WorkbenchTab::BlindScan,
+            workbench: WorkbenchState::default(),
+            flash_section: FlashSection::ReadWrite,
+            flash_tab: FlashTab::Obd2,
             toolkit_tab: ToolkitTab::FuelPulse,
-            shortcuts_filter: "all",
+            toolkit: ToolkitState::default(),
+            telemetry_mode: TelemetryViewMode::Arc,
+            telemetry_scenario: TelemetryScenario::Dyno,
+            catalogue_tab: CatalogueTab::EcuFamilies,
+            catalogue_query: String::new(),
+            jedec_mfr: "EF".into(),
+            jedec_dev: "4018".into(),
+            diff_query: String::new(),
+            shortcuts_query: String::new(),
+            shortcuts_category: 0,
+            guide_mode: GuideMode::Guide,
+            guide_query: String::new(),
             guide_lang_id: false,
             guide_chapter: 0,
             logo_16: RgbaImage::new(16, 16, include_bytes!("../assets/kivi-mark-16.rgba"))
@@ -636,6 +854,31 @@ impl PilotApp {
                 ("hex_nav", "offset") => &mut self.hex_tools.input,
                 ("hex_nav", "pattern") => &mut self.hex_tools.needle,
                 ("palette_search", "query") => &mut self.palette_query,
+                ("shortcuts_search", "query") => &mut self.shortcuts_query,
+                ("diff_search", "query") => &mut self.diff_query,
+                ("cat_search", "query") => &mut self.catalogue_query,
+                ("cat_jedec", "mfr") => &mut self.jedec_mfr,
+                ("cat_jedec", "dev") => &mut self.jedec_dev,
+                ("guide_search", "query") => &mut self.guide_query,
+                ("tk_inputs", "air_mass") => &mut self.toolkit.air_mass_g,
+                ("tk_inputs", "lambda") => &mut self.toolkit.target_lambda,
+                ("tk_inputs", "battery") => &mut self.toolkit.battery_v,
+                ("tk_inputs", "rail_dp") => &mut self.toolkit.rail_dp_kpa,
+                ("tk_inputs", "cycle_dt") => &mut self.toolkit.cycle_dt_s,
+                ("tk_inputs", "fuel_type") => &mut self.toolkit.fuel_type,
+                ("wb_defs", "base_offset") => &mut self.workbench.def_base_offset,
+                ("wb_sim", "addr") => &mut self.workbench.sim_addr,
+                ("wb_sim", "rows") => &mut self.workbench.sim_rows,
+                ("wb_sim", "cols") => &mut self.workbench.sim_cols,
+                ("wb_sim", "pearson") => &mut self.workbench.sim_pearson,
+                ("wb_sim", "nrmse") => &mut self.workbench.sim_nrmse,
+                ("wb_cs", "search") => &mut self.workbench.checksum_search,
+                ("wb_solver", "raw_lo") => &mut self.workbench.solver_raw_lo,
+                ("wb_solver", "eng_lo") => &mut self.workbench.solver_eng_lo,
+                ("wb_solver", "raw_hi") => &mut self.workbench.solver_raw_hi,
+                ("wb_solver", "eng_hi") => &mut self.workbench.solver_eng_hi,
+                ("wb_tools", "vin") => &mut self.workbench.vin_input,
+                ("wb_tools", "seed") => &mut self.workbench.seed_input,
                 _ => return false,
             };
             *field = change.value.chars().take(96).collect();
@@ -1095,7 +1338,7 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "modal_chrome" => {
+            "modal_chrome" | "modal_footer_close" => {
                 if key == "close" {
                     self.active_modal = None;
                     true
@@ -1106,11 +1349,164 @@ impl PilotApp {
             "toolkit_tabs" => {
                 if let Some(tab) = ToolkitTab::from_key(key) {
                     self.toolkit_tab = tab;
+                    self.toolkit.computed = false;
+                    self.toolkit.output_line_1 = "Enter values and run the calculation.".into();
+                    self.toolkit.output_line_2.clear();
                     true
                 } else {
                     false
                 }
             }
+            "tk_actions" => {
+                if key == "compute" {
+                    self.compute_toolkit();
+                    true
+                } else {
+                    false
+                }
+            }
+            "telemetry_controls" | "telemetry_mode" | "hero_right" => match key {
+                "mode_arc" => {
+                    self.telemetry_mode = TelemetryViewMode::Arc;
+                    true
+                }
+                "mode_track" => {
+                    self.telemetry_mode = TelemetryViewMode::Track;
+                    true
+                }
+                "tel_sc_dyno" => {
+                    self.telemetry_scenario = TelemetryScenario::Dyno;
+                    true
+                }
+                "tel_sc_street" => {
+                    self.telemetry_scenario = TelemetryScenario::Street;
+                    true
+                }
+                "tel_sc_idle" => {
+                    self.telemetry_scenario = TelemetryScenario::Idle;
+                    true
+                }
+                "tel_sc_lowbatt" => {
+                    self.telemetry_scenario = TelemetryScenario::LowBattery;
+                    true
+                }
+                _ => false,
+            },
+            "wb_scan_opts" | "wb_scan_run" => match key {
+                "chk_1d" => {
+                    self.workbench.scan_1d = !self.workbench.scan_1d;
+                    true
+                }
+                "chk_8bit" => {
+                    self.workbench.scan_8bit = !self.workbench.scan_8bit;
+                    true
+                }
+                "chk_32bit" => {
+                    self.workbench.scan_32bit = !self.workbench.scan_32bit;
+                    true
+                }
+                "chk_flat" => {
+                    self.workbench.scan_flat = !self.workbench.scan_flat;
+                    true
+                }
+                "chk_dyn" => {
+                    self.workbench.scan_dynamic = !self.workbench.scan_dynamic;
+                    true
+                }
+                "run_scan" => {
+                    self.workbench.scan_ran = true;
+                    true
+                }
+                _ => false,
+            },
+            "wb_defs_fmt" => {
+                if let Some(rest) = key.strip_prefix("fmt_") {
+                    if let Ok(idx) = rest.parse::<usize>() {
+                        self.workbench.def_format = idx.min(8);
+                        return true;
+                    }
+                }
+                false
+            }
+            "wb_sim_mode" => match key {
+                "sim_in_rom" => {
+                    self.workbench.sim_cross_rom = false;
+                    true
+                }
+                "sim_cross" => {
+                    self.workbench.sim_cross_rom = true;
+                    true
+                }
+                _ => false,
+            },
+            "wb_cs_cov" => match key {
+                "cov_0" => {
+                    self.workbench.checksum_cov = 0;
+                    true
+                }
+                "cov_1" => {
+                    self.workbench.checksum_cov = 1;
+                    true
+                }
+                "cov_2" => {
+                    self.workbench.checksum_cov = 2;
+                    true
+                }
+                "cov_3" => {
+                    self.workbench.checksum_cov = 3;
+                    true
+                }
+                _ => false,
+            },
+            "wb_solver" | "wb_solver_act" => {
+                if key == "solve" {
+                    let r0 = self.workbench.solver_raw_lo.parse::<f64>().unwrap_or(0.0);
+                    let e0 = self.workbench.solver_eng_lo.parse::<f64>().unwrap_or(0.0);
+                    let r1 = self.workbench.solver_raw_hi.parse::<f64>().unwrap_or(100.0);
+                    let e1 = self.workbench.solver_eng_hi.parse::<f64>().unwrap_or(10.0);
+                    let dr = if (r1 - r0).abs() < 1e-9 { 1.0 } else { r1 - r0 };
+                    let factor = (e1 - e0) / dr;
+                    let offset = e0 - factor * r0;
+                    self.workbench.solver_result = format!("y = X * {factor:.4} {:+.4}", offset);
+                    true
+                } else {
+                    false
+                }
+            }
+            "cat_tabs" => match key {
+                "cat_ecu" => {
+                    self.catalogue_tab = CatalogueTab::EcuFamilies;
+                    true
+                }
+                "cat_veh" => {
+                    self.catalogue_tab = CatalogueTab::Vehicles;
+                    true
+                }
+                "cat_chip" => {
+                    self.catalogue_tab = CatalogueTab::MemoryChips;
+                    true
+                }
+                "cat_flash" => {
+                    self.catalogue_tab = CatalogueTab::FlasherCaps;
+                    true
+                }
+                "cat_mod" => {
+                    self.catalogue_tab = CatalogueTab::RefModules;
+                    true
+                }
+                _ => false,
+            },
+            "flash_sections" => match key {
+                "sec_rw" => {
+                    self.flash_section = FlashSection::ReadWrite;
+                    true
+                }
+                "sec_diag" => {
+                    self.flash_section = FlashSection::Diagnostics;
+                    true
+                }
+                _ => false,
+            },
             "workbench_tabs" => match key {
                 "wb_checksums" => {
                     self.workbench_tab = WorkbenchTab::Checksums;
@@ -1124,7 +1520,7 @@ impl PilotApp {
                     self.workbench_tab = WorkbenchTab::BlindScan;
                     true
                 }
-                "wb_solver" => {
+                "wb_solver" | "wb_solver_act" => {
                     self.workbench_tab = WorkbenchTab::MatrixSolver;
                     true
                 }
@@ -1197,18 +1593,26 @@ impl PilotApp {
                     _ => false,
                 }
             }
-            "shortcuts_filters" => {
-                self.shortcuts_filter = match key {
-                    "sc_all" => "all",
-                    "sc_nav" => "Navigation",
-                    "sc_grid" => "Matrix",
-                    "sc_hex" => "Hex",
-                    "sc_wave" => "Waveform",
-                    _ => return false,
-                };
-                true
+            "shortcuts_filters" | "shortcuts_filters_2" => {
+                if let Some(rest) = key.strip_prefix("sc_") {
+                    if let Ok(idx) = rest.parse::<usize>() {
+                        if idx <= 6 {
+                            self.shortcuts_category = idx;
+                            return true;
+                        }
+                    }
+                }
+                false
             }
-            "guide_controls" => match key {
+            "guide_controls" | "guide_side" | "guide_lang" | "guide_nav" => match key {
+                "mode_guide" => {
+                    self.guide_mode = GuideMode::Guide;
+                    true
+                }
+                "mode_glossary" => {
+                    self.guide_mode = GuideMode::Glossary;
+                    true
+                }
                 "lang_en" => {
                     self.guide_lang_id = false;
                     true
@@ -1217,23 +1621,25 @@ impl PilotApp {
                     self.guide_lang_id = true;
                     true
                 }
-                "ch_0" => {
-                    self.guide_chapter = 0;
+                "prev_ch" => {
+                    self.guide_chapter = self.guide_chapter.saturating_sub(1);
                     true
                 }
-                "ch_1" => {
-                    self.guide_chapter = 1;
+                "next_ch" => {
+                    self.guide_chapter = (self.guide_chapter + 1).min(7);
                     true
                 }
-                "ch_2" => {
-                    self.guide_chapter = 2;
-                    true
+                _ => {
+                    if let Some(rest) = key.strip_prefix("ch_") {
+                        if let Ok(idx) = rest.parse::<u8>() {
+                            if idx < 8 {
+                                self.guide_chapter = idx;
+                                return true;
+                            }
+                        }
+                    }
+                    false
                 }
-                "ch_3" => {
-                    self.guide_chapter = 3;
-                    true
-                }
-                _ => false,
             },
             "status_bar" => match key {
                 "mode_btn" => {
@@ -1475,6 +1881,10 @@ impl PilotApp {
                 self.active_modal = Some(ModalKind::Telemetry);
                 true
             }
+            "open_catalogue" => {
+                self.active_modal = Some(ModalKind::Catalogue);
+                true
+            }
             "open_flash" => {
                 self.active_modal = Some(ModalKind::Flash);
                 true
@@ -1529,6 +1939,142 @@ impl PilotApp {
                     }
                 }
                 false
+            }
+        }
+    }
+
+    pub fn compute_toolkit(&mut self) {
+        let air = self.toolkit.air_mass_g.parse::<f64>().unwrap_or(0.15);
+        let lam = self
+            .toolkit
+            .target_lambda
+            .parse::<f64>()
+            .unwrap_or(0.88)
+            .max(0.5);
+        let batt = self.toolkit.battery_v.parse::<f64>().unwrap_or(13.8);
+        let dp = self
+            .toolkit
+            .rail_dp_kpa
+            .parse::<f64>()
+            .unwrap_or(300.0)
+            .max(50.0);
+        let dt = self
+            .toolkit
+            .cycle_dt_s
+            .parse::<f64>()
+            .unwrap_or(0.017)
+            .max(0.001);
+        let stoich = if self.toolkit.fuel_type.eq_ignore_ascii_case("E85") {
+            9.76
+        } else {
+            14.08
+        };
+        let afr = stoich * lam;
+        let flow_gps = (250.0_f64 / 60.0) * (dp / 300.0).sqrt() * 0.72;
+        let fuel_g = air / afr;
+        let dead_ms = (1.65 - (batt - 12.0) * 0.14).clamp(0.45, 2.4);
+        let pw_ms = (fuel_g / flow_gps) * 1000.0 + dead_ms;
+        let duty_pct = (pw_ms / (dt * 1000.0)) * 100.0;
+        self.toolkit.computed = true;
+        match self.toolkit_tab {
+            ToolkitTab::FuelPulse => {
+                self.toolkit.output_line_1 = format!(
+                    "Pulse width: {pw_ms:.3} ms  |  Fuel mass: {:.4} g  |  Dead time: {dead_ms:.3} ms",
+                    fuel_g
+                );
+                self.toolkit.output_line_2 = format!(
+                    "Target AFR: {afr:.2}:1 ({})  |  Injector duty: {duty_pct:.1}%",
+                    self.toolkit.fuel_type
+                );
+            }
+            ToolkitTab::AirMass => {
+                let rho = (dp / (0.287 * 305.0)).max(0.1);
+                let g_cyl = 0.0005 * rho * 0.88 * 1000.0;
+                self.toolkit.output_line_1 = format!(
+                    "Speed-density air mass: {g_cyl:.4} g/cyl  |  Air density: {rho:.3} kg/m^3"
+                );
+                self.toolkit.output_line_2 =
+                    format!("Assumed 500 cc/cyl, VE 88%, IAT 32 C, MAP {dp:.0} kPa.");
+            }
+            ToolkitTab::ThrottleFlow => {
+                let cfm = (air * 600.0 * 1.4).max(1.0);
+                self.toolkit.output_line_1 =
+                    format!("Estimated throttle flow: {cfm:.1} CFM  |  Discharge coeff: 0.72");
+                self.toolkit.output_line_2 =
+                    "Read-only compressible orifice estimate at standard sea-level pressure."
+                        .into();
+            }
+            ToolkitTab::Rescale => {
+                let new_req = pw_ms * 0.75;
+                self.toolkit.output_line_1 = format!(
+                    "Scaled pulse width (440 -> 586 cc/min): {new_req:.3} ms  |  Scale factor: 0.750x"
+                );
+                self.toolkit.output_line_2 =
+                    "Preserve dead-time table separately when swapping injector sizes.".into();
+            }
+            ToolkitTab::SparkTiming => {
+                let mbt = (26.0 - (dp - 100.0).max(0.0) * 0.06).clamp(8.0, 38.0);
+                self.toolkit.output_line_1 =
+                    format!("Estimated MBT target: {mbt:.1} deg BTDC  |  Knock margin: -2.0 deg");
+                self.toolkit.output_line_2 =
+                    "Reference calculation only. Always verify on knock-monitored dyno.".into();
+            }
+            ToolkitTab::Torque => {
+                let trq = (air * 1120.0 * (1.0 / lam).min(1.08)).max(10.0);
+                let kw = trq * 5800.0 / 9549.0;
+                self.toolkit.output_line_1 =
+                    format!("Indicated torque: {trq:.1} Nm  |  Power @ 5800 RPM: {kw:.1} kW");
+                self.toolkit.output_line_2 =
+                    "Assumes 34% brake thermal efficiency and balanced cylinder filling.".into();
+            }
+            ToolkitTab::Transients => {
+                self.toolkit.output_line_1 = format!(
+                    "Wall-wetting tau: 0.045 s  |  Tip-in enrichment: +14.2% ({:.3} ms)",
+                    fuel_g * 0.142 * 100.0
+                );
+                self.toolkit.output_line_2 =
+                    "X-tau model preview at 88 C coolant temperature.".into();
+            }
+            ToolkitTab::Chemistry => {
+                self.toolkit.output_line_1 = format!(
+                    "Stoich AFR ({}): {stoich:.2}:1  |  Lambda {lam:.2} => {afr:.2}:1",
+                    self.toolkit.fuel_type
+                );
+                self.toolkit.output_line_2 = "Equivalent gasoline AFR (lambda * 14.70): "
+                    .to_owned()
+                    + &format!("{:.2}:1", lam * 14.7);
+            }
+            ToolkitTab::Sensor => {
+                let v = (dp / 250.0 * 4.5 + 0.25).clamp(0.1, 4.9);
+                self.toolkit.output_line_1 =
+                    format!("2.5-bar MAP voltage @ {dp:.0} kPa: {v:.2} V  |  Slope: 55.6 kPa/V");
+                self.toolkit.output_line_2 =
+                    "Linear 0.25 V to 4.75 V ratiometric transfer curve.".into();
+            }
+            ToolkitTab::FlashChip => {
+                let size_kib = self.fixture.original.len() / 1024;
+                self.toolkit.output_line_1 = format!(
+                    "Active ROM size: {size_kib} KiB ({} bytes)  |  256 B blocks: {}",
+                    self.fixture.original.len(),
+                    self.fixture.original.len() / 256
+                );
+                self.toolkit.output_line_2 =
+                    "CRC32 checked offline. Erase/write sector commands stay locked.".into();
+            }
+            ToolkitTab::HitMap => {
+                self.toolkit.output_line_1 = format!(
+                    "Sampled replay hits: {} frames  |  Covered bins: 38 / 96 (39.6%)",
+                    self.fixture.telemetry.replay_hits
+                );
+                self.toolkit.output_line_2 =
+                    "Deterministic fixture replay trace across 8x12 fuel breakpoints.".into();
+            }
+            ToolkitTab::Dtc => {
+                self.toolkit.output_line_1 =
+                    "Active fixture DTC table scan: 0 latched faults  |  3 masked slots".into();
+                self.toolkit.output_line_2 =
+                    "Example decode: P0171 (System Too Lean Bank 1) | P0300 (Random Misfire)"
+                        .into();
             }
         }
     }

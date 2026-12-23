@@ -157,7 +157,7 @@ fn workspace_modes_explorer_docks_and_split_views_work() {
 }
 
 #[test]
-fn all_14_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
+fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
     let modals = [
         ModalKind::CommandPalette,
         ModalKind::Toolkit,
@@ -165,6 +165,7 @@ fn all_14_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         ModalKind::Workbench,
         ModalKind::Telemetry,
         ModalKind::Flash,
+        ModalKind::Catalogue,
         ModalKind::MapProperties,
         ModalKind::MultiRomCompare,
         ModalKind::Shortcuts,
@@ -183,7 +184,7 @@ fn all_14_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         app.set_measured_view(&mut ui, &mut text);
         let _ = render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("modal scene");
         if modal == ModalKind::Flash {
-            for dangerous in ["fl_connect", "fl_read", "fl_write", "fl_send"] {
+            for dangerous in ["auto_det", "ref_dev", "cfg_ses", "read_ecu", "write_ecu"] {
                 let node = ui
                     .semantics()
                     .find(|n| n.id.key() == dangerous)
@@ -193,6 +194,15 @@ fn all_14_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
                     "Flash control {dangerous} must stay disabled"
                 );
             }
+            app.flash_section = crate::app::FlashSection::Diagnostics;
+            app.set_measured_view(&mut ui, &mut text);
+            let send = ui
+                .semantics()
+                .find(|n| n.id.key() == "send_diag")
+                .expect("missing send_diag control");
+            assert!(send.disabled, "Diagnostics send_diag must stay disabled");
+            app.flash_section = crate::app::FlashSection::ReadWrite;
+            app.set_measured_view(&mut ui, &mut text);
         }
         click(&mut app, &mut ui, "modal_chrome", "close");
         assert!(app.active_modal.is_none(), "modal {modal:?} did not close");
@@ -203,6 +213,65 @@ fn all_14_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
     app.set_view(&mut ui);
     click(&mut app, &mut ui, "scrim", "scrim");
     assert!(app.open_menu.is_none());
+}
+
+#[test]
+fn telemetry_workbench_toolkit_and_shortcuts_interactions_work() {
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    let mut text = build_text_engine().expect("load font");
+
+    // Telemetry ARC/TRACK + scenario switch
+    app.active_modal = Some(ModalKind::Telemetry);
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "hero_right", "mode_track");
+    assert_eq!(app.telemetry_mode, crate::app::TelemetryViewMode::Track);
+    click(&mut app, &mut ui, "telemetry_controls", "tel_sc_lowbatt");
+    assert_eq!(
+        app.telemetry_scenario,
+        crate::app::TelemetryScenario::LowBattery
+    );
+    let _ = render_scene(&ui, &mut text, app.active_theme(), app.bounds)
+        .expect("telemetry fault scene");
+
+    // Toolkit 12 tabs + compute
+    app.active_modal = Some(ModalKind::Toolkit);
+    assert_eq!(crate::app::ToolkitTab::ALL.len(), 12);
+    for tab in crate::app::ToolkitTab::ALL {
+        app.toolkit_tab = tab;
+        app.compute_toolkit();
+        assert!(app.toolkit.computed);
+        app.set_measured_view(&mut ui, &mut text);
+        let _ =
+            render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("toolkit scene");
+    }
+
+    // Workbench 6 tabs + Auto-Scan checkbox toggle
+    app.active_modal = Some(ModalKind::Workbench);
+    for tab in [
+        crate::app::WorkbenchTab::BlindScan,
+        crate::app::WorkbenchTab::Definitions,
+        crate::app::WorkbenchTab::Similarity,
+        crate::app::WorkbenchTab::Checksums,
+        crate::app::WorkbenchTab::MatrixSolver,
+        crate::app::WorkbenchTab::EcuTools,
+    ] {
+        app.workbench_tab = tab;
+        app.set_measured_view(&mut ui, &mut text);
+        let _ =
+            render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("workbench scene");
+    }
+    app.workbench_tab = crate::app::WorkbenchTab::BlindScan;
+    app.set_measured_view(&mut ui, &mut text);
+    assert!(!app.workbench.scan_flat);
+    click(&mut app, &mut ui, "wb_scan_opts", "chk_flat");
+    assert!(app.workbench.scan_flat);
+
+    // Shortcuts 7 category filters
+    app.active_modal = Some(ModalKind::Shortcuts);
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "shortcuts_filters", "sc_2");
+    assert_eq!(app.shortcuts_category, 2);
 }
 
 #[test]

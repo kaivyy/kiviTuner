@@ -79,9 +79,9 @@
 | `ScannerDrawer` | `ScannerDrawer.tsx`, `BlindV3SummaryBar.tsx`, `BlindDefinitionDraftPanel.tsx`, `BlindReviewActionControls.tsx` | `panels.rs` | Read-Only Complete | Mutually exclusive right dock: 3 mode tabs (`Blind V3`, `Heuristics`, `16-bit Win`), sensitivity selector, real read-only smoothness scan candidates with `Hex`/`Wave` jumps. Promote/export disabled. |
 | `EvidenceProvenanceDrawer` | `EvidenceProvenanceDrawer.tsx` | `panels.rs` / `modals.rs` | Visual Complete / Functional Deferred | Provenance summary integrated in Inspector & Verification banner; full rulepack diff viewer deferred to Phase 6B-2. |
 
-## 6. Overlays, Dialogs & Popovers (All 21 React Surfaces)
+## 6. Overlays, Dialogs & Popovers (All 22 React Surfaces)
 
-- **Implemented in `modals.rs` / `shell.rs` (14 interactive modals + anchored flyout menus + Explorer Filters popover):** `CommandPalette`, `EngineeringToolkit`, `BinDiffModal`, `CalibrationWorkbenchModal`, `TelemetryDevPanel` (replay + Canvas RPM gauge), `FlashPanel` (read-only locked), `MapPropertiesModal`, `MultiRomCompareModal`, `ShortcutsModal`, `HowToUseModal` (EN/ID), `AboutModal`, `SmartImportConfirmationModal` (sample open + disk disabled), `ExportChecksumModal` (pre-save checklist preview), `SessionScopeModal`.
+- **Implemented in `modal_telemetry.rs`, `modal_workbench.rs`, `modal_toolkit.rs`, `modals.rs`, and `shell.rs` (15 interactive modals + anchored flyout menus + Explorer Filters popover):** `CommandPalette`, `EngineeringToolkit` (12 tabs + 3-col inputs + real pure-Rust compute), `BinDiffModal` (4 KPI cards, filters, search, sector preview), `CalibrationWorkbenchModal` (6 full tabs matching React), `TelemetryDevPanel` + `SupercarCluster` (3-column cockpit, 16 skewed shift LEDs, ARC/TRACK, 6 annunciators, 100-frame oscilloscope, disabled datalogger, `Dyno`/`Street`/`Idle`/`Fault` scenarios), `FlashPanel` (cable/J2534, safety matrix + lock icon, `Read & Flash ROM | Diagnostics`), `CataloguePanel` (5 tabs + JEDEC lookup, offline sample), `MapPropertiesModal` (2-col form), `MultiRomCompareModal` (delta matrix), `ShortcutsModal` (search + 7 category pills + 2-col cards), `HowToUseModal` (EN/ID, 8 chapters, diagram, glossary mode), `AboutModal` (7-row info + 2 capability tiles + diagnostics), `SmartImportConfirmationModal` (sample open + disk disabled), `ExportChecksumModal` (pre-save checklist preview), `SessionScopeModal`.
 - **Deferred (not applicable in read-only synthetic pilot):** `AutoTuneReviewModal`, `UpdateModal`, `HeatmapDialogs` (cell math/scale/paste-special mutations -> Phase 6B-1), `AxisRescaleDialog` (axis mutation -> Phase 6B-1), `WindowDragDropOverlay` (OS file drop -> Phase 6B-2), `Surface3DView` portaled settings popover (inline HUD buttons used instead).
 
 ## 7. Complete React Store Mapping (`src/stores/`)
@@ -105,6 +105,6 @@
 
 ## 9. Generic Lutara Framework Gaps (Tracked on `feat/phase6b0c-ui-ergonomics`)
 
-1. `HexStyle::font_family(&'static str)` — allows `HexView` to paint byte/offset/ASCII columns in true monospace (`Liberation Mono`).
-2. `GridStyle::font_family(&'static str)` — allows `DataGrid` numeric matrices to use tabular/monospace glyphs.
-3. `Overlay::hide_chevron(bool)` & `Overlay::min_width(u16)` — enables native chevron-free flat desktop menubar triggers and configurable dialog widths without custom `Stack` wrappers.
+1. `HexStyle::font_family(&'static str)`: allows `HexView` to paint byte/offset/ASCII columns in true monospace (`Liberation Mono`).
+2. `GridStyle::font_family(&'static str)`: allows `DataGrid` numeric matrices to use tabular/monospace glyphs.
+3. `Overlay::hide_chevron(bool)` & `Overlay::min_width(u16)`: enables native chevron-free flat desktop menubar triggers and configurable dialog widths without custom `Stack` wrappers.

@@ -1217,11 +1217,12 @@ fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> Card {
         MenuGroup::Reverse => vec![
             ("toggle_scanner", "Open Map Scanner Dock", false),
             ("open_workbench", "Reverse Engineering Workbench...", false),
-            ("open_toolkit", "Engineering Toolkit (10 tabs)...", false),
+            ("open_toolkit", "Engineering Toolkit (12 tabs)...", false),
             ("view_memmap", "Entropy Memory Map", !app.document.has_rom()),
         ],
         MenuGroup::Ecu => vec![
-            ("open_telemetry", "Live Telemetry Replay...", false),
+            ("open_telemetry", "Live Telemetry & Diagnostics...", false),
+            ("open_catalogue", "Reference Super-Catalogue...", false),
             ("open_flash", "ECU Flash & Diagnostics (Locked)...", false),
             (
                 "view_replay",
