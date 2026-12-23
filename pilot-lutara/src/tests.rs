@@ -648,7 +648,7 @@ fn os_adaptive_window_controls_enqueue_actions_and_reflect_window_state() {
     // 1. LeftTrafficLights (macOS & Linux): positioned at left, emits Close/Minimize/ToggleMaximize
     let mut app = PilotApp::new();
     app.controls_style = WindowControlsStyle::LeftTrafficLights;
-    app.window_state = lutara::WindowState {
+    app.window_state = crate::app::WindowChromeState {
         focused: true,
         maximized: false,
         fullscreen: false,
@@ -711,7 +711,7 @@ fn os_adaptive_window_controls_enqueue_actions_and_reflect_window_state() {
 
     // 3. RightWindowsIcons (Windows): positioned at right, normal vs maximized icon differs
     app.controls_style = WindowControlsStyle::RightWindowsIcons;
-    app.window_state = lutara::WindowState {
+    app.window_state = crate::app::WindowChromeState {
         focused: true,
         maximized: false,
         fullscreen: false,
@@ -813,7 +813,7 @@ fn modal_corner_controls_maximize_popout_and_standalone_tool_windows() {
             let bounds = Rect::new(0, 0, w as i32, h as i32);
             let mut tw_ui = Ui::default();
             tw_ui.set_measured_view(
-                app.standalone_modal_view(kind, bounds, lutara::WindowState::default()),
+                app.standalone_modal_view(kind, bounds, crate::app::WindowChromeState::default()),
                 &mut text,
             );
             let _ = render_scene(&tw_ui, &mut text, app.active_theme(), bounds)

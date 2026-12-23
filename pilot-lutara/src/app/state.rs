@@ -637,6 +637,25 @@ pub enum DragTarget {
     },
 }
 
+/// Application-local mirror of frameless window chrome state for published
+/// `lutara = "=0.1.0-dev.6"` compatibility (before `lutara::WindowState` ships).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowChromeState {
+    pub focused: bool,
+    pub maximized: bool,
+    pub fullscreen: bool,
+}
+
+impl Default for WindowChromeState {
+    fn default() -> Self {
+        Self {
+            focused: true,
+            maximized: false,
+            fullscreen: false,
+        }
+    }
+}
+
 /// OS-adaptive frameless window controls placement and styling.
 /// macOS and Linux use left-aligned Tahoe traffic lights; Windows uses right-aligned vector icons.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

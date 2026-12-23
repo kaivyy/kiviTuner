@@ -1,6 +1,6 @@
-use lutara::{Card, WindowState};
+use lutara::Card;
 
-use crate::app::{ModalKind, PilotApp};
+use crate::app::{ModalKind, PilotApp, WindowChromeState};
 
 mod about;
 mod autotune;
@@ -38,7 +38,7 @@ pub fn render_standalone_modal(
     kind: ModalKind,
     width: u16,
     height: u16,
-    window_state: WindowState,
+    window_state: WindowChromeState,
 ) -> Card {
     render_modal_with_ctx(
         app,

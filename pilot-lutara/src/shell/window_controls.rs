@@ -94,7 +94,7 @@ fn win_icon_btn(
 pub(crate) fn window_controls_row(
     scope: &'static str,
     style: WindowControlsStyle,
-    state: lutara::WindowState,
+    state: crate::app::WindowChromeState,
     k: KiviTokens,
 ) -> Row {
     let focused = state.focused;

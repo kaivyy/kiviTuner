@@ -48,7 +48,7 @@ pub struct PilotApp {
     pub waveform: Waveform,
     pub dark_mode: bool,
     pub controls_style: WindowControlsStyle,
-    pub window_state: lutara::WindowState,
+    pub window_state: WindowChromeState,
     pub bounds: Rect,
     pub explorer_open: bool,
     pub right_dock: RightDock,
@@ -129,7 +129,7 @@ impl PilotApp {
             waveform: Waveform::default(),
             dark_mode: true,
             controls_style: WindowControlsStyle::for_target_os(),
-            window_state: lutara::WindowState::default(),
+            window_state: WindowChromeState::default(),
             bounds: Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32),
             explorer_open: true,
             right_dock: RightDock::None,
@@ -202,10 +202,6 @@ impl PilotApp {
         ui.set_measured_view(shell::view(self), text);
     }
 
-    pub fn sync_window_state(&mut self, state: lutara::WindowState) {
-        self.window_state = state;
-    }
-
     pub fn take_window_request(&mut self) -> Option<lutara::WindowRequest> {
         self.pending_window_request.take()
     }
@@ -214,7 +210,7 @@ impl PilotApp {
         &self,
         kind: ModalKind,
         bounds: Rect,
-        window_state: lutara::WindowState,
+        window_state: WindowChromeState,
     ) -> lutara::Column {
         let [l, t, r, b] = bounds.edges();
         let w = r.saturating_sub(l).clamp(0, i32::from(u16::MAX)) as u16;

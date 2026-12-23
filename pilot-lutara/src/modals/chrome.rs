@@ -1,9 +1,9 @@
 use lutara::{
     Align, Button, ButtonSize, ButtonStyle, ButtonVariant, Card, CardStyle, Color, Column, Label,
-    Row, Separator, Width, WindowState,
+    Row, Separator, Width,
 };
 
-use crate::app::{ModalKind, PilotApp, WindowControlsStyle};
+use crate::app::{ModalKind, PilotApp, WindowChromeState, WindowControlsStyle};
 use crate::icons;
 use crate::shell::window_controls::{
     window_controls_row, LEFT_CONTROLS_WIDTH, RIGHT_CONTROLS_WIDTH,
@@ -13,7 +13,7 @@ use crate::theme::{badge_chip, modal_surface, mono, mono_bold, sans, sans_bold, 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ModalWindowCtx {
     pub controls_style: WindowControlsStyle,
-    pub window_state: WindowState,
+    pub window_state: WindowChromeState,
     pub standalone: bool,
     pub can_popout: bool,
 }
@@ -22,7 +22,7 @@ impl ModalWindowCtx {
     pub fn in_app(app: &PilotApp, kind: ModalKind) -> Self {
         Self {
             controls_style: app.controls_style,
-            window_state: WindowState {
+            window_state: WindowChromeState {
                 focused: true,
                 maximized: app.modal_maximized,
                 fullscreen: false,

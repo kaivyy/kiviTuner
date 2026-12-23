@@ -5,7 +5,7 @@ name = "kivituner-lutara-pilot"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "Isolated Phase 6A/6B read-only native UI pilot for kiviTuner using Lutara"
+description = "Isolated Phase 6A/6B offline native UI pilot for kiviTuner using Lutara"
 
 [dependencies]
 kivi-core = { path = "../crates/kivi-core" }
@@ -13,12 +13,3 @@ kivi-defs = { path = "../crates/kivi-defs" }
 kivi-checksum = { path = "../crates/kivi-checksum" }
 kivi-telemetry = { path = "../crates/kivi-telemetry" }
 lutara = { version = "=0.1.0-dev.6", default-features = false, features = ["desktop-cpu", "visualization"] }
-
-# Local pre-0.1.0-dev.7 test patch for Lutara Batch 1 custom window chrome.
-[patch.crates-io]
-lutara = { path = "../../lutara" }
-lutara-core = { path = "../../lutara/crates/lutara-core" }
-lutara-ui = { path = "../../lutara/crates/lutara-ui" }
-lutara-editor = { path = "../../lutara/crates/lutara-editor" }
-lutara-render-cpu = { path = "../../lutara/crates/lutara-render-cpu" }
-lutara-platform = { path = "../../lutara/crates/lutara-platform" }
