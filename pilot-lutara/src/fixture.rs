@@ -110,7 +110,6 @@ pub struct PilotFixture {
     pub original: MemoryMap,
     pub modified: MemoryMap,
     pub original_sha256: String,
-    pub modified_sha256: String,
     pub original_crc32: u32,
     pub modified_crc32: u32,
     pub original_mod256: u8,
@@ -494,7 +493,11 @@ fn analyze_segments(rom: &[u8], defs: &[MapDef]) -> Vec<MemorySegment> {
         .collect()
 }
 
-fn analyze_diff_clusters(orig: &[u8], modified: &[u8], defs: &[MapDef]) -> Vec<DiffCluster> {
+pub(crate) fn analyze_diff_clusters(
+    orig: &[u8],
+    modified: &[u8],
+    defs: &[MapDef],
+) -> Vec<DiffCluster> {
     let mut clusters = Vec::new();
     let len = orig.len().min(modified.len());
     let mut i = 0;
@@ -666,7 +669,6 @@ impl PilotFixture {
         let original = MemoryMap::new(orig_bytes.clone());
         let modified = MemoryMap::new(mod_bytes.clone());
         let original_sha256 = original.hashes().sha256.clone();
-        let modified_sha256 = modified.hashes().sha256.clone();
         let telemetry = run_deterministic_replay(&orig_bytes, &mod_bytes);
         let defs = build_defs();
         let entries = build_calib_entries(&defs);
@@ -678,7 +680,6 @@ impl PilotFixture {
             original,
             modified,
             original_sha256,
-            modified_sha256,
             original_crc32,
             modified_crc32,
             original_mod256,
@@ -712,6 +713,7 @@ pub struct PilotMapGridSource {
     pub original: MemoryMap,
     pub modified: MemoryMap,
     pub entries: Vec<CalibEntry>,
+    pub revision: u64,
 }
 
 impl DataGridSource for PilotMapGridSource {
@@ -721,6 +723,10 @@ impl DataGridSource for PilotMapGridSource {
 
     fn col_count(&self) -> usize {
         7
+    }
+
+    fn revision(&self) -> u64 {
+        self.revision
     }
 
     fn column(&self, col: usize) -> GridColumn {
@@ -788,52 +794,49 @@ impl DataGridSource for PilotMapGridSource {
 }
 
 pub struct PilotRomHexSource {
-    pub original: MemoryMap,
-    pub modified_offsets: HashSet<u32>,
+    pub rom: MemoryMap,
+    pub modified_offsets: std::sync::Arc<HashSet<usize>>,
+    pub revision: u64,
 }
 
 impl PilotRomHexSource {
-    pub fn from_fixture(fixture: &PilotFixture) -> Self {
-        let mut modified_offsets = HashSet::new();
-        for (i, (a, b)) in fixture
-            .original
-            .as_slice()
-            .iter()
-            .zip(fixture.modified.as_slice())
-            .enumerate()
-        {
-            if a != b {
-                modified_offsets.insert(i as u32);
-            }
-        }
+    pub fn from_rom(
+        rom: MemoryMap,
+        modified_offsets: std::sync::Arc<HashSet<usize>>,
+        revision: u64,
+    ) -> Self {
         Self {
-            original: fixture.original.clone(),
+            rom,
             modified_offsets,
+            revision,
         }
     }
 }
 
 impl HexSource for PilotRomHexSource {
     fn len(&self) -> u64 {
-        self.original.len() as u64
+        self.rom.len() as u64
     }
 
     fn read_range(&self, offset: u64, dst: &mut [u8]) -> usize {
-        let slice = self.original.as_slice();
         let Ok(start) = usize::try_from(offset) else {
             return 0;
         };
-        if start >= slice.len() {
+        if start >= self.rom.len() || dst.is_empty() {
             return 0;
         }
-        let avail = &slice[start..];
-        let n = avail.len().min(dst.len());
-        dst[..n].copy_from_slice(&avail[..n]);
+        let slice = self.rom.read_window_vec(start, dst.len());
+        let n = slice.len();
+        dst[..n].copy_from_slice(&slice);
         n
     }
 
+    fn revision(&self) -> u64 {
+        self.revision
+    }
+
     fn highlight(&self, offset: u64) -> HexHighlight {
-        let Ok(addr) = u32::try_from(offset) else {
+        let Ok(addr) = usize::try_from(offset) else {
             return HexHighlight::None;
         };
         if self.modified_offsets.contains(&addr) {
@@ -867,8 +870,9 @@ mod tests {
         assert_eq!(sum_modulo_256(map.as_slice()), 0);
 
         let hex = PilotRomHexSource {
-            original: map,
-            modified_offsets: HashSet::new(),
+            rom: map,
+            modified_offsets: std::sync::Arc::new(HashSet::new()),
+            revision: 0,
         };
         assert_eq!(hex.len(), 0);
         let mut buf = [0xAAu8; 32];
@@ -885,8 +889,9 @@ mod tests {
         assert!(map.read_value(0, DType::U16, Endian::Big).is_ok());
 
         let hex = PilotRomHexSource {
-            original: map,
-            modified_offsets: HashSet::new(),
+            rom: map,
+            modified_offsets: std::sync::Arc::new(HashSet::new()),
+            revision: 0,
         };
         let mut buf = [0u8; 64];
         assert_eq!(hex.read_range(0, &mut buf), 17);
@@ -903,8 +908,9 @@ mod tests {
         let expected_sha = compute_hashes(&raw).sha256;
         let map = MemoryMap::new(raw);
         let hex = PilotRomHexSource {
-            original: map.clone(),
-            modified_offsets: HashSet::from([0x08_0002]),
+            rom: map.clone(),
+            modified_offsets: std::sync::Arc::new(HashSet::from([0x08_0002])),
+            revision: 1,
         };
 
         assert_eq!(hex.len(), ONE_MIB as u64);
@@ -936,6 +942,7 @@ mod tests {
             original: fix.original.clone(),
             modified: fix.modified.clone(),
             entries,
+            revision: 0,
         };
         assert_eq!(src.row_count(), 1024);
         assert_eq!(src.col_count(), 7);

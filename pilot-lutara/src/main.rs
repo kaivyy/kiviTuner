@@ -7,6 +7,8 @@ use std::path::PathBuf;
 use lutara::TextEngine;
 
 mod app;
+mod document;
+mod document_parse;
 mod fixture;
 mod hex_tools;
 mod icons;
