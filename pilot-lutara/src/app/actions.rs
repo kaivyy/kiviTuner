@@ -5,6 +5,12 @@ use super::*;
 impl PilotApp {
     pub fn activate(&mut self, id: ElementId, ui: &mut Ui) -> bool {
         if let Some(change) = ui.take_text_change(id) {
+            if let Some(handled) = self.handle_edit_text_change(id.scope(), id.key(), &change.value)
+            {
+                self.remember_view(ui);
+                self.set_view(ui);
+                return handled;
+            }
             let field = match (id.scope(), id.key()) {
                 ("explorer_query", "query") => &mut self.find_map,
                 ("hex_nav", "offset") => &mut self.hex_tools.input,
@@ -56,7 +62,13 @@ impl PilotApp {
             }
             "win_controls" => {
                 match key {
-                    "close" => ui.request_window_action(lutara::WindowAction::Close),
+                    "close" => {
+                        if !self.request_document_transition(PendingDocumentAction::CloseMainWindow)
+                        {
+                            self.pending_window_action = None;
+                            ui.request_window_action(lutara::WindowAction::Close);
+                        }
+                    }
                     "minimize" => ui.request_window_action(lutara::WindowAction::Minimize),
                     "maximize" => ui.request_window_action(lutara::WindowAction::ToggleMaximize),
                     _ => return false,
@@ -205,11 +217,15 @@ impl PilotApp {
             }
             "empty_actions" => match key {
                 "load_sample" => {
-                    self.load_document(Document::Defined);
+                    self.request_document_transition(PendingDocumentAction::LoadDocument(
+                        Document::Defined,
+                    ));
                     true
                 }
                 "load_rom" => {
-                    self.load_document(Document::Rom);
+                    self.request_document_transition(PendingDocumentAction::LoadDocument(
+                        Document::Rom,
+                    ));
                     true
                 }
                 "open_wave" if self.document.has_rom() => {
@@ -276,8 +292,14 @@ impl PilotApp {
                     } else if key == "map" && idx < self.fixture.defs.len() {
                         if self.selected_map != idx {
                             self.selected_map = idx;
+                            self.matrix_focused_cell = (0, 0);
+                            self.matrix_selection = None;
+                            self.matrix_edit_dirty = false;
+                            self.matrix_feedback = None;
+                            self.scalar_feedback = None;
                             self.force_scalar_grid = false;
                             self.grid_state = None;
+                            self.refresh_edit_inputs();
                         }
                         self.set_mode(WorkspaceMode::Table2D);
                         true
@@ -291,6 +313,8 @@ impl PilotApp {
             "matrix_tools" => match key {
                 "display_mode" => {
                     self.display_mode = self.display_mode.next();
+                    self.matrix_edit_dirty = false;
+                    self.refresh_edit_inputs();
                     true
                 }
                 "palette" => {
@@ -323,7 +347,7 @@ impl PilotApp {
                     self.active_modal = Some(ModalKind::Workbench);
                     true
                 }
-                _ => false,
+                _ => self.handle_edit_action(scope, key, id.item(), ui),
             },
             "surface_hud" | "surface_cam_pop" | "surface_opt_pop" | "op_modes" | "op_ov"
             | "op_pal1" | "op_pal2" | "op_z" | "surface_zoom" => {
@@ -438,19 +462,21 @@ impl PilotApp {
             }
             "hex_display" | "hex_nav" => {
                 let old_offset = self.hex_tools.address;
-                if self.hex_tools.navigate(key, &self.fixture.original) {
+                if self.hex_tools.navigate(key, self.session.shadow()) {
                     if matches!(key, "goto" | "search")
                         && (self.hex_tools.address != old_offset
                             || matches!(self.hex_tools.message, "" | "Match"))
                     {
                         self.hex_state = None;
                     }
+                    self.hex_edit_dirty = false;
+                    self.refresh_edit_inputs();
                     true
                 } else {
                     false
                 }
             }
-            "wave_tools" => self.waveform.change(key, self.fixture.original.len()),
+            "wave_tools" => self.waveform.change(key, self.session.shadow().len()),
             "memory_filters" | "memory_rows" => {
                 if let Some(idx) = id
                     .item()
@@ -530,7 +556,11 @@ impl PilotApp {
                         .item()
                         .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
                     {
-                        if let Some(cl) = self.fixture.diff_clusters.get(idx) {
+                        let list = match self.diff_source {
+                            DiffSourceMode::SessionShadow => self.session.diff_clusters(),
+                            DiffSourceMode::DonorFixture => &self.fixture.diff_clusters,
+                        };
+                        if let Some(cl) = list.get(idx) {
                             let s = cl.start;
                             self.jump_hex(s);
                             return true;
@@ -825,7 +855,11 @@ impl PilotApp {
                     .item()
                     .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
                 {
-                    if let Some(cl) = self.fixture.diff_clusters.get(idx) {
+                    let list = match self.diff_source {
+                        DiffSourceMode::SessionShadow => self.session.diff_clusters(),
+                        DiffSourceMode::DonorFixture => &self.fixture.diff_clusters,
+                    };
+                    if let Some(cl) = list.get(idx) {
                         let start = cl.start;
                         self.active_modal = None;
                         if key == "diff_hex" {
@@ -868,111 +902,8 @@ impl PilotApp {
                 false
             }
             "guide_controls" | "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang"
-            | "guide_nav" => match key {
-                "mode_guide" => {
-                    self.guide_mode = GuideMode::Guide;
-                    true
-                }
-                "mode_glossary" => {
-                    self.guide_mode = GuideMode::Glossary;
-                    true
-                }
-                "lang_en" => {
-                    self.guide_lang_id = false;
-                    true
-                }
-                "lang_id" => {
-                    self.guide_lang_id = true;
-                    true
-                }
-                "prev_ch" => {
-                    self.guide_chapter = self.guide_chapter.saturating_sub(1);
-                    true
-                }
-                "next_ch" => {
-                    self.guide_chapter = (self.guide_chapter + 1).min(7);
-                    true
-                }
-                _ => {
-                    if let Some(rest) = key.strip_prefix("ch_") {
-                        if let Ok(idx) = rest.parse::<u8>() {
-                            if idx < 8 {
-                                self.guide_chapter = idx;
-                                self.guide_mode = GuideMode::Guide;
-                                return true;
-                            }
-                        }
-                    }
-                    false
-                }
-            },
-            "glossary_cats" => match key {
-                "gl_all" => {
-                    self.glossary_category = GlossaryCategory::All;
-                    true
-                }
-                "gl_fmt" => {
-                    self.glossary_category = GlossaryCategory::Formats;
-                    true
-                }
-                "gl_rev" => {
-                    self.glossary_category = GlossaryCategory::Reverse;
-                    true
-                }
-                "gl_edt" => {
-                    self.glossary_category = GlossaryCategory::Editing;
-                    true
-                }
-                "gl_ecu" => {
-                    self.glossary_category = GlossaryCategory::Ecu;
-                    true
-                }
-                _ => false,
-            },
-            "autotune_filters" => match key {
-                "at_all" => {
-                    self.autotune_filter = AutotuneFilter::All;
-                    true
-                }
-                "at_elig" => {
-                    self.autotune_filter = AutotuneFilter::Eligible;
-                    true
-                }
-                "at_clamp" => {
-                    self.autotune_filter = AutotuneFilter::Clamped;
-                    true
-                }
-                "at_insuf" => {
-                    self.autotune_filter = AutotuneFilter::Insufficient;
-                    true
-                }
-                "at_ontgt" => {
-                    self.autotune_filter = AutotuneFilter::OnTarget;
-                    true
-                }
-                "at_sel_all" => {
-                    self.autotune_selected_mask = 0b0001_1111;
-                    true
-                }
-                "at_desel_all" => {
-                    self.autotune_selected_mask = 0;
-                    true
-                }
-                _ => false,
-            },
-            "autotune_rows" => {
-                if key == "at_chk" {
-                    if let Some(idx) = id
-                        .item()
-                        .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
-                    {
-                        if idx < 5 {
-                            self.autotune_selected_mask ^= 1u8 << idx;
-                            return true;
-                        }
-                    }
-                }
-                false
+            | "guide_nav" | "glossary_cats" | "autotune_filters" | "autotune_rows" => {
+                self.handle_secondary_modal_action(scope, key, id.item())
             }
             "status_bar" => match key {
                 "mode_btn" => {
@@ -985,7 +916,7 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            _ => false,
+            _ => self.handle_edit_action(scope, key, id.item(), ui),
         };
 
         if handled {

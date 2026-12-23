@@ -92,17 +92,48 @@ impl PilotApp {
         match key {
             "load_defined" => {
                 self.active_modal = None;
-                self.load_document(Document::Defined);
+                self.request_document_transition(PendingDocumentAction::LoadDocument(
+                    Document::Defined,
+                ));
                 true
             }
             "load_rom" => {
                 self.active_modal = None;
-                self.load_document(Document::Rom);
+                self.request_document_transition(PendingDocumentAction::LoadDocument(
+                    Document::Rom,
+                ));
                 true
             }
             "close_rom" => {
                 self.active_modal = None;
-                self.load_document(Document::Empty);
+                self.request_document_transition(PendingDocumentAction::LoadDocument(
+                    Document::Empty,
+                ));
+                true
+            }
+            "cmd_reset_session" => {
+                self.active_modal = None;
+                self.request_document_transition(PendingDocumentAction::ResetSession);
+                true
+            }
+            "cmd_undo" => {
+                let res = self.session.undo();
+                self.apply_global_edit_result(res);
+                true
+            }
+            "cmd_redo" => {
+                let res = self.session.redo();
+                self.apply_global_edit_result(res);
+                true
+            }
+            "cmd_revert_map" => {
+                let res = self.session.revert_map(self.selected_map);
+                self.apply_matrix_result(res);
+                true
+            }
+            "cmd_revert_all" => {
+                let res = self.session.revert_all();
+                self.apply_global_edit_result(res);
                 true
             }
             "smart_open" => {

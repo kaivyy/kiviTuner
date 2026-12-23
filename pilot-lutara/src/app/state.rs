@@ -201,6 +201,7 @@ pub enum ModalKind {
     SmartOpen,
     ExportChecksum,
     SessionScope,
+    UnsavedChanges,
 }
 
 /// The 12 tool windows matching Tauri's `ToolWindowKind`, mapped to OS `CpuWindow` IDs `2..=13`.
@@ -238,7 +239,8 @@ impl ModalKind {
             | Self::MultiRomCompare
             | Self::SmartOpen
             | Self::ExportChecksum
-            | Self::SessionScope => None,
+            | Self::SessionScope
+            | Self::UnsavedChanges => None,
         }
     }
 
@@ -261,6 +263,7 @@ impl ModalKind {
             Self::SmartOpen => "Smart Open Preview",
             Self::ExportChecksum => "Export Checksum Guard",
             Self::SessionScope => "Session Scope",
+            Self::UnsavedChanges => "Unsaved Calibration Changes",
         }
     }
 
@@ -283,6 +286,7 @@ impl ModalKind {
             Self::SmartOpen => [580, 340],
             Self::ExportChecksum => [560, 350],
             Self::SessionScope => [520, 350],
+            Self::UnsavedChanges => [500, 260],
         }
     }
 }
@@ -635,6 +639,46 @@ pub enum DragTarget {
         start_offset: usize,
         plot_w: i32,
     },
+}
+
+/// Selects whether BIN Diff inspects current user session edits or the
+/// separate historical comparison fixture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DiffSourceMode {
+    #[default]
+    SessionShadow,
+    DonorFixture,
+}
+
+/// Deferred destructive document action guarded by [`ModalKind::UnsavedChanges`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PendingDocumentAction {
+    LoadDocument(Document),
+    ResetSession,
+    CloseMainWindow,
+}
+
+/// Compact inline validation/status message displayed inside editors.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EditFeedback {
+    pub is_error: bool,
+    pub message: String,
+}
+
+impl EditFeedback {
+    pub fn ok(message: impl Into<String>) -> Self {
+        Self {
+            is_error: false,
+            message: message.into(),
+        }
+    }
+
+    pub fn err(message: impl Into<String>) -> Self {
+        Self {
+            is_error: true,
+            message: message.into(),
+        }
+    }
 }
 
 /// Application-local mirror of frameless window chrome state for published

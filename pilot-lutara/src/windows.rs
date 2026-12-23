@@ -31,7 +31,8 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let mut main_pointer = move |input: lutara::Input<'_>, ui: &mut Ui| {
         let mut a = app_m_ptr.borrow_mut();
         let ptr_changed = a.handle_pointer(input, ui);
-        if ptr_changed {
+        let wid_changed = a.drain_widget_events(ui);
+        if ptr_changed || wid_changed {
             a.set_measured_view(ui, &mut text_m_ptr.borrow_mut());
         }
     };
@@ -40,7 +41,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_act = Rc::clone(&text);
     let main_activate = Box::new(move |id, ui: &mut Ui| -> Option<WindowRequest> {
         let mut a = app_m_act.borrow_mut();
-        if a.activate(id, ui) {
+        let act_changed = a.activate(id, ui);
+        let wid_changed = a.drain_widget_events(ui);
+        if act_changed || wid_changed {
             a.set_measured_view(ui, &mut text_m_act.borrow_mut());
         }
         a.take_window_request()

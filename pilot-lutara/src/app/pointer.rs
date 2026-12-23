@@ -70,6 +70,31 @@ impl PilotApp {
 
         match input {
             Input::PointerDown { x, y } => {
+                if let Some(mr) = find_bounds_by_key(ui, "matrix") {
+                    if contains(mr, x, y) {
+                        let now = std::time::Instant::now();
+                        let is_dbl = self.last_grid_click.is_some_and(|(lx, ly, lt)| {
+                            (x - lx).abs() <= 4
+                                && (y - ly).abs() <= 4
+                                && now.duration_since(lt) <= std::time::Duration::from_millis(400)
+                        });
+                        if is_dbl {
+                            self.last_grid_click = None;
+                            if let Some(target) = ui
+                                .semantics()
+                                .find(|n| n.id.key() == "matrix")
+                                .map(|n| n.target)
+                            {
+                                // Double-click activates native inline cell editing in DataGrid.
+                                let _ = target;
+                                return false;
+                            }
+                        } else {
+                            self.last_grid_click = Some((x, y, now));
+                        }
+                    }
+                }
+
                 // Split-pane resize handles take priority.
                 if let Some(h) = find_bounds_by_key(ui, "split_3d_handle") {
                     if contains(h, x, y) {
@@ -220,7 +245,7 @@ impl PilotApp {
                     if dx == 0 {
                         return false;
                     }
-                    let len = self.fixture.original.len();
+                    let len = self.session.shadow().len();
                     let span = self.waveform.range(len).len();
                     let delta_bytes =
                         (-(dx as f64) * span as f64 / plot_w.max(1) as f64).round() as isize;
@@ -247,7 +272,7 @@ impl PilotApp {
                     if let Some(sr) = find_bounds_by_key(ui, "surface_3d") {
                         if contains(sr, x, y) {
                             let grid = surface3d::extract_3d_grid(
-                                &self.fixture,
+                                &self.session,
                                 self.selected_map,
                                 self.matrix_compare,
                             );
@@ -281,7 +306,7 @@ impl PilotApp {
                 if let Some(wr) = find_bounds_by_key(ui, "binary_trace") {
                     if contains(wr, x, y) {
                         let cmd = if delta < 0 { "zoom_in" } else { "zoom_out" };
-                        return self.waveform.change(cmd, self.fixture.original.len());
+                        return self.waveform.change(cmd, self.session.shadow().len());
                     }
                 }
                 false

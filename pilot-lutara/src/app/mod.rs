@@ -2,6 +2,7 @@ use std::sync::Arc;
 
 use lutara::{GridSemantic, HexSemantic, Rect, RgbaImage, SemanticTreeNode, Theme, Ui};
 
+use crate::document::DocumentSession;
 use crate::fixture::{PilotFixture, PilotMapGridSource, PilotRomHexSource};
 use crate::hex_tools::HexTools;
 use crate::theme::{self, HeatmapPalette, KiviTokens};
@@ -12,6 +13,7 @@ use crate::{
 };
 
 mod actions;
+mod edit_actions;
 mod menu_commands;
 mod pointer;
 mod state;
@@ -56,6 +58,22 @@ pub struct PilotApp {
     pub active_modal: Option<ModalKind>,
     pub modal_maximized: bool,
     pub pending_window_request: Option<lutara::WindowRequest>,
+    pub pending_window_action: Option<lutara::WindowAction>,
+    pub pending_discard: Option<PendingDocumentAction>,
+    pub diff_source: DiffSourceMode,
+    pub session: DocumentSession,
+    synced_revision: u64,
+    pub matrix_focused_cell: (usize, usize),
+    pub matrix_selection: Option<kivi_defs::map_ops::CellSelection>,
+    pub matrix_edit_input: String,
+    pub matrix_edit_dirty: bool,
+    pub matrix_feedback: Option<EditFeedback>,
+    pub hex_edit_input: String,
+    pub hex_edit_dirty: bool,
+    pub hex_feedback: Option<EditFeedback>,
+    pub scalar_edit_input: String,
+    pub scalar_feedback: Option<EditFeedback>,
+    pub last_grid_click: Option<(i32, i32, std::time::Instant)>,
     pub palette_query: String,
     pub scanner_tab: ScannerTab,
     pub scanner_sensitivity: u8,
@@ -94,12 +112,35 @@ pub struct PilotApp {
 impl PilotApp {
     pub fn new() -> Self {
         let fixture = Arc::new(PilotFixture::load_deterministic());
+        let session = DocumentSession::from_fixture(&fixture, 1);
+        let init_matrix_input = session
+            .format_cell_for_edit(0, 0, 0, DisplayMode::Eng)
+            .unwrap_or_default();
+        let init_hex_tools = HexTools::default();
+        let init_hex_input = session
+            .format_hex_word_for_edit(
+                init_hex_tools.address,
+                init_hex_tools.kind,
+                init_hex_tools.endian,
+                init_hex_tools.decimal,
+            )
+            .unwrap_or_default();
         let grid_source = Arc::new(PilotMapGridSource {
-            original: fixture.original.clone(),
-            modified: fixture.modified.clone(),
+            original: session.original().clone(),
+            modified: session.shadow().clone(),
             entries: fixture.entries.clone(),
+            revision: session.revision(),
         });
-        let hex_source = Arc::new(PilotRomHexSource::from_fixture(&fixture));
+        let hex_source = Arc::new(PilotRomHexSource::from_rom(
+            session.shadow().clone(),
+            Arc::clone(session.changed_offsets()),
+            session.revision(),
+        ));
+        let plain_hex_source = Arc::new(PilotRomHexSource::from_rom(
+            session.shadow().clone(),
+            Arc::new(Default::default()),
+            session.revision(),
+        ));
         Self {
             active_tab: PilotTab::Maps,
             workspace_mode: WorkspaceMode::Table2D,
@@ -125,7 +166,7 @@ impl PilotApp {
             drag_target: DragTarget::None,
             memory_filter: None,
             diff_filter: "all",
-            hex_tools: HexTools::default(),
+            hex_tools: init_hex_tools,
             waveform: Waveform::default(),
             dark_mode: true,
             controls_style: WindowControlsStyle::for_target_os(),
@@ -137,6 +178,22 @@ impl PilotApp {
             active_modal: None,
             modal_maximized: false,
             pending_window_request: None,
+            pending_window_action: None,
+            pending_discard: None,
+            diff_source: DiffSourceMode::SessionShadow,
+            synced_revision: session.revision(),
+            matrix_focused_cell: (0, 0),
+            matrix_selection: None,
+            matrix_edit_input: init_matrix_input.clone(),
+            matrix_edit_dirty: false,
+            matrix_feedback: None,
+            hex_edit_input: init_hex_input,
+            hex_edit_dirty: false,
+            hex_feedback: None,
+            scalar_edit_input: init_matrix_input,
+            scalar_feedback: None,
+            last_grid_click: None,
+            session,
             palette_query: String::new(),
             scanner_tab: ScannerTab::Heuristics,
             scanner_sensitivity: 1,
@@ -168,10 +225,7 @@ impl PilotApp {
                 .expect("checked-in 32x32 RGBA icon"),
             grid_state: None,
             hex_state: None,
-            plain_hex_source: Arc::new(PilotRomHexSource {
-                original: fixture.original.clone(),
-                modified_offsets: Default::default(),
-            }),
+            plain_hex_source,
             fixture,
             grid_source,
             hex_source,
@@ -340,6 +394,10 @@ impl PilotApp {
     }
 
     pub fn load_document(&mut self, state: Document) {
+        self.load_document_immediate(state);
+    }
+
+    pub fn load_document_immediate(&mut self, state: Document) {
         self.document = state;
         self.open_views.clear();
         self.pinned_views.clear();
@@ -366,22 +424,33 @@ impl PilotApp {
         self.category_filter = None;
         self.dim_filter = DimFilter::All;
         self.force_scalar_grid = false;
+        self.matrix_focused_cell = (0, 0);
+        self.matrix_selection = None;
+        self.matrix_edit_dirty = false;
+        self.matrix_feedback = None;
+        self.hex_edit_dirty = false;
+        self.hex_feedback = None;
+        self.scalar_feedback = None;
         self.grid_state = None;
         self.hex_state = None;
         self.hex_tools = HexTools::default();
         self.waveform = Waveform::default();
+        self.refresh_edit_inputs();
     }
 
     pub fn jump_hex(&mut self, address: usize) {
-        self.hex_tools.address = address.min(self.fixture.original.len().saturating_sub(1));
+        self.hex_tools.address = address.min(self.session.shadow().len().saturating_sub(1));
         self.hex_tools.input = format!("{:04X}", self.hex_tools.address);
         self.hex_tools.message = "";
+        self.hex_edit_dirty = false;
+        self.hex_feedback = None;
         self.hex_state = None;
+        self.refresh_edit_inputs();
         self.open_view(PilotTab::Hex);
     }
 
     pub fn jump_wave(&mut self, address: usize) {
-        let len = self.fixture.original.len();
+        let len = self.session.shadow().len();
         let span = self.waveform.range(len).len();
         self.waveform.offset = address.min(len.saturating_sub(span)) & !1;
         self.open_view(PilotTab::Waveform);
