@@ -1,0 +1,604 @@
+//! Offline file workflows: format sniffing, bounded BIN loading, safe Save As,
+//! lightweight background loading with cancellation, and synthetic dataset generation.
+//!
+//! Hardware boundary: operates strictly on offline files and isolated synthetic datasets.
+//! Source files are never overwritten, and checksums are never auto-repaired for flashing.
+
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::Arc;
+use std::thread;
+
+use kivi_core::ingest::MAX_BINARY_SIZE;
+use kivi_core::memory_map::MemoryMap;
+
+use crate::xdf_import::{load_kivi_json_from_path, load_xdf_from_path, XdfValidationReport};
+use kivi_defs::model::MapDef;
+
+/// Chunk size used for bounded streaming reads and safe temporary writes (256 KiB).
+pub const IO_CHUNK_BYTES: usize = 256 * 1024;
+/// Maximum recent file paths retained in memory.
+pub const MAX_RECENT_FILES: usize = 12;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Classified file format for Smart Open and directory browsing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SniffedKind {
+    Bin,
+    Xdf,
+    KiviJson,
+    DeferredFormat(&'static str),
+    Unknown,
+}
+
+impl SniffedKind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Bin => "BIN",
+            Self::Xdf => "XDF",
+            Self::KiviJson => "JSON",
+            Self::DeferredFormat(tag) => tag,
+            Self::Unknown => "UNKNOWN",
+        }
+    }
+
+    pub fn is_supported(self) -> bool {
+        matches!(self, Self::Bin | Self::Xdf | Self::KiviJson)
+    }
+}
+
+/// Content-first and extension-backed format classifier for native Smart Open.
+pub fn sniff_format(path: &Path, head: &[u8]) -> SniffedKind {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+    if head.starts_with(&[0x05, 0x22, 0x97, 0x00]) || ext == "xdf" {
+        return SniffedKind::Xdf;
+    }
+    let text_head = std::str::from_utf8(&head[..head.len().min(512)]).unwrap_or("");
+    let trimmed = text_head.trim_start_matches('\u{feff}').trim_start();
+    if trimmed.starts_with("<XDFFORMAT") || trimmed.contains("<XDFFORMAT") {
+        return SniffedKind::Xdf;
+    }
+    match ext.as_str() {
+        "bin" | "rom" | "ori" | "mod" => SniffedKind::Bin,
+        "json" => SniffedKind::KiviJson,
+        "a2l" => SniffedKind::DeferredFormat("A2L (deferred)"),
+        "ols" => SniffedKind::DeferredFormat("OLS (deferred)"),
+        "kp" => SniffedKind::DeferredFormat("KP (deferred)"),
+        "hex" | "s19" | "srec" => SniffedKind::DeferredFormat("HEX/SREC (deferred)"),
+        "vbf" | "sgo" | "frf" | "odx" => SniffedKind::DeferredFormat("OEM container (deferred)"),
+        _ => {
+            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                SniffedKind::KiviJson
+            } else if !head.is_empty() {
+                SniffedKind::Bin
+            } else {
+                SniffedKind::Unknown
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileError {
+    NotFound(String),
+    NotAFile(String),
+    EmptyFile,
+    TooLarge { size: u64, max: u64 },
+    Cancelled,
+    Io(String),
+}
+
+impl fmt::Display for FileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotFound(p) => write!(f, "File not found: {p}"),
+            Self::NotAFile(p) => write!(f, "Path is not a regular file: {p}"),
+            Self::EmptyFile => write!(f, "File is empty (0 bytes)"),
+            Self::TooLarge { size, max } => write!(
+                f,
+                "File size ({} MiB) exceeds {} MiB safety limit",
+                size / (1024 * 1024),
+                max / (1024 * 1024)
+            ),
+            Self::Cancelled => write!(f, "Loading cancelled"),
+            Self::Io(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+/// Validates file metadata and reads a BIN file in bounded 256 KiB chunks with
+/// cooperative cancellation and real byte-progress counters.
+pub fn load_bin_from_path(
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &AtomicU64,
+    total: &AtomicU64,
+) -> Result<(MemoryMap, PathBuf), FileError> {
+    let meta = fs::metadata(path).map_err(|e| {
+        if e.kind() == io::ErrorKind::NotFound {
+            FileError::NotFound(path.display().to_string())
+        } else {
+            FileError::Io(e.to_string())
+        }
+    })?;
+    if !meta.is_file() {
+        return Err(FileError::NotAFile(path.display().to_string()));
+    }
+    let size = meta.len();
+    if size == 0 {
+        return Err(FileError::EmptyFile);
+    }
+    if size > MAX_BINARY_SIZE as u64 {
+        return Err(FileError::TooLarge {
+            size,
+            max: MAX_BINARY_SIZE as u64,
+        });
+    }
+    total.store(size, Ordering::Relaxed);
+    progress.store(0, Ordering::Relaxed);
+
+    let mut file = File::open(path).map_err(|e| FileError::Io(e.to_string()))?;
+    let mut bytes = Vec::with_capacity(size as usize);
+    let mut chunk = vec![0u8; IO_CHUNK_BYTES];
+    let mut read_total = 0u64;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(FileError::Cancelled);
+        }
+        let n = file
+            .read(&mut chunk)
+            .map_err(|e| FileError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        read_total = read_total.saturating_add(n as u64);
+        if read_total > MAX_BINARY_SIZE as u64 {
+            return Err(FileError::TooLarge {
+                size: read_total,
+                max: MAX_BINARY_SIZE as u64,
+            });
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        progress.store(read_total, Ordering::Relaxed);
+    }
+    if bytes.is_empty() {
+        return Err(FileError::EmptyFile);
+    }
+    let canon = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    Ok((MemoryMap::new(bytes), canon))
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SaveError {
+    EmptyPath,
+    PathTraversal,
+    SymlinkForbidden,
+    TargetIsDirectory,
+    SourceOverwriteForbidden,
+    TargetExists(String),
+    ParentMissing(String),
+    Io(String),
+}
+
+impl fmt::Display for SaveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyPath => write!(f, "Destination path is empty"),
+            Self::PathTraversal => write!(f, "Destination path must not contain '..' segments"),
+            Self::SymlinkForbidden => write!(f, "Refusing to write through a symlink"),
+            Self::TargetIsDirectory => write!(f, "Destination path is a directory"),
+            Self::SourceOverwriteForbidden => {
+                write!(f, "Cannot overwrite the original immutable source ROM")
+            }
+            Self::TargetExists(p) => {
+                write!(f, "File already exists (enable overwrite to replace): {p}")
+            }
+            Self::ParentMissing(p) => write!(f, "Parent directory does not exist: {p}"),
+            Self::Io(msg) => write!(f, "{msg}"),
+        }
+    }
+}
+
+/// Safely saves offline shadow RAM to a new or explicitly confirmed destination path.
+///
+/// Safety guarantees:
+/// - Rejects empty paths, `..` traversal components, directories, and symlinks.
+/// - Refuses overwriting `source_path` even when `overwrite_existing == true`.
+/// - Writes sequentially in 256 KiB chunks to a sibling temp file, calls `sync_all()`,
+///   then renames into place (POSIX same-directory atomic replacement). Any failure
+///   removes the temporary file cleanly.
+pub fn save_shadow_as(
+    shadow: &MemoryMap,
+    source_path: Option<&Path>,
+    dest: &Path,
+    overwrite_existing: bool,
+) -> Result<usize, SaveError> {
+    if dest.as_os_str().is_empty() {
+        return Err(SaveError::EmptyPath);
+    }
+    if dest.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(SaveError::PathTraversal);
+    }
+    let Some(parent) = dest.parent().filter(|p| !p.as_os_str().is_empty()) else {
+        return Err(SaveError::ParentMissing(dest.display().to_string()));
+    };
+    if !parent.is_dir() {
+        return Err(SaveError::ParentMissing(parent.display().to_string()));
+    }
+    let parent_meta = fs::symlink_metadata(parent).map_err(|e| SaveError::Io(e.to_string()))?;
+    if parent_meta.file_type().is_symlink() {
+        return Err(SaveError::SymlinkForbidden);
+    }
+    let file_name = dest
+        .file_name()
+        .ok_or(SaveError::EmptyPath)?
+        .to_string_lossy()
+        .to_string();
+    let canon_parent = fs::canonicalize(parent).map_err(|e| SaveError::Io(e.to_string()))?;
+    let resolved_dest = canon_parent.join(&file_name);
+
+    if let Some(src) = source_path {
+        let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+        if resolved_dest == canon_src {
+            return Err(SaveError::SourceOverwriteForbidden);
+        }
+    }
+
+    if let Ok(meta) = fs::symlink_metadata(&resolved_dest) {
+        if meta.file_type().is_symlink() {
+            return Err(SaveError::SymlinkForbidden);
+        }
+        if meta.is_dir() {
+            return Err(SaveError::TargetIsDirectory);
+        }
+        if !overwrite_existing {
+            return Err(SaveError::TargetExists(resolved_dest.display().to_string()));
+        }
+    }
+
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = canon_parent.join(format!(".kivituner-tmp-{}-{seq}.part", std::process::id()));
+    let total_len = shadow.len();
+
+    let write_res = (|| -> io::Result<()> {
+        let mut tmp = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp_path)?;
+        let mut offset = 0usize;
+        while offset < total_len {
+            let take = (total_len - offset).min(IO_CHUNK_BYTES);
+            let chunk = shadow.read_window_vec(offset, take);
+            tmp.write_all(&chunk)?;
+            offset += take;
+        }
+        tmp.flush()?;
+        tmp.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(SaveError::Io(format!("Temp write failed: {err}")));
+    }
+
+    if let Err(err) = fs::rename(&tmp_path, &resolved_dest) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(SaveError::Io(format!("Rename commit failed: {err}")));
+    }
+    Ok(total_len)
+}
+
+/// Completed payload delivered by [`AsyncFileLoader`].
+pub enum LoadPayload {
+    Bin {
+        name: String,
+        path: PathBuf,
+        rom: MemoryMap,
+    },
+    Defs {
+        path: PathBuf,
+        defs: Vec<MapDef>,
+        report: XdfValidationReport,
+    },
+}
+
+pub struct LoadOutcome {
+    pub job_id: u64,
+    pub result: Result<LoadPayload, String>,
+}
+
+/// Bounded single-worker background loader using `std::thread` (zero async runtime bloat).
+/// Dropping or cancelling immediately invalidates stale completions via `active_job_id`.
+pub struct AsyncFileLoader {
+    active_job_id: u64,
+    cancel: Arc<AtomicBool>,
+    progress_bytes: Arc<AtomicU64>,
+    total_bytes: Arc<AtomicU64>,
+    active_label: Option<String>,
+    rx: Option<Receiver<LoadOutcome>>,
+}
+
+impl Default for AsyncFileLoader {
+    fn default() -> Self {
+        Self {
+            active_job_id: 0,
+            cancel: Arc::new(AtomicBool::new(false)),
+            progress_bytes: Arc::new(AtomicU64::new(0)),
+            total_bytes: Arc::new(AtomicU64::new(0)),
+            active_label: None,
+            rx: None,
+        }
+    }
+}
+
+impl Drop for AsyncFileLoader {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl AsyncFileLoader {
+    pub fn is_loading(&self) -> bool {
+        self.rx.is_some()
+    }
+
+    pub fn progress(&self) -> (u64, u64, Option<&str>) {
+        (
+            self.progress_bytes.load(Ordering::Relaxed),
+            self.total_bytes.load(Ordering::Relaxed),
+            self.active_label.as_deref(),
+        )
+    }
+
+    pub fn cancel(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+        self.active_job_id = self.active_job_id.wrapping_add(1);
+        self.rx = None;
+        self.active_label = None;
+    }
+
+    pub fn start_load_bin(&mut self, path: PathBuf) -> u64 {
+        self.cancel();
+        let job_id = self.active_job_id.wrapping_add(1);
+        self.active_job_id = job_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU64::new(0));
+        let total = Arc::new(AtomicU64::new(0));
+        self.cancel = Arc::clone(&cancel);
+        self.progress_bytes = Arc::clone(&progress);
+        self.total_bytes = Arc::clone(&total);
+        self.active_label = Some(
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string()),
+        );
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        thread::spawn(move || {
+            let result = load_bin_from_path(&path, &cancel, &progress, &total)
+                .map(|(rom, canon)| LoadPayload::Bin {
+                    name: canon
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "loaded.bin".to_owned()),
+                    path: canon,
+                    rom,
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(LoadOutcome { job_id, result });
+        });
+        job_id
+    }
+
+    pub fn start_load_defs(&mut self, path: PathBuf, rom_bytes: Vec<u8>, is_json: bool) -> u64 {
+        self.cancel();
+        let job_id = self.active_job_id.wrapping_add(1);
+        self.active_job_id = job_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU64::new(0));
+        let total = Arc::new(AtomicU64::new(1));
+        self.cancel = Arc::clone(&cancel);
+        self.progress_bytes = Arc::clone(&progress);
+        self.total_bytes = Arc::clone(&total);
+        self.active_label = Some(
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string()),
+        );
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        thread::spawn(move || {
+            let result = if cancel.load(Ordering::Relaxed) {
+                Err("Loading cancelled".to_owned())
+            } else if is_json {
+                load_kivi_json_from_path(&path, &rom_bytes)
+                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
+            } else {
+                load_xdf_from_path(&path, &rom_bytes).map(|(defs, report)| LoadPayload::Defs {
+                    path,
+                    defs,
+                    report,
+                })
+            };
+            progress.store(1, Ordering::Relaxed);
+            let _ = tx.send(LoadOutcome { job_id, result });
+        });
+        job_id
+    }
+
+    /// Non-blocking poll discarding any stale job outcome automatically.
+    pub fn poll(&mut self) -> Option<Result<LoadPayload, String>> {
+        let rx = self.rx.as_ref()?;
+        match rx.try_recv() {
+            Ok(outcome) => {
+                self.rx = None;
+                self.active_label = None;
+                if outcome.job_id == self.active_job_id {
+                    Some(outcome.result)
+                } else {
+                    None
+                }
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.rx = None;
+                self.active_label = None;
+                Some(Err("Background loader disconnected unexpectedly".to_owned()))
+            }
+        }
+    }
+}
+
+/// Entry shown in the native built-in directory browser inside Smart Open.
+#[derive(Clone, Debug)]
+pub struct BrowserEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+    pub size_bytes: u64,
+    pub kind: SniffedKind,
+}
+
+/// Lists sorted entries inside `dir` (directories first, then supported calibration files).
+pub fn list_directory_entries(dir: &Path, limit: usize) -> Result<Vec<BrowserEntry>, String> {
+    let rd = fs::read_dir(dir).map_err(|e| format!("Cannot read '{}': {e}", dir.display()))?;
+    let mut dirs = Vec::new();
+    let mut files = Vec::new();
+    for entry in rd.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let Ok(meta) = fs::metadata(&path) else {
+            continue;
+        };
+        if meta.is_dir() {
+            dirs.push(BrowserEntry {
+                path,
+                name,
+                is_dir: true,
+                size_bytes: 0,
+                kind: SniffedKind::Unknown,
+            });
+        } else if meta.is_file() {
+            let mut head = [0u8; 256];
+            let read_n = File::open(&path)
+                .and_then(|mut f| f.read(&mut head))
+                .unwrap_or(0);
+            let kind = sniff_format(&path, &head[..read_n]);
+            files.push(BrowserEntry {
+                path,
+                name,
+                is_dir: false,
+                size_bytes: meta.len(),
+                kind,
+            });
+        }
+    }
+    dirs.sort_by_key(|a| a.name.to_lowercase());
+    files.sort_by(|a, b| {
+        b.kind
+            .is_supported()
+            .cmp(&a.kind.is_supported())
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    dirs.extend(files);
+    dirs.truncate(limit);
+    Ok(dirs)
+}
+
+/// Builds a clearly labeled deterministic synthetic ROM + XDF XML for large-dataset
+/// benchmarking and stress testing (never disguised as real ECU calibration data).
+pub fn build_synthetic_rom_and_xdf(rom_bytes: usize, map_count: usize) -> (Vec<u8>, String) {
+    let mut rom = vec![0u8; rom_bytes];
+    for (i, b) in rom.iter_mut().enumerate() {
+        *b = ((i.wrapping_mul(37) ^ (i >> 8).wrapping_mul(13)) & 0xFF) as u8;
+    }
+    let cats = [
+        "Fuel",
+        "Ignition",
+        "Boost",
+        "Torque",
+        "Limiters",
+        "Idle",
+        "Thermal",
+        "Diagnostics",
+    ];
+    let mut xml = String::with_capacity(map_count * 260 + 256);
+    xml.push_str("<XDFFORMAT version=\"1.60\">\n  <XDFHEADER><deftitle>SYNTHETIC BENCH</deftitle></XDFHEADER>\n");
+    let usable = rom_bytes.saturating_sub(256).max(64);
+    for i in 0..map_count {
+        let cat = cats[i % cats.len()];
+        let is_scalar = i % 11 == 0;
+        let (rows, cols) = if is_scalar {
+            (1, 1)
+        } else if i % 5 == 0 {
+            (1, 8)
+        } else {
+            (4, 8)
+        };
+        let span = rows * cols * 2;
+        let addr = ((i * 64) % usable.saturating_sub(span).max(1)) & !1;
+        let uid = 0x1000 + i;
+        if is_scalar {
+            xml.push_str(&format!(
+                "  <XDFCONSTANT uniqueid=\"0x{uid:X}\">\n    <title>SYNTH Scalar {i:04}</title>\n    <CATEGORYMEM index=\"0\" category=\"{}\"/>\n    <EMBEDDEDDATA mmedaddress=\"0x{addr:X}\" mmedelementsizebits=\"16\" mmedmajorstridebits=\"0\" mmedminorstridebits=\"0\"/>\n    <MATH equation=\"X*0.1\"><VAR id=\"X\"/></MATH>\n  </XDFCONSTANT>\n",
+                cat_index(i % cats.len())
+            ));
+        } else {
+            xml.push_str(&format!(
+                "  <XDFTABLE uniqueid=\"0x{uid:X}\">\n    <title>SYNTH {cat} Map {i:04}</title>\n    <CATEGORYMEM index=\"0\" category=\"{}\"/>\n    <XDFAXIS id=\"x\" uniqueid=\"0x0\"><indexcount>{cols}</indexcount></XDFAXIS>\n    <XDFAXIS id=\"y\" uniqueid=\"0x0\"><indexcount>{rows}</indexcount></XDFAXIS>\n    <XDFAXIS id=\"z\"><EMBEDDEDDATA mmedaddress=\"0x{addr:X}\" mmedelementsizebits=\"16\" mmedrowcount=\"{rows}\" mmedcolcount=\"{cols}\"/><MATH equation=\"X*0.01\"><VAR id=\"X\"/></MATH></XDFAXIS>\n  </XDFTABLE>\n",
+                cat_index(i % cats.len())
+            ));
+        }
+    }
+    xml.push_str("</XDFFORMAT>\n");
+    (rom, xml)
+}
+
+fn cat_index(i: usize) -> usize {
+    i + 1
+}
+
+/// Generates a minimal XML header referencing `CATEGORY` names (optional helper).
+pub fn build_synthetic_xdf_with_categories(
+    rom_bytes: usize,
+    map_count: usize,
+) -> (Vec<u8>, String) {
+    let (rom, body) = build_synthetic_rom_and_xdf(rom_bytes, map_count);
+    let cats = [
+        "Fuel",
+        "Ignition",
+        "Boost",
+        "Torque",
+        "Limiters",
+        "Idle",
+        "Thermal",
+        "Diagnostics",
+    ];
+    let mut header = String::from(
+        "<XDFFORMAT version=\"1.60\">\n  <XDFHEADER><deftitle>SYNTHETIC BENCH</deftitle>",
+    );
+    for (idx, name) in cats.iter().enumerate() {
+        header.push_str(&format!(
+            "<CATEGORY index=\"0x{:X}\" name=\"{name}\"/>",
+            idx + 1
+        ));
+    }
+    header.push_str("</XDFHEADER>\n");
+    let rest = body
+        .split_once("</XDFHEADER>\n")
+        .map_or(body.as_str(), |(_, tail)| tail);
+    (rom, format!("{header}{rest}"))
+}

@@ -694,14 +694,6 @@ impl PilotFixture {
         }
     }
 
-    pub fn entry_start_for_map(&self, map_index: usize) -> usize {
-        self.defs
-            .iter()
-            .take(map_index)
-            .map(|d| d.rows * d.cols)
-            .sum()
-    }
-
     pub fn verify_original_integrity(&self) -> bool {
         let current = compute_hashes(self.original.as_slice());
         current.sha256 == self.original_sha256

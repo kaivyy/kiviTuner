@@ -15,6 +15,7 @@ use std::fmt;
 use std::fs;
 #[cfg(test)]
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use kivi_checksum::{compute_crc32, sum_modulo_256};
@@ -22,7 +23,7 @@ use kivi_core::hash::compute_hashes;
 use kivi_core::memory_map::MemoryMap;
 use kivi_core::types::{DType, Endian};
 use kivi_core::undo_history::{BytePatch, UndoHistory, UndoStatus};
-use kivi_defs::expr::{dtype_numeric_bounds, evaluate_scaling, invert_scaling_for_dtype_strict};
+use kivi_defs::expr::evaluate_scaling;
 use kivi_defs::map_ops::{
     apply_selection_edit, interpolate_matrix_region, CellSelection, RegionInterpAxes,
     RegionInterpMode, RegionInterpOptions, SelectionEditOp,
@@ -32,10 +33,17 @@ use kivi_defs::smoothing::gaussian_smooth_3x3;
 
 use crate::app::DisplayMode;
 use crate::document_parse::{
-    coalesce_ranges, encode_raw_exact, encode_raw_masked, parse_cell_input, parse_hex_word_input,
-    validate_selection_bounds,
+    cluster_from_offsets, coalesce_ranges, crc32_update, encode_raw_exact, encode_raw_masked,
+    extract_matrix_from_mem, parse_cell_input, parse_hex_word_input, plan_selection_writes_for_mem,
+    validate_selection_bounds, window_mod256,
 };
-use crate::fixture::{analyze_diff_clusters, DiffCluster, PilotFixture};
+use crate::fixture::{DiffCluster, PilotFixture};
+use crate::search_index::DefinitionIndex;
+use crate::xdf_import::XdfValidationReport;
+
+/// Above this ROM size (256 KiB), CRC32/SHA-256 checksums are refreshed lazily on demand
+/// rather than eagerly on every cell edit so 1-16 MiB edits stay sub-millisecond.
+pub const LAZY_HASH_THRESHOLD_BYTES: usize = 256 * 1024;
 
 /// Maximum undo transactions retained per loaded document.
 pub const DOC_MAX_UNDO_DEPTH: usize = 256;
@@ -93,14 +101,19 @@ pub enum EditOutcome {
     NoOp,
 }
 
-/// Authoritative offline editing session for one synthetic ROM document.
+/// Authoritative offline editing session for one synthetic or file-backed ROM document.
 pub struct DocumentSession {
     pub doc_id: u64,
     pub name: String,
+    pub source_path: Option<PathBuf>,
+    pub last_saved_path: Option<PathBuf>,
     original: MemoryMap,
     shadow: MemoryMap,
     donor_compare: MemoryMap,
     pub defs: Vec<MapDef>,
+    pub defs_revision: u64,
+    pub def_index: DefinitionIndex,
+    pub xdf_report: Option<XdfValidationReport>,
     undo: UndoHistory,
     revision: u64,
     tx_seq: u64,
@@ -108,6 +121,8 @@ pub struct DocumentSession {
     original_mod256: u8,
     shadow_crc32: u32,
     shadow_mod256: u8,
+    shadow_sha256: String,
+    checksums_dirty: bool,
     changed_offsets: Arc<HashSet<usize>>,
     changed_ranges: Vec<(usize, usize)>,
     diff_clusters: Vec<DiffCluster>,
@@ -125,16 +140,23 @@ impl DocumentSession {
         for def in &mut defs {
             def.read_only = false;
         }
+        let def_index = DefinitionIndex::build(&defs, 1);
         let original = fixture.original.clone();
         let shadow = original.clone();
         let donor_compare = fixture.modified.clone();
+        let orig_sha = original.hashes().sha256.clone();
         Self {
             doc_id,
             name: "synthetic-pilot.bin".to_owned(),
+            source_path: None,
+            last_saved_path: None,
             original,
             shadow,
             donor_compare,
             defs,
+            defs_revision: 1,
+            def_index,
+            xdf_report: None,
             undo: UndoHistory::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
             revision: 0,
             tx_seq: 0,
@@ -142,11 +164,91 @@ impl DocumentSession {
             original_mod256: fixture.original_mod256,
             shadow_crc32: fixture.original_crc32,
             shadow_mod256: fixture.original_mod256,
+            shadow_sha256: orig_sha,
+            checksums_dirty: false,
             changed_offsets: Arc::new(HashSet::new()),
             changed_ranges: Vec::new(),
             diff_clusters: Vec::new(),
             last_dirty_ranges: Vec::new(),
         }
+    }
+
+    /// Creates a clean editable file-backed (or large synthetic) document session.
+    pub fn from_loaded_bin(
+        name: impl Into<String>,
+        source_path: Option<PathBuf>,
+        rom: MemoryMap,
+        defs: Vec<MapDef>,
+        xdf_report: Option<XdfValidationReport>,
+        doc_id: u64,
+    ) -> Self {
+        let len = rom.len();
+        let (crc, mod256, sha) = if len <= LAZY_HASH_THRESHOLD_BYTES {
+            let s = rom.as_slice();
+            (
+                compute_crc32(s),
+                sum_modulo_256(s),
+                rom.hashes().sha256.clone(),
+            )
+        } else {
+            let mut sum = 0u8;
+            let mut off = 0usize;
+            let mut crc_hasher = !0u32;
+            while off < len {
+                let take = (len - off).min(256 * 1024);
+                let chunk = rom.read_window_vec(off, take);
+                for &b in &chunk {
+                    sum = sum.wrapping_add(b);
+                }
+                crc_hasher = crc32_update(crc_hasher, &chunk);
+                off += take;
+            }
+            (!crc_hasher, sum, rom.hashes().sha256.clone())
+        };
+        let shadow = rom.clone();
+        let donor_compare = rom.clone();
+        let def_index = DefinitionIndex::build(&defs, 1);
+        Self {
+            doc_id,
+            name: name.into(),
+            source_path,
+            last_saved_path: None,
+            original: rom,
+            shadow,
+            donor_compare,
+            defs,
+            defs_revision: 1,
+            def_index,
+            xdf_report,
+            undo: UndoHistory::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
+            revision: 0,
+            tx_seq: 0,
+            original_crc32: crc,
+            original_mod256: mod256,
+            shadow_crc32: crc,
+            shadow_mod256: mod256,
+            shadow_sha256: sha,
+            checksums_dirty: false,
+            changed_offsets: Arc::new(HashSet::new()),
+            changed_ranges: Vec::new(),
+            diff_clusters: Vec::new(),
+            last_dirty_ranges: Vec::new(),
+        }
+    }
+
+    /// Replaces active definitions associated with this document and rebuilds its index once.
+    pub fn replace_definitions(&mut self, defs: Vec<MapDef>, report: Option<XdfValidationReport>) {
+        self.defs = defs;
+        self.defs_revision = self.defs_revision.saturating_add(1);
+        self.def_index = DefinitionIndex::build(&self.defs, self.defs_revision);
+        self.xdf_report = report;
+        self.diff_clusters = cluster_from_offsets(
+            &self.original,
+            &self.shadow,
+            &self.changed_ranges,
+            &self.defs,
+        );
+        self.revision = self.revision.saturating_add(1);
     }
 
     /// Creates an isolated session directly from raw synthetic bytes and defs.
@@ -157,30 +259,7 @@ impl DocumentSession {
         defs: Vec<MapDef>,
         doc_id: u64,
     ) -> Self {
-        let original = MemoryMap::new(bytes);
-        let shadow = original.clone();
-        let donor_compare = original.clone();
-        let crc = compute_crc32(original.as_slice());
-        let mod256 = sum_modulo_256(original.as_slice());
-        Self {
-            doc_id,
-            name: name.into(),
-            original,
-            shadow,
-            donor_compare,
-            defs,
-            undo: UndoHistory::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
-            revision: 0,
-            tx_seq: 0,
-            original_crc32: crc,
-            original_mod256: mod256,
-            shadow_crc32: crc,
-            shadow_mod256: mod256,
-            changed_offsets: Arc::new(HashSet::new()),
-            changed_ranges: Vec::new(),
-            diff_clusters: Vec::new(),
-            last_dirty_ranges: Vec::new(),
-        }
+        Self::from_loaded_bin(name, None, MemoryMap::new(bytes), defs, None, doc_id)
     }
 
     /// Enforces the Phase 6B-1 hardware safety boundary unconditionally.
@@ -269,7 +348,38 @@ impl DocumentSession {
     }
 
     pub fn shadow_sha256(&self) -> &str {
-        &self.shadow.hashes().sha256
+        &self.shadow_sha256
+    }
+
+    pub fn checksums_dirty(&self) -> bool {
+        self.checksums_dirty
+    }
+
+    /// Recomputes full shadow CRC32 and SHA-256 on demand (export, verification, BIN diff).
+    pub fn ensure_checksums(&mut self) {
+        if !self.checksums_dirty {
+            return;
+        }
+        if !self.is_dirty() {
+            self.shadow_crc32 = self.original_crc32;
+            self.shadow_mod256 = self.original_mod256;
+            self.shadow_sha256 = self.original.hashes().sha256.clone();
+            self.checksums_dirty = false;
+            return;
+        }
+        let len = self.shadow.len();
+        let mut crc_state = !0u32;
+        let mut off = 0usize;
+        while off < len {
+            let take = (len - off).min(256 * 1024);
+            let chunk = self.shadow.read_window_vec(off, take);
+            crc_state = crc32_update(crc_state, &chunk);
+            off += take;
+        }
+        self.shadow_crc32 = !crc_state;
+        self.shadow.recompute_hashes();
+        self.shadow_sha256 = self.shadow.hashes().sha256.clone();
+        self.checksums_dirty = false;
     }
 
     pub fn unique_shadow_bytes(&self) -> usize {
@@ -429,28 +539,64 @@ impl DocumentSession {
         Ok(def.clone())
     }
 
-    fn recompute_diff_state(&mut self) {
-        let diffs = self.shadow.diff_bytes_against(&self.original);
-        if diffs.is_empty() {
-            self.changed_offsets = Arc::new(HashSet::new());
+    /// Incrementally updates `changed_offsets`, `shadow_mod256`, `changed_ranges`, and
+    /// `diff_clusters` in O(changed_bytes + k log k) without flattening or hashing large ROMs.
+    fn sync_diff_for_ranges(&mut self, touched: &[(usize, usize)]) {
+        if touched.is_empty() {
+            return;
+        }
+        let mut set = (*self.changed_offsets).clone();
+        for &(start, end) in touched {
+            let len = end.saturating_sub(start);
+            if len == 0 {
+                continue;
+            }
+            let orig = self.original.read_window_vec(start, len);
+            let shad = self.shadow.read_window_vec(start, len);
+            for (i, (&ob, &sb)) in orig.iter().zip(shad.iter()).enumerate() {
+                let off = start + i;
+                if ob == sb {
+                    set.remove(&off);
+                } else {
+                    set.insert(off);
+                }
+            }
+        }
+        self.changed_offsets = Arc::new(set);
+        if self.changed_offsets.is_empty() {
             self.changed_ranges.clear();
             self.diff_clusters.clear();
             self.shadow_crc32 = self.original_crc32;
             self.shadow_mod256 = self.original_mod256;
+            self.shadow_sha256 = self.original.hashes().sha256.clone();
+            self.checksums_dirty = false;
             return;
         }
-        let mut set = HashSet::with_capacity(diffs.len());
-        for &(off, _, _) in &diffs {
-            set.insert(off);
-        }
-        self.changed_offsets = Arc::new(set);
-        let raw_ranges: Vec<(usize, usize)> = diffs.iter().map(|&(o, _, _)| (o, o + 1)).collect();
+        let mut raw_ranges: Vec<(usize, usize)> =
+            self.changed_offsets.iter().map(|&o| (o, o + 1)).collect();
+        raw_ranges.sort_unstable_by_key(|&(s, _)| s);
         self.changed_ranges = coalesce_ranges(&raw_ranges);
-        self.diff_clusters =
-            analyze_diff_clusters(self.original.as_slice(), self.shadow.as_slice(), &self.defs);
-        let bytes = self.shadow.as_slice();
-        self.shadow_crc32 = compute_crc32(bytes);
-        self.shadow_mod256 = sum_modulo_256(bytes);
+        self.diff_clusters = cluster_from_offsets(
+            &self.original,
+            &self.shadow,
+            &self.changed_ranges,
+            &self.defs,
+        );
+        self.checksums_dirty = true;
+    }
+
+    fn window_mod256(&self, ranges: &[(usize, usize)]) -> u8 {
+        window_mod256(&self.shadow, ranges)
+    }
+
+    fn reset_diff_state_clean(&mut self) {
+        self.changed_offsets = Arc::new(HashSet::new());
+        self.changed_ranges.clear();
+        self.diff_clusters.clear();
+        self.shadow_crc32 = self.original_crc32;
+        self.shadow_mod256 = self.original_mod256;
+        self.shadow_sha256 = self.original.hashes().sha256.clone();
+        self.checksums_dirty = false;
     }
 
     fn commit_patches(&mut self, label: String, patches: Vec<BytePatch>) -> EditOutcome {
@@ -462,6 +608,11 @@ impl DocumentSession {
             return EditOutcome::NoOp;
         }
         let changed_bytes: usize = effective.iter().map(|p| p.new_bytes.len()).sum();
+        for p in &effective {
+            for (&ob, &nb) in p.old_bytes.iter().zip(p.new_bytes.iter()) {
+                self.shadow_mod256 = self.shadow_mod256.wrapping_sub(ob).wrapping_add(nb);
+            }
+        }
         let dirty_ranges = coalesce_ranges(
             &effective
                 .iter()
@@ -470,8 +621,10 @@ impl DocumentSession {
         );
         self.tx_seq = self.tx_seq.saturating_add(1);
         self.undo.push(label.clone(), self.tx_seq, effective);
-        self.shadow.recompute_hashes();
-        self.recompute_diff_state();
+        self.sync_diff_for_ranges(&dirty_ranges);
+        if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
+            self.ensure_checksums();
+        }
         self.last_dirty_ranges = dirty_ranges.clone();
         self.revision = self.revision.saturating_add(1);
         EditOutcome::Applied {
@@ -682,6 +835,8 @@ impl DocumentSession {
             return Err(EditError::NothingToUndo);
         }
         let ranges = self.undo.next_undo_ranges();
+        let coalesced = coalesce_ranges(&ranges);
+        let pre_sum = self.window_mod256(&coalesced);
         let outcome =
             self.undo
                 .undo(&mut self.shadow)
@@ -689,8 +844,16 @@ impl DocumentSession {
                     offset: 0,
                     size: e.to_string().len(),
                 })?;
-        self.recompute_diff_state();
-        self.last_dirty_ranges = coalesce_ranges(&ranges);
+        let post_sum = self.window_mod256(&coalesced);
+        self.shadow_mod256 = self
+            .shadow_mod256
+            .wrapping_sub(pre_sum)
+            .wrapping_add(post_sum);
+        self.sync_diff_for_ranges(&coalesced);
+        if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
+            self.ensure_checksums();
+        }
+        self.last_dirty_ranges = coalesced;
         self.revision = self.revision.saturating_add(1);
         Ok(EditOutcome::Applied {
             changed_bytes: outcome.changed_offsets.len(),
@@ -705,6 +868,8 @@ impl DocumentSession {
             return Err(EditError::NothingToRedo);
         }
         let ranges = self.undo.next_redo_ranges();
+        let coalesced = coalesce_ranges(&ranges);
+        let pre_sum = self.window_mod256(&coalesced);
         let outcome =
             self.undo
                 .redo(&mut self.shadow)
@@ -712,8 +877,16 @@ impl DocumentSession {
                     offset: 0,
                     size: e.to_string().len(),
                 })?;
-        self.recompute_diff_state();
-        self.last_dirty_ranges = coalesce_ranges(&ranges);
+        let post_sum = self.window_mod256(&coalesced);
+        self.shadow_mod256 = self
+            .shadow_mod256
+            .wrapping_sub(pre_sum)
+            .wrapping_add(post_sum);
+        self.sync_diff_for_ranges(&coalesced);
+        if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
+            self.ensure_checksums();
+        }
+        self.last_dirty_ranges = coalesced;
         self.revision = self.revision.saturating_add(1);
         Ok(EditOutcome::Applied {
             changed_bytes: outcome.changed_offsets.len(),
@@ -781,21 +954,16 @@ impl DocumentSession {
     }
 
     /// Reverts all session edits back to original stock bytes atomically (undoable).
+    /// Operates strictly in O(changed_ranges) without scanning untouched pages.
     pub fn revert_all(&mut self) -> Result<EditOutcome, EditError> {
-        let diffs = self.shadow.diff_bytes_against(&self.original);
-        if diffs.is_empty() {
+        if self.changed_ranges.is_empty() {
             return Ok(EditOutcome::NoOp);
         }
-        let mut planned: Vec<(usize, Vec<u8>)> = Vec::new();
-        for (off, orig_b, _) in diffs {
-            if let Some((last_off, last_bytes)) = planned.last_mut() {
-                if *last_off + last_bytes.len() == off {
-                    last_bytes.push(orig_b);
-                    continue;
-                }
-            }
-            planned.push((off, vec![orig_b]));
-        }
+        let planned: Vec<(usize, Vec<u8>)> = self
+            .changed_ranges
+            .iter()
+            .map(|&(s, e)| (s, self.original.read_window_vec(s, e - s)))
+            .collect();
         self.apply_planned_writes_atomic(&planned, "Revert all offline edits".to_owned())
     }
 
@@ -804,36 +972,13 @@ impl DocumentSession {
         self.doc_id = self.doc_id.saturating_add(1);
         self.shadow = self.original.clone();
         self.undo.clear();
-        self.recompute_diff_state();
+        self.reset_diff_state_clean();
         self.last_dirty_ranges.clear();
         self.revision = self.revision.saturating_add(1);
     }
 
     fn extract_matrix(&self, def: &MapDef, scaled: bool) -> Result<Vec<Vec<f64>>, EditError> {
-        let mut out = Vec::with_capacity(def.rows);
-        for r in 0..def.rows {
-            let mut row = Vec::with_capacity(def.cols);
-            for c in 0..def.cols {
-                let off = checked_cell_byte_offset(def, r, c, self.shadow.len())
-                    .map_err(|_| EditError::CellOutOfBounds { row: r, col: c })?;
-                let raw = self
-                    .shadow
-                    .read_value(off, def.dtype, def.endian)
-                    .map_err(|_| EditError::OffsetOutOfBounds {
-                        offset: off,
-                        size: def.dtype.byte_size(),
-                    })?;
-                let val = if scaled {
-                    evaluate_scaling(&def.scaling.equation, raw)
-                        .map_err(|e| EditError::ScalingError(e.to_string()))?
-                } else {
-                    raw
-                };
-                row.push(val);
-            }
-            out.push(row);
-        }
-        Ok(out)
+        extract_matrix_from_mem(&self.shadow, def, scaled)
     }
 
     fn plan_selection_writes(
@@ -843,44 +988,6 @@ impl DocumentSession {
         matrix: &[Vec<f64>],
         scaled: bool,
     ) -> Result<Vec<(usize, Vec<u8>)>, EditError> {
-        let mut planned = Vec::new();
-        for (r, row_vals) in matrix
-            .iter()
-            .enumerate()
-            .take(sel.row_end + 1)
-            .skip(sel.row_start)
-        {
-            for (c, &val) in row_vals
-                .iter()
-                .enumerate()
-                .take(sel.col_end + 1)
-                .skip(sel.col_start)
-            {
-                let off = checked_cell_byte_offset(def, r, c, self.shadow.len())
-                    .map_err(|_| EditError::CellOutOfBounds { row: r, col: c })?;
-                if !val.is_finite() {
-                    return Err(EditError::InvalidNumber("Non-finite cell result".into()));
-                }
-                let raw = if scaled {
-                    invert_scaling_for_dtype_strict(&def.scaling.equation, val, def.dtype, None)
-                        .map_err(|e| EditError::ValueOutOfRange(e.to_string()))?
-                } else {
-                    let (lo, hi, is_int) = dtype_numeric_bounds(def.dtype);
-                    if val < lo || val > hi {
-                        return Err(EditError::ValueOutOfRange(format!(
-                            "{val} outside [{lo}, {hi}]"
-                        )));
-                    }
-                    if is_int {
-                        val.round()
-                    } else {
-                        val
-                    }
-                };
-                let encoded = encode_raw_masked(&self.shadow, off, raw, def)?;
-                planned.push((off, encoded));
-            }
-        }
-        Ok(planned)
+        plan_selection_writes_for_mem(&self.shadow, def, sel, matrix, scaled)
     }
 }

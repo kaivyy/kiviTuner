@@ -5,27 +5,26 @@ use lutara::{
 };
 
 use kivi_core::memory_map::MemoryMap;
+use kivi_defs::model::{checked_cell_byte_offset, MapDef};
 use kivi_defs::{evaluate_scaling, MapKind};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::app::{DisplayMode, PilotApp};
 use crate::document::DocumentSession;
-use crate::fixture::{CalibEntry, PilotFixture};
 use crate::icons;
 use crate::theme::{
     action_btn, badge_chip, input_surface, mono, sans, sans_bold, HeatmapPalette, KiviTokens,
 };
 
 pub struct Matrix {
-    fixture: Arc<PilotFixture>,
+    def: MapDef,
     original: MemoryMap,
     shadow: MemoryMap,
     donor: MemoryMap,
     modified_offsets: Arc<HashSet<usize>>,
     session_rev: u64,
     map: usize,
-    first: usize,
     palette: HeatmapPalette,
     display_mode: DisplayMode,
     compare: bool,
@@ -38,7 +37,6 @@ pub struct Matrix {
 
 impl Matrix {
     pub fn from_session(
-        fixture: Arc<PilotFixture>,
         session: &DocumentSession,
         map: usize,
         colors: KiviTokens,
@@ -46,16 +44,15 @@ impl Matrix {
         display_mode: DisplayMode,
         compare: bool,
     ) -> Self {
-        let first = fixture.entry_start_for_map(map);
+        let def = session.defs[map].clone();
         let mut matrix = Self {
-            fixture,
+            def,
             original: session.original().clone(),
             shadow: session.shadow().clone(),
             donor: session.donor_compare().clone(),
             modified_offsets: Arc::clone(session.changed_offsets()),
             session_rev: session.revision(),
             map,
-            first,
             palette,
             display_mode,
             compare,
@@ -76,26 +73,17 @@ impl Matrix {
         matrix
     }
 
-    pub fn entry(&self, row: usize, col: usize) -> Option<&CalibEntry> {
-        let def = &self.fixture.defs[self.map];
-        if row >= def.rows || col == 0 || col > def.cols {
+    pub fn cell_address(&self, row: usize, col: usize) -> Option<usize> {
+        if row >= self.def.rows || col == 0 || col > self.def.cols {
             return None;
         }
-        self.fixture
-            .entries
-            .get(
-                self.first
-                    .checked_add(row.checked_mul(def.cols)?)?
-                    .checked_add(col - 1)?,
-            )
-            .filter(|entry| usize::from(entry.row) == row && usize::from(entry.col) == col - 1)
+        checked_cell_byte_offset(&self.def, row, col - 1, self.shadow.len()).ok()
     }
 
     /// Returns `(raw, displayed_value, stock_scaled, changed)` for a matrix cell.
     pub fn value(&self, row: usize, col: usize) -> Option<(f64, f64, f64, bool)> {
-        let entry = self.entry(row, col)?;
-        let def = &self.fixture.defs[self.map];
-        let address = entry.address as usize;
+        let address = self.cell_address(row, col)?;
+        let def = &self.def;
         let sz = def.dtype.byte_size();
         let stock_raw = self
             .original
@@ -112,8 +100,8 @@ impl Matrix {
         } else {
             shadow_raw
         };
-        let stock_eng = evaluate_scaling(entry.equation, stock_raw).ok()?;
-        let active_eng = evaluate_scaling(entry.equation, raw).ok()?;
+        let stock_eng = evaluate_scaling(&def.scaling.equation, stock_raw).ok()?;
+        let active_eng = evaluate_scaling(&def.scaling.equation, raw).ok()?;
         let val = match self.display_mode {
             DisplayMode::RawDec | DisplayMode::RawHex => raw,
             DisplayMode::Delta => active_eng - stock_eng,
@@ -159,10 +147,10 @@ impl Matrix {
 
 impl DataGridSource for Matrix {
     fn row_count(&self) -> usize {
-        self.fixture.defs[self.map].rows
+        self.def.rows
     }
     fn col_count(&self) -> usize {
-        self.fixture.defs[self.map].cols + 1
+        self.def.cols + 1
     }
     fn revision(&self) -> u64 {
         (self.map as u64 + 1)
@@ -173,7 +161,7 @@ impl DataGridSource for Matrix {
     }
 
     fn column(&self, col: usize) -> GridColumn {
-        let def = &self.fixture.defs[self.map];
+        let def = &self.def;
         if col == 0 {
             let corner = match (&def.y_axis, &def.x_axis) {
                 (Some(y), Some(x)) => format!("{}/{}", y.scaling.unit, x.scaling.unit),
@@ -194,7 +182,7 @@ impl DataGridSource for Matrix {
     }
 
     fn cell(&self, row: usize, col: usize, out: &mut CellContent<'_>) {
-        let def = &self.fixture.defs[self.map];
+        let def = &self.def;
         if col == 0 {
             let y_label = def
                 .y_axis
@@ -257,7 +245,6 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let map_dirty_count = app.session.map_changed_cell_count(app.selected_map);
     let undo = app.session.undo_status();
     let mut source = Matrix::from_session(
-        app.fixture.clone(),
         &app.session,
         app.selected_map,
         k,
@@ -849,7 +836,6 @@ mod tests {
     fn matrix_preserves_row_major_addresses_and_real_axis_labels() {
         let app = PilotApp::new();
         let matrix = Matrix::from_session(
-            app.fixture.clone(),
             &app.session,
             0,
             app.tokens(),
@@ -862,7 +848,7 @@ mod tests {
         assert_eq!(matrix.column(1).title, "800");
         assert_eq!(matrix.column(12).title, "6800");
         assert_eq!(matrix.value(0, 1), Some((1200.0, 12.0, 12.0, false)));
-        assert_eq!(matrix.entry(2, 1).unwrap().address, 0x0430);
+        assert_eq!(matrix.cell_address(2, 1), Some(0x0430));
         assert_eq!(matrix.value(2, 1), Some((1967.0, 19.67, 18.72, true)));
     }
 }

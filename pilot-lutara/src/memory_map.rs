@@ -72,7 +72,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
                 "sb_cal",
                 "CALIBRATION ZONES",
                 kb(cal_b),
-                format!("{} mapped defs", app.fixture.defs.len()),
+                format!("{} mapped defs", app.session.defs.len()),
                 k.accent,
                 k,
             ))
@@ -111,7 +111,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
                 "sb_cal",
                 "CAL",
                 kb(cal_b),
-                format!("{} defs", app.fixture.defs.len()),
+                format!("{} defs", app.session.defs.len()),
                 k.accent,
                 k,
             ))

@@ -259,3 +259,194 @@ pub(crate) fn coalesce_ranges(ranges: &[(usize, usize)]) -> Vec<(usize, usize)> 
     out.push((cs, ce));
     out
 }
+
+/// Clusters modified byte offsets directly in O(k log k) without flattening a large ROM.
+pub(crate) fn cluster_from_offsets(
+    original: &MemoryMap,
+    shadow: &MemoryMap,
+    changed_ranges: &[(usize, usize)],
+    defs: &[MapDef],
+) -> Vec<crate::fixture::DiffCluster> {
+    if changed_ranges.is_empty() {
+        return Vec::new();
+    }
+    let gap = 4usize;
+    let mut merged: Vec<(usize, usize)> = Vec::with_capacity(changed_ranges.len());
+    let (mut cs, mut ce) = changed_ranges[0];
+    for &(s, e) in &changed_ranges[1..] {
+        if s <= ce.saturating_add(gap) {
+            ce = ce.max(e);
+        } else {
+            merged.push((cs, ce));
+            cs = s;
+            ce = e;
+        }
+    }
+    merged.push((cs, ce));
+
+    merged
+        .into_iter()
+        .map(|(start, end)| {
+            let len = end.saturating_sub(start).min(4096);
+            let orig_slice = original.read_window_vec(start, len);
+            let shad_slice = shadow.read_window_vec(start, len);
+            let mut changed_bytes = 0usize;
+            let mut max_delta = 0i32;
+            let mut sum_abs = 0u64;
+            let mut first_old = 0u8;
+            let mut first_new = 0u8;
+            for (o, n) in orig_slice.iter().zip(shad_slice.iter()) {
+                if o != n {
+                    if changed_bytes == 0 {
+                        first_old = *o;
+                        first_new = *n;
+                    }
+                    let d = i32::from(*n) - i32::from(*o);
+                    if d.abs() > max_delta.abs() {
+                        max_delta = d;
+                    }
+                    sum_abs += u64::from(d.unsigned_abs());
+                    changed_bytes += 1;
+                }
+            }
+            let mean_delta = if changed_bytes > 0 {
+                sum_abs as f64 / changed_bytes as f64
+            } else {
+                0.0
+            };
+            let matched = defs.iter().find(|d| {
+                let d_end = d.address.saturating_add(
+                    d.rows
+                        .saturating_mul(d.cols)
+                        .saturating_mul(d.dtype.byte_size()),
+                );
+                start < d_end && end > d.address
+            });
+            let (label, kind) = if let Some(m) = matched {
+                let kind = match m.kind {
+                    MapKind::Table if m.rows == 1 || m.cols == 1 => "Axis 1D",
+                    MapKind::Table => "Table 2D",
+                    MapKind::Function => "Curve 1D",
+                    MapKind::Constant | MapKind::Flag => "Scalar",
+                };
+                (m.name.clone(), kind)
+            } else {
+                ("Unmapped ROM region".to_owned(), "Unmapped")
+            };
+            crate::fixture::DiffCluster {
+                start,
+                end,
+                changed_bytes,
+                max_delta,
+                mean_delta,
+                label,
+                kind,
+                first_old,
+                first_new,
+            }
+        })
+        .collect()
+}
+
+/// Streaming IEEE 802.3 CRC32 update (matches `kivi_checksum::compute_crc32` without flattening).
+pub(crate) fn crc32_update(mut crc: u32, data: &[u8]) -> u32 {
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    crc
+}
+
+pub(crate) fn window_mod256(mem: &MemoryMap, ranges: &[(usize, usize)]) -> u8 {
+    let mut sum = 0u8;
+    for &(s, e) in ranges {
+        let len = e.saturating_sub(s);
+        if len > 0 {
+            for b in mem.read_window_vec(s, len) {
+                sum = sum.wrapping_add(b);
+            }
+        }
+    }
+    sum
+}
+
+pub(crate) fn extract_matrix_from_mem(
+    mem: &MemoryMap,
+    def: &MapDef,
+    scaled: bool,
+) -> Result<Vec<Vec<f64>>, EditError> {
+    let mut out = Vec::with_capacity(def.rows);
+    for r in 0..def.rows {
+        let mut row = Vec::with_capacity(def.cols);
+        for c in 0..def.cols {
+            let off = kivi_defs::model::checked_cell_byte_offset(def, r, c, mem.len())
+                .map_err(|_| EditError::CellOutOfBounds { row: r, col: c })?;
+            let raw = mem.read_value(off, def.dtype, def.endian).map_err(|_| {
+                EditError::OffsetOutOfBounds {
+                    offset: off,
+                    size: def.dtype.byte_size(),
+                }
+            })?;
+            let val = if scaled {
+                kivi_defs::expr::evaluate_scaling(&def.scaling.equation, raw)
+                    .map_err(|e| EditError::ScalingError(e.to_string()))?
+            } else {
+                raw
+            };
+            row.push(val);
+        }
+        out.push(row);
+    }
+    Ok(out)
+}
+
+pub(crate) fn plan_selection_writes_for_mem(
+    mem: &MemoryMap,
+    def: &MapDef,
+    sel: CellSelection,
+    matrix: &[Vec<f64>],
+    scaled: bool,
+) -> Result<Vec<(usize, Vec<u8>)>, EditError> {
+    let mut planned = Vec::new();
+    for (r, row_vals) in matrix
+        .iter()
+        .enumerate()
+        .take(sel.row_end + 1)
+        .skip(sel.row_start)
+    {
+        for (c, &val) in row_vals
+            .iter()
+            .enumerate()
+            .take(sel.col_end + 1)
+            .skip(sel.col_start)
+        {
+            let off = kivi_defs::model::checked_cell_byte_offset(def, r, c, mem.len())
+                .map_err(|_| EditError::CellOutOfBounds { row: r, col: c })?;
+            if !val.is_finite() {
+                return Err(EditError::InvalidNumber("Non-finite cell result".into()));
+            }
+            let raw = if scaled {
+                invert_scaling_for_dtype_strict(&def.scaling.equation, val, def.dtype, None)
+                    .map_err(|e| EditError::ValueOutOfRange(e.to_string()))?
+            } else {
+                let (lo, hi, is_int) = dtype_numeric_bounds(def.dtype);
+                if val < lo || val > hi {
+                    return Err(EditError::ValueOutOfRange(format!(
+                        "{val} outside [{lo}, {hi}]"
+                    )));
+                }
+                if is_int {
+                    val.round()
+                } else {
+                    val
+                }
+            };
+            let encoded = encode_raw_masked(mem, off, raw, def)?;
+            planned.push((off, encoded));
+        }
+    }
+    Ok(planned)
+}
