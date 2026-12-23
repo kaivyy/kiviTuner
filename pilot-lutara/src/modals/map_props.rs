@@ -121,19 +121,48 @@ pub(super) fn map_properties(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                 .column(field(
                     17,
                     "Flags",
-                    "[x] Read-Only (baseflags 0x02)".into(),
+                    if def.read_only {
+                        "Read-Only (locked by validator)".into()
+                    } else {
+                        "Editable (offline shadow RAM)".into()
+                    },
                     false,
                 ))
                 .width(Width::flex(2)),
         );
+
+    let body = if let Some(ref rep) = app.session.xdf_report {
+        let diag = rep
+            .diagnostics
+            .first()
+            .cloned()
+            .unwrap_or_else(|| "All structural validation checks passed.".to_owned());
+        let diag_short: String = diag.chars().take(78).collect();
+        body.row(
+            Row::new("mp_diag")
+                .spacing(0, 10)
+                .column(field(
+                    18,
+                    "Import Validation",
+                    format!("{}  |  {diag_short}", rep.summary_line()),
+                    true,
+                ))
+                .width(Width::flex(1)),
+        )
+    } else {
+        body
+    };
 
     let footer = Row::new("mp_footer")
         .align(Align::Center)
         .justify(Justify::Between)
         .spacing(12, 6)
         .label(
-            Label::themed("mp_note", "Definition editing stays locked in Phase 6B-0C.")
-                .text_style(sans(10, k.muted)),
+            Label::themed(
+                "mp_note",
+                "Definition metadata is read-only; cell values edit offline shadow RAM.",
+            )
+            .text_style(sans(10, k.muted)),
         )
         .row(
             Row::new("mp_btns")

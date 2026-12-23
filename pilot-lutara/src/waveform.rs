@@ -417,9 +417,31 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .label(Label::themed("wt_pr", ""))
         .width(Width::Fixed(8));
 
-    let source = app.fixture.clone();
     let shadow_rom = app.session.shadow().clone();
     let live_clusters = app.session.diff_clusters().to_vec();
+    let live_defs: Vec<(usize, usize)> = if app.document.has_defs() {
+        app.session
+            .defs
+            .iter()
+            .take(512)
+            .map(|d| {
+                (
+                    d.address,
+                    d.address
+                        .saturating_add(d.rows * d.cols * d.dtype.byte_size()),
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    let live_changed: Vec<(usize, usize)> = app
+        .session
+        .changed_ranges()
+        .iter()
+        .copied()
+        .take(256)
+        .collect();
     let samples = range.clone();
     let show_defs = app.document.has_defs();
     let layout_h = 48u16;
@@ -493,10 +515,9 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         // Overlay highlights for mapped definitions & diff clusters inside visible window
         let span = samples.len().max(1);
         if show_defs {
-            for def in &source.defs {
-                let d_end = def.address + def.rows * def.cols * def.dtype.byte_size();
-                if d_end > samples.start && def.address < samples.end {
-                    let s0 = def.address.max(samples.start) - samples.start;
+            for &(d_start, d_end) in &live_defs {
+                if d_end > samples.start && d_start < samples.end {
+                    let s0 = d_start.max(samples.start) - samples.start;
                     let s1 = d_end.min(samples.end) - samples.start;
                     let x0 = left + (s0 as i32 * plot_w) / span as i32;
                     let x1 = left + (s1 as i32 * plot_w) / span as i32;
@@ -506,6 +527,19 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                         k.ok.opacity(30),
                     );
                 }
+            }
+        }
+        for &(c_start, c_end) in &live_changed {
+            if c_end > samples.start && c_start < samples.end {
+                let s0 = c_start.max(samples.start) - samples.start;
+                let s1 = c_end.min(samples.end) - samples.start;
+                let x0 = left + (s0 as i32 * plot_w) / span as i32;
+                let x1 = left + (s1 as i32 * plot_w) / span as i32;
+                ctx.scene.rect(
+                    Rect::new(x0, top, (x1 - x0).max(2), plot_h),
+                    ctx.clip,
+                    k.warn.opacity(95),
+                );
             }
         }
         for cl in &live_clusters {

@@ -522,7 +522,7 @@ impl PilotApp {
                     .item()
                     .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
                 {
-                    if let Some(seg) = self.fixture.segments.get(idx) {
+                    if let Some(seg) = crate::memory_map::compute_segments(&self.session).get(idx) {
                         let start = seg.start;
                         if key == "jump_hex" {
                             self.jump_hex(start);

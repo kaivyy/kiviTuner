@@ -55,7 +55,7 @@ pub fn telemetry_modal(
         .align(Align::Center)
         .spacing(0, 8)
         .label(
-            Label::themed("tel_title", "ECU Live Telemetry & Diagnostics")
+            Label::themed("tel_title", "ECU Telemetry Replay (Offline)")
                 .text_style(sans_bold(13, k.ink)),
         )
         .width(Width::Content)
@@ -457,7 +457,7 @@ pub fn telemetry_modal(
                     .align(Align::Center)
                     .justify(Justify::Between)
                     .label(
-                        Label::themed("osc_t", "Live Trend Buffer (Last 100 Frames)")
+                        Label::themed("osc_t", "Offline Replay Buffer (Last 100 Frames)")
                             .text_style(sans_bold(10, k.secondary)),
                     )
                     .row(
@@ -541,7 +541,7 @@ pub fn telemetry_modal(
         .card(logger_card);
 
     Card::new(
-        "ECU Live Telemetry & Diagnostics",
+        "ECU Telemetry Replay (Offline)",
         Column::nested("tel_shell")
             .spacing(0, 0)
             .row(header)

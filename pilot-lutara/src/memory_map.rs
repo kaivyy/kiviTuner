@@ -2,19 +2,82 @@ use lutara::prelude::*;
 use lutara::{Card, Column, Label, Row, Width};
 
 use crate::app::PilotApp;
-use crate::fixture::SegmentClass;
+use crate::document::DocumentSession;
+use crate::fixture::{MemorySegment, SegmentClass};
 use crate::icons;
 use crate::theme::{
     action_btn, badge_chip, bordered_card, mono, mono_bold, sans, sans_bold, segmented_btn,
     KiviTokens,
 };
 
+/// Computes bounded-cost dynamic structural segments across any loaded ROM size (up to 64 MiB).
+pub fn compute_segments(session: &DocumentSession) -> Vec<MemorySegment> {
+    let rom = session.shadow();
+    let total = rom.len();
+    if total == 0 {
+        return Vec::new();
+    }
+    let buckets = 8usize.min(total);
+    let mut out = Vec::with_capacity(buckets);
+    for i in 0..buckets {
+        let start = (total as u64 * i as u64 / buckets as u64) as usize;
+        let end = (total as u64 * (i + 1) as u64 / buckets as u64) as usize;
+        let len = end.saturating_sub(start).max(1);
+        let sample_len = len.min(4096);
+        let sample = rom.read_window_vec(start, sample_len);
+        let mut counts = [0u32; 256];
+        for &b in &sample {
+            counts[usize::from(b)] += 1;
+        }
+        let inv = 1.0 / sample.len().max(1) as f64;
+        let mut entropy = 0.0f64;
+        for &c in &counts {
+            if c > 0 {
+                let p = f64::from(c) * inv;
+                entropy -= p * p.log2();
+            }
+        }
+        let blank_ratio = f64::from(counts[0x00] + counts[0xFF]) * inv;
+        let mapped_tables = session
+            .defs
+            .iter()
+            .filter(|d| {
+                let d_end = d
+                    .address
+                    .saturating_add(d.rows * d.cols * d.dtype.byte_size());
+                d_end > start && d.address < end
+            })
+            .count();
+        let class = if i == 0 && mapped_tables == 0 && blank_ratio < 0.90 {
+            SegmentClass::BootVectors
+        } else if mapped_tables > 0 {
+            SegmentClass::Calibration
+        } else if blank_ratio >= 0.92 {
+            SegmentClass::Blank
+        } else if entropy >= 7.1 {
+            SegmentClass::HighEntropy
+        } else {
+            SegmentClass::Code
+        };
+        let name = format!("Region {i}: 0x{start:04X}..0x{end:04X}");
+        out.push(MemorySegment {
+            name,
+            class,
+            start,
+            end,
+            entropy,
+            mapped_tables,
+        });
+    }
+    out
+}
+
 pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
     let k = app.tokens();
-    let total = app.fixture.original.len().max(1);
+    let total = app.session.shadow().len().max(1);
+    let segments = compute_segments(&app.session);
     let sum_class = |cls: SegmentClass| -> usize {
-        app.fixture
-            .segments
+        segments
             .iter()
             .filter(|s| s.class == cls)
             .map(|s| s.len())
@@ -39,12 +102,25 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
         .width(Width::Content)
         .card(badge_chip(
             "mm_arch",
-            "Generic / Synthetic",
+            &format!("{} KiB", total.div_ceil(1024)),
             k.bg,
             k.secondary,
         ))
         .width(Width::Content)
-        .card(badge_chip("mm_base", "Base 0x0", k.bg, k.muted))
+        .card(badge_chip(
+            "mm_chg",
+            &format!("{} edited B", app.session.changed_byte_count()),
+            if app.session.is_dirty() {
+                k.warn_tint
+            } else {
+                k.bg
+            },
+            if app.session.is_dirty() {
+                k.warn
+            } else {
+                k.muted
+            },
+        ))
         .width(Width::Content)
         .label(Label::themed("mm_sp", ""))
         .width(Width::flex(1))
@@ -125,7 +201,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
         .label(
             Label::themed(
                 "mm_seg_title",
-                format!("Structural Segments ({})", app.fixture.segments.len()),
+                format!("Structural Segments ({})", segments.len()),
             )
             .text_style(sans_bold(11, k.ink)),
         )
@@ -197,7 +273,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
             .width(Width::Fixed(128)),
     );
 
-    for (idx, seg) in app.fixture.segments.iter().enumerate() {
+    for (idx, seg) in segments.iter().enumerate() {
         if let Some(f) = active_f {
             if seg.class.filter_key() != f {
                 continue;

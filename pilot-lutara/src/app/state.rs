@@ -246,7 +246,7 @@ impl ModalKind {
 
     pub const fn window_title(self) -> &'static str {
         match self {
-            Self::Telemetry => "ECU Live Telemetry & Diagnostics",
+            Self::Telemetry => "ECU Telemetry Replay (Offline)",
             Self::Flash => "ECU Flash & Diagnostics",
             Self::Toolkit => "Engineering Toolkit",
             Self::Catalogue => "ECU Reference Catalogue",

@@ -559,17 +559,23 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .label(Label::themed("me_sp", ""))
         .width(Width::flex(1));
 
-    // Footer bar: selection stats + shortcut keycaps
+    // Footer bar: selection stats + compact heatmap legend + shortcut keycaps
+    let chg_cnt = app.session.map_changed_cell_count(app.selected_map);
+    let stats_txt = if chg_cnt > 0 {
+        format!(
+            "Min: {min_v:.2} {unit}  Avg: {avg_v:.2} {unit}  Max: {max_v:.2} {unit}  |  *{chg_cnt} chg"
+        )
+    } else {
+        format!("Min: {min_v:.2} {unit}  Avg: {avg_v:.2} {unit}  Max: {max_v:.2} {unit}")
+    };
     let mut footer_row = Row::new("matrix_footer_row")
         .align(Align::Center)
         .spacing(0, 6)
-        .label(
-            Label::themed(
-                "matrix_stats",
-                format!("Min: {min_v:.2} {unit}  Avg: {avg_v:.2} {unit}  Max: {max_v:.2} {unit}"),
-            )
-            .text_style(mono(10, k.secondary)),
-        )
+        .custom(heatmap_legend(app.palette, k))
+        .width(Width::Fixed(58))
+        .label(Label::themed("mx_pal", app.palette.label()).text_style(sans(9, k.muted)))
+        .width(Width::Content)
+        .label(Label::themed("matrix_stats", stats_txt).text_style(mono(10, k.secondary)))
         .width(Width::Content)
         .label(Label::themed("ft_space", ""))
         .width(Width::flex(1));
@@ -664,6 +670,29 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     });
 
     Column::nested("map_table").spacing(0, 0).card(framed)
+}
+
+fn heatmap_legend(palette: HeatmapPalette, k: KiviTokens) -> lutara::Custom {
+    lutara::Custom::graphic("hm_legend", "Heatmap color scale", 58, 12).paint(move |ctx| {
+        let [l, t, r, b] = ctx.bounds.edges();
+        let w = (r - l).max(8);
+        let h = (b - t).clamp(6, 10);
+        let y = t + (b - t - h) / 2;
+        let segs = 8i32;
+        for i in 0..segs {
+            let x0 = l + (w * i) / segs;
+            let x1 = l + (w * (i + 1)) / segs;
+            let ratio = i as f64 / (segs - 1) as f64;
+            ctx.scene.rect(
+                Rect::new(x0, y, (x1 - x0).max(1), h),
+                ctx.clip,
+                palette.sample(ratio),
+            );
+        }
+        ctx.scene
+            .rounded_border(Rect::new(l, y, w, h), ctx.clip, 2, 1, k.border);
+        Ok(())
+    })
 }
 
 fn kbd_chip(key: &'static str, label: &'static str, k: KiviTokens) -> lutara::Custom {
