@@ -38,6 +38,19 @@ impl PilotApp {
                 }
                 true
             }
+            "pin_tab" => {
+                if let Some(idx) = item.and_then(|i| usize::try_from(i.checked_sub(1)?).ok()) {
+                    if let Some(&tab) = self.open_views.get(idx) {
+                        if let Some(pos) = self.pinned_views.iter().position(|v| *v == tab) {
+                            self.pinned_views.remove(pos);
+                        } else {
+                            self.pinned_views.push(tab);
+                        }
+                        return true;
+                    }
+                }
+                false
+            }
             "close_tab_idx" => {
                 if let Some(idx) = item.and_then(|i| usize::try_from(i.checked_sub(1)?).ok()) {
                     if let Some(&tab) = self.open_views.get(idx) {
@@ -243,6 +256,14 @@ impl PilotApp {
             }
             "open_about" => {
                 self.active_modal = Some(ModalKind::About);
+                true
+            }
+            "open_autotune" => {
+                self.active_modal = Some(ModalKind::Autotune);
+                true
+            }
+            "open_updater" => {
+                self.active_modal = Some(ModalKind::Updater);
                 true
             }
             "open_scope" => {

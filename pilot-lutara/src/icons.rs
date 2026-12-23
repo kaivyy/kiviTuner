@@ -90,3 +90,23 @@ icon_fn!(plus, "M5 12h14 M12 5v14");
 icon_fn!(chevrons_up_down, "M7 15l5 5 5-5 M7 9l5-5 5 5");
 icon_fn!(chevrons_down_up, "M7 20l5-5 5 5 M7 4l5 5 5-5");
 icon_fn!(x_mark, "M18 6L6 18 M6 6l12 12");
+icon_fn!(
+    file_code,
+    "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z M14 2v6h6 M10 13l-2 2 2 2 M14 13l2 2-2 2"
+);
+icon_fn!(
+    pin,
+    "M12 17v5 M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"
+);
+icon_fn!(
+    columns,
+    "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z M12 3v18"
+);
+icon_fn!(
+    download,
+    "M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5 M12 15V3"
+);
+icon_fn!(
+    book_open,
+    "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"
+);

@@ -1,5 +1,5 @@
 use lutara::prelude::*;
-use lutara::{ButtonStyle, Card, Column, Image, Label, Row, Separator, Width};
+use lutara::{ButtonStyle, Card, CardStyle, Column, Custom, Icon, Image, Label, Row, Width};
 
 use crate::app::{MenuGroup, PilotApp, PilotTab, WorkspaceMode};
 use crate::icons;
@@ -119,63 +119,109 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
     )
 }
 
-pub(super) fn rom_strip(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
-    let rom_label = if app.document.has_rom() {
-        format!(
-            "Sample ROM  64 KiB  |  {} defs",
-            if app.document.has_defs() {
-                app.fixture.defs.len()
-            } else {
-                0
-            }
-        )
-    } else {
-        "No ROM opened".into()
-    };
+fn tab_icon(tab: PilotTab) -> lutara::IconSource {
+    match tab {
+        PilotTab::Maps => icons::table_2d(13),
+        PilotTab::Hex => icons::binary_hex(13),
+        PilotTab::Waveform => icons::activity_wave(13),
+        PilotTab::MemoryMap => icons::hard_drive(13),
+        _ => icons::file_code(13),
+    }
+}
 
+fn bottom_accent_bar(key: &'static str, color: Color) -> Row {
+    Row::new(key)
+        .height(2)
+        .custom(Custom::graphic(key, "", 8, 2).paint(move |ctx| {
+            ctx.scene.rect(ctx.bounds, ctx.clip, color);
+            Ok(())
+        }))
+        .width(Width::flex(1))
+}
+
+pub(super) fn rom_strip(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
     let mut row = Row::new("rom_strip")
         .align(Align::Center)
         .spacing(0, 6)
-        .card(badge_chip(
-            "rs_dot",
-            if app.document.has_rom() {
-                "ACTIVE"
-            } else {
-                "IDLE"
-            },
-            if app.document.has_rom() {
-                k.ok_tint
-            } else {
-                k.elevated
-            },
-            if app.document.has_rom() {
-                k.ok
-            } else {
-                k.muted
-            },
-        ))
-        .width(Width::Content)
-        .label(Label::themed("rs_name", rom_label).text_style(mono(11, k.ink)))
-        .width(Width::flex(1));
+        .label(Label::themed("rs_lbl", "ROMS").text_style(sans_bold(10, k.muted)))
+        .width(Width::Content);
 
-    if vw >= 880 && app.document.has_defs() {
-        let def = &app.fixture.defs[app.selected_map];
+    if app.document.has_rom() {
+        let mut inner = Row::new("rom_pill_in")
+            .height(26)
+            .align(Align::Center)
+            .spacing(0, 5)
+            .label(Label::themed("rs_pl", ""))
+            .width(Width::Fixed(4))
+            .icon(Icon::from_source("rs_ic", "ROM", icons::file_code(12)).color(k.accent))
+            .width(Width::Fixed(13))
+            .label(Label::themed("rs_name", "synthetic-pilot.bin").text_style(sans_bold(11, k.ink)))
+            .width(Width::Content)
+            .label(Label::themed("rs_sz", "64 KiB").text_style(mono(10, k.muted)))
+            .width(Width::Content);
+        if app.fixture.modified_byte_count > 0 {
+            inner = inner
+                .card(badge_chip(
+                    "rs_mod",
+                    &format!("*{}", app.fixture.modified_byte_count),
+                    k.warn_tint,
+                    k.warn,
+                ))
+                .width(Width::Content);
+        }
+        inner = inner
+            .label(Label::themed("rs_pr", ""))
+            .width(Width::Fixed(4));
+        let rom_tab = Card::new(
+            "Active ROM",
+            Column::nested("rs_tab_col")
+                .spacing(0, 0)
+                .row(inner)
+                .row(bottom_accent_bar("rs_bar", k.accent)),
+        )
+        .style(CardStyle {
+            fill: Some(k.surface),
+            border: Some(k.border),
+            border_width: Some(1),
+            radius: Some(6),
+            padding: Some(0),
+            elevation: Some(0),
+            ..CardStyle::default()
+        });
+        row = row.card(rom_tab).width(Width::Content);
+    } else {
         row = row
-            .label(
-                Label::themed("rs_map", format!("0x{:04X}  {}", def.address, def.name))
-                    .text_style(sans(10, k.secondary)),
-            )
+            .label(Label::themed("rs_empty", "No ROM loaded").text_style(sans(11, k.muted)))
             .width(Width::Content);
     }
 
     row = row
-        .button(action_btn("open_rom", "Open ROM", false, false, k))
-        .width(Width::Content);
+        .button(
+            Button::themed("open_rom", "Open ROM")
+                .icon_source(icons::plus(11))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .text_style(sans(11, k.secondary))
+                .style(ButtonStyle {
+                    fill: Some(k.surface),
+                    foreground: Some(k.secondary),
+                    hover_fill: Some(k.elevated),
+                    hover_foreground: Some(k.ink),
+                    border: Some(k.border.opacity(185)),
+                    border_width: Some(1),
+                    radius: Some(6),
+                    padding: Some((7, 4)),
+                    ..ButtonStyle::default()
+                }),
+        )
+        .width(Width::Content)
+        .label(Label::themed("rs_sp", ""))
+        .width(Width::flex(1));
 
     panel(
         "ROM strip",
         chrome_row("rs_col", ROM_STRIP_HEIGHT, vw, TAB_INSET, row),
-        k.bg,
+        k.surface,
         0,
     )
 }
@@ -184,68 +230,138 @@ pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
     let mut tabs = Row::new("tab_strip").align(Align::Center).spacing(0, 4);
     for (idx, &tab) in app.open_views.iter().enumerate() {
         let active = app.active_tab == tab;
+        let is_split = app.split_tab == Some(tab);
         let pinned = app.pinned_views.contains(&tab);
         let tab_label = if tab == PilotTab::Maps && app.document.has_defs() {
             let short = &app.fixture.defs[app.selected_map].name;
-            let trimmed: String = short.chars().take(24).collect();
-            if pinned {
-                format!("* {trimmed}")
-            } else {
-                trimmed
-            }
-        } else if pinned {
-            format!("* {}", tab.tab_label())
+            short.chars().take(24).collect::<String>()
         } else {
             tab.tab_label().into()
         };
 
-        let mut pill = Row::new("tab_item")
+        let bg = if active {
+            k.bg
+        } else if is_split {
+            k.elevated
+        } else {
+            k.surface
+        };
+        let fg = if active || is_split {
+            k.ink
+        } else {
+            k.secondary
+        };
+        let icon_col = if active {
+            k.accent
+        } else if is_split {
+            k.warn
+        } else {
+            k.muted
+        };
+
+        let mut inner = Row::new("tab_item")
             .keyed(idx as u64 + 1)
+            .height(28)
             .align(Align::Center)
-            .spacing(0, 2)
+            .spacing(0, 4)
+            .label(Label::themed("ti_pl", ""))
+            .width(Width::Fixed(4))
+            .icon(Icon::from_source("ti_ic", "", tab_icon(tab)).color(icon_col))
+            .width(Width::Fixed(14))
             .button(
                 Button::themed(tab.key(), tab_label)
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Compact)
                     .text_style(if active {
-                        sans_bold(11, k.ink)
+                        sans_bold(11, fg)
                     } else {
-                        sans(11, k.muted)
+                        sans(11, fg)
                     })
                     .style(ButtonStyle {
-                        fill: Some(if active { k.elevated } else { k.surface }),
-                        foreground: Some(if active { k.ink } else { k.muted }),
-                        hover_fill: Some(k.elevated),
+                        fill: Some(bg),
+                        foreground: Some(fg),
+                        hover_fill: Some(if active { k.bg } else { k.elevated }),
                         hover_foreground: Some(k.ink),
-                        border: if active { Some(k.accent_border) } else { None },
-                        border_width: Some(if active { 1 } else { 0 }),
-                        radius: Some(5),
-                        padding: Some((8, 4)),
+                        border_width: Some(0),
+                        radius: Some(4),
+                        padding: Some((2, 3)),
                         ..ButtonStyle::default()
                     }),
             )
             .width(Width::Content);
 
-        if active && vw >= 640 {
-            pill = pill
+        if vw >= 640 {
+            inner = inner
                 .button(
-                    Button::themed("close_tab_idx", "x")
+                    Button::themed("pin_tab", "")
+                        .accessible_name(if pinned { "Unpin tab" } else { "Pin tab" })
+                        .icon_source(icons::pin(11))
                         .variant(ButtonVariant::Ghost)
                         .size(ButtonSize::Compact)
-                        .text_style(sans(10, k.muted))
                         .style(ButtonStyle {
-                            fill: Some(k.elevated),
-                            hover_fill: Some(k.border),
+                            fill: Some(bg),
+                            foreground: Some(if pinned { k.accent } else { k.muted }),
+                            hover_fill: Some(k.elevated),
+                            hover_foreground: Some(k.accent),
                             border_width: Some(0),
                             radius: Some(4),
-                            padding: Some((4, 3)),
+                            padding: Some((3, 3)),
                             ..ButtonStyle::default()
                         }),
                 )
                 .width(Width::Fixed(18));
+
+            if !pinned {
+                inner = inner
+                    .button(
+                        Button::themed("close_tab_idx", "")
+                            .accessible_name("Close tab")
+                            .icon_source(icons::x_mark(11))
+                            .variant(ButtonVariant::Ghost)
+                            .size(ButtonSize::Compact)
+                            .style(ButtonStyle {
+                                fill: Some(bg),
+                                foreground: Some(k.muted),
+                                hover_fill: Some(k.elevated),
+                                hover_foreground: Some(k.ink),
+                                border_width: Some(0),
+                                radius: Some(4),
+                                padding: Some((3, 3)),
+                                ..ButtonStyle::default()
+                            }),
+                    )
+                    .width(Width::Fixed(18));
+            }
         }
 
-        tabs = tabs.row(pill).width(Width::Content);
+        inner = inner
+            .label(Label::themed("ti_pr", ""))
+            .width(Width::Fixed(4));
+
+        let bar_color = if active {
+            k.accent
+        } else if is_split {
+            k.warn
+        } else {
+            bg
+        };
+        let pill_col = Column::nested("tab_pill_col")
+            .keyed(idx as u64 + 1)
+            .spacing(0, 0)
+            .row(inner)
+            .row(bottom_accent_bar("t_bar", bar_color));
+
+        let tab_card = Card::new(tab.tab_label(), pill_col).style(CardStyle {
+            fill: Some(bg),
+            border: Some(if active || is_split { k.border } else { bg }),
+            border_width: Some(1),
+            radius: Some(6),
+            padding: Some(0),
+            elevation: Some(0),
+            ..CardStyle::default()
+        });
+
+        tabs = tabs.card(tab_card).width(Width::Content);
     }
 
     tabs = tabs
@@ -254,22 +370,50 @@ pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 
     let mut right = Row::new("tab_actions").align(Align::Center).spacing(0, 5);
     if app.document.has_rom() && vw >= 720 {
+        let split_on = app.split_tab.is_some();
         right = right
-            .button(segmented_btn(
-                "split_toggle",
-                if app.split_tab.is_some() {
-                    "Unsplit"
-                } else {
-                    "Split"
-                },
-                app.split_tab.is_some(),
-                false,
-                k,
-            ))
+            .button(
+                Button::themed("split_toggle", if split_on { "Unsplit" } else { "Split" })
+                    .icon_source(icons::columns(12))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Compact)
+                    .text_style(sans(11, if split_on { k.accent } else { k.secondary }))
+                    .style(ButtonStyle {
+                        fill: Some(if split_on { k.accent_tint } else { k.surface }),
+                        foreground: Some(if split_on { k.accent } else { k.secondary }),
+                        hover_fill: Some(k.elevated),
+                        hover_foreground: Some(k.ink),
+                        border: Some(if split_on {
+                            k.accent_border
+                        } else {
+                            k.border.opacity(185)
+                        }),
+                        border_width: Some(1),
+                        radius: Some(6),
+                        padding: Some((8, 4)),
+                        ..ButtonStyle::default()
+                    }),
+            )
             .width(Width::Content);
     }
     right = right
-        .button(action_btn("cmd_palette", "Ctrl+K", false, false, k))
+        .button(
+            Button::themed("cmd_palette", "Ctrl+K")
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .text_style(sans(10, k.muted))
+                .style(ButtonStyle {
+                    fill: Some(k.elevated),
+                    foreground: Some(k.muted),
+                    hover_fill: Some(k.border),
+                    hover_foreground: Some(k.ink),
+                    border: Some(k.border.opacity(185)),
+                    border_width: Some(1),
+                    radius: Some(6),
+                    padding: Some((8, 4)),
+                    ..ButtonStyle::default()
+                }),
+        )
         .width(Width::Content);
 
     panel(

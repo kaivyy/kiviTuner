@@ -189,6 +189,7 @@ pub enum ModalKind {
     BinDiff,
     Workbench,
     Telemetry,
+    Autotune,
     Flash,
     Catalogue,
     MapProperties,
@@ -196,9 +197,30 @@ pub enum ModalKind {
     Shortcuts,
     HowToUse,
     About,
+    Updater,
     SmartOpen,
     ExportChecksum,
     SessionScope,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum AutotuneFilter {
+    #[default]
+    All,
+    Eligible,
+    Clamped,
+    Insufficient,
+    OnTarget,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GlossaryCategory {
+    #[default]
+    All,
+    Formats,
+    Reverse,
+    Editing,
+    Ecu,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

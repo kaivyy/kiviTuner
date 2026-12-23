@@ -164,6 +164,7 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         ModalKind::BinDiff,
         ModalKind::Workbench,
         ModalKind::Telemetry,
+        ModalKind::Autotune,
         ModalKind::Flash,
         ModalKind::Catalogue,
         ModalKind::MapProperties,
@@ -171,6 +172,7 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         ModalKind::Shortcuts,
         ModalKind::HowToUse,
         ModalKind::About,
+        ModalKind::Updater,
         ModalKind::SmartOpen,
         ModalKind::ExportChecksum,
         ModalKind::SessionScope,
@@ -203,6 +205,20 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
             assert!(send.disabled, "Diagnostics send_diag must stay disabled");
             app.flash_section = crate::app::FlashSection::ReadWrite;
             app.set_measured_view(&mut ui, &mut text);
+        }
+        if modal == ModalKind::Autotune {
+            let apply = ui
+                .semantics()
+                .find(|n| n.id.key() == "at_apply")
+                .expect("missing at_apply control");
+            assert!(apply.disabled, "Autotune apply must stay disabled");
+        }
+        if modal == ModalKind::Updater {
+            let check = ui
+                .semantics()
+                .find(|n| n.id.key() == "up_check")
+                .expect("missing up_check control");
+            assert!(check.disabled, "Updater check must stay disabled");
         }
         click(&mut app, &mut ui, "modal_chrome", "close");
         assert!(app.active_modal.is_none(), "modal {modal:?} did not close");
@@ -323,6 +339,26 @@ fn telemetry_workbench_toolkit_and_shortcuts_interactions_work() {
     app.set_measured_view(&mut ui, &mut text);
     click(&mut app, &mut ui, "shortcuts_filters", "sc_2");
     assert_eq!(app.shortcuts_category, 2);
+
+    // Autotune filters + select/deselect
+    app.active_modal = Some(ModalKind::Autotune);
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "autotune_filters", "at_desel_all");
+    assert_eq!(app.autotune_selected_mask, 0);
+    click(&mut app, &mut ui, "autotune_filters", "at_sel_all");
+    assert_eq!(app.autotune_selected_mask, 0b0001_1111);
+    click(&mut app, &mut ui, "autotune_filters", "at_clamp");
+    assert_eq!(app.autotune_filter, crate::app::AutotuneFilter::Clamped);
+
+    // How To Use Glossary mode + category filter
+    app.active_modal = Some(ModalKind::HowToUse);
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "g_mode_r", "mode_glossary");
+    assert_eq!(app.guide_mode, crate::app::GuideMode::Glossary);
+    click(&mut app, &mut ui, "glossary_cats", "gl_ecu");
+    assert_eq!(app.glossary_category, crate::app::GlossaryCategory::Ecu);
+    let _ =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("guide glossary scene");
 }
 
 #[test]

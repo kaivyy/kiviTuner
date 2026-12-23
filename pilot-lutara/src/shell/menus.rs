@@ -25,11 +25,11 @@ pub(super) fn menu_anchor(
         MenuGroup::ExplorerFilters => rail_w + explorer_w.saturating_sub(mw.min(explorer_w)),
     };
     let y = match group {
-        MenuGroup::OpenRom => MENU_HEIGHT + ROM_STRIP_HEIGHT + 2,
+        MenuGroup::OpenRom => MENU_HEIGHT + ROM_STRIP_HEIGHT,
         MenuGroup::ExplorerFilters => {
-            MENU_HEIGHT + ROM_STRIP_HEIGHT + TAB_BAR_HEIGHT + PANEL_TITLE_HEIGHT + 3
+            MENU_HEIGHT + ROM_STRIP_HEIGHT + TAB_BAR_HEIGHT + PANEL_TITLE_HEIGHT + 1
         }
-        _ => MENU_HEIGHT + 1,
+        _ => MENU_HEIGHT,
     };
     (x.min(vw.saturating_sub(mw + 8)), y, mw)
 }
@@ -187,6 +187,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
                 None,
                 false,
             ),
+            ("open_autotune", "AFR Auto-Tune Assistant...", None, false),
             (
                 "open_catalogue",
                 "Reference Super-Catalogue...",
@@ -209,6 +210,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
         MenuGroup::Help => vec![
             ("open_shortcuts", "Keyboard Shortcuts...", Some("F1"), false),
             ("open_guide", "How To Use Guide (EN / ID)...", None, false),
+            ("open_updater", "Check for Updates...", None, false),
             ("open_scope", "Session Safety Scope...", None, false),
             ("open_about", "About kiviTuner...", None, false),
         ],

@@ -353,6 +353,8 @@ pub(crate) fn dump_review_suite_ppm(dir: &Path) -> io::Result<()> {
         ("25-modal-scope.ppm", ModalKind::SessionScope),
         ("33-modal-catalogue.ppm", ModalKind::Catalogue),
         ("34-modal-multi-rom.ppm", ModalKind::MultiRomCompare),
+        ("41-modal-autotune.ppm", ModalKind::Autotune),
+        ("42-modal-updater.ppm", ModalKind::Updater),
     ] {
         let mut a = base(true, 1280, 800);
         a.active_modal = Some(modal);

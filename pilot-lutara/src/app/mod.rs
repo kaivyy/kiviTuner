@@ -69,6 +69,9 @@ pub struct PilotApp {
     pub guide_query: String,
     pub guide_lang_id: bool,
     pub guide_chapter: u8,
+    pub glossary_category: GlossaryCategory,
+    pub autotune_filter: AutotuneFilter,
+    pub autotune_selected_mask: u8,
     pub logo_16: RgbaImage,
     pub logo_32: RgbaImage,
     pub grid_state: Option<GridSemantic>,
@@ -142,6 +145,9 @@ impl PilotApp {
             guide_query: String::new(),
             guide_lang_id: false,
             guide_chapter: 0,
+            glossary_category: GlossaryCategory::All,
+            autotune_filter: AutotuneFilter::All,
+            autotune_selected_mask: 0b0001_1111,
             logo_16: RgbaImage::new(16, 16, include_bytes!("../../assets/kivi-mark-16.rgba"))
                 .expect("checked-in 16x16 RGBA icon"),
             logo_32: RgbaImage::new(32, 32, include_bytes!("../../assets/kivi-mark.rgba"))

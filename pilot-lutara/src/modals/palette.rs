@@ -49,8 +49,20 @@ pub(super) fn command_palette(app: &PilotApp, k: KiviTokens) -> Card {
             "ECU",
             "20Hz",
         ),
+        (
+            "open_autotune",
+            "AFR Auto-Tune Assistant (Read-Only)",
+            "ECU",
+            "AFR",
+        ),
         ("open_catalogue", "Reference Super-Catalogue", "ECU", "Ref"),
         ("open_flash", "ECU Read & Flash (Read-Only)", "ECU", "Lock"),
+        (
+            "open_updater",
+            "Software Updates & Release Notes",
+            "Help",
+            "Upd",
+        ),
         (
             "open_shortcuts",
             "Keyboard Shortcuts Cheatsheet",

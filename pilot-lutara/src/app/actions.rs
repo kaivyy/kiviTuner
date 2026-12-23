@@ -760,7 +760,8 @@ impl PilotApp {
                 }
                 false
             }
-            "guide_controls" | "guide_side" | "guide_lang" | "guide_nav" => match key {
+            "guide_controls" | "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang"
+            | "guide_nav" => match key {
                 "mode_guide" => {
                     self.guide_mode = GuideMode::Guide;
                     true
@@ -790,6 +791,7 @@ impl PilotApp {
                         if let Ok(idx) = rest.parse::<u8>() {
                             if idx < 8 {
                                 self.guide_chapter = idx;
+                                self.guide_mode = GuideMode::Guide;
                                 return true;
                             }
                         }
@@ -797,6 +799,74 @@ impl PilotApp {
                     false
                 }
             },
+            "glossary_cats" => match key {
+                "gl_all" => {
+                    self.glossary_category = GlossaryCategory::All;
+                    true
+                }
+                "gl_fmt" => {
+                    self.glossary_category = GlossaryCategory::Formats;
+                    true
+                }
+                "gl_rev" => {
+                    self.glossary_category = GlossaryCategory::Reverse;
+                    true
+                }
+                "gl_edt" => {
+                    self.glossary_category = GlossaryCategory::Editing;
+                    true
+                }
+                "gl_ecu" => {
+                    self.glossary_category = GlossaryCategory::Ecu;
+                    true
+                }
+                _ => false,
+            },
+            "autotune_filters" => match key {
+                "at_all" => {
+                    self.autotune_filter = AutotuneFilter::All;
+                    true
+                }
+                "at_elig" => {
+                    self.autotune_filter = AutotuneFilter::Eligible;
+                    true
+                }
+                "at_clamp" => {
+                    self.autotune_filter = AutotuneFilter::Clamped;
+                    true
+                }
+                "at_insuf" => {
+                    self.autotune_filter = AutotuneFilter::Insufficient;
+                    true
+                }
+                "at_ontgt" => {
+                    self.autotune_filter = AutotuneFilter::OnTarget;
+                    true
+                }
+                "at_sel_all" => {
+                    self.autotune_selected_mask = 0b0001_1111;
+                    true
+                }
+                "at_desel_all" => {
+                    self.autotune_selected_mask = 0;
+                    true
+                }
+                _ => false,
+            },
+            "autotune_rows" => {
+                if key == "at_chk" {
+                    if let Some(idx) = id
+                        .item()
+                        .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
+                    {
+                        if idx < 5 {
+                            self.autotune_selected_mask ^= 1u8 << idx;
+                            return true;
+                        }
+                    }
+                }
+                false
+            }
             "status_bar" => match key {
                 "mode_btn" => {
                     self.active_modal = Some(ModalKind::SessionScope);

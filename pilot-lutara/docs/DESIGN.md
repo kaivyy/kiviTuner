@@ -76,11 +76,19 @@ The pilot embeds static OFL-1.1 fonts matching kiviTuner Tauri directly in
 - License provenance is recorded in [`assets/fonts/OFL-NOTICES.txt`](../assets/fonts/OFL-NOTICES.txt).
 
 Measured geometry follows [VISUAL_SPEC.md](VISUAL_SPEC.md): `32px` menubar,
-`38px` ROM strip, `40px` tab bar, `40px` viewbar, `26px` status bar, `44px`
-activity rail, `46px` mobile bottom nav (`<768px`), `264px` Map Explorer, and
-`280px` Inspector / Map Scanner right dock. Active tab pills and selected
+`38px` ROM strip, `42px` tab bar (seamless unified `k.surface` top chrome
+with zero inner horizontal dividers), `40px` viewbar, `26px` status bar,
+`44px` activity rail, `46px` mobile bottom nav (`<768px`), `264px` Map
+Explorer, and `280px` Inspector / Map Scanner right dock. Because `lutara-ui`
+`0.1.0-dev.6` clamps `Card` `border_width` to `1..=6` and falls back to
+`border_subtle` when `border` is `None`, borderless helpers (`panel`,
+`badge_chip`, `modal_surface`, inactive tabs, and inactive guide chapters)
+explicitly pass `border: Some(fill)` matching Tauri's flat border discipline.
+Only 2 horizontal hairline `Separator`s appear on desktop (below `tab_bar`
+and above `status_bar`; 3 on compact) plus single vertical dividers between
+rail, explorer, workspace, and right dock. Active tab pills and selected
 Explorer items use `ButtonVariant::Ghost` with explicit high-contrast
 foreground tokens so both Carbon Dark and Lab Light maintain WCAG AA
 (`>= 4.5:1`) contrast verified in `src/tests.rs`. `assets/kivi-mark-16.rgba`
-(`1024 B`) supplies the `16x16` menubar brand mark. `src/icons.rs` caches `23`
+(`1024 B`) supplies the `16x16` menubar brand mark. `src/icons.rs` caches `28`
 `24x24` SVG stroke icons via `OnceLock`.

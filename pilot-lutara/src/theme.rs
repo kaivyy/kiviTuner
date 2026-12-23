@@ -5,7 +5,7 @@ use lutara::{
 
 pub const MENU_HEIGHT: u16 = 32;
 pub const ROM_STRIP_HEIGHT: u16 = 38;
-pub const TAB_BAR_HEIGHT: u16 = 40;
+pub const TAB_BAR_HEIGHT: u16 = 42;
 pub const VIEWBAR_HEIGHT: u16 = 40;
 pub const STATUS_HEIGHT: u16 = 26;
 pub const PANEL_TITLE_HEIGHT: u16 = 34;
@@ -364,9 +364,10 @@ pub fn action_btn(
 pub fn panel(label: &str, content: Column, fill: Color, padding: u8) -> Card {
     Card::new(label, content).style(CardStyle {
         fill: Some(fill),
+        border: Some(fill),
         radius: Some(0),
         padding: Some(padding),
-        border_width: Some(0),
+        border_width: Some(1),
         elevation: Some(0),
         ..CardStyle::default()
     })
@@ -398,7 +399,8 @@ pub fn badge_chip(key: &'static str, text: &str, fill: Color, fg: Color) -> Card
     )
     .style(CardStyle {
         fill: Some(fill),
-        border_width: Some(0),
+        border: Some(fill),
+        border_width: Some(1),
         radius: Some(4),
         padding: Some(3),
         elevation: Some(0),
@@ -409,8 +411,8 @@ pub fn badge_chip(key: &'static str, text: &str, fill: Color, fg: Color) -> Card
 pub fn modal_surface(label: &str, content: Column, k: KiviTokens) -> Card {
     Card::new(label, content).style(CardStyle {
         fill: Some(k.surface),
-        border: None,
-        border_width: Some(0),
+        border: Some(k.surface),
+        border_width: Some(1),
         radius: Some(10),
         padding: Some(0),
         elevation: Some(16),

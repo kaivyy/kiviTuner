@@ -32,8 +32,9 @@ pub fn view(app: &PilotApp) -> Column {
     let (vw, vh) = app.viewport_size();
     let compact = vw < 768;
 
-    // 4 hairline 1px separators on desktop (menu/rom, rom/tab, tab/body, body/status), 5 on compact.
-    let sep_count = if compact { 5u16 } else { 4u16 };
+    // Unified Tauri top chrome (menu_bar + rom_strip + tab_bar share k.surface with zero inner dividers).
+    // 2 hairline 1px separators on desktop (below tab_bar, above status_bar), 3 on compact.
+    let sep_count = if compact { 3u16 } else { 2u16 };
     let mut content_h = vh
         .saturating_sub(MENU_HEIGHT)
         .saturating_sub(ROM_STRIP_HEIGHT)
@@ -69,17 +70,21 @@ pub fn view(app: &PilotApp) -> Column {
     let mut workbench_row = Row::new("workbench_body")
         .height(content_h)
         .align(Align::Stretch)
-        .spacing(0, i32::from(WORKBENCH_GAP));
+        .spacing(0, 0);
 
     if !compact {
         workbench_row = workbench_row
             .card(chrome::activity_rail(app, content_h, k))
-            .width(Width::Fixed(rail_w));
+            .width(Width::Fixed(rail_w))
+            .separator(Separator::new("sep_rail"))
+            .width(Width::Fixed(1));
     }
     if explorer_w > 0 {
         workbench_row = workbench_row
             .card(explorer::explorer(app, content_h, k))
-            .width(Width::Fixed(explorer_w));
+            .width(Width::Fixed(explorer_w))
+            .separator(Separator::new("sep_exp"))
+            .width(Width::Fixed(1));
     }
     workbench_row = workbench_row
         .column(chrome::center_workspace(app, center_w, content_h, k))
@@ -91,16 +96,18 @@ pub fn view(app: &PilotApp) -> Column {
             RightDock::Scanner => panels::scanner(app, content_h),
             RightDock::None => panels::empty_dock_note("Dock", "", k),
         };
-        workbench_row = workbench_row.card(dock).width(Width::Fixed(right_w));
+        workbench_row = workbench_row
+            .separator(Separator::new("sep_dock"))
+            .width(Width::Fixed(1))
+            .card(dock)
+            .width(Width::Fixed(right_w));
     }
 
     let mut base = Column::nested("kivituner_shell")
         .height(vh)
         .spacing(0, 0)
         .card(chrome::menu_bar(app, vw, k))
-        .separator(Separator::new("sep_menu"))
         .card(chrome::rom_strip(app, vw, k))
-        .separator(Separator::new("sep_rom"))
         .card(chrome::tab_bar(app, vw, k))
         .separator(Separator::new("sep_tab"))
         .row(workbench_row);

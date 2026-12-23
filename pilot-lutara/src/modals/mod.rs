@@ -3,6 +3,7 @@ use lutara::Card;
 use crate::app::{ModalKind, PilotApp};
 
 mod about;
+mod autotune;
 mod bindiff;
 mod catalogue;
 mod chrome;
@@ -15,11 +16,13 @@ mod shortcuts;
 mod telemetry;
 mod telemetry_canvas;
 mod toolkit;
+mod updater;
 mod workbench;
 
 pub fn modal_dimensions(kind: ModalKind, vw: u16, vh: u16) -> (u16, u16) {
     let (tw, th) = match kind {
         ModalKind::Telemetry => (1040, 720),
+        ModalKind::Autotune => (960, 660),
         ModalKind::Workbench => (960, 660),
         ModalKind::BinDiff => (960, 660),
         ModalKind::Toolkit => (880, 620),
@@ -31,6 +34,7 @@ pub fn modal_dimensions(kind: ModalKind, vw: u16, vh: u16) -> (u16, u16) {
         ModalKind::MapProperties => (660, 590),
         ModalKind::CommandPalette => (660, 480),
         ModalKind::About => (520, 540),
+        ModalKind::Updater => (620, 500),
         ModalKind::SmartOpen => (580, 340),
         ModalKind::ExportChecksum => (560, 350),
         ModalKind::SessionScope => (520, 350),
@@ -49,6 +53,7 @@ pub fn render_modal(app: &PilotApp, kind: ModalKind, width: u16, height: u16) ->
         ModalKind::BinDiff => bindiff::bin_diff(app, k),
         ModalKind::Workbench => workbench::workbench_modal(app, k),
         ModalKind::Telemetry => telemetry::telemetry_modal(app, width, height, k),
+        ModalKind::Autotune => autotune::autotune_modal(app, k),
         ModalKind::Flash => flash::flash_modal(app, k),
         ModalKind::Catalogue => catalogue::catalogue_modal(app, k),
         ModalKind::MapProperties => map_props::map_properties(app, k),
@@ -56,6 +61,7 @@ pub fn render_modal(app: &PilotApp, kind: ModalKind, width: u16, height: u16) ->
         ModalKind::Shortcuts => shortcuts::shortcuts_modal(app, k),
         ModalKind::HowToUse => guide::how_to_use(app, k),
         ModalKind::About => about::about_modal(app, k),
+        ModalKind::Updater => updater::updater_modal(app, k),
         ModalKind::SmartOpen => about::smart_open(app, k),
         ModalKind::ExportChecksum => about::export_guard(app, k),
         ModalKind::SessionScope => about::session_scope(app, k),

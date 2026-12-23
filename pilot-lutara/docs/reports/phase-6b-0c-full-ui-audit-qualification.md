@@ -116,3 +116,25 @@ Data mentah `bench-after-{1,2,3}.txt`:
   - First frame: `13.783 us`; `inc_tab_us`: `7.125 us`; `VmRSS`: `15.004 KiB` (`-660 KiB` dibanding pemuatan Liberation sistem); `VmHWM`: `16.352 KiB`; `Pss`: `12.864 KiB`.
   - Xvfb `--trace`: `1.0x` `render_us=2964`, `convert_us=3258`, `present_us=6`, `0` idle redraw; `1.25x` `render_us=5511`, `convert_us=5422`, `present_us=7`, `0` idle redraw.
   - Paket ulasan terbaru: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14.906.588 B`, SHA-256 `b742d89fb5c22f6f46bab41fda46fce3eaabcfdaa13e3c941edc1d44fb49b823`, `81` berkas, `unzip -t` OK).
+
+
+## 8. Audit Border Tauri, Redesign Tab ROM/Workspace, Poles How To Use & Cakupan 12/12 ToolWindowKind
+
+- **Audit border Tauri (`KiviMenuBar.tsx`, `WorkspaceTabBar.tsx`, `ActivityRail.tsx`, `DockDrawerAside.tsx`, `StatusBar.tsx`, `globals.css`):**
+  - Chrome atas terpadu (`menu_bar` + `rom_strip` + `tab_bar`) berbagi `k.surface` tanpa garis horizontal pemisah di antaranya.
+  - Hanya `2` `Separator` horizontal `1px` di desktop (di bawah `tab_bar` dan di atas `status_bar`; `3` di mode compact), ditambah pemisah vertikal `1px` tunggal (`sep_rail`, `sep_exp`, `sep_dock`).
+  - Akar masalah border tipis pada panel tanpa border diatasi: `lutara-ui 0.1.0-dev.6` menjepit `border_width` ke `1..=6` dan memakai `border_subtle` saat `border: None`, sehingga `panel`, `badge_chip`, `modal_surface`, tab tidak aktif, dan bab panduan tidak aktif kini menetapkan `border: Some(fill)` secara eksplisit.
+- **Redesign `rom_strip` dan `tab_bar` (`src/shell/chrome.rs`):**
+  - `rom_strip`: label `ROMS`, kartu tab aktif `synthetic-pilot.bin 64 KiB` (`*119` chip delta, `1px k.border`, garis bawah cyan `2px`), dan `+ Open ROM` dikelompokkan rapat di kiri.
+  - `tab_bar` (`42px`): ikon jenis view, tab aktif `k.bg` + `1px k.border` + garis bawah cyan/amber `2px`, tab tidak aktif tanpa border dengan tinggi dan baseline identik (`30px`), tombol `pin` dan `x` terintegrasi di dalam pil, serta `Split` + `Ctrl+K` di sisi kanan. Padding vertikal `Row::spacing` dinolkan agar tidak memotong garis bawah `2px`.
+- **Poles `How To Use` & penutupan `12/12` `ToolWindowKind` (`17` modal total):**
+  - `src/modals/guide.rs`: bab `1..8` rata kiri tanpa border untuk item tidak aktif, bab aktif `k.accent_tint` + `1px k.accent_border`, margin luar `12px`, pin diagram `(1)(2)(3)` + 3 kartu callout tanpa teks terpotong, `Glossary` EN/ID dengan filter kategori (`All`, `Formats`, `Reverse`, `Editing`, `ECU`), dan footer `Esc Close`.
+  - `src/modals/autotune.rs` (`41-modal-autotune.png`): replika read-only aman `AutoTuneReviewModal.tsx` (banner kebijakan read-only, chip alasan penolakan, filter interaktif, checkbox approve untuk 5 baris eligible, tombol `Review & Apply (Locked)` disabled).
+  - `src/modals/updater.rs` (`42-modal-updater.png`): replika offline read-only `UpdateModal.tsx` (lebar `620px`, kartu versi `v0.1.16`, banner offline & catatan preservasi utuh tanpa terpotong, catatan rilis, tombol `Check Again` disabled).
+- **Verifikasi terbaru (`39` berkas `.rs` `< 1.000` LOC, terbesar `fixture.rs` `967` LOC, `28` ikon):**
+  - `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`: PASS (`17/17` pilot, `54/54` domain, `0` peringatan Clippy/`fmt`).
+  - Biner stripped: `7.960.352 B`.
+  - Median 3 run `--headless-bench`: `pilot_first_frame_us=13.359 us` (`[13359, 13272, 13371]`), `inc_tab_us=5.531 us` (`[5531, 5508, 5573]`), `VmRSS=15.028 KiB`, `VmHWM=16.352 KiB`, `Pss=12.963 KiB`.
+  - Xvfb `--trace`: `1.0x` (`1280x800`) `render_us=3047`, `convert_us=3204`, `present_us=6`, `redraws=1` (`0` idle redraw); `1.25x` (`1600x1000`) `render_us=5324`, `convert_us=5112`, `present_us=6`, `redraws=1` (`0` idle redraw).
+  - Suite visual: `42` PNG Lutara, `33` referensi React, `6` contact sheet (`sheet-05` memuat `41`/`42`, `sheet-06` 5 baris mencakup paritas React vs Lutara `How To Use`).
+  - Paket ulasan: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`15.712.690 B`, SHA-256 `b3b8cb3c00ddcdde50dd6a653f23abf2aa56f62e07f7ddcc2b8013bcc75d6c01`, `83` berkas, `zipfile.testzip()` OK).
