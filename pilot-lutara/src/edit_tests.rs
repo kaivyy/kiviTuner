@@ -332,7 +332,7 @@ fn cross_view_sync_matrix_hex_waveform_3d_inspector_and_bindiff_separation() {
     app.diff_source = DiffSourceMode::SessionShadow;
     assert_eq!(app.session.diff_clusters().len(), 1);
     app.diff_source = DiffSourceMode::DonorFixture;
-    assert!(app.fixture.diff_clusters.len() >= 1);
+    assert!(!app.fixture.diff_clusters.is_empty());
 
     // Status/tab/inspector/waveform all render cleanly after edit.
     for tab in [PilotTab::Maps, PilotTab::Hex, PilotTab::Waveform] {

@@ -844,11 +844,20 @@ impl DocumentSession {
         scaled: bool,
     ) -> Result<Vec<(usize, Vec<u8>)>, EditError> {
         let mut planned = Vec::new();
-        for r in sel.row_start..=sel.row_end {
-            for c in sel.col_start..=sel.col_end {
+        for (r, row_vals) in matrix
+            .iter()
+            .enumerate()
+            .take(sel.row_end + 1)
+            .skip(sel.row_start)
+        {
+            for (c, &val) in row_vals
+                .iter()
+                .enumerate()
+                .take(sel.col_end + 1)
+                .skip(sel.col_start)
+            {
                 let off = checked_cell_byte_offset(def, r, c, self.shadow.len())
                     .map_err(|_| EditError::CellOutOfBounds { row: r, col: c })?;
-                let val = matrix[r][c];
                 if !val.is_finite() {
                     return Err(EditError::InvalidNumber("Non-finite cell result".into()));
                 }
