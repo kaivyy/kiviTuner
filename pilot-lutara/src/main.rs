@@ -21,6 +21,7 @@ mod panels;
 mod qualify;
 mod qualify_edit;
 mod qualify_files;
+mod qualify_workspace;
 #[cfg(test)]
 mod reliability_tests;
 mod scalar;
@@ -95,6 +96,16 @@ fn main() -> io::Result<()> {
             )
         })?;
         return qualify_files::dump_file_review_ppm(std::path::Path::new(dir));
+    }
+
+    if let Some(pos) = args.iter().position(|a| a == "--dump-workspace-review") {
+        let dir = args.get(pos + 1).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--dump-workspace-review requires a directory",
+            )
+        })?;
+        return qualify_workspace::dump_workspace_review_ppm(std::path::Path::new(dir));
     }
 
     let mut pilot = PilotApp::new();

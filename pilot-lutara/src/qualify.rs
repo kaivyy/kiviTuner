@@ -139,7 +139,7 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
     Ok(())
 }
 
-fn write_ppm(dir: &Path, name: &str, surface: &CpuSurface) -> io::Result<()> {
+pub(crate) fn write_ppm(dir: &Path, name: &str, surface: &CpuSurface) -> io::Result<()> {
     let file = fs::File::create(dir.join(name))?;
     let mut writer = io::BufWriter::new(file);
     surface.write_ppm(&mut writer)?;

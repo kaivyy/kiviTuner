@@ -70,8 +70,8 @@ pub(crate) fn run_file_and_scale_bench(
         inc_stats.mode
     );
 
-    // 2. Large-dataset matrix (64 KiB, 1 MiB, 4 MiB, 16 MiB)
-    let tmp_dir = std::env::temp_dir().join(format!("kivituner-6b2-bench-{}", std::process::id()));
+    // 2. Large-dataset matrix (64 KiB .. 64 MiB)
+    let tmp_dir = std::env::temp_dir().join(format!("kivituner-6b3-bench-{}", std::process::id()));
     let _ = fs::remove_dir_all(&tmp_dir);
     fs::create_dir_all(&tmp_dir)?;
 
@@ -80,6 +80,8 @@ pub(crate) fn run_file_and_scale_bench(
         ("1m", 1024 * 1024, 512),
         ("4m", 4 * 1024 * 1024, 1024),
         ("16m", 16 * 1024 * 1024, 2000),
+        ("32m", 32 * 1024 * 1024, 2000),
+        ("64m", 64 * 1024 * 1024, 2000),
     ] {
         let (rom_vec, xdf_xml) = build_synthetic_xdf_with_categories(rom_bytes, map_count);
         let bin_path = tmp_dir.join(format!("synth-{label}.bin"));
@@ -127,6 +129,14 @@ pub(crate) fn run_file_and_scale_bench(
         let _ = sess.undo().map_err(|e| io::Error::other(e.to_string()))?;
         let undo_us = t_u.elapsed().as_micros();
 
+        let t_r = Instant::now();
+        let _ = sess.redo().map_err(|e| io::Error::other(e.to_string()))?;
+        let redo_us = t_r.elapsed().as_micros();
+
+        let t_h = Instant::now();
+        sess.ensure_checksums();
+        let deferred_hash_us = t_h.elapsed().as_micros();
+
         let out_path = tmp_dir.join(format!("synth-{label}-out.bin"));
         let t_save = Instant::now();
         let saved_b = save_shadow_as(sess.shadow(), Some(&canon), &out_path, true)
@@ -135,31 +145,107 @@ pub(crate) fn run_file_and_scale_bench(
 
         let rss_kib = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0);
         println!(
-            "pilot_scale_bench size={label} maps={map_count} bin_load_us={bin_load_us} xdf_parse_us={xdf_parse_us} idx_build_us={idx_build_us} query_us={query_us} hits={hits} edit_us={edit_us} undo_us={undo_us} cow_bytes={cow_bytes} save_as_us={save_as_us} saved_b={saved_b} rss_kib={rss_kib}"
+            "pilot_scale_bench size={label} maps={map_count} bin_load_us={bin_load_us} xdf_parse_us={xdf_parse_us} idx_build_us={idx_build_us} query_us={query_us} hits={hits} edit_us={edit_us} undo_us={undo_us} redo_us={redo_us} deferred_hash_us={deferred_hash_us} cow_bytes={cow_bytes} save_as_us={save_as_us} saved_b={saved_b} rss_kib={rss_kib}"
         );
         let _ = fs::remove_file(&bin_path);
         let _ = fs::remove_file(&out_path);
+        drop(sess);
+        drop(rom_vec);
     }
 
-    // 3. Virtualized Explorer frame cost on 2,000 maps (4 MiB)
-    let (rom4, xml2k) = build_synthetic_xdf_with_categories(4 * 1024 * 1024, 2000);
-    let (defs2k, rep2k) =
-        parse_xdf_bytes_validated(xml2k.as_bytes(), &rom4).map_err(io::Error::other)?;
-    let mut big_app = PilotApp::new();
-    big_app.open_new_document(DocumentSession::from_loaded_bin(
-        "SYNTH-4MiB-2k.bin",
-        None,
-        MemoryMap::new(rom4),
-        defs2k,
-        Some(rep2k),
-        10,
-    ));
-    let t_exp = Instant::now();
-    big_app.set_measured_view(&mut ui, text);
-    let explorer_2k_layout_us = t_exp.elapsed().as_micros();
-    let sem_2k = ui.semantics().count();
+    // 3. Continuous List Map Explorer benchmark (2k, 5k, 10k maps)
+    for map_count in [2000usize, 5000, 10_000] {
+        let (rom_e, xml_e) = build_synthetic_xdf_with_categories(1024 * 1024, map_count);
+        let (defs_e, rep_e) =
+            parse_xdf_bytes_validated(xml_e.as_bytes(), &rom_e).map_err(io::Error::other)?;
+        let mut big_app = PilotApp::new();
+        big_app.bounds = Rect::new(0, 0, 1280, 800);
+        big_app.open_new_document(DocumentSession::from_loaded_bin(
+            format!("SYNTH-{map_count}.bin"),
+            None,
+            MemoryMap::new(rom_e),
+            defs_e,
+            Some(rep_e),
+            10,
+        ));
+        let t_exp = Instant::now();
+        big_app.set_measured_view(&mut ui, text);
+        let layout_us = t_exp.elapsed().as_micros();
+        let sem_nodes = ui.semantics().count();
+        let mounted_rows = ui
+            .semantics()
+            .find(|n| n.role == lutara::Role::List && n.id.scope() == "exp_list")
+            .and_then(|n| n.scroll.map(|s| s.mounted))
+            .unwrap_or(0);
+        let mut step_us = Vec::with_capacity(20);
+        for step in 0..20 {
+            big_app.explorer_scroll_px = step * 400;
+            let ts = Instant::now();
+            big_app.set_measured_view(&mut ui, text);
+            step_us.push(ts.elapsed().as_micros());
+        }
+        step_us.sort_unstable();
+        let scroll_p95_us = step_us[18];
+        println!(
+            "pilot_explorer_list maps={map_count} layout_us={layout_us} mounted_rows={mounted_rows} sem_nodes={sem_nodes} scroll_p95_us={scroll_p95_us}"
+        );
+    }
+
+    // 4. Workspace benchmark (doc switch, split 3D/Wave, detached pop-out, 10x open/close RSS)
+    let mut ws_app = PilotApp::new();
+    ws_app.bounds = Rect::new(0, 0, 1280, 800);
+    let doc1_id = ws_app.session.doc_id;
+    ws_app.load_synthetic_dataset(1024 * 1024, 256, "WS-A.bin");
+    let doc2_id = ws_app.session.doc_id;
+    let t_sw = Instant::now();
+    let _ = ws_app.switch_to_doc(doc1_id);
+    let _ = ws_app.switch_to_doc(doc2_id);
+    let doc_switch_us = t_sw.elapsed().as_micros() / 2;
+
+    ws_app.set_mode(crate::app::WorkspaceMode::Split3D);
+    let t_s3d = Instant::now();
+    ws_app.set_measured_view(&mut ui, text);
+    let _ = render_scene(&ui, text, ws_app.active_theme(), bounds)?;
+    let split_3d_us = t_s3d.elapsed().as_micros();
+
+    ws_app.set_mode(crate::app::WorkspaceMode::SplitWave);
+    let t_swv = Instant::now();
+    ws_app.set_measured_view(&mut ui, text);
+    let _ = render_scene(&ui, text, ws_app.active_theme(), bounds)?;
+    let split_wave_us = t_swv.elapsed().as_micros();
+
+    let t_pop = Instant::now();
+    let mut det_ui = Ui::default();
+    let dv = crate::app::DetachedView::Surface3D;
+    let [dw, dh] = dv.default_size();
+    det_ui.set_measured_view(
+        ws_app.standalone_detached_view(
+            dv,
+            Rect::new(0, 0, dw as i32, dh as i32),
+            crate::app::WindowChromeState::default(),
+        ),
+        text,
+    );
+    let _ = render_scene(
+        &det_ui,
+        text,
+        ws_app.active_theme(),
+        Rect::new(0, 0, dw as i32, dh as i32),
+    )?;
+    let detached_popout_us = t_pop.elapsed().as_micros();
+
+    let rss_before = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+    for _ in 0..10 {
+        ws_app.load_synthetic_dataset(1024 * 1024, 128, "CHURN.bin");
+        let cid = ws_app.session.doc_id;
+        ws_app.close_doc_by_id_immediate(cid);
+    }
+    let rss_after = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+    let open_close_10x_rss_delta_kib = rss_after - rss_before;
     let _ = HashSet::<String>::new();
-    println!("pilot_explorer_2k layout_us={explorer_2k_layout_us} sem_nodes={sem_2k}");
+    println!(
+        "pilot_workspace_bench doc_switch_us={doc_switch_us} split_3d_us={split_3d_us} split_wave_us={split_wave_us} detached_popout_us={detached_popout_us} open_close_10x_rss_delta_kib={open_close_10x_rss_delta_kib}"
+    );
 
     let _ = fs::remove_dir_all(&tmp_dir);
     Ok(())
