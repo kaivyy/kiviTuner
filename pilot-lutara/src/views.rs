@@ -191,7 +191,7 @@ fn empty_workspace(app: &PilotApp, height: u16, k: KiviTokens) -> Column {
                 Row::new("empty_badges")
                     .justify(Justify::Center)
                     .spacing(0, 6)
-                    .card(badge_chip("eb1", "Read-only pilot", k.ok_tint, k.ok))
+                    .card(badge_chip("eb1", "Offline pilot", k.ok_tint, k.ok))
                     .width(Width::Content)
                     .card(badge_chip("eb2", "Offline fixture", k.accent_tint, k.accent))
                     .width(Width::Content)

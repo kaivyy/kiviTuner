@@ -288,21 +288,31 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
         };
         body = body.card(bordered_card(
             "Verified",
-            Column::nested("exp_vw").row(
-                Row::new("exp_ver")
-                    .align(Align::Center)
-                    .spacing(0, 4)
-                    .icon(
-                        Icon::from_source("ev_i", "Verified", icons::shield_check(13)).color(k.ok),
-                    )
-                    .width(Width::Fixed(14))
-                    .label(Label::themed("ev_t", ver_text).text_style(sans_bold(10, k.ok)))
-                    .width(Width::flex(1))
-                    .button(banner_action_btn("reverify_ro", "Re-verify", k))
-                    .width(Width::Content)
-                    .button(banner_action_btn("unload_ro", "Unload", k))
-                    .width(Width::Content),
-            ),
+            Column::nested("exp_vw")
+                .spacing(0, 4)
+                .row(
+                    Row::new("exp_ver")
+                        .align(Align::Center)
+                        .spacing(0, 4)
+                        .icon(
+                            Icon::from_source("ev_i", "Verified", icons::shield_check(13))
+                                .color(k.ok),
+                        )
+                        .width(Width::Fixed(14))
+                        .label(Label::themed("ev_t", ver_text).text_style(sans_bold(10, k.ok)))
+                        .width(Width::flex(1)),
+                )
+                .row(
+                    Row::new("exp_ver_btns")
+                        .align(Align::Center)
+                        .spacing(0, 4)
+                        .label(Label::themed("ev_sp", ""))
+                        .width(Width::flex(1))
+                        .button(banner_action_btn("reverify_ro", "Re-verify", k))
+                        .width(Width::Content)
+                        .button(banner_action_btn("unload_ro", "Unload", k))
+                        .width(Width::Content),
+                ),
             k.ok_tint,
             k.ok.opacity(72),
             6,
@@ -323,9 +333,9 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
         );
         let total_rows = rows.len();
         let header_h = if app.explorer_advanced {
-            172u16
+            196u16
         } else {
-            142u16
+            166u16
         };
         let list_h = height.saturating_sub(header_h).max(120);
         let selected_key = Some(app.selected_map as u64 + 1);
@@ -400,7 +410,9 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
                                     Label::themed("cg_n", format!("{count}"))
                                         .text_style(mono(10, k.muted)),
                                 )
-                                .width(Width::Content),
+                                .width(Width::Content)
+                                .label(Label::themed("cg_pad_r", ""))
+                                .width(Width::Fixed(8)),
                         )
                     }
                     crate::search_index::ExplorerRow::Map(def_idx) => {
@@ -483,7 +495,9 @@ pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
                                     10,
                                     if selected { k.accent } else { k.muted },
                                 )))
-                                .width(Width::Content);
+                                .width(Width::Content)
+                                .label(Label::themed("me_pad_r", ""))
+                                .width(Width::Fixed(8));
 
                         Column::nested("exp_item")
                             .keyed(def_idx as u64 + 1)

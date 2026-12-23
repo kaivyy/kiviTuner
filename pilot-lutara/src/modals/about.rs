@@ -143,7 +143,7 @@ pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             .label(
                                 Label::themed(
                                     "ds",
-                                    "Read-only pilot enforces #![forbid(unsafe_code)] with zero hardware writes.",
+                                    "Offline pilot enforces #![forbid(unsafe_code)] with zero hardware writes.",
                                 )
                                 .text_style(sans(10, k.muted)),
                             )
@@ -247,7 +247,7 @@ pub(super) fn unsaved_changes(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
                     .label(
                         Label::themed(
                             "uc_orig",
-                            "Original stock ROM remains immutable. Disk save and ECU writes are disabled.",
+                            "Original stock ROM remains immutable. Original overwrite and ECU writes are blocked.",
                         )
                         .text_style(sans(10, k.muted)),
                     ),

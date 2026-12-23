@@ -172,7 +172,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         divider: Some(k.border_subtle),
         compact: true,
     };
-    let table_h = height.saturating_sub(204).max(120);
+    let table_h = height.saturating_sub(222).max(120);
     let mut table = HexView::new("rom_hex", "ROM Hex Inspector", source)
         .height(table_h)
         .row_height(20)

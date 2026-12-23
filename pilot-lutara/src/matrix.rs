@@ -256,7 +256,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     source.axis_width = if compact_cols { 68 } else { 78 };
     let inner_w = width.saturating_sub(2).max(200);
     source.cell_width =
-        ((inner_w.saturating_sub(source.axis_width + 16)) / def.cols.max(1) as u16).clamp(44, 78);
+        ((inner_w.saturating_sub(source.axis_width + 16)) / def.cols.max(1) as u16).clamp(56, 80);
     let (min_v, avg_v, max_v) = source.stats();
     let unit = if matches!(app.display_mode, DisplayMode::RawDec | DisplayMode::RawHex) {
         "raw"
