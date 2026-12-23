@@ -9,6 +9,7 @@ use lutara::TextEngine;
 mod app;
 mod document;
 mod document_parse;
+mod file_workflow;
 mod fixture;
 mod hex_tools;
 mod icons;
@@ -18,13 +19,16 @@ mod modals;
 mod panels;
 mod qualify;
 mod qualify_edit;
+mod qualify_files;
 mod scalar;
+mod search_index;
 mod shell;
 mod surface3d;
 mod theme;
 mod views;
 mod waveform;
 mod windows;
+mod xdf_import;
 
 use app::PilotApp;
 
@@ -77,6 +81,15 @@ fn main() -> io::Result<()> {
         })?;
         return qualify_edit::dump_editing_review_ppm(std::path::Path::new(dir));
     }
+    if let Some(pos) = args.iter().position(|a| a == "--dump-file-review") {
+        let dir = args.get(pos + 1).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--dump-file-review requires a directory",
+            )
+        })?;
+        return qualify_files::dump_file_review_ppm(std::path::Path::new(dir));
+    }
 
     let mut pilot = PilotApp::new();
     pilot.document = app::Document::Empty;
@@ -86,5 +99,7 @@ fn main() -> io::Result<()> {
 
 #[cfg(test)]
 mod edit_tests;
+#[cfg(test)]
+mod file_workflow_tests;
 #[cfg(test)]
 mod tests;

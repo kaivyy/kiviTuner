@@ -127,6 +127,7 @@ pub(crate) fn run_editing_bench(
         app.session.undo_status().undo_count,
         app.session.changed_byte_count(),
     );
+    crate::qualify_files::run_file_and_scale_bench(bounds, text, surface)?;
     Ok(())
 }
 
