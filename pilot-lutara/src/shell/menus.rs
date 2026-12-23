@@ -1,7 +1,7 @@
 use lutara::prelude::*;
 use lutara::{ButtonStyle, Card, CardStyle, Column, TextAlign};
 
-use crate::app::{MenuGroup, PilotApp};
+use crate::app::{MenuGroup, PilotApp, WindowControlsStyle};
 use crate::theme::{
     sans, KiviTokens, MENU_HEIGHT, PANEL_TITLE_HEIGHT, ROM_STRIP_HEIGHT, TAB_BAR_HEIGHT,
 };
@@ -11,16 +11,22 @@ pub(super) fn menu_anchor(
     vw: u16,
     explorer_w: u16,
     rail_w: u16,
+    controls_style: WindowControlsStyle,
 ) -> (u16, u16, u16) {
     let mw = 248u16.min(vw.saturating_sub(16));
+    let left_shift = match controls_style {
+        WindowControlsStyle::LeftTrafficLights => 68,
+        WindowControlsStyle::RightWindowsIcons => 0,
+    };
     let x = match group {
-        MenuGroup::File | MenuGroup::Compact => 12,
-        MenuGroup::Edit => 136,
-        MenuGroup::Xdf => 176,
-        MenuGroup::View => 216,
-        MenuGroup::Reverse => 260,
-        MenuGroup::Ecu => 320,
-        MenuGroup::Help => 360,
+        MenuGroup::Compact => 12 + left_shift,
+        MenuGroup::File => 147 + left_shift,
+        MenuGroup::Edit => 182 + left_shift,
+        MenuGroup::Xdf => 218 + left_shift,
+        MenuGroup::View => 257 + left_shift,
+        MenuGroup::Reverse => 300 + left_shift,
+        MenuGroup::Ecu => 358 + left_shift,
+        MenuGroup::Help => 397 + left_shift,
         MenuGroup::OpenRom => vw.saturating_sub(mw + 10),
         MenuGroup::ExplorerFilters => rail_w + explorer_w.saturating_sub(mw.min(explorer_w)),
     };

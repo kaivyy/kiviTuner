@@ -77,6 +77,7 @@ fn main() -> io::Result<()> {
 
     let mut resize_cb = |bounds: lutara::Rect, ui: &mut Ui| {
         let mut a = app.borrow_mut();
+        a.sync_window_state(ui.window_state());
         a.resize(bounds, ui);
         a.set_measured_view(ui, &mut text.borrow_mut());
     };
@@ -86,11 +87,19 @@ fn main() -> io::Result<()> {
         }
     };
     let trace = args.iter().any(|arg| arg == "--trace");
+    let controls_side = match app::WindowControlsStyle::for_target_os() {
+        app::WindowControlsStyle::LeftTrafficLights => lutara::ControlsSide::Left,
+        app::WindowControlsStyle::RightWindowsIcons => lutara::ControlsSide::Right,
+    };
+    let chrome = lutara::WindowChrome::new(theme::MENU_HEIGHT)
+        .resize_border(6)
+        .controls_side(controls_side);
     run_cpu_windows(
         vec![CpuWindow {
             id: 1,
             title: "kiviTuner",
             size: [WINDOW_WIDTH, WINDOW_HEIGHT],
+            decorations: lutara::WindowDecorations::Custom(chrome),
             ui,
             open: true,
             resize: &mut resize_cb,

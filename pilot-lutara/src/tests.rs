@@ -632,3 +632,123 @@ fn interactive_3d_orbit_pan_wheel_pick_hud_and_split_resize_work() {
     ));
     assert_eq!(app.waveform.zoom, z_w0 + 1);
 }
+
+#[test]
+fn os_adaptive_window_controls_enqueue_actions_and_reflect_window_state() {
+    use crate::app::{MenuGroup, WindowControlsStyle};
+
+    let mut text = build_text_engine().expect("load font");
+    let mut ui = Ui::default();
+
+    // 1. LeftTrafficLights (macOS & Linux): positioned at left, emits Close/Minimize/ToggleMaximize
+    let mut app = PilotApp::new();
+    app.controls_style = WindowControlsStyle::LeftTrafficLights;
+    app.window_state = lutara::WindowState {
+        focused: true,
+        maximized: false,
+        fullscreen: false,
+    };
+    app.set_measured_view(&mut ui, &mut text);
+    let close_rect = ui
+        .semantics()
+        .find(|n| n.id.scope() == "win_controls" && n.id.key() == "close")
+        .expect("traffic light close")
+        .bounds;
+    assert!(
+        close_rect.edges()[0] < 40,
+        "traffic light close should sit at far left, got {:?}",
+        close_rect.edges()
+    );
+
+    let close_id = ui
+        .semantics()
+        .find(|n| n.id.scope() == "win_controls" && n.id.key() == "close")
+        .unwrap()
+        .id;
+    assert!(app.activate(close_id, &mut ui));
+    assert_eq!(ui.take_window_action(), Some(lutara::WindowAction::Close));
+
+    let min_id = ui
+        .semantics()
+        .find(|n| n.id.scope() == "win_controls" && n.id.key() == "minimize")
+        .unwrap()
+        .id;
+    assert!(app.activate(min_id, &mut ui));
+    assert_eq!(
+        ui.take_window_action(),
+        Some(lutara::WindowAction::Minimize)
+    );
+
+    let max_id = ui
+        .semantics()
+        .find(|n| n.id.scope() == "win_controls" && n.id.key() == "maximize")
+        .unwrap()
+        .id;
+    assert!(app.activate(max_id, &mut ui));
+    assert_eq!(
+        ui.take_window_action(),
+        Some(lutara::WindowAction::ToggleMaximize)
+    );
+
+    // 2. Focused vs unfocused traffic-light pixels differ
+    let focused_scene =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("focused scene");
+    let mut focused_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("focused surf");
+    focused_surf.render(&focused_scene);
+
+    app.window_state.focused = false;
+    app.set_measured_view(&mut ui, &mut text);
+    let unfocused_scene =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("unfocused scene");
+    let mut unfocused_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("unfocused surf");
+    unfocused_surf.render(&unfocused_scene);
+    assert_ne!(focused_surf.rgba(), unfocused_surf.rgba());
+
+    // 3. RightWindowsIcons (Windows): positioned at right, normal vs maximized icon differs
+    app.controls_style = WindowControlsStyle::RightWindowsIcons;
+    app.window_state = lutara::WindowState {
+        focused: true,
+        maximized: false,
+        fullscreen: false,
+    };
+    app.set_measured_view(&mut ui, &mut text);
+    let win_close_rect = ui
+        .semantics()
+        .find(|n| n.id.scope() == "win_controls" && n.id.key() == "close")
+        .expect("windows close")
+        .bounds;
+    assert!(
+        win_close_rect.edges()[0] > (WINDOW_WIDTH as i32) - 80,
+        "Windows close button should sit at far right, got {:?}",
+        win_close_rect.edges()
+    );
+    let normal_scene =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("normal win scene");
+    let mut normal_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("normal surf");
+    normal_surf.render(&normal_scene);
+
+    app.window_state.maximized = true;
+    app.set_measured_view(&mut ui, &mut text);
+    let max_scene =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("maximized win scene");
+    let mut max_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("max surf");
+    max_surf.render(&max_scene);
+    assert_ne!(normal_surf.rgba(), max_surf.rgba());
+
+    // 4. menu_anchor shifts right for LeftTrafficLights vs RightWindowsIcons
+    let (lx, _, _) = crate::shell::menu_anchor_for_test(
+        MenuGroup::File,
+        WINDOW_WIDTH as u16,
+        264,
+        44,
+        WindowControlsStyle::LeftTrafficLights,
+    );
+    let (rx, _, _) = crate::shell::menu_anchor_for_test(
+        MenuGroup::File,
+        WINDOW_WIDTH as u16,
+        264,
+        44,
+        WindowControlsStyle::RightWindowsIcons,
+    );
+    assert_eq!(lx, rx + 68);
+}

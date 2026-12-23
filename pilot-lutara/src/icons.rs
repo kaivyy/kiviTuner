@@ -149,3 +149,6 @@ icon_fn!(
     mouse_pointer,
     "M3 3l7.07 16.97 2.51-7.39 7.39-2.51L3 3z M13 13l6 6"
 );
+icon_fn!(win_minimize, "M5 12h14");
+icon_fn!(win_maximize, "M5 5h14v14H5z");
+icon_fn!(win_restore, "M5 9h10v10H5z M9 9V5h10v10h-4");

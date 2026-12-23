@@ -47,6 +47,8 @@ pub struct PilotApp {
     pub hex_tools: HexTools,
     pub waveform: Waveform,
     pub dark_mode: bool,
+    pub controls_style: WindowControlsStyle,
+    pub window_state: lutara::WindowState,
     pub bounds: Rect,
     pub explorer_open: bool,
     pub right_dock: RightDock,
@@ -124,6 +126,8 @@ impl PilotApp {
             hex_tools: HexTools::default(),
             waveform: Waveform::default(),
             dark_mode: true,
+            controls_style: WindowControlsStyle::for_target_os(),
+            window_state: lutara::WindowState::default(),
             bounds: Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32),
             explorer_open: true,
             right_dock: RightDock::None,
@@ -192,6 +196,10 @@ impl PilotApp {
 
     pub fn set_measured_view(&self, ui: &mut Ui, text: &mut lutara::TextEngine) {
         ui.set_measured_view(shell::view(self), text);
+    }
+
+    pub fn sync_window_state(&mut self, state: lutara::WindowState) {
+        self.window_state = state;
     }
 
     pub fn resize(&mut self, bounds: Rect, ui: &mut Ui) {

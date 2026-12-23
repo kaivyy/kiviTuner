@@ -11,6 +11,18 @@ use crate::theme::{
 mod chrome;
 mod explorer;
 mod menus;
+mod window_controls;
+
+#[cfg(test)]
+pub(crate) fn menu_anchor_for_test(
+    group: crate::app::MenuGroup,
+    vw: u16,
+    explorer_w: u16,
+    rail_w: u16,
+    controls_style: crate::app::WindowControlsStyle,
+) -> (u16, u16, u16) {
+    menus::menu_anchor(group, vw, explorer_w, rail_w, controls_style)
+}
 
 pub(super) fn chrome_row(
     scope: &'static str,
@@ -148,7 +160,7 @@ pub fn view(app: &PilotApp) -> Column {
     }
 
     if let Some(group) = app.open_menu {
-        let (mx, my, mw) = menus::menu_anchor(group, vw, explorer_w, rail_w);
+        let (mx, my, mw) = menus::menu_anchor(group, vw, explorer_w, rail_w, app.controls_style);
         let flyout = menus::build_flyout(app, group, k);
         let positioned = Column::nested("flyout_layer")
             .height(vh)

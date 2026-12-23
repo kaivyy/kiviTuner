@@ -552,3 +552,24 @@ pub enum DragTarget {
         plot_w: i32,
     },
 }
+
+/// OS-adaptive frameless window controls placement and styling.
+/// macOS and Linux use left-aligned Tahoe traffic lights; Windows uses right-aligned vector icons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowControlsStyle {
+    LeftTrafficLights,
+    RightWindowsIcons,
+}
+
+impl WindowControlsStyle {
+    pub const fn for_target_os() -> Self {
+        #[cfg(target_os = "windows")]
+        {
+            Self::RightWindowsIcons
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            Self::LeftTrafficLights
+        }
+    }
+}

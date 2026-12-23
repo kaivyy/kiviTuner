@@ -53,6 +53,15 @@ impl PilotApp {
                 self.active_modal = None;
                 true
             }
+            "win_controls" => {
+                match key {
+                    "close" => ui.request_window_action(lutara::WindowAction::Close),
+                    "minimize" => ui.request_window_action(lutara::WindowAction::Minimize),
+                    "maximize" => ui.request_window_action(lutara::WindowAction::ToggleMaximize),
+                    _ => return false,
+                }
+                true
+            }
             "menu_triggers" => {
                 if let Some(group) = MenuGroup::from_key(key) {
                     self.open_menu = if self.open_menu == Some(group) {

@@ -1,7 +1,7 @@
 use lutara::prelude::*;
 use lutara::{ButtonStyle, Card, CardStyle, Column, Custom, Icon, Image, Label, Row, Width};
 
-use crate::app::{MenuGroup, PilotApp, PilotTab, WorkspaceMode};
+use crate::app::{MenuGroup, PilotApp, PilotTab, WindowControlsStyle, WorkspaceMode};
 use crate::icons;
 use crate::theme::{
     badge_chip, menu_trigger_btn, mono, panel, pill_btn, sans, sans_bold, segmented_btn,
@@ -11,11 +11,14 @@ use crate::theme::{
 use crate::views;
 
 use super::chrome_row;
+use super::window_controls::window_controls;
 
 pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
-    let mut row = Row::new("menu_triggers")
-        .align(Align::Center)
-        .spacing(0, 6)
+    let mut row = Row::new("menu_triggers").align(Align::Center).spacing(0, 6);
+    if app.controls_style == WindowControlsStyle::LeftTrafficLights {
+        row = row.row(window_controls(app, k)).width(Width::Fixed(62));
+    }
+    row = row
         .image(Image::new("brand_mark", "kiviTuner", app.logo_16.clone()))
         .width(Width::Fixed(18))
         .label(Label::themed("brand_name", "kiviTuner").text_style(sans_bold(12, k.ink)))
@@ -105,15 +108,18 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .width(Width::Content)
     };
 
+    let mut final_row = row.row(pills).width(Width::Content);
+    if app.controls_style == WindowControlsStyle::RightWindowsIcons {
+        final_row = final_row
+            .separator(Separator::new("wc_sep"))
+            .width(Width::Fixed(1))
+            .row(window_controls(app, k))
+            .width(Width::Fixed(88));
+    }
+
     panel(
         "Menu bar",
-        chrome_row(
-            "mb_col",
-            MENU_HEIGHT,
-            vw,
-            CHROME_INSET,
-            row.row(pills).width(Width::Content),
-        ),
+        chrome_row("mb_col", MENU_HEIGHT, vw, CHROME_INSET, final_row),
         k.surface,
         0,
     )
