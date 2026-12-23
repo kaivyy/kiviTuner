@@ -14,7 +14,7 @@ Full application UI audit, live Chromium React `v0.1.16` geometry extraction, an
 
 - Complete chrome & workspace: `32px` menubar, `38px` ROM strip, `40px` tab bar (inline close/pin/split + `Ctrl+K`), `44px` Activity Rail / `46px` mobile nav (`<768px`), `264px` Map Explorer (`Simple`/`Adv`, search, filters), `40px` viewbar (`2D Table`, `Split 3D`, `Split Wave`, `Waveform`, `Full 3D`, `Memory Map`), exclusive `Inspector` and `Map Scanner` right docks, and `26px` status bar.
 - `14` floating `Stack` modals (Command Palette, 10-tab Engineering Toolkit, BIN Diff, 6-tab Workbench, Telemetry Replay with arc gauge, locked read-only Flash, Map Properties, Multi-ROM Compare, Shortcuts, EN/ID Guide, About, Smart Open, Export Checksum Guard, Session Safety Scope).
-- Assets & design system: `assets/kivi-mark-16.rgba`, `15` cached SVG stroke icons, Liberation Sans/Mono Regular/Bold, WCAG AA contrast verified by unit tests in both Carbon Dark and Lab Light.
+- Assets & design system: `assets/kivi-mark-16.rgba`, `23` cached SVG stroke icons, bundled OFL-1.1 static **Google Sans** Regular/Bold + **JetBrains Mono** Regular/Bold (`assets/fonts/`, `353 KiB` total, notices in [OFL-NOTICES.txt](assets/fonts/OFL-NOTICES.txt)), WCAG AA contrast verified by unit tests in both Carbon Dark and Lab Light.
 - See [UI_AUDIT_INVENTORY.md](docs/UI_AUDIT_INVENTORY.md), [VISUAL_SPEC.md](docs/VISUAL_SPEC.md), [phase-6b-0c-full-ui-audit-qualification.md](docs/reports/phase-6b-0c-full-ui-audit-qualification.md), and [phase-6b-0c-task-record.md](docs/reports/phase-6b-0c-task-record.md).
 - Review captures: run `--dump-review <new-dir>` to generate all `32` lossless scenes across Dark/Light, `4` viewports, and `1.0x/1.25x/1.5x/2.0x` HiDPI scales.
 

@@ -68,14 +68,19 @@ independent from the theme. Liberation Sans remains the native test font.
 
 ## Phase 6B-0C full design tokens & font stack
 
-The pilot now loads Liberation Sans Regular/Bold and Liberation Mono
-Regular/Bold (`TextEngine::load_font`) with exact measured geometry from
-[VISUAL_SPEC.md](VISUAL_SPEC.md): `32px` menubar, `38px` ROM strip, `40px`
-tab bar, `40px` viewbar, `26px` status bar, `44px` activity rail, `46px`
-mobile bottom nav (`<768px`), `264px` Map Explorer, and `280px` Inspector /
-Map Scanner right dock. Active tab pills and selected Explorer items use
-`ButtonVariant::Ghost` with explicit high-contrast foreground tokens so both
-Carbon Dark and Lab Light maintain WCAG AA (`>= 4.5:1`) contrast verified in
-`src/tests.rs`. `assets/kivi-mark-16.rgba` (`1024 B`) supplies the `16x16`
-menubar brand mark. `src/icons.rs` caches `15` crisp `24x24` SVG stroke
-icons via `OnceLock`.
+The pilot embeds static OFL-1.1 fonts matching kiviTuner Tauri directly in
+`assets/fonts/` (`include_bytes!` + `TextEngine::load_font`, zero system
+`/usr/share/fonts` dependency, runtime override via `KIVITUNER_PILOT_FONT`):
+- **Google Sans** (`GoogleSans-Regular.ttf` `68,640 B`, `GoogleSans-Bold.ttf` `68,688 B`), instantiated from `@fontsource-variable/google-sans` (`wght=400/700`).
+- **JetBrains Mono** (`JetBrainsMono-Regular.ttf` `106,676 B`, `JetBrainsMono-Bold.ttf` `109,396 B`), subsetted from `fonts-jetbrains-mono` `2.304+ds-5`.
+- License provenance is recorded in [`assets/fonts/OFL-NOTICES.txt`](../assets/fonts/OFL-NOTICES.txt).
+
+Measured geometry follows [VISUAL_SPEC.md](VISUAL_SPEC.md): `32px` menubar,
+`38px` ROM strip, `40px` tab bar, `40px` viewbar, `26px` status bar, `44px`
+activity rail, `46px` mobile bottom nav (`<768px`), `264px` Map Explorer, and
+`280px` Inspector / Map Scanner right dock. Active tab pills and selected
+Explorer items use `ButtonVariant::Ghost` with explicit high-contrast
+foreground tokens so both Carbon Dark and Lab Light maintain WCAG AA
+(`>= 4.5:1`) contrast verified in `src/tests.rs`. `assets/kivi-mark-16.rgba`
+(`1024 B`) supplies the `16x16` menubar brand mark. `src/icons.rs` caches `23`
+`24x24` SVG stroke icons via `OnceLock`.

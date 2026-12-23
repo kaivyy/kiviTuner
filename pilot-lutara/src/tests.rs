@@ -369,3 +369,61 @@ fn incremental_noop_and_cpu_oracle_parity_hold() {
     assert_eq!(stats.mode, RedrawMode::Unchanged);
     assert_eq!(fnv1a_64(full.rgba()), fnv1a_64(inc.rgba()));
 }
+
+#[test]
+fn bundled_google_sans_and_jetbrains_mono_load_with_distinct_bold_weights() {
+    let mut text = build_text_engine().expect("load bundled fonts");
+    let families = text.loaded_families();
+    assert!(
+        families.iter().any(|f| f == crate::theme::FONT_SANS),
+        "missing bundled sans family {} in {families:?}",
+        crate::theme::FONT_SANS
+    );
+    assert!(
+        families.iter().any(|f| f == crate::theme::FONT_MONO),
+        "missing bundled mono family {} in {families:?}",
+        crate::theme::FONT_MONO
+    );
+
+    let sample = "Main Fuel Injection 8×12 · 0x0400";
+    let bounds = Rect::new(0, 0, 360, 40);
+    let mut render_hash = |style| -> u64 {
+        let mut scene = lutara::Scene::default();
+        scene.rect(bounds, bounds, KiviTokens::DARK.bg);
+        text.append_text(&mut scene, sample, style, bounds, bounds)
+            .expect("append text");
+        let mut surf = CpuSurface::new(360, 40).expect("surf");
+        surf.render(&scene);
+        fnv1a_64(surf.rgba())
+    };
+    let blank_hash = {
+        let mut scene = lutara::Scene::default();
+        scene.rect(bounds, bounds, KiviTokens::DARK.bg);
+        let mut surf = CpuSurface::new(360, 40).expect("surf");
+        surf.render(&scene);
+        fnv1a_64(surf.rgba())
+    };
+
+    let sans_reg = render_hash(crate::theme::sans(13, KiviTokens::DARK.ink));
+    let sans_bld = render_hash(crate::theme::sans_bold(13, KiviTokens::DARK.ink));
+    let mono_reg = render_hash(crate::theme::mono(12, KiviTokens::DARK.ink));
+    let mono_bld = render_hash(crate::theme::mono_bold(12, KiviTokens::DARK.ink));
+
+    assert_ne!(sans_reg, blank_hash, "Google Sans Regular rendered blank");
+    assert_ne!(
+        mono_reg, blank_hash,
+        "JetBrains Mono Regular rendered blank"
+    );
+    assert_ne!(
+        sans_reg, sans_bld,
+        "Google Sans Regular and Bold produced identical pixels"
+    );
+    assert_ne!(
+        mono_reg, mono_bld,
+        "JetBrains Mono Regular and Bold produced identical pixels"
+    );
+    assert_ne!(
+        sans_reg, mono_reg,
+        "Google Sans and JetBrains Mono produced identical pixels"
+    );
+}

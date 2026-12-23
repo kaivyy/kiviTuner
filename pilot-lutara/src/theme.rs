@@ -18,8 +18,8 @@ pub const TAB_INSET: u16 = 8;
 pub const WORKSPACE_INSET: u8 = 10;
 pub const WORKBENCH_GAP: u16 = 1;
 
-pub const FONT_SANS: &str = "Liberation Sans";
-pub const FONT_MONO: &str = "Liberation Mono";
+pub const FONT_SANS: &str = "Google Sans";
+pub const FONT_MONO: &str = "JetBrains Mono";
 
 pub const fn rgb(hex: u32) -> Color {
     Color::rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)

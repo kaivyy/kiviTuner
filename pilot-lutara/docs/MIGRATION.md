@@ -14,8 +14,8 @@ Expands `pilot-lutara/` to complete read-only native UI coverage matching the fo
 - [Phase 6B-0C qualification (Indonesian)](reports/phase-6b-0c-full-ui-audit-qualification.md)
 - [Phase 6B-0C task record](reports/phase-6b-0c-task-record.md)
 - Isolated generic Lutara ergonomics branch (not merged/published): `feat/phase6b0c-ui-ergonomics` (`ae32c27`) adding `HexStyle::font_family`, `GridStyle::font_family`, `Overlay::hide_chevron`, and `Overlay::min_width` (`110/110` `lutara-ui` tests pass).
-- Verified release 3-run medians (modularization, borderless Tauri polish, Map Explorer & scrim fix): `7,531,472 B` stripped, `15,664 KiB` `VmRSS`, `13,566 KiB` `Pss`, `14,498 us` first frame, `6,224 us` `inc_tab_us`, `0` idle redraws on Xvfb `1.0x` and `1.25x` (`16/16` pilot tests incl. menubar scrim pixel-equality + top/center click tests, `54/54` domain tests, `37` `.rs` modules all `< 1,000` lines, docs organized under `docs/` and `docs/reports/`).
-- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14,298,541 B`, SHA-256 `d07d52149c853295af4c5c1781f947b5f20fea12237322ecba2fd0c5bedfc7f6`, `81` files incl. `sheet-01`..`sheet-06`, untracked).
+- Verified release 3-run medians (bundled `Google Sans` + `JetBrains Mono` OFL-1.1 fonts, modularization, borderless Tauri polish, Map Explorer & scrim fix): `7,883,728 B` stripped (`+352 KiB` embedded fonts), `15,004 KiB` `VmRSS` (`-660 KiB` vs Liberation system load), `12,864 KiB` `Pss`, `13,783 us` first frame, `7,125 us` `inc_tab_us`, `0` idle redraws on Xvfb `1.0x` and `1.25x` (`17/17` pilot tests incl. bundled font weight pixel-hash test & menubar scrim checks, `54/54` domain tests, `37` `.rs` modules all `< 1,000` lines, docs organized under `docs/` and `docs/reports/`).
+- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14,906,588 B`, SHA-256 `b742d89fb5c22f6f46bab41fda46fce3eaabcfdaa13e3c941edc1d44fb49b823`, `81` files incl. `sheet-01`..`sheet-06`, untracked).
 - Pending owner visual acceptance before Phase 6B-1.
 
 ## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish

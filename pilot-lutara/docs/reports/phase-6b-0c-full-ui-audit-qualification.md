@@ -105,3 +105,14 @@ Data mentah `bench-after-{1,2,3}.txt`:
   - First frame: `14.498 us`; `inc_tab_us`: `6.224 us`; `VmRSS`: `15.664 KiB`; `VmHWM`: `16.688 KiB`; `Pss`: `13.566 KiB`.
   - Xvfb `--trace`: `1.0x` (`1280x800`) `render_us=3019`, `convert_us=3278`, `present_us=6`, `0` idle redraw; `1.25x` (`1600x1000`) `render_us=5088`, `convert_us=5175`, `present_us=6`, `0` idle redraw.
   - Paket ulasan terbaru: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14.298.541 B`, SHA-256 `d07d52149c853295af4c5c1781f947b5f20fea12237322ecba2fd0c5bedfc7f6`, `81` berkas, `unzip -t` OK).
+
+## 7. Penyelarasan Font Google Sans & JetBrains Mono (OFL-1.1)
+
+- **Aset ter-bundle (`pilot-lutara/assets/fonts/`):** `GoogleSans-Regular.ttf` (`68.640 B`), `GoogleSans-Bold.ttf` (`68.688 B`), `JetBrainsMono-Regular.ttf` (`106.676 B`), `JetBrainsMono-Bold.ttf` (`109.396 B`), dan [OFL-NOTICES.txt](../../assets/fonts/OFL-NOTICES.txt). Total ~`353 KiB`, tertanam lewat `include_bytes!` tanpa ketergantungan `/usr/share/fonts/...` di Linux (override runtime `KIVITUNER_PILOT_FONT` tetap tersedia).
+- **Integrasi & tes:** `FONT_SANS = "Google Sans"` dan `FONT_MONO = "JetBrains Mono"` di `src/theme.rs`; tes `bundled_google_sans_and_jetbrains_mono_load_with_distinct_bold_weights` memastikan kedua famili dimuat dan bobot Regular vs Bold menghasilkan hash piksel berbeda.
+- **Verifikasi terbaru (median 3 run release):**
+  - `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`: PASS (`17/17` pilot, `54/54` domain, `0` peringatan Clippy/rustfmt).
+  - Biner stripped: `7.883.728 B` (`+352 KiB` untuk 4 TTF tertanam).
+  - First frame: `13.783 us`; `inc_tab_us`: `7.125 us`; `VmRSS`: `15.004 KiB` (`-660 KiB` dibanding pemuatan Liberation sistem); `VmHWM`: `16.352 KiB`; `Pss`: `12.864 KiB`.
+  - Xvfb `--trace`: `1.0x` `render_us=2964`, `convert_us=3258`, `present_us=6`, `0` idle redraw; `1.25x` `render_us=5511`, `convert_us=5422`, `present_us=7`, `0` idle redraw.
+  - Paket ulasan terbaru: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14.906.588 B`, SHA-256 `b742d89fb5c22f6f46bab41fda46fce3eaabcfdaa13e3c941edc1d44fb49b823`, `81` berkas, `unzip -t` OK).

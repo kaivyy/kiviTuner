@@ -25,30 +25,20 @@ mod waveform;
 use app::{PilotApp, WINDOW_HEIGHT, WINDOW_WIDTH};
 use views::render_scene;
 
-const DEFAULT_SANS_REGULAR: &str =
-    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf";
-const DEFAULT_SANS_BOLD: &str = "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf";
-const DEFAULT_MONO_REGULAR: &str =
-    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf";
-const DEFAULT_MONO_BOLD: &str = "/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf";
-
-fn load_font() -> io::Result<Vec<u8>> {
-    if let Some(custom) = std::env::var_os("KIVITUNER_PILOT_FONT") {
-        return fs::read(PathBuf::from(custom));
-    }
-    fs::read(DEFAULT_SANS_REGULAR)
-}
+const GOOGLE_SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/GoogleSans-Regular.ttf");
+const GOOGLE_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/GoogleSans-Bold.ttf");
+const JETBRAINS_MONO_REGULAR: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+const JETBRAINS_MONO_BOLD: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf");
 
 pub(crate) fn build_text_engine() -> io::Result<TextEngine> {
-    let font_bytes = load_font()?;
-    let mut engine = TextEngine::new(&font_bytes, theme::FONT_SANS)?;
-    if std::env::var_os("KIVITUNER_PILOT_FONT").is_none() {
-        for extra in [DEFAULT_SANS_BOLD, DEFAULT_MONO_REGULAR, DEFAULT_MONO_BOLD] {
-            if let Ok(bytes) = fs::read(extra) {
-                let _ = engine.load_font(&bytes);
-            }
-        }
+    if let Some(custom) = std::env::var_os("KIVITUNER_PILOT_FONT") {
+        let font_bytes = fs::read(PathBuf::from(custom))?;
+        return TextEngine::new(&font_bytes, theme::FONT_SANS);
     }
+    let mut engine = TextEngine::new(GOOGLE_SANS_REGULAR, theme::FONT_SANS)?;
+    engine.load_font(GOOGLE_SANS_BOLD)?;
+    engine.load_font(JETBRAINS_MONO_REGULAR)?;
+    engine.load_font(JETBRAINS_MONO_BOLD)?;
     Ok(engine)
 }
 

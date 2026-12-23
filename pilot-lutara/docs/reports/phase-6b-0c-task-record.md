@@ -27,3 +27,11 @@
     - Companion `/root/lutara` `dev` commit `cc90346` split all `12` oversized `.rs` files (`> 1,500` lines) below `1,500` lines (`0` files `> 1,500` lines remaining; largest `platform.rs` at `1,375`).
     - Verified `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6` PASS (`16/16` pilot, `54/54` domain, `0` clippy/`fmt` warnings), `7,531,472 B` stripped, `14,498 us` first frame, `6,224 us` `inc_tab_us`, `15,664 KiB` `VmRSS`, `16,688 KiB` `VmHWM`, `13,566 KiB` `Pss`, Xvfb `1.0x`/`1.25x` `0` idle redraws.
     - Re-captured `40` PNGs, rebuilt `sheet-01`..`sheet-06` and visually verified via `read_file`, rebuilt review ZIP (`14,298,541 B`, SHA-256 `d07d52149c853295af4c5c1781f947b5f20fea12237322ecba2fd0c5bedfc7f6`, `81` files, `unzip -t` OK).
+11. **Bundled Google Sans + JetBrains Mono (OFL-1.1) typography parity:**
+    - Instantiated static `GoogleSans-Regular.ttf` (`68,640 B`, wght=400) and `GoogleSans-Bold.ttf` (`68,688 B`, wght=700) from `@fontsource-variable/google-sans`.
+    - Subsetted `JetBrainsMono-Regular.ttf` (`106,676 B`, wght=400) and `JetBrainsMono-Bold.ttf` (`109,396 B`, wght=700) from `fonts-jetbrains-mono` `2.304+ds-5`.
+    - Recorded OFL-1.1 provenance in `pilot-lutara/assets/fonts/OFL-NOTICES.txt`.
+    - Replaced `/usr/share/fonts/truetype/liberation/` paths in `src/main.rs` with `include_bytes!` (retaining `KIVITUNER_PILOT_FONT` override) and updated `FONT_SANS`/`FONT_MONO` in `src/theme.rs`.
+    - Added `bundled_google_sans_and_jetbrains_mono_load_with_distinct_bold_weights` test verifying both families and distinct Regular/Bold pixel hashes.
+    - Verified `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6` PASS (`17/17` pilot, `54/54` domain, `0` Clippy/`fmt` warnings), `7,883,728 B` stripped, `13,783 us` first frame, `7,125 us` `inc_tab_us`, `15,004 KiB` `VmRSS`, `16,352 KiB` `VmHWM`, `12,864 KiB` `Pss`, Xvfb `1.0x`/`1.25x` `0` idle redraws.
+    - Re-captured `40` PNGs, rebuilt `sheet-01`..`sheet-06` and visually verified via `read_file`, rebuilt review ZIP (`14,906,588 B`, SHA-256 `b742d89fb5c22f6f46bab41fda46fce3eaabcfdaa13e3c941edc1d44fb49b823`, `81` files, `unzip -t` OK).
