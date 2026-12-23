@@ -4,8 +4,8 @@ use crate::app::{PilotApp, RightDock};
 use crate::modals;
 use crate::panels;
 use crate::theme::{
-    EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, MOBILE_NAV_HEIGHT, RAIL_WIDTH, ROM_STRIP_HEIGHT,
-    STATUS_HEIGHT, TAB_BAR_HEIGHT, WORKBENCH_GAP,
+    MENU_HEIGHT, MOBILE_NAV_HEIGHT, RAIL_WIDTH, ROM_STRIP_HEIGHT, STATUS_HEIGHT, TAB_BAR_HEIGHT,
+    WORKBENCH_GAP,
 };
 
 mod chrome;
@@ -59,12 +59,12 @@ pub fn view(app: &PilotApp) -> Column {
     }
 
     let explorer_w = if !compact && app.explorer_open {
-        EXPLORER_WIDTH
+        app.explorer_width.clamp(200, 420)
     } else {
         0
     };
     let right_w = if !compact && app.right_dock != RightDock::None {
-        INSPECTOR_WIDTH
+        app.inspector_width.clamp(240, 420)
     } else {
         0
     };

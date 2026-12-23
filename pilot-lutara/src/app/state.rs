@@ -639,6 +639,56 @@ pub enum DragTarget {
         start_offset: usize,
         plot_w: i32,
     },
+    ExplorerEdge,
+    InspectorEdge,
+}
+
+/// Three detached native workspace pop-out views mapped to OS `CpuWindow` IDs `14..=16`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DetachedView {
+    Map2D,
+    Waveform,
+    Surface3D,
+}
+
+pub const DETACHED_VIEWS: [DetachedView; 3] = [
+    DetachedView::Map2D,
+    DetachedView::Waveform,
+    DetachedView::Surface3D,
+];
+
+impl DetachedView {
+    pub const fn window_id(self) -> u64 {
+        match self {
+            Self::Map2D => 14,
+            Self::Waveform => 15,
+            Self::Surface3D => 16,
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Map2D => "kiviTuner - Calibration Map (Detached)",
+            Self::Waveform => "kiviTuner - 2D Waveform (Detached)",
+            Self::Surface3D => "kiviTuner - 3D Surface (Detached)",
+        }
+    }
+
+    pub const fn default_size(self) -> [u32; 2] {
+        match self {
+            Self::Map2D => [860, 560],
+            Self::Waveform => [920, 480],
+            Self::Surface3D => [840, 580],
+        }
+    }
+
+    pub fn for_workspace_mode(mode: WorkspaceMode) -> Self {
+        match mode {
+            WorkspaceMode::Full3D | WorkspaceMode::Split3D => Self::Surface3D,
+            WorkspaceMode::FullWaveform | WorkspaceMode::SplitWave => Self::Waveform,
+            WorkspaceMode::Table2D | WorkspaceMode::MemoryMap => Self::Map2D,
+        }
+    }
 }
 
 /// Selects whether BIN Diff inspects current user session edits or the
@@ -655,6 +705,8 @@ pub enum DiffSourceMode {
 pub enum PendingDocumentAction {
     LoadDocument(Document),
     ResetSession,
+    CloseDoc(u64),
+    CloseOtherDocs,
     CloseMainWindow,
 }
 

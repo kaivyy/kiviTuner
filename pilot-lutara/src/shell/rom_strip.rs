@@ -60,7 +60,25 @@ pub(super) fn rom_strip(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
                                     ..ButtonStyle::default()
                                 }),
                         )
-                        .width(Width::Content),
+                        .width(Width::Content)
+                        .button(
+                            Button::themed("close_rom_id", "")
+                                .accessible_name("Close ROM tab")
+                                .icon_source(icons::x_mark(10))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Compact)
+                                .style(ButtonStyle {
+                                    fill: Some(if doc.active { k.surface } else { k.bg }),
+                                    foreground: Some(k.muted),
+                                    hover_fill: Some(k.elevated),
+                                    hover_foreground: Some(k.ink),
+                                    border_width: Some(0),
+                                    radius: Some(3),
+                                    padding: Some((2, 2)),
+                                    ..ButtonStyle::default()
+                                }),
+                        )
+                        .width(Width::Fixed(16)),
                 )
                 .width(Width::Content)
                 .label(

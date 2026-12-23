@@ -31,6 +31,9 @@ mod theme;
 mod views;
 mod waveform;
 mod windows;
+mod workspace_persist;
+#[cfg(test)]
+mod workspace_tests;
 mod xdf_import;
 
 use app::PilotApp;

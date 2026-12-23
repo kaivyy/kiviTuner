@@ -21,8 +21,6 @@ use kivi_defs::model::MapDef;
 
 /// Chunk size used for bounded streaming reads and safe temporary writes (256 KiB).
 pub const IO_CHUNK_BYTES: usize = 256 * 1024;
-/// Maximum recent file paths retained in memory.
-pub const MAX_RECENT_FILES: usize = 12;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 

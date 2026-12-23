@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use lutara::{run_cpu_windows, CpuWindow, Rect, TextEngine, Ui, WindowAction, WindowRequest};
 
-use crate::app::{PilotApp, WindowChromeState, TOOL_WINDOW_KINDS, WINDOW_HEIGHT, WINDOW_WIDTH};
+use crate::app::{
+    PilotApp, WindowChromeState, DETACHED_VIEWS, TOOL_WINDOW_KINDS, WINDOW_HEIGHT, WINDOW_WIDTH,
+};
 use crate::views::render_scene;
 
 type ResizeCb = Box<dyn FnMut(Rect, &mut Ui)>;
@@ -88,7 +90,32 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         tool_states.push(slot);
     }
 
-    let mut windows = Vec::with_capacity(1 + TOOL_WINDOW_KINDS.len());
+    // 3 detached workspace pop-out views (ids 14..=16) sharing the single PilotApp
+    // and authoritative DocumentSession (zero duplicated ROM buffers).
+    let mut det_states = Vec::with_capacity(DETACHED_VIEWS.len());
+    let mut det_resizes: Vec<ResizeCb> = Vec::with_capacity(DETACHED_VIEWS.len());
+    for &dv in &DETACHED_VIEWS {
+        let [w, h] = dv.default_size();
+        let slot = Rc::new(RefCell::new((
+            Rect::new(0, 0, w as i32, h as i32),
+            WindowChromeState::default(),
+        )));
+        let slot_r = Rc::clone(&slot);
+        let app_r = Rc::clone(&app);
+        let text_r = Rc::clone(&text);
+        det_resizes.push(Box::new(move |bounds: Rect, ui: &mut Ui| {
+            let ws = WindowChromeState::default();
+            *slot_r.borrow_mut() = (bounds, ws);
+            let a = app_r.borrow();
+            ui.set_measured_view(
+                a.standalone_detached_view(dv, bounds, ws),
+                &mut text_r.borrow_mut(),
+            );
+        }));
+        det_states.push(slot);
+    }
+
+    let mut windows = Vec::with_capacity(1 + TOOL_WINDOW_KINDS.len() + DETACHED_VIEWS.len());
     windows.push(CpuWindow {
         id: 1,
         title: "kiviTuner",
@@ -155,6 +182,62 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         windows.push(CpuWindow {
             id: win_id,
             title: kind.window_title(),
+            size,
+            ui,
+            open: false,
+            resize: &mut **resize_cb,
+            activate,
+            pointer: None,
+            paint,
+        });
+    }
+
+    for ((&dv, slot), resize_cb) in DETACHED_VIEWS
+        .iter()
+        .zip(det_states.iter())
+        .zip(det_resizes.iter_mut())
+    {
+        let win_id = dv.window_id();
+        let size = dv.default_size();
+        let init_bounds = Rect::new(0, 0, size[0] as i32, size[1] as i32);
+        let mut ui = Ui::default();
+        ui.set_measured_view(
+            app.borrow()
+                .standalone_detached_view(dv, init_bounds, WindowChromeState::default()),
+            &mut text.borrow_mut(),
+        );
+
+        let slot_a = Rc::clone(slot);
+        let app_a = Rc::clone(&app);
+        let text_a = Rc::clone(&text);
+        let activate = Box::new(move |id: lutara::ElementId, ui: &mut Ui| {
+            let mut a = app_a.borrow_mut();
+            let changed = a.activate(id, ui);
+            let wid_changed = a.drain_widget_events(ui);
+            let (bounds, ws) = *slot_a.borrow();
+            ui.set_measured_view(
+                a.standalone_detached_view(dv, bounds, ws),
+                &mut text_a.borrow_mut(),
+            );
+            (changed || wid_changed).then_some(WindowRequest::Refresh(1))
+        });
+
+        let slot_p = Rc::clone(slot);
+        let app_p = Rc::clone(&app);
+        let text_p = Rc::clone(&text);
+        let paint = Box::new(move |ui: &Ui| {
+            let a = app_p.borrow();
+            render_scene(
+                ui,
+                &mut text_p.borrow_mut(),
+                a.active_theme(),
+                slot_p.borrow().0,
+            )
+        });
+
+        windows.push(CpuWindow {
+            id: win_id,
+            title: dv.title(),
             size,
             ui,
             open: false,

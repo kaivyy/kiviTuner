@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -23,7 +23,8 @@ mod pointer;
 mod state;
 mod toolkit_math;
 
-pub use file_actions::EXPLORER_WINDOW_ROWS;
+use crate::workspace_persist::{self, DocViewState, PersistedWorkspace};
+pub use file_actions::EXPLORER_ROW_HEIGHT;
 pub use state::*;
 
 pub struct PilotApp {
@@ -35,7 +36,7 @@ pub struct PilotApp {
     pub document: Document,
     pub selected_map: usize,
     pub collapsed_categories: HashSet<String>,
-    pub explorer_scroll: usize,
+    pub explorer_scroll_px: i32,
     pub find_map: String,
     pub explorer_advanced: bool,
     pub dim_filter: DimFilter,
@@ -59,6 +60,8 @@ pub struct PilotApp {
     pub window_state: WindowChromeState,
     pub bounds: Rect,
     pub explorer_open: bool,
+    pub explorer_width: u16,
+    pub inspector_width: u16,
     pub right_dock: RightDock,
     pub open_menu: Option<MenuGroup>,
     pub active_modal: Option<ModalKind>,
@@ -69,8 +72,10 @@ pub struct PilotApp {
     pub diff_source: DiffSourceMode,
     pub session: DocumentSession,
     pub other_docs: Vec<DocumentSession>,
+    pub doc_view_states: HashMap<u64, DocViewState>,
     pub next_doc_id: u64,
     pub recent_files: Vec<PathBuf>,
+    pub state_path: Option<PathBuf>,
     pub file_loader: AsyncFileLoader,
     pub file_browser_dir: PathBuf,
     pub file_browser_entries: Vec<BrowserEntry>,
@@ -157,6 +162,17 @@ impl PilotApp {
             Arc::new(Default::default()),
             session.revision(),
         ));
+        let state_path = if cfg!(test) {
+            std::env::var_os("KIVITUNER_STATE_DIR")
+                .filter(|v| !v.is_empty())
+                .and_then(|_| workspace_persist::state_file_path())
+        } else {
+            workspace_persist::state_file_path()
+        };
+        let persisted: PersistedWorkspace = state_path
+            .as_deref()
+            .map(workspace_persist::load_workspace_state)
+            .unwrap_or_default();
         Self {
             active_tab: PilotTab::Maps,
             workspace_mode: WorkspaceMode::Table2D,
@@ -166,7 +182,7 @@ impl PilotApp {
             document: Document::Defined,
             selected_map: 0,
             collapsed_categories: HashSet::new(),
-            explorer_scroll: 0,
+            explorer_scroll_px: 0,
             find_map: String::new(),
             explorer_advanced: false,
             dim_filter: DimFilter::All,
@@ -178,19 +194,21 @@ impl PilotApp {
             show_slice_chart: false,
             force_scalar_grid: false,
             surface_3d: Surface3DState::default(),
-            split_3d_ratio: 0.52,
-            split_wave_ratio: 0.54,
+            split_3d_ratio: persisted.split_3d_ratio,
+            split_wave_ratio: persisted.split_wave_ratio,
             drag_target: DragTarget::None,
             memory_filter: None,
             diff_filter: "all",
             hex_tools: init_hex_tools,
             waveform: Waveform::default(),
-            dark_mode: true,
+            dark_mode: persisted.dark_mode,
             controls_style: WindowControlsStyle::for_target_os(),
             window_state: WindowChromeState::default(),
             bounds: Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32),
-            explorer_open: true,
-            right_dock: RightDock::None,
+            explorer_open: persisted.explorer_open,
+            explorer_width: persisted.explorer_width,
+            inspector_width: persisted.inspector_width,
+            right_dock: persisted.right_dock,
             open_menu: None,
             active_modal: None,
             modal_maximized: false,
@@ -212,8 +230,10 @@ impl PilotApp {
             last_grid_click: None,
             session,
             other_docs: Vec::new(),
+            doc_view_states: HashMap::new(),
             next_doc_id: 2,
-            recent_files: Vec::new(),
+            recent_files: persisted.recent_files,
+            state_path,
             file_loader: AsyncFileLoader::default(),
             file_browser_dir: std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")),
             file_browser_entries: Vec::new(),
@@ -304,6 +324,42 @@ impl PilotApp {
             .theme(self.active_theme())
             .spacing(0, 0)
             .card(card)
+    }
+
+    /// Renders a live detached workspace view sharing the active `DocumentSession`
+    /// without duplicating ROM buffers.
+    pub fn standalone_detached_view(
+        &self,
+        view: DetachedView,
+        bounds: Rect,
+        _window_state: WindowChromeState,
+    ) -> lutara::Column {
+        let [l, t, r, b] = bounds.edges();
+        let w = r.saturating_sub(l).clamp(320, i32::from(u16::MAX)) as u16;
+        let h = b.saturating_sub(t).clamp(240, i32::from(u16::MAX)) as u16;
+        let k = self.tokens();
+        let body = match view {
+            DetachedView::Map2D => {
+                if self.document.has_defs() {
+                    crate::matrix::view(self, w.saturating_sub(16), h.saturating_sub(16))
+                } else {
+                    lutara::Column::nested("det_empty").label(
+                        lutara::Label::themed("de_t", "No calibration map loaded")
+                            .text_style(theme::sans(12, k.muted)),
+                    )
+                }
+            }
+            DetachedView::Waveform => {
+                crate::waveform::view(self, w.saturating_sub(16), h.saturating_sub(16))
+            }
+            DetachedView::Surface3D => {
+                crate::surface3d::view(self, w.saturating_sub(16), h.saturating_sub(16))
+            }
+        };
+        lutara::Column::shell("kivi_detached", view.title(), bounds)
+            .theme(self.active_theme())
+            .spacing(6, 6)
+            .column(body)
     }
 
     pub fn resize(&mut self, bounds: Rect, ui: &mut Ui) {
@@ -453,7 +509,7 @@ impl PilotApp {
         }
         self.selected_map = 0;
         self.collapsed_categories.clear();
-        self.explorer_scroll = 0;
+        self.explorer_scroll_px = 0;
         self.find_map.clear();
         self.category_filter = None;
         self.dim_filter = DimFilter::All;

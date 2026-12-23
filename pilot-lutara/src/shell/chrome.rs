@@ -682,17 +682,20 @@ fn viewbar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
         .width(Width::flex(1));
 
     if vw >= 820 {
+        let can_pop = app.document.has_rom();
         row = row
             .button(
-                Button::themed("popout", "Pop Out")
+                Button::themed("popout_workspace", "Pop Out")
                     .icon_source(icons::external_link(12))
                     .variant(ButtonVariant::Ghost)
                     .size(ButtonSize::Compact)
-                    .disabled(true)
-                    .text_style(sans(11, k.muted))
+                    .disabled(!can_pop)
+                    .text_style(sans(11, if can_pop { k.secondary } else { k.muted }))
                     .style(ButtonStyle {
                         fill: Some(k.elevated),
-                        foreground: Some(k.muted),
+                        foreground: Some(if can_pop { k.secondary } else { k.muted }),
+                        hover_fill: Some(k.border),
+                        hover_foreground: Some(k.ink),
                         disabled_fill: Some(k.elevated),
                         disabled_foreground: Some(k.muted),
                         border: Some(k.border.opacity(150)),

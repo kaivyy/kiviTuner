@@ -104,6 +104,17 @@ impl PilotApp {
                 ));
                 true
             }
+            "close_active_rom" => {
+                self.active_modal = None;
+                let id = self.session.doc_id;
+                self.request_document_transition(PendingDocumentAction::CloseDoc(id));
+                true
+            }
+            "close_other_roms" => {
+                self.active_modal = None;
+                self.request_document_transition(PendingDocumentAction::CloseOtherDocs);
+                true
+            }
             "close_rom" => {
                 self.active_modal = None;
                 self.request_document_transition(PendingDocumentAction::LoadDocument(
@@ -201,6 +212,7 @@ impl PilotApp {
             }
             "toggle_explorer" => {
                 self.explorer_open = !self.explorer_open;
+                self.persist_workspace();
                 true
             }
             "toggle_inspector" => {
@@ -209,6 +221,7 @@ impl PilotApp {
                 } else {
                     RightDock::Inspector
                 };
+                self.persist_workspace();
                 true
             }
             "toggle_scanner" => {
@@ -217,11 +230,18 @@ impl PilotApp {
                 } else {
                     RightDock::Scanner
                 };
+                self.persist_workspace();
+                true
+            }
+            "cmd_reset_layout" => {
+                self.reset_workspace_layout();
+                self.active_modal = None;
                 true
             }
             "toggle_theme" => {
                 self.dark_mode = !self.dark_mode;
                 self.active_modal = None;
+                self.persist_workspace();
                 true
             }
             "pal_classic" => {

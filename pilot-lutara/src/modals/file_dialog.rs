@@ -163,15 +163,30 @@ pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToken
             .label(Label::themed("rec_lbl", "Recent:").text_style(sans_bold(10, k.muted)))
             .width(Width::Content);
         for (idx, p) in app.recent_files.iter().take(3).enumerate() {
-            let short = p
+            let exists = p.is_file();
+            let base = p
                 .file_name()
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| p.display().to_string());
+            let short = if exists {
+                base
+            } else {
+                format!("{base} (missing)")
+            };
             rec_row = rec_row
                 .row(
                     Row::new("recent_item")
                         .keyed(idx as u64 + 1)
-                        .button(action_btn("open_recent", &short, false, false, k))
+                        .button(action_btn("open_recent", &short, false, !exists, k))
+                        .width(Width::Content),
+                )
+                .width(Width::Content);
+        }
+        if app.recent_files.iter().any(|p| !p.is_file()) {
+            rec_row = rec_row
+                .row(
+                    Row::new("recent_row_ctrl")
+                        .button(action_btn("prune_recents", "Prune", false, false, k))
                         .width(Width::Content),
                 )
                 .width(Width::Content);

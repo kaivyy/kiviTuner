@@ -5,16 +5,19 @@ use std::path::PathBuf;
 
 use lutara::Ui;
 
-use super::{Document, EditFeedback, ModalKind, PendingDocumentAction, PilotApp, PilotTab};
+use super::{
+    Document, EditFeedback, ModalKind, PendingDocumentAction, PilotApp, PilotTab, RightDock,
+};
 use crate::document::DocumentSession;
 use crate::file_workflow::{
     build_synthetic_xdf_with_categories, list_directory_entries, save_shadow_as, sniff_format,
-    LoadPayload, SniffedKind, MAX_RECENT_FILES,
+    LoadPayload, SniffedKind,
 };
+use crate::workspace_persist::{self, DocViewState, PersistedWorkspace, PERSIST_MAX_RECENTS};
 use crate::xdf_import::parse_xdf_bytes_validated;
 
-/// Maximum flattened Explorer rows rendered per virtualized viewport window.
-pub const EXPLORER_WINDOW_ROWS: usize = 18;
+/// Fixed logical row height (px) for continuous `lutara::List` Map Explorer virtualization.
+pub const EXPLORER_ROW_HEIGHT: u16 = 26;
 
 /// Lightweight tab descriptor for open ROM documents in `rom_strip`.
 #[derive(Clone, Debug)]
@@ -56,8 +59,154 @@ impl PilotApp {
         id
     }
 
+    pub fn save_current_doc_view_state(&mut self) {
+        let id = self.session.doc_id;
+        let snap = DocViewState {
+            selected_map: self.selected_map,
+            explorer_scroll_px: self.explorer_scroll_px,
+            matrix_focused_cell: self.matrix_focused_cell,
+            hex_address: self.hex_tools.address,
+            waveform_offset: self.waveform.offset,
+            open_views: self.open_views.clone(),
+            active_tab: self.active_tab,
+            workspace_mode: self.workspace_mode,
+            collapsed_categories: self.collapsed_categories.clone(),
+        };
+        self.doc_view_states.insert(id, snap);
+    }
+
+    pub fn restore_doc_view_state(&mut self, doc_id: u64) {
+        let snap = self
+            .doc_view_states
+            .get(&doc_id)
+            .cloned()
+            .unwrap_or_else(|| DocViewState {
+                active_tab: if self.session.defs.is_empty() {
+                    PilotTab::Hex
+                } else {
+                    PilotTab::Maps
+                },
+                ..DocViewState::default()
+            });
+        let max_map = self.session.defs.len().saturating_sub(1);
+        self.selected_map = snap.selected_map.min(max_map);
+        self.explorer_scroll_px = snap.explorer_scroll_px.max(0);
+        self.matrix_focused_cell = snap.matrix_focused_cell;
+        self.hex_tools.address = snap
+            .hex_address
+            .min(self.session.shadow().len().saturating_sub(1));
+        self.hex_tools.input = format!("{:04X}", self.hex_tools.address);
+        self.waveform.offset = snap
+            .waveform_offset
+            .min(self.session.shadow().len().saturating_sub(1));
+        if !snap.open_views.is_empty() {
+            self.open_views = snap.open_views;
+        }
+        self.active_tab = snap.active_tab;
+        self.workspace_mode = snap.workspace_mode;
+        self.collapsed_categories = snap.collapsed_categories;
+    }
+
+    pub fn any_dirty_doc_count(&self) -> usize {
+        usize::from(self.document.has_rom() && self.session.is_dirty())
+            + self.other_docs.iter().filter(|d| d.is_dirty()).count()
+    }
+
+    pub fn persist_workspace(&self) {
+        let Some(ref path) = self.state_path else {
+            return;
+        };
+        let ws = PersistedWorkspace {
+            explorer_open: self.explorer_open,
+            explorer_width: self.explorer_width,
+            inspector_width: self.inspector_width,
+            right_dock: self.right_dock,
+            split_3d_ratio: self.split_3d_ratio,
+            split_wave_ratio: self.split_wave_ratio,
+            dark_mode: self.dark_mode,
+            recent_files: self.recent_files.clone(),
+        };
+        let _ = workspace_persist::save_workspace_state(path, &ws);
+    }
+
+    pub fn reset_workspace_layout(&mut self) {
+        let def = PersistedWorkspace::default();
+        self.explorer_open = def.explorer_open;
+        self.explorer_width = def.explorer_width;
+        self.inspector_width = def.inspector_width;
+        self.right_dock = RightDock::None;
+        self.split_3d_ratio = def.split_3d_ratio;
+        self.split_wave_ratio = def.split_wave_ratio;
+        self.persist_workspace();
+    }
+
+    pub fn prune_missing_recents(&mut self) -> usize {
+        let before = self.recent_files.len();
+        self.recent_files.retain(|p| p.is_file());
+        let removed = before.saturating_sub(self.recent_files.len());
+        if removed > 0 {
+            self.persist_workspace();
+        }
+        removed
+    }
+
+    /// Scrolls the continuous Map Explorer `List` so `selected_map` stays visible.
+    pub fn scroll_explorer_to_selected(&mut self) {
+        let cats = self.unique_categories();
+        let cat_filter = self
+            .category_filter
+            .and_then(|i| cats.get(i))
+            .map(|(_, name, _)| name.as_str());
+        let rows = self.session.def_index.build_visible_rows_ref(
+            &self.session.defs,
+            &self.find_map,
+            cat_filter,
+            self.dim_filter,
+            &self.collapsed_categories,
+        );
+        if let Some(pos) = rows.iter().position(
+            |r| matches!(r, crate::search_index::ExplorerRow::Map(i) if *i == self.selected_map),
+        ) {
+            let target = (pos as i32).saturating_mul(i32::from(EXPLORER_ROW_HEIGHT));
+            let viewport_px = 360i32;
+            if target < self.explorer_scroll_px {
+                self.explorer_scroll_px = target;
+            } else if target + i32::from(EXPLORER_ROW_HEIGHT)
+                > self.explorer_scroll_px + viewport_px
+            {
+                self.explorer_scroll_px =
+                    (target + i32::from(EXPLORER_ROW_HEIGHT) - viewport_px).max(0);
+            }
+        }
+    }
+
     /// Opens a fresh document as the active session while retaining prior open documents.
     pub fn open_new_document(&mut self, doc: DocumentSession) {
+        if let Some(ref src) = doc.source_path {
+            if self.session.source_path.as_ref() == Some(src) && self.document.has_rom() {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Already open: {}",
+                    self.session.name
+                )));
+                return;
+            }
+            if let Some(existing) = self
+                .other_docs
+                .iter()
+                .find(|d| d.source_path.as_ref() == Some(src))
+                .map(|d| d.doc_id)
+            {
+                self.switch_to_doc(existing);
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Switched to open tab: {}",
+                    self.session.name
+                )));
+                return;
+            }
+        }
+        if self.document.has_rom() {
+            self.save_current_doc_view_state();
+        }
         let has_defs = !doc.defs.is_empty();
         let prev = std::mem::replace(&mut self.session, doc);
         if self.document.has_rom() {
@@ -69,7 +218,7 @@ impl PilotApp {
             Document::Rom
         };
         self.selected_map = 0;
-        self.explorer_scroll = 0;
+        self.explorer_scroll_px = 0;
         self.collapsed_categories.clear();
         self.category_filter = None;
         self.synced_revision = u64::MAX;
@@ -97,7 +246,8 @@ impl PilotApp {
         }
     }
 
-    /// Switches active editing focus to an already-open document by `doc_id`.
+    /// Switches active editing focus to an already-open document by `doc_id`,
+    /// preserving each document's selection, scroll offset, tabs, and history.
     pub fn switch_to_doc(&mut self, doc_id: u64) -> bool {
         if self.session.doc_id == doc_id {
             return false;
@@ -105,6 +255,7 @@ impl PilotApp {
         let Some(pos) = self.other_docs.iter().position(|d| d.doc_id == doc_id) else {
             return false;
         };
+        self.save_current_doc_view_state();
         let target = self.other_docs.swap_remove(pos);
         let prev = std::mem::replace(&mut self.session, target);
         self.other_docs.push(prev);
@@ -113,12 +264,10 @@ impl PilotApp {
         } else {
             Document::Defined
         };
-        self.selected_map = 0;
-        self.explorer_scroll = 0;
         self.category_filter = None;
+        self.restore_doc_view_state(doc_id);
         self.synced_revision = u64::MAX;
         self.sync_sources();
-        self.matrix_focused_cell = (0, 0);
         self.matrix_selection = None;
         self.refresh_edit_inputs();
         if let Some(p) = self.session.source_path.clone() {
@@ -127,27 +276,45 @@ impl PilotApp {
         true
     }
 
+    /// Closes a specific open document by `doc_id`, preserving remaining documents.
+    pub fn close_doc_by_id_immediate(&mut self, doc_id: u64) {
+        self.doc_view_states.remove(&doc_id);
+        if self.session.doc_id == doc_id {
+            if let Some(next) = self.other_docs.pop() {
+                let next_id = next.doc_id;
+                self.session = next;
+                self.document = if self.session.defs.is_empty() {
+                    Document::Rom
+                } else {
+                    Document::Defined
+                };
+                self.restore_doc_view_state(next_id);
+                self.synced_revision = u64::MAX;
+                self.sync_sources();
+                self.refresh_edit_inputs();
+            } else {
+                self.session.reset_clean();
+                self.synced_revision = u64::MAX;
+                self.sync_sources();
+                self.load_document_immediate(Document::Empty);
+            }
+        } else {
+            self.other_docs.retain(|d| d.doc_id != doc_id);
+        }
+    }
+
+    /// Closes all non-active open documents immediately (after unsaved-changes guard).
+    pub fn close_other_docs_immediate(&mut self) {
+        for d in self.other_docs.drain(..) {
+            self.doc_view_states.remove(&d.doc_id);
+        }
+    }
+
     /// Closes the active document (respecting `other_docs` fallback cleanly).
     #[cfg(test)]
     pub fn close_active_document_immediate(&mut self) {
-        if let Some(next) = self.other_docs.pop() {
-            self.session = next;
-            self.document = if self.session.defs.is_empty() {
-                Document::Rom
-            } else {
-                Document::Defined
-            };
-            self.selected_map = 0;
-            self.explorer_scroll = 0;
-            self.synced_revision = u64::MAX;
-            self.sync_sources();
-            self.refresh_edit_inputs();
-        } else {
-            self.session.reset_clean();
-            self.synced_revision = u64::MAX;
-            self.sync_sources();
-            self.load_document_immediate(Document::Empty);
-        }
+        let id = self.session.doc_id;
+        self.close_doc_by_id_immediate(id);
     }
 
     pub fn refresh_browser_dir(&mut self) {
@@ -165,7 +332,8 @@ impl PilotApp {
     pub fn record_recent_file(&mut self, path: PathBuf) {
         self.recent_files.retain(|p| p != &path);
         self.recent_files.insert(0, path);
-        self.recent_files.truncate(MAX_RECENT_FILES);
+        self.recent_files.truncate(PERSIST_MAX_RECENTS);
+        self.persist_workspace();
     }
 
     /// Sniffs and starts loading a user-selected path (BIN/ROM, XDF, or kivi-JSON).
@@ -183,6 +351,29 @@ impl PilotApp {
         let kind = sniff_format(&path, &head[..head_n]);
         match kind {
             SniffedKind::Bin => {
+                let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+                if self.document.has_rom() && self.session.source_path.as_ref() == Some(&canon) {
+                    self.active_modal = None;
+                    self.file_feedback = Some(EditFeedback::ok(format!(
+                        "Already open: {}",
+                        self.session.name
+                    )));
+                    return;
+                }
+                if let Some(existing) = self
+                    .other_docs
+                    .iter()
+                    .find(|d| d.source_path.as_ref() == Some(&canon))
+                    .map(|d| d.doc_id)
+                {
+                    self.switch_to_doc(existing);
+                    self.active_modal = None;
+                    self.file_feedback = Some(EditFeedback::ok(format!(
+                        "Switched to open tab: {}",
+                        self.session.name
+                    )));
+                    return;
+                }
                 self.file_feedback =
                     Some(EditFeedback::ok(format!("Loading BIN: {}", path.display())));
                 self.file_loader.start_load_bin(path);
@@ -263,7 +454,7 @@ impl PilotApp {
                     Document::Defined
                 };
                 self.selected_map = 0;
-                self.explorer_scroll = 0;
+                self.explorer_scroll_px = 0;
                 self.collapsed_categories.clear();
                 self.sync_sources();
                 self.refresh_edit_inputs();
@@ -439,22 +630,15 @@ impl PilotApp {
             }
             ("rom_tab_item", "close_rom_id") => {
                 if let Some(id) = item {
-                    if self.session.doc_id == id {
-                        return self.request_document_transition(
-                            PendingDocumentAction::LoadDocument(Document::Empty),
-                        );
-                    }
-                    self.other_docs.retain(|d| d.doc_id != id);
-                    return true;
+                    return self.request_document_transition(PendingDocumentAction::CloseDoc(id));
                 }
                 false
             }
-            ("exp_pager", "exp_prev") => {
-                self.explorer_scroll = self.explorer_scroll.saturating_sub(EXPLORER_WINDOW_ROWS);
-                true
-            }
-            ("exp_pager", "exp_next") => {
-                self.explorer_scroll = self.explorer_scroll.saturating_add(EXPLORER_WINDOW_ROWS);
+            ("recent_row_ctrl", "prune_recents") => {
+                let removed = self.prune_missing_recents();
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Pruned {removed} missing recent file(s)"
+                )));
                 true
             }
             _ => false,

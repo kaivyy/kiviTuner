@@ -255,24 +255,21 @@ fn multi_document_isolation_and_virtualized_explorer_scroll_to_end() {
     assert_eq!(app.session.defs.len(), 200);
     assert_eq!(app.session.undo_status().undo_count, 1);
 
-    // Virtualized Explorer scrolls cleanly to the very last page without overflow/panic.
-    app.explorer_scroll = 9999;
+    // Virtualized Explorer List scrolls cleanly to the very last row without overflow/panic.
+    app.explorer_scroll_px = 999_999;
     app.bounds = Rect::new(0, 0, 1280, 800);
     app.open_view(PilotTab::Maps);
     app.set_view(&mut ui);
-    let exp_keys: Vec<_> = ui
+    let list = ui
         .semantics()
-        .filter(|n| n.id.scope().starts_with("exp") || n.id.key().starts_with("exp"))
-        .map(|n| format!("{}:{}", n.id.scope(), n.id.key()))
-        .collect();
+        .find(|n| n.role == lutara::Role::List && n.id.scope() == "exp_list")
+        .expect("continuous Map Explorer List");
+    let scroll = list.scroll.expect("List scroll state");
+    assert_eq!(scroll.count, Some(208));
     assert!(
-        ui.semantics().any(|n| n.id.key() == "exp_prev"),
-        "missing exp_prev; docs={} defs={} idx={} exp_open={} exp_keys={:?}",
-        app.document.has_defs(),
-        app.session.defs.len(),
-        app.session.def_index.len(),
-        app.explorer_open,
-        exp_keys,
+        scroll.mounted <= 32,
+        "Explorer List must mount only visible rows, got {}",
+        scroll.mounted
     );
 
     // Close B safely without losing A.

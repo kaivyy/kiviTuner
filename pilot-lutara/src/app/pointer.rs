@@ -3,8 +3,8 @@ use lutara::{Input, Rect, Ui};
 use super::{DragTarget, PilotApp, RightDock};
 use crate::surface3d;
 use crate::theme::{
-    EXPLORER_WIDTH, INSPECTOR_WIDTH, MENU_HEIGHT, RAIL_WIDTH, ROM_STRIP_HEIGHT, STATUS_HEIGHT,
-    TAB_BAR_HEIGHT, VIEWBAR_HEIGHT, WORKSPACE_INSET,
+    MENU_HEIGHT, RAIL_WIDTH, ROM_STRIP_HEIGHT, STATUS_HEIGHT, TAB_BAR_HEIGHT, VIEWBAR_HEIGHT,
+    WORKSPACE_INSET,
 };
 
 fn contains(r: Rect, x: i32, y: i32) -> bool {
@@ -95,19 +95,34 @@ impl PilotApp {
                     }
                 }
 
-                // Split-pane resize handles take priority.
+                // Split-pane & dock edge resize handles take priority.
+                let (vw, _) = self.viewport_size();
+                let compact = vw < 768;
+                if !compact && self.explorer_open {
+                    let exp_edge = i32::from(RAIL_WIDTH + 1 + self.explorer_width.clamp(200, 420));
+                    if (x - exp_edge).abs() <= 4 {
+                        self.drag_target = DragTarget::ExplorerEdge;
+                        return false;
+                    }
+                }
+                if !compact && self.right_dock != RightDock::None {
+                    let ins_edge =
+                        i32::from(vw.saturating_sub(self.inspector_width.clamp(240, 420)));
+                    if (x - ins_edge).abs() <= 4 {
+                        self.drag_target = DragTarget::InspectorEdge;
+                        return false;
+                    }
+                }
                 if let Some(h) = find_bounds_by_key(ui, "split_3d_handle") {
                     if contains(h, x, y) {
-                        let (vw, _) = self.viewport_size();
-                        let compact = vw < 768;
                         let rail_w = if compact { 0 } else { i32::from(RAIL_WIDTH) };
                         let exp_w = if !compact && self.explorer_open {
-                            i32::from(EXPLORER_WIDTH)
+                            i32::from(self.explorer_width.clamp(200, 420))
                         } else {
                             0
                         };
                         let right_w = if !compact && self.right_dock != RightDock::None {
-                            i32::from(INSPECTOR_WIDTH)
+                            i32::from(self.inspector_width.clamp(240, 420))
                         } else {
                             0
                         };
@@ -212,6 +227,23 @@ impl PilotApp {
                     }
                     false
                 }
+                DragTarget::ExplorerEdge => {
+                    let next = (x - i32::from(RAIL_WIDTH + 1)).clamp(200, 420) as u16;
+                    if next != self.explorer_width {
+                        self.explorer_width = next;
+                        return true;
+                    }
+                    false
+                }
+                DragTarget::InspectorEdge => {
+                    let (vw, _) = self.viewport_size();
+                    let next = (i32::from(vw) - x).clamp(240, 420) as u16;
+                    if next != self.inspector_width {
+                        self.inspector_width = next;
+                        return true;
+                    }
+                    false
+                }
                 DragTarget::Split3D {
                     container_left,
                     container_w,
@@ -268,6 +300,15 @@ impl PilotApp {
             Input::PointerUp { x, y } => {
                 let prev = self.drag_target;
                 self.drag_target = DragTarget::None;
+                if matches!(
+                    prev,
+                    DragTarget::ExplorerEdge
+                        | DragTarget::InspectorEdge
+                        | DragTarget::Split3D { .. }
+                        | DragTarget::SplitWave { .. }
+                ) {
+                    self.persist_workspace();
+                }
                 if let DragTarget::Surface3D { moved: false, .. } = prev {
                     if let Some(sr) = find_bounds_by_key(ui, "surface_3d") {
                         if contains(sr, x, y) {

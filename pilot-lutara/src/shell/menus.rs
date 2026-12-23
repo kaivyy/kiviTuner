@@ -100,6 +100,18 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
                 !app.document.has_rom(),
             ),
             (
+                "close_active_rom",
+                "Close Active ROM",
+                None,
+                !app.document.has_rom(),
+            ),
+            (
+                "close_other_roms",
+                "Close Other ROMs",
+                None,
+                app.other_docs.is_empty(),
+            ),
+            (
                 "close_rom",
                 "Close ROM workspace",
                 None,
@@ -186,6 +198,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             ("view_hex", "Hex Inspector", None, !app.document.has_rom()),
             ("toggle_inspector", "Toggle Inspector Panel", None, false),
             ("toggle_scanner", "Toggle Map Scanner", None, false),
+            ("cmd_reset_layout", "Reset Workspace Layout", None, false),
             ("toggle_theme", "Switch Dark / Light Theme", None, false),
         ],
         MenuGroup::Reverse => vec![

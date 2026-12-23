@@ -245,7 +245,7 @@ pub(crate) fn dump_file_review_ppm(dir: &Path) -> io::Result<()> {
     {
         let mut a = base(true);
         a.load_synthetic_dataset(4 * 1024 * 1024, 1024, "SYNTH-4MiB.bin");
-        a.explorer_scroll = 140;
+        a.explorer_scroll_px = 140 * i32::from(crate::app::EXPLORER_ROW_HEIGHT);
         a.open_view(PilotTab::Maps);
         capture(dir, "06-explorer-paged-dark.ppm", &a, &mut text, 1.0)?;
         trace.push("06 explorer paged scroll=140".to_owned());

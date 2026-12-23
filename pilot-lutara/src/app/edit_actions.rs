@@ -275,7 +275,23 @@ impl PilotApp {
     }
 
     pub(crate) fn request_document_transition(&mut self, action: PendingDocumentAction) -> bool {
-        if self.document.has_rom() && self.session.is_dirty() {
+        let needs_guard = match action {
+            PendingDocumentAction::CloseMainWindow => self.any_dirty_doc_count() > 0,
+            PendingDocumentAction::CloseOtherDocs => self.other_docs.iter().any(|d| d.is_dirty()),
+            PendingDocumentAction::CloseDoc(id) => {
+                if self.session.doc_id == id {
+                    self.session.is_dirty()
+                } else {
+                    self.other_docs
+                        .iter()
+                        .any(|d| d.doc_id == id && d.is_dirty())
+                }
+            }
+            PendingDocumentAction::LoadDocument(_) | PendingDocumentAction::ResetSession => {
+                self.document.has_rom() && self.session.is_dirty()
+            }
+        };
+        if needs_guard {
             self.pending_discard = Some(action);
             self.active_modal = Some(ModalKind::UnsavedChanges);
             self.open_menu = None;
@@ -306,7 +322,14 @@ impl PilotApp {
                 self.scalar_feedback = None;
                 self.sync_sources();
             }
+            PendingDocumentAction::CloseDoc(id) => {
+                self.close_doc_by_id_immediate(id);
+            }
+            PendingDocumentAction::CloseOtherDocs => {
+                self.close_other_docs_immediate();
+            }
             PendingDocumentAction::CloseMainWindow => {
+                self.persist_workspace();
                 self.pending_window_action = Some(WindowAction::Close);
             }
         }

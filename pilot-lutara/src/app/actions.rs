@@ -4,6 +4,14 @@ use super::*;
 
 impl PilotApp {
     pub fn activate(&mut self, id: ElementId, ui: &mut Ui) -> bool {
+        if let Some(next_offset) = ui.scroll_change(id) {
+            if id.scope() == "exp_list" {
+                self.explorer_scroll_px = next_offset.max(0);
+                self.remember_view(ui);
+                self.set_view(ui);
+                return true;
+            }
+        }
         if let Some(change) = ui.take_text_change(id) {
             if let Some(handled) = self.handle_edit_text_change(id.scope(), id.key(), &change.value)
             {
@@ -45,7 +53,11 @@ impl PilotApp {
                 ("wb_tools", "seed") => &mut self.workbench.seed_input,
                 _ => return false,
             };
+            let is_explorer_query = (id.scope(), id.key()) == ("explorer_query", "query");
             *field = change.value.chars().take(96).collect();
+            if is_explorer_query {
+                self.explorer_scroll_px = 0;
+            }
             self.remember_view(ui);
             self.set_view(ui);
             return true;
@@ -194,10 +206,20 @@ impl PilotApp {
                 }
                 "theme" => {
                     self.dark_mode = !self.dark_mode;
+                    self.persist_workspace();
                     true
                 }
                 _ => false,
             },
+            "vb_outer" if key == "popout_workspace" => {
+                if self.document.has_rom() {
+                    let dv = DetachedView::for_workspace_mode(self.workspace_mode);
+                    self.pending_window_request = Some(lutara::WindowRequest::Open(dv.window_id()));
+                    true
+                } else {
+                    false
+                }
+            }
             "workspace_modes" => {
                 if key == "toolkit" {
                     self.active_modal = Some(ModalKind::Toolkit);
@@ -243,6 +265,7 @@ impl PilotApp {
             "explorer_controls" | "explorer_dims" | "explorer_query" => match key {
                 "clear" => {
                     self.find_map.clear();
+                    self.explorer_scroll_px = 0;
                     true
                 }
                 "filters" => {
@@ -259,13 +282,13 @@ impl PilotApp {
                 }
                 "expand_all" => {
                     self.collapsed_categories.clear();
-                    self.explorer_scroll = 0;
+                    self.explorer_scroll_px = 0;
                     true
                 }
                 "collapse_all" => {
                     let cats = self.unique_categories();
                     self.collapsed_categories = cats.into_iter().map(|(_, n, _)| n).collect();
-                    self.explorer_scroll = 0;
+                    self.explorer_scroll_px = 0;
                     true
                 }
                 "dim_all" => {
@@ -297,7 +320,7 @@ impl PilotApp {
                             if !self.collapsed_categories.remove(name) {
                                 self.collapsed_categories.insert(name.clone());
                             }
-                            self.explorer_scroll = 0;
+                            self.explorer_scroll_px = 0;
                             true
                         } else {
                             false
@@ -312,6 +335,7 @@ impl PilotApp {
                             self.scalar_feedback = None;
                             self.force_scalar_grid = false;
                             self.grid_state = None;
+                            self.scroll_explorer_to_selected();
                             self.refresh_edit_inputs();
                         }
                         self.set_mode(WorkspaceMode::Table2D);

@@ -7,8 +7,8 @@ use lutara::{
 use crate::app::{DimFilter, PilotApp};
 use crate::icons;
 use crate::theme::{
-    action_btn, bordered_card, input_surface, mono, panel, sans, sans_bold, segmented_btn,
-    KiviTokens, PANEL_TITLE_HEIGHT,
+    bordered_card, input_surface, mono, panel, sans, sans_bold, segmented_btn, KiviTokens,
+    PANEL_TITLE_HEIGHT,
 };
 
 fn explorer_icon_btn(
@@ -73,7 +73,7 @@ fn verified_dot(color: Color) -> Custom {
     })
 }
 
-pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
+pub(super) fn explorer(app: &PilotApp, height: u16, k: KiviTokens) -> Card {
     let total_defs = if app.document.has_defs() {
         app.session.defs.len()
     } else {
@@ -322,28 +322,14 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
             &app.collapsed_categories,
         );
         let total_rows = rows.len();
-        let win = crate::app::EXPLORER_WINDOW_ROWS;
-        let max_scroll = total_rows.saturating_sub(win);
-        let start = app.explorer_scroll.min(max_scroll);
-        let end = (start + win).min(total_rows);
+        let header_h = if app.explorer_advanced {
+            172u16
+        } else {
+            142u16
+        };
+        let list_h = height.saturating_sub(header_h).max(120);
+        let selected_key = Some(app.selected_map as u64 + 1);
         let mut tree = Column::nested("exp_tree").spacing(2, 2);
-
-        if total_rows > win {
-            tree = tree.row(
-                Row::new("exp_pager")
-                    .align(Align::Center)
-                    .spacing(4, 4)
-                    .button(action_btn("exp_prev", "Prev", false, start == 0, k))
-                    .width(Width::Content)
-                    .label(
-                        Label::themed("exp_rng", format!("{}-{}/{}", start + 1, end, total_rows))
-                            .text_style(mono(9, k.muted)),
-                    )
-                    .width(Width::flex(1))
-                    .button(action_btn("exp_next", "Next", false, end >= total_rows, k))
-                    .width(Width::Content),
-            );
-        }
 
         if total_rows == 0 {
             tree = tree.label(
@@ -351,7 +337,17 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                     .text_style(sans(10, k.muted)),
             );
         } else {
-            for row in &rows[start..end] {
+            let list = lutara::List::new(
+                "exp_list",
+                "Map Explorer",
+                list_h,
+                total_rows,
+                crate::app::EXPLORER_ROW_HEIGHT,
+                app.explorer_scroll_px,
+            )
+            .selected(selected_key)
+            .items(|i| {
+                let row = &rows[i];
                 match row {
                     crate::search_index::ExplorerRow::Group {
                         category,
@@ -359,6 +355,7 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                         collapsed,
                     } => {
                         let cat_idx = cats.iter().position(|(_, n, _)| n == category).unwrap_or(0);
+                        let gkey = 0x8000_0000_0000_0000u64 | (cat_idx as u64 + 1);
                         let folder_icon = if *collapsed {
                             icons::folder(14)
                         } else {
@@ -370,7 +367,7 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                         } else {
                             icons::chevron_down(12)
                         };
-                        tree = tree.row(
+                        Column::nested("exp_item").keyed(gkey).spacing(0, 0).row(
                             Row::new("explorer_group")
                                 .keyed(cat_idx as u64 + 1)
                                 .align(Align::Center)
@@ -404,7 +401,7 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                                         .text_style(mono(10, k.muted)),
                                 )
                                 .width(Width::Content),
-                        );
+                        )
                     }
                     crate::search_index::ExplorerRow::Map(def_idx) => {
                         let def_idx = *def_idx;
@@ -426,7 +423,7 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                             .align(Align::Center)
                             .spacing(0, 3)
                             .label(Label::themed("me_ind", ""))
-                            .width(Width::Fixed(12));
+                            .width(Width::Fixed(10));
 
                         if dirty_cells > 0 {
                             entry = entry.custom(verified_dot(k.warn)).width(Width::Fixed(8));
@@ -488,10 +485,14 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                                 )))
                                 .width(Width::Content);
 
-                        tree = tree.row(entry);
+                        Column::nested("exp_item")
+                            .keyed(def_idx as u64 + 1)
+                            .spacing(0, 0)
+                            .row(entry)
                     }
                 }
-            }
+            });
+            tree = tree.scroll_area(list);
         }
         body = body.column(tree);
     }
