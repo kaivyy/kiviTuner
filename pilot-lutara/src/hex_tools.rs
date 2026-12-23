@@ -6,7 +6,9 @@ use lutara::prelude::*;
 use lutara::{Custom, HexPane, HexSelection, HexStyle, HexView, Rect};
 
 use crate::app::PilotApp;
-use crate::theme::{action_btn, bordered_card, input_surface, mono, sans, segmented_btn};
+use crate::theme::{
+    action_btn, badge_chip, bordered_card, input_surface, mono, sans, segmented_btn,
+};
 
 #[derive(Debug)]
 pub struct HexTools {
@@ -170,14 +172,14 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         divider: Some(k.border_subtle),
         compact: true,
     };
-    let table_h = height.saturating_sub(168).max(120);
+    let table_h = height.saturating_sub(204).max(120);
     let mut table = HexView::new("rom_hex", "ROM Hex Inspector", source)
         .height(table_h)
         .row_height(20)
         .bytes_per_row(settings.pitch)
         .scroll_row(settings.address as u64 / u64::from(settings.pitch))
         .caret(settings.address as u64)
-        .editable(false)
+        .editable(true)
         .style(hex_style)
         .show_ascii(ascii);
     if let Some(state) = app.hex_state {
@@ -308,16 +310,95 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .button(action_btn("search", "Find", true, false, k))
         .width(Width::Fixed(52));
 
+    let undo = app.session.undo_status();
+    let word_sz = settings.kind.byte_size();
+    let caret_addr = app
+        .hex_state
+        .map_or(settings.address, |s| s.caret_offset as usize);
+    let word_dirty = app.session.is_range_modified(caret_addr, word_sz);
+    let mut edit_row = Row::toolbar("hex_edit", "Hex byte and word editor")
+        .align(Align::Center)
+        .spacing(0, 5)
+        .label(
+            Label::themed(
+                "he_lbl",
+                format!(
+                    "@0x{caret_addr:04X} {:?} {} {}",
+                    settings.kind,
+                    if settings.endian == Endian::Big {
+                        "BE"
+                    } else {
+                        "LE"
+                    },
+                    if settings.decimal { "DEC" } else { "HEX" }
+                ),
+            )
+            .text_style(mono(10, k.accent)),
+        )
+        .width(Width::Content)
+        .text_input(
+            TextInput::new("word_value", "Edit hex value", &app.hex_edit_input)
+                .hide_label(true)
+                .placeholder("FF / dec")
+                .text_style(mono(11, k.ink))
+                .surface(input_surface(k)),
+        )
+        .width(Width::Fixed(118))
+        .button(action_btn("apply_word", "Apply", true, false, k))
+        .width(Width::Content)
+        .button(action_btn("cancel_word", "Cancel", false, false, k))
+        .width(Width::Content)
+        .button(action_btn("revert_byte", "Orig", false, !word_dirty, k))
+        .width(Width::Content)
+        .button(action_btn(
+            "undo",
+            &format!("Undo ({})", undo.undo_count),
+            false,
+            !undo.can_undo,
+            k,
+        ))
+        .width(Width::Content)
+        .button(action_btn(
+            "redo",
+            &format!("Redo ({})", undo.redo_count),
+            false,
+            !undo.can_redo,
+            k,
+        ))
+        .width(Width::Content);
+    if let Some(fb) = &app.hex_feedback {
+        let (bg, fg) = if fb.is_error {
+            (k.danger_tint, k.danger)
+        } else {
+            (k.ok_tint, k.ok)
+        };
+        let short_msg: String = fb.message.chars().take(36).collect();
+        edit_row = edit_row
+            .card(badge_chip("he_fb", &short_msg, bg, fg))
+            .width(Width::Content);
+    }
+    edit_row = edit_row
+        .label(Label::themed("he_sp", ""))
+        .width(Width::flex(1));
+
     let range = app.hex_state.map_or(
         (settings.address as u64, (settings.address + 256) as u64),
         |state| state.visible_range,
     );
-    let caret_addr = app
-        .hex_state
-        .map_or(settings.address, |s| s.caret_offset as usize);
     let msg = settings.message;
-    let rom_len = app.fixture.original.len();
-    let inspector_txt = settings.inspector_line(&app.fixture.original, caret_addr);
+    let rom_len = app.session.shadow().len();
+    let edited_bytes = app.session.changed_byte_count();
+    let mut inspector_txt = settings.inspector_line(app.session.shadow(), caret_addr);
+    if app.session.is_offset_modified(caret_addr) {
+        let orig_b = app
+            .session
+            .original()
+            .read_window_vec(caret_addr, 1)
+            .first()
+            .copied()
+            .unwrap_or(0);
+        inspector_txt.push_str(&format!("  [Orig: 0x{orig_b:02X}]"));
+    }
     let sel_summary = app.hex_state.and_then(|s| s.selection).map_or_else(
         || "No range selected".into(),
         |(lo, hi)| format!("Sel 0x{lo:04X}-0x{hi:04X} ({} B)", hi - lo + 1),
@@ -337,10 +418,12 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 ctx.clip,
             )?;
             let status_line = if msg.is_empty() {
-                format!("Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Read-only")
+                format!(
+                    "Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Offline Editing ({edited_bytes} edited B)"
+                )
             } else {
                 format!(
-                    "{msg}  |  Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Read-only"
+                    "{msg}  |  Cursor 0x{caret_addr:04X}  |  {sel_summary}  |  {rom_len} B · Offline Editing ({edited_bytes} edited B)"
                 )
             };
             ctx.text.append_text(
@@ -361,7 +444,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             Column::nested("hex_tb_col")
                 .spacing(2, 5)
                 .row(nav_row)
-                .row(top_row),
+                .row(top_row)
+                .row(edit_row),
             k.surface,
             k.border_subtle,
             6,

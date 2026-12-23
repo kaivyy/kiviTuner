@@ -80,5 +80,6 @@ fn render_modal_with_ctx(
         ModalKind::SmartOpen => about::smart_open(app, ctx, k),
         ModalKind::ExportChecksum => about::export_guard(app, ctx, k),
         ModalKind::SessionScope => about::session_scope(app, ctx, k),
+        ModalKind::UnsavedChanges => about::unsaved_changes(app, ctx, k),
     }
 }

@@ -63,13 +63,15 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
         .label(Label::themed("mb_fill", ""))
         .width(Width::flex(1));
 
+    let dirty = app.session.is_dirty();
+    let edited_bytes = app.session.changed_byte_count();
     let pills = if vw >= 1040 && app.document.has_rom() {
         Row::new("menu_pills")
             .align(Align::Center)
             .spacing(0, 5)
             .button(pill_btn(
                 "checksum",
-                &format!("CRC 0x{:08X}", app.fixture.original_crc32),
+                &format!("CRC 0x{:08X}", app.session.shadow_crc32()),
                 k.ok_tint,
                 k.ok,
                 None,
@@ -78,18 +80,22 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .width(Width::Content)
             .button(pill_btn(
                 "deltas",
-                &format!("{} deltas", app.fixture.modified_byte_count),
-                k.warn_tint,
-                k.warn,
+                &format!("{edited_bytes} edits"),
+                if dirty { k.warn_tint } else { k.elevated },
+                if dirty { k.warn } else { k.secondary },
                 None,
                 k,
             ))
             .width(Width::Content)
             .button(pill_btn(
                 "session",
-                "Read-only",
-                k.accent_tint,
-                k.accent,
+                if dirty {
+                    "Offline · Dirty"
+                } else {
+                    "Offline Edit"
+                },
+                if dirty { k.warn_tint } else { k.accent_tint },
+                if dirty { k.warn } else { k.accent },
                 None,
                 k,
             ))
@@ -99,9 +105,13 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .align(Align::Center)
             .button(pill_btn(
                 "session",
-                "Read-only",
-                k.accent_tint,
-                k.accent,
+                if dirty {
+                    "Offline · Dirty"
+                } else {
+                    "Offline Edit"
+                },
+                if dirty { k.warn_tint } else { k.accent_tint },
+                if dirty { k.warn } else { k.accent },
                 None,
                 k,
             ))
@@ -165,11 +175,12 @@ pub(super) fn rom_strip(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .width(Width::Content)
             .label(Label::themed("rs_sz", "64 KiB").text_style(mono(10, k.muted)))
             .width(Width::Content);
-        if app.fixture.modified_byte_count > 0 {
+        let edited_bytes = app.session.changed_byte_count();
+        if edited_bytes > 0 {
             inner = inner
                 .card(badge_chip(
                     "rs_mod",
-                    &format!("*{}", app.fixture.modified_byte_count),
+                    &format!("*{edited_bytes}"),
                     k.warn_tint,
                     k.warn,
                 ))
@@ -239,8 +250,15 @@ pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
         let is_split = app.split_tab == Some(tab);
         let pinned = app.pinned_views.contains(&tab);
         let tab_label = if tab == PilotTab::Maps && app.document.has_defs() {
-            let short = &app.fixture.defs[app.selected_map].name;
-            short.chars().take(24).collect::<String>()
+            let short = &app.session.defs[app.selected_map].name;
+            let base: String = short.chars().take(23).collect();
+            if app.session.map_changed_cell_count(app.selected_map) > 0 {
+                format!("{base}*")
+            } else {
+                base
+            }
+        } else if tab == PilotTab::Hex && app.session.is_dirty() {
+            format!("{}*", tab.tab_label())
         } else {
             tab.tab_label().into()
         };
@@ -878,12 +896,16 @@ pub(super) fn center_workspace(app: &PilotApp, width: u16, height: u16, k: KiviT
 }
 
 pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
+    let dirty = app.session.is_dirty();
+    let undo = app.session.undo_status();
     let mode_text = if !app.document.has_rom() {
-        "Offline  |  No ROM"
+        "Offline  |  ECU Disconnected"
+    } else if dirty {
+        "Offline Editing*  |  ECU Disconnected"
     } else if app.document.has_defs() {
-        "Read-Only  |  64 KiB ROM + Defs"
+        "Offline Editing  |  ECU Disconnected"
     } else {
-        "Read-Only  |  64 KiB ROM Only"
+        "Offline Editing (ROM Only)  |  ECU Disconnected"
     };
 
     let mut row = Row::new("status_bar")
@@ -892,8 +914,8 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
         .button(pill_btn(
             "mode_btn",
             mode_text,
-            k.accent_tint,
-            k.accent,
+            if dirty { k.warn_tint } else { k.accent_tint },
+            if dirty { k.warn } else { k.accent },
             None,
             k,
         ))
@@ -902,8 +924,11 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
     if vw >= 780 {
         let info = if app.document.has_rom() {
             format!(
-                "CRC32 0x{:08X}  |  {} modified bytes",
-                app.fixture.original_crc32, app.fixture.modified_byte_count
+                "CRC32 0x{:08X}  |  {} edited B  |  U:{}/R:{}",
+                app.session.shadow_crc32(),
+                app.session.changed_byte_count(),
+                undo.undo_count,
+                undo.redo_count
             )
         } else {
             "No ROM loaded".to_owned()

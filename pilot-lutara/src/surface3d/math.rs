@@ -1,7 +1,7 @@
 use kivi_defs::evaluate_scaling;
 use lutara::{Color, Rect};
 
-use crate::fixture::PilotFixture;
+use crate::document::DocumentSession;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CameraPreset {
@@ -158,8 +158,8 @@ impl SurfaceGrid {
     }
 }
 
-pub fn extract_3d_grid(fixture: &PilotFixture, map_idx: usize, compare: bool) -> SurfaceGrid {
-    let def = &fixture.defs[map_idx];
+pub fn extract_3d_grid(session: &DocumentSession, map_idx: usize, compare: bool) -> SurfaceGrid {
+    let def = &session.defs[map_idx];
     let orig_rows = def.rows.max(1);
     let orig_cols = def.cols.max(1);
     let mut raw_active = Vec::with_capacity(orig_rows * orig_cols);
@@ -169,17 +169,20 @@ pub fn extract_3d_grid(fixture: &PilotFixture, map_idx: usize, compare: bool) ->
     for r in 0..orig_rows {
         for c in 0..orig_cols {
             let addr = def.address + (r * orig_cols + c) * def.dtype.byte_size();
-            let base_raw = fixture
-                .original
+            let base_raw = session
+                .original()
                 .read_value(addr, def.dtype, def.endian)
                 .unwrap_or(0.0);
             let active_raw = if compare {
-                fixture
-                    .modified
+                session
+                    .donor_compare()
                     .read_value(addr, def.dtype, def.endian)
                     .unwrap_or(base_raw)
             } else {
-                base_raw
+                session
+                    .shadow()
+                    .read_value(addr, def.dtype, def.endian)
+                    .unwrap_or(base_raw)
             };
             let base_eng = evaluate_scaling(&def.scaling.equation, base_raw).unwrap_or(base_raw);
             let active_eng =

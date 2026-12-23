@@ -4,16 +4,26 @@ use lutara::{
     GridStyle, Rect, Stroke,
 };
 
+use kivi_core::memory_map::MemoryMap;
 use kivi_defs::{evaluate_scaling, MapKind};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::app::{DisplayMode, PilotApp};
+use crate::document::DocumentSession;
 use crate::fixture::{CalibEntry, PilotFixture};
 use crate::icons;
-use crate::theme::{action_btn, badge_chip, mono, sans, sans_bold, HeatmapPalette, KiviTokens};
+use crate::theme::{
+    action_btn, badge_chip, input_surface, mono, sans, sans_bold, HeatmapPalette, KiviTokens,
+};
 
 pub struct Matrix {
     fixture: Arc<PilotFixture>,
+    original: MemoryMap,
+    shadow: MemoryMap,
+    donor: MemoryMap,
+    modified_offsets: Arc<HashSet<usize>>,
+    session_rev: u64,
     map: usize,
     first: usize,
     palette: HeatmapPalette,
@@ -27,18 +37,23 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    pub fn new(
+    pub fn from_session(
         fixture: Arc<PilotFixture>,
+        session: &DocumentSession,
         map: usize,
         colors: KiviTokens,
         palette: HeatmapPalette,
         display_mode: DisplayMode,
         compare: bool,
     ) -> Self {
-        let _def = &fixture.defs[map];
         let first = fixture.entry_start_for_map(map);
         let mut matrix = Self {
             fixture,
+            original: session.original().clone(),
+            shadow: session.shadow().clone(),
+            donor: session.donor_compare().clone(),
+            modified_offsets: Arc::clone(session.changed_offsets()),
+            session_rev: session.revision(),
             map,
             first,
             palette,
@@ -81,17 +96,22 @@ impl Matrix {
         let entry = self.entry(row, col)?;
         let def = &self.fixture.defs[self.map];
         let address = entry.address as usize;
+        let sz = def.dtype.byte_size();
         let stock_raw = self
-            .fixture
             .original
             .read_value(address, def.dtype, def.endian)
             .ok()?;
-        let comp_raw = self
-            .fixture
-            .modified
+        let shadow_raw = self
+            .shadow
             .read_value(address, def.dtype, def.endian)
             .ok()?;
-        let raw = if self.compare { comp_raw } else { stock_raw };
+        let raw = if self.compare {
+            self.donor
+                .read_value(address, def.dtype, def.endian)
+                .unwrap_or(shadow_raw)
+        } else {
+            shadow_raw
+        };
         let stock_eng = evaluate_scaling(entry.equation, stock_raw).ok()?;
         let active_eng = evaluate_scaling(entry.equation, raw).ok()?;
         let val = match self.display_mode {
@@ -106,8 +126,12 @@ impl Matrix {
             }
             DisplayMode::Eng => active_eng,
         };
-        val.is_finite()
-            .then_some((raw, val, stock_eng, self.compare && stock_raw != comp_raw))
+        let changed = if self.compare {
+            stock_raw != raw
+        } else {
+            (address..address.saturating_add(sz)).any(|off| self.modified_offsets.contains(&off))
+        };
+        val.is_finite().then_some((raw, val, stock_eng, changed))
     }
 
     pub fn stats(&self) -> (f64, f64, f64) {
@@ -145,6 +169,7 @@ impl DataGridSource for Matrix {
             | ((self.palette as u64) << 8)
             | ((self.display_mode as u64) << 12)
             | (u64::from(self.compare) << 16)
+            | (self.session_rev.wrapping_shl(18))
     }
 
     fn column(&self, col: usize) -> GridColumn {
@@ -162,7 +187,9 @@ impl DataGridSource for Matrix {
                 .as_ref()
                 .and_then(|ax| ax.values.get(col - 1))
                 .map_or_else(|| (col - 1).to_string(), |v| format!("{v:.0}"));
-            GridColumn::new(header, self.cell_width).align(CellAlign::Right)
+            GridColumn::new(header, self.cell_width)
+                .align(CellAlign::Right)
+                .editable()
         }
     }
 
@@ -222,13 +249,16 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 .text_style(sans(12, k.muted)),
         );
     }
-    let def = &app.fixture.defs[app.selected_map];
+    let def = &app.session.defs[app.selected_map];
     if matches!(def.kind, MapKind::Constant | MapKind::Flag) && !app.force_scalar_grid {
         return crate::scalar::view(app, width, height);
     }
     let is_1d = def.rows == 1 && def.cols > 1;
-    let mut source = Matrix::new(
+    let map_dirty_count = app.session.map_changed_cell_count(app.selected_map);
+    let undo = app.session.undo_status();
+    let mut source = Matrix::from_session(
         app.fixture.clone(),
+        &app.session,
         app.selected_map,
         k,
         app.palette,
@@ -251,7 +281,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
 
     let show_curve = is_1d || app.show_slice_chart;
     let curve_h = if show_curve { 154u16 } else { 0 };
-    let chrome_reserve = 152u16 + curve_h;
+    let chrome_reserve = 186u16 + curve_h;
     let natural_grid_h = (def.rows * 26 + 30) as u16;
     let grid_h = if app.matrix_detail {
         height.saturating_sub(chrome_reserve).max(150)
@@ -315,10 +345,6 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 .icon_source(icons::shield_check(12)),
         )
         .width(Width::Content)
-        .button(action_btn("smooth_ro", "Smoothing", false, true, k))
-        .width(Width::Content)
-        .button(action_btn("interp_ro", "Interpolate", false, true, k))
-        .width(Width::Content)
         .label(Label::themed("tools_spacer", ""))
         .width(Width::flex(1));
     if width >= 660 {
@@ -327,9 +353,11 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 Label::themed(
                     "ro_hint",
                     if app.matrix_compare {
-                        "Amber: modified vs stock"
+                        "Amber: donor vs stock"
+                    } else if map_dirty_count > 0 {
+                        "Amber: edited vs stock · Shadow RAM"
                     } else {
-                        "Read-only · Phase 6B-1 unlocks editing"
+                        "Offline editing · Shadow RAM"
                     },
                 )
                 .text_style(sans(10, k.muted)),
@@ -353,12 +381,28 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         )
         .width(Width::Fixed(18))
         .label(Label::themed("map_name", &def.name).text_style(sans_bold(13, k.ink)))
-        .width(Width::Content)
-        .card(badge_chip("ro_badge", "Read-Only", k.warn_tint, k.warn))
         .width(Width::Content);
+    if def.read_only {
+        header_row = header_row
+            .card(badge_chip("ro_badge", "Read-Only", k.warn_tint, k.warn))
+            .width(Width::Content);
+    } else if map_dirty_count > 0 {
+        header_row = header_row
+            .card(badge_chip(
+                "mod_badge",
+                &format!("Modified ({map_dirty_count})"),
+                k.warn_tint,
+                k.warn,
+            ))
+            .width(Width::Content);
+    } else {
+        header_row = header_row
+            .card(badge_chip("ed_badge", "Editable", k.accent_tint, k.accent))
+            .width(Width::Content);
+    }
     if width >= 720 {
         header_row = header_row
-            .card(badge_chip("ver_badge", "Verified", k.ok_tint, k.ok))
+            .card(badge_chip("ver_badge", "Offline", k.ok_tint, k.ok))
             .width(Width::Content);
     }
     header_row = header_row
@@ -386,25 +430,65 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .button(action_btn("properties", "Properties", false, false, k))
         .width(Width::Content);
 
-    // Row 3: Compact edit-locked + live display toolbar
-    let mut toolbar = Row::toolbar("matrix_tools", "Calibration display")
+    // Row 3: Live offline editing + display toolbar
+    let mut toolbar = Row::toolbar("matrix_tools", "Calibration editing and display")
         .align(Align::Center)
         .spacing(0, 4);
     if width >= 820 {
         toolbar = toolbar
-            .button(action_btn("inc_ro", "+0.25", false, true, k))
+            .button(action_btn("inc_cell", "+0.25", false, def.read_only, k))
             .width(Width::Content)
-            .button(action_btn("dec_ro", "-0.25", false, true, k))
+            .button(action_btn("dec_cell", "-0.25", false, def.read_only, k))
             .width(Width::Content)
-            .button(action_btn("bilinear_ro", "Bilinear", false, true, k))
+            .button(action_btn(
+                "bilinear_sel",
+                "Bilinear",
+                false,
+                def.read_only || app.matrix_selection.is_none(),
+                k,
+            ))
             .width(Width::Content)
-            .button(action_btn("smooth3_ro", "Smooth 3x3", false, true, k))
+            .button(action_btn(
+                "smooth3_sel",
+                "Smooth 3x3",
+                false,
+                def.read_only || def.rows < 3 || def.cols < 3,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "undo",
+                &format!("Undo ({})", undo.undo_count),
+                false,
+                !undo.can_undo,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "redo",
+                &format!("Redo ({})", undo.redo_count),
+                false,
+                !undo.can_redo,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "revert_map",
+                "Revert",
+                false,
+                map_dirty_count == 0,
+                k,
+            ))
             .width(Width::Content);
     } else if width >= 520 {
         toolbar = toolbar
-            .button(action_btn("inc_ro", "+0.25", false, true, k))
+            .button(action_btn("inc_cell", "+0.25", false, def.read_only, k))
             .width(Width::Content)
-            .button(action_btn("dec_ro", "-0.25", false, true, k))
+            .button(action_btn("dec_cell", "-0.25", false, def.read_only, k))
+            .width(Width::Content)
+            .button(action_btn("undo", "Undo", false, !undo.can_undo, k))
+            .width(Width::Content)
+            .button(action_btn("redo", "Redo", false, !undo.can_redo, k))
             .width(Width::Content);
     }
     toolbar = toolbar
@@ -423,9 +507,9 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .button(action_btn(
             "compare",
             if app.matrix_compare {
-                "Compare"
+                "Donor"
             } else {
-                "Stock"
+                "Shadow"
             },
             app.matrix_compare,
             false,
@@ -451,6 +535,54 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             ))
             .width(Width::Content);
     }
+
+    // Row 4: Focused-cell inline offline editor bar
+    let (fr, fc) = app.matrix_focused_cell;
+    let cell_addr = def.address + (fr * def.cols + fc) * def.dtype.byte_size();
+    let (_, _, stock_eng, cell_changed) = app
+        .session
+        .read_cell(app.selected_map, fr, fc)
+        .unwrap_or((0.0, 0.0, 0.0, false));
+    let mut edit_row = Row::new("matrix_edit")
+        .align(Align::Center)
+        .spacing(0, 5)
+        .label(
+            Label::themed("me_coord", format!("[{fr},{fc}] 0x{cell_addr:04X}"))
+                .text_style(mono(10, k.accent)),
+        )
+        .width(Width::Content)
+        .label(
+            Label::themed("me_orig", format!("Stock {stock_eng:.2}")).text_style(mono(10, k.muted)),
+        )
+        .width(Width::Content)
+        .text_input(
+            TextInput::new("cell_value", "Cell value", &app.matrix_edit_input)
+                .hide_label(true)
+                .placeholder("value")
+                .text_style(mono(11, k.ink))
+                .surface(input_surface(k)),
+        )
+        .width(Width::Fixed(96))
+        .button(action_btn("apply_cell", "Apply", true, def.read_only, k))
+        .width(Width::Content)
+        .button(action_btn("cancel_cell", "Cancel", false, false, k))
+        .width(Width::Content)
+        .button(action_btn("revert_cell", "Orig", false, !cell_changed, k))
+        .width(Width::Content);
+    if let Some(fb) = &app.matrix_feedback {
+        let (bg, fg) = if fb.is_error {
+            (k.danger_tint, k.danger)
+        } else {
+            (k.ok_tint, k.ok)
+        };
+        let short_msg: String = fb.message.chars().take(42).collect();
+        edit_row = edit_row
+            .card(badge_chip("me_fb", &short_msg, bg, fg))
+            .width(Width::Content);
+    }
+    edit_row = edit_row
+        .label(Label::themed("me_sp", ""))
+        .width(Width::flex(1));
 
     // Footer bar: selection stats + shortcut keycaps
     let mut footer_row = Row::new("matrix_footer_row")
@@ -497,12 +629,20 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .row(footer_row)
         .width(Width::flex(1));
 
+    let padded_ed = Row::new("ed_pad")
+        .align(Align::Center)
+        .spacing(10, 4)
+        .row(edit_row)
+        .width(Width::flex(1));
+
     let mut inner = Column::nested("map_card_inner")
         .spacing(0, 0)
         .row(tools_bar)
         .separator(Separator::new("mx_sep_tools"))
         .row(padded_hdr)
-        .row(padded_tb);
+        .row(padded_tb)
+        .separator(Separator::new("mx_sep_ed"))
+        .row(padded_ed);
 
     if show_curve {
         inner = inner.row(
@@ -554,23 +694,27 @@ fn kbd_chip(key: &'static str, label: &'static str, k: KiviTokens) -> lutara::Cu
 
 fn curve_profile_chart(app: &PilotApp, width: u16, height: u16) -> lutara::Custom {
     let k = app.tokens();
-    let def = &app.fixture.defs[app.selected_map];
-    let fixture = app.fixture.clone();
+    let def = &app.session.defs[app.selected_map];
+    let orig = app.session.original();
+    let shadow = app.session.shadow();
     let map_idx = app.selected_map;
-    let compare = app.matrix_compare;
+    let compare = app.matrix_compare || app.session.map_changed_cell_count(map_idx) > 0;
     let mut stock_pts = Vec::with_capacity(def.cols);
     let mut comp_pts = Vec::with_capacity(def.cols);
     let mut x_labels = Vec::with_capacity(def.cols);
     for c in 0..def.cols {
         let addr = def.address + c * def.dtype.byte_size();
-        let s_raw = fixture
-            .original
-            .read_value(addr, def.dtype, def.endian)
-            .unwrap_or(0.0);
-        let c_raw = fixture
-            .modified
-            .read_value(addr, def.dtype, def.endian)
-            .unwrap_or(0.0);
+        let s_raw = orig.read_value(addr, def.dtype, def.endian).unwrap_or(0.0);
+        let c_raw = if app.matrix_compare {
+            app.session
+                .donor_compare()
+                .read_value(addr, def.dtype, def.endian)
+                .unwrap_or(s_raw)
+        } else {
+            shadow
+                .read_value(addr, def.dtype, def.endian)
+                .unwrap_or(s_raw)
+        };
         stock_pts.push(evaluate_scaling(&def.scaling.equation, s_raw).unwrap_or(s_raw));
         comp_pts.push(evaluate_scaling(&def.scaling.equation, c_raw).unwrap_or(c_raw));
         let xl = def
@@ -583,7 +727,7 @@ fn curve_profile_chart(app: &PilotApp, width: u16, height: u16) -> lutara::Custo
     let unit = def.scaling.unit.clone();
     let title = format!(
         "Profile Curve · {} (Row 0, {} pts)",
-        fixture.defs[map_idx].name, def.cols
+        app.session.defs[map_idx].name, def.cols
     );
 
     Custom::graphic("curve_profile", &title, width, height).paint(move |ctx| {
@@ -700,8 +844,9 @@ mod tests {
     #[test]
     fn matrix_preserves_row_major_addresses_and_real_axis_labels() {
         let app = PilotApp::new();
-        let matrix = Matrix::new(
+        let matrix = Matrix::from_session(
             app.fixture.clone(),
+            &app.session,
             0,
             app.tokens(),
             HeatmapPalette::Classic,

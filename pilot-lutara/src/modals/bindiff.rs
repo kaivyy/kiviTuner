@@ -1,7 +1,7 @@
 use lutara::{Align, Card, Column, Justify, Label, Row, Separator, TextInput, Width};
 
 use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
-use crate::app::PilotApp;
+use crate::app::{DiffSourceMode, PilotApp};
 use crate::fixture::ROM_LEN;
 use crate::theme::{
     action_btn, badge_chip, bordered_card, input_surface, modal_surface, mono, mono_bold, sans,
@@ -10,30 +10,38 @@ use crate::theme::{
 
 pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
-    let total_clusters = f.diff_clusters.len();
-    let count_2d = f
-        .diff_clusters
-        .iter()
-        .filter(|c| c.kind.contains("2D"))
-        .count();
-    let count_1d = f
-        .diff_clusters
-        .iter()
-        .filter(|c| c.kind.contains("1D"))
-        .count();
-    let count_sc = f
-        .diff_clusters
+    let is_session = app.diff_source == DiffSourceMode::SessionShadow;
+    let clusters = if is_session {
+        app.session.diff_clusters()
+    } else {
+        &f.diff_clusters
+    };
+    let changed_bytes = if is_session {
+        app.session.changed_byte_count()
+    } else {
+        f.modified_byte_count
+    };
+    let total_clusters = clusters.len();
+    let count_2d = clusters.iter().filter(|c| c.kind.contains("2D")).count();
+    let count_1d = clusters.iter().filter(|c| c.kind.contains("1D")).count();
+    let count_sc = clusters
         .iter()
         .filter(|c| c.kind.contains("Scalar"))
         .count();
 
     let mut max_delta = 0i32;
     let mut sum_delta = 0i64;
-    for (&o, &m) in f
-        .original
+    let target_slice = if is_session {
+        app.session.shadow().as_slice()
+    } else {
+        f.modified.as_slice()
+    };
+    for (&o, &m) in app
+        .session
+        .original()
         .as_slice()
         .iter()
-        .zip(f.modified.as_slice().iter())
+        .zip(target_slice.iter())
     {
         if o != m {
             let d = (i32::from(m) - i32::from(o)).abs();
@@ -41,8 +49,8 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
             sum_delta += i64::from(d);
         }
     }
-    let mean_delta = if f.modified_byte_count > 0 {
-        sum_delta as f64 / f.modified_byte_count as f64
+    let mean_delta = if changed_bytes > 0 {
+        sum_delta as f64 / changed_bytes as f64
     } else {
         0.0
     };
@@ -55,7 +63,7 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                 .spacing(0, 4)
                 .label(Label::themed("l", "CHANGED BYTES").text_style(sans_bold(9, k.muted)))
                 .label(
-                    Label::themed("v", format!("{} bytes", f.modified_byte_count))
+                    Label::themed("v", format!("{changed_bytes} bytes"))
                         .text_style(mono_bold(17, k.ink)),
                 ),
             k.bg,
@@ -156,7 +164,7 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
     let q = app.diff_query.trim().to_ascii_lowercase();
     let mut rows = Column::nested("bd_rows").spacing(0, 5);
     let mut shown = 0usize;
-    for (idx, cl) in f.diff_clusters.iter().enumerate() {
+    for (idx, cl) in clusters.iter().enumerate() {
         if app.diff_filter != "all" && cl.kind != app.diff_filter {
             continue;
         }
@@ -292,6 +300,27 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                     .text_style(mono(10, k.secondary)),
                             )
                             .width(Width::flex(1)),
+                    )
+                    .row(
+                        Row::new("diff_source")
+                            .align(Align::Center)
+                            .spacing(0, 6)
+                            .button(segmented_btn(
+                                "ds_session",
+                                &format!("Session Edits ({} B)", app.session.changed_byte_count()),
+                                is_session,
+                                false,
+                                k,
+                            ))
+                            .width(Width::Content)
+                            .button(segmented_btn(
+                                "ds_donor",
+                                &format!("Donor Fixture ({} B)", f.modified_byte_count),
+                                !is_session,
+                                false,
+                                k,
+                            ))
+                            .width(Width::Content),
                     )
                     .row(kpi)
                     .row(filters)

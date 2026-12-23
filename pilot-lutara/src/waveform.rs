@@ -282,7 +282,7 @@ fn wave_icon_btn(
 
 pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let k = app.tokens();
-    let range = app.waveform.range(app.fixture.original.len());
+    let range = app.waveform.range(app.session.shadow().len());
     let wide = app.waveform.wide;
     let be = app.waveform.big_endian;
     let compact = height < 420;
@@ -383,7 +383,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             "next",
             "Next",
             false,
-            range.end == app.fixture.original.len(),
+            range.end == app.session.shadow().len(),
             k,
         ))
         .width(Width::Content)
@@ -418,6 +418,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .width(Width::Fixed(8));
 
     let source = app.fixture.clone();
+    let shadow_rom = app.session.shadow().clone();
+    let live_clusters = app.session.diff_clusters().to_vec();
     let samples = range.clone();
     let show_defs = app.document.has_defs();
     let layout_h = 48u16;
@@ -506,7 +508,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 }
             }
         }
-        for cl in &source.diff_clusters {
+        for cl in &live_clusters {
             if cl.end > samples.start && cl.start < samples.end {
                 let s0 = cl.start.max(samples.start) - samples.start;
                 let s1 = cl.end.min(samples.end) - samples.start;
@@ -521,7 +523,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         }
 
         // Build connected min/max envelope polygon + anti-aliased polyline trace
-        let bytes = &source.original.as_slice()[samples.clone()];
+        let bytes = shadow_rom.read_window_vec(samples.start, samples.len());
+        let bytes = bytes.as_slice();
         let bins = (plot_w as usize).clamp(2, MAX_BINS);
         let mut upper = Vec::with_capacity(bins);
         let mut lower = Vec::with_capacity(bins);

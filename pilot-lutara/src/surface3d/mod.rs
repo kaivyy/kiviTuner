@@ -297,7 +297,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let def = &app.fixture.defs[app.selected_map];
     let cam = app.surface_3d.clone();
     let palette = app.palette;
-    let grid = extract_3d_grid(&app.fixture, app.selected_map, app.matrix_compare);
+    let grid = extract_3d_grid(&app.session, app.selected_map, app.matrix_compare);
 
     let title_suffix = if app.workspace_mode == WorkspaceMode::Full3D {
         " (3D Full)"

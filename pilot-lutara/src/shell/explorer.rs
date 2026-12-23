@@ -369,10 +369,15 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
 
             if !collapsed {
                 for def_idx in matching {
-                    let def = &app.fixture.defs[def_idx];
+                    let def = &app.session.defs[def_idx];
                     let selected = app.selected_map == def_idx;
+                    let dirty_cells = app.session.map_changed_cell_count(def_idx);
                     let is_scalar = def.kind == MapKind::Flag || (def.rows == 1 && def.cols == 1);
-                    let dims_label = format!("{}x{}", def.rows, def.cols);
+                    let dims_label = if dirty_cells > 0 {
+                        format!("*{dirty_cells} {}x{}", def.rows, def.cols)
+                    } else {
+                        format!("{}x{}", def.rows, def.cols)
+                    };
                     let row_bg = if selected { k.accent_tint } else { k.surface };
                     let row_fg = if selected { k.accent } else { k.secondary };
 
@@ -383,7 +388,9 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                         .label(Label::themed("me_ind", ""))
                         .width(Width::Fixed(12));
 
-                    if !is_scalar {
+                    if dirty_cells > 0 {
+                        entry = entry.custom(verified_dot(k.warn)).width(Width::Fixed(8));
+                    } else if !is_scalar {
                         entry = entry.custom(verified_dot(k.ok)).width(Width::Fixed(8));
                     } else {
                         entry = entry
@@ -391,11 +398,19 @@ pub(super) fn explorer(app: &PilotApp, _height: u16, k: KiviTokens) -> Card {
                             .width(Width::Fixed(8));
                     }
 
+                    if def.read_only {
+                        entry = entry
+                            .icon(
+                                Icon::from_source("me_lk", "Read-only", icons::lock(11))
+                                    .color(k.warn),
+                            )
+                            .width(Width::Fixed(12));
+                    } else {
+                        entry = entry
+                            .label(Label::themed("me_rw", ""))
+                            .width(Width::Fixed(4));
+                    }
                     entry = entry
-                        .icon(
-                            Icon::from_source("me_lk", "Read-only", icons::lock(11)).color(k.warn),
-                        )
-                        .width(Width::Fixed(12))
                         .button(
                             Button::themed("map", def.name.clone())
                                 .variant(ButtonVariant::Ghost)

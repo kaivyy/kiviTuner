@@ -40,9 +40,12 @@ fn kv_row(
 
 pub fn inspector(app: &PilotApp, _height: u16) -> Card {
     let k = app.tokens();
-    let f = &app.fixture;
-    let def = &f.defs[app.selected_map];
-    let crc_match = f.original_crc32 == f.modified_crc32;
+    let s = &app.session;
+    let def = &s.defs[app.selected_map];
+    let undo = s.undo_status();
+    let dirty = s.is_dirty();
+    let map_dirty = s.map_changed_cell_count(app.selected_map) > 0;
+    let crc_match = s.original_crc32() == s.shadow_crc32();
 
     let title_bar = Row::new("inspector_hdr")
         .align(Align::Center)
@@ -72,13 +75,7 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
         Column::nested("ip_col")
             .spacing(4, 4)
             .label(section_header("ROM PROJECT", k))
-            .row(kv_row(
-                "ip_doc",
-                "Source",
-                "Sample ECU ROM".into(),
-                false,
-                k,
-            ))
+            .row(kv_row("ip_doc", "Source", s.name.clone(), false, k))
             .row(kv_row(
                 "ip_sz",
                 "Size",
@@ -89,14 +86,32 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
             .row(kv_row(
                 "ip_sha",
                 "Stock SHA",
-                short_sha(&f.original_sha256),
+                short_sha(s.original_sha256()),
                 true,
                 k,
             ))
             .row(kv_row(
                 "ip_cmp",
-                "Mod SHA",
-                short_sha(&f.modified_sha256),
+                "Shadow SHA",
+                short_sha(s.shadow_sha256()),
+                true,
+                k,
+            ))
+            .row(kv_row(
+                "ip_cow",
+                "CoW Shadow",
+                format!(
+                    "{} B ({} rng)",
+                    s.unique_shadow_bytes(),
+                    s.changed_ranges().len()
+                ),
+                true,
+                k,
+            ))
+            .row(kv_row(
+                "ip_hist",
+                "History",
+                format!("Undo {} / Redo {}", undo.undo_count, undo.redo_count),
                 true,
                 k,
             )),
@@ -166,7 +181,7 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .card(badge_chip("iv_b1", "STOCK", k.surface, k.secondary))
                     .width(Width::Content)
                     .label(
-                        Label::themed("iv_t1", format!("0x{:08X}", f.original_crc32))
+                        Label::themed("iv_t1", format!("0x{:08X}", s.original_crc32()))
                             .text_style(mono(10, k.muted)),
                     )
                     .width(Width::flex(1)),
@@ -175,10 +190,10 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                 Row::new("iv_v2")
                     .align(Align::Center)
                     .spacing(0, 6)
-                    .card(badge_chip("iv_b2", "CMP", k.accent_tint, k.accent))
+                    .card(badge_chip("iv_b2", "SHDW", k.accent_tint, k.accent))
                     .width(Width::Content)
                     .label(
-                        Label::themed("iv_t2", format!("0x{:08X}", f.modified_crc32))
+                        Label::themed("iv_t2", format!("0x{:08X}", s.shadow_crc32()))
                             .text_style(mono(10, k.ink)),
                     )
                     .width(Width::flex(1)),
@@ -211,7 +226,7 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .spacing(0, 6)
                     .card(badge_chip(
                         "ic_badge",
-                        if crc_match { "OK" } else { "DIFF" },
+                        if crc_match { "CLEAN" } else { "DIRTY" },
                         if crc_match { k.ok_tint } else { k.warn_tint },
                         if crc_match { k.ok } else { k.warn },
                     ))
@@ -221,7 +236,8 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                             "ic_lbl",
                             format!(
                                 "mod256 0x{:02X} / 0x{:02X}",
-                                f.original_mod256, f.modified_mod256
+                                s.original_mod256(),
+                                s.shadow_mod256()
                             ),
                         )
                         .text_style(mono(10, k.secondary)),
@@ -231,7 +247,7 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
             .label(
                 Label::themed(
                     "ic_note",
-                    "Read-only check; firmware checksum repair is disabled.",
+                    "Offline shadow check; ECU flashing & hardware writes are blocked.",
                 )
                 .text_style(sans(10, k.muted)),
             ),
@@ -241,38 +257,60 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
         6,
     );
 
-    let mut ledger_col = Column::nested("il_col").spacing(4, 4).row(
-        Row::new("inspector_ledger_hdr")
-            .align(Align::Center)
-            .label(section_header("CHANGE LEDGER", k))
-            .width(Width::flex(1))
-            .button(action_btn("diff_modal", "All", false, false, k))
-            .width(Width::Content),
-    );
-    for (idx, cl) in f.diff_clusters.iter().take(4).enumerate() {
-        ledger_col = ledger_col.row(
-            Row::new("inspector_cluster")
-                .keyed(idx as u64 + 1)
-                .button(
-                    Button::themed(
-                        "cluster",
-                        format!("0x{:04X}  {}  ({}B)", cl.start, cl.label, cl.changed_bytes),
-                    )
-                    .variant(ButtonVariant::Ghost)
-                    .size(ButtonSize::Compact)
-                    .text_style(mono(10, k.secondary))
-                    .style(ButtonStyle {
-                        fill: Some(k.surface),
-                        hover_fill: Some(k.elevated),
-                        border: None,
-                        border_width: Some(0),
-                        radius: Some(4),
-                        padding: Some((6, 4)),
-                        ..ButtonStyle::default()
-                    }),
-                )
+    let mut ledger_col = Column::nested("il_col")
+        .spacing(4, 4)
+        .row(
+            Row::new("inspector_ledger_hdr")
+                .align(Align::Center)
+                .label(section_header("CHANGE LEDGER", k))
+                .width(Width::flex(1))
+                .button(action_btn("diff_modal", "All", false, false, k))
+                .width(Width::Content),
+        )
+        .row(
+            Row::new("inspector_edit")
+                .spacing(0, 4)
+                .button(action_btn("undo", "Undo", false, !undo.can_undo, k))
+                .width(Width::flex(1))
+                .button(action_btn("redo", "Redo", false, !undo.can_redo, k))
+                .width(Width::flex(1))
+                .button(action_btn("revert_map", "Rev Map", false, !map_dirty, k))
+                .width(Width::flex(1))
+                .button(action_btn("revert_all", "Rev All", false, !dirty, k))
                 .width(Width::flex(1)),
         );
+    let clusters = s.diff_clusters();
+    if clusters.is_empty() {
+        ledger_col = ledger_col.label(
+            Label::themed("il_empty", "No offline edits in current session.")
+                .text_style(sans(10, k.muted)),
+        );
+    } else {
+        for (idx, cl) in clusters.iter().take(4).enumerate() {
+            ledger_col = ledger_col.row(
+                Row::new("inspector_cluster")
+                    .keyed(idx as u64 + 1)
+                    .button(
+                        Button::themed(
+                            "cluster",
+                            format!("0x{:04X}  {}  ({}B)", cl.start, cl.label, cl.changed_bytes),
+                        )
+                        .variant(ButtonVariant::Ghost)
+                        .size(ButtonSize::Compact)
+                        .text_style(mono(10, k.secondary))
+                        .style(ButtonStyle {
+                            fill: Some(k.surface),
+                            hover_fill: Some(k.elevated),
+                            border: None,
+                            border_width: Some(0),
+                            radius: Some(4),
+                            padding: Some((6, 4)),
+                            ..ButtonStyle::default()
+                        }),
+                    )
+                    .width(Width::flex(1)),
+            );
+        }
     }
     let ledger_card = bordered_card("CHANGE LEDGER", ledger_col, k.bg, k.border, 8, 6);
 

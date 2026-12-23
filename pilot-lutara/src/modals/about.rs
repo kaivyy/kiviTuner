@@ -199,11 +199,11 @@ pub(super) fn smart_open(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
 }
 
 pub(super) fn export_guard(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
-    let f = &app.fixture;
+    let s = &app.session;
     floating_modal_frame(
         ctx,
         "Export Checksum Guard",
-        "Pre-export verification summary (writing to disk is disabled in Phase 6B-0C)",
+        "Pre-export verification summary (writing to disk is disabled in Phase 6B-1)",
         Column::nested("ex_body")
             .card(bordered_card(
                 "Verification",
@@ -212,25 +212,25 @@ pub(super) fn export_guard(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -
                     .row(modal_kv(
                         "ex1",
                         "Stock CRC32",
-                        format!("0x{:08X}", f.original_crc32),
+                        format!("0x{:08X}", s.original_crc32()),
                         k,
                     ))
                     .row(modal_kv(
                         "ex2",
-                        "Comparison CRC32",
-                        format!("0x{:08X}", f.modified_crc32),
+                        "Shadow CRC32",
+                        format!("0x{:08X}", s.shadow_crc32()),
                         k,
                     ))
                     .row(modal_kv(
                         "ex3",
-                        "Modified Bytes",
-                        format!("{} bytes", f.modified_byte_count),
+                        "Edited Bytes",
+                        format!("{} bytes", s.changed_byte_count()),
                         k,
                     ))
                     .row(modal_kv(
                         "ex4",
                         "Disk Write",
-                        "BLOCKED (read-only pilot)".into(),
+                        "BLOCKED (offline Phase 6B-1)".into(),
                         k,
                     )),
                 k.bg,
@@ -255,11 +255,11 @@ pub(super) fn export_guard(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -
 }
 
 pub(super) fn session_scope(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
-    let f = &app.fixture;
+    let s = &app.session;
     floating_modal_frame(
         ctx,
         "Session Safety Scope",
-        "Offline qualification boundaries and invariant hashes",
+        "Offline synthetic editing boundaries and immutable stock hashes",
         Column::nested("ss_body").card(bordered_card(
             "Boundaries",
             Column::nested("ss_c")
@@ -273,23 +273,29 @@ pub(super) fn session_scope(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
                 .row(modal_kv(
                     "ss2",
                     "Original SHA-256",
-                    short_sha(&f.original_sha256),
+                    short_sha(s.original_sha256()),
                     k,
                 ))
                 .row(modal_kv(
                     "ss3",
-                    "Hardware I/O",
-                    "Disabled (no serial / J2534 / CAN)".into(),
+                    "Hardware / ECU",
+                    "Disconnected (no serial / J2534 / CAN)".into(),
                     k,
                 ))
                 .row(modal_kv(
                     "ss4",
-                    "ROM Writes",
-                    "Disabled (HexView read-only)".into(),
+                    "Access Mode",
+                    "Offline editing (Shadow RAM only)".into(),
                     k,
                 ))
                 .row(modal_kv(
                     "ss5",
+                    "Edited Bytes",
+                    format!("{} bytes (original immutable)", s.changed_byte_count()),
+                    k,
+                ))
+                .row(modal_kv(
+                    "ss6",
                     "Lutara Pin",
                     "lutara =0.1.0-dev.6 (crates.io)".into(),
                     k,
@@ -299,7 +305,69 @@ pub(super) fn session_scope(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             8,
             6,
         )),
-        Some(("READ-ONLY", k.ok_tint, k.ok)),
+        Some(("OFFLINE EDIT", k.accent_tint, k.accent)),
+        k,
+    )
+}
+
+pub(super) fn unsaved_changes(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
+    let changed = app.session.changed_byte_count();
+    let undo = app.session.undo_status().undo_count;
+    floating_modal_frame(
+        ctx,
+        "Unsaved Calibration Changes",
+        "Confirm before leaving the active offline editing session",
+        Column::nested("uc_body")
+            .spacing(0, 10)
+            .card(bordered_card(
+                "Pending edits",
+                Column::nested("uc_c")
+                    .spacing(8, 5)
+                    .label(
+                        Label::themed(
+                            "uc_msg",
+                            format!(
+                                "Shadow memory contains {changed} modified byte(s) across {undo} undo step(s). Original stock ROM remains immutable."
+                            ),
+                        )
+                        .text_style(sans(11, k.ink)),
+                    )
+                    .label(
+                        Label::themed(
+                            "uc_note",
+                            "Production disk save and ECU writes remain disabled in Phase 6B-1.",
+                        )
+                        .text_style(sans(10, k.muted)),
+                    ),
+                k.bg,
+                k.border,
+                8,
+                6,
+            ))
+            .row(
+                Row::new("unsaved_actions")
+                    .align(Align::Center)
+                    .spacing(0, 8)
+                    .button(action_btn("stay_editing", "Keep Editing", true, false, k))
+                    .width(Width::Content)
+                    .button(tint_btn(
+                        "revert_continue",
+                        "Revert & Continue",
+                        false,
+                        false,
+                        k,
+                    ))
+                    .width(Width::Content)
+                    .button(tint_btn(
+                        "discard_continue",
+                        "Discard & Continue",
+                        false,
+                        false,
+                        k,
+                    ))
+                    .width(Width::Content),
+            ),
+        Some(("UNSAVED", k.warn_tint, k.warn)),
         k,
     )
 }

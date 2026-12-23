@@ -224,20 +224,25 @@ pub fn details<const N: usize>(
 
 fn overview(app: &PilotApp, k: KiviTokens) -> Column {
     let f = &app.fixture;
+    let s = &app.session;
     let size = format!("{} KiB ({ROM_LEN} bytes)", ROM_LEN / 1024);
     let cells = if app.document.has_defs() {
-        format!("{} definitions / {} cells", f.defs.len(), f.entries.len())
+        format!("{} definitions / {} cells", s.defs.len(), f.entries.len())
     } else {
         "No definitions loaded".to_owned()
     };
     let changes = format!(
-        "{} fixture bytes differ ({} clusters)",
-        f.modified_byte_count,
-        f.diff_clusters.len()
+        "{} session edited bytes ({} clusters)",
+        s.changed_byte_count(),
+        s.diff_clusters().len()
     );
     let replay = format!("{} addresses sampled", f.telemetry.replay_hits);
-    let crc = format!("0x{:08X} / 0x{:08X}", f.original_crc32, f.modified_crc32);
-    let sum = format!("0x{:02X} / 0x{:02X}", f.original_mod256, f.modified_mod256);
+    let crc = format!("0x{:08X} / 0x{:08X}", s.original_crc32(), s.shadow_crc32());
+    let sum = format!(
+        "0x{:02X} / 0x{:02X}",
+        s.original_mod256(),
+        s.shadow_mod256()
+    );
 
     Column::nested("overview_wrap")
         .spacing(0, 8)
@@ -252,7 +257,20 @@ fn overview(app: &PilotApp, k: KiviTokens) -> Column {
                         .text_style(sans_bold(14, k.ink)),
                 )
                 .width(Width::flex(1))
-                .card(badge_chip("ov_ro", "READ-ONLY", k.ok_tint, k.ok))
+                .card(badge_chip(
+                    "ov_ro",
+                    if s.is_dirty() {
+                        "OFFLINE · DIRTY"
+                    } else {
+                        "OFFLINE EDIT"
+                    },
+                    if s.is_dirty() {
+                        k.warn_tint
+                    } else {
+                        k.accent_tint
+                    },
+                    if s.is_dirty() { k.warn } else { k.accent },
+                ))
                 .width(Width::Content),
         )
         .card(bordered_card(
@@ -266,16 +284,16 @@ fn overview(app: &PilotApp, k: KiviTokens) -> Column {
                     (
                         "project_sha",
                         "Original SHA-256",
-                        &short_sha(&f.original_sha256),
+                        &short_sha(s.original_sha256()),
                     ),
-                    ("project_crc", "CRC32 (stock / comparison)", &crc),
-                    ("project_sum", "Byte sum (stock / comparison)", &sum),
+                    ("project_crc", "CRC32 (stock / shadow)", &crc),
+                    ("project_sum", "Byte sum (stock / shadow)", &sum),
                     (
                         "project_cmp_sha",
-                        "Comparison SHA-256",
-                        &short_sha(&f.modified_sha256),
+                        "Shadow SHA-256",
+                        &short_sha(s.shadow_sha256()),
                     ),
-                    ("project_changes", "Change ledger", &changes),
+                    ("project_changes", "Session edits", &changes),
                     ("project_replay", "Telemetry replay", &replay),
                 ],
             ),
@@ -342,18 +360,22 @@ fn safety_scope(k: KiviTokens) -> Column {
                     (
                         "safe_source",
                         "Source",
-                        "Deterministic sample ROM and emulator replay",
+                        "Deterministic synthetic ROM (original bytes immutable)",
                     ),
                     (
                         "safe_connection",
                         "Connection",
-                        "Offline (no device transport)",
+                        "ECU disconnected (no J2534, CAN, or serial transport)",
                     ),
-                    ("safe_access", "Access", "Read-only"),
+                    (
+                        "safe_access",
+                        "Access",
+                        "Offline editing (in-memory CoW shadow RAM only)",
+                    ),
                     (
                         "safe_programming",
                         "Programming",
-                        "Calibration writes and flashing unavailable",
+                        "Live ECU writes, flashing, and source ROM overwrite blocked",
                     ),
                 ],
             ),

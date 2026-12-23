@@ -88,9 +88,10 @@ fn readonly_fixture_sha256_and_crc_remain_invariant_across_all_views() {
 }
 
 #[test]
-fn semantic_tree_exposes_roles_and_readonly_hex_rejects_edits() {
+fn semantic_tree_exposes_roles_and_editable_hex_preserves_original_rom() {
     let mut app = PilotApp::new();
     let initial_sha = app.fixture.original_sha256.clone();
+    let initial_crc = app.session.original_crc32();
     let mut ui = Ui::default();
     app.set_view(&mut ui);
 
@@ -106,17 +107,27 @@ fn semantic_tree_exposes_roles_and_readonly_hex_rejects_edits() {
         .find(|n| n.role == Role::HexView)
         .expect("Hex view must expose Role::HexView");
     let hex_sem = hex_node.hex.expect("HexSemantic payload");
-    assert!(hex_sem.read_only, "ROM HexView pilot must remain read-only");
+    assert!(
+        !hex_sem.read_only,
+        "Synthetic HexView pilot enables offline shadow editing in Phase 6B-1"
+    );
     assert_eq!(hex_sem.total_bytes, fixture::ROM_LEN as u64);
 
     let [hx0, hy0, hx1, hy1] = hex_node.bounds.edges();
-    ui.dispatch(Input::PointerDown {
-        x: (hx0 + hx1) / 2,
-        y: (hy0 + hy1) / 2,
-    });
-    ui.dispatch(Input::Text("FF"));
+    app.dispatch_and_sync(
+        &mut ui,
+        Input::PointerDown {
+            x: (hx0 + hx1) / 2,
+            y: (hy0 + hy1) / 2,
+        },
+    );
+    app.dispatch_and_sync(&mut ui, Input::Text("FF"));
     assert!(app.fixture.verify_original_integrity());
+    assert!(app
+        .session
+        .verify_original_integrity(&initial_sha, initial_crc));
     assert_eq!(app.fixture.original_sha256, initial_sha);
+    assert_eq!(app.session.original_sha256(), initial_sha);
 }
 
 #[test]

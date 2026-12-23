@@ -79,6 +79,9 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
     };
     let mut col = Column::nested(scope).spacing(2, 1);
 
+    let undo = app.session.undo_status();
+    let dirty = app.session.is_dirty();
+    let map_dirty = app.session.map_changed_cell_count(app.selected_map) > 0;
     let items: Vec<(&'static str, &'static str, Option<&'static str>, bool)> = match group {
         MenuGroup::File | MenuGroup::OpenRom => vec![
             ("load_defined", "Open sample ROM + definitions", None, false),
@@ -91,6 +94,12 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
                 !app.document.has_rom(),
             ),
             (
+                "cmd_reset_session",
+                "Reset Synthetic Session",
+                None,
+                !app.document.has_rom(),
+            ),
+            (
                 "close_rom",
                 "Close ROM workspace",
                 None,
@@ -98,6 +107,15 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             ),
         ],
         MenuGroup::Edit => vec![
+            ("cmd_undo", "Undo", Some("Ctrl+Z"), !undo.can_undo),
+            ("cmd_redo", "Redo", Some("Ctrl+Y"), !undo.can_redo),
+            (
+                "cmd_revert_map",
+                "Revert Selected Map to Stock",
+                None,
+                !map_dirty,
+            ),
+            ("cmd_revert_all", "Revert All Offline Edits", None, !dirty),
             ("open_palette", "Command Palette", Some("Ctrl+K"), false),
             (
                 "open_map_props",
