@@ -2,10 +2,24 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Base pin remains `lutara = "=0.1.0-dev.6"` (`crates.io`); temporarily overlaid via local `[patch.crates-io]` to `../../lutara` (`dev` @ `5c322f5`) for pre-`0.1.0-dev.7` Window Chrome Batch 1 testing. Replace with `=0.1.0-dev.7` (and remove `[patch.crates-io]`) once published to `crates.io`.
+- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.6"`** (zero `[patch.crates-io]`, zero new external dependencies).
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
-- **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded in this read-only pilot.
+- **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
+
+## Phase 6B-1: Native Calibration Editing & State Management
+
+Implements authoritative document-owned offline synthetic editing (`DocumentSession` in `src/document.rs` + `src/document_parse.rs`) while restoring the strict published **`crates.io` `lutara = "=0.1.0-dev.6"`** registry pin (`3f1cf3c`).
+
+- Architecture reference: [EDITING_ARCHITECTURE.md](EDITING_ARCHITECTURE.md)
+- Local qualification report (gitignored): [phase-6b-1-calibration-editing-qualification.md](reports/phase-6b-1-calibration-editing-qualification.md)
+- Local task record (gitignored): [phase-6b-1-task-record.md](reports/phase-6b-1-task-record.md)
+- Commits on `migration/lutara`: `3f1cf3c` (dev.6 pin restore), `75a2a55` (`DocumentSession`), `534a45e` (editing actions & unsaved guard), `08c8972` (cross-view editing UI), `6fcd246` (`edit_tests.rs`, `pilot_editing_bench`, review dumper, visual polish).
+- Isolated upstream Lutara fix branch (unpushed, pre-`0.1.0-dev.7`): `/root/lutara` `fix/phase6b1-grid-hex-dispatch` (`ccdb793`) adding `Key::{Undo, Redo}`, `Ui::dispatch` returning `Some(id)` on `DataGrid`/`HexView` events, 400 ms double-click inline grid edit, and `Ctrl+Z`/`Ctrl+Shift+Z`/`Ctrl+Y` mapping (`130/130` `lutara-ui`, `20/20` `lutara-core`, `10/10` `lutara-platform` tests).
+- Verified 3-run release medians (`--headless-bench`, `8,387,440 B` stripped binary, `11,229,104 B` raw): `first_frame_us=13,900`, `inc_tab_us=6,432`, `vm_rss_kib=15,076`, `vm_hwm_kib=16,364`, `pss_kib=13,063`, `single_edit_us=678`, `repeated_100_edits_median_us=666`, `repeated_100_edits_p95_us=680`, `undo_us=629`, `redo_us=666`, `revert_map_us=668`, `revert_all_us=624`, `cow_shadow_bytes=4,096`, `cross_view_sync_us=27,897`, `undo_256_rss_delta_kib=0`.
+- Review package: `/root/kiviTuner/kiviTuner-Phase6B1-Editing-Review.zip` (`4,341,418 B`, SHA-256 `4432471598feffb90458305f44dcd3cc87ab04b51363bd37e9a0b15c6201dd4d`, 14 lossless PNGs + 3 contact sheets + `INDEX.md` + `interaction-trace.txt` + `SHA256SUMS.txt`, untracked).
+- Live Xvfb trace (`1280x800`, `1.0x`): `cpu_presenter allocs=1 buf_bytes=4096000 rendered=true mode=Full dirty_rects=1 replayed=576/576 render_us=3548 convert_us=3733 present_us=8`.
+- **Safety boundary:** Original synthetic ROM remains strictly immutable (`SHA-256 b359edbde3c6818309abdfc1cea6a4102d2040e589394ff024aa4382852e21a2`, `CRC32 0xc84a44f6`). Hardware writes, flashing, and production disk writes remain disabled and rejected at runtime (`EditError::HardwareWriteForbidden`).
 
 ## Phase 6B-0C — Full Application UI Audit, Visual Fidelity & Design Excellence
 

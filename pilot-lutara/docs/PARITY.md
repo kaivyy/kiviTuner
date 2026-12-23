@@ -50,4 +50,17 @@ See [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md) for the complete surface-by-s
 | Explorer & right dock | `MAP EXPLORER` borderless header + count + disabled `+`, search bar, `Filters`/`Simple`/`Adv` + working expand/collapse all, dim pills hidden in `Simple` mode, green `Verified (7/7)` banner + disabled `Re-verify`/`Unload`, left-aligned folders (cyan open / amber closed) and map rows (green verified dot + amber lock + plain right-aligned `RxC` dims, zero bordered `[2D]`/`[BIT]` chips), exclusive `Inspector` (with clickable Change Ledger) and `Map Scanner` (`Blind V3`, `Heuristics`, `16-bit Win`). |
 | Menus & modals | Borderless floating flyout menus (`elevation: 14`, `TextAlign::Start`, trailing `Button::shortcut(...)`, transparent full-viewport click-catcher scrim with zero menubar dark stripe) + `17` centered borderless `Stack` modals (`elevation: 16`, `border: Some(k.surface)`, full-viewport dim scrim) covering **12/12** Tauri `ToolWindowKind` windows (`CommandPalette`, `12`-tab `Toolkit`, `BinDiff`, `6`-tab `Workbench`, `Telemetry` 3-col `SupercarCluster`, read-only `Autotune` with locked Apply, locked `Flash` + `Diagnostics`, `Catalogue`, `MapProperties`, `MultiRomCompare`, `Shortcuts`, refined `HowToUse` EN/ID with borderless inactive chapters `2..8` + diagram pins + callout cards + Glossary category filters, `About`, offline `Updater` with disabled Check Again, `SmartOpen`, `ExportChecksum`, `SessionScope`). |
 | Responsive & HiDPI | Verified across `640x480`, `1280x800`, `1440x900`, `1920x1080`, and `1.0x`/`1.25x`/`1.5x`/`2.0x`. |
-| Still deferred | Disk file dialogs, ROM editing, undo/redo, live ECU/serial/CAN/J2534/flashing, multi-window pop-out/docking (Phase 6B-1 to 6B-4). |
+| Still deferred | Production disk file dialogs/save/project import, large XDF/BIN streaming index (Phase 6B-2), live ECU/serial/CAN/J2534/flashing, multi-window pop-out/docking persistence (Phase 6B-3). |
+
+## Phase 6B-1 offline calibration editing
+
+See [EDITING_ARCHITECTURE.md](EDITING_ARCHITECTURE.md) for ownership, CoW shadow memory, and `0.1.0-dev.6` dispatch workarounds.
+
+| Surface | Phase 6B-1 status (offline synthetic editing) |
+| --- | --- |
+| Document session | Authoritative `DocumentSession` (`kivi_core::memory_map::MemoryMap` 4 KiB CoW + `UndoHistory::with_limits(256, 16 MiB)`). Clean session (`0` edited B) strictly separated from donor 119-byte fixture diff. |
+| Matrix & Scalar/Flag | Editable cells (`Eng`, `RawDec`, `RawHex` two's-complement, `Delta`, `PctDelta`), `+0.25`/`-0.25`, `Bilinear`, `Smooth 3x3`, inline editor bar with full-width validation banner, interactive 16-bit `bit_toggle` switches, amber delta highlight. |
+| Hex Viewer | Editable `HexView` with endian-safe BE/LE word editor (`U8`/`I8`/`U16`/`I16`/`U32`/`I32`/`F32`), live `[Orig: 0xXX]`, atomic EOF straddle rejection. |
+| Cross-view sync | O(1) CoW `Arc` refresh syncs Matrix, Scalar/Flag, Hex, Waveform, 3D Surface, Inspector (`CoW Shadow` + `CHANGE LEDGER`), Explorer (`*n` badges), ROM strip, Tab bar, Status bar, and BIN Diff (`Session Edits` vs `Donor Fixture`). |
+| Revert & safety | Atomic `revert_cell`, `revert_hex_range`, `revert_map`, `revert_all` (with undo-of-revert), `UnsavedChanges` modal (`Keep Editing` / `Revert & Continue` / `Discard & Continue`), active runtime `reject_hardware_write()` guard. |
+| Tests & review | `32/32` `pilot-lutara` tests (12 new in `src/edit_tests.rs` covering all 14 categories), `54/54` domain tests, 14-scene `kiviTuner-Phase6B1-Editing-Review.zip` (`4.14 MiB`). |

@@ -1,12 +1,23 @@
-# kiviTuner — Lutara Phase 6A/6B Read-Only Pilot (`pilot-lutara`)
+# kiviTuner: Lutara Phase 6A/6B Offline Editing Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, promoted to published **`crates.io` `lutara = "=0.1.0-dev.6"`** with minimal `features = ["desktop-cpu", "visualization"]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.6"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
 
 - **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `245` packages).
-- **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap`, `RomImage`, `LiveEmulator`, `sha256_bytes`), `kivi-defs` (`MapDef`, `MapDimensions`, `MapDataType`, `evaluate_scaling`), `kivi-checksum` (`crc32`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
-- **Safety boundary:** Strictly read-only (`HexView` `editable = false`, deterministic `64 KiB` / `1 MiB` synthetic ROM fixtures, zero J2534/serial/flashing/ECU hardware I/O).
+- **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap` 4 KiB CoW, `UndoHistory`, `LiveEmulator`, `compute_hashes`), `kivi-defs` (`MapDef`, `evaluate_scaling`, `invert_scaling_for_dtype_strict`, `apply_selection_edit`, `interpolate_matrix_region`, `gaussian_smooth_3x3`), `kivi-checksum` (`compute_crc32`, `sum_modulo_256`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
+- **Safety boundary:** Offline synthetic shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
+See [MIGRATION.md](docs/MIGRATION.md) and [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Phase 6B-1
+
+Adds authoritative document-owned offline calibration editing on synthetic data using the restored published `lutara = "=0.1.0-dev.6"` pin:
+
+- `DocumentSession` (`src/document.rs` + `src/document_parse.rs`): immutable `original` baseline, 4 KiB CoW `shadow` memory, separate read-only `donor_compare`, bounded `UndoHistory` (256 steps / 16 MiB), coalesced dirty ranges, live CRC32/mod256/SHA-256.
+- Interactive Matrix editing (`Eng`/`RawDec`/`RawHex`/`Delta`/`PctDelta`, `+0.25`/`-0.25`, `Bilinear`, `Smooth 3x3`, inline editor bar, full-width validation banner), Scalar & 16-bit Flag bitmask editing, and endian-safe editable `HexView`.
+- Live cross-view sync across Matrix, Scalar/Flag, Hex, Waveform, 3D Surface, Inspector, Explorer, ROM strip, Tab bar, Status bar, and BIN Diff (`Session Edits` vs `Donor Fixture`).
+- Atomic revert (`cell`/`range`/`map`/`all` + undo-of-revert) and `ModalKind::UnsavedChanges` guard (`Keep Editing` / `Revert & Continue` / `Discard & Continue`).
+- Generic Lutara `0.1.0-dev.6` dispatch fixes (`Ui::dispatch` return ID, `Key::{Undo, Redo}`, double-click grid edit) staged cleanly on isolated local branch `/root/lutara` `fix/phase6b1-grid-hex-dispatch` (`ccdb793`, unpushed).
+- Review captures: run `--dump-editing-review <new-dir>` to generate all `14` lossless editing scenes and `interaction-trace.txt`.
 
 ## Phase 6B-0C
 
