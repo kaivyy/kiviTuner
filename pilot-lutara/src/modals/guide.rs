@@ -3,7 +3,7 @@ use lutara::{
     Justify, Label, Rect, Row, Separator, TextAlign, TextInput, Width,
 };
 
-use super::chrome::{close_button, kbd_pill, tint_btn};
+use super::chrome::{kbd_pill, modal_header_row, tint_btn, ModalWindowCtx};
 use crate::app::{GlossaryCategory, GuideMode, PilotApp};
 use crate::icons;
 use crate::theme::{
@@ -273,7 +273,7 @@ fn glossary_entries(
     }
 }
 
-pub(super) fn how_to_use(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn how_to_use(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let id_lang = app.guide_lang_id;
     let ch = app.guide_chapter.min(7);
     let q = app.guide_query.trim().to_ascii_lowercase();
@@ -389,28 +389,22 @@ pub(super) fn how_to_use(app: &PilotApp, k: KiviTokens) -> Card {
         side = side.card(item);
     }
 
-    let hdr = Row::new("modal_chrome")
+    let lead = Row::new("g_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .icon(Icon::from_source("g_hdr_ic", "", icons::book_open(15)).color(k.accent))
         .width(Width::Fixed(18))
         .label(Label::themed("gt", "How To Use kiviTuner").text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
         .card(badge_chip("gb", "Interactive Guide", k.elevated, k.muted))
-        .width(Width::Content)
-        .label(Label::themed("gsp", ""))
-        .width(Width::flex(1))
-        .row(
-            Row::new("guide_lang")
-                .spacing(0, 4)
-                .button(segmented_btn("lang_en", "English", !id_lang, false, k))
-                .width(Width::Content)
-                .button(segmented_btn("lang_id", "Indonesia", id_lang, false, k))
-                .width(Width::Content),
-        )
-        .width(Width::Content)
-        .button(close_button(k))
         .width(Width::Content);
+    let lang = Row::new("guide_lang")
+        .spacing(0, 4)
+        .button(segmented_btn("lang_en", "English", !id_lang, false, k))
+        .width(Width::Content)
+        .button(segmented_btn("lang_id", "Indonesia", id_lang, false, k))
+        .width(Width::Content);
+    let hdr = modal_header_row(ctx, lead, Some(lang), k);
 
     let main_pane = if app.guide_mode == GuideMode::Glossary {
         let mut cats = Row::new("glossary_cats").spacing(0, 4);

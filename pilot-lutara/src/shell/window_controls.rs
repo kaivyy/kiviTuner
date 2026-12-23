@@ -5,6 +5,9 @@ use crate::app::{PilotApp, WindowControlsStyle};
 use crate::icons;
 use crate::theme::KiviTokens;
 
+pub(crate) const LEFT_CONTROLS_WIDTH: u16 = 62;
+pub(crate) const RIGHT_CONTROLS_WIDTH: u16 = 88;
+
 fn draw_glyph_cross(scene: &mut Scene, clip: Rect, cx: i32, cy: i32, color: Color) {
     for d in -2..=2 {
         scene.rect(Rect::new(cx + d, cy + d, 2, 2), clip, color);
@@ -88,17 +91,22 @@ fn win_icon_btn(
         })
 }
 
-pub(super) fn window_controls(app: &PilotApp, k: KiviTokens) -> Row {
-    let focused = app.window_state.focused;
-    let maximized = app.window_state.maximized;
-    match app.controls_style {
+pub(crate) fn window_controls_row(
+    scope: &'static str,
+    style: WindowControlsStyle,
+    state: lutara::WindowState,
+    k: KiviTokens,
+) -> Row {
+    let focused = state.focused;
+    let maximized = state.maximized;
+    match style {
         WindowControlsStyle::LeftTrafficLights => {
             let dim = if k.dark {
                 Color::rgb(78, 88, 104)
             } else {
                 Color::rgb(176, 184, 196)
             };
-            Row::new("win_controls")
+            Row::new(scope)
                 .align(Align::Center)
                 .spacing(0, 1)
                 .custom(draw_traffic_light(
@@ -143,7 +151,7 @@ pub(super) fn window_controls(app: &PilotApp, k: KiviTokens) -> Row {
             } else {
                 icons::win_maximize(12)
             };
-            Row::new("win_controls")
+            Row::new(scope)
                 .align(Align::Center)
                 .spacing(0, 2)
                 .button(win_icon_btn(
@@ -179,4 +187,8 @@ pub(super) fn window_controls(app: &PilotApp, k: KiviTokens) -> Row {
                 .width(Width::Fixed(28))
         }
     }
+}
+
+pub(super) fn window_controls(app: &PilotApp, k: KiviTokens) -> Row {
+    window_controls_row("win_controls", app.controls_style, app.window_state, k)
 }

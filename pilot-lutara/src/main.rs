@@ -1,11 +1,10 @@
 #![forbid(unsafe_code)]
 
-use std::cell::RefCell;
 use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use lutara::{run_cpu_windows, CpuWindow, TextEngine, Ui};
+use lutara::TextEngine;
 
 mod app;
 mod fixture;
@@ -22,9 +21,9 @@ mod surface3d;
 mod theme;
 mod views;
 mod waveform;
+mod windows;
 
-use app::{PilotApp, WINDOW_HEIGHT, WINDOW_WIDTH};
-use views::render_scene;
+use app::PilotApp;
 
 const GOOGLE_SANS_REGULAR: &[u8] = include_bytes!("../assets/fonts/GoogleSans-Regular.ttf");
 const GOOGLE_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/GoogleSans-Bold.ttf");
@@ -69,55 +68,8 @@ fn main() -> io::Result<()> {
 
     let mut pilot = PilotApp::new();
     pilot.document = app::Document::Empty;
-    let app = RefCell::new(pilot);
-    let mut ui = Ui::default();
-    let text = RefCell::new(build_text_engine()?);
-    app.borrow()
-        .set_measured_view(&mut ui, &mut text.borrow_mut());
-
-    let mut resize_cb = |bounds: lutara::Rect, ui: &mut Ui| {
-        let mut a = app.borrow_mut();
-        a.sync_window_state(ui.window_state());
-        a.resize(bounds, ui);
-        a.set_measured_view(ui, &mut text.borrow_mut());
-    };
-    let mut pointer_cb = |input: lutara::Input<'_>, ui: &mut Ui| {
-        if app.borrow_mut().handle_pointer(input, ui) {
-            app.borrow().set_measured_view(ui, &mut text.borrow_mut());
-        }
-    };
     let trace = args.iter().any(|arg| arg == "--trace");
-    let controls_side = match app::WindowControlsStyle::for_target_os() {
-        app::WindowControlsStyle::LeftTrafficLights => lutara::ControlsSide::Left,
-        app::WindowControlsStyle::RightWindowsIcons => lutara::ControlsSide::Right,
-    };
-    let chrome = lutara::WindowChrome::new(theme::MENU_HEIGHT)
-        .resize_border(6)
-        .controls_side(controls_side);
-    run_cpu_windows(
-        vec![CpuWindow {
-            id: 1,
-            title: "kiviTuner",
-            size: [WINDOW_WIDTH, WINDOW_HEIGHT],
-            decorations: lutara::WindowDecorations::Custom(chrome),
-            ui,
-            open: true,
-            resize: &mut resize_cb,
-            activate: Box::new(|id, ui| {
-                let mut a = app.borrow_mut();
-                if a.activate(id, ui) {
-                    a.set_measured_view(ui, &mut text.borrow_mut());
-                }
-                None
-            }),
-            pointer: Some(&mut pointer_cb),
-            paint: Box::new(|ui| {
-                let a = app.borrow();
-                render_scene(ui, &mut text.borrow_mut(), a.active_theme(), a.bounds)
-            }),
-        }],
-        trace,
-    )
+    windows::run_desktop_app(pilot, build_text_engine()?, trace)
 }
 
 #[cfg(test)]

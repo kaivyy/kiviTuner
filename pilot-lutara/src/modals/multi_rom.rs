@@ -1,12 +1,12 @@
 use lutara::{Align, Card, CardStyle, Column, Label, Row, Separator, Width};
 
-use super::chrome::{compact_header, tint_btn};
+use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::theme::{
     badge_chip, bordered_card, modal_surface, mono, mono_bold, sans_bold, KiviTokens,
 };
 
-pub(super) fn multi_rom_compare(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn multi_rom_compare(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     let slot_bar = Row::new("mr_slots")
         .align(Align::Center)
@@ -139,6 +139,7 @@ pub(super) fn multi_rom_compare(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("mr_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "Multi-ROM Compare",
                 Some(("Loaded Slots (2/4)", k.elevated, k.muted)),
                 k,

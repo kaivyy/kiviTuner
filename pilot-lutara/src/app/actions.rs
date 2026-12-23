@@ -51,6 +51,7 @@ impl PilotApp {
             "scrim" => {
                 self.open_menu = None;
                 self.active_modal = None;
+                self.modal_maximized = false;
                 true
             }
             "win_controls" => {
@@ -578,14 +579,36 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "modal_chrome" | "modal_footer_close" => {
-                if key == "close" {
+            "modal_controls" => match key {
+                "close" | "minimize" => {
                     self.active_modal = None;
+                    self.modal_maximized = false;
                     true
-                } else {
-                    false
                 }
-            }
+                "maximize" => {
+                    self.modal_maximized = !self.modal_maximized;
+                    true
+                }
+                _ => false,
+            },
+            "modal_chrome" | "modal_footer_close" => match key {
+                "close" => {
+                    self.active_modal = None;
+                    self.modal_maximized = false;
+                    true
+                }
+                "popout" => {
+                    if let Some(win_id) = self.active_modal.and_then(ModalKind::tool_window_id) {
+                        self.active_modal = None;
+                        self.modal_maximized = false;
+                        self.pending_window_request = Some(lutara::WindowRequest::Open(win_id));
+                        true
+                    } else {
+                        false
+                    }
+                }
+                _ => false,
+            },
             "toolkit_tabs" => {
                 if let Some(tab) = ToolkitTab::from_key(key) {
                     self.toolkit_tab = tab;

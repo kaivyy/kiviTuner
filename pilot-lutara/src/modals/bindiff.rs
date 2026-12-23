@@ -1,6 +1,6 @@
 use lutara::{Align, Card, Column, Justify, Label, Row, Separator, TextInput, Width};
 
-use super::chrome::{close_button, compact_header, tint_btn};
+use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::fixture::ROM_LEN;
 use crate::theme::{
@@ -8,7 +8,7 @@ use crate::theme::{
     sans_bold, segmented_btn, KiviTokens,
 };
 
-pub(super) fn bin_diff(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     let total_clusters = f.diff_clusters.len();
     let count_2d = f
@@ -242,19 +242,14 @@ pub(super) fn bin_diff(app: &PilotApp, k: KiviTokens) -> Card {
                 ),
             )
             .text_style(mono(10, k.muted)),
-        )
-        .row(
-            Row::new("modal_footer_close")
-                .button(close_button(k))
-                .width(Width::Content),
-        )
-        .width(Width::Content);
+        );
 
     modal_surface(
         "Binary ROM Difference Analyzer",
         Column::nested("bd_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "Binary ROM Difference Analyzer",
                 Some(("Gap Cluster: 4B", k.elevated, k.muted)),
                 k,

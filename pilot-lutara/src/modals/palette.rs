@@ -3,11 +3,11 @@ use lutara::{
     Row, Separator, TextInput, Width,
 };
 
-use super::chrome::{close_button, kbd_pill};
+use super::chrome::{compact_header, kbd_pill, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::theme::{input_surface, modal_surface, mono, sans, sans_bold, KiviTokens};
 
-pub(super) fn command_palette(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn command_palette(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let q = app.palette_query.trim().to_ascii_lowercase();
     let entries: Vec<(&'static str, &'static str, &'static str, &'static str)> = vec![
         (
@@ -155,13 +155,7 @@ pub(super) fn command_palette(app: &PilotApp, k: KiviTokens) -> Card {
                 .hide_label(true)
                 .surface(input_surface(k)),
         )
-        .width(Width::flex(1))
-        .row(
-            Row::new("modal_chrome")
-                .button(close_button(k))
-                .width(Width::Content),
-        )
-        .width(Width::Content);
+        .width(Width::flex(1));
 
     let footer = Row::new("cp_footer")
         .align(Align::Center)
@@ -177,6 +171,13 @@ pub(super) fn command_palette(app: &PilotApp, k: KiviTokens) -> Card {
         "Command Palette",
         Column::nested("cp_shell")
             .spacing(0, 0)
+            .row(compact_header(
+                ctx,
+                "Command Palette",
+                Some(("Ctrl+K", k.elevated, k.muted)),
+                k,
+            ))
+            .separator(Separator::new("cp_div_hdr"))
             .row(search_bar)
             .separator(Separator::new("cp_div_top"))
             .column(list.spacing(8, 6))

@@ -3,25 +3,22 @@ use lutara::{
     Separator, Width,
 };
 
-use super::chrome::close_button;
+use super::chrome::{modal_header_row, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::icons;
 use crate::theme::{badge_chip, bordered_card, modal_surface, mono, sans, sans_bold, KiviTokens};
 
-pub(super) fn updater_modal(_app: &PilotApp, k: KiviTokens) -> Card {
-    let hdr = Row::new("modal_chrome")
+pub(super) fn updater_modal(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
+    let lead = Row::new("up_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .icon(Icon::from_source("up_ic", "", icons::download(15)).color(k.accent))
         .width(Width::Fixed(18))
         .label(Label::themed("up_t", "Software Updates").text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
         .card(badge_chip("up_v", "v0.1.16", k.elevated, k.secondary))
-        .width(Width::Content)
-        .label(Label::themed("up_sp", ""))
-        .width(Width::flex(1))
-        .button(close_button(k))
         .width(Width::Content);
+    let hdr = modal_header_row(ctx, lead, None, k);
 
     let versions = bordered_card(
         "Versions",

@@ -1,12 +1,12 @@
 use lutara::{Align, Card, Column, Justify, Label, Row, Separator, TextInput, Width};
 
-use super::chrome::{compact_header, kbd_pill};
+use super::chrome::{compact_header, kbd_pill, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::theme::{
     bordered_card, input_surface, modal_surface, sans, sans_bold, segmented_btn, KiviTokens,
 };
 
-pub(super) fn shortcuts_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn shortcuts_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     // Exact 6 categories from src/components/shortcuts/shortcutsData.ts
     let categories: [(&'static str, &'static str, usize); 7] = [
         ("sc_0", "All (58)", 0),
@@ -245,6 +245,7 @@ pub(super) fn shortcuts_modal(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("sc_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "Keyboard Shortcuts Cheatsheet",
                 Some(("Keyboard Reference", k.elevated, k.muted)),
                 k,

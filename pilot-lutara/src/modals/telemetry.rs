@@ -8,6 +8,7 @@ use crate::theme::{
     badge_chip, bordered_card, mono, mono_bold, sans, sans_bold, segmented_btn, KiviTokens,
 };
 
+use super::chrome::{modal_header_row, ModalWindowCtx};
 use super::telemetry_canvas::{
     afr_lambda_bar, arc_tachometer, format_commas, progress_bar, scenario_frame, shift_led_bar,
     track_tachometer, trend_oscilloscope, REDLINE_RPM,
@@ -32,7 +33,13 @@ fn disabled_logger_btn(key: &'static str, label: &'static str, k: KiviTokens) ->
         .disabled(true)
 }
 
-pub fn telemetry_modal(app: &PilotApp, width: u16, height: u16, k: KiviTokens) -> Card {
+pub fn telemetry_modal(
+    app: &PilotApp,
+    ctx: ModalWindowCtx,
+    width: u16,
+    height: u16,
+    k: KiviTokens,
+) -> Card {
     let f = scenario_frame(app.telemetry_scenario);
     let is_boost = f.map_kpa > 105.0;
     let is_shift = f.rpm >= REDLINE_RPM;
@@ -44,38 +51,22 @@ pub fn telemetry_modal(app: &PilotApp, width: u16, height: u16, k: KiviTokens) -
         ("STOICH", k.ok_tint, k.ok)
     };
 
-    // Header chrome matching React FloatingWindow for Telemetry
-    let close_btn = Button::themed("close", "Close")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Compact)
-        .text_style(sans(11, k.secondary))
-        .style(ButtonStyle {
-            fill: Some(k.elevated),
-            hover_fill: Some(k.border),
-            border: Some(k.border),
-            border_width: Some(1),
-            radius: Some(4),
-            padding: Some((8, 3)),
-            ..ButtonStyle::default()
-        });
-
-    let header = Row::new("modal_chrome")
+    let lead = Row::new("tel_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .label(
             Label::themed("tel_title", "ECU Live Telemetry & Diagnostics")
                 .text_style(sans_bold(13, k.ink)),
         )
-        .width(Width::flex(1))
+        .width(Width::Content)
         .card(badge_chip(
             "tel_src_badge",
             f.label,
             k.accent_tint,
             k.accent,
         ))
-        .width(Width::Content)
-        .button(close_btn)
         .width(Width::Content);
+    let header = modal_header_row(ctx, lead, None, k);
 
     // Scenario bar (compact top pill strip matching INACTIVE/Playback slot)
     let mut scenario_pills = Row::new("telemetry_controls")

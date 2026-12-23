@@ -11,7 +11,7 @@ use crate::theme::{
 mod chrome;
 mod explorer;
 mod menus;
-mod window_controls;
+pub(crate) mod window_controls;
 
 #[cfg(test)]
 pub(crate) fn menu_anchor_for_test(
@@ -177,7 +177,14 @@ pub fn view(app: &PilotApp) -> Column {
             );
         root = root.column(positioned);
     } else if let Some(kind) = app.active_modal {
-        let (mw, mh) = modals::modal_dimensions(kind, vw, vh);
+        let (mw, mh) = if app.modal_maximized {
+            (
+                vw.saturating_sub(16).max(320),
+                vh.saturating_sub(16).max(240),
+            )
+        } else {
+            modals::modal_dimensions(kind, vw, vh)
+        };
         let top_pad = vh.saturating_sub(mh) / 2;
         let side_pad = vw.saturating_sub(mw) / 2;
         let card = modals::render_modal(app, kind, mw, mh);

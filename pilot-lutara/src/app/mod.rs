@@ -54,6 +54,8 @@ pub struct PilotApp {
     pub right_dock: RightDock,
     pub open_menu: Option<MenuGroup>,
     pub active_modal: Option<ModalKind>,
+    pub modal_maximized: bool,
+    pub pending_window_request: Option<lutara::WindowRequest>,
     pub palette_query: String,
     pub scanner_tab: ScannerTab,
     pub scanner_sensitivity: u8,
@@ -133,6 +135,8 @@ impl PilotApp {
             right_dock: RightDock::None,
             open_menu: None,
             active_modal: None,
+            modal_maximized: false,
+            pending_window_request: None,
             palette_query: String::new(),
             scanner_tab: ScannerTab::Heuristics,
             scanner_sensitivity: 1,
@@ -200,6 +204,26 @@ impl PilotApp {
 
     pub fn sync_window_state(&mut self, state: lutara::WindowState) {
         self.window_state = state;
+    }
+
+    pub fn take_window_request(&mut self) -> Option<lutara::WindowRequest> {
+        self.pending_window_request.take()
+    }
+
+    pub fn standalone_modal_view(
+        &self,
+        kind: ModalKind,
+        bounds: Rect,
+        window_state: lutara::WindowState,
+    ) -> lutara::Column {
+        let [l, t, r, b] = bounds.edges();
+        let w = r.saturating_sub(l).clamp(0, i32::from(u16::MAX)) as u16;
+        let h = b.saturating_sub(t).clamp(0, i32::from(u16::MAX)) as u16;
+        let card = crate::modals::render_standalone_modal(self, kind, w, h, window_state);
+        lutara::Column::shell("kivi_tool", kind.window_title(), bounds)
+            .theme(self.active_theme())
+            .spacing(0, 0)
+            .card(card)
     }
 
     pub fn resize(&mut self, bounds: Rect, ui: &mut Ui) {

@@ -3,6 +3,7 @@ use lutara::{
     Row, Separator, TextInput, Width,
 };
 
+use super::chrome::{modal_header_row, ModalWindowCtx};
 use crate::app::{PilotApp, ToolkitTab};
 use crate::theme::badge_chip;
 use crate::theme::{
@@ -68,27 +69,13 @@ fn boxed_field(
     })
 }
 
-pub fn toolkit_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub fn toolkit_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let tab = app.toolkit_tab;
     let tk = &app.toolkit;
 
-    let close_btn = Button::themed("close", "Close")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Compact)
-        .text_style(sans(11, k.secondary))
-        .style(ButtonStyle {
-            fill: Some(k.elevated),
-            hover_fill: Some(k.border),
-            border: Some(k.border),
-            border_width: Some(1),
-            radius: Some(4),
-            padding: Some((8, 3)),
-            ..ButtonStyle::default()
-        });
-
-    let header = Row::new("modal_chrome")
+    let lead = Row::new("tk_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .label(Label::themed("tk_title", "Engineering Toolkit").text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
         .card(badge_chip(
@@ -97,11 +84,8 @@ pub fn toolkit_modal(app: &PilotApp, k: KiviTokens) -> Card {
             k.elevated,
             k.muted,
         ))
-        .width(Width::Content)
-        .label(Label::themed("tk_sp", ""))
-        .width(Width::flex(1))
-        .button(close_btn)
         .width(Width::Content);
+    let header = modal_header_row(ctx, lead, None, k);
 
     let mut side = Column::nested("toolkit_tabs").spacing(10, 3);
     for t in ToolkitTab::ALL {

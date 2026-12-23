@@ -203,6 +203,90 @@ pub enum ModalKind {
     SessionScope,
 }
 
+/// The 12 tool windows matching Tauri's `ToolWindowKind`, mapped to OS `CpuWindow` IDs `2..=13`.
+pub const TOOL_WINDOW_KINDS: [ModalKind; 12] = [
+    ModalKind::Telemetry,
+    ModalKind::Flash,
+    ModalKind::Toolkit,
+    ModalKind::Catalogue,
+    ModalKind::BinDiff,
+    ModalKind::Workbench,
+    ModalKind::Autotune,
+    ModalKind::HowToUse,
+    ModalKind::Shortcuts,
+    ModalKind::About,
+    ModalKind::Updater,
+    ModalKind::MapProperties,
+];
+
+impl ModalKind {
+    pub const fn tool_window_id(self) -> Option<u64> {
+        match self {
+            Self::Telemetry => Some(2),
+            Self::Flash => Some(3),
+            Self::Toolkit => Some(4),
+            Self::Catalogue => Some(5),
+            Self::BinDiff => Some(6),
+            Self::Workbench => Some(7),
+            Self::Autotune => Some(8),
+            Self::HowToUse => Some(9),
+            Self::Shortcuts => Some(10),
+            Self::About => Some(11),
+            Self::Updater => Some(12),
+            Self::MapProperties => Some(13),
+            Self::CommandPalette
+            | Self::MultiRomCompare
+            | Self::SmartOpen
+            | Self::ExportChecksum
+            | Self::SessionScope => None,
+        }
+    }
+
+    pub const fn window_title(self) -> &'static str {
+        match self {
+            Self::Telemetry => "ECU Live Telemetry & Diagnostics",
+            Self::Flash => "ECU Flash & Diagnostics",
+            Self::Toolkit => "Engineering Toolkit",
+            Self::Catalogue => "ECU Reference Catalogue",
+            Self::BinDiff => "BIN Diff & Change Ledger",
+            Self::Workbench => "Calibration Workbench",
+            Self::Autotune => "AFR Auto-Tune Assistant",
+            Self::HowToUse => "How To Use kiviTuner",
+            Self::Shortcuts => "Keyboard Shortcuts",
+            Self::About => "About kiviTuner",
+            Self::Updater => "Software Updates",
+            Self::MapProperties => "Map Properties",
+            Self::CommandPalette => "Command Palette",
+            Self::MultiRomCompare => "Multi-ROM Compare",
+            Self::SmartOpen => "Smart Open Preview",
+            Self::ExportChecksum => "Export Checksum Guard",
+            Self::SessionScope => "Session Scope",
+        }
+    }
+
+    pub const fn default_window_size(self) -> [u32; 2] {
+        match self {
+            Self::Telemetry => [1040, 720],
+            Self::Autotune => [960, 660],
+            Self::Workbench => [960, 660],
+            Self::BinDiff => [960, 660],
+            Self::Toolkit => [880, 620],
+            Self::Catalogue => [900, 600],
+            Self::HowToUse => [980, 620],
+            Self::Shortcuts => [920, 620],
+            Self::MultiRomCompare => [860, 580],
+            Self::Flash => [780, 680],
+            Self::MapProperties => [660, 590],
+            Self::CommandPalette => [660, 480],
+            Self::About => [520, 540],
+            Self::Updater => [620, 500],
+            Self::SmartOpen => [580, 340],
+            Self::ExportChecksum => [560, 350],
+            Self::SessionScope => [520, 350],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AutotuneFilter {
     #[default]

@@ -220,7 +220,12 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
                 .expect("missing up_check control");
             assert!(check.disabled, "Updater check must stay disabled");
         }
-        click(&mut app, &mut ui, "modal_chrome", "close");
+        assert!(
+            !ui.semantics()
+                .any(|n| n.role == lutara::Role::Button && n.label == "Close"),
+            "modal {modal:?} must not render a redundant text Close button"
+        );
+        click(&mut app, &mut ui, "modal_controls", "close");
         assert!(app.active_modal.is_none(), "modal {modal:?} did not close");
     }
 
@@ -751,4 +756,86 @@ fn os_adaptive_window_controls_enqueue_actions_and_reflect_window_state() {
         WindowControlsStyle::RightWindowsIcons,
     );
     assert_eq!(lx, rx + 68);
+}
+
+#[test]
+fn modal_corner_controls_maximize_popout_and_standalone_tool_windows() {
+    use crate::app::{WindowControlsStyle, TOOL_WINDOW_KINDS};
+
+    let mut text = build_text_engine().expect("load font");
+    let mut ui = Ui::default();
+    let mut app = PilotApp::new();
+
+    // 1. In-app modal maximize toggle expands bounds
+    app.active_modal = Some(ModalKind::Telemetry);
+    app.set_measured_view(&mut ui, &mut text);
+    let normal_bounds = ui
+        .semantics()
+        .find(|n| n.id.scope() == "modal_chrome")
+        .expect("modal_chrome")
+        .bounds;
+    click(&mut app, &mut ui, "modal_controls", "maximize");
+    assert!(app.modal_maximized);
+    let max_bounds = ui
+        .semantics()
+        .find(|n| n.id.scope() == "modal_chrome")
+        .expect("modal_chrome max")
+        .bounds;
+    assert!(max_bounds.edges()[2] > normal_bounds.edges()[2]);
+
+    // 2. Pop-out on Telemetry closes modal and enqueues WindowRequest::Open(2)
+    click(&mut app, &mut ui, "modal_chrome", "popout");
+    assert!(app.active_modal.is_none());
+    assert!(!app.modal_maximized);
+    assert_eq!(
+        app.take_window_request(),
+        Some(lutara::WindowRequest::Open(2))
+    );
+
+    // 3. Non-tool modal (CommandPalette) has no popout button
+    app.active_modal = Some(ModalKind::CommandPalette);
+    app.set_measured_view(&mut ui, &mut text);
+    assert!(ui
+        .semantics()
+        .find(|n| n.id.scope() == "modal_chrome" && n.id.key() == "popout")
+        .is_none());
+    click(&mut app, &mut ui, "modal_controls", "close");
+    assert!(app.active_modal.is_none());
+
+    // 4. All 12 standalone OS tool windows render cleanly in both OS styles without popout or text Close
+    for style in [
+        WindowControlsStyle::LeftTrafficLights,
+        WindowControlsStyle::RightWindowsIcons,
+    ] {
+        app.controls_style = style;
+        for &kind in &TOOL_WINDOW_KINDS {
+            let [w, h] = kind.default_window_size();
+            let bounds = Rect::new(0, 0, w as i32, h as i32);
+            let mut tw_ui = Ui::default();
+            tw_ui.set_measured_view(
+                app.standalone_modal_view(kind, bounds, lutara::WindowState::default()),
+                &mut text,
+            );
+            let _ = render_scene(&tw_ui, &mut text, app.active_theme(), bounds)
+                .expect("standalone tool window scene");
+            assert!(
+                tw_ui
+                    .semantics()
+                    .any(|n| n.id.scope() == "modal_controls" && n.id.key() == "close"),
+                "missing corner close on standalone {kind:?} ({style:?})"
+            );
+            assert!(
+                !tw_ui
+                    .semantics()
+                    .any(|n| n.id.scope() == "modal_chrome" && n.id.key() == "popout"),
+                "standalone {kind:?} must not render popout"
+            );
+            assert!(
+                !tw_ui
+                    .semantics()
+                    .any(|n| n.role == lutara::Role::Button && n.label == "Close"),
+                "standalone {kind:?} must not render text Close button"
+            );
+        }
+    }
 }

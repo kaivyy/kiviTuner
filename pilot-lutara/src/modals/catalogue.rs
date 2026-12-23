@@ -1,13 +1,13 @@
 use lutara::{Align, Card, Column, Label, Row, Separator, TextInput, Width};
 
-use super::chrome::{compact_header, tint_btn};
+use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::{CatalogueTab, PilotApp};
 use crate::theme::{
     badge_chip, bordered_card, input_surface, modal_surface, mono_bold, sans, segmented_btn,
     KiviTokens,
 };
 
-pub(super) fn catalogue_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn catalogue_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let mut tabs = Row::new("cat_tabs").spacing(0, 4);
     for t in CatalogueTab::ALL {
         tabs = tabs
@@ -148,6 +148,7 @@ pub(super) fn catalogue_modal(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("cat_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "Reference Super-Catalogue",
                 Some(("OFFLINE SAMPLE", k.warn_tint, k.warn)),
                 k,

@@ -1,51 +1,125 @@
 use lutara::{
     Align, Button, ButtonSize, ButtonStyle, ButtonVariant, Card, CardStyle, Color, Column, Label,
-    Row, Separator, Width,
+    Row, Separator, Width, WindowState,
 };
 
+use crate::app::{ModalKind, PilotApp, WindowControlsStyle};
+use crate::icons;
+use crate::shell::window_controls::{
+    window_controls_row, LEFT_CONTROLS_WIDTH, RIGHT_CONTROLS_WIDTH,
+};
 use crate::theme::{badge_chip, modal_surface, mono, mono_bold, sans, sans_bold, KiviTokens};
 
-pub(super) fn close_button(k: KiviTokens) -> Button {
-    Button::themed("close", "Close")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Compact)
-        .text_style(sans(11, k.secondary))
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ModalWindowCtx {
+    pub controls_style: WindowControlsStyle,
+    pub window_state: WindowState,
+    pub standalone: bool,
+    pub can_popout: bool,
+}
+
+impl ModalWindowCtx {
+    pub fn in_app(app: &PilotApp, kind: ModalKind) -> Self {
+        Self {
+            controls_style: app.controls_style,
+            window_state: WindowState {
+                focused: true,
+                maximized: app.modal_maximized,
+                fullscreen: false,
+            },
+            standalone: false,
+            can_popout: kind.tool_window_id().is_some(),
+        }
+    }
+}
+
+fn popout_button(k: KiviTokens) -> Button {
+    Button::themed("popout", "")
+        .accessible_name("Open in separate window")
+        .icon_source(icons::external_link(12))
         .style(ButtonStyle {
-            fill: Some(k.elevated),
-            hover_fill: Some(k.border),
-            border: None,
+            fill: Some(k.surface),
+            hover_fill: Some(k.elevated),
+            pressed_fill: Some(k.border),
+            foreground: Some(k.secondary),
+            hover_foreground: Some(k.ink),
             border_width: Some(0),
             radius: Some(4),
-            padding: Some((8, 3)),
+            padding: Some((6, 4)),
+            shadow: Some(0),
             ..ButtonStyle::default()
         })
 }
 
+pub(super) fn modal_header_row(
+    ctx: ModalWindowCtx,
+    leading: Row,
+    trailing: Option<Row>,
+    k: KiviTokens,
+) -> Row {
+    let mut header = Row::new("modal_chrome").align(Align::Center).spacing(10, 8);
+    if ctx.controls_style == WindowControlsStyle::LeftTrafficLights {
+        header = header
+            .row(window_controls_row(
+                "modal_controls",
+                ctx.controls_style,
+                ctx.window_state,
+                k,
+            ))
+            .width(Width::Fixed(LEFT_CONTROLS_WIDTH));
+    }
+    header = header
+        .row(leading)
+        .width(Width::Content)
+        .label(Label::themed("mc_sp", ""))
+        .width(Width::flex(1));
+    if let Some(tr) = trailing {
+        header = header.row(tr).width(Width::Content);
+    }
+    if !ctx.standalone && ctx.can_popout {
+        header = header.button(popout_button(k)).width(Width::Fixed(26));
+    }
+    if ctx.controls_style == WindowControlsStyle::RightWindowsIcons {
+        header = header
+            .separator(Separator::new("mc_sep"))
+            .width(Width::Fixed(1))
+            .row(window_controls_row(
+                "modal_controls",
+                ctx.controls_style,
+                ctx.window_state,
+                k,
+            ))
+            .width(Width::Fixed(RIGHT_CONTROLS_WIDTH));
+    }
+    header
+}
+
 pub(super) fn floating_modal_frame(
+    ctx: ModalWindowCtx,
     title: &'static str,
     subtitle: &'static str,
     body: Column,
     badge: Option<(&'static str, Color, Color)>,
     k: KiviTokens,
 ) -> Card {
-    let mut header = Row::new("modal_chrome")
+    let mut leading = Row::new("mh_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .column(
             Column::nested("mh_titles")
                 .spacing(0, 1)
                 .label(Label::themed("mh_title", title).text_style(sans_bold(13, k.ink)))
                 .label(Label::themed("mh_sub", subtitle).text_style(sans(10, k.muted))),
         )
-        .width(Width::flex(1));
+        .width(Width::Content);
 
     if let Some((txt, bg, fg)) = badge {
-        header = header
+        leading = leading
             .card(badge_chip("mh_badge", txt, bg, fg))
             .width(Width::Content);
     }
 
-    header = header.button(close_button(k)).width(Width::Content);
+    let header = modal_header_row(ctx, leading, None, k);
 
     modal_surface(
         title,
@@ -59,24 +133,22 @@ pub(super) fn floating_modal_frame(
 }
 
 pub(super) fn compact_header(
+    ctx: ModalWindowCtx,
     title: &'static str,
     badge: Option<(&'static str, Color, Color)>,
     k: KiviTokens,
 ) -> Row {
-    let mut row = Row::new("modal_chrome")
+    let mut leading = Row::new("ch_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .label(Label::themed("ch_title", title).text_style(sans_bold(13, k.ink)))
         .width(Width::Content);
     if let Some((txt, bg, fg)) = badge {
-        row = row
+        leading = leading
             .card(badge_chip("ch_badge", txt, bg, fg))
             .width(Width::Content);
     }
-    row.label(Label::themed("ch_sp", ""))
-        .width(Width::flex(1))
-        .button(close_button(k))
-        .width(Width::Content)
+    modal_header_row(ctx, leading, None, k)
 }
 
 pub(super) fn kbd_pill(key: &'static str, text: &'static str, k: KiviTokens) -> Card {

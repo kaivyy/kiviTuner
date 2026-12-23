@@ -3,6 +3,7 @@ use lutara::{
     Separator, TextInput, Width,
 };
 
+use super::chrome::{modal_header_row, ModalWindowCtx};
 use crate::app::{PilotApp, WorkbenchTab};
 use crate::fixture::{short_sha, ROM_LEN};
 use crate::theme::badge_chip;
@@ -100,35 +101,18 @@ fn labeled_input(
         )
 }
 
-pub fn workbench_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     let wb = &app.workbench;
 
-    let close_btn = Button::themed("close", "Close")
-        .variant(ButtonVariant::Ghost)
-        .size(ButtonSize::Compact)
-        .text_style(sans(11, k.secondary))
-        .style(ButtonStyle {
-            fill: Some(k.elevated),
-            hover_fill: Some(k.border),
-            border: Some(k.border),
-            border_width: Some(1),
-            radius: Some(4),
-            padding: Some((8, 3)),
-            ..ButtonStyle::default()
-        });
-
-    let header = Row::new("modal_chrome")
+    let lead = Row::new("wb_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .label(Label::themed("wb_title", "Calibration Workbench").text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
         .card(badge_chip("wb_rom", "ROM 64.0 KiB", k.elevated, k.muted))
-        .width(Width::Content)
-        .label(Label::themed("wb_sp", ""))
-        .width(Width::flex(1))
-        .button(close_btn)
         .width(Width::Content);
+    let header = modal_header_row(ctx, lead, None, k);
 
     let tabs = Row::new("workbench_tabs")
         .spacing(0, 4)

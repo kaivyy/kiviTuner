@@ -3,13 +3,13 @@ use lutara::{
     Separator, Width,
 };
 
-use super::chrome::{compact_header, tint_btn};
+use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::{FlashSection, FlashTab, PilotApp};
 use crate::theme::{
     badge_chip, bordered_card, modal_surface, mono_bold, sans, sans_bold, segmented_btn, KiviTokens,
 };
 
-pub(super) fn flash_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let diag_active = app.flash_section == FlashSection::Diagnostics;
 
     let cable_card = bordered_card(
@@ -364,6 +364,7 @@ pub(super) fn flash_modal(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("fl_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "ECU Read & Flash",
                 Some(("hardware path", k.elevated, k.muted)),
                 k,

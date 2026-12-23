@@ -1,10 +1,10 @@
 use lutara::{Align, Card, Column, Justify, Label, Row, Separator, Width};
 
-use super::chrome::{close_button, compact_header, tint_btn};
+use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::theme::{bordered_card, modal_surface, mono, sans, KiviTokens};
 
-pub(super) fn map_properties(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn map_properties(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let def = &app.fixture.defs[app.selected_map];
     let field = |id: u64, lbl: &'static str, val: String, is_mono: bool| {
         Column::nested("mp_f")
@@ -134,12 +134,6 @@ pub(super) fn map_properties(app: &PilotApp, k: KiviTokens) -> Card {
         .row(
             Row::new("mp_btns")
                 .spacing(0, 6)
-                .row(
-                    Row::new("modal_footer_close")
-                        .button(close_button(k))
-                        .width(Width::Content),
-                )
-                .width(Width::Content)
                 .button(tint_btn(
                     "mp_save",
                     "Save Parameter (Locked)",
@@ -156,6 +150,7 @@ pub(super) fn map_properties(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("mp_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "Map Properties",
                 Some(("READ-ONLY", k.elevated, k.muted)),
                 k,

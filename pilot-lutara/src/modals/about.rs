@@ -1,23 +1,17 @@
 use lutara::{Align, Card, Column, Image, Justify, Label, Row, Separator, Width};
 
-use super::chrome::{close_button, compact_header, floating_modal_frame, modal_kv, tint_btn};
+use super::chrome::{compact_header, floating_modal_frame, modal_kv, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
 use crate::fixture::{short_sha, ROM_LEN};
 use crate::theme::{action_btn, bordered_card, modal_surface, mono, sans, sans_bold, KiviTokens};
 
-pub(super) fn about_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     let footer = Row::new("ab_footer")
         .align(Align::Center)
         .justify(Justify::Between)
         .spacing(12, 6)
         .button(tint_btn("ab_upd", "Check for Updates", false, true, k))
-        .width(Width::Content)
-        .row(
-            Row::new("modal_footer_close")
-                .button(close_button(k))
-                .width(Width::Content),
-        )
         .width(Width::Content);
 
     modal_surface(
@@ -25,6 +19,7 @@ pub(super) fn about_modal(app: &PilotApp, k: KiviTokens) -> Card {
         Column::nested("ab_shell")
             .spacing(0, 0)
             .row(compact_header(
+                ctx,
                 "About kiviTuner",
                 Some(("v0.1.16", k.accent_tint, k.accent)),
                 k,
@@ -171,8 +166,9 @@ pub(super) fn about_modal(app: &PilotApp, k: KiviTokens) -> Card {
     )
 }
 
-pub(super) fn smart_open(_app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn smart_open(_app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     floating_modal_frame(
+        ctx,
         "Smart Open (Preview)",
         "Load deterministic offline sample fixtures for qualification",
         Column::nested("so_body")
@@ -202,9 +198,10 @@ pub(super) fn smart_open(_app: &PilotApp, k: KiviTokens) -> Card {
     )
 }
 
-pub(super) fn export_guard(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn export_guard(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     floating_modal_frame(
+        ctx,
         "Export Checksum Guard",
         "Pre-export verification summary (writing to disk is disabled in Phase 6B-0C)",
         Column::nested("ex_body")
@@ -257,9 +254,10 @@ pub(super) fn export_guard(app: &PilotApp, k: KiviTokens) -> Card {
     )
 }
 
-pub(super) fn session_scope(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn session_scope(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
     floating_modal_frame(
+        ctx,
         "Session Safety Scope",
         "Offline qualification boundaries and invariant hashes",
         Column::nested("ss_body").card(bordered_card(

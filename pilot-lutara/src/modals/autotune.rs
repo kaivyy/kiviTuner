@@ -3,7 +3,7 @@ use lutara::{
     Separator, Width,
 };
 
-use super::chrome::close_button;
+use super::chrome::{modal_header_row, ModalWindowCtx};
 use crate::app::{AutotuneFilter, PilotApp};
 use crate::icons;
 use crate::theme::{
@@ -133,12 +133,12 @@ const ROWS: [RecRow; 8] = [
     },
 ];
 
-pub(super) fn autotune_modal(app: &PilotApp, k: KiviTokens) -> Card {
+pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let selected_count = (app.autotune_selected_mask & 0b0001_1111).count_ones();
 
-    let hdr = Row::new("modal_chrome")
+    let lead = Row::new("at_lead")
         .align(Align::Center)
-        .spacing(12, 8)
+        .spacing(0, 8)
         .icon(Icon::from_source("at_ic", "", icons::sliders(15)).color(k.accent))
         .width(Width::Fixed(18))
         .label(Label::themed("at_t", "AFR Auto-Tune Assistant").text_style(sans_bold(13, k.ink)))
@@ -149,29 +149,25 @@ pub(super) fn autotune_modal(app: &PilotApp, k: KiviTokens) -> Card {
             k.elevated,
             k.secondary,
         ))
-        .width(Width::Content)
-        .label(Label::themed("at_sp", ""))
-        .width(Width::flex(1))
-        .button(
-            Button::themed("at_reanalyze", "Re-analyze")
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .text_style(sans(10, k.muted))
-                .style(ButtonStyle {
-                    fill: Some(k.elevated),
-                    disabled_fill: Some(k.bg),
-                    disabled_foreground: Some(k.muted),
-                    border: Some(k.border),
-                    border_width: Some(1),
-                    radius: Some(4),
-                    padding: Some((8, 4)),
-                    ..ButtonStyle::default()
-                })
-                .disabled(true),
-        )
-        .width(Width::Content)
-        .button(close_button(k))
         .width(Width::Content);
+    let trail = Row::new("at_trail").button(
+        Button::themed("at_reanalyze", "Re-analyze")
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Compact)
+            .text_style(sans(10, k.muted))
+            .style(ButtonStyle {
+                fill: Some(k.elevated),
+                disabled_fill: Some(k.bg),
+                disabled_foreground: Some(k.muted),
+                border: Some(k.border),
+                border_width: Some(1),
+                radius: Some(4),
+                padding: Some((8, 4)),
+                ..ButtonStyle::default()
+            })
+            .disabled(true),
+    );
+    let hdr = modal_header_row(ctx, lead, Some(trail), k);
 
     let sub = Label::themed(
         "at_sub",
