@@ -9,9 +9,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
-use std::thread;
+use std::thread::{self, JoinHandle};
 
 use kivi_core::ingest::MAX_BINARY_SIZE;
 use kivi_core::memory_map::MemoryMap;
@@ -210,12 +210,13 @@ impl fmt::Display for SaveError {
 
 /// Safely saves offline shadow RAM to a new or explicitly confirmed destination path.
 ///
-/// Safety guarantees:
-/// - Rejects empty paths, `..` traversal components, directories, and symlinks.
-/// - Refuses overwriting `source_path` even when `overwrite_existing == true`.
-/// - Writes sequentially in 256 KiB chunks to a sibling temp file, calls `sync_all()`,
-///   then renames into place (POSIX same-directory atomic replacement). Any failure
-///   removes the temporary file cleanly.
+/// Safety guarantees (zero `unsafe`):
+/// - Rejects empty paths, `..` traversal components, directories, symlinks, and symlinked ancestors.
+/// - Refuses overwriting `source_path` or any hard-link alias of it even when `overwrite_existing == true`.
+/// - Writes sequentially in 256 KiB chunks to an exclusive sibling temp file (`create_new`), calls `sync_all()`.
+/// - Commits via atomic no-clobber `fs::hard_link` + temp unlink when `overwrite_existing == false` (Unix),
+///   or re-checked `fs::rename` when `overwrite_existing == true`, plus best-effort parent directory `sync_all()`.
+/// - Removes the temporary file cleanly on any failure.
 pub fn save_shadow_as(
     shadow: &MemoryMap,
     source_path: Option<&Path>,
@@ -234,9 +235,16 @@ pub fn save_shadow_as(
     if !parent.is_dir() {
         return Err(SaveError::ParentMissing(parent.display().to_string()));
     }
-    let parent_meta = fs::symlink_metadata(parent).map_err(|e| SaveError::Io(e.to_string()))?;
-    if parent_meta.file_type().is_symlink() {
-        return Err(SaveError::SymlinkForbidden);
+    // Reject symlinked parent directories at ANY ancestor depth.
+    for anc in parent.ancestors() {
+        if anc.as_os_str().is_empty() || anc == Path::new("/") {
+            continue;
+        }
+        if let Ok(meta) = fs::symlink_metadata(anc) {
+            if meta.file_type().is_symlink() {
+                return Err(SaveError::SymlinkForbidden);
+            }
+        }
     }
     let file_name = dest
         .file_name()
@@ -246,9 +254,20 @@ pub fn save_shadow_as(
     let canon_parent = fs::canonicalize(parent).map_err(|e| SaveError::Io(e.to_string()))?;
     let resolved_dest = canon_parent.join(&file_name);
 
+    let same_file_identity = |a: &Path, b: &Path| -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            if let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
+                return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+            }
+        }
+        false
+    };
+
     if let Some(src) = source_path {
         let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
-        if resolved_dest == canon_src {
+        if resolved_dest == canon_src || same_file_identity(&resolved_dest, &canon_src) {
             return Err(SaveError::SourceOverwriteForbidden);
         }
     }
@@ -291,9 +310,56 @@ pub fn save_shadow_as(
         return Err(SaveError::Io(format!("Temp write failed: {err}")));
     }
 
-    if let Err(err) = fs::rename(&tmp_path, &resolved_dest) {
-        let _ = fs::remove_file(&tmp_path);
-        return Err(SaveError::Io(format!("Rename commit failed: {err}")));
+    if !overwrite_existing {
+        #[cfg(unix)]
+        {
+            match fs::hard_link(&tmp_path, &resolved_dest) {
+                Ok(()) => {
+                    let _ = fs::remove_file(&tmp_path);
+                }
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(SaveError::TargetExists(resolved_dest.display().to_string()));
+                }
+                Err(err) => {
+                    let _ = fs::remove_file(&tmp_path);
+                    return Err(SaveError::Io(format!("No-clobber commit failed: {err}")));
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            if let Err(err) = fs::rename(&tmp_path, &resolved_dest) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::Io(format!("Rename commit failed: {err}")));
+            }
+        }
+    } else {
+        if let Some(src) = source_path {
+            let canon_src = fs::canonicalize(src).unwrap_or_else(|_| src.to_path_buf());
+            if same_file_identity(&resolved_dest, &canon_src) {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::SourceOverwriteForbidden);
+            }
+        }
+        if let Ok(meta) = fs::symlink_metadata(&resolved_dest) {
+            if meta.file_type().is_symlink() {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::SymlinkForbidden);
+            }
+            if meta.is_dir() {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::TargetIsDirectory);
+            }
+        }
+        if let Err(err) = fs::rename(&tmp_path, &resolved_dest) {
+            let _ = fs::remove_file(&tmp_path);
+            return Err(SaveError::Io(format!("Rename commit failed: {err}")));
+        }
+    }
+    #[cfg(unix)]
+    if let Ok(dir) = File::open(&canon_parent) {
+        let _ = dir.sync_all();
     }
     Ok(total_len)
 }
@@ -317,15 +383,41 @@ pub struct LoadOutcome {
     pub result: Result<LoadPayload, String>,
 }
 
-/// Bounded single-worker background loader using `std::thread` (zero async runtime bloat).
-/// Dropping or cancelling immediately invalidates stale completions via `active_job_id`.
+enum WorkerCmd {
+    LoadBin {
+        job_id: u64,
+        path: PathBuf,
+        cancel: Arc<AtomicBool>,
+        progress: Arc<AtomicU64>,
+        total: Arc<AtomicU64>,
+        reply: Sender<LoadOutcome>,
+    },
+    LoadDefs {
+        job_id: u64,
+        path: PathBuf,
+        rom_bytes: Vec<u8>,
+        is_json: bool,
+        cancel: Arc<AtomicBool>,
+        progress: Arc<AtomicU64>,
+        total: Arc<AtomicU64>,
+        reply: Sender<LoadOutcome>,
+    },
+    Shutdown,
+}
+
+/// Bounded single-worker background loader using one reusable `std::thread`
+/// (zero async runtime bloat, zero unbounded detached worker threads).
+/// Cancelling or starting a new job invalidates stale completions via `active_job_id`.
 pub struct AsyncFileLoader {
     active_job_id: u64,
     cancel: Arc<AtomicBool>,
     progress_bytes: Arc<AtomicU64>,
     total_bytes: Arc<AtomicU64>,
     active_label: Option<String>,
+    cmd_tx: Option<Sender<WorkerCmd>>,
+    worker: Option<JoinHandle<()>>,
     rx: Option<Receiver<LoadOutcome>>,
+    spawn_count: usize,
 }
 
 impl Default for AsyncFileLoader {
@@ -336,7 +428,10 @@ impl Default for AsyncFileLoader {
             progress_bytes: Arc::new(AtomicU64::new(0)),
             total_bytes: Arc::new(AtomicU64::new(0)),
             active_label: None,
+            cmd_tx: None,
+            worker: None,
             rx: None,
+            spawn_count: 0,
         }
     }
 }
@@ -344,10 +439,81 @@ impl Default for AsyncFileLoader {
 impl Drop for AsyncFileLoader {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        if let Some(tx) = self.cmd_tx.take() {
+            let _ = tx.send(WorkerCmd::Shutdown);
+        }
+        if let Some(handle) = self.worker.take() {
+            let _ = handle.join();
+        }
     }
 }
 
 impl AsyncFileLoader {
+    fn ensure_worker(&mut self) -> &Sender<WorkerCmd> {
+        if self.cmd_tx.is_none() {
+            let (tx, rx) = mpsc::channel::<WorkerCmd>();
+            let handle = thread::spawn(move || {
+                while let Ok(cmd) = rx.recv() {
+                    match cmd {
+                        WorkerCmd::LoadBin {
+                            job_id,
+                            path,
+                            cancel,
+                            progress,
+                            total,
+                            reply,
+                        } => {
+                            let result = load_bin_from_path(&path, &cancel, &progress, &total)
+                                .map(|(rom, canon)| LoadPayload::Bin {
+                                    name: canon
+                                        .file_name()
+                                        .map(|n| n.to_string_lossy().to_string())
+                                        .unwrap_or_else(|| "loaded.bin".to_owned()),
+                                    path: canon,
+                                    rom,
+                                })
+                                .map_err(|e| e.to_string());
+                            let _ = reply.send(LoadOutcome { job_id, result });
+                        }
+                        WorkerCmd::LoadDefs {
+                            job_id,
+                            path,
+                            rom_bytes,
+                            is_json,
+                            cancel,
+                            progress,
+                            total,
+                            reply,
+                        } => {
+                            total.store(1, Ordering::Relaxed);
+                            let result = if cancel.load(Ordering::Relaxed) {
+                                Err("Loading cancelled".to_owned())
+                            } else if is_json {
+                                load_kivi_json_from_path(&path, &rom_bytes)
+                                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
+                            } else {
+                                load_xdf_from_path(&path, &rom_bytes)
+                                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
+                            };
+                            progress.store(1, Ordering::Relaxed);
+                            let _ = reply.send(LoadOutcome { job_id, result });
+                        }
+                        WorkerCmd::Shutdown => break,
+                    }
+                }
+            });
+            self.cmd_tx = Some(tx);
+            self.worker = Some(handle);
+            self.spawn_count = self.spawn_count.saturating_add(1);
+        }
+        self.cmd_tx.as_ref().expect("worker initialized")
+    }
+
+    #[cfg(test)]
+    pub fn worker_spawn_count(&self) -> usize {
+        self.spawn_count
+    }
+
     pub fn is_loading(&self) -> bool {
         self.rx.is_some()
     }
@@ -382,20 +548,16 @@ impl AsyncFileLoader {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| path.display().to_string()),
         );
-        let (tx, rx) = mpsc::channel();
+        let (reply, rx) = mpsc::channel();
         self.rx = Some(rx);
-        thread::spawn(move || {
-            let result = load_bin_from_path(&path, &cancel, &progress, &total)
-                .map(|(rom, canon)| LoadPayload::Bin {
-                    name: canon
-                        .file_name()
-                        .map(|n| n.to_string_lossy().to_string())
-                        .unwrap_or_else(|| "loaded.bin".to_owned()),
-                    path: canon,
-                    rom,
-                })
-                .map_err(|e| e.to_string());
-            let _ = tx.send(LoadOutcome { job_id, result });
+        let tx = self.ensure_worker();
+        let _ = tx.send(WorkerCmd::LoadBin {
+            job_id,
+            path,
+            cancel,
+            progress,
+            total,
+            reply,
         });
         job_id
     }
@@ -415,23 +577,18 @@ impl AsyncFileLoader {
                 .map(|n| n.to_string_lossy().to_string())
                 .unwrap_or_else(|| path.display().to_string()),
         );
-        let (tx, rx) = mpsc::channel();
+        let (reply, rx) = mpsc::channel();
         self.rx = Some(rx);
-        thread::spawn(move || {
-            let result = if cancel.load(Ordering::Relaxed) {
-                Err("Loading cancelled".to_owned())
-            } else if is_json {
-                load_kivi_json_from_path(&path, &rom_bytes)
-                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
-            } else {
-                load_xdf_from_path(&path, &rom_bytes).map(|(defs, report)| LoadPayload::Defs {
-                    path,
-                    defs,
-                    report,
-                })
-            };
-            progress.store(1, Ordering::Relaxed);
-            let _ = tx.send(LoadOutcome { job_id, result });
+        let tx = self.ensure_worker();
+        let _ = tx.send(WorkerCmd::LoadDefs {
+            job_id,
+            path,
+            rom_bytes,
+            is_json,
+            cancel,
+            progress,
+            total,
+            reply,
         });
         job_id
     }

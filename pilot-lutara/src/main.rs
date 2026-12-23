@@ -9,6 +9,7 @@ use lutara::TextEngine;
 mod app;
 mod document;
 mod document_parse;
+mod document_undo;
 mod file_workflow;
 mod fixture;
 mod hex_tools;
@@ -20,6 +21,8 @@ mod panels;
 mod qualify;
 mod qualify_edit;
 mod qualify_files;
+#[cfg(test)]
+mod reliability_tests;
 mod scalar;
 mod search_index;
 mod shell;

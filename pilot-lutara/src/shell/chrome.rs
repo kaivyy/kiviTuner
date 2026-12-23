@@ -65,15 +65,20 @@ pub(super) fn menu_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 
     let dirty = app.session.is_dirty();
     let edited_bytes = app.session.changed_byte_count();
+    let crc_verified = app.session.shadow_crc32_verified();
+    let (crc_pill_txt, crc_pill_bg, crc_pill_fg) = match crc_verified {
+        Some(c) => (format!("CRC 0x{c:08X}"), k.ok_tint, k.ok),
+        None => ("CRC PENDING".to_owned(), k.accent_tint, k.accent),
+    };
     let pills = if vw >= 1040 && app.document.has_rom() {
         Row::new("menu_pills")
             .align(Align::Center)
             .spacing(0, 5)
             .button(pill_btn(
                 "checksum",
-                &format!("CRC 0x{:08X}", app.session.shadow_crc32()),
-                k.ok_tint,
-                k.ok,
+                &crc_pill_txt,
+                crc_pill_bg,
+                crc_pill_fg,
                 None,
                 k,
             ))
@@ -835,9 +840,12 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 
     if vw >= 780 {
         let info = if app.document.has_rom() {
+            let crc_disp = match app.session.shadow_crc32_verified() {
+                Some(c) => format!("0x{c:08X}"),
+                None => "PENDING".to_owned(),
+            };
             format!(
-                "CRC32 0x{:08X}  |  {} edited B  |  U:{}/R:{}",
-                app.session.shadow_crc32(),
+                "CRC32 {crc_disp}  |  {} edited B  |  U:{}/R:{}",
                 app.session.changed_byte_count(),
                 undo.undo_count,
                 undo.redo_count

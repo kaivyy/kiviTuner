@@ -19,8 +19,59 @@ use kivi_defs::xdf::{
 
 /// Hard upper bound for XDF/JSON definition input bytes (32 MiB).
 pub const MAX_DEF_FILE_BYTES: usize = 32 * 1024 * 1024;
+/// Maximum XML element nesting depth allowed before rejecting pathological XDF files.
+pub const MAX_XML_NESTING_DEPTH: usize = 64;
 /// Maximum diagnostics retained per import report to bound UI memory.
 const MAX_REPORT_DIAGNOSTICS: usize = 64;
+
+/// Fast zero-DOM pre-scan rejecting deeply nested or unbalanced pathological XML.
+fn check_xml_nesting_depth(bytes: &[u8], max_depth: usize) -> Result<(), String> {
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let rest = &bytes[i..];
+            if rest.starts_with(b"<!--") {
+                if let Some(end) = rest[4..].windows(3).position(|w| w == b"-->") {
+                    i += 4 + end + 3;
+                    continue;
+                }
+                return Err("Malformed XML comment".to_owned());
+            }
+            if rest.starts_with(b"<![CDATA[") {
+                if let Some(end) = rest[9..].windows(3).position(|w| w == b"]]>") {
+                    i += 9 + end + 3;
+                    continue;
+                }
+                return Err("Malformed XML CDATA section".to_owned());
+            }
+            if rest.starts_with(b"<?") || rest.starts_with(b"<!") {
+                if let Some(end) = rest.iter().position(|&b| b == b'>') {
+                    i += end + 1;
+                    continue;
+                }
+                return Err("Malformed XML declaration".to_owned());
+            }
+            let Some(end) = rest.iter().position(|&b| b == b'>') else {
+                return Err("Unclosed XML tag".to_owned());
+            };
+            let is_close = rest.get(1) == Some(&b'/');
+            let is_self = end > 1 && rest[end - 1] == b'/';
+            if is_close {
+                depth = depth.saturating_sub(1);
+            } else if !is_self {
+                depth = depth.saturating_add(1);
+                if depth > max_depth {
+                    return Err(format!("XML nesting depth exceeds limit ({max_depth})"));
+                }
+            }
+            i += end + 1;
+            continue;
+        }
+        i += 1;
+    }
+    Ok(())
+}
 
 /// Validation summary produced whenever definitions are imported or associated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -84,6 +135,9 @@ pub fn parse_xdf_bytes_validated(
             "XDF input exceeds {} MiB limit",
             MAX_DEF_FILE_BYTES / (1024 * 1024)
         ));
+    }
+    if !bytes.starts_with(&[0x05, 0x22, 0x97]) {
+        check_xml_nesting_depth(bytes, MAX_XML_NESTING_DEPTH)?;
     }
     let outcome =
         parse_xdf_full_with_warnings(bytes, None).map_err(|e| format!("XDF error: {e}"))?;

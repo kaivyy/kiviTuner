@@ -97,7 +97,10 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
             .row(kv_row(
                 "ip_cmp",
                 "Shadow SHA",
-                short_sha(s.shadow_sha256()),
+                match s.shadow_sha256_verified() {
+                    Some(sha) => short_sha(sha),
+                    None => "PENDING (Verify)".to_owned(),
+                },
                 true,
                 k,
             ))
@@ -197,8 +200,14 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .card(badge_chip("iv_b2", "SHDW", k.accent_tint, k.accent))
                     .width(Width::Content)
                     .label(
-                        Label::themed("iv_t2", format!("0x{:08X}", s.shadow_crc32()))
-                            .text_style(mono(10, k.ink)),
+                        Label::themed(
+                            "iv_t2",
+                            match s.shadow_crc32_verified() {
+                                Some(c) => format!("0x{c:08X}"),
+                                None => "PENDING (Verify)".to_owned(),
+                            },
+                        )
+                        .text_style(mono(10, k.ink)),
                     )
                     .width(Width::flex(1)),
             )

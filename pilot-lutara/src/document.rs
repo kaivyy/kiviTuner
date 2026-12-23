@@ -10,7 +10,6 @@
 //! - Hardware writes, flashing, and overwriting source ROM files are forbidden.
 
 use std::collections::HashSet;
-use std::fmt;
 #[cfg(test)]
 use std::fs;
 #[cfg(test)]
@@ -22,7 +21,7 @@ use kivi_checksum::{compute_crc32, sum_modulo_256};
 use kivi_core::hash::compute_hashes;
 use kivi_core::memory_map::MemoryMap;
 use kivi_core::types::{DType, Endian};
-use kivi_core::undo_history::{BytePatch, UndoHistory, UndoStatus};
+use kivi_core::undo_history::{BytePatch, UndoStatus};
 use kivi_defs::expr::evaluate_scaling;
 use kivi_defs::map_ops::{
     apply_selection_edit, interpolate_matrix_region, CellSelection, RegionInterpAxes,
@@ -37,6 +36,7 @@ use crate::document_parse::{
     extract_matrix_from_mem, parse_cell_input, parse_hex_word_input, plan_selection_writes_for_mem,
     validate_selection_bounds, window_mod256,
 };
+pub use crate::document_undo::{ChecksumFreshness, DeferredUndoStack, EditError, EditOutcome};
 use crate::fixture::{DiffCluster, PilotFixture};
 use crate::search_index::DefinitionIndex;
 use crate::xdf_import::XdfValidationReport;
@@ -49,57 +49,6 @@ pub const LAZY_HASH_THRESHOLD_BYTES: usize = 256 * 1024;
 pub const DOC_MAX_UNDO_DEPTH: usize = 256;
 /// Maximum byte footprint retained by the document undo history (16 MiB).
 pub const DOC_MAX_UNDO_BYTES: usize = 16 * 1024 * 1024;
-
-/// Validation and transaction errors returned by [`DocumentSession`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EditError {
-    ReadOnlyMap(String),
-    InvalidMapIndex(usize),
-    CellOutOfBounds { row: usize, col: usize },
-    OffsetOutOfBounds { offset: usize, size: usize },
-    InvalidNumber(String),
-    ValueOutOfRange(String),
-    ScalingError(String),
-    UnsupportedRepresentation(String),
-    NothingToUndo,
-    NothingToRedo,
-    InvalidSelection(String),
-    HardwareWriteForbidden,
-}
-
-impl fmt::Display for EditError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ReadOnlyMap(name) => write!(f, "Map '{name}' is read-only"),
-            Self::InvalidMapIndex(idx) => write!(f, "Invalid map index {idx}"),
-            Self::CellOutOfBounds { row, col } => write!(f, "Cell [{row},{col}] out of bounds"),
-            Self::OffsetOutOfBounds { offset, size } => {
-                write!(f, "Offset 0x{offset:04X} (+{size} B) exceeds ROM bounds")
-            }
-            Self::InvalidNumber(msg) => write!(f, "Invalid value: {msg}"),
-            Self::ValueOutOfRange(msg) => write!(f, "Out of range: {msg}"),
-            Self::ScalingError(msg) => write!(f, "Scaling error: {msg}"),
-            Self::UnsupportedRepresentation(msg) => write!(f, "Unsupported type: {msg}"),
-            Self::NothingToUndo => write!(f, "Nothing to undo"),
-            Self::NothingToRedo => write!(f, "Nothing to redo"),
-            Self::InvalidSelection(msg) => write!(f, "Invalid selection: {msg}"),
-            Self::HardwareWriteForbidden => {
-                write!(f, "Hardware ECU writes are blocked in offline Phase 6B-1")
-            }
-        }
-    }
-}
-
-/// Outcome of a validated offline editing transaction.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum EditOutcome {
-    Applied {
-        changed_bytes: usize,
-        dirty_ranges: Vec<(usize, usize)>,
-        label: String,
-    },
-    NoOp,
-}
 
 /// Authoritative offline editing session for one synthetic or file-backed ROM document.
 pub struct DocumentSession {
@@ -114,7 +63,7 @@ pub struct DocumentSession {
     pub defs_revision: u64,
     pub def_index: DefinitionIndex,
     pub xdf_report: Option<XdfValidationReport>,
-    undo: UndoHistory,
+    undo: DeferredUndoStack,
     revision: u64,
     tx_seq: u64,
     original_crc32: u32,
@@ -122,7 +71,7 @@ pub struct DocumentSession {
     shadow_crc32: u32,
     shadow_mod256: u8,
     shadow_sha256: String,
-    checksums_dirty: bool,
+    checksum_freshness: ChecksumFreshness,
     changed_offsets: Arc<HashSet<usize>>,
     changed_ranges: Vec<(usize, usize)>,
     diff_clusters: Vec<DiffCluster>,
@@ -157,7 +106,7 @@ impl DocumentSession {
             defs_revision: 1,
             def_index,
             xdf_report: None,
-            undo: UndoHistory::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
+            undo: DeferredUndoStack::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
             revision: 0,
             tx_seq: 0,
             original_crc32: fixture.original_crc32,
@@ -165,7 +114,7 @@ impl DocumentSession {
             shadow_crc32: fixture.original_crc32,
             shadow_mod256: fixture.original_mod256,
             shadow_sha256: orig_sha,
-            checksums_dirty: false,
+            checksum_freshness: ChecksumFreshness::Verified,
             changed_offsets: Arc::new(HashSet::new()),
             changed_ranges: Vec::new(),
             diff_clusters: Vec::new(),
@@ -220,7 +169,7 @@ impl DocumentSession {
             defs_revision: 1,
             def_index,
             xdf_report,
-            undo: UndoHistory::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
+            undo: DeferredUndoStack::with_limits(DOC_MAX_UNDO_DEPTH, DOC_MAX_UNDO_BYTES),
             revision: 0,
             tx_seq: 0,
             original_crc32: crc,
@@ -228,7 +177,7 @@ impl DocumentSession {
             shadow_crc32: crc,
             shadow_mod256: mod256,
             shadow_sha256: sha,
-            checksums_dirty: false,
+            checksum_freshness: ChecksumFreshness::Verified,
             changed_offsets: Arc::new(HashSet::new()),
             changed_ranges: Vec::new(),
             diff_clusters: Vec::new(),
@@ -347,24 +296,39 @@ impl DocumentSession {
         &self.original.hashes().sha256
     }
 
+    #[cfg(test)]
     pub fn shadow_sha256(&self) -> &str {
         &self.shadow_sha256
     }
 
+    #[cfg(test)]
+    pub fn checksum_freshness(&self) -> ChecksumFreshness {
+        self.checksum_freshness
+    }
+
     pub fn checksums_dirty(&self) -> bool {
-        self.checksums_dirty
+        self.checksum_freshness == ChecksumFreshness::Deferred
+    }
+
+    pub fn shadow_crc32_verified(&self) -> Option<u32> {
+        (self.checksum_freshness == ChecksumFreshness::Verified).then_some(self.shadow_crc32)
+    }
+
+    pub fn shadow_sha256_verified(&self) -> Option<&str> {
+        (self.checksum_freshness == ChecksumFreshness::Verified)
+            .then_some(self.shadow_sha256.as_str())
     }
 
     /// Recomputes full shadow CRC32 and SHA-256 on demand (export, verification, BIN diff).
     pub fn ensure_checksums(&mut self) {
-        if !self.checksums_dirty {
+        if self.checksum_freshness == ChecksumFreshness::Verified {
             return;
         }
         if !self.is_dirty() {
             self.shadow_crc32 = self.original_crc32;
             self.shadow_mod256 = self.original_mod256;
             self.shadow_sha256 = self.original.hashes().sha256.clone();
-            self.checksums_dirty = false;
+            self.checksum_freshness = ChecksumFreshness::Verified;
             return;
         }
         let len = self.shadow.len();
@@ -379,7 +343,7 @@ impl DocumentSession {
         self.shadow_crc32 = !crc_state;
         self.shadow.recompute_hashes();
         self.shadow_sha256 = self.shadow.hashes().sha256.clone();
-        self.checksums_dirty = false;
+        self.checksum_freshness = ChecksumFreshness::Verified;
     }
 
     pub fn unique_shadow_bytes(&self) -> usize {
@@ -569,7 +533,7 @@ impl DocumentSession {
             self.shadow_crc32 = self.original_crc32;
             self.shadow_mod256 = self.original_mod256;
             self.shadow_sha256 = self.original.hashes().sha256.clone();
-            self.checksums_dirty = false;
+            self.checksum_freshness = ChecksumFreshness::Verified;
             return;
         }
         let mut raw_ranges: Vec<(usize, usize)> =
@@ -582,7 +546,7 @@ impl DocumentSession {
             &self.changed_ranges,
             &self.defs,
         );
-        self.checksums_dirty = true;
+        self.checksum_freshness = ChecksumFreshness::Deferred;
     }
 
     fn window_mod256(&self, ranges: &[(usize, usize)]) -> u8 {
@@ -596,7 +560,7 @@ impl DocumentSession {
         self.shadow_crc32 = self.original_crc32;
         self.shadow_mod256 = self.original_mod256;
         self.shadow_sha256 = self.original.hashes().sha256.clone();
-        self.checksums_dirty = false;
+        self.checksum_freshness = ChecksumFreshness::Verified;
     }
 
     fn commit_patches(&mut self, label: String, patches: Vec<BytePatch>) -> EditOutcome {
@@ -829,69 +793,62 @@ impl DocumentSession {
         self.apply_planned_writes_atomic(&[(offset, bytes)], label)
     }
 
-    /// Undoes the last committed transaction through `kivi_core::undo_history::UndoHistory`.
+    /// Undoes the last transaction via [`DeferredUndoStack`] without eager full-ROM hashing.
     pub fn undo(&mut self) -> Result<EditOutcome, EditError> {
         if !self.undo.status().can_undo {
             return Err(EditError::NothingToUndo);
         }
-        let ranges = self.undo.next_undo_ranges();
-        let coalesced = coalesce_ranges(&ranges);
+        let coalesced = coalesce_ranges(&self.undo.next_undo_ranges());
         let pre_sum = self.window_mod256(&coalesced);
-        let outcome =
+        let (label, changed_bytes) =
             self.undo
                 .undo(&mut self.shadow)
                 .map_err(|e| EditError::OffsetOutOfBounds {
                     offset: 0,
                     size: e.to_string().len(),
                 })?;
-        let post_sum = self.window_mod256(&coalesced);
-        self.shadow_mod256 = self
-            .shadow_mod256
-            .wrapping_sub(pre_sum)
-            .wrapping_add(post_sum);
-        self.sync_diff_for_ranges(&coalesced);
-        if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
-            self.ensure_checksums();
-        }
-        self.last_dirty_ranges = coalesced;
-        self.revision = self.revision.saturating_add(1);
-        Ok(EditOutcome::Applied {
-            changed_bytes: outcome.changed_offsets.len(),
-            dirty_ranges: self.last_dirty_ranges.clone(),
-            label: format!("Undo: {}", outcome.applied_label),
-        })
+        self.finish_undo_redo(label, changed_bytes, pre_sum, coalesced)
     }
 
-    /// Redoes the most recently undone transaction through `kivi_core::undo_history::UndoHistory`.
+    /// Redoes the last undone transaction via [`DeferredUndoStack`] without eager full-ROM hashing.
     pub fn redo(&mut self) -> Result<EditOutcome, EditError> {
         if !self.undo.status().can_redo {
             return Err(EditError::NothingToRedo);
         }
-        let ranges = self.undo.next_redo_ranges();
-        let coalesced = coalesce_ranges(&ranges);
+        let coalesced = coalesce_ranges(&self.undo.next_redo_ranges());
         let pre_sum = self.window_mod256(&coalesced);
-        let outcome =
+        let (label, changed_bytes) =
             self.undo
                 .redo(&mut self.shadow)
                 .map_err(|e| EditError::OffsetOutOfBounds {
                     offset: 0,
                     size: e.to_string().len(),
                 })?;
+        self.finish_undo_redo(label, changed_bytes, pre_sum, coalesced)
+    }
+
+    fn finish_undo_redo(
+        &mut self,
+        label: String,
+        changed_bytes: usize,
+        pre_sum: u8,
+        coalesced: Vec<(usize, usize)>,
+    ) -> Result<EditOutcome, EditError> {
         let post_sum = self.window_mod256(&coalesced);
         self.shadow_mod256 = self
             .shadow_mod256
             .wrapping_sub(pre_sum)
             .wrapping_add(post_sum);
         self.sync_diff_for_ranges(&coalesced);
-        if self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
+        if self.is_dirty() && self.shadow.len() <= LAZY_HASH_THRESHOLD_BYTES {
             self.ensure_checksums();
         }
         self.last_dirty_ranges = coalesced;
         self.revision = self.revision.saturating_add(1);
         Ok(EditOutcome::Applied {
-            changed_bytes: outcome.changed_offsets.len(),
+            changed_bytes,
             dirty_ranges: self.last_dirty_ranges.clone(),
-            label: format!("Redo: {}", outcome.applied_label),
+            label,
         })
     }
 

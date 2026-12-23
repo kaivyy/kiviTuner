@@ -237,7 +237,15 @@ fn overview(app: &PilotApp, k: KiviTokens) -> Column {
         s.diff_clusters().len()
     );
     let replay = format!("{} addresses sampled", f.telemetry.replay_hits);
-    let crc = format!("0x{:08X} / 0x{:08X}", s.original_crc32(), s.shadow_crc32());
+    let shdw_crc_disp = match s.shadow_crc32_verified() {
+        Some(c) => format!("0x{c:08X}"),
+        None => "PENDING".to_owned(),
+    };
+    let shdw_sha_disp = match s.shadow_sha256_verified() {
+        Some(sha) => short_sha(sha),
+        None => "PENDING (Verify)".to_owned(),
+    };
+    let crc = format!("0x{:08X} / {shdw_crc_disp}", s.original_crc32());
     let sum = format!(
         "0x{:02X} / 0x{:02X}",
         s.original_mod256(),
@@ -288,11 +296,7 @@ fn overview(app: &PilotApp, k: KiviTokens) -> Column {
                     ),
                     ("project_crc", "CRC32 (stock / shadow)", &crc),
                     ("project_sum", "Byte sum (stock / shadow)", &sum),
-                    (
-                        "project_cmp_sha",
-                        "Shadow SHA-256",
-                        &short_sha(s.shadow_sha256()),
-                    ),
+                    ("project_cmp_sha", "Shadow SHA-256", &shdw_sha_disp),
                     ("project_changes", "Session edits", &changes),
                     ("project_replay", "Telemetry replay", &replay),
                 ],
