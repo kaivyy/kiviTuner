@@ -62,8 +62,8 @@ panduan historis. Dialog keselamatan native disajikan tersendiri.
 Probe Tauri hitam ditempatkan di folder kegagalan, terpisah dari capture
 React dan Lutara.
 
-[Inventaris paritas](PARITY.md) · [Token dan density](DESIGN.md) ·
-[Ledger framework](MIGRATION.md#phase-6b-0b-feedback)
+[Inventaris paritas](../PARITY.md) · [Token dan density](../DESIGN.md) ·
+[Ledger framework](../MIGRATION.md#phase-6b-0b-feedback)
 
 ## Pengujian dan performa
 

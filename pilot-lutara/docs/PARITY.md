@@ -1,7 +1,7 @@
 # Tauri to Lutara parity inventory
 
 Reference UI is the v0.1.16 React source at `f255118` plus the
-[production user guide](../docs/guides/how-to-use-id/README.md).
+[production user guide](../../docs/guides/how-to-use-id/README.md).
 The 6B-0 evidence distinguishes a fresh Chromium capture of that frontend,
 retained guide captures, and new native Lutara captures. Browser mode and
 the native fixture have different data and desktop capabilities.
@@ -21,9 +21,9 @@ the native fixture have different data and desktop capabilities.
 | Theme store and CSS | Typed kiviTuner theme | Dark/light toggle, retained for the process. Persisted theme and matching font/label styles remain to qualify. |
 | Contextual menus and tooltips | Existing Lutara components | The production view-specific actions and keyboard shortcuts require app wiring. The pilot only exposes actions it implements. |
 
-Source paths are under [`src/components`](../src/components),
-[`src/App.tsx`](../src/App.tsx), [`src/stores`](../src/stores) and
-[`src/styles`](../src/styles). Component colors and optical rendering stay
+Source paths are under [`src/components`](../../src/components),
+[`src/App.tsx`](../../src/App.tsx), [`src/stores`](../../src/stores) and
+[`src/styles`](../../src/styles). Component colors and optical rendering stay
 behind the published Lutara facade.
 
 
@@ -46,7 +46,7 @@ See [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md) for the complete surface-by-s
 | --- | --- |
 | Workspace modes | `2D Table`, `Split 3D` (CPU isometric quad mesh + Painter's algorithm), `Split Wave`, `Full Waveform`, `Full 3D`, `Memory Map` (entropy-classified segments + `Hex`/`Wave` jumps). |
 | Matrix & scalar | Real X/Y engineering axes (`kPa/RPM`), `1D` curve profile chart, `1x1` scalar + decoded `16-bit` bitmask grid, `Compare`, `Thermal`/`Spectrum`/`Mono` palettes, keyboard shortcut keycaps. |
-| Explorer & right dock | `Simple`/`Adv` toggle, live query (`addr:`, `cat:`, `unit:`), dimension chips, `2D/1D/1x1/BIT` badges, exclusive `Inspector` (with clickable Change Ledger) and `Map Scanner` (`Blind V3`, `Heuristics`, `16-bit Win`). |
-| Menus & modals | Flat chevron-free flyout menus + `15` centered `Stack` modals rebuilt to 1:1 React `v0.1.16` layout (`CommandPalette`, `12`-tab `Toolkit` with 3-col inputs & compute, `BinDiff` with 4 KPI cards & sector bar, `6`-tab `Workbench` matching React tabs/checkboxes/solver, `Telemetry` 3-col `SupercarCluster` with 16 shift LEDs / ARC & TRACK / 6 annunciators / 100-frame oscilloscope, locked `Flash` with `Diagnostics` & lock icon, `Catalogue` 5-tab super-catalogue, `MapProperties` 2-col form, `MultiRomCompare` delta matrix, `Shortcuts` search + 7 category pills + 2-col cards, `HowToUse` EN/ID + diagram, `About` info card + capability tiles, `SmartOpen`, `ExportChecksum`, `SessionScope`). |
+| Explorer & right dock | `MAP EXPLORER` borderless header + count + disabled `+`, search bar, `Filters`/`Simple`/`Adv` + working expand/collapse all, dim pills hidden in `Simple` mode, green `Verified (7/7)` banner + disabled `Re-verify`/`Unload`, left-aligned folders (cyan open / amber closed) and map rows (green verified dot + amber lock + plain right-aligned `RxC` dims, zero bordered `[2D]`/`[BIT]` chips), exclusive `Inspector` (with clickable Change Ledger) and `Map Scanner` (`Blind V3`, `Heuristics`, `16-bit Win`). |
+| Menus & modals | Borderless floating flyout menus (`elevation: 14`, `TextAlign::Start`, trailing `Button::shortcut(...)`, transparent full-viewport click-catcher scrim with zero menubar dark stripe) + `15` centered borderless `Stack` modals (`elevation: 16`, full-viewport dim scrim) rebuilt to 1:1 React `v0.1.16` layout (`CommandPalette`, `12`-tab `Toolkit` with 3-col inputs & compute, `BinDiff` with 4 KPI cards & sector bar, `6`-tab `Workbench` matching React tabs/checkboxes/solver, `Telemetry` 3-col `SupercarCluster` with 16 shift LEDs / ARC & TRACK / 6 annunciators / 100-frame oscilloscope, locked `Flash` with `Diagnostics` & lock icon, `Catalogue` 5-tab super-catalogue, `MapProperties` 2-col form, `MultiRomCompare` delta matrix, `Shortcuts` search + 7 category pills + 2-col cards, `HowToUse` EN/ID + diagram, `About` info card + capability tiles, `SmartOpen`, `ExportChecksum`, `SessionScope`). |
 | Responsive & HiDPI | Verified across `640x480`, `1280x800`, `1440x900`, `1920x1080`, and `1.0x`/`1.25x`/`1.5x`/`2.0x`. |
 | Still deferred | Disk file dialogs, ROM editing, undo/redo, live ECU/serial/CAN/J2534/flashing, multi-window pop-out/docking (Phase 6B-1 to 6B-4). |

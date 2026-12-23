@@ -208,10 +208,61 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         assert!(app.active_modal.is_none(), "modal {modal:?} did not close");
     }
 
-    // Menu flyout opens and dismisses via scrim
+    // Menu flyout opens and dismisses via full-viewport transparent scrim
+    let mut base_app = PilotApp::new();
+    base_app.open_menu = None;
+    base_app.active_modal = None;
+    let mut base_ui = Ui::default();
+    base_app.set_measured_view(&mut base_ui, &mut text);
+    let base_scene = render_scene(
+        &base_ui,
+        &mut text,
+        base_app.active_theme(),
+        base_app.bounds,
+    )
+    .expect("closed menu scene");
+    let mut base_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("base surf");
+    base_surf.render(&base_scene);
+
     app.open_menu = Some(MenuGroup::File);
-    app.set_view(&mut ui);
-    click(&mut app, &mut ui, "scrim", "scrim");
+    app.set_measured_view(&mut ui, &mut text);
+    let menu_scene =
+        render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("open menu scene");
+    let mut menu_surf = CpuSurface::new(WINDOW_WIDTH, WINDOW_HEIGHT).expect("menu surf");
+    menu_surf.render(&menu_scene);
+
+    // Verify menubar band right of File trigger & flyout is NOT darkened by a scrim stripe
+    let base_px = base_surf.rgba();
+    let menu_px = menu_surf.rgba();
+    let row_y = 14usize;
+    for x in (600..900).step_by(30) {
+        let off = (row_y * WINDOW_WIDTH as usize + x) * 4;
+        assert_eq!(
+            &base_px[off..off + 3],
+            &menu_px[off..off + 3],
+            "menubar darkened at ({x}, {row_y}) while menu flyout open"
+        );
+    }
+
+    // Dismiss via top menubar band click (y=16)
+    ui.dispatch(Input::PointerDown { x: 700, y: 16 });
+    let id_top = ui
+        .dispatch(Input::PointerUp { x: 700, y: 16 })
+        .expect("top scrim click should press scrim");
+    assert_eq!((id_top.scope(), id_top.key()), ("scrim", "scrim"));
+    assert!(app.activate(id_top, &mut ui));
+    assert!(app.open_menu.is_none());
+
+    // Dismiss via viewport center click (vw/2, vh/2)
+    app.open_menu = Some(MenuGroup::View);
+    app.set_measured_view(&mut ui, &mut text);
+    let (cx, cy) = ((WINDOW_WIDTH / 2) as i32, (WINDOW_HEIGHT / 2) as i32);
+    ui.dispatch(Input::PointerDown { x: cx, y: cy });
+    let id_mid = ui
+        .dispatch(Input::PointerUp { x: cx, y: cy })
+        .expect("center scrim click should press scrim");
+    assert_eq!((id_mid.scope(), id_mid.key()), ("scrim", "scrim"));
+    assert!(app.activate(id_mid, &mut ui));
     assert!(app.open_menu.is_none());
 }
 

@@ -6,7 +6,7 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 - **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap`, `RomImage`, `LiveEmulator`, `sha256_bytes`), `kivi-defs` (`MapDef`, `MapDimensions`, `MapDataType`, `evaluate_scaling`), `kivi-checksum` (`crc32`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
 - **Safety boundary:** Strictly read-only (`HexView` `editable = false`, deterministic `64 KiB` / `1 MiB` synthetic ROM fixtures, zero J2534/serial/flashing/ECU hardware I/O).
 
-See [MIGRATION.md](MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
+See [MIGRATION.md](docs/MIGRATION.md) for the complete architecture, paired LKG (`ecacdc3`) vs candidate (`099dd36`) benchmark table, per-view primed `RedrawMode::Unchanged` timings, live Xvfb trace, rollback steps, and Phase 6B execution plan.
 
 ## Phase 6B-0C
 
@@ -15,7 +15,7 @@ Full application UI audit, live Chromium React `v0.1.16` geometry extraction, an
 - Complete chrome & workspace: `32px` menubar, `38px` ROM strip, `40px` tab bar (inline close/pin/split + `Ctrl+K`), `44px` Activity Rail / `46px` mobile nav (`<768px`), `264px` Map Explorer (`Simple`/`Adv`, search, filters), `40px` viewbar (`2D Table`, `Split 3D`, `Split Wave`, `Waveform`, `Full 3D`, `Memory Map`), exclusive `Inspector` and `Map Scanner` right docks, and `26px` status bar.
 - `14` floating `Stack` modals (Command Palette, 10-tab Engineering Toolkit, BIN Diff, 6-tab Workbench, Telemetry Replay with arc gauge, locked read-only Flash, Map Properties, Multi-ROM Compare, Shortcuts, EN/ID Guide, About, Smart Open, Export Checksum Guard, Session Safety Scope).
 - Assets & design system: `assets/kivi-mark-16.rgba`, `15` cached SVG stroke icons, Liberation Sans/Mono Regular/Bold, WCAG AA contrast verified by unit tests in both Carbon Dark and Lab Light.
-- See [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md), [VISUAL_SPEC.md](VISUAL_SPEC.md), [phase-6b-0c-full-ui-audit-qualification.md](phase-6b-0c-full-ui-audit-qualification.md), and [phase-6b-0c-task-record.md](phase-6b-0c-task-record.md).
+- See [UI_AUDIT_INVENTORY.md](docs/UI_AUDIT_INVENTORY.md), [VISUAL_SPEC.md](docs/VISUAL_SPEC.md), [phase-6b-0c-full-ui-audit-qualification.md](docs/reports/phase-6b-0c-full-ui-audit-qualification.md), and [phase-6b-0c-task-record.md](docs/reports/phase-6b-0c-task-record.md).
 - Review captures: run `--dump-review <new-dir>` to generate all `32` lossless scenes across Dark/Light, `4` viewports, and `1.0x/1.25x/1.5x/2.0x` HiDPI scales.
 
 ## Phase 6B-0B
@@ -29,7 +29,7 @@ Use the activity rail to toggle the Inspector or theme.
 The matrix has Stock/Compare, Eng/Raw and Cells modes. Hex supports goto,
 hex-byte search, interpretation type, endianness, pitch and comparison
 highlights. The binary waveform uses the same ROM bytes, with bounded
-min/max bins, pan and zoom. See the [parity inventory](PARITY.md).
+min/max bins, pan and zoom. See the [parity inventory](docs/PARITY.md).
 
 Capture with `--dump-ppm <new-dir>`, optionally adding `--light`,
 `--compact`, `--expanded` or `--scale-125`. The native runtime remains a
@@ -42,7 +42,7 @@ The pilot now uses kiviTuner's menu hierarchy, ROM workspace tabs, Map
 Explorer, Inspector, status bar and Carbon Dark or Lab Light palette.
 Use **View** for theme and panel controls. The **Read-only** indicator
 opens the session scope dialog. Narrow windows use a consolidated menu.
-See [design tokens](DESIGN.md) and [parity coverage](PARITY.md).
+See [design tokens](docs/DESIGN.md) and [parity coverage](docs/PARITY.md).
 
 ## Commands
 

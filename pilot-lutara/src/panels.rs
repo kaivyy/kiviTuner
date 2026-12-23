@@ -1,13 +1,13 @@
 use kivi_defs::MapKind;
 use lutara::prelude::*;
-use lutara::{ButtonStyle, Card, CardStyle, Column, Label, Row, Width};
+use lutara::{ButtonStyle, Card, Column, Label, Row, Width};
 
 use crate::app::{PilotApp, ScannerTab};
 use crate::fixture::{short_sha, ROM_LEN};
 use crate::icons;
-use crate::matrix::badge_chip;
 use crate::theme::{
-    action_btn, bordered_card, mono, mono_bold, panel, sans, sans_bold, segmented_btn, KiviTokens,
+    action_btn, badge_chip, bordered_card, mono, mono_bold, panel, sans, sans_bold, segmented_btn,
+    KiviTokens,
 };
 
 fn section_header(text: &'static str, k: KiviTokens) -> Label {
@@ -264,8 +264,8 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .style(ButtonStyle {
                         fill: Some(k.surface),
                         hover_fill: Some(k.elevated),
-                        border: Some(k.border_subtle),
-                        border_width: Some(1),
+                        border: None,
+                        border_width: Some(0),
                         radius: Some(4),
                         padding: Some((6, 4)),
                         ..ButtonStyle::default()
@@ -284,23 +284,16 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
         .card(csum_card)
         .card(ledger_card);
 
-    Card::new(
+    panel(
         "Inspector",
         Column::nested("inspector_root")
             .spacing(0, 0)
             .row(title_bar)
             .separator(Separator::new("insp_div"))
             .column(body),
+        k.surface,
+        0,
     )
-    .style(CardStyle {
-        fill: Some(k.surface),
-        border: Some(k.border_subtle),
-        border_width: Some(1),
-        radius: Some(0),
-        padding: Some(0),
-        elevation: Some(0),
-        ..CardStyle::default()
-    })
 }
 
 pub fn scanner(app: &PilotApp, _height: u16) -> Card {
@@ -459,7 +452,7 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
         list = list.card(card);
     }
 
-    Card::new(
+    panel(
         "Scanner",
         Column::nested("scanner_root")
             .spacing(0, 0)
@@ -472,16 +465,9 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
                     .row(sens_row)
                     .column(list),
             ),
+        k.surface,
+        0,
     )
-    .style(CardStyle {
-        fill: Some(k.surface),
-        border: Some(k.border_subtle),
-        border_width: Some(1),
-        radius: Some(0),
-        padding: Some(0),
-        elevation: Some(0),
-        ..CardStyle::default()
-    })
 }
 
 pub fn empty_dock_note(title: &'static str, note: &'static str, k: KiviTokens) -> Card {

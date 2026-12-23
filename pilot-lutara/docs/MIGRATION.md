@@ -11,11 +11,11 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 
 Expands `pilot-lutara/` to complete read-only native UI coverage matching the forensic React `v0.1.16` audit ([UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md)) and live Chromium geometry ([VISUAL_SPEC.md](VISUAL_SPEC.md)), keeping `lutara = "=0.1.0-dev.6"` unchanged on `crates.io`.
 
-- [Phase 6B-0C qualification (Indonesian)](phase-6b-0c-full-ui-audit-qualification.md)
-- [Phase 6B-0C task record](phase-6b-0c-task-record.md)
+- [Phase 6B-0C qualification (Indonesian)](reports/phase-6b-0c-full-ui-audit-qualification.md)
+- [Phase 6B-0C task record](reports/phase-6b-0c-task-record.md)
 - Isolated generic Lutara ergonomics branch (not merged/published): `feat/phase6b0c-ui-ergonomics` (`ae32c27`) adding `HexStyle::font_family`, `GridStyle::font_family`, `Overlay::hide_chevron`, and `Overlay::min_width` (`110/110` `lutara-ui` tests pass).
-- Verified release 3-run medians (secondary-window parity follow-up): `7,517,368 B` stripped (`+8.9%` vs `6B-0B`), `15,344 KiB` `VmRSS`, `13,285 KiB` `Pss`, `14,063 us` first frame, `0` idle redraws on Xvfb `1.0x` and `1.25x` (`16/16` pilot tests, `54/54` domain tests, `15` modals including `SupercarCluster` telemetry & `Reference Super-Catalogue`).
-- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`15,318,815 B`, SHA-256 `5c0611b79aad1ca9ccfa5fced959ebc330ecd017b32c7a21a72c0b29c8734e3c`, `81` files incl. `sheet-06-secondary-windows-parity.png`, untracked).
+- Verified release 3-run medians (modularization, borderless Tauri polish, Map Explorer & scrim fix): `7,531,472 B` stripped, `15,664 KiB` `VmRSS`, `13,566 KiB` `Pss`, `14,498 us` first frame, `6,224 us` `inc_tab_us`, `0` idle redraws on Xvfb `1.0x` and `1.25x` (`16/16` pilot tests incl. menubar scrim pixel-equality + top/center click tests, `54/54` domain tests, `37` `.rs` modules all `< 1,000` lines, docs organized under `docs/` and `docs/reports/`).
+- Review package: `/root/kiviTuner/kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14,298,541 B`, SHA-256 `d07d52149c853295af4c5c1781f947b5f20fea12237322ecba2fd0c5bedfc7f6`, `81` files incl. `sheet-01`..`sheet-06`, untracked).
 - Pending owner visual acceptance before Phase 6B-1.
 
 ## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish
@@ -25,8 +25,8 @@ navigation, document-scoped tabs, and a contextual Inspector. The workbench
 routes the matrix, stock Hex viewer, binary waveform, and offline replay
 to separate views. Calibration remains read-only.
 
-- [Phase 6B-0B qualification](phase-6b-0b-visual-parity-qualification.md)
-- [Phase 6B-0B task record](phase-6b-0b-task-record.md)
+- [Phase 6B-0B qualification](reports/phase-6b-0b-visual-parity-qualification.md)
+- [Phase 6B-0B task record](reports/phase-6b-0b-task-record.md)
 - [Design system](DESIGN.md) and [visual parity inventory](PARITY.md)
 
 Run the compatibility gate from the repository root with the installed
@@ -53,8 +53,8 @@ Application logic stays independent of the framework.
 
 - [Native design system](DESIGN.md)
 - [Component and interaction parity inventory](PARITY.md)
-- [Qualification](phase-6b-0-ui-parity-qualification.md)
-- [Task record](phase-6b-0-task-record.md)
+- [Qualification](reports/phase-6b-0-ui-parity-qualification.md)
+- [Task record](reports/phase-6b-0-task-record.md)
 
 The measurements and source counts below are retained as the pre-6B-0 baseline.
 

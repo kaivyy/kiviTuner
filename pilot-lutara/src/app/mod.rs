@@ -1,0 +1,363 @@
+use std::sync::Arc;
+
+use lutara::{GridSemantic, HexSemantic, Rect, RgbaImage, SemanticTreeNode, Theme, Ui};
+
+use crate::fixture::{PilotFixture, PilotMapGridSource, PilotRomHexSource};
+use crate::hex_tools::HexTools;
+use crate::theme::{self, HeatmapPalette, KiviTokens};
+use crate::waveform::Waveform;
+use crate::{shell, surface3d::CameraPreset};
+
+mod actions;
+mod menu_commands;
+mod state;
+mod toolkit_math;
+
+pub use state::*;
+
+pub struct PilotApp {
+    pub active_tab: PilotTab,
+    pub workspace_mode: WorkspaceMode,
+    pub open_views: Vec<PilotTab>,
+    pub pinned_views: Vec<PilotTab>,
+    pub split_tab: Option<PilotTab>,
+    pub document: Document,
+    pub selected_map: usize,
+    pub collapsed_categories: u32,
+    pub find_map: String,
+    pub explorer_advanced: bool,
+    pub dim_filter: DimFilter,
+    pub category_filter: Option<usize>,
+    pub display_mode: DisplayMode,
+    pub palette: HeatmapPalette,
+    pub matrix_compare: bool,
+    pub matrix_detail: bool,
+    pub show_slice_chart: bool,
+    pub force_scalar_grid: bool,
+    pub camera_preset: CameraPreset,
+    pub surface_wireframe: bool,
+    pub surface_zoom: i8,
+    pub memory_filter: Option<&'static str>,
+    pub diff_filter: &'static str,
+    pub hex_tools: HexTools,
+    pub waveform: Waveform,
+    pub dark_mode: bool,
+    pub bounds: Rect,
+    pub explorer_open: bool,
+    pub right_dock: RightDock,
+    pub open_menu: Option<MenuGroup>,
+    pub active_modal: Option<ModalKind>,
+    pub palette_query: String,
+    pub scanner_tab: ScannerTab,
+    pub scanner_sensitivity: u8,
+    pub workbench_tab: WorkbenchTab,
+    pub workbench: WorkbenchState,
+    pub flash_section: FlashSection,
+    pub flash_tab: FlashTab,
+    pub toolkit_tab: ToolkitTab,
+    pub toolkit: ToolkitState,
+    pub telemetry_mode: TelemetryViewMode,
+    pub telemetry_scenario: TelemetryScenario,
+    pub catalogue_tab: CatalogueTab,
+    pub catalogue_query: String,
+    pub jedec_mfr: String,
+    pub jedec_dev: String,
+    pub diff_query: String,
+    pub shortcuts_query: String,
+    pub shortcuts_category: usize,
+    pub guide_mode: GuideMode,
+    pub guide_query: String,
+    pub guide_lang_id: bool,
+    pub guide_chapter: u8,
+    pub logo_16: RgbaImage,
+    pub logo_32: RgbaImage,
+    pub grid_state: Option<GridSemantic>,
+    pub hex_state: Option<HexSemantic>,
+    pub fixture: Arc<PilotFixture>,
+    pub grid_source: Arc<PilotMapGridSource>,
+    pub hex_source: Arc<PilotRomHexSource>,
+    pub plain_hex_source: Arc<PilotRomHexSource>,
+}
+
+impl PilotApp {
+    pub fn new() -> Self {
+        let fixture = Arc::new(PilotFixture::load_deterministic());
+        let grid_source = Arc::new(PilotMapGridSource {
+            original: fixture.original.clone(),
+            modified: fixture.modified.clone(),
+            entries: fixture.entries.clone(),
+        });
+        let hex_source = Arc::new(PilotRomHexSource::from_fixture(&fixture));
+        Self {
+            active_tab: PilotTab::Maps,
+            workspace_mode: WorkspaceMode::Table2D,
+            open_views: vec![PilotTab::Waveform, PilotTab::Hex, PilotTab::Maps],
+            pinned_views: Vec::new(),
+            split_tab: None,
+            document: Document::Defined,
+            selected_map: 0,
+            collapsed_categories: 0,
+            find_map: String::new(),
+            explorer_advanced: false,
+            dim_filter: DimFilter::All,
+            category_filter: None,
+            display_mode: DisplayMode::Eng,
+            palette: HeatmapPalette::Classic,
+            matrix_compare: false,
+            matrix_detail: false,
+            show_slice_chart: false,
+            force_scalar_grid: false,
+            camera_preset: CameraPreset::Iso,
+            surface_wireframe: true,
+            surface_zoom: 0,
+            memory_filter: None,
+            diff_filter: "all",
+            hex_tools: HexTools::default(),
+            waveform: Waveform::default(),
+            dark_mode: true,
+            bounds: Rect::new(0, 0, WINDOW_WIDTH as i32, WINDOW_HEIGHT as i32),
+            explorer_open: true,
+            right_dock: RightDock::None,
+            open_menu: None,
+            active_modal: None,
+            palette_query: String::new(),
+            scanner_tab: ScannerTab::Heuristics,
+            scanner_sensitivity: 1,
+            workbench_tab: WorkbenchTab::BlindScan,
+            workbench: WorkbenchState::default(),
+            flash_section: FlashSection::ReadWrite,
+            flash_tab: FlashTab::Obd2,
+            toolkit_tab: ToolkitTab::FuelPulse,
+            toolkit: ToolkitState::default(),
+            telemetry_mode: TelemetryViewMode::Arc,
+            telemetry_scenario: TelemetryScenario::Dyno,
+            catalogue_tab: CatalogueTab::EcuFamilies,
+            catalogue_query: String::new(),
+            jedec_mfr: "EF".into(),
+            jedec_dev: "4018".into(),
+            diff_query: String::new(),
+            shortcuts_query: String::new(),
+            shortcuts_category: 0,
+            guide_mode: GuideMode::Guide,
+            guide_query: String::new(),
+            guide_lang_id: false,
+            guide_chapter: 0,
+            logo_16: RgbaImage::new(16, 16, include_bytes!("../../assets/kivi-mark-16.rgba"))
+                .expect("checked-in 16x16 RGBA icon"),
+            logo_32: RgbaImage::new(32, 32, include_bytes!("../../assets/kivi-mark.rgba"))
+                .expect("checked-in 32x32 RGBA icon"),
+            grid_state: None,
+            hex_state: None,
+            plain_hex_source: Arc::new(PilotRomHexSource {
+                original: fixture.original.clone(),
+                modified_offsets: Default::default(),
+            }),
+            fixture,
+            grid_source,
+            hex_source,
+        }
+    }
+
+    pub fn active_theme(&self) -> Theme {
+        theme::theme(self.dark_mode)
+    }
+
+    pub fn tokens(&self) -> KiviTokens {
+        theme::tokens(self.dark_mode)
+    }
+
+    pub fn inspector_open(&self) -> bool {
+        self.right_dock == RightDock::Inspector
+    }
+
+    pub fn scanner_open(&self) -> bool {
+        self.right_dock == RightDock::Scanner
+    }
+
+    pub fn set_view(&self, ui: &mut Ui) {
+        ui.set_view(shell::view(self));
+    }
+
+    pub fn set_measured_view(&self, ui: &mut Ui, text: &mut lutara::TextEngine) {
+        ui.set_measured_view(shell::view(self), text);
+    }
+
+    pub fn resize(&mut self, bounds: Rect, ui: &mut Ui) {
+        if bounds == self.bounds {
+            return;
+        }
+        self.remember_view(ui);
+        self.bounds = bounds;
+        self.open_menu = None;
+        self.set_view(ui);
+    }
+
+    pub fn viewport_size(&self) -> (u16, u16) {
+        let [l, t, r, b] = self.bounds.edges();
+        (
+            r.saturating_sub(l).clamp(0, i32::from(u16::MAX)) as u16,
+            b.saturating_sub(t).clamp(0, i32::from(u16::MAX)) as u16,
+        )
+    }
+
+    pub fn definition_matches(&self, index: usize) -> bool {
+        let def = &self.fixture.defs[index];
+        let cat_ok = self
+            .category_filter
+            .is_none_or(|c| self.fixture.defs[c].category == def.category);
+        let dim_ok = match self.dim_filter {
+            DimFilter::All => true,
+            DimFilter::D2 => def.rows > 1 && def.cols > 1,
+            DimFilter::D1 => (def.rows == 1) ^ (def.cols == 1),
+            DimFilter::Scalar => def.rows == 1 && def.cols == 1,
+        };
+        let q_ok = self.find_map.split_whitespace().all(|term| {
+            let t = term.to_ascii_lowercase();
+            if let Some(rest) = t.strip_prefix("cat:") {
+                def.category.to_ascii_lowercase().contains(rest)
+            } else if let Some(rest) = t.strip_prefix("addr:") {
+                format!("0x{:04x}", def.address).contains(rest)
+            } else if let Some(rest) = t.strip_prefix("kind:") {
+                match rest {
+                    "2d" => def.rows > 1 && def.cols > 1,
+                    "1d" => (def.rows == 1) ^ (def.cols == 1),
+                    "1x1" | "scalar" => def.rows == 1 && def.cols == 1,
+                    "flag" => def.kind == kivi_defs::MapKind::Flag,
+                    _ => true,
+                }
+            } else if let Some(rest) = t.strip_prefix("unit:") {
+                def.scaling.unit.to_ascii_lowercase().contains(rest)
+            } else {
+                def.name.to_ascii_lowercase().contains(&t)
+                    || def.category.to_ascii_lowercase().contains(&t)
+                    || def.scaling.unit.to_ascii_lowercase().contains(&t)
+                    || format!("0x{:04x}", def.address).contains(&t)
+            }
+        });
+        cat_ok && dim_ok && q_ok
+    }
+
+    pub fn unique_categories(&self) -> Vec<(usize, &'static str, usize)> {
+        let mut out: Vec<(usize, &'static str, usize)> = Vec::new();
+        for (idx, def) in self.fixture.defs.iter().enumerate() {
+            let label = match def.category.as_str() {
+                "Boost" => "Boost",
+                "Fuel" => "Fuel",
+                "Ignition" => "Ignition",
+                "Torque" => "Torque",
+                "Limiters & Flags" => "Limiters & Flags",
+                _ => "Other",
+            };
+            if let Some(entry) = out.iter_mut().find(|e| e.1 == label) {
+                entry.2 += 1;
+            } else {
+                out.push((idx, label, 1));
+            }
+        }
+        out.sort_by_key(|e| e.1);
+        out
+    }
+
+    pub fn open_view(&mut self, view: PilotTab) {
+        self.active_tab = view;
+        if !self.open_views.contains(&view) {
+            self.open_views.push(view);
+        }
+        self.workspace_mode = match view {
+            PilotTab::Waveform => WorkspaceMode::FullWaveform,
+            PilotTab::MemoryMap => WorkspaceMode::MemoryMap,
+            PilotTab::Maps => {
+                if matches!(
+                    self.workspace_mode,
+                    WorkspaceMode::FullWaveform | WorkspaceMode::MemoryMap
+                ) {
+                    WorkspaceMode::Table2D
+                } else {
+                    self.workspace_mode
+                }
+            }
+            _ => self.workspace_mode,
+        };
+    }
+
+    pub fn set_mode(&mut self, mode: WorkspaceMode) {
+        self.workspace_mode = mode;
+        match mode {
+            WorkspaceMode::FullWaveform => self.open_view(PilotTab::Waveform),
+            WorkspaceMode::MemoryMap => self.open_view(PilotTab::MemoryMap),
+            WorkspaceMode::Table2D
+            | WorkspaceMode::Split3D
+            | WorkspaceMode::SplitWave
+            | WorkspaceMode::Full3D => {
+                if self.document.has_defs() {
+                    self.active_tab = PilotTab::Maps;
+                    if !self.open_views.contains(&PilotTab::Maps) {
+                        self.open_views.push(PilotTab::Maps);
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn load_document(&mut self, state: Document) {
+        self.document = state;
+        self.open_views.clear();
+        self.pinned_views.clear();
+        self.split_tab = None;
+        self.workspace_mode = WorkspaceMode::Table2D;
+        match state {
+            Document::Defined => {
+                self.open_views = vec![PilotTab::Waveform, PilotTab::Hex, PilotTab::Maps];
+                self.active_tab = PilotTab::Maps;
+            }
+            Document::Rom => {
+                self.open_views = vec![PilotTab::Waveform, PilotTab::Hex];
+                self.active_tab = PilotTab::Waveform;
+                self.workspace_mode = WorkspaceMode::FullWaveform;
+            }
+            Document::Empty => {
+                self.active_tab = PilotTab::Overview;
+                self.right_dock = RightDock::None;
+            }
+        }
+        self.selected_map = 0;
+        self.collapsed_categories = 0;
+        self.find_map.clear();
+        self.category_filter = None;
+        self.dim_filter = DimFilter::All;
+        self.force_scalar_grid = false;
+        self.grid_state = None;
+        self.hex_state = None;
+        self.hex_tools = HexTools::default();
+        self.waveform = Waveform::default();
+    }
+
+    pub fn jump_hex(&mut self, address: usize) {
+        self.hex_tools.address = address.min(self.fixture.original.len().saturating_sub(1));
+        self.hex_tools.input = format!("{:04X}", self.hex_tools.address);
+        self.hex_tools.message = "";
+        self.hex_state = None;
+        self.open_view(PilotTab::Hex);
+    }
+
+    pub fn jump_wave(&mut self, address: usize) {
+        let len = self.fixture.original.len();
+        let span = self.waveform.range(len).len();
+        self.waveform.offset = address.min(len.saturating_sub(span)) & !1;
+        self.open_view(PilotTab::Waveform);
+    }
+
+    fn remember_view(&mut self, ui: &Ui) {
+        fn grid_in(nodes: Vec<SemanticTreeNode>) -> Option<GridSemantic> {
+            nodes
+                .into_iter()
+                .find_map(|node| node.grid.or_else(|| grid_in(node.children)))
+        }
+
+        match self.active_tab {
+            PilotTab::Maps => self.grid_state = grid_in(ui.export_hierarchy().roots),
+            PilotTab::Hex => self.hex_state = ui.semantics().find_map(|node| node.hex),
+            _ => {}
+        }
+    }
+}

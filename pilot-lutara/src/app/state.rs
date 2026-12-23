@@ -1,0 +1,506 @@
+pub const WINDOW_WIDTH: u32 = 1280;
+pub const WINDOW_HEIGHT: u32 = 800;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PilotTab {
+    Overview,
+    Config,
+    Maps,
+    Hex,
+    Telemetry,
+    Safety,
+    Waveform,
+    MemoryMap,
+}
+
+impl PilotTab {
+    pub const ALL: [Self; 8] = [
+        Self::Overview,
+        Self::Config,
+        Self::Maps,
+        Self::Hex,
+        Self::Telemetry,
+        Self::Safety,
+        Self::Waveform,
+        Self::MemoryMap,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Overview => "overview",
+            Self::Config => "config",
+            Self::Maps => "maps",
+            Self::Hex => "hex",
+            Self::Telemetry => "telemetry",
+            Self::Safety => "safety",
+            Self::Waveform => "waveform",
+            Self::MemoryMap => "memory_map",
+        }
+    }
+
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Overview => "Overview",
+            Self::Config => "Config & Definitions",
+            Self::Maps => "Calibration Maps",
+            Self::Hex => "Hex Inspector",
+            Self::Telemetry => "Telemetry Replay",
+            Self::Safety => "Safety Scope",
+            Self::Waveform => "2D Waveform",
+            Self::MemoryMap => "ROM Memory Map",
+        }
+    }
+
+    pub const fn tab_label(self) -> &'static str {
+        match self {
+            Self::Overview => "ROM Project",
+            Self::Config => "Definitions",
+            Self::Maps => "Map",
+            Self::Hex => "Hex Viewer",
+            Self::Telemetry => "Replay",
+            Self::Safety => "Safety",
+            Self::Waveform => "2D Waveform",
+            Self::MemoryMap => "ROM Memory Map",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorkspaceMode {
+    #[default]
+    Table2D,
+    Split3D,
+    SplitWave,
+    FullWaveform,
+    Full3D,
+    MemoryMap,
+}
+
+impl WorkspaceMode {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "standard" => Some(Self::Table2D),
+            "split_3d" => Some(Self::Split3D),
+            "split_wave" => Some(Self::SplitWave),
+            "full_waveform" => Some(Self::FullWaveform),
+            "full_3d" => Some(Self::Full3D),
+            "memory_map" => Some(Self::MemoryMap),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DisplayMode {
+    #[default]
+    Eng,
+    RawHex,
+    RawDec,
+    Delta,
+    PctDelta,
+}
+
+impl DisplayMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Eng => "Eng",
+            Self::RawHex => "Hex",
+            Self::RawDec => "Dec",
+            Self::Delta => "Delta",
+            Self::PctDelta => "% Delta",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Eng => Self::RawDec,
+            Self::RawDec => Self::RawHex,
+            Self::RawHex => Self::Delta,
+            Self::Delta => Self::PctDelta,
+            Self::PctDelta => Self::Eng,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Document {
+    Empty,
+    Rom,
+    Defined,
+}
+
+impl Document {
+    pub fn has_rom(self) -> bool {
+        self != Self::Empty
+    }
+    pub fn has_defs(self) -> bool {
+        self == Self::Defined
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RightDock {
+    #[default]
+    None,
+    Inspector,
+    Scanner,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MenuGroup {
+    File,
+    Edit,
+    Xdf,
+    View,
+    Reverse,
+    Ecu,
+    Help,
+    Compact,
+    OpenRom,
+    ExplorerFilters,
+}
+
+impl MenuGroup {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "file" => Some(Self::File),
+            "edit" => Some(Self::Edit),
+            "xdf" => Some(Self::Xdf),
+            "view" => Some(Self::View),
+            "reverse" => Some(Self::Reverse),
+            "ecu" => Some(Self::Ecu),
+            "help" => Some(Self::Help),
+            "compact" => Some(Self::Compact),
+            "open_rom" => Some(Self::OpenRom),
+            "filters" => Some(Self::ExplorerFilters),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModalKind {
+    CommandPalette,
+    Toolkit,
+    BinDiff,
+    Workbench,
+    Telemetry,
+    Flash,
+    Catalogue,
+    MapProperties,
+    MultiRomCompare,
+    Shortcuts,
+    HowToUse,
+    About,
+    SmartOpen,
+    ExportChecksum,
+    SessionScope,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TelemetryViewMode {
+    #[default]
+    Arc,
+    Track,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TelemetryScenario {
+    #[default]
+    Dyno,
+    Street,
+    Idle,
+    LowBattery,
+}
+
+impl TelemetryScenario {
+    pub const ALL: [Self; 4] = [Self::Dyno, Self::Street, Self::Idle, Self::LowBattery];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Dyno => "tel_sc_dyno",
+            Self::Street => "tel_sc_street",
+            Self::Idle => "tel_sc_idle",
+            Self::LowBattery => "tel_sc_lowbatt",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Dyno => "Dyno",
+            Self::Street => "Street",
+            Self::Idle => "Idle",
+            Self::LowBattery => "Fault",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlashSection {
+    #[default]
+    ReadWrite,
+    Diagnostics,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CatalogueTab {
+    #[default]
+    EcuFamilies,
+    Vehicles,
+    MemoryChips,
+    FlasherCaps,
+    RefModules,
+}
+
+impl CatalogueTab {
+    pub const ALL: [Self; 5] = [
+        Self::EcuFamilies,
+        Self::Vehicles,
+        Self::MemoryChips,
+        Self::FlasherCaps,
+        Self::RefModules,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::EcuFamilies => "cat_ecu",
+            Self::Vehicles => "cat_veh",
+            Self::MemoryChips => "cat_chip",
+            Self::FlasherCaps => "cat_flash",
+            Self::RefModules => "cat_mod",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::EcuFamilies => "ECU Families",
+            Self::Vehicles => "Vehicles",
+            Self::MemoryChips => "Memory Chips",
+            Self::FlasherCaps => "Flasher Capabilities",
+            Self::RefModules => "Reference Modules",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GuideMode {
+    #[default]
+    Guide,
+    Glossary,
+}
+
+#[derive(Clone, Debug)]
+pub struct WorkbenchState {
+    pub scan_1d: bool,
+    pub scan_8bit: bool,
+    pub scan_32bit: bool,
+    pub scan_flat: bool,
+    pub scan_dynamic: bool,
+    pub scan_ran: bool,
+    pub def_format: usize,
+    pub def_base_offset: String,
+    pub sim_cross_rom: bool,
+    pub sim_addr: String,
+    pub sim_rows: String,
+    pub sim_cols: String,
+    pub sim_pearson: String,
+    pub sim_nrmse: String,
+    pub checksum_search: String,
+    pub checksum_cov: usize,
+    pub edit_op: usize,
+    pub edit_delta: String,
+    pub solver_raw_lo: String,
+    pub solver_eng_lo: String,
+    pub solver_raw_hi: String,
+    pub solver_eng_hi: String,
+    pub solver_result: String,
+    pub vin_input: String,
+    pub seed_input: String,
+}
+
+impl Default for WorkbenchState {
+    fn default() -> Self {
+        Self {
+            scan_1d: true,
+            scan_8bit: true,
+            scan_32bit: true,
+            scan_flat: false,
+            scan_dynamic: true,
+            scan_ran: true,
+            def_format: 0,
+            def_base_offset: "0x0".into(),
+            sim_cross_rom: false,
+            sim_addr: "0x0400".into(),
+            sim_rows: "8".into(),
+            sim_cols: "12".into(),
+            sim_pearson: "0.9".into(),
+            sim_nrmse: "0.2".into(),
+            checksum_search: String::new(),
+            checksum_cov: 0,
+            edit_op: 0,
+            edit_delta: "1.0".into(),
+            solver_raw_lo: "0".into(),
+            solver_eng_lo: "0".into(),
+            solver_raw_hi: "100".into(),
+            solver_eng_hi: "10".into(),
+            solver_result: "y = X * 0.1000 + 0.0000".into(),
+            vin_input: "1FA6P8CF2H5200001".into(),
+            seed_input: "1234".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ToolkitState {
+    pub air_mass_g: String,
+    pub target_lambda: String,
+    pub battery_v: String,
+    pub rail_dp_kpa: String,
+    pub cycle_dt_s: String,
+    pub fuel_type: String,
+    pub output_line_1: String,
+    pub output_line_2: String,
+    pub computed: bool,
+}
+
+impl Default for ToolkitState {
+    fn default() -> Self {
+        Self {
+            air_mass_g: "0.15".into(),
+            target_lambda: "0.88".into(),
+            battery_v: "13.8".into(),
+            rail_dp_kpa: "300".into(),
+            cycle_dt_s: "0.017".into(),
+            fuel_type: "E10".into(),
+            output_line_1: "Enter values and run the calculation.".into(),
+            output_line_2: String::new(),
+            computed: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DimFilter {
+    #[default]
+    All,
+    D2,
+    D1,
+    Scalar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScannerTab {
+    #[default]
+    BlindV3,
+    Heuristics,
+    Window16,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WorkbenchTab {
+    #[default]
+    BlindScan,
+    Definitions,
+    Similarity,
+    Checksums,
+    MatrixSolver,
+    EcuTools,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FlashTab {
+    #[default]
+    ReadWrite,
+    Obd2,
+    Uds,
+    Moto,
+    Terminal,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ToolkitTab {
+    #[default]
+    FuelPulse,
+    AirMass,
+    ThrottleFlow,
+    Rescale,
+    SparkTiming,
+    Torque,
+    Transients,
+    Chemistry,
+    Sensor,
+    FlashChip,
+    HitMap,
+    Dtc,
+}
+
+impl ToolkitTab {
+    pub const ALL: [Self; 12] = [
+        Self::FuelPulse,
+        Self::AirMass,
+        Self::ThrottleFlow,
+        Self::Rescale,
+        Self::SparkTiming,
+        Self::Torque,
+        Self::Transients,
+        Self::Chemistry,
+        Self::Sensor,
+        Self::FlashChip,
+        Self::HitMap,
+        Self::Dtc,
+    ];
+
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::FuelPulse => "tk_fuel",
+            Self::AirMass => "tk_air",
+            Self::ThrottleFlow => "tk_flow",
+            Self::Rescale => "tk_rescale",
+            Self::SparkTiming => "tk_timing",
+            Self::Torque => "tk_torque",
+            Self::Transients => "tk_transient",
+            Self::Chemistry => "tk_chem",
+            Self::Sensor => "tk_sensor",
+            Self::FlashChip => "tk_chip",
+            Self::HitMap => "tk_hitmap",
+            Self::Dtc => "tk_dtc",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::FuelPulse => "Fuel pulse",
+            Self::AirMass => "Air mass",
+            Self::ThrottleFlow => "Throttle flow",
+            Self::Rescale => "Rescale",
+            Self::SparkTiming => "Spark timing",
+            Self::Torque => "Torque",
+            Self::Transients => "Transients",
+            Self::Chemistry => "Chemistry",
+            Self::Sensor => "Sensor",
+            Self::FlashChip => "Flash chip",
+            Self::HitMap => "Hit map",
+            Self::Dtc => "DTC",
+        }
+    }
+
+    pub const fn category(self) -> &'static str {
+        match self {
+            Self::FuelPulse | Self::AirMass | Self::ThrottleFlow | Self::Rescale => {
+                "Fueling & Airflow"
+            }
+            Self::SparkTiming | Self::Torque | Self::Transients => "Ignition & Torque",
+            Self::Chemistry => "Boost & Fuel",
+            Self::Sensor | Self::FlashChip => "Diagnostics & Flash",
+            Self::HitMap | Self::Dtc => "Calibration & DTC",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}

@@ -1,9 +1,9 @@
 # Native design system
 
-This pilot translates [the production design](../DESIGN.md) and
-[`globals.css`](../src/styles/globals.css) into the public dev.6
+This pilot translates [the production design](../../DESIGN.md) and
+[`globals.css`](../../src/styles/globals.css) into the public dev.6
 `Theme`, `Palette`, `ButtonStyle`, and `CardStyle` contracts. The values live in
-[`src/theme.rs`](src/theme.rs). Native rendering never loads CSS.
+[`src/theme.rs`](../src/theme.rs). Native rendering never loads CSS.
 
 | Role | Carbon Dark | Lab Light |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Production uses OFL Google Sans Variable WOFF2 and a system monospace stack.
 The pilot does not add a WOFF2 decoder or bundle a font. Chrome icons are
 limited to the existing project mark and text affordances with semantic
 labels. `assets/kivi-mark.rgba` is the application-owned
-[`32x32.png`](../src-tauri/icons/32x32.png) decoded to 4096 bytes of row-major
+[`32x32.png`](../../src-tauri/icons/32x32.png) decoded to 4096 bytes of row-major
 RGBA without resizing. It shares the parent project's asset provenance and
 is retained as one immutable `RgbaImage` per application instance.
 

@@ -11,7 +11,8 @@ use crate::app::{DisplayMode, PilotApp};
 use crate::fixture::{CalibEntry, PilotFixture};
 use crate::icons;
 use crate::theme::{
-    action_btn, bordered_card, mono, mono_bold, sans, sans_bold, HeatmapPalette, KiviTokens,
+    action_btn, badge_chip, bordered_card, mono, mono_bold, sans, sans_bold, HeatmapPalette,
+    KiviTokens,
 };
 
 pub struct Matrix {
@@ -305,8 +306,8 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .selection(state.focused_cell, state.selection.clone());
     }
 
-    // Row 1: compact TOOLS strip matching React HeatmapAnalysisBar
-    let tools_bar = bordered_card(
+    // Row 1: compact TOOLS strip matching React HeatmapAnalysisBar (borderless surface step)
+    let tools_bar = Card::new(
         "Table tools",
         Column::nested("matrix_analysis_inner").row(
             Row::new("matrix_analysis_row")
@@ -338,11 +339,16 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 )
                 .width(Width::Content),
         ),
-        k.surface,
-        k.border_subtle,
-        6,
-        6,
-    );
+    )
+    .style(CardStyle {
+        fill: Some(k.surface),
+        border: None,
+        border_width: Some(0),
+        radius: Some(6),
+        padding: Some(6),
+        elevation: Some(0),
+        ..CardStyle::default()
+    });
 
     // Row 2: Map Title, badges, unit, dims, Properties button
     let mut header_row = Row::new("map_header_row")
@@ -503,22 +509,6 @@ fn kbd_chip(key: &'static str, label: &'static str, k: KiviTokens) -> lutara::Cu
             ctx.clip,
         )?;
         Ok(())
-    })
-}
-
-pub fn badge_chip(key: &'static str, text: &str, fill: Color, fg: Color) -> Card {
-    Card::new(
-        key,
-        Column::nested(key).label(Label::themed(key, text).text_style(sans_bold(10, fg))),
-    )
-    .style(CardStyle {
-        fill: Some(fill),
-        border: Some(fg.opacity(80)),
-        border_width: Some(1),
-        radius: Some(4),
-        padding: Some(3),
-        elevation: Some(0),
-        ..CardStyle::default()
     })
 }
 

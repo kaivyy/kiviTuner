@@ -76,3 +76,17 @@ icon_fn!(
     lock,
     "M6 11h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M8 11V7a4 4 0 0 1 8 0v4"
 );
+icon_fn!(
+    folder,
+    "M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"
+);
+icon_fn!(
+    folder_open,
+    "M6 14l1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"
+);
+icon_fn!(chevron_down, "M6 9l6 6 6-6");
+icon_fn!(chevron_right, "M9 18l6-6-6-6");
+icon_fn!(plus, "M5 12h14 M12 5v14");
+icon_fn!(chevrons_up_down, "M7 15l5 5 5-5 M7 9l5-5 5 5");
+icon_fn!(chevrons_down_up, "M7 20l5-5 5 5 M7 4l5 5 5-5");
+icon_fn!(x_mark, "M18 6L6 18 M6 6l12 12");

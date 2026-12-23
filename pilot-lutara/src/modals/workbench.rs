@@ -5,7 +5,7 @@ use lutara::{
 
 use crate::app::{PilotApp, WorkbenchTab};
 use crate::fixture::{short_sha, ROM_LEN};
-use crate::matrix::badge_chip;
+use crate::theme::badge_chip;
 use crate::theme::{
     bordered_card, input_surface, modal_surface, mono, mono_bold, sans, sans_bold, segmented_btn,
     KiviTokens,

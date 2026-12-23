@@ -391,14 +391,29 @@ pub fn bordered_card(
     })
 }
 
+pub fn badge_chip(key: &'static str, text: &str, fill: Color, fg: Color) -> Card {
+    Card::new(
+        key,
+        Column::nested(key).label(lutara::Label::themed(key, text).text_style(sans_bold(10, fg))),
+    )
+    .style(CardStyle {
+        fill: Some(fill),
+        border_width: Some(0),
+        radius: Some(4),
+        padding: Some(3),
+        elevation: Some(0),
+        ..CardStyle::default()
+    })
+}
+
 pub fn modal_surface(label: &str, content: Column, k: KiviTokens) -> Card {
     Card::new(label, content).style(CardStyle {
         fill: Some(k.surface),
-        border: Some(k.border),
-        border_width: Some(1),
+        border: None,
+        border_width: Some(0),
         radius: Some(10),
         padding: Some(0),
-        elevation: Some(12),
+        elevation: Some(16),
         ..CardStyle::default()
     })
 }

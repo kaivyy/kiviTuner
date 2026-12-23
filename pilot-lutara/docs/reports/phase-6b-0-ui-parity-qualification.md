@@ -46,7 +46,7 @@ menetapkan hierarki menu, panel, tab, area kerja dan status.
 `useThemeStore` menetapkan Carbon Dark, Lab Light, tipografi dan token status.
 Simple/Adv pada browser mengubah cara pencarian Explorer. Pilot membawa
 densitas ringkas dan menyisakan pencarian serta docking lanjutan.
-[Token aktual](DESIGN.md) · [Inventaris paritas](PARITY.md)
+[Token aktual](../DESIGN.md) · [Inventaris paritas](../PARITY.md)
 
 | Tampilan | Cakupan native |
 | --- | --- |
@@ -188,4 +188,4 @@ Pin, lockfile, dan produksi `main` tetap menjadi titik pemulihan.
 - [ ] **6B-3** Lanjutkan split, docking dan workspace profesional.
 - [ ] **6B-4** Ukur Tauri dan Lutara dengan workload setara serta uji rollback.
 
-[Rencana migrasi kumulatif](MIGRATION.md) · [Catatan kerja](phase-6b-0-task-record.md)
+[Rencana migrasi kumulatif](../MIGRATION.md) · [Catatan kerja](phase-6b-0-task-record.md)

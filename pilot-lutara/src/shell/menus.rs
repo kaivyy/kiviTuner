@@ -1,0 +1,259 @@
+use lutara::prelude::*;
+use lutara::{ButtonStyle, Card, CardStyle, Column, TextAlign};
+
+use crate::app::{MenuGroup, PilotApp};
+use crate::theme::{
+    sans, KiviTokens, MENU_HEIGHT, PANEL_TITLE_HEIGHT, ROM_STRIP_HEIGHT, TAB_BAR_HEIGHT,
+};
+
+pub(super) fn menu_anchor(
+    group: MenuGroup,
+    vw: u16,
+    explorer_w: u16,
+    rail_w: u16,
+) -> (u16, u16, u16) {
+    let mw = 248u16.min(vw.saturating_sub(16));
+    let x = match group {
+        MenuGroup::File | MenuGroup::Compact => 12,
+        MenuGroup::Edit => 136,
+        MenuGroup::Xdf => 176,
+        MenuGroup::View => 216,
+        MenuGroup::Reverse => 260,
+        MenuGroup::Ecu => 320,
+        MenuGroup::Help => 360,
+        MenuGroup::OpenRom => vw.saturating_sub(mw + 10),
+        MenuGroup::ExplorerFilters => rail_w + explorer_w.saturating_sub(mw.min(explorer_w)),
+    };
+    let y = match group {
+        MenuGroup::OpenRom => MENU_HEIGHT + ROM_STRIP_HEIGHT + 2,
+        MenuGroup::ExplorerFilters => {
+            MENU_HEIGHT + ROM_STRIP_HEIGHT + TAB_BAR_HEIGHT + PANEL_TITLE_HEIGHT + 3
+        }
+        _ => MENU_HEIGHT + 1,
+    };
+    (x.min(vw.saturating_sub(mw + 8)), y, mw)
+}
+
+fn flyout_item(
+    key: &'static str,
+    label: &'static str,
+    shortcut: Option<&'static str>,
+    disabled: bool,
+    k: KiviTokens,
+) -> Button {
+    let mut btn = Button::themed(key, label)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Compact)
+        .align(TextAlign::Start)
+        .text_style(sans(11, if disabled { k.muted } else { k.ink }))
+        .style(ButtonStyle {
+            fill: Some(k.surface),
+            foreground: Some(if disabled { k.muted } else { k.ink }),
+            hover_fill: Some(k.elevated),
+            hover_foreground: Some(k.ink),
+            disabled_fill: Some(k.surface),
+            disabled_foreground: Some(k.muted),
+            border_width: Some(0),
+            radius: Some(5),
+            padding: Some((10, 5)),
+            ..ButtonStyle::default()
+        })
+        .disabled(disabled);
+    if let Some(sc) = shortcut {
+        btn = btn.shortcut(sc);
+    }
+    btn
+}
+
+pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> Card {
+    let scope = if group == MenuGroup::ExplorerFilters {
+        "filter_pop"
+    } else {
+        "flyout"
+    };
+    let mut col = Column::nested(scope).spacing(2, 1);
+
+    let items: Vec<(&'static str, &'static str, Option<&'static str>, bool)> = match group {
+        MenuGroup::File | MenuGroup::OpenRom => vec![
+            ("load_defined", "Open sample ROM + definitions", None, false),
+            ("load_rom", "Open sample ROM only", None, false),
+            ("smart_open", "Smart Open preview...", None, false),
+            (
+                "export_guard",
+                "Export Checksum Guard...",
+                None,
+                !app.document.has_rom(),
+            ),
+            (
+                "close_rom",
+                "Close ROM workspace",
+                None,
+                !app.document.has_rom(),
+            ),
+        ],
+        MenuGroup::Edit => vec![
+            ("open_palette", "Command Palette", Some("Ctrl+K"), false),
+            (
+                "open_map_props",
+                "Map Properties...",
+                None,
+                !app.document.has_defs(),
+            ),
+            (
+                "open_diff",
+                "BIN Diff & Change Ledger...",
+                None,
+                !app.document.has_rom(),
+            ),
+            (
+                "open_multi_rom",
+                "Multi-ROM Compare...",
+                None,
+                !app.document.has_rom(),
+            ),
+        ],
+        MenuGroup::Xdf => vec![
+            ("view_defs", "View Loaded Definitions", None, false),
+            (
+                "open_map_props",
+                "Selected Map Scaling...",
+                None,
+                !app.document.has_defs(),
+            ),
+            (
+                "toggle_explorer",
+                "Toggle Map Explorer",
+                Some("Ctrl+B"),
+                false,
+            ),
+        ],
+        MenuGroup::View => vec![
+            ("view_overview", "ROM Project Overview", None, false),
+            (
+                "view_maps",
+                "2D Calibration Matrix",
+                None,
+                !app.document.has_defs(),
+            ),
+            (
+                "view_split3d",
+                "Split 2D + 3D Surface",
+                None,
+                !app.document.has_defs(),
+            ),
+            (
+                "view_splitwave",
+                "Split 2D + Waveform",
+                None,
+                !app.document.has_defs(),
+            ),
+            (
+                "view_wave",
+                "Full 2D Waveform",
+                None,
+                !app.document.has_rom(),
+            ),
+            (
+                "view_memmap",
+                "ROM Memory Map",
+                None,
+                !app.document.has_rom(),
+            ),
+            ("view_hex", "Hex Inspector", None, !app.document.has_rom()),
+            ("toggle_inspector", "Toggle Inspector Panel", None, false),
+            ("toggle_scanner", "Toggle Map Scanner", None, false),
+            ("toggle_theme", "Switch Dark / Light Theme", None, false),
+        ],
+        MenuGroup::Reverse => vec![
+            ("toggle_scanner", "Open Map Scanner Dock", None, false),
+            (
+                "open_workbench",
+                "Reverse Engineering Workbench...",
+                None,
+                false,
+            ),
+            ("open_toolkit", "Engineering Toolkit...", None, false),
+            (
+                "view_memmap",
+                "Entropy Memory Map",
+                None,
+                !app.document.has_rom(),
+            ),
+        ],
+        MenuGroup::Ecu => vec![
+            (
+                "open_telemetry",
+                "Live Telemetry & Diagnostics...",
+                None,
+                false,
+            ),
+            (
+                "open_catalogue",
+                "Reference Super-Catalogue...",
+                None,
+                false,
+            ),
+            (
+                "open_flash",
+                "ECU Flash & Diagnostics (Locked)...",
+                None,
+                false,
+            ),
+            (
+                "view_replay",
+                "Replay Channels Tab",
+                None,
+                !app.document.has_rom(),
+            ),
+        ],
+        MenuGroup::Help => vec![
+            ("open_shortcuts", "Keyboard Shortcuts...", Some("F1"), false),
+            ("open_guide", "How To Use Guide (EN / ID)...", None, false),
+            ("open_scope", "Session Safety Scope...", None, false),
+            ("open_about", "About kiviTuner...", None, false),
+        ],
+        MenuGroup::Compact => vec![
+            ("load_defined", "Open sample ROM + defs", None, false),
+            (
+                "view_maps",
+                "2D Calibration Matrix",
+                None,
+                !app.document.has_defs(),
+            ),
+            ("view_hex", "Hex Inspector", None, !app.document.has_rom()),
+            ("view_wave", "2D Waveform", None, !app.document.has_rom()),
+            ("view_memmap", "Memory Map", None, !app.document.has_rom()),
+            ("open_toolkit", "Engineering Toolkit...", None, false),
+            (
+                "open_diff",
+                "BIN Diff Ledger...",
+                None,
+                !app.document.has_rom(),
+            ),
+            ("open_flash", "ECU Flash (Locked)...", None, false),
+            ("toggle_theme", "Switch Dark / Light", None, false),
+            ("open_scope", "Safety Scope...", None, false),
+        ],
+        MenuGroup::ExplorerFilters => vec![
+            ("cat_all", "Category: All", None, false),
+            ("dim_all", "Shape: All dimensions", None, false),
+            ("dim_2d", "Shape: 2D Tables only", None, false),
+            ("dim_1d", "Shape: 1D Curves only", None, false),
+            ("dim_1x1", "Shape: Scalars & Flags", None, false),
+        ],
+    };
+
+    for (key, label, shortcut, disabled) in items {
+        col = col.button(flyout_item(key, label, shortcut, disabled, k));
+    }
+
+    Card::new("Menu", col).style(CardStyle {
+        fill: Some(k.surface),
+        border: None,
+        border_width: Some(0),
+        radius: Some(8),
+        padding: Some(5),
+        elevation: Some(14),
+        ..CardStyle::default()
+    })
+}

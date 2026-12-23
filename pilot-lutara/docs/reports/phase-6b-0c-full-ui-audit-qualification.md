@@ -12,8 +12,8 @@
 Phase 6B-0C mengaudit seluruh permukaan antarmuka React/Tauri `v0.1.16` (`main` @ `f255118`), mengekstraksi geometri dan token warna aktual melalui Chromium (`react-geometry.json`), lalu membangun ulang struktur UI aplikasi lengkap di dalam `pilot-lutara/` menggunakan kontrak publik `lutara 0.1.0-dev.6`.
 
 Pekerjaan mencakup:
-- Inventaris forensik lengkap seluruh `92` berkas `.tsx`, `8` store, `12` tool window (`window_manager.rs`), `9` menu macOS (`native_menu.rs`), dan `7` menu desktop (`menuModel.ts`) di [UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md).
-- Spesifikasi geometri hidup di [VISUAL_SPEC.md](VISUAL_SPEC.md) (`1440x900`, `1280x800`, `640x480`, `1920x1080`).
+- Inventaris forensik lengkap seluruh `92` berkas `.tsx`, `8` store, `12` tool window (`window_manager.rs`), `9` menu macOS (`native_menu.rs`), dan `7` menu desktop (`menuModel.ts`) di [UI_AUDIT_INVENTORY.md](../UI_AUDIT_INVENTORY.md).
+- Spesifikasi geometri hidup di [VISUAL_SPEC.md](../VISUAL_SPEC.md) (`1440x900`, `1280x800`, `640x480`, `1920x1080`).
 - `37` ikon vektor SVG stroke yang di-cache via `OnceLock` (dipangkas ke `15` fungsi aktif di `src/icons.rs` untuk zero dead-code warnings) dan logo `16x16` (`assets/kivi-mark-16.rgba`, `1024 B`).
 - Sistem desain Carbon Dark dan Lab Light dengan **semua pasangan kontras utama lulus WCAG AA >= 4.5:1** (diuji otomatis di `src/tests.rs`).
 - Cakupan workspace penuh: Menubar (`32px`), ROM strip (`38px`), Tab bar (`40px`, inline close/pin/split + `Ctrl+K`), Activity Rail (`44px`) / Mobile Bottom Nav (`46px` di `<768px`), Map Explorer (`264px`, `Simple`/`Adv`, search, filter, badge `2D/1D/1x1/BIT`), Viewbar (`40px`, `2D Table`, `Split 3D`, `Split Wave`, `Waveform`, `Full 3D`, `Memory Map`), Split Pane, Right Dock eksklusif (`Inspector` dan `Map Scanner`), dan Status Bar (`26px`).
@@ -85,7 +85,23 @@ Data mentah `bench-after-{1,2,3}.txt`:
 
 - Probe desktop Tauri sebelumnya menghasilkan piksel hitam karena `tauri.conf.json` (`decorations: false, transparent: true`) + `globals.css` (`background-color: transparent !important`) pada Xvfb tanpa compositor.
 - **Gerbang yang masih terbuka sebelum Phase 6B-1:**
-  1. Persetujuan visual eksplisit dari owner atas [kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip](../kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip).
+  1. Persetujuan visual eksplisit dari owner atas [kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip](../../../kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip).
   2. Pengujian desktop Tauri/native pada lingkungan compositor fisik (Windows/macOS/Wayland) serta perbandingan RAM runtime Tauri vs Lutara.
   3. Integrasi perubahan cabang terisolasi `lutara` `feat/phase6b0c-ui-ergonomics` (`ae32c27`) menunggu rilis Lutara berikutnya.
   4. Alur tulis ROM, file dialog nyata, undo/redo, docking/pop-out multi-window, dan hardware ECU tetap ditunda ke Phase 6B-1 s/d 6B-4.
+
+## 6. Tindak Lanjut Modularisasi, Dokumentasi, Scrim Menubar, Map Explorer & Gaya Borderless Tauri
+
+- **Organisasi docs `pilot-lutara/`:** Seluruh `11` berkas `.md` lepas dipindahkan dari root ke `pilot-lutara/docs/` (`5` berkas arsitektur/spesifikasi) dan `pilot-lutara/docs/reports/` (`6` laporan), menyisakan hanya `README.md` di root (`0` tautan relatif rusak).
+- **Modularisasi kode:**
+  - `/root/lutara` `dev` (`cc90346`): seluruh `12` berkas `.rs` di atas `1.500` baris dipecah menjadi submodul bersih (`0` berkas `> 1.500` baris, terbesar `platform.rs` `1.375` baris).
+  - `pilot-lutara/src/`: dipecah menjadi `37` berkas `.rs` yang seluruhnya `< 1.000` baris (terbesar `fixture.rs` `967` baris); `badge_chip` dipindah ke `theme.rs` dan helper modal dideduplikasi di `modals/chrome.rs`.
+  - Catatan transparan: `17` berkas backend Tauri lama di `/root/kiviTuner/crates/` masih `> 1.500` baris (`11` tabel data kendaraan statis di `kivi-flashing/src/vehicle_catalogue/`, `3` di `kivi-scanner`, `1` di `kivi-checksum`, `2` di `kivi-defs`) dan sengaja tidak diubah karena di luar cakupan pilot UI.
+- **Perbaikan bug garis bayangan hitam menubar:** `Button` scrim yang kolaps di `y=0..28` diganti `Custom::new("scrim", ...)` layar penuh di `shell/mod.rs`. Lapisan gelap hanya digambar saat modal terbuka; menu flyout memakai penangkap klik transparan sehingga menubar bersih. Tes regresi memeriksa kesamaan piksel `y=14` dan klik tutup di `(700, 16)` serta `(640, 400)`.
+- **Redesign Map Explorer & gaya borderless Tauri:** `shell/explorer.rs` disesuaikan dengan `MapTreeSidebar.tsx` (header + count + `+` read-only, search, `Filters`/`Simple`/`Adv` + tombol expand/collapse all aktif, pil dimensi disembunyikan di mode `Simple`, banner `Verified (7/7)`, pohon rata kiri dengan ikon folder cyan/amber, titik hijau, ikon gembok amber, ukuran `RxC` rata kanan tanpa kotak `[2D]`/`[BIT]`). Strip chrome, tab tidak aktif, ikon rail tidak aktif, menu flyout (`elevation: 14`, `TextAlign::Start`, `Button::shortcut(...)`), modal (`elevation: 16`), pil status/menubar, dan toolbar `TOOLS` dibuat tanpa border 4 sisi.
+- **Hasil verifikasi terbaru (median 3 run release):**
+  - `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`: PASS (`16/16` pilot, `54/54` domain, `0` peringatan Clippy/rustfmt).
+  - Ukuran biner stripped: `7.531.472 B`.
+  - First frame: `14.498 us`; `inc_tab_us`: `6.224 us`; `VmRSS`: `15.664 KiB`; `VmHWM`: `16.688 KiB`; `Pss`: `13.566 KiB`.
+  - Xvfb `--trace`: `1.0x` (`1280x800`) `render_us=3019`, `convert_us=3278`, `present_us=6`, `0` idle redraw; `1.25x` (`1600x1000`) `render_us=5088`, `convert_us=5175`, `present_us=6`, `0` idle redraw.
+  - Paket ulasan terbaru: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`14.298.541 B`, SHA-256 `d07d52149c853295af4c5c1781f947b5f20fea12237322ecba2fd0c5bedfc7f6`, `81` berkas, `unzip -t` OK).

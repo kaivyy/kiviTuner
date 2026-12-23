@@ -4,9 +4,9 @@ use lutara::{Card, Column, Label, Row, Width};
 use crate::app::PilotApp;
 use crate::fixture::SegmentClass;
 use crate::icons;
-use crate::matrix::badge_chip;
 use crate::theme::{
-    action_btn, bordered_card, mono, mono_bold, sans, sans_bold, segmented_btn, KiviTokens,
+    action_btn, badge_chip, bordered_card, mono, mono_bold, sans, sans_bold, segmented_btn,
+    KiviTokens,
 };
 
 pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {

@@ -6,8 +6,9 @@ use lutara::{Image, Scene, TextEngine, Theme};
 use crate::app::{PilotApp, PilotTab, WorkspaceMode};
 use crate::fixture::{short_sha, ROM_LEN};
 use crate::icons;
-use crate::matrix::badge_chip;
-use crate::theme::{action_btn, bordered_card, mono, sans, sans_bold, KiviTokens, WORKSPACE_INSET};
+use crate::theme::{
+    action_btn, badge_chip, bordered_card, mono, sans, sans_bold, KiviTokens, WORKSPACE_INSET,
+};
 
 pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
     let k = app.tokens();
