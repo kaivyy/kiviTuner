@@ -219,7 +219,8 @@ on the migration branch or reproduce the prior published-pin pilot at
 
 | Owner | Reproducer and disposition |
 | --- | --- |
-| Lutara styling | Mount `Row::menu_bar("menus", "Application menus", [Overlay::dropdown("file", "File")])`. Published dev.6 uses the generic dropdown trigger and paints a chevron. `Overlay::fill` affects the open panel. The application uses a scoped chrome palette and compact text. A dedicated flat trigger remains a reusable candidate. |
+| Lutara styling | The dev.6 `Row::menu_bar` uses dropdown triggers with chevrons. The pilot now composes compact `Overlay::context_menu` triggers in `Row::toolbar`. Pointer and keyboard activation, including the compact menu branches, work with the existing dispatcher. A dedicated flat menubar trigger remains a reusable candidate. |
+| kiviTuner application | The workspace uses content-sized icon tabs and a separate selected ROM chip. The Explorer uses a compact accessible search field, filtered counts, category ordering, and same-row dimensions. The close control still closes the active workspace tab. |
 | kiviTuner application | Definition search learns only the bounded fixtures. Numeric row and column indices reflect definitions without explicit breakpoint axes. Advanced discovery, imported files, cross-document state and matching split remain gated. |
 | Lutara styling / application | HexView renders the byte grid with the dev.6 font path. Decimal mode changes the application readout. A byte-grid formatter and custom monospace face remain separate gaps. |
 | Platform | A deliberately captured 1280 × 800 depth-32 Tauri window remained black under Xvfb, including direct-window capture with the DMA-BUF renderer disabled and software GL requested. Chromium captures use identical synthetic bytes and four definitions for the matrix pair. |

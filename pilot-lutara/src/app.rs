@@ -217,6 +217,7 @@ impl PilotApp {
             "menus" | "rom_document" | "definition_filter" => ui
                 .menu_change(id)
                 .and_then(|change| Action::from_key(change.key)),
+            "explorer_query" if key == "clear" => Some(Action::ClearMapSearch),
             "activity_rail" | "rail_utilities" => match key {
                 "explorer" => Some(Action::Explorer),
                 "inspector" => Some(Action::Inspector),
@@ -262,6 +263,7 @@ impl PilotApp {
             Action::View(view) => self.open_view(view),
             Action::Theme => self.dark_mode = !self.dark_mode,
             Action::Explorer => self.explorer_open = !self.explorer_open,
+            Action::ClearMapSearch => self.find_map.clear(),
             Action::Inspector => self.inspector_open = !self.inspector_open,
             Action::Load(state) => self.load_document(state),
             Action::Collapse(index) if index < self.fixture.defs.len() => {
@@ -340,6 +342,7 @@ pub enum Action {
     Collapse(usize),
     SelectMap(usize),
     Category(Option<usize>),
+    ClearMapSearch,
     CloseView,
     Raw,
     Compare,

@@ -3,7 +3,7 @@ use lutara::{
 };
 
 pub const MENU_HEIGHT: u16 = 32;
-pub const DOCUMENT_HEIGHT: u16 = 32;
+pub const DOCUMENT_HEIGHT: u16 = 38;
 pub const TAB_HEIGHT: u16 = 36;
 pub const STATUS_HEIGHT: u16 = 26;
 pub const EXPLORER_WIDTH: u16 = 264;

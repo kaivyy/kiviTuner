@@ -317,6 +317,20 @@ fn sample_document_search_filter_and_close_use_real_dispatch() {
     click(&mut app, &mut ui, "empty_actions", "load_sample");
     assert!(app.document.has_defs());
     assert_eq!(app.active_tab, PilotTab::Maps);
+    let folders: Vec<_> = ui
+        .semantics()
+        .filter(|node| node.id.key() == "group")
+        .map(|node| node.label.to_owned())
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            "Boost  ·  1",
+            "Fuel  ·  1",
+            "Ignition  ·  1",
+            "Torque  ·  1"
+        ]
+    );
     let target = ui
         .semantics()
         .find(|n| n.id.key() == "query")
@@ -327,6 +341,9 @@ fn sample_document_search_filter_and_close_use_real_dispatch() {
     assert!(app.activate(id, &mut ui));
     assert!(ui.semantics().any(|n| n.label == "Base Ignition Advance"));
     assert!(!ui.semantics().any(|n| n.label == "Torque Envelope Cap"));
+    assert!(ui
+        .semantics()
+        .any(|n| n.id.key() == "map_count" && n.label == "1/4"));
     let bounds = ui.semantics().find(|n| n.id.key() == "map").unwrap().bounds;
     let id = activate_at(&mut ui, bounds).unwrap();
     assert!(app.activate(id, &mut ui));
@@ -334,9 +351,54 @@ fn sample_document_search_filter_and_close_use_real_dispatch() {
     click(&mut app, &mut ui, "definition_filter", "filters");
     select_menu_item(&mut app, &mut ui, "Boost");
     assert!(ui.semantics().any(|n| n.id.key() == "no_results"));
+    click(&mut app, &mut ui, "explorer_query", "clear");
+    assert!(app.find_map.is_empty());
+    assert!(ui
+        .semantics()
+        .any(|n| n.id.key() == "map" && n.label == "Target Boost Pressure"));
     click(&mut app, &mut ui, "workspace_modes", "waveform");
     assert_eq!(app.active_tab, PilotTab::Waveform);
     click(&mut app, &mut ui, "workspace_close", "close");
     assert_eq!(app.active_tab, PilotTab::Maps);
     assert!(app.fixture.verify_original_integrity());
+}
+
+#[test]
+fn compact_menu_submenu_and_document_tabs_remain_keyboard_accessible() {
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    app.resize(Rect::new(0, 0, 640, 480), &mut ui);
+    let trigger = ui
+        .semantics()
+        .find(|n| n.id.scope() == "menus" && n.id.key() == "compact")
+        .unwrap()
+        .target;
+    ui.dispatch(Input::Focus(trigger));
+    ui.dispatch(Input::Key(Key::Enter, KeyState::Down));
+    ui.dispatch(Input::Key(Key::Enter, KeyState::Up));
+    select_menu_item(&mut app, &mut ui, "File");
+    select_menu_item(&mut app, &mut ui, "Sample ROM only");
+    assert!(app.document.has_rom());
+    assert!(!app.document.has_defs());
+
+    for tab in PilotTab::ALL {
+        app.open_view(tab);
+    }
+    app.open_view(PilotTab::Overview);
+    app.set_view(&mut ui);
+    let overview = ui
+        .semantics()
+        .find(|n| n.role == Role::Tab && n.id.key() == "overview")
+        .unwrap()
+        .target;
+    ui.dispatch(Input::Focus(overview));
+    ui.dispatch(Input::Key(Key::ArrowRight, KeyState::Down));
+    assert!(ui
+        .semantics()
+        .any(|n| n.role == Role::Tab && n.id.key() == "config" && n.focused));
+    let id = ui.dispatch(Input::Key(Key::Enter, KeyState::Down));
+    assert!(id.is_none());
+    let id = ui.dispatch(Input::Key(Key::Enter, KeyState::Up)).unwrap();
+    assert!(app.activate(id, &mut ui));
+    assert_eq!(app.active_tab, PilotTab::Config);
 }

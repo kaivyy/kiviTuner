@@ -1,5 +1,8 @@
 use lutara::prelude::*;
-use lutara::{IconKind, IconStyle, Image, MenuItem, Overlay, TextStyle};
+use lutara::{
+    ButtonStyle, CardStyle, DockTool, IconKind, IconMotion, IconSource, IconStyle, Image, MenuItem,
+    Overlay, SurfaceStyle, TextStyle, ToolDock,
+};
 
 use crate::app::{Action, Document, PilotApp, PilotTab};
 use crate::theme::{
@@ -219,7 +222,7 @@ fn command(action: Action, label: &str) -> MenuItem {
 fn menu(key: &'static str, label: &str, entries: Vec<MenuItem>) -> Overlay {
     entries
         .into_iter()
-        .fold(Overlay::dropdown(key, label), Overlay::option)
+        .fold(Overlay::context_menu(key, label), Overlay::option)
 }
 
 fn menubar(app: &PilotApp, width: u16) -> Row {
@@ -293,7 +296,7 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
     let menus = if width >= 860 {
         groups
             .into_iter()
-            .map(|(key, label, items)| menu(key, label, items))
+            .map(|(key, label, items)| (menu(key, label, items), 28 + label.len() as u16 * 6))
             .collect()
     } else {
         let branches = groups
@@ -301,16 +304,21 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
             .enumerate()
             .map(|(idx, (_, label, items))| MenuItem::submenu(200 + idx as u64, label, items))
             .collect();
-        vec![menu("compact", "Menu", branches)]
+        vec![(menu("compact", "Menu", branches), 48)]
     };
     let mut chrome = app.active_theme();
     chrome.colors.background = colors.surface;
     chrome.colors.border = colors.surface;
     chrome.button_radius = 4;
-    let menus = Row::menu_bar("menus", "Application menus", menus)
+    let mut triggers = Row::toolbar("menus", "Application menus")
         .theme(chrome)
         .spacing(0, 1)
         .align(Align::Center);
+    for (menu, width) in menus {
+        triggers = triggers
+            .overlay(menu.text_style(TextStyle::new(11, colors.foreground)))
+            .width(Width::Fixed(width));
+    }
     let mut bar = Row::new("menu_chrome")
         .height(MENU_HEIGHT)
         .align(Align::Center)
@@ -321,7 +329,7 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
         .width(Width::Content)
         .label(Label::themed("version", "v0.1.16").tone(LabelTone::Caption))
         .width(Width::Fixed(51))
-        .row(menus)
+        .row(triggers)
         .width(Width::flex(1));
     if width >= 1080 {
         let (checksum, deltas, rom) = if app.document.has_rom() {
@@ -367,24 +375,48 @@ fn menubar(app: &PilotApp, width: u16) -> Row {
 }
 
 fn document(app: &PilotApp) -> Row {
-    Row::new("rom_document")
+    let colors = app.active_theme().colors;
+    let mut strip = Row::new("rom_document")
         .height(DOCUMENT_HEIGHT)
         .align(Align::Center)
-        .spacing(4, 8)
+        .spacing(1, 5)
         .label(Label::themed("rom_label", "ROMS").tone(LabelTone::Caption))
-        .width(Width::Fixed(31))
-        .label(Label::themed(
-            "rom_name",
-            if app.document.has_rom() {
-                "synthetic-pilot.bin  ·  64 KiB"
-            } else {
-                "No ROM loaded"
-            },
-        ))
-        .width(Width::Fixed(162))
+        .width(Width::Fixed(32));
+    if app.document.has_rom() {
+        strip = strip
+            .card(
+                Card::new(
+                    "Active ROM",
+                    Column::nested("active_rom").row(
+                        Row::new("rom_metadata")
+                            .spacing(0, 5)
+                            .align(Align::Center)
+                            .label(Label::themed("rom_name", "synthetic-pilot.bin"))
+                            .width(Width::Content)
+                            .label(Label::themed("rom_size", "64 KiB").tone(LabelTone::Caption))
+                            .width(Width::Content),
+                    ),
+                )
+                .style(CardStyle {
+                    fill: Some(colors.surface.mix(colors.accent, 16)),
+                    border: Some(colors.border.mix(colors.accent, 110)),
+                    border_width: Some(1),
+                    padding: Some(4),
+                    radius: Some(5),
+                    elevation: Some(0),
+                    ..CardStyle::default()
+                }),
+            )
+            .width(Width::Content);
+    } else {
+        strip = strip
+            .label(Label::themed("rom_name", "No ROM loaded").tone(LabelTone::Caption))
+            .width(Width::Content);
+    }
+    strip
         .overlay(
-            Overlay::dropdown("open_rom", "Open ROM")
-                .text_style(TextStyle::new(11, app.active_theme().colors.foreground))
+            Overlay::context_menu("open_rom", "+ Open ROM")
+                .text_style(TextStyle::new(11, colors.foreground))
                 .option(command(
                     Action::Load(Document::Defined),
                     "Sample + definitions",
@@ -395,7 +427,7 @@ fn document(app: &PilotApp) -> Row {
                         .disabled(!app.document.has_rom()),
                 ),
         )
-        .width(Width::Fixed(102))
+        .width(Width::Content)
 }
 
 fn tab_strip(app: &PilotApp, width: u16) -> Row {
@@ -404,43 +436,63 @@ fn tab_strip(app: &PilotApp, width: u16) -> Row {
             .spacing(5, 0)
             .label(Label::themed("empty_tabs_note", "No open tabs").tone(LabelTone::Caption));
     }
-    let tabs = Row::tabs(
-        "workspace_tabs",
-        "Open document views",
-        app.active_tab.key(),
-        app.open_views.iter().copied().map(|tab| {
-            let (label, glyph) = match tab {
-                PilotTab::Maps => (
-                    if width >= 1000 {
-                        app.fixture.defs[app.selected_map].name.as_str()
-                    } else {
-                        "Map"
-                    },
-                    IconKind::Grid,
-                ),
-                PilotTab::Overview => ("ROM Project", IconKind::File),
-                PilotTab::Config => ("Definitions", IconKind::Folder),
-                PilotTab::Hex => ("Hex Viewer", IconKind::Grid),
-                PilotTab::Telemetry => ("Replay", IconKind::Play),
-                PilotTab::Safety => ("Safety", IconKind::Lock),
-                PilotTab::Waveform => ("Waveform", IconKind::Sliders),
-            };
-            let tab_button = tool(tab.key(), label);
-            if width >= 1000 {
-                tab_button.icon(glyph).icon_style(IconStyle::new().size(14))
-            } else {
-                tab_button
-            }
-        }),
-    )
-    .spacing(2, 3);
-    let tabs_width = (app.open_views.len() as u16 * if width >= 1000 { 155 } else { 106 })
-        .min(width.saturating_sub(49));
+    let colors = app.active_theme().colors;
+    let tab_style = ButtonStyle {
+        radius: Some(5),
+        padding: Some((7, 3)),
+        border_width: Some(1),
+        hover_fill: Some(colors.surface_elevated),
+        ..ButtonStyle::default()
+    };
+    let tabs = ToolDock::new("workspace_tabs", app.active_tab.key())
+        .label("Open document views")
+        .show_labels(true)
+        .icon_motion(IconMotion::None)
+        .stretch_indicator(false)
+        .gap(4)
+        .card_style(CardStyle {
+            fill: Some(colors.surface),
+            padding: Some(0),
+            border_width: Some(0),
+            elevation: Some(0),
+            ..CardStyle::default()
+        })
+        .active_style(ButtonStyle {
+            fill: Some(colors.surface.mix(colors.accent, 32)),
+            border: Some(colors.border.mix(colors.accent, 123)),
+            foreground: Some(colors.accent),
+            ..tab_style
+        })
+        .inactive_style(ButtonStyle {
+            fill: Some(colors.background),
+            border: Some(colors.border_subtle),
+            foreground: Some(colors.muted),
+            ..tab_style
+        });
+    let tabs = app.open_views.iter().copied().fold(tabs, |tabs, tab| {
+        let (label, glyph) = match tab {
+            PilotTab::Maps if width >= 1000 => (
+                app.fixture.defs[app.selected_map].name.as_str(),
+                IconKind::Grid,
+            ),
+            PilotTab::Maps => ("Map", IconKind::Grid),
+            PilotTab::Overview => ("ROM Project", IconKind::File),
+            PilotTab::Config => ("Definitions", IconKind::Folder),
+            PilotTab::Hex => ("Hex Viewer", IconKind::Grid),
+            PilotTab::Telemetry => ("Replay", IconKind::Play),
+            PilotTab::Safety => ("Safety", IconKind::Lock),
+            PilotTab::Waveform => ("Waveform", IconKind::Sliders),
+        };
+        tabs.tool(
+            DockTool::new(tab.key(), label, glyph)
+                .icon_source(IconSource::BuiltinStyled(glyph, IconStyle::new().size(13))),
+        )
+    });
     Row::new("workspace_close")
         .align(Align::Center)
-        .spacing(1, 6)
-        .row(tabs)
-        .width(Width::Fixed(tabs_width))
+        .spacing(4, 4)
+        .card(tabs.view())
+        .width(Width::Content)
         .button(icon(
             "close",
             "Close active view",
@@ -452,30 +504,63 @@ fn tab_strip(app: &PilotApp, width: u16) -> Row {
 }
 
 fn explorer(app: &PilotApp) -> Column {
-    let number = if app.document.has_defs() {
-        app.fixture.defs.len()
+    let colors = app.active_theme().colors;
+    let definitions = if app.document.has_defs() {
+        app.fixture.defs.as_slice()
     } else {
-        0
+        &[]
     };
+    let mut groups: Vec<_> = definitions.iter().enumerate().collect();
+    groups.sort_unstable_by(|(_, a), (_, b)| a.category.cmp(&b.category));
+    let visible = groups
+        .iter()
+        .filter(|(idx, _)| app.definition_matches(*idx))
+        .count();
+    let total = groups.len();
+    let count = if visible == total {
+        total.to_string()
+    } else {
+        format!("{visible}/{total}")
+    };
+    let mut search = Row::new("explorer_query")
+        .spacing(0, 3)
+        .align(Align::Center)
+        .text_input(
+            TextInput::new("query", "Search maps", &app.find_map)
+                .hide_label(true)
+                .text_style(TextStyle::new(11, colors.foreground))
+                .placeholder("Search maps by name, folder, 0x…")
+                .surface(SurfaceStyle::new().fill(colors.background).radius(4))
+                .disabled(total == 0),
+        )
+        .width(Width::flex(1));
+    if !app.find_map.is_empty() {
+        search = search
+            .button(icon(
+                "clear",
+                "Clear map search",
+                IconKind::Close,
+                false,
+                false,
+            ))
+            .width(Width::Fixed(26));
+    }
     let mut panel = Column::nested("map_explorer")
         .spacing(0, 4)
         .row(
             Row::new("explorer_header")
                 .align(Align::Center)
                 .spacing(0, 4)
-                .label(Label::themed("explorer_title", "MAP EXPLORER").tone(LabelTone::Subheading))
-                .width(Width::flex(1))
-                .label(Label::themed("map_count", number.to_string()).tone(LabelTone::Caption))
-                .width(Width::Fixed(26)),
+                .label(
+                    Label::themed("explorer_title", "MAP EXPLORER")
+                        .text_style(TextStyle::new(11, colors.foreground)),
+                )
+                .width(Width::Fixed(91))
+                .label(Label::themed("map_count", count).tone(LabelTone::Caption))
+                .width(Width::Content),
         )
-        .row(
-            Row::new("explorer_query").text_input(
-                TextInput::new("query", "Search maps", &app.find_map)
-                    .placeholder("Name, folder, 0x…")
-                    .disabled(number == 0),
-            ),
-        );
-    if number == 0 {
+        .row(search);
+    if total == 0 {
         let note = if app.document.has_rom() {
             "No definitions loaded for this ROM."
         } else {
@@ -487,58 +572,78 @@ fn explorer(app: &PilotApp) -> Column {
                 .wrap(),
         );
     }
-    let mut filter = Overlay::dropdown(
-        "filters",
-        app.category_filter
-            .map_or("Filters", |i| app.fixture.defs[i].category.as_str()),
-    )
-    .option(command(Action::Category(None), "All definitions"));
-    for (idx, def) in app.fixture.defs.iter().enumerate() {
-        filter = filter.option(command(Action::Category(Some(idx)), &def.category));
+    let mut filter = Overlay::context_menu("filters", "Filters")
+        .text_style(TextStyle::new(11, colors.foreground))
+        .option(command(Action::Category(None), "All definitions"));
+    for (idx, def) in &groups {
+        filter = filter.option(command(Action::Category(Some(*idx)), &def.category));
     }
-    panel = panel.row(
-        Row::new("definition_filter")
-            .spacing(0, 4)
-            .overlay(filter)
-            .width(Width::Fixed(100))
-            .label(Label::themed("source_kind", "Defs").tone(LabelTone::Caption))
-            .width(Width::Fixed(42))
-            .label(Label::themed("read_only_filter", "Read-only").tone(LabelTone::Caption)),
-    );
-    let mut visible = 0;
-    for (idx, def) in app.fixture.defs.iter().enumerate() {
+    let mut controls = Row::new("definition_filter")
+        .spacing(0, 6)
+        .align(Align::Center)
+        .overlay(filter)
+        .width(Width::Fixed(65));
+    if let Some(index) = app.category_filter {
+        controls = controls.label(
+            Label::themed("active_category", &definitions[index].category).tone(LabelTone::Caption),
+        );
+    }
+    panel = panel.row(controls).separator(Separator::new("map_divider"));
+    for (idx, def) in groups {
         if !app.definition_matches(idx) {
             continue;
         }
-        visible += 1;
         let expanded = app.collapsed_maps & (1 << idx) == 0;
+        let selected = app.selected_map == idx;
+        let map_style = ButtonStyle {
+            fill: selected.then(|| colors.surface.mix(colors.accent, 35)),
+            foreground: selected.then_some(colors.accent),
+            hover_fill: Some(colors.surface_elevated),
+            radius: Some(4),
+            padding: Some((6, 3)),
+            ..ButtonStyle::default()
+        };
         panel = panel.column(
             Column::nested("explorer_group")
                 .keyed(idx as u64 + 1)
                 .spacing(0, 1)
                 .collapsible(
-                    tool("group", &def.category).icon(if expanded {
-                        IconKind::ChevronDown
-                    } else {
-                        IconKind::ChevronRight
-                    }),
+                    tool("group", &format!("{}  ·  1", def.category))
+                        .style(ButtonStyle {
+                            padding: Some((4, 3)),
+                            ..ButtonStyle::default()
+                        })
+                        .icon(IconKind::Folder)
+                        .icon_style(IconStyle::new().size(13))
+                        .align(lutara::TextAlign::Start),
                     expanded,
                     || {
-                        Column::sidebar(
-                            "map_entries",
-                            "Maps",
-                            if app.selected_map == idx { "map" } else { "" },
-                            [tool("map", &def.name).align(lutara::TextAlign::Start)],
-                        )
-                        .label(
-                            Label::themed(
-                                "address",
-                                format!(
-                                    "      0x{:04X}  ·  {}×{}",
-                                    def.address, def.rows, def.cols
-                                ),
-                            )
-                            .tone(LabelTone::Caption),
+                        Column::nested("map_row").row(
+                            Row::new("map_meta")
+                                .spacing(0, 4)
+                                .align(Align::Center)
+                                .column(
+                                    Column::sidebar(
+                                        "map_entries",
+                                        "Maps",
+                                        if selected { "map" } else { "" },
+                                        [tool("map", &def.name)
+                                            .icon(IconKind::Lock)
+                                            .icon_style(IconStyle::new().size(11))
+                                            .style(map_style)
+                                            .align(lutara::TextAlign::Start)],
+                                    )
+                                    .spacing(2, 0),
+                                )
+                                .width(Width::flex(1))
+                                .label(
+                                    Label::themed(
+                                        "map_dimensions",
+                                        format!("{}×{}", def.rows, def.cols),
+                                    )
+                                    .tone(LabelTone::Caption),
+                                )
+                                .width(Width::Content),
                         )
                     },
                 ),
