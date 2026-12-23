@@ -6,10 +6,14 @@ use crate::fixture::{PilotFixture, PilotMapGridSource, PilotRomHexSource};
 use crate::hex_tools::HexTools;
 use crate::theme::{self, HeatmapPalette, KiviTokens};
 use crate::waveform::Waveform;
-use crate::{shell, surface3d::CameraPreset};
+use crate::{
+    shell,
+    surface3d::{Surface3DState, SurfaceRenderMode},
+};
 
 mod actions;
 mod menu_commands;
+mod pointer;
 mod state;
 mod toolkit_math;
 
@@ -34,9 +38,10 @@ pub struct PilotApp {
     pub matrix_detail: bool,
     pub show_slice_chart: bool,
     pub force_scalar_grid: bool,
-    pub camera_preset: CameraPreset,
-    pub surface_wireframe: bool,
-    pub surface_zoom: i8,
+    pub surface_3d: Surface3DState,
+    pub split_3d_ratio: f32,
+    pub split_wave_ratio: f32,
+    pub drag_target: DragTarget,
     pub memory_filter: Option<&'static str>,
     pub diff_filter: &'static str,
     pub hex_tools: HexTools,
@@ -110,9 +115,10 @@ impl PilotApp {
             matrix_detail: false,
             show_slice_chart: false,
             force_scalar_grid: false,
-            camera_preset: CameraPreset::Iso,
-            surface_wireframe: true,
-            surface_zoom: 0,
+            surface_3d: Surface3DState::default(),
+            split_3d_ratio: 0.52,
+            split_wave_ratio: 0.54,
+            drag_target: DragTarget::None,
             memory_filter: None,
             diff_filter: "all",
             hex_tools: HexTools::default(),

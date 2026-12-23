@@ -48,6 +48,11 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
         .width(Width::Content)
         .label(Label::themed("mm_sp", ""))
         .width(Width::flex(1))
+        .button(
+            action_btn("mm_reanalyze", "Re-analyze", false, true, k)
+                .icon_source(icons::rotate_ccw(12)),
+        )
+        .width(Width::Content)
         .button(action_btn("scan_unmapped", "Scan Unmapped", true, false, k))
         .width(Width::Content);
 
@@ -189,7 +194,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
             .label(Label::themed("h_ent", "ENTROPY").text_style(sans_bold(10, k.muted)))
             .width(Width::Fixed(64))
             .label(Label::themed("h_act", "INSPECT").text_style(sans_bold(10, k.muted)))
-            .width(Width::Fixed(104)),
+            .width(Width::Fixed(128)),
     );
 
     for (idx, seg) in app.fixture.segments.iter().enumerate() {
@@ -211,17 +216,15 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
                 .height(30)
                 .align(Align::Center)
                 .spacing(0, 6)
-                .card(
-                    Card::new("dot", Column::nested("d")).style(lutara::CardStyle {
-                        fill: Some(dot_color),
-                        radius: Some(2),
-                        padding: Some(0),
-                        border_width: Some(0),
-                        elevation: Some(0),
-                        ..lutara::CardStyle::default()
+                .custom(
+                    lutara::Custom::graphic("seg_dot", "", 8, 8).paint(move |ctx| {
+                        let [l, t, r, b] = ctx.bounds.edges();
+                        let sq = lutara::Rect::new(l, t + (b - t - 8) / 2, 8.min(r - l), 8);
+                        ctx.scene.rounded_rect(sq, ctx.clip, 2, dot_color);
+                        Ok(())
                     }),
                 )
-                .width(Width::Fixed(8))
+                .width(Width::Fixed(10))
                 .label(Label::themed("seg_name", &seg.name).text_style(sans(11, k.ink)))
                 .width(Width::flex(2))
                 .label(
@@ -246,10 +249,16 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
                         .text_style(mono(10, k.secondary)),
                 )
                 .width(Width::Fixed(64))
-                .button(action_btn("jump_hex", "Hex", false, false, k))
-                .width(Width::Fixed(46))
-                .button(action_btn("jump_wave", "Wave", false, false, k))
-                .width(Width::Fixed(52)),
+                .button(
+                    action_btn("jump_hex", "Hex", false, false, k)
+                        .icon_source(icons::binary_hex(11)),
+                )
+                .width(Width::Fixed(58))
+                .button(
+                    action_btn("jump_wave", "Wave", false, false, k)
+                        .icon_source(icons::activity_wave(11)),
+                )
+                .width(Width::Fixed(64)),
         );
     }
 

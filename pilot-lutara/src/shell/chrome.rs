@@ -4,9 +4,9 @@ use lutara::{ButtonStyle, Card, CardStyle, Column, Custom, Icon, Image, Label, R
 use crate::app::{MenuGroup, PilotApp, PilotTab, WorkspaceMode};
 use crate::icons;
 use crate::theme::{
-    action_btn, badge_chip, menu_trigger_btn, mono, panel, pill_btn, sans, sans_bold,
-    segmented_btn, KiviTokens, CHROME_INSET, MENU_HEIGHT, MOBILE_NAV_HEIGHT, ROM_STRIP_HEIGHT,
-    STATUS_HEIGHT, TAB_BAR_HEIGHT, TAB_INSET, VIEWBAR_HEIGHT,
+    badge_chip, menu_trigger_btn, mono, panel, pill_btn, sans, sans_bold, segmented_btn,
+    KiviTokens, CHROME_INSET, MENU_HEIGHT, MOBILE_NAV_HEIGHT, ROM_STRIP_HEIGHT, STATUS_HEIGHT,
+    TAB_BAR_HEIGHT, TAB_INSET, VIEWBAR_HEIGHT,
 };
 use crate::views;
 
@@ -604,23 +604,102 @@ pub(super) fn mobile_bottom_nav(app: &PilotApp, vw: u16, k: KiviTokens) -> Card 
     )
 }
 
+fn viewbar_mode_btn(
+    key: &'static str,
+    label: &'static str,
+    icon_src: lutara::IconSource,
+    active: bool,
+    disabled: bool,
+    k: KiviTokens,
+) -> Button {
+    let fg = if active {
+        k.accent_fg
+    } else if disabled {
+        k.muted
+    } else {
+        k.secondary
+    };
+    Button::themed(key, label)
+        .icon_source(icon_src)
+        .variant(if active {
+            ButtonVariant::Primary
+        } else {
+            ButtonVariant::Ghost
+        })
+        .size(ButtonSize::Compact)
+        .disabled(disabled)
+        .text_style(if active {
+            sans_bold(11, fg)
+        } else {
+            sans(11, fg)
+        })
+        .style(ButtonStyle {
+            fill: Some(if active { k.accent } else { k.bg }),
+            foreground: Some(fg),
+            hover_fill: Some(if active { k.accent } else { k.elevated }),
+            hover_foreground: Some(if active { k.accent_fg } else { k.ink }),
+            disabled_fill: Some(k.bg),
+            disabled_foreground: Some(k.muted),
+            border: Some(if active { k.accent } else { k.bg }),
+            border_width: Some(1),
+            radius: Some(4),
+            padding: Some((7, 4)),
+            ..ButtonStyle::default()
+        })
+}
+
 fn viewbar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
-    let modes = [
-        (WorkspaceMode::Table2D, "standard", "2D Table"),
-        (WorkspaceMode::Split3D, "split_3d", "Split 3D"),
-        (WorkspaceMode::SplitWave, "split_wave", "Split Wave"),
-        (WorkspaceMode::FullWaveform, "full_waveform", "Waveform"),
-        (WorkspaceMode::Full3D, "full_3d", "Full 3D"),
-        (WorkspaceMode::MemoryMap, "memory_map", "Memory Map"),
+    let modes: [(
+        WorkspaceMode,
+        &'static str,
+        &'static str,
+        lutara::IconSource,
+    ); 6] = [
+        (
+            WorkspaceMode::Table2D,
+            "standard",
+            "2D Table",
+            icons::table_2d(12),
+        ),
+        (
+            WorkspaceMode::Split3D,
+            "split_3d",
+            "Split 3D",
+            icons::columns(12),
+        ),
+        (
+            WorkspaceMode::SplitWave,
+            "split_wave",
+            "Split Wave",
+            icons::activity_wave(12),
+        ),
+        (
+            WorkspaceMode::FullWaveform,
+            "full_waveform",
+            "Full Waveform",
+            icons::activity_wave(12),
+        ),
+        (
+            WorkspaceMode::Full3D,
+            "full_3d",
+            "Full 3D",
+            icons::box_3d(12),
+        ),
+        (
+            WorkspaceMode::MemoryMap,
+            "memory_map",
+            "Memory Map",
+            icons::hard_drive(12),
+        ),
     ];
-    let mut row = Row::new("workspace_modes")
+    let mut tray_row = Row::new("workspace_modes")
         .align(Align::Center)
-        .spacing(0, 3);
-    for (m, key, label) in modes {
-        let short = if vw < 760 && m == WorkspaceMode::FullWaveform {
+        .spacing(0, 2);
+    for (m, key, label, icon_src) in modes {
+        let short = if vw < 860 && m == WorkspaceMode::FullWaveform {
             "Wave"
-        } else if vw < 760 && m == WorkspaceMode::MemoryMap {
-            "Mem"
+        } else if vw < 860 && m == WorkspaceMode::MemoryMap {
+            "MemMap"
         } else {
             label
         };
@@ -632,38 +711,83 @@ fn viewbar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
                 | WorkspaceMode::Full3D
         );
         let disabled = !app.document.has_rom() || (needs_defs && !app.document.has_defs());
-        row = row
-            .button(segmented_btn(
-                key,
-                short,
-                app.workspace_mode == m
-                    && matches!(
-                        app.active_tab,
-                        PilotTab::Maps | PilotTab::Waveform | PilotTab::MemoryMap
-                    ),
-                disabled,
-                k,
-            ))
+        let active = app.workspace_mode == m
+            && matches!(
+                app.active_tab,
+                PilotTab::Maps | PilotTab::Waveform | PilotTab::MemoryMap
+            );
+        tray_row = tray_row
+            .button(viewbar_mode_btn(key, short, icon_src, active, disabled, k))
             .width(Width::Content);
     }
 
-    row = row
+    let tray =
+        Card::new("View modes", Column::nested("vb_tray_col").row(tray_row)).style(CardStyle {
+            fill: Some(k.bg),
+            border: Some(k.bg),
+            border_width: Some(1),
+            radius: Some(5),
+            padding: Some(2),
+            elevation: Some(0),
+            ..CardStyle::default()
+        });
+
+    let mut row = Row::new("vb_outer")
+        .align(Align::Center)
+        .spacing(0, 6)
+        .card(tray)
+        .width(Width::Content)
         .label(Label::themed("vb_fill", ""))
         .width(Width::flex(1));
 
     if vw >= 820 {
         row = row
-            .button(action_btn("popout", "Pop Out", false, true, k))
+            .button(
+                Button::themed("popout", "Pop Out")
+                    .icon_source(icons::external_link(12))
+                    .variant(ButtonVariant::Ghost)
+                    .size(ButtonSize::Compact)
+                    .disabled(true)
+                    .text_style(sans(11, k.muted))
+                    .style(ButtonStyle {
+                        fill: Some(k.elevated),
+                        foreground: Some(k.muted),
+                        disabled_fill: Some(k.elevated),
+                        disabled_foreground: Some(k.muted),
+                        border: Some(k.border.opacity(150)),
+                        border_width: Some(1),
+                        radius: Some(5),
+                        padding: Some((8, 4)),
+                        ..ButtonStyle::default()
+                    }),
+            )
             .width(Width::Content);
     }
     row = row
-        .button(action_btn("toolkit", "Toolkit", false, false, k))
+        .button(
+            Button::themed("toolkit", "Toolkit")
+                .icon_source(icons::calculator(12))
+                .variant(ButtonVariant::Ghost)
+                .size(ButtonSize::Compact)
+                .text_style(sans(11, k.secondary))
+                .style(ButtonStyle {
+                    fill: Some(k.elevated),
+                    foreground: Some(k.accent),
+                    hover_fill: Some(k.border),
+                    hover_foreground: Some(k.ink),
+                    border: Some(k.border.opacity(170)),
+                    border_width: Some(1),
+                    radius: Some(5),
+                    padding: Some((8, 4)),
+                    ..ButtonStyle::default()
+                }),
+        )
         .width(Width::Content);
 
     panel(
         "Viewbar",
         chrome_row("vb_col", VIEWBAR_HEIGHT, vw, CHROME_INSET, row),
-        k.bg,
+        k.surface,
         0,
     )
 }
@@ -671,39 +795,73 @@ fn viewbar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
 pub(super) fn center_workspace(app: &PilotApp, width: u16, height: u16, k: KiviTokens) -> Column {
     let show_vb = app.document.has_rom();
     let body_h = if show_vb {
-        height.saturating_sub(VIEWBAR_HEIGHT)
+        height.saturating_sub(VIEWBAR_HEIGHT + 1)
     } else {
         height
     };
     let mut col = Column::nested("center_col").height(height).spacing(0, 0);
     if show_vb {
-        col = col.card(viewbar(app, width, k));
+        col = col
+            .card(viewbar(app, width, k))
+            .separator(Separator::new("sep_viewbar"));
     }
 
     if let Some(split) = app.split_tab {
-        let half_w = width.saturating_sub(4) / 2;
+        let half_w = width.saturating_sub(1) / 2;
         let left_body = views::content(app, half_w, body_h);
         let right_body = views::split_pane(app, split, half_w, body_h);
         let split_col = Column::nested("split_right")
+            .height(body_h)
             .spacing(0, 0)
-            .row(
-                Row::new("split_header")
-                    .align(Align::Center)
-                    .spacing(6, 4)
-                    .label(
-                        Label::themed("sp_t", split.title()).text_style(sans_bold(11, k.secondary)),
-                    )
-                    .width(Width::flex(1))
-                    .button(action_btn("close_split", "x", false, false, k))
-                    .width(Width::Fixed(24)),
-            )
+            .card(panel(
+                "Split header",
+                chrome_row(
+                    "sph_col",
+                    36,
+                    half_w,
+                    10,
+                    Row::new("split_header")
+                        .align(Align::Center)
+                        .spacing(0, 6)
+                        .label(
+                            Label::themed("sp_t", format!("Split: {}", split.title()))
+                                .text_style(sans_bold(11, k.ink)),
+                        )
+                        .width(Width::flex(1))
+                        .button(
+                            Button::themed("close_split", "")
+                                .accessible_name("Close split pane")
+                                .icon_source(icons::x_mark(12))
+                                .variant(ButtonVariant::Ghost)
+                                .size(ButtonSize::Compact)
+                                .style(ButtonStyle {
+                                    fill: Some(k.surface),
+                                    foreground: Some(k.muted),
+                                    hover_fill: Some(k.elevated),
+                                    hover_foreground: Some(k.ink),
+                                    border: Some(k.surface),
+                                    border_width: Some(1),
+                                    radius: Some(4),
+                                    padding: Some((4, 4)),
+                                    ..ButtonStyle::default()
+                                }),
+                        )
+                        .width(Width::Fixed(24)),
+                ),
+                k.surface,
+                0,
+            ))
+            .separator(Separator::new("sep_split_hdr"))
             .column(right_body);
         col = col.row(
             Row::new("editor_split")
+                .height(body_h)
                 .align(Align::Stretch)
-                .spacing(0, 4)
+                .spacing(0, 0)
                 .card(panel("Primary pane", left_body, k.bg, 0))
                 .width(Width::flex(1))
+                .separator(Separator::new("sep_split_pane"))
+                .width(Width::Fixed(1))
                 .card(panel("Secondary pane", split_col, k.bg, 0))
                 .width(Width::flex(1)),
         );

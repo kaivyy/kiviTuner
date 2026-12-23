@@ -463,3 +463,172 @@ fn bundled_google_sans_and_jetbrains_mono_load_with_distinct_bold_weights() {
         "Google Sans and JetBrains Mono produced identical pixels"
     );
 }
+
+#[test]
+fn interactive_3d_orbit_pan_wheel_pick_hud_and_split_resize_work() {
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    let mut text = build_text_engine().expect("load font");
+
+    // Enter Full 3D mode
+    app.workspace_mode = crate::app::WorkspaceMode::Full3D;
+    app.set_measured_view(&mut ui, &mut text);
+    let _ = render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("3d scene");
+
+    let s3d_rect = ui
+        .semantics()
+        .find(|n| n.id.key() == "surface_3d")
+        .expect("surface_3d node")
+        .bounds;
+    let [l, t, r, b] = s3d_rect.edges();
+    let (cx, cy) = (l + (r - l) / 2, t + (b - t) / 2);
+
+    // 1. Drag orbits yaw/pitch and clears preset
+    let (y0, p0) = (app.surface_3d.yaw, app.surface_3d.pitch);
+    assert_eq!(
+        app.surface_3d.preset,
+        Some(crate::surface3d::CameraPreset::Iso)
+    );
+    app.handle_pointer(lutara::Input::PointerDown { x: cx, y: cy }, &ui);
+    assert!(app.handle_pointer(
+        lutara::Input::PointerMove {
+            x: cx + 60,
+            y: cy + 25
+        },
+        &ui
+    ));
+    app.handle_pointer(
+        lutara::Input::PointerUp {
+            x: cx + 60,
+            y: cy + 25,
+        },
+        &ui,
+    );
+    assert_ne!(app.surface_3d.yaw, y0);
+    assert_ne!(app.surface_3d.pitch, p0);
+    assert_eq!(app.surface_3d.preset, None);
+
+    // 2. Wheel over surface_3d zooms in/out
+    let z0 = app.surface_3d.zoom;
+    assert!(app.handle_pointer(
+        lutara::Input::Wheel {
+            x: cx,
+            y: cy,
+            delta: -24
+        },
+        &ui
+    ));
+    assert!(app.surface_3d.zoom > z0);
+    assert!(app.handle_pointer(
+        lutara::Input::Wheel {
+            x: cx,
+            y: cy,
+            delta: 24
+        },
+        &ui
+    ));
+
+    // 3. Toggle pan mode via HUD and drag to pan
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "surface_hud", "pan_mode");
+    assert!(app.surface_3d.pan_mode);
+    app.set_measured_view(&mut ui, &mut text);
+    let (px0, py0) = (app.surface_3d.pan_x, app.surface_3d.pan_y);
+    app.handle_pointer(lutara::Input::PointerDown { x: cx, y: cy }, &ui);
+    assert!(app.handle_pointer(
+        lutara::Input::PointerMove {
+            x: cx + 24,
+            y: cy - 12
+        },
+        &ui
+    ));
+    app.handle_pointer(
+        lutara::Input::PointerUp {
+            x: cx + 24,
+            y: cy - 12,
+        },
+        &ui,
+    );
+    assert_eq!(app.surface_3d.pan_x, px0 + 24.0);
+    assert_eq!(app.surface_3d.pan_y, py0 - 12.0);
+
+    // 4. Camera popover opens and applies Top preset; Options popover toggles Wire + Ghost
+    click(&mut app, &mut ui, "surface_hud", "cam_menu");
+    assert_eq!(
+        app.surface_3d.popover,
+        Some(crate::surface3d::Surface3DPopover::Camera)
+    );
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "surface_cam_pop", "top");
+    assert_eq!(
+        app.surface_3d.preset,
+        Some(crate::surface3d::CameraPreset::Top)
+    );
+    assert_eq!(app.surface_3d.popover, None);
+
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "surface_hud", "opt_menu");
+    assert_eq!(
+        app.surface_3d.popover,
+        Some(crate::surface3d::Surface3DPopover::Layers)
+    );
+    app.set_measured_view(&mut ui, &mut text);
+    click(&mut app, &mut ui, "op_modes", "mode_wire");
+    assert_eq!(
+        app.surface_3d.render_mode,
+        crate::surface3d::SurfaceRenderMode::Wireframe
+    );
+    click(&mut app, &mut ui, "op_ov", "toggle_ghost");
+    assert!(app.surface_3d.show_ghost);
+    click(&mut app, &mut ui, "surface_zoom", "reset");
+    assert_eq!(
+        app.surface_3d.preset,
+        Some(crate::surface3d::CameraPreset::Iso)
+    );
+    assert_eq!(app.surface_3d.popover, None);
+
+    // 5. Click-without-drag picks a vertex near surface center
+    app.surface_3d.selected_cell = None;
+    app.set_measured_view(&mut ui, &mut text);
+    app.handle_pointer(lutara::Input::PointerDown { x: cx, y: cy }, &ui);
+    let picked = app.handle_pointer(lutara::Input::PointerUp { x: cx, y: cy }, &ui);
+    assert!(picked, "clicking near surface center should select a cell");
+    assert!(app.surface_3d.selected_cell.is_some());
+
+    // 6. Dragging split_3d_handle resizes split ratio
+    app.workspace_mode = crate::app::WorkspaceMode::Split3D;
+    app.set_measured_view(&mut ui, &mut text);
+    let handle_rect = ui
+        .semantics()
+        .find(|n| n.id.key() == "split_3d_handle")
+        .expect("split_3d_handle")
+        .bounds;
+    let [hl, ht, hr, hb] = handle_rect.edges();
+    let (hx, hy) = (hl + (hr - hl) / 2, ht + (hb - ht) / 2);
+    let r0 = app.split_3d_ratio;
+    app.handle_pointer(lutara::Input::PointerDown { x: hx, y: hy }, &ui);
+    assert!(app.handle_pointer(lutara::Input::PointerMove { x: hx + 80, y: hy }, &ui));
+    app.handle_pointer(lutara::Input::PointerUp { x: hx + 80, y: hy }, &ui);
+    assert!(app.split_3d_ratio > r0);
+
+    // 7. Wheel over binary_trace zooms waveform
+    app.workspace_mode = crate::app::WorkspaceMode::FullWaveform;
+    app.open_view(PilotTab::Waveform);
+    app.set_measured_view(&mut ui, &mut text);
+    let wrect = ui
+        .semantics()
+        .find(|n| n.id.key() == "binary_trace")
+        .expect("binary_trace")
+        .bounds;
+    let [wl, wt, wr, wb] = wrect.edges();
+    let z_w0 = app.waveform.zoom;
+    assert!(app.handle_pointer(
+        lutara::Input::Wheel {
+            x: wl + (wr - wl) / 2,
+            y: wt + (wb - wt) / 2,
+            delta: -24
+        },
+        &ui
+    ));
+    assert_eq!(app.waveform.zoom, z_w0 + 1);
+}

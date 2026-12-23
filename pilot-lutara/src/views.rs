@@ -44,18 +44,66 @@ pub fn content(app: &PilotApp, width: u16, height: u16) -> Column {
         PilotTab::Maps => match app.workspace_mode {
             WorkspaceMode::Full3D => crate::surface3d::view(app, inner_w, inner_h),
             WorkspaceMode::Split3D => {
-                let half_h = inner_h.saturating_sub(10) / 2;
-                Column::nested("split_3d_col")
-                    .spacing(0, 8)
-                    .column(crate::matrix::view(app, inner_w, half_h))
-                    .column(crate::surface3d::view(app, inner_w, half_h))
+                if inner_w >= 760 {
+                    let avail = inner_w.saturating_sub(6);
+                    let left_w = ((f32::from(avail) * app.split_3d_ratio).round() as u16)
+                        .clamp(280, avail.saturating_sub(260));
+                    let right_w = avail.saturating_sub(left_w);
+                    let handle = Custom::new("split_3d_handle", "Resize 2D and 3D split")
+                        .size(6, inner_h)
+                        .focusable(false)
+                        .cursor(lutara::CursorIcon::EwResize)
+                        .paint(move |ctx| {
+                            let [l, t, r, b] = ctx.bounds.edges();
+                            let cx = l + (r - l) / 2;
+                            ctx.scene.rect(Rect::new(cx, t + 12, 1, (b - t - 24).max(1)), ctx.clip, k.border);
+                            let grip = Rect::new(cx - 1, t + (b - t) / 2 - 14, 3, 28);
+                            ctx.scene.rounded_rect(grip, ctx.clip, 1, k.border_strong);
+                            Ok(())
+                        });
+                    Column::nested("split_3d_wrap").spacing(0, 0).row(
+                        Row::new("split_3d_row")
+                            .height(inner_h)
+                            .align(Align::Stretch)
+                            .spacing(0, 0)
+                            .column(crate::matrix::view(app, left_w, inner_h))
+                            .width(Width::Fixed(left_w))
+                            .custom(handle)
+                            .width(Width::Fixed(6))
+                            .column(crate::surface3d::view(app, right_w, inner_h))
+                            .width(Width::Fixed(right_w)),
+                    )
+                } else {
+                    let half_h = inner_h.saturating_sub(8) / 2;
+                    Column::nested("split_3d_col")
+                        .spacing(0, 8)
+                        .column(crate::matrix::view(app, inner_w, half_h))
+                        .column(crate::surface3d::view(app, inner_w, half_h))
+                }
             }
             WorkspaceMode::SplitWave => {
-                let half_h = inner_h.saturating_sub(10) / 2;
+                let avail = inner_h.saturating_sub(6);
+                let top_h = ((f32::from(avail) * app.split_wave_ratio).round() as u16)
+                    .clamp(160, avail.saturating_sub(140));
+                let bot_h = avail.saturating_sub(top_h);
+                let handle = Custom::new("split_wave_handle", "Resize 2D and waveform split")
+                    .size(inner_w, 6)
+                    .focusable(false)
+                    .cursor(lutara::CursorIcon::NsResize)
+                    .paint(move |ctx| {
+                        let [l, t, r, b] = ctx.bounds.edges();
+                        let cy = t + (b - t) / 2;
+                        ctx.scene.rect(Rect::new(l + 12, cy, (r - l - 24).max(1), 1), ctx.clip, k.border);
+                        let grip = Rect::new(l + (r - l) / 2 - 14, cy - 1, 28, 3);
+                        ctx.scene.rounded_rect(grip, ctx.clip, 1, k.border_strong);
+                        Ok(())
+                    });
                 Column::nested("split_wave_col")
-                    .spacing(0, 8)
-                    .column(crate::matrix::view(app, inner_w, half_h))
-                    .column(crate::waveform::view(app, inner_w, half_h))
+                    .height(inner_h)
+                    .spacing(0, 0)
+                    .column(crate::matrix::view(app, inner_w, top_h))
+                    .custom(handle)
+                    .column(crate::waveform::view(app, inner_w, bot_h))
             }
             _ => crate::matrix::view(app, inner_w, inner_h),
         },

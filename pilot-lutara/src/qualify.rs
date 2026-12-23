@@ -444,5 +444,20 @@ pub(crate) fn dump_review_suite_ppm(dir: &Path) -> io::Result<()> {
         2.0,
     )?;
 
+    // 9. Interactive 3D orbit + selected vertex readout pill & options popover
+    {
+        let mut a = base(true, 1280, 800);
+        a.workspace_mode = WorkspaceMode::Full3D;
+        a.surface_3d.orbit(110.0, 28.0);
+        a.surface_3d.zoom_by(1.12);
+        a.surface_3d.selected_cell = Some((4, 6));
+        capture(dir, "43-full-3d-orbit-selected.ppm", &a, &mut text, 1.0)?;
+
+        a.surface_3d.reset_camera();
+        a.surface_3d.popover = Some(crate::surface3d::Surface3DPopover::Layers);
+        a.surface_3d.show_ghost = true;
+        capture(dir, "44-full-3d-options-popover.ppm", &a, &mut text, 1.0)?;
+    }
+
     Ok(())
 }

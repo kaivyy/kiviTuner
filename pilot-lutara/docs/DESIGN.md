@@ -90,5 +90,8 @@ rail, explorer, workspace, and right dock. Active tab pills and selected
 Explorer items use `ButtonVariant::Ghost` with explicit high-contrast
 foreground tokens so both Carbon Dark and Lab Light maintain WCAG AA
 (`>= 4.5:1`) contrast verified in `src/tests.rs`. `assets/kivi-mark-16.rgba`
-(`1024 B`) supplies the `16x16` menubar brand mark. `src/icons.rs` caches `28`
-`24x24` SVG stroke icons via `OnceLock`.
+(`1024 B`) supplies the `16x16` menubar brand mark. `src/icons.rs` caches `40`
+`24x24` SVG stroke icons via `OnceLock`. Primary workspace views (`2D Table`,
+`Split 3D`, `Split Wave`, `Full 3D`, `Full Waveform`, `Memory Map`) share one
+framed `k.surface` card (`1px k.border`, `radius: 6`) with `#0A0D12` dark /
+`#F4F6F9`–`#F8FAFC` light studio canvas backdrops for 3D and waveform plots.

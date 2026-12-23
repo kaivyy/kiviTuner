@@ -526,3 +526,29 @@ impl ToolkitTab {
         Self::ALL.into_iter().find(|t| t.key() == key)
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DragTarget {
+    #[default]
+    None,
+    Surface3D {
+        start_x: i32,
+        start_y: i32,
+        last_x: i32,
+        last_y: i32,
+        moved: bool,
+    },
+    Split3D {
+        container_left: i32,
+        container_w: i32,
+    },
+    SplitWave {
+        container_top: i32,
+        container_h: i32,
+    },
+    WaveformPan {
+        last_x: i32,
+        start_offset: usize,
+        plot_w: i32,
+    },
+}

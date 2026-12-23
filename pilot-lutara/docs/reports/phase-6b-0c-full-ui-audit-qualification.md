@@ -138,3 +138,21 @@ Data mentah `bench-after-{1,2,3}.txt`:
   - Xvfb `--trace`: `1.0x` (`1280x800`) `render_us=3047`, `convert_us=3204`, `present_us=6`, `redraws=1` (`0` idle redraw); `1.25x` (`1600x1000`) `render_us=5324`, `convert_us=5112`, `present_us=6`, `redraws=1` (`0` idle redraw).
   - Suite visual: `42` PNG Lutara, `33` referensi React, `6` contact sheet (`sheet-05` memuat `41`/`42`, `sheet-06` 5 baris mencakup paritas React vs Lutara `How To Use`).
   - Paket ulasan: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`15.712.690 B`, SHA-256 `b3b8cb3c00ddcdde50dd6a653f23abf2aa56f62e07f7ddcc2b8013bcc75d6c01`, `83` berkas, `zipfile.testzip()` OK).
+
+
+## 9. Interaktivitas 3D Surface Penuh & Poles Workspace 2D, Split, Waveform, Scalar, Memory Map
+
+- **Engine 3D modular (`src/surface3d/{math,render,mod}.rs`) + pointer/wheel `run_cpu_windows` (`src/app/pointer.rs`):**
+  - Proyeksi Euler Yaw-then-Pitch identik dengan Tauri `src/lib/surface3d.ts`, normalisasi pita `1D -> 2xN`, pencahayaan relief Lambertian (`[0.72, 1.18]`), calibration cage adaptif kamera (lantai + dinding belakang + grid Z + label sumbu anti-tumpuk), CAD base skirt walls, dan Base ROM ghost wireframe opsional.
+  - Interaksi nyata tanpa idle redraw (`0` redraw saat hover biasa): drag orbit, mode pan bebas (`[hand]`), wheel zoom, klik-tanpa-drag untuk memilih titik vertex (jarum cyan + pil readout kiri atas), popover `Camera Angle` & `3D Surface Options` (`Mesh`/`Solid`/`Wire`, `Cage`/`Ghost`/`Scale`, 4 palet, `Z-Scale`), serta kapsul zoom/reset kanan bawah.
+- **Poles seluruh view workspace utama:**
+  - Viewbar (`src/shell/chrome.rs`): tray pil `k.bg` cekung dengan ikon di 6 mode + `Separator` bawah `1px` + `Pop Out` (disabled) & `Toolkit`; pemisah vertikal `1px` bersih untuk tab split pane.
+  - `Split 3D` (berdampingan horizontal dengan `split_3d_handle` yang bisa digeser, fallback vertikal di `<760px`) dan `Split Wave` (vertikal dengan `split_wave_handle`).
+  - `2D Table` (`src/matrix.rs`) dalam satu bingkai `Card` utuh dengan `DataGrid` tanpa border ganda; `Scalar/Flag` diekstrak ke `src/scalar.rs` (badge `Read-Only`, `RAW HEX` cyan, ikon `rotate_ccw`).
+  - `Waveform` (`src/waveform.rs`) dalam satu bingkai `Card` dengan `Pitch - 16 +`, mode `[Select|Pan]` (drag pan + wheel zoom), dan 5 tombol ikon kotak simetris; `Memory Map` (`src/memory_map.rs`) memakai `Custom::graphic` swatch `8x8`, tombol `Re-analyze` (disabled), serta ikon pada tombol `Hex`/`Wave`.
+- **Verifikasi terbaru (`43` berkas `.rs` `< 1.000` LOC, terbesar `fixture.rs` `967` LOC, `40` ikon):**
+  - `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`: PASS (`18/18` pilot incl. tes orbit/pan/wheel/pick 3D + resize `Split 3D` + wheel waveform, `54/54` domain, `0` peringatan Clippy/`fmt`).
+  - Biner stripped: `8.080.696 B`.
+  - Median 3 run `--headless-bench`: `pilot_first_frame_us=13.828 us`, `inc_tab_us=5.888 us`, `VmRSS=15.160 KiB`, `VmHWM=16.560 KiB`, `Pss=12.981 KiB`.
+  - Xvfb `--trace`: `1.0x` `render_us=3604`, `convert_us=3398`, `present_us=9`, `redraws=1`; `1.25x` `render_us=5209`, `convert_us=5204`, `present_us=7`, `redraws=1` (`0` idle redraw).
+  - Paket ulasan: `kiviTuner-Lutara-Phase6B0C-Full-UI-Review.zip` (`16.540.342 B`, SHA-256 `8c79674adbe158c82c042fd48fa81f96ca88bd5f4b5436410cde6f32899a0f91`, `85` berkas, `zipfile.testzip()` OK).

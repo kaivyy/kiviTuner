@@ -16,6 +16,8 @@ pub struct Waveform {
     pub zoom: u8,
     pub wide: bool,
     pub big_endian: bool,
+    pub pitch: u8,
+    pub pan_mode: bool,
 }
 
 impl Default for Waveform {
@@ -25,6 +27,8 @@ impl Default for Waveform {
             zoom: 4,
             wide: false,
             big_endian: true,
+            pitch: 16,
+            pan_mode: false,
         }
     }
 }
@@ -54,6 +58,10 @@ impl Waveform {
             "endian" => self.big_endian = !self.big_endian,
             "end_le" => self.big_endian = false,
             "end_be" => self.big_endian = true,
+            "pitch_dec" => self.pitch = self.pitch.saturating_sub(4).max(4),
+            "pitch_inc" => self.pitch = (self.pitch + 4).min(64),
+            "mode_select" => self.pan_mode = false,
+            "mode_pan" => self.pan_mode = true,
             _ => return false,
         }
         self.offset = self.range(length).start;
@@ -237,39 +245,83 @@ pub fn rom_layout_card(
         })
 }
 
+fn wave_icon_btn(
+    key: &'static str,
+    label: &'static str,
+    icon_src: lutara::IconSource,
+    active: bool,
+    disabled: bool,
+    k: crate::theme::KiviTokens,
+) -> Button {
+    Button::themed(key, "")
+        .accessible_name(label)
+        .icon_source(icon_src)
+        .variant(ButtonVariant::Ghost)
+        .size(ButtonSize::Compact)
+        .disabled(disabled)
+        .style(lutara::ButtonStyle {
+            fill: Some(if active { k.accent } else { k.bg }),
+            foreground: Some(if active {
+                k.accent_fg
+            } else if disabled {
+                k.muted
+            } else {
+                k.secondary
+            }),
+            hover_fill: Some(if active { k.accent } else { k.elevated }),
+            hover_foreground: Some(if active { k.accent_fg } else { k.ink }),
+            disabled_fill: Some(k.bg),
+            disabled_foreground: Some(k.muted),
+            border: Some(if active { k.accent } else { k.border }),
+            border_width: Some(1),
+            radius: Some(5),
+            padding: Some((5, 5)),
+            ..lutara::ButtonStyle::default()
+        })
+}
+
 pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let k = app.tokens();
     let range = app.waveform.range(app.fixture.original.len());
     let wide = app.waveform.wide;
     let be = app.waveform.big_endian;
+    let compact = height < 420;
+    let inner_w = width.saturating_sub(2).max(200);
+
+    let title = if compact {
+        format!("ROM Waveform Profile (Pitch: {})", app.waveform.pitch)
+    } else {
+        "2D Binary ROM Waveform Explorer".to_owned()
+    };
 
     let hdr = Row::new("wave_hdr")
+        .height(34)
         .align(Align::Center)
         .spacing(0, 6)
-        .icon(Icon::from_source("wave_ico", "Waveform", icons::activity_wave(15)).color(k.accent))
-        .width(Width::Fixed(18))
-        .label(
-            Label::themed("wave_title", "2D Binary ROM Waveform Explorer")
-                .text_style(sans_bold(13, k.ink)),
-        )
+        .label(Label::themed("w_hl", ""))
+        .width(Width::Fixed(8))
+        .icon(Icon::from_source("wave_ico", "Waveform", icons::activity_wave(14)).color(k.accent))
+        .width(Width::Fixed(16))
+        .label(Label::themed("wave_title", title).text_style(sans_bold(12, k.ink)))
         .width(Width::Content)
         .label(Label::themed("wave_hsp", ""))
         .width(Width::flex(1))
         .label(
             Label::themed(
                 "wave_meta",
-                format!(
-                    "Overlay: green mapped tables · red diffs · {} bytes",
-                    range.len()
-                ),
+                format!("Green mapped · Red diffs · {} B", range.len()),
             )
             .text_style(sans(10, k.muted)),
         )
-        .width(Width::Content);
+        .width(Width::Content)
+        .label(Label::themed("w_hr", ""))
+        .width(Width::Fixed(8));
 
-    let tools = Row::toolbar("wave_tools", "Waveform navigation")
+    let mut tools = Row::toolbar("wave_tools", "Waveform navigation")
         .align(Align::Center)
-        .spacing(0, 4)
+        .spacing(0, 3)
+        .label(Label::themed("wt_pl", ""))
+        .width(Width::Fixed(8))
         .button(segmented_btn("bit_8", "8-Bit", !wide, false, k))
         .width(Width::Content)
         .button(segmented_btn("bit_16", "16-Bit", wide, false, k))
@@ -277,9 +329,54 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .button(segmented_btn("end_le", "LE", !be, false, k))
         .width(Width::Content)
         .button(segmented_btn("end_be", "BE", be, false, k))
-        .width(Width::Content)
+        .width(Width::Content);
+    if inner_w >= 620 {
+        tools = tools
+            .label(Label::themed("wt_p_lbl", "Pitch").text_style(sans(10, k.muted)))
+            .width(Width::Content)
+            .button(action_btn(
+                "pitch_dec",
+                "-",
+                false,
+                app.waveform.pitch <= 4,
+                k,
+            ))
+            .width(Width::Fixed(24))
+            .label(
+                Label::themed("wt_p_val", format!("{}", app.waveform.pitch))
+                    .text_style(mono(10, k.accent)),
+            )
+            .width(Width::Fixed(22))
+            .button(action_btn(
+                "pitch_inc",
+                "+",
+                false,
+                app.waveform.pitch >= 64,
+                k,
+            ))
+            .width(Width::Fixed(24));
+    }
+    tools = tools
         .label(Label::themed("wt_sp", ""))
         .width(Width::flex(1))
+        .button(wave_icon_btn(
+            "mode_select",
+            "Select mode",
+            icons::mouse_pointer(12),
+            !app.waveform.pan_mode,
+            false,
+            k,
+        ))
+        .width(Width::Fixed(26))
+        .button(wave_icon_btn(
+            "mode_pan",
+            "Pan mode",
+            icons::hand(12),
+            app.waveform.pan_mode,
+            false,
+            k,
+        ))
+        .width(Width::Fixed(26))
         .button(action_btn("back", "Prev", false, range.start == 0, k))
         .width(Width::Content)
         .button(action_btn(
@@ -290,41 +387,56 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             k,
         ))
         .width(Width::Content)
-        .button(action_btn(
+        .button(wave_icon_btn(
             "zoom_in",
-            "Zoom +",
+            "Zoom in",
+            icons::zoom_in(12),
             false,
             app.waveform.zoom == 5,
             k,
         ))
-        .width(Width::Content)
-        .button(action_btn(
+        .width(Width::Fixed(26))
+        .button(wave_icon_btn(
             "zoom_out",
-            "Zoom -",
+            "Zoom out",
+            icons::zoom_out(12),
             false,
             app.waveform.zoom == 0,
             k,
         ))
-        .width(Width::Content)
-        .button(action_btn("fit", "Fit", false, false, k))
-        .width(Width::Content);
+        .width(Width::Fixed(26))
+        .button(wave_icon_btn(
+            "fit",
+            "Fit full ROM",
+            icons::maximize_2(12),
+            false,
+            false,
+            k,
+        ))
+        .width(Width::Fixed(26))
+        .label(Label::themed("wt_pr", ""))
+        .width(Width::Fixed(8));
 
     let source = app.fixture.clone();
     let samples = range.clone();
     let show_defs = app.document.has_defs();
-    let plot_h = height.saturating_sub(116).max(96);
+    let layout_h = 48u16;
+    let plot_h = height.saturating_sub(35 + 34 + layout_h + 14).max(76);
     let plot = Custom::graphic(
         "binary_trace",
         "ROM waveform polyline and min/max envelope",
-        width,
+        inner_w,
         plot_h,
     )
     .value(format!("{} bytes", range.len()))
     .paint(move |ctx| {
         let [l, t, r, b] = ctx.bounds.edges();
-        ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 6, k.surface);
-        ctx.scene
-            .rounded_border(ctx.bounds, ctx.clip, 6, 1, k.border);
+        let trace_bg = if k.dark {
+            Color::rgb(10, 13, 18)
+        } else {
+            Color::rgb(248, 250, 252)
+        };
+        ctx.scene.rect(ctx.bounds, ctx.clip, trace_bg);
 
         let left = l + 52;
         let right = r - 12;
@@ -452,20 +564,45 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         Ok(())
     });
 
-    Column::nested("waveform")
-        .spacing(0, 5)
-        .row(hdr)
-        .row(tools)
-        .custom(rom_layout_card(
-            app.fixture.clone(),
-            range.start,
-            range.end,
-            show_defs,
-            false,
-            width,
-            app.dark_mode,
-        ))
-        .custom(plot)
+    let framed = Card::new(
+        "ROM Waveform",
+        Column::nested("wave_card_in")
+            .spacing(0, 0)
+            .row(hdr)
+            .separator(Separator::new("wv_sep_1"))
+            .row(tools)
+            .row(
+                Row::new("wv_lay_pad")
+                    .spacing(0, 0)
+                    .label(Label::themed("wv_ll", ""))
+                    .width(Width::Fixed(8))
+                    .custom(rom_layout_card(
+                        app.fixture.clone(),
+                        range.start,
+                        range.end,
+                        show_defs,
+                        false,
+                        inner_w.saturating_sub(16),
+                        app.dark_mode,
+                    ))
+                    .width(Width::flex(1))
+                    .label(Label::themed("wv_lr", ""))
+                    .width(Width::Fixed(8)),
+            )
+            .separator(Separator::new("wv_sep_2"))
+            .custom(plot),
+    )
+    .style(CardStyle {
+        fill: Some(k.surface),
+        border: Some(k.border),
+        border_width: Some(1),
+        radius: Some(6),
+        padding: Some(0),
+        elevation: Some(0),
+        ..CardStyle::default()
+    });
+
+    Column::nested("waveform").spacing(0, 0).card(framed)
 }
 
 #[cfg(test)]

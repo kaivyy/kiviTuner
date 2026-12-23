@@ -315,42 +315,117 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "surface_hud" => match key {
-                "iso" => {
-                    self.camera_preset = CameraPreset::Iso;
-                    true
+            "surface_hud" | "surface_cam_pop" | "surface_opt_pop" | "op_modes" | "op_ov"
+            | "op_pal1" | "op_pal2" | "op_z" | "surface_zoom" => {
+                use crate::surface3d::{CameraPreset, Surface3DPopover};
+                use crate::theme::HeatmapPalette;
+                match key {
+                    "pan_mode" => {
+                        self.surface_3d.pan_mode = !self.surface_3d.pan_mode;
+                        true
+                    }
+                    "cam_menu" => {
+                        self.surface_3d.popover =
+                            if self.surface_3d.popover == Some(Surface3DPopover::Camera) {
+                                None
+                            } else {
+                                Some(Surface3DPopover::Camera)
+                            };
+                        true
+                    }
+                    "opt_menu" => {
+                        self.surface_3d.popover =
+                            if self.surface_3d.popover == Some(Surface3DPopover::Layers) {
+                                None
+                            } else {
+                                Some(Surface3DPopover::Layers)
+                            };
+                        true
+                    }
+                    "iso" => {
+                        self.surface_3d.apply_preset(CameraPreset::Iso);
+                        self.surface_3d.popover = None;
+                        true
+                    }
+                    "top" => {
+                        self.surface_3d.apply_preset(CameraPreset::Top);
+                        self.surface_3d.popover = None;
+                        true
+                    }
+                    "front" => {
+                        self.surface_3d.apply_preset(CameraPreset::Front);
+                        self.surface_3d.popover = None;
+                        true
+                    }
+                    "side" => {
+                        self.surface_3d.apply_preset(CameraPreset::Side);
+                        self.surface_3d.popover = None;
+                        true
+                    }
+                    "mode_shaded" => {
+                        self.surface_3d.render_mode = SurfaceRenderMode::Shaded;
+                        true
+                    }
+                    "mode_smooth" => {
+                        self.surface_3d.render_mode = SurfaceRenderMode::Smooth;
+                        true
+                    }
+                    "mode_wire" => {
+                        self.surface_3d.render_mode = SurfaceRenderMode::Wireframe;
+                        true
+                    }
+                    "toggle_cage" => {
+                        self.surface_3d.show_cage = !self.surface_3d.show_cage;
+                        true
+                    }
+                    "toggle_ghost" => {
+                        self.surface_3d.show_ghost = !self.surface_3d.show_ghost;
+                        true
+                    }
+                    "toggle_scale" => {
+                        self.surface_3d.show_color_scale = !self.surface_3d.show_color_scale;
+                        true
+                    }
+                    "pal_classic" => {
+                        self.palette = HeatmapPalette::Classic;
+                        true
+                    }
+                    "pal_thermal" => {
+                        self.palette = HeatmapPalette::Thermal;
+                        true
+                    }
+                    "pal_spectrum" => {
+                        self.palette = HeatmapPalette::Spectrum;
+                        true
+                    }
+                    "pal_mono" => {
+                        self.palette = HeatmapPalette::Monochrome;
+                        true
+                    }
+                    "z_dec" => {
+                        self.surface_3d.adjust_elevation(-0.2);
+                        true
+                    }
+                    "z_inc" => {
+                        self.surface_3d.adjust_elevation(0.2);
+                        true
+                    }
+                    "zoom_in" => {
+                        self.surface_3d.zoom_by(1.15);
+                        true
+                    }
+                    "zoom_out" => {
+                        self.surface_3d.zoom_by(0.85);
+                        true
+                    }
+                    "reset" => {
+                        self.surface_3d.reset_camera();
+                        self.surface_3d.popover = None;
+                        true
+                    }
+                    _ => false,
                 }
-                "top" => {
-                    self.camera_preset = CameraPreset::Top;
-                    true
-                }
-                "front" => {
-                    self.camera_preset = CameraPreset::Front;
-                    true
-                }
-                "side" => {
-                    self.camera_preset = CameraPreset::Side;
-                    true
-                }
-                "wire" => {
-                    self.surface_wireframe = !self.surface_wireframe;
-                    true
-                }
-                "zoom_in" => {
-                    self.surface_zoom = (self.surface_zoom + 1).min(4);
-                    true
-                }
-                "zoom_out" => {
-                    self.surface_zoom = (self.surface_zoom - 1).max(-2);
-                    true
-                }
-                "reset" => {
-                    self.camera_preset = CameraPreset::Iso;
-                    self.surface_zoom = 0;
-                    true
-                }
-                _ => false,
-            },
+            }
             "hex_display" | "hex_nav" => {
                 let old_offset = self.hex_tools.address;
                 if self.hex_tools.navigate(key, &self.fixture.original) {

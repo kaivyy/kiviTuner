@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::PathBuf;
 
-use lutara::{run_responsive_cpu_window, TextEngine, Ui};
+use lutara::{run_cpu_windows, CpuWindow, TextEngine, Ui};
 
 mod app;
 mod fixture;
@@ -16,6 +16,7 @@ mod memory_map;
 mod modals;
 mod panels;
 mod qualify;
+mod scalar;
 mod shell;
 mod surface3d;
 mod theme;
@@ -74,27 +75,39 @@ fn main() -> io::Result<()> {
     app.borrow()
         .set_measured_view(&mut ui, &mut text.borrow_mut());
 
-    run_responsive_cpu_window(
-        "kiviTuner",
-        [WINDOW_WIDTH, WINDOW_HEIGHT],
-        ui,
-        |id, ui| {
-            let mut a = app.borrow_mut();
-            let handled = a.activate(id, ui);
-            if handled {
-                a.set_measured_view(ui, &mut text.borrow_mut());
-            }
-        },
-        |bounds, ui| {
-            let mut a = app.borrow_mut();
-            a.resize(bounds, ui);
-            a.set_measured_view(ui, &mut text.borrow_mut());
-        },
-        |ui| {
-            let app = app.borrow();
-            render_scene(ui, &mut text.borrow_mut(), app.active_theme(), app.bounds)
-        },
-        args.iter().any(|arg| arg == "--trace"),
+    let mut resize_cb = |bounds: lutara::Rect, ui: &mut Ui| {
+        let mut a = app.borrow_mut();
+        a.resize(bounds, ui);
+        a.set_measured_view(ui, &mut text.borrow_mut());
+    };
+    let mut pointer_cb = |input: lutara::Input<'_>, ui: &mut Ui| {
+        if app.borrow_mut().handle_pointer(input, ui) {
+            app.borrow().set_measured_view(ui, &mut text.borrow_mut());
+        }
+    };
+    let trace = args.iter().any(|arg| arg == "--trace");
+    run_cpu_windows(
+        vec![CpuWindow {
+            id: 1,
+            title: "kiviTuner",
+            size: [WINDOW_WIDTH, WINDOW_HEIGHT],
+            ui,
+            open: true,
+            resize: &mut resize_cb,
+            activate: Box::new(|id, ui| {
+                let mut a = app.borrow_mut();
+                if a.activate(id, ui) {
+                    a.set_measured_view(ui, &mut text.borrow_mut());
+                }
+                None
+            }),
+            pointer: Some(&mut pointer_cb),
+            paint: Box::new(|ui| {
+                let a = app.borrow();
+                render_scene(ui, &mut text.borrow_mut(), a.active_theme(), a.bounds)
+            }),
+        }],
+        trace,
     )
 }
 

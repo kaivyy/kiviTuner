@@ -10,10 +10,7 @@ use std::sync::Arc;
 use crate::app::{DisplayMode, PilotApp};
 use crate::fixture::{CalibEntry, PilotFixture};
 use crate::icons;
-use crate::theme::{
-    action_btn, badge_chip, bordered_card, mono, mono_bold, sans, sans_bold, HeatmapPalette,
-    KiviTokens,
-};
+use crate::theme::{action_btn, badge_chip, mono, sans, sans_bold, HeatmapPalette, KiviTokens};
 
 pub struct Matrix {
     fixture: Arc<PilotFixture>,
@@ -227,7 +224,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     }
     let def = &app.fixture.defs[app.selected_map];
     if matches!(def.kind, MapKind::Constant | MapKind::Flag) && !app.force_scalar_grid {
-        return scalar_flag_view(app, width, height);
+        return crate::scalar::view(app, width, height);
     }
     let is_1d = def.rows == 1 && def.cols > 1;
     let mut source = Matrix::new(
@@ -238,10 +235,11 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         app.display_mode,
         app.matrix_compare,
     );
-    let compact_cols = width < 680;
-    source.axis_width = if compact_cols { 66 } else { 78 };
+    let compact_cols = width < 640;
+    source.axis_width = if compact_cols { 68 } else { 78 };
+    let inner_w = width.saturating_sub(2).max(200);
     source.cell_width =
-        ((width.saturating_sub(source.axis_width + 16)) / def.cols.max(1) as u16).clamp(48, 78);
+        ((inner_w.saturating_sub(source.axis_width + 16)) / def.cols.max(1) as u16).clamp(44, 78);
     let (min_v, avg_v, max_v) = source.stats();
     let unit = if matches!(app.display_mode, DisplayMode::RawDec | DisplayMode::RawHex) {
         "raw"
@@ -253,22 +251,22 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
 
     let show_curve = is_1d || app.show_slice_chart;
     let curve_h = if show_curve { 154u16 } else { 0 };
-    let chrome_reserve = 148u16 + curve_h;
+    let chrome_reserve = 152u16 + curve_h;
     let natural_grid_h = (def.rows * 26 + 30) as u16;
     let grid_h = if app.matrix_detail {
-        height.saturating_sub(chrome_reserve).max(160)
+        height.saturating_sub(chrome_reserve).max(150)
     } else {
         height
             .saturating_sub(chrome_reserve)
-            .max(100)
+            .max(110)
             .min(natural_grid_h)
     };
 
     let grid_style = GridStyle {
         surface: SurfaceStyle::new()
             .fill(k.surface)
-            .border(k.border)
-            .radius(6),
+            .border(k.surface)
+            .radius(0),
         header_fill: Some(k.surface),
         header_text: Some(k.secondary),
         row_header_fill: Some(k.surface),
@@ -306,49 +304,44 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .selection(state.focused_cell, state.selection.clone());
     }
 
-    // Row 1: compact TOOLS strip matching React HeatmapAnalysisBar (borderless surface step)
-    let tools_bar = Card::new(
-        "Table tools",
-        Column::nested("matrix_analysis_inner").row(
-            Row::new("matrix_analysis_row")
-                .align(Align::Center)
-                .spacing(0, 6)
-                .label(Label::themed("tools_lbl", "TOOLS").text_style(sans_bold(10, k.muted)))
-                .width(Width::Content)
-                .button(
-                    action_btn("checksum_tool", "Checksum", false, false, k)
-                        .icon_source(icons::shield_check(12)),
+    // Row 1: compact TOOLS strip matching React HeatmapAnalysisBar
+    let mut analysis_row = Row::new("matrix_analysis_row")
+        .align(Align::Center)
+        .spacing(0, 5)
+        .label(Label::themed("tools_lbl", "TOOLS").text_style(sans_bold(10, k.muted)))
+        .width(Width::Content)
+        .button(
+            action_btn("checksum_tool", "Checksum", false, false, k)
+                .icon_source(icons::shield_check(12)),
+        )
+        .width(Width::Content)
+        .button(action_btn("smooth_ro", "Smoothing", false, true, k))
+        .width(Width::Content)
+        .button(action_btn("interp_ro", "Interpolate", false, true, k))
+        .width(Width::Content)
+        .label(Label::themed("tools_spacer", ""))
+        .width(Width::flex(1));
+    if width >= 660 {
+        analysis_row = analysis_row
+            .label(
+                Label::themed(
+                    "ro_hint",
+                    if app.matrix_compare {
+                        "Amber: modified vs stock"
+                    } else {
+                        "Read-only · Phase 6B-1 unlocks editing"
+                    },
                 )
-                .width(Width::Content)
-                .button(action_btn("smooth_ro", "Smoothing", false, true, k))
-                .width(Width::Content)
-                .button(action_btn("interp_ro", "Interpolate", false, true, k))
-                .width(Width::Content)
-                .label(Label::themed("tools_spacer", ""))
-                .width(Width::flex(1))
-                .label(
-                    Label::themed(
-                        "ro_hint",
-                        if app.matrix_compare {
-                            "Amber: modified vs stock"
-                        } else {
-                            "Read-only · Phase 6B-1 unlocks editing"
-                        },
-                    )
-                    .text_style(sans(10, k.muted)),
-                )
-                .width(Width::Content),
-        ),
-    )
-    .style(CardStyle {
-        fill: Some(k.surface),
-        border: None,
-        border_width: Some(0),
-        radius: Some(6),
-        padding: Some(6),
-        elevation: Some(0),
-        ..CardStyle::default()
-    });
+                .text_style(sans(10, k.muted)),
+            )
+            .width(Width::Content);
+    }
+
+    let tools_bar = Row::new("tools_wrap")
+        .align(Align::Center)
+        .spacing(8, 0)
+        .row(analysis_row)
+        .width(Width::flex(1));
 
     // Row 2: Map Title, badges, unit, dims, Properties button
     let mut header_row = Row::new("map_header_row")
@@ -359,33 +352,37 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
                 .color(k.accent),
         )
         .width(Width::Fixed(18))
-        .label(Label::themed("map_name", &def.name).text_style(sans_bold(14, k.ink)))
+        .label(Label::themed("map_name", &def.name).text_style(sans_bold(13, k.ink)))
         .width(Width::Content)
         .card(badge_chip("ro_badge", "Read-Only", k.warn_tint, k.warn))
         .width(Width::Content);
-    if width >= 760 {
+    if width >= 720 {
         header_row = header_row
             .card(badge_chip("ver_badge", "Verified", k.ok_tint, k.ok))
             .width(Width::Content);
     }
     header_row = header_row
         .label(Label::themed("hdr_space", ""))
-        .width(Width::flex(1))
-        .card(badge_chip(
-            "unit_chip",
-            &def.scaling.unit,
-            k.bg,
-            k.secondary,
-        ))
-        .width(Width::Content)
-        .label(
-            Label::themed(
-                "map_dims",
-                format!("0x{:04X} · {} × {}", def.address, def.rows, def.cols),
+        .width(Width::flex(1));
+    if width >= 560 {
+        header_row = header_row
+            .card(badge_chip(
+                "unit_chip",
+                &def.scaling.unit,
+                k.bg,
+                k.secondary,
+            ))
+            .width(Width::Content)
+            .label(
+                Label::themed(
+                    "map_dims",
+                    format!("0x{:04X} · {}x{}", def.address, def.rows, def.cols),
+                )
+                .text_style(mono(10, k.muted)),
             )
-            .text_style(mono(11, k.muted)),
-        )
-        .width(Width::Content)
+            .width(Width::Content);
+    }
+    header_row = header_row
         .button(action_btn("properties", "Properties", false, false, k))
         .width(Width::Content);
 
@@ -393,7 +390,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
     let mut toolbar = Row::toolbar("matrix_tools", "Calibration display")
         .align(Align::Center)
         .spacing(0, 4);
-    if width >= 880 {
+    if width >= 820 {
         toolbar = toolbar
             .button(action_btn("inc_ro", "+0.25", false, true, k))
             .width(Width::Content)
@@ -402,6 +399,12 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .button(action_btn("bilinear_ro", "Bilinear", false, true, k))
             .width(Width::Content)
             .button(action_btn("smooth3_ro", "Smooth 3x3", false, true, k))
+            .width(Width::Content);
+    } else if width >= 520 {
+        toolbar = toolbar
+            .button(action_btn("inc_ro", "+0.25", false, true, k))
+            .width(Width::Content)
+            .button(action_btn("dec_ro", "-0.25", false, true, k))
             .width(Width::Content);
     }
     toolbar = toolbar
@@ -428,32 +431,35 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             false,
             k,
         ))
-        .width(Width::Content)
-        .button(action_btn(
-            "slice",
-            if show_curve { "Curve On" } else { "Curve" },
-            show_curve,
-            false,
-            k,
-        ))
-        .width(Width::Content)
-        .button(action_btn(
-            "detail",
-            if app.matrix_detail { "Matrix" } else { "Cells" },
-            app.matrix_detail,
-            false,
-            k,
-        ))
         .width(Width::Content);
+    if width >= 580 {
+        toolbar = toolbar
+            .button(action_btn(
+                "slice",
+                if show_curve { "Curve On" } else { "Curve" },
+                show_curve,
+                false,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "detail",
+                if app.matrix_detail { "Matrix" } else { "Cells" },
+                app.matrix_detail,
+                false,
+                k,
+            ))
+            .width(Width::Content);
+    }
 
     // Footer bar: selection stats + shortcut keycaps
     let mut footer_row = Row::new("matrix_footer_row")
         .align(Align::Center)
-        .spacing(0, 8)
+        .spacing(0, 6)
         .label(
             Label::themed(
                 "matrix_stats",
-                format!("Min: {min_v:.2} {unit}   Avg: {avg_v:.2} {unit}   Max: {max_v:.2} {unit}"),
+                format!("Min: {min_v:.2} {unit}  Avg: {avg_v:.2} {unit}  Max: {max_v:.2} {unit}"),
             )
             .text_style(mono(10, k.secondary)),
         )
@@ -475,24 +481,58 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         }
     }
 
-    let mut out = Column::nested("map_table")
-        .spacing(0, 6)
-        .card(tools_bar)
+    let padded_hdr = Row::new("hdr_pad")
+        .align(Align::Center)
+        .spacing(10, 0)
         .row(header_row)
-        .row(toolbar);
+        .width(Width::flex(1));
+    let padded_tb = Row::new("tb_pad")
+        .align(Align::Center)
+        .spacing(10, 0)
+        .row(toolbar)
+        .width(Width::flex(1));
+    let padded_ft = Row::new("ft_pad")
+        .align(Align::Center)
+        .spacing(10, 0)
+        .row(footer_row)
+        .width(Width::flex(1));
+
+    let mut inner = Column::nested("map_card_inner")
+        .spacing(0, 0)
+        .row(tools_bar)
+        .separator(Separator::new("mx_sep_tools"))
+        .row(padded_hdr)
+        .row(padded_tb);
 
     if show_curve {
-        out = out.custom(curve_profile_chart(app, width, curve_h.saturating_sub(6)));
+        inner = inner.row(
+            Row::new("curve_pad")
+                .spacing(8, 0)
+                .custom(curve_profile_chart(
+                    app,
+                    inner_w.saturating_sub(16),
+                    curve_h.saturating_sub(6),
+                ))
+                .width(Width::flex(1)),
+        );
     }
 
-    out.data_grid(grid).card(bordered_card(
-        "Table statistics",
-        Column::nested("matrix_footer_col").row(footer_row),
-        k.surface,
-        k.border_subtle,
-        6,
-        5,
-    ))
+    inner = inner
+        .data_grid(grid)
+        .separator(Separator::new("mx_sep_foot"))
+        .row(padded_ft);
+
+    let framed = Card::new("Calibration table", inner).style(CardStyle {
+        fill: Some(k.surface),
+        border: Some(k.border),
+        border_width: Some(1),
+        radius: Some(6),
+        padding: Some(0),
+        elevation: Some(0),
+        ..CardStyle::default()
+    });
+
+    Column::nested("map_table").spacing(0, 0).card(framed)
 }
 
 fn kbd_chip(key: &'static str, label: &'static str, k: KiviTokens) -> lutara::Custom {
@@ -651,242 +691,6 @@ fn curve_profile_chart(app: &PilotApp, width: u16, height: u16) -> lutara::Custo
         )?;
         Ok(())
     })
-}
-
-fn scalar_flag_view(app: &PilotApp, width: u16, _height: u16) -> Column {
-    let k = app.tokens();
-    let def = &app.fixture.defs[app.selected_map];
-    let raw = app
-        .fixture
-        .original
-        .read_value(def.address, def.dtype, def.endian)
-        .unwrap_or(0.0);
-    let raw_u16 = raw as u16;
-    let eng = evaluate_scaling(&def.scaling.equation, raw).unwrap_or(raw);
-    let is_flag = def.kind == MapKind::Flag;
-
-    let hdr = Row::new("scalar_hdr")
-        .align(Align::Center)
-        .spacing(0, 6)
-        .icon(Icon::from_source("sc_icon", "Scalar parameter", icons::sliders(16)).color(k.accent))
-        .width(Width::Fixed(20))
-        .label(Label::themed("sc_name", &def.name).text_style(sans_bold(14, k.ink)))
-        .width(Width::Content)
-        .card(badge_chip(
-            "sc_kind",
-            if is_flag {
-                "16-Bit Flag"
-            } else {
-                "1x1 Scalar Constant"
-            },
-            k.bg,
-            k.secondary,
-        ))
-        .width(Width::Content)
-        .card(badge_chip(
-            "sc_unit",
-            &def.scaling.unit,
-            k.accent_tint,
-            k.accent,
-        ))
-        .width(Width::Content)
-        .label(Label::themed("sc_space", ""))
-        .width(Width::flex(1))
-        .button(action_btn("sc_revert", "Revert Stock", false, true, k))
-        .width(Width::Content)
-        .button(action_btn("properties", "Properties", false, false, k))
-        .width(Width::Content)
-        .button(action_btn("grid_view", "Grid View", false, false, k))
-        .width(Width::Content);
-
-    let meta = Label::themed(
-        "sc_meta",
-        format!(
-            "Offset: 0x{:04X}   ·   Type: {:?} ({:?})   ·   Eq: {}   ·   Read-only fixture",
-            def.address, def.dtype, def.endian, def.scaling.equation
-        ),
-    )
-    .text_style(mono(11, k.muted));
-
-    let value_card = bordered_card(
-        "Calibrated value",
-        Column::nested("sc_val_col")
-            .spacing(12, 10)
-            .label(
-                Label::themed("sc_val_title", "CALIBRATED PARAMETER VALUE")
-                    .text_style(sans_bold(10, k.muted)),
-            )
-            .row(
-                Row::new("sc_stepper")
-                    .align(Align::Center)
-                    .spacing(0, 6)
-                    .button(action_btn("sc_minus", "-", false, true, k))
-                    .width(Width::Fixed(34))
-                    .card(bordered_card(
-                        "Scalar readout",
-                        Column::nested("sc_big_num").label(
-                            Label::themed("sc_readout", format!("{eng:.2}"))
-                                .text_style(mono_bold(20, k.ink)),
-                        ),
-                        k.bg,
-                        k.border,
-                        8,
-                        6,
-                    ))
-                    .width(Width::flex(1))
-                    .button(action_btn("sc_plus", "+", false, true, k))
-                    .width(Width::Fixed(34))
-                    .button(action_btn("sc_apply", "Apply", true, true, k))
-                    .width(Width::Fixed(72)),
-            )
-            .row(
-                Row::new("sc_raw_boxes")
-                    .spacing(0, 8)
-                    .card(raw_box("rb_hex", "RAW HEX", format!("0x{raw_u16:04X}"), k))
-                    .width(Width::flex(1))
-                    .card(raw_box("rb_dec", "RAW DEC", format!("{raw_u16}"), k))
-                    .width(Width::flex(1))
-                    .card(raw_box("rb_bin", "BINARY", format!("{raw_u16:016b}"), k))
-                    .width(Width::flex(2)),
-            )
-            .row(
-                Row::new("sc_stock_line")
-                    .label(
-                        Label::themed(
-                            "sc_stock",
-                            format!("Stock Baseline: {eng:.2} {}", def.scaling.unit),
-                        )
-                        .text_style(sans(11, k.secondary)),
-                    )
-                    .width(Width::flex(1))
-                    .label(
-                        Label::themed("sc_delta", "Delta: +0.00 (+0.0%)")
-                            .text_style(mono(11, k.muted)),
-                    )
-                    .width(Width::Content),
-            ),
-        k.surface,
-        k.border,
-        4,
-        8,
-    );
-
-    let mut bit_rows = Column::nested("bitmask_grid").spacing(0, 6);
-    let mut on_count = 0u8;
-    for row_idx in 0..4u8 {
-        let mut r = Row::new("bit_row")
-            .keyed(u64::from(row_idx) + 1)
-            .spacing(0, 6);
-        for col_idx in 0..4u8 {
-            let bit = 15 - (row_idx * 4 + col_idx);
-            let is_on = (raw_u16 & (1u16 << bit)) != 0;
-            if is_on {
-                on_count += 1;
-            }
-            let mask_hex = format!("0x{:04X}", 1u16 << bit);
-            r = r
-                .card(bordered_card(
-                    "bit",
-                    Column::nested("bit_cell").keyed(u64::from(bit) + 1).row(
-                        Row::new("bit_inner")
-                            .align(Align::Center)
-                            .column(
-                                Column::nested("bit_lbls")
-                                    .label(
-                                        Label::themed("bit_n", format!("Bit {bit}"))
-                                            .text_style(sans_bold(11, k.ink)),
-                                    )
-                                    .label(
-                                        Label::themed("bit_m", mask_hex)
-                                            .text_style(mono(9, k.muted)),
-                                    ),
-                            )
-                            .width(Width::flex(1))
-                            .card(badge_chip(
-                                "bit_state",
-                                if is_on { "ON" } else { "OFF" },
-                                if is_on { k.ok } else { k.elevated },
-                                if is_on {
-                                    if k.dark {
-                                        k.bg
-                                    } else {
-                                        Color::rgb(255, 255, 255)
-                                    }
-                                } else {
-                                    k.muted
-                                },
-                            ))
-                            .width(Width::Content),
-                    ),
-                    if is_on { k.ok_tint } else { k.bg },
-                    if is_on { k.ok.opacity(110) } else { k.border },
-                    6,
-                    5,
-                ))
-                .width(Width::flex(1));
-        }
-        bit_rows = bit_rows.row(r);
-    }
-
-    let bitmask_card = bordered_card(
-        "Bitmask switches",
-        Column::nested("bm_col")
-            .spacing(12, 8)
-            .row(
-                Row::new("bm_hdr")
-                    .align(Align::Center)
-                    .label(
-                        Label::themed("bm_title", "BITMASK SWITCHES (16-BIT)")
-                            .text_style(sans_bold(10, k.muted)),
-                    )
-                    .width(Width::flex(1))
-                    .card(badge_chip(
-                        "bm_cnt",
-                        &format!("{on_count}/16 ON"),
-                        k.bg,
-                        k.secondary,
-                    ))
-                    .width(Width::Content),
-            )
-            .column(bit_rows),
-        k.surface,
-        k.border,
-        4,
-        8,
-    );
-
-    let mut body = Column::nested("scalar_view")
-        .spacing(0, 8)
-        .row(hdr)
-        .label(meta);
-    if width >= 920 {
-        body = body.row(
-            Row::new("scalar_split")
-                .spacing(0, 10)
-                .align(Align::Stretch)
-                .card(value_card)
-                .width(Width::flex(1))
-                .card(bitmask_card)
-                .width(Width::flex(1)),
-        );
-    } else {
-        body = body.card(value_card).card(bitmask_card);
-    }
-    body
-}
-
-fn raw_box(key: &'static str, title: &'static str, value: String, k: KiviTokens) -> Card {
-    bordered_card(
-        title,
-        Column::nested(key)
-            .spacing(2, 2)
-            .label(Label::themed("rb_t", title).text_style(sans_bold(9, k.muted)))
-            .label(Label::themed("rb_v", value).text_style(mono(11, k.ink))),
-        k.bg,
-        k.border,
-        6,
-        5,
-    )
 }
 
 #[cfg(test)]
