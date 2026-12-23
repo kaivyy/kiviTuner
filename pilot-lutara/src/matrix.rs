@@ -543,7 +543,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .session
         .read_cell(app.selected_map, fr, fc)
         .unwrap_or((0.0, 0.0, 0.0, false));
-    let mut edit_row = Row::new("matrix_edit")
+    let edit_row = Row::new("matrix_edit")
         .align(Align::Center)
         .spacing(0, 5)
         .label(
@@ -568,19 +568,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .button(action_btn("cancel_cell", "Cancel", false, false, k))
         .width(Width::Content)
         .button(action_btn("revert_cell", "Orig", false, !cell_changed, k))
-        .width(Width::Content);
-    if let Some(fb) = &app.matrix_feedback {
-        let (bg, fg) = if fb.is_error {
-            (k.danger_tint, k.danger)
-        } else {
-            (k.ok_tint, k.ok)
-        };
-        let short_msg: String = fb.message.chars().take(42).collect();
-        edit_row = edit_row
-            .card(badge_chip("me_fb", &short_msg, bg, fg))
-            .width(Width::Content);
-    }
-    edit_row = edit_row
+        .width(Width::Content)
         .label(Label::themed("me_sp", ""))
         .width(Width::flex(1));
 
@@ -643,6 +631,22 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .row(padded_tb)
         .separator(Separator::new("mx_sep_ed"))
         .row(padded_ed);
+
+    if let Some(fb) = &app.matrix_feedback {
+        let (bg, fg) = if fb.is_error {
+            (k.danger_tint, k.danger)
+        } else {
+            (k.ok_tint, k.ok)
+        };
+        let fb_msg: String = fb.message.chars().take(104).collect();
+        inner = inner.row(
+            Row::new("me_fb_row")
+                .align(Align::Center)
+                .spacing(10, 2)
+                .card(badge_chip("me_fb", &fb_msg, bg, fg))
+                .width(Width::flex(1)),
+        );
+    }
 
     if show_curve {
         inner = inner.row(

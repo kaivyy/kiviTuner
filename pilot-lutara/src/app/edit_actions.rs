@@ -274,7 +274,7 @@ impl PilotApp {
         }
     }
 
-    pub(super) fn request_document_transition(&mut self, action: PendingDocumentAction) -> bool {
+    pub(crate) fn request_document_transition(&mut self, action: PendingDocumentAction) -> bool {
         if self.document.has_rom() && self.session.is_dirty() {
             self.pending_discard = Some(action);
             self.active_modal = Some(ModalKind::UnsavedChanges);
@@ -341,7 +341,7 @@ impl PilotApp {
         }
     }
 
-    pub(super) fn handle_edit_action(
+    pub(crate) fn handle_edit_action(
         &mut self,
         scope: &str,
         key: &str,

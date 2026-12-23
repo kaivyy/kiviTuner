@@ -187,6 +187,7 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         ModalKind::SmartOpen,
         ModalKind::ExportChecksum,
         ModalKind::SessionScope,
+        ModalKind::UnsavedChanges,
     ];
     let mut app = PilotApp::new();
     let mut ui = Ui::default();

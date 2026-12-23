@@ -93,7 +93,8 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                 .spacing(0, 4)
                 .label(Label::themed("l", "MAX DELTA (ABS)").text_style(sans_bold(9, k.muted)))
                 .label(
-                    Label::themed("v", format!("+-{max_delta}")).text_style(mono_bold(17, k.warn)),
+                    Label::themed("v", format!("{}", max_delta.abs()))
+                        .text_style(mono_bold(17, k.warn)),
                 ),
             k.bg,
             k.border,
@@ -192,10 +193,10 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         Label::themed(
                             "dr_b",
                             format!(
-                                "{} | {}B | max +-{} mean {:.1} | 0x{:02X}->0x{:02X}",
+                                "{} | {}B | max {} mean {:.1} | 0x{:02X}->0x{:02X}",
                                 cl.label,
                                 cl.changed_bytes,
-                                cl.max_delta,
+                                cl.max_delta.abs(),
                                 cl.mean_delta,
                                 cl.first_old,
                                 cl.first_new

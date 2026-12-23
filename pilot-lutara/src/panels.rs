@@ -245,11 +245,8 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .width(Width::flex(1)),
             )
             .label(
-                Label::themed(
-                    "ic_note",
-                    "Offline shadow check; ECU flashing & hardware writes are blocked.",
-                )
-                .text_style(sans(10, k.muted)),
+                Label::themed("ic_note", "Offline check; ECU writes blocked.")
+                    .text_style(sans(10, k.muted)),
             ),
         k.bg,
         k.border,

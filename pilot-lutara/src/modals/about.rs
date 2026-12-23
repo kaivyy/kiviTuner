@@ -327,15 +327,15 @@ pub(super) fn unsaved_changes(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
                         Label::themed(
                             "uc_msg",
                             format!(
-                                "Shadow memory contains {changed} modified byte(s) across {undo} undo step(s). Original stock ROM remains immutable."
+                                "{changed} modified byte(s) across {undo} undo step(s) in shadow RAM."
                             ),
                         )
                         .text_style(sans(11, k.ink)),
                     )
                     .label(
                         Label::themed(
-                            "uc_note",
-                            "Production disk save and ECU writes remain disabled in Phase 6B-1.",
+                            "uc_orig",
+                            "Original stock ROM remains immutable. Disk save and ECU writes are disabled.",
                         )
                         .text_style(sans(10, k.muted)),
                     ),

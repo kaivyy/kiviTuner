@@ -17,6 +17,7 @@ mod memory_map;
 mod modals;
 mod panels;
 mod qualify;
+mod qualify_edit;
 mod scalar;
 mod shell;
 mod surface3d;
@@ -67,6 +68,15 @@ fn main() -> io::Result<()> {
         })?;
         return qualify::dump_review_suite_ppm(std::path::Path::new(dir));
     }
+    if let Some(pos) = args.iter().position(|a| a == "--dump-editing-review") {
+        let dir = args.get(pos + 1).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--dump-editing-review requires a directory",
+            )
+        })?;
+        return qualify_edit::dump_editing_review_ppm(std::path::Path::new(dir));
+    }
 
     let mut pilot = PilotApp::new();
     pilot.document = app::Document::Empty;
@@ -74,5 +84,7 @@ fn main() -> io::Result<()> {
     windows::run_desktop_app(pilot, build_text_engine()?, trace)
 }
 
+#[cfg(test)]
+mod edit_tests;
 #[cfg(test)]
 mod tests;

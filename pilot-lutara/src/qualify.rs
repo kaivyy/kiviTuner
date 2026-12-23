@@ -21,7 +21,7 @@ pub(crate) fn fnv1a_64(bytes: &[u8]) -> u64 {
     h
 }
 
-fn read_proc_kib(path: &str, key: &str) -> Option<u64> {
+pub(super) fn read_proc_kib(path: &str, key: &str) -> Option<u64> {
     let content = fs::read_to_string(path).ok()?;
     for line in content.lines() {
         if let Some(rest) = line.strip_prefix(key) {
@@ -135,6 +135,7 @@ pub(crate) fn run_headless_bench() -> io::Result<()> {
         "pilot_summary integrity_ok=true inc_tab_us={} inc_tab_mode={:?} vm_rss_kib={:?} vm_hwm_kib={:?} pss_kib={:?}",
         inc_tab_us, inc.mode, vm_rss_kib, vm_hwm_kib, pss_kib
     );
+    crate::qualify_edit::run_editing_bench(bounds, &mut text, &mut surface)?;
     Ok(())
 }
 
@@ -153,7 +154,7 @@ pub(crate) fn activate_at(ui: &mut Ui, bounds: Rect) -> Option<lutara::ElementId
     ui.dispatch(lutara::Input::PointerUp { x, y })
 }
 
-fn capture(
+pub(super) fn capture(
     dir: &Path,
     name: &str,
     app: &PilotApp,
