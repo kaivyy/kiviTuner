@@ -1,6 +1,6 @@
 # kiviTuner Phase 6B-0C Visual & Geometry Specification
 
-Derived from live Chromium headless measurements of `/root/kiviTuner/dist` (`v0.1.16`) paired with `/root/kiviTuner/DESIGN.md` and `src/styles/globals.css`. Full raw DOM output resides in `docs/migration/phase-6b-0c-evidence/react-geometry.json`.
+Derived from live Chromium headless measurements of repository `dist/` (`v0.1.16`) paired with repository `DESIGN.md` and `src/styles/globals.css`. Full raw DOM output resides in `docs/migration/phase-6b-0c-evidence/react-geometry.json`.
 
 ## 1. Visual Dials & Identity
 

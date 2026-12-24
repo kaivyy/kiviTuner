@@ -10,7 +10,7 @@ Matched Linux Xvfb (`1280x800`, `1.0x`) comparison between the production **Taur
 - **Lutara `dev`:** `53291feeb91f8781ae4a94066466d5df8a42d2e0` (`main` / `v0.1.0-dev.6`: `cc7b01b6098dad8f437432ad83c913a2018fe020`)
 - **Lutara Web `main`:** `fb404de0ae131b47799abea098bd6bcfd13d87cb`
 - **Host:** Linux `7.0.2-6-pve` x86_64, Intel(R) Core(TM) i3-8100T CPU @ 3.10GHz (4 cores), `13 GiB` RAM, `rustc 1.100.1 (20ddd0171 2026-11-25)` (LLVM `23.1.5`), `webkit2gtk-4.1 2.54.0`, `gtk+-3.0 3.24.49`, `Chromium 155.0.8059.79`, `Node v26.13.1`, `npm 11.20.0`.
-- **Storage:** Start/end `270 GiB` used / `107 GiB` available (`72%`); peak during isolated Tauri release + Rollback Drill 2 was `275 GiB` used / `102 GiB` available (`73%`). All scratch build dirs (`/var/tmp/kivituner-tauri-qual-target`, `/var/tmp/kivituner-rollback-pilot-target`, `/tmp/phase6b4_*`) removed cleanly.
+- **Storage:** Start/end `270 GiB` used / `107 GiB` available (`72%`); peak during isolated Tauri release + Rollback Drill 2 was `275 GiB` used / `102 GiB` available (`73%`). All isolated scratch build directories were removed cleanly.
 
 ## 2. Binary, Asset & Dependency Footprint
 
@@ -60,7 +60,7 @@ Run under identical `xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session` wi
 
 ### 4.1 Chromium Headless Reference over Production React `dist/` (`n=1` valid load)
 
-Served from `/root/kiviTuner/dist` via local `python3 -m http.server` (`1280x800`, `--headless=new --disable-gpu`). Other attempts hit an `about:blank` navigation race and were excluded from metrics; this single verified load (`C3`) is reported strictly as a browser-engine reference, not WebKitGTK.
+Served from repository `dist/` via local `python3 -m http.server` (`1280x800`, `--headless=new --disable-gpu`). Other attempts hit an `about:blank` navigation race and were excluded from metrics; this single verified load (`C3`) is reported strictly as a browser-engine reference, not WebKitGTK.
 
 - **URL / title:** `http://127.0.0.1:40529/` / `kiviTuner | ECU Remap & Definition Suite` (`dom_nodes = 420`)
 - **Load timing:** `DOMContentLoaded = 2,004.6 ms`, `load = 2,004.8 ms`, `first-contentful-paint = 2,096 ms`
@@ -115,7 +115,7 @@ Served from `/root/kiviTuner/dist` via local `python3 -m http.server` (`1280x800
 | Drill 1 | Detached worktree at production `main` (`f255118`) | Verified `pilot-lutara/` absent, root `Cargo.toml` clean of `pilot-lutara`, domain tests `kivi-{checksum,core,defs,telemetry} --lib` offline (`12+18+20+4`) | **PASS (`54/54`)** |
 | Drill 2 | Detached worktree at pilot anchor (`3f1cf3c`, restored `=0.1.0-dev.6`) | Executed `scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6` in isolated scratch target (`7m 03s` release build, `20/20` pilot, `54/54` domain, `--headless-bench` `15,080 KiB` RSS / `12,673 KiB` PSS) | **PASS** |
 
-Both drills ran in `/var/tmp/kivituner-rollback-drill`, removed cleanly afterward (`git worktree list` shows only `/root/kiviTuner 0b2c865 [migration/lutara]`).
+Both drills ran in an isolated temporary detached worktree, removed cleanly afterward (`git worktree list` shows only the primary checkout at `0b2c865 [migration/lutara]`).
 
 ## 6. Go / No-Go Migration Readiness Matrix
 

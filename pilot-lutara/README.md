@@ -43,7 +43,7 @@ Adds authoritative document-owned offline calibration editing on synthetic data 
 - Interactive Matrix editing (`Eng`/`RawDec`/`RawHex`/`Delta`/`PctDelta`, `+0.25`/`-0.25`, `Bilinear`, `Smooth 3x3`, inline editor bar, full-width validation banner), Scalar & 16-bit Flag bitmask editing, and endian-safe editable `HexView`.
 - Live cross-view sync across Matrix, Scalar/Flag, Hex, Waveform, 3D Surface, Inspector, Explorer, ROM strip, Tab bar, Status bar, and BIN Diff (`Session Edits` vs `Donor Fixture`).
 - Atomic revert (`cell`/`range`/`map`/`all` + undo-of-revert) and `ModalKind::UnsavedChanges` guard (`Keep Editing` / `Revert & Continue` / `Discard & Continue`).
-- Generic Lutara `0.1.0-dev.6` dispatch fixes (`Ui::dispatch` return ID, `Key::{Undo, Redo}`, double-click grid edit) staged cleanly on isolated local branch `/root/lutara` `fix/phase6b1-grid-hex-dispatch` (`ccdb793`, unpushed).
+- Generic Lutara `0.1.0-dev.6` dispatch fixes (`Ui::dispatch` return ID, `Key::{Undo, Redo}`, double-click grid edit) staged cleanly on upstream `kaivyy/lutara` branch `fix/phase6b1-grid-hex-dispatch` (`ccdb793`, later integrated into `0.1.0-dev.7`).
 - Review captures: run `--dump-editing-review <new-dir>` to generate all `14` lossless editing scenes and `interaction-trace.txt`.
 
 ## Phase 6B-0C

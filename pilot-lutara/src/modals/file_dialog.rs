@@ -27,7 +27,7 @@ fn truncate_left(s: &str, max_chars: usize) -> String {
 pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let mut body = Column::nested("so_body").spacing(0, 7);
 
-    // 1. Native dropzone (uses published Lutara 0.1.0-dev.6 FileUpload::native_drop)
+    // 1. Native dropzone (uses published Lutara 0.1.0-dev.7 FileUpload::native_drop with hover highlight)
     body = body.column(
         FileUpload::new("drop_file", "Drop .bin, .xdf, or .json here")
             .hint("Accepted: .bin, .rom, .xdf, .json (max 64 MiB BIN / 32 MiB XDF)")

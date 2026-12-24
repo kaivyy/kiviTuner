@@ -511,7 +511,7 @@ fn deterministic_edit_sequence_and_safety_boundary_and_two_doc_isolation() {
 
     // Export restricted to temp_dir
     assert!(a
-        .export_synthetic_copy(&PathBuf::from("/root/forbidden-export.bin"))
+        .export_synthetic_copy(&PathBuf::from("/var/forbidden-export.bin"))
         .is_err());
     let temp_out = std::env::temp_dir().join("kivituner-phase6b1-synthetic-test.bin");
     let written = a.export_synthetic_copy(&temp_out).expect("temp export");

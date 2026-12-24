@@ -5,7 +5,7 @@ use std::sync::Arc;
 use kivi_defs::map_ops::CellSelection;
 #[cfg(test)]
 use lutara::Input;
-use lutara::{GridEvent, HexEvent, Role, Ui, WindowAction};
+use lutara::{GridEvent, HexEvent, Key, Role, TouchGesture, Ui, WindowAction};
 
 use super::{
     AutotuneFilter, DiffSourceMode, EditFeedback, GlossaryCategory, GuideMode, ModalKind,
@@ -182,6 +182,45 @@ impl PilotApp {
                         changed = true;
                     }
                     _ => {}
+                }
+            }
+        }
+
+        // Adopt Lutara 0.1.0-dev.7 focus-aware Undo/Redo shortcuts and pinch gestures.
+        while let Some(key) = ui.take_shortcut() {
+            if self.active_modal.is_some() {
+                continue;
+            }
+            match key {
+                Key::Undo => {
+                    let res = self.session.undo();
+                    self.apply_matrix_result(res);
+                    changed = true;
+                }
+                Key::Redo => {
+                    let res = self.session.redo();
+                    self.apply_matrix_result(res);
+                    changed = true;
+                }
+                _ => {}
+            }
+        }
+        while let Some(gesture) = ui.take_gesture() {
+            if self.active_modal.is_some() {
+                continue;
+            }
+            if let TouchGesture::Pinch { delta, .. } = gesture {
+                if self.workspace_mode == super::WorkspaceMode::Full3D
+                    || self.workspace_mode == super::WorkspaceMode::Split3D
+                {
+                    let factor = f64::from((1.0 + delta).clamp(0.7, 1.4));
+                    self.surface_3d.zoom_by(factor);
+                    changed = true;
+                } else if self.workspace_mode == super::WorkspaceMode::FullWaveform
+                    || self.workspace_mode == super::WorkspaceMode::SplitWave
+                {
+                    let cmd = if delta > 0.0 { "zoom_in" } else { "zoom_out" };
+                    changed |= self.waveform.change(cmd, self.session.shadow().len());
                 }
             }
         }
