@@ -6,7 +6,15 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 - **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap` 4 KiB CoW, `UndoHistory`, `LiveEmulator`, `compute_hashes`), `kivi-defs` (`MapDef`, `evaluate_scaling`, `invert_scaling_for_dtype_strict`, `apply_selection_edit`, `interpolate_matrix_region`, `gaussian_smooth_3x3`), `kivi-checksum` (`compute_crc32`, `sum_modulo_256`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
 - **Safety boundary:** Offline synthetic shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), and [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Phase 6B-4
+
+Matched Linux Xvfb (`1280x800`, `1.0x`) qualification comparing production Tauri v2 (`main` @ `f255118`, `webkit2gtk-4.1 2.54.0`) against `pilot-lutara` (`0b2c865`, published `crates.io` `=0.1.0-dev.6`). See [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md):
+
+- **Footprint:** stripped `9.19 MiB` vs `24.45 MiB` (`2.66x` smaller), `5` vs `169` `ldd` shared libs, `245` vs `512` Rust lock packages, `0` vs `200` npm packages.
+- **Runtime (`n=3` valid 3-process Tauri trials `T2..T4` vs `L1..L3`):** `Pss` **`18,087 KiB`** (`17.66 MiB`) vs `251,579 KiB` (`245.68 MiB`, **`13.91x` lower**), `Private_Dirty` `7,496` vs `91,924 KiB`, `map_ms` **`57.26 ms`** vs `324.57 ms` (**`5.67x` faster**), `1` proc / `1` thread vs `3` procs / `63` threads, `0.0%` idle CPU on both.
+- **Non-regression & rollback:** `npm test` `870/870`, `kivituner --lib` `77/77`, `pilot` `47/47`, domain `54/54`; Rollback Drill 1 (`f255118`) and Drill 2 (`3f1cf3c`) both PASS. Production Tauri stays active for ECU/flashing/hardware and unmigrated domains.
 
 ## Phase 6B-3
 
