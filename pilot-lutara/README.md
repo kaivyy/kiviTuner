@@ -1,12 +1,19 @@
 # kiviTuner: Lutara Phase 6A/6B Offline Editing Pilot (`pilot-lutara`)
 
-Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.6"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
+Isolated downstream UI integration pilot on branch `migration/lutara` using the **Lutara** Rust GUI framework (`kaivyy/lutara`, pinned to published **`crates.io` `lutara = "=0.1.0-dev.7"`** with minimal `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`).
 
-- **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `245` packages).
-- **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap` 4 KiB CoW, `UndoHistory`, `LiveEmulator`, `compute_hashes`), `kivi-defs` (`MapDef`, `evaluate_scaling`, `invert_scaling_for_dtype_strict`, `apply_selection_edit`, `interpolate_matrix_region`, `gaussian_smooth_3x3`), `kivi-checksum` (`compute_crc32`, `sum_modulo_256`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
-- **Safety boundary:** Offline synthetic shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
+- **Zero mutation of production `kiviTuner`:** Root `Cargo.toml` excludes `pilot-lutara`; root `Cargo.lock` and `.gitignore` stay completely untouched (`pilot-lutara/Cargo.lock` independently pins `257` packages).
+- **Direct Rust domain integration:** Links `kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`, `kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, and `kivi-physics` directly without JSON/Tauri IPC.
+- **Safety boundary:** Offline synthetic/file shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, opt-in shadow-only checksum repair, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Phase 6B-5
+
+Promotes `pilot-lutara` to published `crates.io` `=0.1.0-dev.7` (`abcf198`), adopts `ui.take_shortcut()` / `ui.take_gesture()`, and integrates 5 offline domain crates (`kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, `kivi-physics`; `245 -> 257` lock packages, zero `kivi-flashing`/`kivi-protocol`/`kivi-j2534-bridge`/`reqwest`). See [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md):
+
+- **Coverage:** `.a2l`/`.kp`/`.dam`/`.ols` offline importers (OOB locked `read_only = true`), read-only `.vbf` (CRC16 verified)/`.frf`/`.sgo`/`.odx` inspection, production-compatible `.kiviproj` v1 bundles & checkpoints, `kivi-diff` address-gated BinDiff & cross-session Multi-ROM Compare, bounded 2-thread `kivi-scanner` worker + `Add Map` promotion, `kivi-physics` Engineering Toolkit, and `kivi-checksum` verify + opt-in shadow-RAM-only repair (undoable).
+- **Verification:** `./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7` PASS, `53/53` pilot tests, `54/54` core domain tests, `0` Clippy warnings, `12.90 MiB` stripped (`+3.71 MiB` vs 6B-4, `1.90x` smaller than Tauri `24.45 MiB`), `5` `ldd` libs, `16,484 KiB` RSS / `14,467 KiB` PSS (3-run median), `redraws=1` / `0` idle redraws on Xvfb `1280x800`.
 
 ## Phase 6B-4
 
@@ -88,33 +95,33 @@ See [design tokens](docs/DESIGN.md) and [parity coverage](docs/PARITY.md).
 Run the full isolated qualification script against the published `crates.io` version (checks `crates.io` pin, `54` domain unit tests, pilot regression tests, `--headless-bench`, and root lockfile immutability):
 
 ```sh
-./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
+./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7
 ```
 
-The dev.6 pin declares a minimum Rust version of 1.100.1. On hosts with an
+The dev.7 pin declares a minimum Rust version of 1.100.1. On hosts with an
 older default toolchain, select a separately installed supported toolchain:
 
 ```sh
-KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6
+KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7
 ```
 
 Run pilot tests, a release benchmark, or capture all six views manually:
 
 ```sh
-CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target RUSTFLAGS="-D warnings" \
+CARGO_TARGET_DIR="$TMPDIR/kivituner-lutara-target" RUSTFLAGS="-D warnings" \
   cargo +stable test --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml
 
-CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target \
+CARGO_TARGET_DIR="$TMPDIR/kivituner-lutara-target" \
   cargo +stable run --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml -- --headless-bench
 
-CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target \
-  cargo +stable run --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml -- --dump-ppm /var/tmp/kivi-pilot-screens
+CARGO_TARGET_DIR="$TMPDIR/kivituner-lutara-target" \
+  cargo +stable run --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml -- --dump-ppm "$TMPDIR/kivi-pilot-screens"
 ```
 
 Run the live native X11 CPU desktop window under `xvfb-run` with trace telemetry:
 
 ```sh
-CARGO_TARGET_DIR=/var/tmp/kivituner-lutara-target \
+CARGO_TARGET_DIR="$TMPDIR/kivituner-lutara-target" \
   xvfb-run -a -s "-screen 0 1280x800x24" \
   cargo +stable run --release --locked --offline -j1 --manifest-path pilot-lutara/Cargo.toml -- --trace
 ```

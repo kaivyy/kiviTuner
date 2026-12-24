@@ -2,10 +2,21 @@
 
 Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's real Rust crates (`kivi-core`, `kivi-defs`, `kivi-checksum`, `kivi-telemetry`) directly to Lutara (`kaivyy/lutara`) inside an isolated sub-workspace (`pilot-lutara/`) on branch `migration/lutara`.
 
-- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.6"`** (zero `[patch.crates-io]`, zero new external dependencies).
+- **Lutara Dependency (`pilot-lutara/Cargo.toml`):** Strictly pinned to published **`crates.io` `lutara = "=0.1.0-dev.7"`** (zero `[patch.crates-io]`, zero new Lutara Git/path overrides).
 - **Cargo Features (`pilot-lutara/Cargo.toml`):** `features = ["desktop-cpu", "visualization"]` (minimal profile with `desktop-cpu` software X11/Wayland presenter and `visualization` charts/CPU canvas; zero GPU crates, zero Node.js/JS/CSS/WebView)
-- **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `245` packages).
+- **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `257` packages after Phase 6B-5 offline domain crate integration).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
+
+## Phase 6B-5: Offline Domain Parity (`=0.1.0-dev.7`)
+
+Promotes `pilot-lutara` to published **`crates.io` `lutara = "=0.1.0-dev.7"`** (`abcf198`), adopts native `ui.take_shortcut()` (`Key::Undo`/`Key::Redo`) and `ui.take_gesture()` (`TouchGesture::Pinch`), and links the 5 offline domain crates (`kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, `kivi-physics`; `245 -> 257` lock packages, zero `kivi-flashing`/`kivi-protocol`/`kivi-j2534-bridge`/`reqwest`, zero `tokio` in active native graph).
+
+- Architecture & verification: [DOMAIN_PARITY_6B5.md](DOMAIN_PARITY_6B5.md)
+- Local qualification report (gitignored): [phase-6b-5-offline-domain-parity.md](reports/phase-6b-5-offline-domain-parity.md)
+- Local task record (gitignored): [phase-6b-5-task-record.md](reports/phase-6b-5-task-record.md)
+- New focused modules (all `.rs` files strictly `< 1,000` LOC, max `document.rs` `985`, `#![forbid(unsafe_code)]`): `formats_import.rs`, `project_bundle.rs`, `domain_diff.rs`, `scanner_engine.rs`, `checksum_engine.rs`, `app/domain_actions.rs`, plus `kivi-physics` in `app/toolkit_math.rs` and `6` comprehensive tests in `domain_parity_tests.rs`.
+- Verified: `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7` **PASS**, `53/53` pilot tests, `54/54` core domain tests, `0` Clippy warnings (`-D warnings`), 5 newly linked upstream crates test run exited `0` (`0` failed, `0` ignored, `0` doc-test failures; tailed output confirmed `65/65` across final `7` `kivi-scanner` targets).
+- Binary & runtime (3-run medians): `17,565,704 B` raw / **`13,522,864 B` (`12.90 MiB`) stripped** (`+3.71 MiB` vs 6B-4 `9.19 MiB`, `1.90x` smaller than Tauri `24.45 MiB`), **`5` `ldd` libs**, `first_frame_us=13,863`, `vm_rss_kib=16,484`, `pss_kib=14,467`, `undo_us=8` (`64k`) / `1-2` (`16m/64m`), `open_close_10x_rss_delta_kib=0`, live Xvfb `1280x800` `redraws=1`, `0` idle redraws, `non_black_ratio=0.999885`.
 
 ## Phase 6B-1: Native Calibration Editing & State Management
 
@@ -92,7 +103,7 @@ The measurements and source counts below are retained as the pre-6B-0 baseline.
 
 ## Verification & Compatibility Gate
 
-Run the automated qualification script (uses `-j1`, `--locked --offline`, and isolated `/var/tmp/kivituner-lutara-target` by default):
+Run the automated qualification script (uses `-j1`, `--locked --offline`, and isolated `$TMPDIR/kivituner-lutara-target` by default):
 
 ```sh
 ./scripts/check-lutara-pilot.sh --expect-lutara-rev 099dd360f09e4bf3f8942f82e8ec08ef4436b6e7
