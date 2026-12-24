@@ -78,3 +78,31 @@ See [FILE_WORKFLOW_ARCHITECTURE.md](FILE_WORKFLOW_ARCHITECTURE.md) for format su
 | Multi-document ROMs | O(1) `session` + `other_docs` swap with keyed `rom_strip` tabs, independent dirty/undo state, and `UnsavedChanges` guard. |
 | Safe Offline Save As | Atomic sibling temp + `sync_all()` + `fs::rename`; refuses source overwrite even with `overwrite = true`; rejects traversal/symlinks/dirs; lazy CRC32/SHA-256 verification above `256 KiB`. |
 | Tests & review | `39/39` `pilot-lutara` tests (`0` Clippy warnings), 14-scene `kiviTuner-Phase6B2-File-Workflow-Review.zip` (`4.08 MB`, SHA-256 `bd3334d3...5c313`), `9,505,488 B` stripped. |
+
+## Phase 6B-3 six-state feature parity matrix
+
+Explicit 6-state classification (`Implemented and verified`, `Implemented but not fully qualified`, `Partial`, `Missing`, `Deferred`, `Hardware-blocked`) as of `pilot-lutara` commit `9b25191` pinned to published `crates.io` `lutara = "=0.1.0-dev.6"`.
+
+| Feature / Workflow | Status | Evidence & Notes |
+| --- | --- | --- |
+| Multi-ROM document tabs, `DocViewState`, dedup & per-ROM `x` close | Implemented and verified | `workspace_tests.rs`, scenes `02`/`03`; zero cross-doc edit leakage, `doc_switch_us = 13 us`. |
+| Multi-dirty shutdown & `UnsavedChanges` guard | Implemented and verified | `Keep Editing` / `Revert & Continue` / `Discard & Continue` with accurate offline overwrite wording. |
+| Continuous Map Explorer (`lutara::List`) up to `10,000` maps | Implemented and verified | `mounted_rows = 19` constant (`285` sem nodes) across `2k`/`5k`/`10k`, scenes `04`/`05`. |
+| Resizable Explorer/Inspector docks & layout reset | Implemented and verified | `explorer_width` `200..=420`, `inspector_width` `240..=420`, `cmd_reset_layout`, scene `13`. |
+| Workspace persistence (`schema_version = 1`) + corrupt recovery | Implemented and verified | `workspace_persist.rs` honoring `KIVITUNER_STATE_DIR`, recent `Prune` action (scene `16`). |
+| Deferred undo/redo hashing + `ChecksumFreshness` | Implemented and verified | `16/32/64 MiB` undo `2 us` median, `"CRC PENDING"` / `"PENDING (Verify)"`, exact reference hash check. |
+| Hardened `save_shadow_as` (ancestor symlink, hard-link `(dev, ino)`, no-clobber) | Implemented and verified | `reliability_tests.rs`, zero `unsafe`, original ROM immutable. |
+| Single bounded `AsyncFileLoader` + XML depth guard (`64`) | Implemented and verified | `spawn_count == 1`, `Drop` join, `MAX_XML_NESTING_DEPTH = 64`, `64 MiB` boundary tests. |
+| Calibration Matrix legend, `*N chg` footer & narrow-col min width `56 px` | Implemented and verified | Scenes `06`, `08`, `18`; zero leading-digit clipping in `Split 3D` and `800x600 @ 1.25x`. |
+| Dynamic bounded-sampled Memory Map (`64 KiB..64 MiB`) | Implemented and verified | `memory_map.rs`, scene `09` (`4 MiB`). |
+| Waveform live `defs` + amber `changed_ranges()` overlay | Implemented and verified | `waveform.rs`, scenes `07`, `15`. |
+| `XdfValidationReport` in Map Properties & offline Telemetry Replay labels | Implemented and verified | `"ECU Telemetry Replay (Offline)"` / `"Offline Replay Buffer"`, no fake live stream. |
+| 16 native `CpuWindow`s & 3 detached pop-outs (`Surface3D`, `Wave`, `Hex`) | Implemented but not fully qualified | Shared `Rc<RefCell<PilotApp>>`, scenes `14`/`15` lossless renders; physical multi-monitor OS window placement & drag-reorder unverified on desktop. |
+| Detached OS window `(x, y)` position restoration | Missing | Not exposed by published `lutara = "=0.1.0-dev.6"` `CpuWindow` API; tracked as framework feedback. |
+| Native OS file dialogs & physical drag-and-drop | Implemented but not fully qualified | Headless `Smart Open` + `FileUpload::native_drop` wired; physical Wayland/X11/Win32 OS drops open. |
+| Carbon Dark / Lab Light themes across `800x600 @ 1.25x` to `1920x1080` | Implemented but not fully qualified | `47/47` tests + 18-scene `kiviTuner-Phase6B3-Professional-Workspace-Review.zip` verified technically; owner visual acceptance pending. |
+| Live `DataGrid`/`HexView` `Ui::dispatch` return & `Key::{Undo, Redo}` | Partial | Uses `drain_widget_events` workaround on published `dev.6`; generic fix exists on Lutara `dev` (`a2fd734`, unpublished `dev.7` candidate). |
+| Proprietary definition formats (`.a2l`, `.ols`, `.kp`, `.damos`) & encrypted `.xdf` | Deferred | Classified and rejected cleanly by `sniff_format`; outside Phase 6B-3 scope. |
+| Matched Tauri vs Lutara runtime benchmark (Phase 6B-4) | Deferred | Scheduled as next milestone (`Phase 6B-4`). |
+| Live ECU / J2534 / CAN / serial / flashing / autotune writes | Hardware-blocked | Actively blocked by `DocumentSession::reject_hardware_write()`; zero live device I/O. |
+| Windows Console Session `1+` (`EXP-6`) & macOS Metal physical desktop | Hardware-blocked | Requires authorized physical hardware/session outside Linux CI/headless host. |

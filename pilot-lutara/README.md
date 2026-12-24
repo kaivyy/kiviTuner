@@ -6,7 +6,16 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 - **Direct Rust domain integration:** Reads real `kivi-core` (`MemoryMap` 4 KiB CoW, `UndoHistory`, `LiveEmulator`, `compute_hashes`), `kivi-defs` (`MapDef`, `evaluate_scaling`, `invert_scaling_for_dtype_strict`, `apply_selection_edit`, `interpolate_matrix_region`, `gaussian_smooth_3x3`), `kivi-checksum` (`compute_crc32`, `sum_modulo_256`), and `kivi-telemetry` structures directly without JSON/Tauri IPC.
 - **Safety boundary:** Offline synthetic shadow RAM editing only (`ECU Disconnected`, original ROM strictly immutable, zero J2534/serial/flashing/ECU hardware I/O; runtime actions actively rejected via `EditError::HardwareWriteForbidden`).
 
-See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), and [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+See [MIGRATION.md](docs/MIGRATION.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), and [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
+
+## Phase 6B-3
+
+Closes Phase 6B-1/6B-2 gaps and adds the multi-document professional workspace on published **`crates.io` `lutara = "=0.1.0-dev.6"`** (zero `[patch.crates-io]`, zero new external dependencies, `245` locked pins, `#![forbid(unsafe_code)]`):
+
+- **Gap closure:** `DeferredUndoStack` (`src/document_undo.rs`) cuts `16 MiB` undo from `154.774 ms` to **`2 us`** (`64 MiB` undo **`2 us`**) with explicit `ChecksumFreshness::{Verified, Deferred}` (`"CRC PENDING"`), single reusable `AsyncFileLoader` thread, XML nesting depth guard (`64`), `64 MiB` boundary suite, and hardened `save_shadow_as` (ancestor symlinks, `(dev, ino)` hard-link identity, Unix no-clobber `hard_link`).
+- **Workspace:** Per-ROM `DocViewState`, duplicate-file dedup, per-ROM `x` close + multi-dirty shutdown guard, continuous **`lutara::List`** Map Explorer (`19` mounted rows constant across `2k`/`5k`/`10k` maps), resizable Explorer/Inspector docks + `cmd_reset_layout`, schema-v1 persistence (`src/workspace_persist.rs`), and `16` native `CpuWindow`s (`3` detached pop-outs sharing `Rc<RefCell<PilotApp>>`).
+- **Visualization & review:** Heatmap legend + `*N chg` footer, live waveform `defs` + amber changed-range overlay, dynamic bounded-sampled Memory Map, `XdfValidationReport` in Map Properties, explicit offline telemetry labels, and 18-scene `kiviTuner-Phase6B3-Professional-Workspace-Review.zip` (`--dump-workspace-review <new-dir>`).
+- **Verification (`9b25191`):** `47/47` `pilot-lutara` tests (`0` Clippy warnings), `9,636,784 B` (`9.19 MiB`) stripped, `16,008 KiB` RSS, `13,785 KiB` PSS, `doc_switch_us = 13 us`, `open_close_10x_rss_delta_kib = 0`.
 
 ## Phase 6B-2
 

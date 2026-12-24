@@ -50,4 +50,13 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 
 ## 6. Phase 6B-2 Incremental Diff & Lazy Checksum Update
 
-`commit_patches` now updates `changed_offsets`, `changed_ranges`, `diff_clusters`, and `shadow_mod256` incrementally (`O(changed_bytes + k log k)`) and defers full-ROM CRC32/SHA-256 recomputation (`checksums_dirty = true`) for ROMs larger than `256 KiB` (`LAZY_HASH_THRESHOLD_BYTES`). Single-cell edits on `16 MiB` ROMs drop to **`22 us`** median (`4,096 B` single CoW page). Note: `DocumentSession::undo()` still runs eager full-ROM hash updates (`9.9/39.5/154.8 ms` on `1/4/16 MiB`) and is flagged as a low-risk Phase 6B-3 follow-up. See [FILE_WORKFLOW_ARCHITECTURE.md](FILE_WORKFLOW_ARCHITECTURE.md).
+`commit_patches` now updates `changed_offsets`, `changed_ranges`, `diff_clusters`, and `shadow_mod256` incrementally (`O(changed_bytes + k log k)`) and defers full-ROM CRC32/SHA-256 recomputation (`checksums_dirty = true`) for ROMs larger than `256 KiB` (`LAZY_HASH_THRESHOLD_BYTES`). Single-cell edits on `16 MiB` ROMs drop to **`22 us`** median (`4,096 B` single CoW page).
+
+## 7. Phase 6B-3 Deferred Undo/Redo Hashing & `ChecksumFreshness`
+
+`DeferredUndoStack` (`src/document_undo.rs`) replaces eager `kivi_core::undo_history::UndoHistory::undo/redo` hashing inside `pilot-lutara` (keeping `crates/kivi-core` unmodified):
+
+- Reuses `kivi_core::undo_history::{BytePatch, EditTransaction, UndoStatus}` and `MemoryMap::write_slice_deferred_hash` across edit, undo, redo, map revert, and full revert.
+- Introduces explicit `ChecksumFreshness::{Verified, Deferred}` semantics. Verified accessors (`shadow_crc32_verified()`, `shadow_sha256_verified()`) return `None` when `Deferred`, and the chrome/inspector/status bar display `"CRC PENDING"` / `"PENDING (Verify)"` rather than presenting stale checksums as verified.
+- Explicit `ensure_checksums()` recomputes reference-exact CRC32 and SHA-256 on demand (measured separately as `deferred_hash_us`).
+- Measured 3-run median single-cell undo latency at `9b25191`: **`1-2 us`** from `64 KiB` all the way to **`64 MiB`** (`16 MiB` undo dropped from `154.774 ms` to **`2 us`**, `~77,387x` faster). See [WORKSPACE_ARCHITECTURE.md](WORKSPACE_ARCHITECTURE.md).

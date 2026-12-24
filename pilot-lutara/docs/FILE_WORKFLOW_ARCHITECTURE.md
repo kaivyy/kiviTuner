@@ -62,3 +62,10 @@ To avoid stalling large ROMs (1 MiB to 16 MiB) during edits:
 - Refuses overwriting an existing non-source target unless `overwrite_existing = true` (`SaveError::TargetExists`).
 - Writes to a sibling temporary file, calls `sync_all()`, atomically replaces the target via `fs::rename`, and cleans up the temp file on any failure.
 - Performs offline CRC32 comparison only. Zero ECU writes, flashing, J2534/CAN/serial I/O, or automatic checksum repair.
+
+## 8. Phase 6B-3 Reliability Hardening
+
+- **Single bounded worker (`src/file_workflow.rs`):** `AsyncFileLoader` refactored from per-load `thread::spawn` to one single reusable `std::thread` (`spawn_count == 1`), shut down cleanly with `Shutdown` + `join()` on `Drop`.
+- **XML nesting depth guard (`src/xdf_import.rs`):** Zero-DOM pre-scan enforces `MAX_XML_NESTING_DEPTH = 64` before `kivi_defs::xdf` parsing, preventing deeply nested resource exhaustion.
+- **64 MiB boundary qualification (`src/reliability_tests.rs`):** Verified exact boundary acceptance and oversized rejection (`> 64 MiB` BIN, `> 32 MiB` XDF) across `64 KiB`, `1 MiB`, `4 MiB`, `16 MiB`, `32 MiB`, and `64 MiB` (`cow_bytes = 4,096 B` single page at every size).
+- **Hardened `save_shadow_as` (zero `unsafe`):** Rejects symlinked ancestor directories, checks `(dev, ino)` hard-link identity against the source ROM even when `overwrite_existing = true`, uses Unix no-clobber `fs::hard_link` + unlink when `overwrite_existing = false`, re-checks metadata on overwrite, cleans up temporary files on failure, and performs best-effort parent directory `sync_all()`.
