@@ -97,7 +97,7 @@ Explicit 6-state classification (`Implemented and verified`, `Implemented but no
 | Dynamic bounded-sampled Memory Map (`64 KiB..64 MiB`) | Implemented and verified | `memory_map.rs`, scene `09` (`4 MiB`). |
 | Waveform live `defs` + amber `changed_ranges()` overlay | Implemented and verified | `waveform.rs`, scenes `07`, `15`. |
 | `XdfValidationReport` in Map Properties & offline Telemetry Replay labels | Implemented and verified | `"ECU Telemetry Replay (Offline)"` / `"Offline Replay Buffer"`, no fake live stream. |
-| 16 native `CpuWindow`s & 3 detached pop-outs (`Surface3D`, `Wave`, `Hex`) | Implemented but not fully qualified | Shared `Rc<RefCell<PilotApp>>`, scenes `14`/`15` lossless renders; physical multi-monitor OS window placement & drag-reorder unverified on desktop. |
+| 16 native `CpuWindow`s & 3 detached pop-outs (`Map2D`, `Waveform`, `Surface3D`) | Implemented but not fully qualified | Shared `Rc<RefCell<PilotApp>>`, scenes `14`/`15` lossless renders; physical multi-monitor OS window placement & drag-reorder unverified on desktop. |
 | Detached OS window `(x, y)` position restoration | Missing | Not exposed by published `lutara = "=0.1.0-dev.6"` `CpuWindow` API; tracked as framework feedback. |
 | Native OS file dialogs & physical drag-and-drop | Implemented but not fully qualified | Headless `Smart Open` + `FileUpload::native_drop` wired; physical Wayland/X11/Win32 OS drops open. |
 | Carbon Dark / Lab Light themes across `800x600 @ 1.25x` to `1920x1080` | Implemented but not fully qualified | `47/47` tests + 18-scene `kiviTuner-Phase6B3-Professional-Workspace-Review.zip` verified technically; owner visual acceptance pending. |

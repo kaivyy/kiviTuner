@@ -30,9 +30,9 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
 
 `src/windows.rs` registers `16` native `lutara::CpuWindow` entries sharing a single `Rc<RefCell<PilotApp>>` (`0` duplicated ROM buffers):
 
-- Window `0`: Main workspace window.
-- Windows `1..=12`: Standalone tool windows (`Toolkit`, `BinDiff`, `Workbench`, `Telemetry`, `Autotune`, `Flash`, `Catalogue`, `MapProperties`, `MultiRomCompare`, `Shortcuts`, `HowToUse`, `About`/`Updater` group).
-- Windows `14..=16`: Three detached workspace pop-out views (`Surface3D`, `Waveform`, `HexInspector`) launched via the `"Pop Out"` chrome action (`popout_workspace`). Closing a detached window preserves the authoritative `DocumentSession` and main workspace.
+- Window `1`: Main workspace window.
+- Windows `2..=13`: Standalone tool windows (`Toolkit`, `BinDiff`, `Workbench`, `Telemetry`, `Autotune`, `Flash`, `Catalogue`, `MapProperties`, `MultiRomCompare`, `Shortcuts`, `HowToUse`, `About`/`Updater` group).
+- Windows `14..=16`: Three detached workspace pop-out views (`Map2D`, `Waveform`, `Surface3D`) launched via the `"Pop Out"` chrome action (`popout_workspace`). Closing a detached window preserves the authoritative `DocumentSession` and main workspace.
 - **Known `0.1.0-dev.6` limitation:** `lutara::CpuWindow` does not expose OS screen `(x, y)` position restoration across restarts; pop-out positions remain OS-placed.
 
 ## 5. Advanced Visualization & Inspection
@@ -51,4 +51,4 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
   2. Bump the exact pin in `pilot-lutara/Cargo.toml` only, refresh `pilot-lutara/Cargo.lock`, optionally remove `drain_widget_events` workaround only if `Ui::dispatch` returns events directly without duplication, and run `./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7`.
   3. Verify `git diff Cargo.toml Cargo.lock .gitignore src/ src-tauri/ crates/` remains unchanged for production Tauri.
 - **Rollback:** Revert the single `pilot-lutara/Cargo.toml` + `pilot-lutara/Cargo.lock` commit and re-run `./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`.
-- **Verified forward compatibility (Stage B4):** Isolated candidate tests against `/root/lutara` `dev` (`394b438`) verify compatibility with zero Rust source changes thanks to `run_cpu_windows_with_decorations` preserving `dev.6` `CpuWindow` struct literals.
+- **Verified forward compatibility (Stage B4):** Isolated candidate tests against `/root/lutara` `dev` (`394b438` and refreshed `a61c0c5` with touchscreen/gestures/mouse/stylus/file-hover) verify compatibility with zero Rust source changes thanks to `run_cpu_windows_with_decorations` preserving `dev.6` `CpuWindow` struct literals (`47/47` tests, release build OK, Xvfb trace `replayed=572/572 render_us=3334 convert_us=3505 present_us=7`).
