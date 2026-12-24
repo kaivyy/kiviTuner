@@ -7,17 +7,21 @@ use std::path::PathBuf;
 use lutara::TextEngine;
 
 mod app;
+mod checksum_engine;
 mod document;
 mod document_parse;
 mod document_undo;
+mod domain_diff;
 mod file_workflow;
 mod fixture;
+mod formats_import;
 mod hex_tools;
 mod icons;
 mod matrix;
 mod memory_map;
 mod modals;
 mod panels;
+mod project_bundle;
 mod qualify;
 mod qualify_edit;
 mod qualify_files;
@@ -25,6 +29,7 @@ mod qualify_workspace;
 #[cfg(test)]
 mod reliability_tests;
 mod scalar;
+mod scanner_engine;
 mod search_index;
 mod shell;
 mod surface3d;
@@ -114,6 +119,8 @@ fn main() -> io::Result<()> {
     windows::run_desktop_app(pilot, build_text_engine()?, trace)
 }
 
+#[cfg(test)]
+mod domain_parity_tests;
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]

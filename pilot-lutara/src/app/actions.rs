@@ -568,6 +568,7 @@ impl PilotApp {
             "inspector_hdr"
             | "inspector_map"
             | "inspector_ver"
+            | "inspector_ver_2"
             | "inspector_ledger_hdr"
             | "inspector_cluster" => match key {
                 "close" => {
@@ -637,8 +638,13 @@ impl PilotApp {
                         .item()
                         .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
                     {
-                        if let Some(c) = self.fixture.scan_candidates.get(idx) {
-                            let addr = c.address;
+                        let addr_opt = self
+                            .domain
+                            .scanner_results
+                            .get(idx)
+                            .map(|c| c.address)
+                            .or_else(|| self.fixture.scan_candidates.get(idx).map(|c| c.address));
+                        if let Some(addr) = addr_opt {
                             if key == "cand_hex" {
                                 self.jump_hex(addr);
                             } else {
@@ -897,10 +903,7 @@ impl PilotApp {
                     .item()
                     .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())
                 {
-                    let list = match self.diff_source {
-                        DiffSourceMode::SessionShadow => self.session.diff_clusters(),
-                        DiffSourceMode::DonorFixture => &self.fixture.diff_clusters,
-                    };
+                    let (list, _, _, _) = self.compute_bindiff_view();
                     if let Some(cl) = list.get(idx) {
                         let start = cl.start;
                         self.active_modal = None;
@@ -959,7 +962,8 @@ impl PilotApp {
                 _ => false,
             },
             _ => {
-                self.handle_file_action(scope, key, id.item())
+                self.handle_domain_action(scope, key, id.item())
+                    || self.handle_file_action(scope, key, id.item())
                     || self.handle_edit_action(scope, key, id.item(), ui)
             }
         };

@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod actions;
+mod domain_actions;
 mod edit_actions;
 mod file_actions;
 mod menu_commands;
@@ -24,6 +25,7 @@ mod state;
 mod toolkit_math;
 
 use crate::workspace_persist::{self, DocViewState, PersistedWorkspace};
+pub use domain_actions::DomainParityState;
 pub use file_actions::EXPLORER_ROW_HEIGHT;
 pub use state::*;
 
@@ -70,6 +72,7 @@ pub struct PilotApp {
     pub pending_window_action: Option<lutara::WindowAction>,
     pub pending_discard: Option<PendingDocumentAction>,
     pub diff_source: DiffSourceMode,
+    pub domain: DomainParityState,
     pub session: DocumentSession,
     pub other_docs: Vec<DocumentSession>,
     pub doc_view_states: HashMap<u64, DocViewState>,
@@ -216,6 +219,7 @@ impl PilotApp {
             pending_window_action: None,
             pending_discard: None,
             diff_source: DiffSourceMode::SessionShadow,
+            domain: DomainParityState::default(),
             synced_revision: session.revision(),
             matrix_focused_cell: (0, 0),
             matrix_selection: None,

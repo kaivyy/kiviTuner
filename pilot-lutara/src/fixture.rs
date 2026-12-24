@@ -101,7 +101,6 @@ pub struct ScanCandidate {
     pub address: usize,
     pub rows: usize,
     pub cols: usize,
-    pub dtype: &'static str,
     pub confidence: u8,
     pub label: String,
 }
@@ -571,7 +570,6 @@ fn build_scan_candidates(defs: &[MapDef]) -> Vec<ScanCandidate> {
             address: def.address,
             rows: def.rows,
             cols: def.cols,
-            dtype: "U16 BE",
             confidence: match idx {
                 0 => 96,
                 1 => 93,

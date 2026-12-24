@@ -11,7 +11,7 @@ use super::{
 use crate::document::DocumentSession;
 use crate::file_workflow::{
     build_synthetic_xdf_with_categories, list_directory_entries, save_shadow_as, sniff_format,
-    LoadPayload, SniffedKind,
+    DefImportKind, LoadPayload, SniffedKind,
 };
 use crate::workspace_persist::{self, DocViewState, PersistedWorkspace, PERSIST_MAX_RECENTS};
 use crate::xdf_import::parse_xdf_bytes_validated;
@@ -406,9 +406,52 @@ impl PilotApp {
                 )));
                 self.file_loader.start_load_defs(path, rom_bytes, true);
             }
+            SniffedKind::A2l | SniffedKind::Kp | SniffedKind::Damos => {
+                if !self.document.has_rom() {
+                    self.file_feedback = Some(EditFeedback::err(format!(
+                        "Open a BIN/ROM file before importing {} definitions",
+                        kind.label()
+                    )));
+                    return;
+                }
+                let def_kind = match kind {
+                    SniffedKind::A2l => DefImportKind::A2l,
+                    SniffedKind::Kp => DefImportKind::Kp,
+                    _ => DefImportKind::Damos,
+                };
+                let rom_bytes = self.session.original().as_slice().to_vec();
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Importing {}: {}",
+                    kind.label(),
+                    path.display()
+                )));
+                self.file_loader
+                    .start_load_defs_kind(path, rom_bytes, def_kind);
+            }
+            SniffedKind::Ols => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Importing OLS: {}",
+                    path.display()
+                )));
+                self.file_loader.start_load_ols(path);
+            }
+            SniffedKind::KiviProj => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Loading .kiviproj: {}",
+                    path.display()
+                )));
+                self.file_loader.start_load_kiviproj(path);
+            }
+            SniffedKind::OemContainer(tag) => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Inspecting {tag} (read-only): {}",
+                    path.display()
+                )));
+                self.file_loader.start_inspect_container(path);
+            }
             SniffedKind::DeferredFormat(tag) => {
                 self.file_feedback = Some(EditFeedback::err(format!(
-                    "Format {tag} is not enabled in Phase 6B-2 offline pilot"
+                    "Format {tag} is not enabled in Phase 6B-5 offline pilot"
                 )));
             }
             SniffedKind::Unknown => {
@@ -444,10 +487,20 @@ impl PilotApp {
                 self.active_modal = None;
                 true
             }
-            Ok(LoadPayload::Defs { path, defs, report }) => {
+            Ok(LoadPayload::Defs {
+                path,
+                defs,
+                report,
+                xdf_checksums,
+            }) => {
                 self.record_recent_file(path.clone());
                 let summary = report.summary_line();
                 self.session.replace_definitions(defs, Some(report));
+                if !xdf_checksums.is_empty() {
+                    self.domain
+                        .xdf_checksums
+                        .insert(self.session.doc_id, xdf_checksums);
+                }
                 self.document = if self.session.defs.is_empty() {
                     Document::Rom
                 } else {
@@ -468,6 +521,18 @@ impl PilotApp {
                 if !self.session.defs.is_empty() {
                     self.open_view(PilotTab::Maps);
                 }
+                true
+            }
+            Ok(LoadPayload::Ols { path, outcome }) => {
+                self.mount_ols_import(path, outcome);
+                true
+            }
+            Ok(LoadPayload::KiviProj { path, project }) => {
+                self.mount_kiviproj_import(path, project);
+                true
+            }
+            Ok(LoadPayload::Container { summary, .. }) => {
+                self.mount_container_summary(summary);
                 true
             }
             Err(err) => {
@@ -610,7 +675,7 @@ impl PilotApp {
                 true
             }
             ("save_as_actions", "verify_crc") | ("inspector_csum", "verify_crc") => {
-                self.session.ensure_checksums();
+                self.verify_active_checksums();
                 true
             }
             ("save_as_actions", "save_offline") => {

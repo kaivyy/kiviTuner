@@ -47,7 +47,8 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let act_changed = a.activate(id, ui);
         let wid_changed = a.drain_widget_events(ui);
         let poll_changed = a.poll_file_loader();
-        if drop_changed || act_changed || wid_changed || poll_changed {
+        let scan_changed = a.poll_scanner_worker();
+        if drop_changed || act_changed || wid_changed || poll_changed || scan_changed {
             a.set_measured_view(ui, &mut text_m_act.borrow_mut());
         }
         a.take_window_request()
@@ -56,8 +57,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let app_m_paint = Rc::clone(&app);
     let text_m_paint = Rc::clone(&text);
     let main_paint = Box::new(move |ui: &Ui| {
-        let _ = app_m_paint.borrow_mut().poll_file_loader();
-        let a = app_m_paint.borrow();
+        let mut a = app_m_paint.borrow_mut();
+        let _ = a.poll_file_loader();
+        let _ = a.poll_scanner_worker();
         render_scene(
             ui,
             &mut text_m_paint.borrow_mut(),

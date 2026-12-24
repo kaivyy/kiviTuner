@@ -526,16 +526,30 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         .label(
                             Label::themed(
                                 "cs_reg",
-                                "Registered Engines: 2 offline checks  |  55 OEM definitions catalogued",
+                                app.domain
+                                    .checksum_audit
+                                    .as_ref()
+                                    .map(|a| {
+                                        format!(
+                                            "{} engines  |  {}",
+                                            a.supported_engines_count, a.summary
+                                        )
+                                    })
+                                    .unwrap_or_else(|| {
+                                        format!(
+                                            "Registered Engines: {} offline checks (click Auto-Detect)",
+                                            kivi_checksum::multi_ecu::list_supported_checksum_engines().len()
+                                        )
+                                    }),
                             )
                             .text_style(sans(11, k.secondary)),
                         )
                         .row(
                             Row::new("cs_btns")
                                 .spacing(0, 6)
-                                .button(primary_tint_btn("cs_moto", "Auto-Detect Moto", true, k))
+                                .button(primary_tint_btn("cs_moto", "Auto-Detect Moto", false, k))
                                 .width(Width::Content)
-                                .button(ok_tint_btn("cs_all", "Auto-Detect All OEM (55)", true, k))
+                                .button(ok_tint_btn("cs_all", "Verify All", false, k))
                                 .width(Width::Content),
                         ),
                 )
@@ -571,9 +585,25 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 .row(
                                     Row::new("cs_c_b")
                                         .spacing(0, 6)
-                                        .card(badge_chip("cs_ro", "READ-ONLY", k.ok_tint, k.ok))
+                                        .card(badge_chip(
+                                            "cs_ro",
+                                            "SHADOW ONLY",
+                                            k.ok_tint,
+                                            k.ok,
+                                        ))
                                         .width(Width::Content)
-                                        .button(ok_tint_btn("repair", "Repair Checksum", true, k))
+                                        .button(ok_tint_btn(
+                                            "repair",
+                                            "Repair Shadow",
+                                            !(app
+                                                .domain
+                                                .checksum_audit
+                                                .as_ref()
+                                                .is_some_and(|a| a.has_repairable()
+                                                    && a.has_mismatch())
+                                                || !app.active_xdf_checksums().is_empty()),
+                                            k,
+                                        ))
                                         .width(Width::Content),
                                 ),
                         )

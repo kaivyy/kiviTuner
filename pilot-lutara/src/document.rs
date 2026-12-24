@@ -924,6 +924,41 @@ impl DocumentSession {
         self.apply_planned_writes_atomic(&planned, "Revert all offline edits".to_owned())
     }
 
+    /// Atomically applies a full shadow-RAM snapshot (used by `.kiviproj` checkout and
+    /// opt-in shadow-only checksum repair). Original immutable ROM bytes are never modified
+    /// and the entire diff is recorded as one undoable transaction.
+    pub fn apply_shadow_snapshot(
+        &mut self,
+        target_bytes: &[u8],
+        label: String,
+    ) -> Result<EditOutcome, EditError> {
+        let len = self.shadow.len();
+        if target_bytes.len() != len {
+            return Err(EditError::OffsetOutOfBounds {
+                offset: target_bytes.len(),
+                size: len,
+            });
+        }
+        let mut planned: Vec<(usize, Vec<u8>)> = Vec::new();
+        let cur = self.shadow.as_slice();
+        let mut i = 0usize;
+        while i < len {
+            if cur[i] == target_bytes[i] {
+                i += 1;
+                continue;
+            }
+            let start = i;
+            while i < len && cur[i] != target_bytes[i] {
+                i += 1;
+            }
+            planned.push((start, target_bytes[start..i].to_vec()));
+        }
+        if planned.is_empty() {
+            return Ok(EditOutcome::NoOp);
+        }
+        self.apply_planned_writes_atomic(&planned, label)
+    }
+
     /// Hard-resets the session to a clean baseline (used after user confirms discarding edits).
     pub fn reset_clean(&mut self) {
         self.doc_id = self.doc_id.saturating_add(1);

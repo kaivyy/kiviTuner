@@ -176,58 +176,94 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
         6,
     );
 
-    let versions_card = bordered_card(
-        "PROJECT VERSIONS",
-        Column::nested("iv_col")
-            .spacing(4, 4)
-            .label(section_header("PROJECT VERSIONS", k))
-            .row(
-                Row::new("iv_v1")
-                    .align(Align::Center)
-                    .spacing(0, 6)
-                    .card(badge_chip("iv_b1", "STOCK", k.surface, k.secondary))
-                    .width(Width::Content)
-                    .label(
-                        Label::themed("iv_t1", format!("0x{:08X}", s.original_crc32()))
-                            .text_style(mono(10, k.muted)),
+    let commits = app.active_commits();
+    let mut ver_col = Column::nested("iv_col")
+        .spacing(4, 4)
+        .label(section_header("PROJECT VERSIONS", k))
+        .row(
+            Row::new("iv_v1")
+                .align(Align::Center)
+                .spacing(0, 6)
+                .card(badge_chip("iv_b1", "STOCK", k.surface, k.secondary))
+                .width(Width::Content)
+                .label(
+                    Label::themed("iv_t1", format!("0x{:08X}", s.original_crc32()))
+                        .text_style(mono(10, k.muted)),
+                )
+                .width(Width::flex(1)),
+        )
+        .row(
+            Row::new("iv_v2")
+                .align(Align::Center)
+                .spacing(0, 6)
+                .card(badge_chip("iv_b2", "SHDW", k.accent_tint, k.accent))
+                .width(Width::Content)
+                .label(
+                    Label::themed(
+                        "iv_t2",
+                        match s.shadow_crc32_verified() {
+                            Some(c) => format!("0x{c:08X}"),
+                            None => "PENDING (Verify)".to_owned(),
+                        },
                     )
-                    .width(Width::flex(1)),
-            )
-            .row(
-                Row::new("iv_v2")
-                    .align(Align::Center)
-                    .spacing(0, 6)
-                    .card(badge_chip("iv_b2", "SHDW", k.accent_tint, k.accent))
-                    .width(Width::Content)
-                    .label(
-                        Label::themed(
-                            "iv_t2",
-                            match s.shadow_crc32_verified() {
-                                Some(c) => format!("0x{c:08X}"),
-                                None => "PENDING (Verify)".to_owned(),
-                            },
-                        )
-                        .text_style(mono(10, k.ink)),
+                    .text_style(mono(10, k.ink)),
+                )
+                .width(Width::flex(1)),
+        )
+        .row(
+            Row::new("inspector_ver")
+                .spacing(0, 4)
+                .button(action_btn("proj_checkpoint", "Checkpoint", false, false, k))
+                .width(Width::flex(1))
+                .button(action_btn("proj_save", "Save .proj", false, false, k))
+                .width(Width::flex(1)),
+        )
+        .row(
+            Row::new("inspector_ver_2")
+                .spacing(0, 4)
+                .button(action_btn(
+                    "proj_checkout_stock",
+                    "Load #0",
+                    false,
+                    !dirty,
+                    k,
+                ))
+                .width(Width::flex(1))
+                .button(action_btn("multi_rom", "Multi-ROM", false, false, k))
+                .width(Width::flex(1)),
+        );
+    for c in commits.iter().rev().take(3) {
+        ver_col = ver_col.row(
+            Row::new("inspector_commit")
+                .keyed(c.id as u64)
+                .align(Align::Center)
+                .spacing(0, 4)
+                .label(
+                    Label::themed(
+                        "cm_lbl",
+                        format!("#{} {} ({}B)", c.id, c.message, c.deltas.len()),
                     )
-                    .width(Width::flex(1)),
-            )
-            .row(
-                Row::new("inspector_ver")
-                    .button(action_btn(
-                        "multi_rom",
-                        "Multi-ROM Compare",
-                        false,
-                        false,
-                        k,
-                    ))
-                    .width(Width::flex(1)),
-            ),
-        k.bg,
-        k.border,
-        8,
-        6,
-    );
+                    .text_style(mono(9, k.secondary)),
+                )
+                .width(Width::flex(1))
+                .button(action_btn("checkout_commit", "Load", false, false, k))
+                .width(Width::Content),
+        );
+    }
+    let versions_card = bordered_card("PROJECT VERSIONS", ver_col, k.bg, k.border, 8, 6);
 
+    let audit_note = app
+        .domain
+        .checksum_audit
+        .as_ref()
+        .map(|a| a.summary.clone())
+        .unwrap_or_else(|| "Offline check; ECU writes blocked.".to_owned());
+    let can_repair_shadow = app
+        .domain
+        .checksum_audit
+        .as_ref()
+        .is_some_and(|a| a.has_repairable() && a.has_mismatch())
+        || !app.active_xdf_checksums().is_empty();
     let csum_card = bordered_card(
         "CHECKSUM HEALTH",
         Column::nested("ic_col")
@@ -275,23 +311,21 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     )
                     .width(Width::flex(1)),
             )
+            .label(Label::themed("ic_note", audit_note).text_style(sans(10, k.muted)))
             .row(
                 Row::new("inspector_csum")
                     .align(Align::Center)
-                    .spacing(0, 6)
-                    .label(
-                        Label::themed("ic_note", "Offline check; ECU writes blocked.")
-                            .text_style(sans(10, k.muted)),
-                    )
+                    .spacing(0, 4)
+                    .button(action_btn("verify_crc", "Verify", false, false, k))
                     .width(Width::flex(1))
                     .button(action_btn(
-                        "verify_crc",
-                        "Verify",
+                        "repair_shadow",
+                        "Repair Shadow",
                         false,
-                        !s.checksums_dirty(),
+                        !can_repair_shadow,
                         k,
                     ))
-                    .width(Width::Content),
+                    .width(Width::flex(1)),
             ),
         k.bg,
         k.border,
@@ -434,6 +468,21 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
         ))
         .width(Width::flex(1));
 
+    let scanning = app.domain.scanner_worker.is_scanning();
+    let scan_ctrl = Row::new("scanner_ctrl")
+        .align(Align::Center)
+        .spacing(0, 6)
+        .button(action_btn(
+            "run_scan",
+            if scanning { "Scanning..." } else { "Run Scan" },
+            !scanning,
+            scanning,
+            k,
+        ))
+        .width(Width::flex(1))
+        .button(action_btn("cancel_scan", "Cancel", false, !scanning, k))
+        .width(Width::Content);
+
     let sens_row = Row::new("scanner_sens")
         .align(Align::Center)
         .spacing(0, 6)
@@ -444,33 +493,28 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
         .label(
             Label::themed(
                 "scn_cnt",
-                format!("{} candidates", app.fixture.scan_candidates.len()),
+                format!("{} candidates", app.domain.scanner_results.len()),
             )
             .text_style(mono(10, k.secondary))
             .align(lutara::TextAlign::End),
         )
         .width(Width::flex(1));
 
-    let mode_note = match app.scanner_tab {
-        ScannerTab::BlindV3 => "Blind structural entropy pass over unmapped ROM windows.",
-        ScannerTab::Heuristics => "Monotonic axis + smooth gradient table heuristic detection.",
-        ScannerTab::Window16 => "Sliding 16-bit big-endian value ramp inspection.",
-    };
-
     let mut list = Column::nested("scn_list")
         .spacing(0, 6)
-        .label(Label::themed("scn_note", mode_note).text_style(sans(10, k.muted)));
+        .label(Label::themed("scn_note", &app.domain.scanner_status).text_style(sans(10, k.muted)));
 
-    let min_conf = match app.scanner_sensitivity {
-        0 => 82,
-        1 => 70,
-        _ => 0,
-    };
+    if app.domain.scanner_results.is_empty() && !scanning {
+        list = list.label(
+            Label::themed(
+                "scn_empty",
+                "No scanned results yet. Run Scan uses kivi-scanner (max 2 threads).",
+            )
+            .text_style(sans(10, k.secondary)),
+        );
+    }
 
-    for (idx, c) in app.fixture.scan_candidates.iter().enumerate() {
-        if c.confidence < min_conf {
-            continue;
-        }
+    for (idx, c) in app.domain.scanner_results.iter().take(24).enumerate() {
         let conf_fg = if c.confidence >= 85 {
             k.ok
         } else if c.confidence >= 70 {
@@ -511,17 +555,19 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
                 .label(
                     Label::themed(
                         "meta",
-                        format!("{} x {}  {}  read-only", c.rows, c.cols, c.dtype),
+                        format!("{} x {}  {:?}  {}", c.rows, c.cols, c.dtype, c.source),
                     )
                     .text_style(mono(10, k.muted)),
                 )
                 .row(
                     Row::new("scanner_items")
                         .keyed(idx as u64 + 1)
-                        .spacing(0, 6)
+                        .spacing(0, 4)
                         .button(action_btn("cand_hex", "Hex", false, false, k))
                         .width(Width::flex(1))
                         .button(action_btn("cand_wave", "Wave", false, false, k))
+                        .width(Width::flex(1))
+                        .button(action_btn("cand_add", "Add Map", true, false, k))
                         .width(Width::flex(1)),
                 ),
             k.bg,
@@ -542,6 +588,7 @@ pub fn scanner(app: &PilotApp, _height: u16) -> Card {
                 Column::nested("scn_body")
                     .spacing(8, 8)
                     .row(tabs)
+                    .row(scan_ctrl)
                     .row(sens_row)
                     .column(list),
             ),

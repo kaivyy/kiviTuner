@@ -16,7 +16,14 @@ use std::thread::{self, JoinHandle};
 use kivi_core::ingest::MAX_BINARY_SIZE;
 use kivi_core::memory_map::MemoryMap;
 
+use crate::checksum_engine::extract_xdf_checksums_from_bytes;
+use crate::formats_import::{
+    import_a2l_from_path, import_damos_from_path, import_kp_from_path, import_ols_from_path,
+    inspect_oem_container_from_path, ContainerSummary, OlsImportOutcome,
+};
+use crate::project_bundle::{load_kiviproj_from_path, LoadedKiviProject};
 use crate::xdf_import::{load_kivi_json_from_path, load_xdf_from_path, XdfValidationReport};
+use kivi_checksum::xdf_checksum::XdfChecksumSpec;
 use kivi_defs::model::MapDef;
 
 /// Chunk size used for bounded streaming reads and safe temporary writes (256 KiB).
@@ -30,6 +37,12 @@ pub enum SniffedKind {
     Bin,
     Xdf,
     KiviJson,
+    A2l,
+    Kp,
+    Damos,
+    Ols,
+    KiviProj,
+    OemContainer(&'static str),
     DeferredFormat(&'static str),
     Unknown,
 }
@@ -40,13 +53,30 @@ impl SniffedKind {
             Self::Bin => "BIN",
             Self::Xdf => "XDF",
             Self::KiviJson => "JSON",
+            Self::A2l => "A2L",
+            Self::Kp => "KP",
+            Self::Damos => "DAMOS",
+            Self::Ols => "OLS",
+            Self::KiviProj => "KIVIPROJ",
+            Self::OemContainer(tag) => tag,
             Self::DeferredFormat(tag) => tag,
             Self::Unknown => "UNKNOWN",
         }
     }
 
     pub fn is_supported(self) -> bool {
-        matches!(self, Self::Bin | Self::Xdf | Self::KiviJson)
+        matches!(
+            self,
+            Self::Bin
+                | Self::Xdf
+                | Self::KiviJson
+                | Self::A2l
+                | Self::Kp
+                | Self::Damos
+                | Self::Ols
+                | Self::KiviProj
+                | Self::OemContainer(_)
+        )
     }
 }
 
@@ -60,6 +90,9 @@ pub fn sniff_format(path: &Path, head: &[u8]) -> SniffedKind {
     if head.starts_with(&[0x05, 0x22, 0x97, 0x00]) || ext == "xdf" {
         return SniffedKind::Xdf;
     }
+    if head.len() >= 15 && &head[4..15] == b"WinOLS File" {
+        return SniffedKind::Ols;
+    }
     let text_head = std::str::from_utf8(&head[..head.len().min(512)]).unwrap_or("");
     let trimmed = text_head.trim_start_matches('\u{feff}').trim_start();
     if trimmed.starts_with("<XDFFORMAT") || trimmed.contains("<XDFFORMAT") {
@@ -68,11 +101,16 @@ pub fn sniff_format(path: &Path, head: &[u8]) -> SniffedKind {
     match ext.as_str() {
         "bin" | "rom" | "ori" | "mod" => SniffedKind::Bin,
         "json" => SniffedKind::KiviJson,
-        "a2l" => SniffedKind::DeferredFormat("A2L (deferred)"),
-        "ols" => SniffedKind::DeferredFormat("OLS (deferred)"),
-        "kp" => SniffedKind::DeferredFormat("KP (deferred)"),
+        "kiviproj" => SniffedKind::KiviProj,
+        "a2l" => SniffedKind::A2l,
+        "kp" => SniffedKind::Kp,
+        "dam" | "damos" => SniffedKind::Damos,
+        "ols" => SniffedKind::Ols,
+        "vbf" => SniffedKind::OemContainer("VBF"),
+        "frf" => SniffedKind::OemContainer("FRF"),
+        "sgo" => SniffedKind::OemContainer("SGO"),
+        "odx" => SniffedKind::OemContainer("ODX"),
         "hex" | "s19" | "srec" => SniffedKind::DeferredFormat("HEX/SREC (deferred)"),
-        "vbf" | "sgo" | "frf" | "odx" => SniffedKind::DeferredFormat("OEM container (deferred)"),
         _ => {
             if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 SniffedKind::KiviJson
@@ -362,6 +400,16 @@ pub fn save_shadow_as(
     Ok(total_len)
 }
 
+pub(crate) fn write_bytes_atomic(
+    bytes: &[u8],
+    source_path: Option<&Path>,
+    dest: &Path,
+    overwrite_existing: bool,
+) -> Result<usize, SaveError> {
+    let mem = MemoryMap::new(bytes.to_vec());
+    save_shadow_as(&mem, source_path, dest, overwrite_existing)
+}
+
 /// Completed payload delivered by [`AsyncFileLoader`].
 pub enum LoadPayload {
     Bin {
@@ -373,12 +421,40 @@ pub enum LoadPayload {
         path: PathBuf,
         defs: Vec<MapDef>,
         report: XdfValidationReport,
+        xdf_checksums: Vec<XdfChecksumSpec>,
     },
+    Ols {
+        path: PathBuf,
+        outcome: OlsImportOutcome,
+    },
+    KiviProj {
+        path: PathBuf,
+        project: LoadedKiviProject,
+    },
+    Container {
+        summary: ContainerSummary,
+    },
+}
+
+/// Offline import flavor handled on the single bounded background loader thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DefImportKind {
+    Xdf,
+    KiviJson,
+    A2l,
+    Kp,
+    Damos,
 }
 
 pub struct LoadOutcome {
     pub job_id: u64,
     pub result: Result<LoadPayload, String>,
+}
+
+enum PathJobKind {
+    Ols,
+    KiviProj,
+    Container,
 }
 
 enum WorkerCmd {
@@ -394,13 +470,60 @@ enum WorkerCmd {
         job_id: u64,
         path: PathBuf,
         rom_bytes: Vec<u8>,
-        is_json: bool,
+        kind: DefImportKind,
+        cancel: Arc<AtomicBool>,
+        progress: Arc<AtomicU64>,
+        total: Arc<AtomicU64>,
+        reply: Sender<LoadOutcome>,
+    },
+    LoadPath {
+        job_id: u64,
+        path: PathBuf,
+        kind: PathJobKind,
         cancel: Arc<AtomicBool>,
         progress: Arc<AtomicU64>,
         total: Arc<AtomicU64>,
         reply: Sender<LoadOutcome>,
     },
     Shutdown,
+}
+
+fn execute_def_import(
+    path: PathBuf,
+    rom_bytes: &[u8],
+    kind: DefImportKind,
+) -> Result<LoadPayload, String> {
+    let (defs, report, xdf_checksums) = match kind {
+        DefImportKind::KiviJson => {
+            let (d, r) = load_kivi_json_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::Xdf => {
+            let specs = fs::read(&path)
+                .map(|b| extract_xdf_checksums_from_bytes(&b))
+                .unwrap_or_default();
+            let (d, r) = load_xdf_from_path(&path, rom_bytes)?;
+            (d, r, specs)
+        }
+        DefImportKind::A2l => {
+            let (d, r) = import_a2l_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::Kp => {
+            let (d, r) = import_kp_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::Damos => {
+            let (d, r) = import_damos_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+    };
+    Ok(LoadPayload::Defs {
+        path,
+        defs,
+        report,
+        xdf_checksums,
+    })
 }
 
 /// Bounded single-worker background loader using one reusable `std::thread`
@@ -477,7 +600,7 @@ impl AsyncFileLoader {
                             job_id,
                             path,
                             rom_bytes,
-                            is_json,
+                            kind,
                             cancel,
                             progress,
                             total,
@@ -486,12 +609,35 @@ impl AsyncFileLoader {
                             total.store(1, Ordering::Relaxed);
                             let result = if cancel.load(Ordering::Relaxed) {
                                 Err("Loading cancelled".to_owned())
-                            } else if is_json {
-                                load_kivi_json_from_path(&path, &rom_bytes)
-                                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
                             } else {
-                                load_xdf_from_path(&path, &rom_bytes)
-                                    .map(|(defs, report)| LoadPayload::Defs { path, defs, report })
+                                execute_def_import(path, &rom_bytes, kind)
+                            };
+                            progress.store(1, Ordering::Relaxed);
+                            let _ = reply.send(LoadOutcome { job_id, result });
+                        }
+                        WorkerCmd::LoadPath {
+                            job_id,
+                            path,
+                            kind,
+                            cancel,
+                            progress,
+                            total,
+                            reply,
+                        } => {
+                            total.store(1, Ordering::Relaxed);
+                            let result = if cancel.load(Ordering::Relaxed) {
+                                Err("Loading cancelled".to_owned())
+                            } else {
+                                match kind {
+                                    PathJobKind::Ols => import_ols_from_path(&path)
+                                        .map(|outcome| LoadPayload::Ols { path, outcome }),
+                                    PathJobKind::KiviProj => load_kiviproj_from_path(&path)
+                                        .map(|project| LoadPayload::KiviProj { path, project }),
+                                    PathJobKind::Container => {
+                                        inspect_oem_container_from_path(&path)
+                                            .map(|summary| LoadPayload::Container { summary })
+                                    }
+                                }
                             };
                             progress.store(1, Ordering::Relaxed);
                             let _ = reply.send(LoadOutcome { job_id, result });
@@ -561,6 +707,20 @@ impl AsyncFileLoader {
     }
 
     pub fn start_load_defs(&mut self, path: PathBuf, rom_bytes: Vec<u8>, is_json: bool) -> u64 {
+        let kind = if is_json {
+            DefImportKind::KiviJson
+        } else {
+            DefImportKind::Xdf
+        };
+        self.start_load_defs_kind(path, rom_bytes, kind)
+    }
+
+    pub fn start_load_defs_kind(
+        &mut self,
+        path: PathBuf,
+        rom_bytes: Vec<u8>,
+        kind: DefImportKind,
+    ) -> u64 {
         self.cancel();
         let job_id = self.active_job_id.wrapping_add(1);
         self.active_job_id = job_id;
@@ -582,7 +742,49 @@ impl AsyncFileLoader {
             job_id,
             path,
             rom_bytes,
-            is_json,
+            kind,
+            cancel,
+            progress,
+            total,
+            reply,
+        });
+        job_id
+    }
+
+    pub fn start_load_ols(&mut self, path: PathBuf) -> u64 {
+        self.start_path_job(path, PathJobKind::Ols)
+    }
+
+    pub fn start_load_kiviproj(&mut self, path: PathBuf) -> u64 {
+        self.start_path_job(path, PathJobKind::KiviProj)
+    }
+
+    pub fn start_inspect_container(&mut self, path: PathBuf) -> u64 {
+        self.start_path_job(path, PathJobKind::Container)
+    }
+
+    fn start_path_job(&mut self, path: PathBuf, kind: PathJobKind) -> u64 {
+        self.cancel();
+        let job_id = self.active_job_id.wrapping_add(1);
+        self.active_job_id = job_id;
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicU64::new(0));
+        let total = Arc::new(AtomicU64::new(1));
+        self.cancel = Arc::clone(&cancel);
+        self.progress_bytes = Arc::clone(&progress);
+        self.total_bytes = Arc::clone(&total);
+        self.active_label = Some(
+            path.file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| path.display().to_string()),
+        );
+        let (reply, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        let tx = self.ensure_worker();
+        let _ = tx.send(WorkerCmd::LoadPath {
+            job_id,
+            path,
+            kind,
             cancel,
             progress,
             total,

@@ -2,7 +2,6 @@ use lutara::{Align, Card, Column, Justify, Label, Row, Separator, TextInput, Wid
 
 use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::{DiffSourceMode, PilotApp};
-use crate::fixture::ROM_LEN;
 use crate::theme::{
     action_btn, badge_chip, bordered_card, input_surface, modal_surface, mono, mono_bold, sans,
     sans_bold, segmented_btn, KiviTokens,
@@ -10,17 +9,11 @@ use crate::theme::{
 
 pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let f = &app.fixture;
-    let is_session = app.diff_source == DiffSourceMode::SessionShadow;
-    let clusters = if is_session {
-        app.session.diff_clusters()
-    } else {
-        &f.diff_clusters
-    };
-    let changed_bytes = if is_session {
-        app.session.changed_byte_count()
-    } else {
-        f.modified_byte_count
-    };
+    let is_other = app.domain.diff_target_doc_id.is_some();
+    let is_session = !is_other && app.diff_source == DiffSourceMode::SessionShadow;
+    let (clusters, changed_bytes, target_bytes, target_label) = app.compute_bindiff_view();
+    let base_bytes = app.session.original().as_slice();
+    let base_len = base_bytes.len();
     let total_clusters = clusters.len();
     let count_2d = clusters.iter().filter(|c| c.kind.contains("2D")).count();
     let count_1d = clusters.iter().filter(|c| c.kind.contains("1D")).count();
@@ -31,18 +24,7 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
 
     let mut max_delta = 0i32;
     let mut sum_delta = 0i64;
-    let target_slice = if is_session {
-        app.session.shadow().as_slice()
-    } else {
-        f.modified.as_slice()
-    };
-    for (&o, &m) in app
-        .session
-        .original()
-        .as_slice()
-        .iter()
-        .zip(target_slice.iter())
-    {
+    for (&o, &m) in base_bytes.iter().zip(target_bytes.iter()) {
         if o != m {
             let d = (i32::from(m) - i32::from(o)).abs();
             max_delta = max_delta.max(d);
@@ -247,7 +229,7 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
             Label::themed(
                 "bdf_l",
                 format!(
-                    "Base ROM: {ROM_LEN} bytes  |  Showing {shown} of {total_clusters} regions"
+                    "Base ROM: {base_len} bytes  |  Target: {target_label}  |  Showing {shown} of {total_clusters}"
                 ),
             )
             .text_style(mono(10, k.muted)),
@@ -317,8 +299,19 @@ pub(super) fn bin_diff(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .button(segmented_btn(
                                 "ds_donor",
                                 &format!("Donor Fixture ({} B)", f.modified_byte_count),
-                                !is_session,
+                                !is_session && !is_other,
                                 false,
+                                k,
+                            ))
+                            .width(Width::Content)
+                            .button(segmented_btn(
+                                "ds_other",
+                                &app.other_docs
+                                    .first()
+                                    .map(|d| format!("Open: {}", d.name))
+                                    .unwrap_or_else(|| "Open ROM #2".to_owned()),
+                                is_other,
+                                app.other_docs.is_empty(),
                                 k,
                             ))
                             .width(Width::Content),

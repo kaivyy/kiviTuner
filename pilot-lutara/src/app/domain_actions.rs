@@ -1,0 +1,468 @@
+//! Centralized Phase 6B-5 offline domain state and action dispatch for `PilotApp`.
+//!
+//! Keeps `actions.rs`, `file_actions.rs`, and `app/mod.rs` compact and under 1,000 LOC.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use kivi_checksum::xdf_checksum::XdfChecksumSpec;
+use kivi_core::memory_map::MemoryMap;
+use kivi_diff::DEFAULT_MAX_GAP;
+use kivi_project::delta::Commit;
+
+use super::{Document, EditFeedback, PilotApp, PilotTab, ScannerTab};
+use crate::checksum_engine::{
+    repair_session_checksums_shadow_only, verify_session_checksums, ChecksumAuditSnapshot,
+};
+use crate::document::{DocumentSession, EditOutcome};
+use crate::domain_diff::{compute_domain_diff, regions_to_diff_clusters};
+use crate::fixture::DiffCluster;
+use crate::formats_import::ContainerSummary;
+use crate::project_bundle::{checkout_checkpoint, create_checkpoint, save_kiviproj_atomic};
+use crate::scanner_engine::{
+    promote_candidate_to_session, AsyncScannerWorker, DomainScanCandidate,
+};
+
+/// Offline domain parity state attached to [`PilotApp`].
+pub struct DomainParityState {
+    pub project_commits: HashMap<u64, Vec<Commit>>,
+    pub xdf_checksums: HashMap<u64, Vec<XdfChecksumSpec>>,
+    pub checksum_audit: Option<ChecksumAuditSnapshot>,
+    pub checksum_feedback: Option<EditFeedback>,
+    pub scanner_worker: AsyncScannerWorker,
+    pub scanner_results: Vec<DomainScanCandidate>,
+    pub scanner_status: String,
+    pub diff_target_doc_id: Option<u64>,
+    pub last_container_summary: Option<ContainerSummary>,
+    pub checkpoint_note: String,
+}
+
+impl Default for DomainParityState {
+    fn default() -> Self {
+        Self {
+            project_commits: HashMap::new(),
+            xdf_checksums: HashMap::new(),
+            checksum_audit: None,
+            checksum_feedback: None,
+            scanner_worker: AsyncScannerWorker::default(),
+            scanner_results: Vec::new(),
+            scanner_status: "Ready. Click Run Scan to analyze active ROM offline.".to_owned(),
+            diff_target_doc_id: None,
+            last_container_summary: None,
+            checkpoint_note: String::new(),
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+fn default_kiviproj_dest(app: &PilotApp) -> PathBuf {
+    if let Some(src) = app.session.source_path.as_ref() {
+        let stem = src
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "project".to_owned());
+        let parent = src.parent().unwrap_or_else(|| std::path::Path::new("."));
+        parent.join(format!("{stem}.kiviproj"))
+    } else {
+        let base = app
+            .session
+            .name
+            .strip_suffix(".bin")
+            .unwrap_or(&app.session.name);
+        std::env::temp_dir().join(format!("{base}.kiviproj"))
+    }
+}
+
+impl PilotApp {
+    pub fn active_commits(&self) -> &[Commit] {
+        self.domain
+            .project_commits
+            .get(&self.session.doc_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn active_xdf_checksums(&self) -> &[XdfChecksumSpec] {
+        self.domain
+            .xdf_checksums
+            .get(&self.session.doc_id)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    /// Computes live `kivi-diff` clusters for BinDiff modal across Session, Donor, or second open doc.
+    pub fn compute_bindiff_view(&self) -> (Vec<DiffCluster>, usize, Vec<u8>, String) {
+        let base = self.session.original().as_slice();
+        if let Some(target_id) = self.domain.diff_target_doc_id {
+            if let Some(other) = self.other_docs.iter().find(|d| d.doc_id == target_id) {
+                let target = other.shadow().as_slice();
+                if let Ok((regions, _)) =
+                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
+                {
+                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+                    let clusters =
+                        regions_to_diff_clusters(base, target, &regions, &self.session.defs);
+                    return (clusters, changed, target.to_vec(), other.name.clone());
+                }
+            }
+        }
+        match self.diff_source {
+            super::DiffSourceMode::SessionShadow => {
+                let target = self.session.shadow().as_slice();
+                if let Ok((regions, _)) =
+                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
+                {
+                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+                    let clusters =
+                        regions_to_diff_clusters(base, target, &regions, &self.session.defs);
+                    return (
+                        clusters,
+                        changed,
+                        target.to_vec(),
+                        format!("{} (shadow)", self.session.name),
+                    );
+                }
+                (
+                    self.session.diff_clusters().to_vec(),
+                    self.session.changed_byte_count(),
+                    target.to_vec(),
+                    self.session.name.clone(),
+                )
+            }
+            super::DiffSourceMode::DonorFixture => {
+                let target = self.fixture.modified.as_slice();
+                if let Ok((regions, _)) =
+                    compute_domain_diff(base, target, None, None, DEFAULT_MAX_GAP)
+                {
+                    let changed: usize = regions.iter().map(|r| r.changed_byte_count).sum();
+                    let clusters =
+                        regions_to_diff_clusters(base, target, &regions, &self.session.defs);
+                    return (
+                        clusters,
+                        changed,
+                        target.to_vec(),
+                        "Donor Fixture".to_owned(),
+                    );
+                }
+                (
+                    self.fixture.diff_clusters.clone(),
+                    self.fixture.modified_byte_count,
+                    target.to_vec(),
+                    "Donor Fixture".to_owned(),
+                )
+            }
+        }
+    }
+
+    /// Polls the bounded offline scanner worker without triggering idle redraws.
+    pub fn poll_scanner_worker(&mut self) -> bool {
+        let Some(res) = self.domain.scanner_worker.poll() else {
+            return false;
+        };
+        let status = format!("{} ({} ms)", res.note, res.elapsed_ms);
+        self.domain.scanner_results = res.candidates;
+        self.domain.scanner_status = status;
+        true
+    }
+
+    pub fn verify_active_checksums(&mut self) {
+        let specs = self.active_xdf_checksums().to_vec();
+        let snap = verify_session_checksums(&mut self.session, &specs);
+        let msg = snap.summary.clone();
+        self.domain.checksum_audit = Some(snap);
+        self.domain.checksum_feedback = Some(EditFeedback::ok(msg));
+    }
+
+    pub fn repair_active_checksums_shadow(&mut self, algo_id: Option<&str>) {
+        let specs = self.active_xdf_checksums().to_vec();
+        match repair_session_checksums_shadow_only(&mut self.session, &specs, algo_id) {
+            Ok((outcome, snap)) => {
+                let msg = match outcome {
+                    EditOutcome::Applied { changed_bytes, .. } => {
+                        format!("Repaired shadow RAM ({changed_bytes} B). {}", snap.summary)
+                    }
+                    EditOutcome::NoOp => format!("Checksums already clean. {}", snap.summary),
+                };
+                self.sync_sources();
+                self.refresh_edit_inputs();
+                self.domain.checksum_audit = Some(snap);
+                self.domain.checksum_feedback = Some(EditFeedback::ok(msg.clone()));
+                self.file_feedback = Some(EditFeedback::ok(msg));
+            }
+            Err(err) => {
+                self.domain.checksum_feedback = Some(EditFeedback::err(err.clone()));
+                self.file_feedback = Some(EditFeedback::err(err));
+            }
+        }
+    }
+
+    pub fn create_project_checkpoint(&mut self) {
+        let orig = self.session.original().as_slice().to_vec();
+        let cur = self.session.shadow().as_slice().to_vec();
+        let note = self.domain.checkpoint_note.clone();
+        let history = self
+            .domain
+            .project_commits
+            .entry(self.session.doc_id)
+            .or_default();
+        match create_checkpoint(&orig, &cur, history, &note, now_ms()) {
+            Ok(commit) => {
+                self.domain.checkpoint_note.clear();
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Saved checkpoint #{} ({} delta bytes)",
+                    commit.id,
+                    commit.deltas.len()
+                )));
+            }
+            Err(err) => {
+                self.file_feedback = Some(EditFeedback::err(err));
+            }
+        }
+    }
+
+    pub fn checkout_project_checkpoint(&mut self, commit_id: usize) {
+        let history = self.active_commits().to_vec();
+        match checkout_checkpoint(&mut self.session, &history, commit_id) {
+            Ok(EditOutcome::Applied { label, .. }) => {
+                self.sync_sources();
+                self.refresh_edit_inputs();
+                self.file_feedback = Some(EditFeedback::ok(label));
+            }
+            Ok(EditOutcome::NoOp) => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Already at checkpoint #{commit_id}"
+                )));
+            }
+            Err(err) => {
+                self.file_feedback = Some(EditFeedback::err(err));
+            }
+        }
+    }
+
+    pub fn save_project_bundle(&mut self) {
+        if self.active_commits().is_empty() && self.session.is_dirty() {
+            self.create_project_checkpoint();
+        }
+        let dest = if self.save_path_input.trim().ends_with(".kiviproj") {
+            PathBuf::from(self.save_path_input.trim())
+        } else {
+            default_kiviproj_dest(self)
+        };
+        let commits = self.active_commits().to_vec();
+        match save_kiviproj_atomic(
+            &dest,
+            self.session.source_path.as_deref(),
+            &self.session,
+            &commits,
+            self.save_overwrite,
+        ) {
+            Ok(written) => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Saved .kiviproj ({} KiB): {}",
+                    written.div_ceil(1024),
+                    dest.display()
+                )));
+            }
+            Err(err) => {
+                self.file_feedback = Some(EditFeedback::err(err.to_string()));
+            }
+        }
+    }
+
+    pub(crate) fn handle_domain_action(
+        &mut self,
+        scope: &str,
+        key: &str,
+        item: Option<u64>,
+    ) -> bool {
+        match (scope, key) {
+            ("scanner_ctrl", "run_scan") => {
+                if !self.document.has_rom() {
+                    self.domain.scanner_status = "Open a ROM before scanning.".to_owned();
+                    return true;
+                }
+                let min_conf = match self.scanner_sensitivity {
+                    0 => 82,
+                    1 => 70,
+                    _ => 50,
+                };
+                let rom = self.session.shadow().as_slice().to_vec();
+                self.domain.scanner_status = match self.scanner_tab {
+                    ScannerTab::BlindV3 => "Scanning ROM (Blind V3, max 2 threads)...".to_owned(),
+                    ScannerTab::Heuristics => {
+                        "Scanning ROM (Heuristics, max 2 threads)...".to_owned()
+                    }
+                    ScannerTab::Window16 => {
+                        "Scanning ROM (16-bit Win, max 2 threads)...".to_owned()
+                    }
+                };
+                self.domain
+                    .scanner_worker
+                    .start_scan(self.scanner_tab, min_conf, rom);
+                true
+            }
+            ("scanner_ctrl", "cancel_scan") => {
+                self.domain.scanner_worker.cancel();
+                self.domain.scanner_status = "Scan cancelled.".to_owned();
+                true
+            }
+            ("scanner_items", "cand_add") => {
+                if let Some(idx) = item.and_then(|i| usize::try_from(i.checked_sub(1)?).ok()) {
+                    if let Some(cand) = self.domain.scanner_results.get(idx).cloned() {
+                        match promote_candidate_to_session(&mut self.session, &cand) {
+                            Ok(map_idx) => {
+                                self.document = Document::Defined;
+                                self.selected_map = map_idx;
+                                self.sync_sources();
+                                self.refresh_edit_inputs();
+                                self.open_view(PilotTab::Maps);
+                                self.domain.scanner_status =
+                                    format!("Added '{}' to active definitions.", cand.label);
+                            }
+                            Err(err) => self.domain.scanner_status = err,
+                        }
+                        return true;
+                    }
+                }
+                false
+            }
+            ("inspector_ver", "proj_checkpoint") => {
+                self.create_project_checkpoint();
+                true
+            }
+            ("inspector_ver", "proj_save") | ("save_as_actions", "save_kiviproj") => {
+                self.save_project_bundle();
+                true
+            }
+            ("inspector_ver_2", "proj_checkout_stock") => {
+                self.checkout_project_checkpoint(0);
+                true
+            }
+            ("inspector_commit", "checkout_commit") => {
+                if let Some(commit_id) = item.map(|v| v as usize) {
+                    self.checkout_project_checkpoint(commit_id);
+                    return true;
+                }
+                false
+            }
+            ("inspector_csum", "repair_shadow")
+            | ("save_as_actions", "repair_shadow")
+            | ("cs_c_b", "repair") => {
+                self.repair_active_checksums_shadow(None);
+                true
+            }
+            ("cs_btns", "cs_moto") | ("cs_btns", "cs_all") => {
+                self.verify_active_checksums();
+                true
+            }
+            ("diff_source", "ds_session") => {
+                self.domain.diff_target_doc_id = None;
+                self.diff_source = super::DiffSourceMode::SessionShadow;
+                true
+            }
+            ("diff_source", "ds_donor") => {
+                self.domain.diff_target_doc_id = None;
+                self.diff_source = super::DiffSourceMode::DonorFixture;
+                true
+            }
+            ("diff_source", "ds_other") => {
+                if let Some(other_id) = self.other_docs.first().map(|d| d.doc_id) {
+                    self.domain.diff_target_doc_id = Some(other_id);
+                    return true;
+                }
+                false
+            }
+            ("mr_slots", "mr_toggle_target") => {
+                if self.domain.diff_target_doc_id.is_some() {
+                    self.domain.diff_target_doc_id = None;
+                } else {
+                    self.domain.diff_target_doc_id = self.other_docs.first().map(|d| d.doc_id);
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(crate) fn mount_ols_import(
+        &mut self,
+        path: PathBuf,
+        outcome: crate::formats_import::OlsImportOutcome,
+    ) {
+        self.record_recent_file(path);
+        let summary = outcome.report.summary_line();
+        if let Some(rom) = outcome.rom_bytes {
+            let id = self.next_doc_id();
+            let doc = DocumentSession::from_loaded_bin(
+                outcome.rom_name.clone(),
+                None,
+                MemoryMap::new(rom),
+                outcome.defs,
+                Some(outcome.report),
+                id,
+            );
+            self.open_new_document(doc);
+            self.file_feedback = Some(EditFeedback::ok(format!(
+                "Imported OLS {}: {summary}",
+                outcome.rom_name
+            )));
+            self.active_modal = None;
+        } else if self.document.has_rom() {
+            self.session
+                .replace_definitions(outcome.defs, Some(outcome.report));
+            self.sync_sources();
+            self.refresh_edit_inputs();
+            self.file_feedback = Some(EditFeedback::ok(format!(
+                "Imported OLS defs (no ROM image): {summary}"
+            )));
+            self.active_modal = None;
+        } else {
+            self.file_feedback = Some(EditFeedback::err(
+                "OLS has no embedded ROM; open a BIN first",
+            ));
+        }
+    }
+
+    pub(crate) fn mount_kiviproj_import(
+        &mut self,
+        path: PathBuf,
+        project: crate::project_bundle::LoadedKiviProject,
+    ) {
+        self.record_recent_file(path);
+        let id = self.next_doc_id();
+        let mut doc = DocumentSession::from_loaded_bin(
+            project.rom_label.clone(),
+            None,
+            MemoryMap::new(project.original_rom),
+            project.defs,
+            Some(project.report),
+            id,
+        );
+        if project.current_rom != doc.original().as_slice() {
+            let _ =
+                doc.apply_shadow_snapshot(&project.current_rom, "Load .kiviproj tip".to_owned());
+        }
+        let commit_count = project.commits.len();
+        self.domain.project_commits.insert(id, project.commits);
+        self.open_new_document(doc);
+        self.file_feedback = Some(EditFeedback::ok(format!(
+            "Loaded .kiviproj {} ({commit_count} commits)",
+            project.rom_label
+        )));
+        self.active_modal = None;
+    }
+
+    pub(crate) fn mount_container_summary(&mut self, summary: ContainerSummary) {
+        self.file_feedback = Some(EditFeedback::ok(format!(
+            "{} {}: {}",
+            summary.kind, summary.file_name, summary.detail
+        )));
+        self.domain.last_container_summary = Some(summary);
+    }
+}

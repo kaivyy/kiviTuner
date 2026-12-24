@@ -29,11 +29,14 @@ pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToken
 
     // 1. Native dropzone (uses published Lutara 0.1.0-dev.7 FileUpload::native_drop with hover highlight)
     body = body.column(
-        FileUpload::new("drop_file", "Drop .bin, .xdf, or .json here")
-            .hint("Accepted: .bin, .rom, .xdf, .json (max 64 MiB BIN / 32 MiB XDF)")
-            .browse_label("Drop or Select")
-            .native_drop(true)
-            .view(),
+        FileUpload::new(
+            "drop_file",
+            "Drop .bin, .xdf, .a2l, .kp, .dam, .ols, .kiviproj, or .vbf",
+        )
+        .hint("Accepted: BIN/ROM, XDF/JSON, A2L, KP, DAMOS, OLS, KIVIPROJ, VBF/FRF/SGO/ODX (RO)")
+        .browse_label("Drop or Select")
+        .native_drop(true)
+        .view(),
     );
 
     // 2. Path input + Open + Parent Dir button
@@ -226,7 +229,7 @@ pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToken
     floating_modal_frame(
         ctx,
         "Smart Open & Import (Offline)",
-        "Open BIN/ROM images, import XDF/JSON defs, or load synthetic presets",
+        "Open ROMs, XDF/A2L/KP/DAMOS/OLS defs, .kiviproj bundles, or inspect containers",
         body,
         active_badge,
         k,
@@ -307,7 +310,7 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
     body = body.row(
         Row::new("save_as_actions")
             .align(Align::Center)
-            .spacing(0, 8)
+            .spacing(0, 6)
             .button(action_btn(
                 "toggle_overwrite",
                 ow_label,
@@ -316,9 +319,19 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
                 k,
             ))
             .width(Width::Content)
+            .button(action_btn("verify_crc", "Verify", false, false, k))
+            .width(Width::Content)
             .button(action_btn(
-                "verify_crc",
-                "Verify Checksums",
+                "repair_shadow",
+                "Repair Shadow",
+                false,
+                false,
+                k,
+            ))
+            .width(Width::Content)
+            .button(action_btn(
+                "save_kiviproj",
+                "Save .kiviproj",
                 false,
                 false,
                 k,
