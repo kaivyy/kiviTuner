@@ -1,5 +1,5 @@
 //! Full Native Migration visual review harness (`--dump-full-migration-review`).
-//! Captures 28 lossless scenes covering every major workflow, dialog, simulator state,
+//! Captures 29 lossless scenes covering every major workflow, dialog, simulator state,
 //! light/dark theme, responsive resolution, and constrained HiDPI layout.
 
 use std::fs;
@@ -62,7 +62,7 @@ fn wait_sim_connect(app: &mut PilotApp) {
     }
 }
 
-/// Dumps all 28 full-native-migration review PPM scenes plus `interaction-trace.txt`.
+/// Dumps all 29 full-native-migration review PPM scenes plus `interaction-trace.txt`.
 pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     fs::create_dir_all(dir)?;
     let mut text = build_text_engine()?;
@@ -150,6 +150,8 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     // 07: Smart Open / Format Import (HEX/SREC/XML/INI/CSV/XDF/A2L/KP/OLS/VBF)
     {
         let mut a = base_app(true, 1280, 800);
+        a.file_browser_dir = std::path::PathBuf::from("samples");
+        a.file_browser_entries.clear();
         a.active_modal = Some(ModalKind::SmartOpen);
         capture(dir, "07-smart-open-formats-dark.ppm", &a, &mut text, 1.0)?;
         trace.push(

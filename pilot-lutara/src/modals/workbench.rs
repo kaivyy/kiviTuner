@@ -509,47 +509,56 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                     .button(segmented_btn(key, lbl, wb.checksum_cov == i, false, k))
                     .width(Width::Content);
             }
-            Column::nested("wb_cs_col")
-                .spacing(0, 10)
-                .row(
-                    Row::new("wb_cs_top")
-                        .align(Align::Center)
-                        .justify(Justify::Between)
-                        .label(
-                            Label::themed(
-                                "cs_reg",
-                                app.domain
-                                    .checksum_audit
-                                    .as_ref()
-                                    .map(|a| {
-                                        format!(
-                                            "{} engines (ECU {} + OEM {})  |  {}",
-                                            a.total_engines(),
-                                            a.supported_engines_count,
-                                            a.oem_registry_count,
-                                            a.summary
-                                        )
-                                    })
-                                    .unwrap_or_else(|| {
-                                        let ecu = kivi_checksum::multi_ecu::list_supported_checksum_engines().len();
-                                        let oem = crate::checksum_engine::catalog_oem_algorithms().len();
-                                        format!(
-                                            "Registered Engines: {} offline checks (ECU {ecu} + OEM {oem})",
-                                            ecu + oem
-                                        )
-                                    }),
-                            )
-                            .text_style(sans(11, k.secondary)),
+            let cs_summary_text = app.domain.checksum_audit.as_ref().map(|a| a.summary.clone());
+            let mut cs_col = Column::nested("wb_cs_col").spacing(0, 8).row(
+                Row::new("wb_cs_top")
+                    .align(Align::Center)
+                    .justify(Justify::Between)
+                    .spacing(0, 8)
+                    .label(
+                        Label::themed(
+                            "cs_reg",
+                            app.domain
+                                .checksum_audit
+                                .as_ref()
+                                .map(|a| {
+                                    format!(
+                                        "{} engines (ECU {} + OEM {})",
+                                        a.total_engines(),
+                                        a.supported_engines_count,
+                                        a.oem_registry_count,
+                                    )
+                                })
+                                .unwrap_or_else(|| {
+                                    let ecu =
+                                        kivi_checksum::multi_ecu::list_supported_checksum_engines()
+                                            .len();
+                                    let oem = crate::checksum_engine::catalog_oem_algorithms().len();
+                                    format!(
+                                        "Registered Engines: {} offline checks (ECU {ecu} + OEM {oem})",
+                                        ecu + oem
+                                    )
+                                }),
                         )
-                        .row(
-                            Row::new("cs_btns")
-                                .spacing(0, 6)
-                                .button(primary_tint_btn("cs_moto", "Auto-Detect Moto", false, k))
-                                .width(Width::Content)
-                                .button(ok_tint_btn("cs_all", "Verify All", false, k))
-                                .width(Width::Content),
-                        ),
-                )
+                        .text_style(sans(11, k.secondary)),
+                    )
+                    .width(Width::flex(1))
+                    .row(
+                        Row::new("cs_btns")
+                            .spacing(0, 6)
+                            .button(primary_tint_btn("cs_moto", "Auto-Detect Moto", false, k))
+                            .width(Width::Content)
+                            .button(ok_tint_btn("cs_all", "Verify All", false, k))
+                            .width(Width::Content),
+                    )
+                    .width(Width::Content),
+            );
+            if let Some(summary) = cs_summary_text {
+                cs_col = cs_col.label(
+                    Label::themed("cs_sum", summary).text_style(sans(10, k.muted)),
+                );
+            }
+            cs_col
                 .row(
                     Row::new("wb_cs_filter")
                         .align(Align::Center)

@@ -71,13 +71,7 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                                 k,
                             ))
                             .width(Width::Content)
-                            .button(tint_btn(
-                                "auto_det",
-                                "Physical J2534/CAN (Blocked)",
-                                false,
-                                true,
-                                k,
-                            ))
+                            .button(tint_btn("auto_det", "J2534 (Locked)", false, true, k))
                             .width(Width::Content),
                     ),
             )
