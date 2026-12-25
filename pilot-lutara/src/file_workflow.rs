@@ -18,9 +18,11 @@ use kivi_core::memory_map::MemoryMap;
 
 use crate::checksum_engine::extract_xdf_checksums_from_bytes;
 use crate::formats_import::{
-    import_a2l_from_path, import_damos_from_path, import_kp_from_path, import_ols_from_path,
+    import_a2l_from_path, import_csv_defs_from_path, import_damos_from_path,
+    import_ecu_ini_from_path, import_ecu_xml_from_path, import_kp_from_path, import_ols_from_path,
     inspect_oem_container_from_path, ContainerSummary, OlsImportOutcome,
 };
+use crate::hex_srec::{import_hex_or_srec_path, is_valid_hex_or_srec_prefix, FirmwareImage};
 use crate::project_bundle::{load_kiviproj_from_path, LoadedKiviProject};
 use crate::xdf_import::{load_kivi_json_from_path, load_xdf_from_path, XdfValidationReport};
 use kivi_checksum::xdf_checksum::XdfChecksumSpec;
@@ -35,15 +37,18 @@ static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SniffedKind {
     Bin,
+    FirmwareHex,
     Xdf,
     KiviJson,
     A2l,
     Kp,
     Damos,
     Ols,
+    EcuXml,
+    EcuIni,
+    CsvDefs,
     KiviProj,
     OemContainer(&'static str),
-    DeferredFormat(&'static str),
     Unknown,
 }
 
@@ -51,32 +56,24 @@ impl SniffedKind {
     pub fn label(self) -> &'static str {
         match self {
             Self::Bin => "BIN",
+            Self::FirmwareHex => "HEX/SREC",
             Self::Xdf => "XDF",
             Self::KiviJson => "JSON",
             Self::A2l => "A2L",
             Self::Kp => "KP",
             Self::Damos => "DAMOS",
             Self::Ols => "OLS",
+            Self::EcuXml => "XML",
+            Self::EcuIni => "INI",
+            Self::CsvDefs => "CSV",
             Self::KiviProj => "KIVIPROJ",
             Self::OemContainer(tag) => tag,
-            Self::DeferredFormat(tag) => tag,
             Self::Unknown => "UNKNOWN",
         }
     }
 
     pub fn is_supported(self) -> bool {
-        matches!(
-            self,
-            Self::Bin
-                | Self::Xdf
-                | Self::KiviJson
-                | Self::A2l
-                | Self::Kp
-                | Self::Damos
-                | Self::Ols
-                | Self::KiviProj
-                | Self::OemContainer(_)
-        )
+        !matches!(self, Self::Unknown)
     }
 }
 
@@ -110,9 +107,14 @@ pub fn sniff_format(path: &Path, head: &[u8]) -> SniffedKind {
         "frf" => SniffedKind::OemContainer("FRF"),
         "sgo" => SniffedKind::OemContainer("SGO"),
         "odx" => SniffedKind::OemContainer("ODX"),
-        "hex" | "s19" | "srec" => SniffedKind::DeferredFormat("HEX/SREC (deferred)"),
+        "xml" => SniffedKind::EcuXml,
+        "ini" => SniffedKind::EcuIni,
+        "csv" | "tsv" => SniffedKind::CsvDefs,
+        "hex" | "ihex" | "s19" | "s28" | "s37" | "srec" | "mot" => SniffedKind::FirmwareHex,
         _ => {
-            if trimmed.starts_with('{') || trimmed.starts_with('[') {
+            if is_valid_hex_or_srec_prefix(head).is_some() {
+                SniffedKind::FirmwareHex
+            } else if trimmed.starts_with('{') || trimmed.starts_with('[') {
                 SniffedKind::KiviJson
             } else if !head.is_empty() {
                 SniffedKind::Bin
@@ -431,6 +433,10 @@ pub enum LoadPayload {
         path: PathBuf,
         project: LoadedKiviProject,
     },
+    Firmware {
+        path: PathBuf,
+        image: FirmwareImage,
+    },
     Container {
         summary: ContainerSummary,
     },
@@ -444,6 +450,9 @@ pub enum DefImportKind {
     A2l,
     Kp,
     Damos,
+    EcuXml,
+    EcuIni,
+    CsvDefs,
 }
 
 pub struct LoadOutcome {
@@ -454,6 +463,7 @@ pub struct LoadOutcome {
 enum PathJobKind {
     Ols,
     KiviProj,
+    Firmware,
     Container,
 }
 
@@ -515,6 +525,18 @@ fn execute_def_import(
         }
         DefImportKind::Damos => {
             let (d, r) = import_damos_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::EcuXml => {
+            let (d, r) = import_ecu_xml_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::EcuIni => {
+            let (d, r) = import_ecu_ini_from_path(&path, rom_bytes)?;
+            (d, r, Vec::new())
+        }
+        DefImportKind::CsvDefs => {
+            let (d, r) = import_csv_defs_from_path(&path, rom_bytes)?;
             (d, r, Vec::new())
         }
     };
@@ -633,6 +655,8 @@ impl AsyncFileLoader {
                                         .map(|outcome| LoadPayload::Ols { path, outcome }),
                                     PathJobKind::KiviProj => load_kiviproj_from_path(&path)
                                         .map(|project| LoadPayload::KiviProj { path, project }),
+                                    PathJobKind::Firmware => import_hex_or_srec_path(&path)
+                                        .map(|image| LoadPayload::Firmware { path, image }),
                                     PathJobKind::Container => {
                                         inspect_oem_container_from_path(&path)
                                             .map(|summary| LoadPayload::Container { summary })
@@ -757,6 +781,10 @@ impl AsyncFileLoader {
 
     pub fn start_load_kiviproj(&mut self, path: PathBuf) -> u64 {
         self.start_path_job(path, PathJobKind::KiviProj)
+    }
+
+    pub fn start_load_firmware(&mut self, path: PathBuf) -> u64 {
+        self.start_path_job(path, PathJobKind::Firmware)
     }
 
     pub fn start_inspect_container(&mut self, path: PathBuf) -> u64 {

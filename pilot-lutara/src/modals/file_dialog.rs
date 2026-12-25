@@ -31,9 +31,9 @@ pub(super) fn smart_open_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToken
     body = body.column(
         FileUpload::new(
             "drop_file",
-            "Drop .bin, .xdf, .a2l, .kp, .dam, .ols, .kiviproj, or .vbf",
+            "Drop .bin, .hex, .s37, .xdf, .xml, .ini, .csv, .a2l, .kp, .ols, .kiviproj, or .vbf",
         )
-        .hint("Accepted: BIN/ROM, XDF/JSON, A2L, KP, DAMOS, OLS, KIVIPROJ, VBF/FRF/SGO/ODX (RO)")
+        .hint("Accepted: BIN, HEX/SREC, XDF/XML/INI/CSV/JSON, A2L/KP/DAMOS/OLS, KIVIPROJ, VBF/FRF/SGO/ODX (RO)")
         .browse_label("Drop or Select")
         .native_drop(true)
         .view(),
@@ -295,7 +295,7 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             .text_input(
                 TextInput::new("save_path", "Destination path", &app.save_path_input)
                     .hide_label(true)
-                    .placeholder("/tmp/modified-offline.bin")
+                    .placeholder("modified-offline.bin / .hex / .s37")
                     .text_style(mono(10, k.ink))
                     .surface(input_surface(k)),
             )
@@ -323,8 +323,12 @@ pub(super) fn save_as_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             .width(Width::Content)
             .button(action_btn(
                 "repair_shadow",
-                "Repair Shadow",
-                false,
+                if app.domain.checksum_repair_armed.is_some() {
+                    "Confirm Repair"
+                } else {
+                    "Repair Shadow"
+                },
+                app.domain.checksum_repair_armed.is_some(),
                 false,
                 k,
             ))

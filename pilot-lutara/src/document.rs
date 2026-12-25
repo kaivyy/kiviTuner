@@ -33,7 +33,8 @@ use kivi_defs::smoothing::gaussian_smooth_3x3;
 use crate::app::DisplayMode;
 use crate::document_parse::{
     cluster_from_offsets, coalesce_ranges, crc32_update, encode_raw_exact, encode_raw_masked,
-    extract_matrix_from_mem, parse_cell_input, parse_hex_word_input, plan_selection_writes_for_mem,
+    extract_matrix_from_mem, format_raw_hex, format_word_hex, parse_cell_input,
+    parse_hex_word_input, plan_axis_breakpoint_write, plan_selection_writes_for_mem,
     validate_selection_bounds, window_mod256,
 };
 pub use crate::document_undo::{ChecksumFreshness, DeferredUndoStack, EditError, EditOutcome};
@@ -56,6 +57,8 @@ pub struct DocumentSession {
     pub name: String,
     pub source_path: Option<PathBuf>,
     pub last_saved_path: Option<PathBuf>,
+    pub base_address: Option<u32>,
+    pub source_format: String,
     original: MemoryMap,
     shadow: MemoryMap,
     donor_compare: MemoryMap,
@@ -99,6 +102,8 @@ impl DocumentSession {
             name: "synthetic-pilot.bin".to_owned(),
             source_path: None,
             last_saved_path: None,
+            base_address: None,
+            source_format: "BIN (synthetic)".to_owned(),
             original,
             shadow,
             donor_compare,
@@ -162,6 +167,8 @@ impl DocumentSession {
             name: name.into(),
             source_path,
             last_saved_path: None,
+            base_address: None,
+            source_format: "BIN".to_owned(),
             original: rom,
             shadow,
             donor_compare,
@@ -430,15 +437,7 @@ impl DocumentSession {
         let (raw, eng, orig_eng, _) = self.read_cell(map_idx, row, col).ok()?;
         Some(match mode {
             DisplayMode::RawDec => format!("{raw:.0}"),
-            DisplayMode::RawHex => match def.dtype {
-                DType::U8 => format!("0x{:02X}", raw.round() as u8),
-                DType::I8 => format!("0x{:02X}", (raw.round() as i8) as u8),
-                DType::U16 => format!("0x{:04X}", raw.round() as u16),
-                DType::I16 => format!("0x{:04X}", (raw.round() as i16) as u16),
-                DType::U32 => format!("0x{:08X}", raw.round() as u32),
-                DType::I32 => format!("0x{:08X}", (raw.round() as i32) as u32),
-                DType::F32 => format!("0x{:08X}", (raw as f32).to_bits()),
-            },
+            DisplayMode::RawHex => format_raw_hex(def.dtype, raw),
             DisplayMode::Delta => format!("{:+.2}", eng - orig_eng),
             DisplayMode::PctDelta => {
                 if orig_eng.abs() > 1e-6 {
@@ -471,27 +470,7 @@ impl DocumentSession {
             })
         } else {
             let raw = self.shadow.read_window_vec(offset, sz);
-            Some(match (kind, endian) {
-                (DType::U8 | DType::I8, _) => format!("{:02X}", raw[0]),
-                (DType::U16 | DType::I16, Endian::Big) => {
-                    format!("{:04X}", u16::from_be_bytes([raw[0], raw[1]]))
-                }
-                (DType::U16 | DType::I16, Endian::Little) => {
-                    format!("{:04X}", u16::from_le_bytes([raw[0], raw[1]]))
-                }
-                (DType::U32 | DType::I32 | DType::F32, Endian::Big) => {
-                    format!(
-                        "{:08X}",
-                        u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]])
-                    )
-                }
-                (DType::U32 | DType::I32 | DType::F32, Endian::Little) => {
-                    format!(
-                        "{:08X}",
-                        u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])
-                    )
-                }
-            })
+            Some(format_word_hex(&raw, kind, endian))
         }
     }
 
@@ -888,6 +867,36 @@ impl DocumentSession {
         }
         let label = format!("Revert map {}", def.name);
         self.apply_planned_writes_atomic(&planned, label)
+    }
+
+    /// Edits one ROM-backed axis breakpoint atomically with strict monotonicity validation.
+    pub fn edit_axis_breakpoint(
+        &mut self,
+        map_idx: usize,
+        is_y: bool,
+        idx: usize,
+        new_eng: f64,
+    ) -> Result<EditOutcome, EditError> {
+        let def = self.ensure_writable(map_idx)?;
+        let (off, encoded, actual_eng) =
+            plan_axis_breakpoint_write(self.shadow.len(), &def, is_y, idx, new_eng)?;
+        let axis_name = if is_y { "Y" } else { "X" };
+        let outcome = self.apply_planned_writes_atomic(
+            &[(off, encoded)],
+            format!("Edit {} {axis_name}[{idx}] = {actual_eng:.2}", def.name),
+        )?;
+        if matches!(outcome, EditOutcome::Applied { .. }) {
+            if let Some(m) = self.defs.get_mut(map_idx) {
+                let axis = if is_y { &mut m.y_axis } else { &mut m.x_axis };
+                if let Some(ax) = axis.as_mut() {
+                    if let Some(slot) = ax.values.get_mut(idx) {
+                        *slot = actual_eng;
+                    }
+                }
+            }
+            self.revision = self.revision.saturating_add(1);
+        }
+        Ok(outcome)
     }
 
     /// Reverts a contiguous byte range back to original bytes atomically (undoable).

@@ -36,9 +36,9 @@ pub(crate) fn parse_cell_input(
     let (lo, hi, is_int) = dtype_numeric_bounds(def.dtype);
     match mode {
         DisplayMode::RawHex => {
-            if def.dtype == DType::F32 {
+            if matches!(def.dtype, DType::F32) || def.dtype.byte_size() >= 8 {
                 return Err(EditError::UnsupportedRepresentation(
-                    "RawHex editing unsupported for F32".into(),
+                    "RawHex editing unsupported for floating-point/64-bit types".into(),
                 ));
             }
             let clean = trimmed
@@ -65,6 +65,7 @@ pub(crate) fn parse_cell_input(
                 DType::I8 => f64::from(parsed as u8 as i8),
                 DType::I16 => f64::from(parsed as u16 as i16),
                 DType::I32 => f64::from(parsed as u32 as i32),
+                #[allow(unreachable_patterns)]
                 _ => parsed as f64,
             })
         }
@@ -176,6 +177,10 @@ pub(crate) fn parse_hex_word_input(
             (DType::U32 | DType::I32 | DType::F32, Endian::Little) => {
                 (parsed as u32).to_le_bytes().to_vec()
             }
+            #[allow(unreachable_patterns)]
+            (_, Endian::Big) => parsed.to_be_bytes().to_vec(),
+            #[allow(unreachable_patterns)]
+            (_, Endian::Little) => parsed.to_le_bytes().to_vec(),
         };
         Ok(out)
     }
@@ -232,7 +237,12 @@ pub(crate) fn encode_raw_masked(
         (DType::U32 | DType::I32, Endian::Little) => {
             u32::from_le_bytes([cur[0], cur[1], cur[2], cur[3]])
         }
-        (DType::F32, _) => unreachable!(),
+        #[allow(unreachable_patterns)]
+        _ => {
+            return Err(EditError::UnsupportedRepresentation(
+                "Bitmask write unsupported for this data type".into(),
+            ));
+        }
     };
     let target_bits = raw.round() as i64 as u32;
     let next_bits = (cur_bits & !mask) | (target_bits & mask);
@@ -449,4 +459,118 @@ pub(crate) fn plan_selection_writes_for_mem(
         }
     }
     Ok(planned)
+}
+
+/// Validates and plans a single ROM-backed axis breakpoint write while enforcing
+/// strict ascending monotonicity across neighboring breakpoints.
+pub(crate) fn plan_axis_breakpoint_write(
+    mem_len: usize,
+    def: &MapDef,
+    is_y: bool,
+    idx: usize,
+    new_eng: f64,
+) -> Result<(usize, Vec<u8>, f64), EditError> {
+    if !new_eng.is_finite() {
+        return Err(EditError::InvalidNumber("Axis value must be finite".into()));
+    }
+    let axis = if is_y {
+        def.y_axis.as_ref()
+    } else {
+        def.x_axis.as_ref()
+    }
+    .ok_or_else(|| EditError::ReadOnlyMap("Axis metadata missing".into()))?;
+    let base_addr = axis
+        .address
+        .filter(|&a| a > 0)
+        .ok_or_else(|| EditError::ReadOnlyMap("Axis has no ROM address (read-only)".into()))?;
+    if idx >= axis.values.len() {
+        return Err(EditError::CellOutOfBounds {
+            row: usize::from(is_y) * idx,
+            col: usize::from(!is_y) * idx,
+        });
+    }
+    let raw = invert_scaling_for_dtype_strict(&axis.scaling.equation, new_eng, axis.dtype, None)
+        .map_err(|e| EditError::ValueOutOfRange(e.to_string()))?;
+    let actual_eng = kivi_defs::expr::evaluate_scaling(&axis.scaling.equation, raw)
+        .map_err(|e| EditError::ScalingError(e.to_string()))?;
+    if !actual_eng.is_finite() {
+        return Err(EditError::InvalidNumber("Scaled axis value non-finite".into()));
+    }
+    if idx > 0 && actual_eng <= axis.values[idx - 1] {
+        return Err(EditError::ValueOutOfRange(format!(
+            "Breakpoint {actual_eng:.2} must be > previous ({:.2})",
+            axis.values[idx - 1]
+        )));
+    }
+    if idx + 1 < axis.values.len() && actual_eng >= axis.values[idx + 1] {
+        return Err(EditError::ValueOutOfRange(format!(
+            "Breakpoint {actual_eng:.2} must be < next ({:.2})",
+            axis.values[idx + 1]
+        )));
+    }
+    let off = base_addr
+        .checked_add(idx.saturating_mul(axis.dtype.byte_size()))
+        .ok_or(EditError::OffsetOutOfBounds {
+            offset: base_addr,
+            size: axis.dtype.byte_size(),
+        })?;
+    if off
+        .checked_add(axis.dtype.byte_size())
+        .is_none_or(|e| e > mem_len)
+    {
+        return Err(EditError::OffsetOutOfBounds {
+            offset: off,
+            size: axis.dtype.byte_size(),
+        });
+    }
+    let encoded = encode_raw_exact(raw, axis.dtype, axis.endian)?;
+    Ok((off, encoded, actual_eng))
+}
+
+pub(crate) fn format_raw_hex(dtype: DType, raw: f64) -> String {
+    match dtype {
+        DType::U8 => format!("0x{:02X}", raw.round() as u8),
+        DType::I8 => format!("0x{:02X}", (raw.round() as i8) as u8),
+        DType::U16 => format!("0x{:04X}", raw.round() as u16),
+        DType::I16 => format!("0x{:04X}", (raw.round() as i16) as u16),
+        DType::U32 => format!("0x{:08X}", raw.round() as u32),
+        DType::I32 => format!("0x{:08X}", (raw.round() as i32) as u32),
+        DType::F32 => format!("0x{:08X}", (raw as f32).to_bits()),
+        #[allow(unreachable_patterns)]
+        _ => format!("0x{:016X}", (raw.round() as i64) as u64),
+    }
+}
+
+pub(crate) fn format_word_hex(raw: &[u8], kind: DType, endian: Endian) -> String {
+    match (kind, endian) {
+        (DType::U8 | DType::I8, _) => format!("{:02X}", raw[0]),
+        (DType::U16 | DType::I16, Endian::Big) => {
+            format!("{:04X}", u16::from_be_bytes([raw[0], raw[1]]))
+        }
+        (DType::U16 | DType::I16, Endian::Little) => {
+            format!("{:04X}", u16::from_le_bytes([raw[0], raw[1]]))
+        }
+        (DType::U32 | DType::I32 | DType::F32, Endian::Big) => {
+            format!("{:08X}", u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
+        }
+        (DType::U32 | DType::I32 | DType::F32, Endian::Little) => {
+            format!("{:08X}", u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+        }
+        #[allow(unreachable_patterns)]
+        (_, Endian::Big) if raw.len() >= 8 => format!(
+            "{:016X}",
+            u64::from_be_bytes([
+                raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]
+            ])
+        ),
+        #[allow(unreachable_patterns)]
+        (_, Endian::Little) if raw.len() >= 8 => format!(
+            "{:016X}",
+            u64::from_le_bytes([
+                raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]
+            ])
+        ),
+        #[allow(unreachable_patterns)]
+        _ => raw.iter().map(|b| format!("{b:02X}")).collect(),
+    }
 }

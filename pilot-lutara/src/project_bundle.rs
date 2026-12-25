@@ -12,6 +12,7 @@ use std::path::Path;
 use kivi_core::ingest::MAX_BINARY_SIZE;
 use kivi_defs::model::MapDef;
 use kivi_project::delta::{compute_diff, reconstruct_rom_at_commit, Commit};
+use kivi_project::savepoints::{MapAnnotation, SavepointManager, SavepointMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -22,6 +23,24 @@ use crate::xdf_import::{validate_and_dedup_maps, XdfValidationReport};
 pub const KIVIPROJ_FORMAT_VERSION: u32 = 1;
 pub const MAX_PROJECT_COMMITS: usize = 256;
 pub const MAX_KIVIPROJ_BYTES: usize = 96 * 1024 * 1024;
+pub const MAX_SAVEPOINT_ENTRIES: usize = 16;
+pub const MAX_SAVEPOINT_BYTES: usize = 16 * 1024 * 1024;
+
+fn validate_safe_label(raw: &str, field: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.contains('\0')
+        || trimmed.contains("..")
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('\\')
+        || trimmed.contains("://")
+    {
+        return Err(format!("Unsafe {field} in .kiviproj manifest"));
+    }
+    Ok(trimmed.chars().take(128).collect())
+}
 
 const B64_TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -44,17 +63,73 @@ pub struct KiviProjectManifest {
     pub blind_reviews: Vec<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub generated_definition_draft: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub savepoints_json: Option<String>,
 }
 
 /// Validated `.kiviproj` payload ready to mount into a `DocumentSession`.
 #[derive(Debug, Clone)]
 pub struct LoadedKiviProject {
     pub rom_label: String,
+    pub base_address: Option<u32>,
     pub original_rom: Vec<u8>,
     pub current_rom: Vec<u8>,
     pub commits: Vec<Commit>,
     pub defs: Vec<MapDef>,
     pub report: XdfValidationReport,
+    pub savepoints: SavepointManager,
+}
+
+/// Creates a bounded named savepoint snapshot from `session`'s current shadow bytes.
+pub fn create_session_savepoint(
+    mgr: &mut SavepointManager,
+    session: &DocumentSession,
+    label: &str,
+    created_at_ms: u64,
+) -> Result<SavepointMeta, String> {
+    let clean = if label.trim().is_empty() {
+        format!("Savepoint {}", mgr.list_savepoints().len() + 1)
+    } else {
+        validate_safe_label(label, "savepoint label")?
+    };
+    mgr.create_savepoint(clean, session.shadow().as_slice(), created_at_ms)
+}
+
+/// Restores a named savepoint strictly onto shadow RAM as one undoable transaction.
+pub fn restore_session_savepoint(
+    mgr: &SavepointManager,
+    session: &mut DocumentSession,
+    id: &str,
+) -> Result<EditOutcome, String> {
+    let bytes = mgr.restore_savepoint(id)?;
+    session
+        .apply_shadow_snapshot(&bytes, format!("Restore savepoint {id}"))
+        .map_err(|e| e.to_string())
+}
+
+/// Attaches a sanitized map annotation to `SavepointManager`.
+pub fn set_map_annotation(
+    mgr: &mut SavepointManager,
+    map_id: &str,
+    author: &str,
+    note: &str,
+    updated_at_ms: u64,
+) -> Result<MapAnnotation, String> {
+    let clean_note: String = note.trim().chars().take(512).collect();
+    if clean_note.contains('\0') {
+        return Err("Annotation note contains invalid control character".to_owned());
+    }
+    let clean_author: String = author.trim().chars().take(48).collect();
+    Ok(mgr.set_annotation(
+        map_id.to_owned(),
+        if clean_author.is_empty() {
+            "local".to_owned()
+        } else {
+            clean_author
+        },
+        clean_note,
+        updated_at_ms,
+    ))
 }
 
 /// Pure-Rust standard Base64 encoder (RFC 4648).
@@ -195,8 +270,7 @@ pub fn checkout_checkpoint(
         .map_err(|e| e.to_string())
 }
 
-/// Serializes `session` and `commits` into a production-compatible `.kiviproj` v1 manifest
-/// and writes it atomically without risking source overwrites or symlink escapes.
+/// Serializes `session`, `commits`, and optional bounded `savepoints` into `.kiviproj` v1.
 pub fn save_kiviproj_atomic(
     dest: &Path,
     source_path: Option<&Path>,
@@ -204,15 +278,32 @@ pub fn save_kiviproj_atomic(
     commits: &[Commit],
     overwrite: bool,
 ) -> Result<usize, SaveError> {
+    save_kiviproj_with_savepoints_atomic(dest, source_path, session, commits, None, overwrite)
+}
+
+pub fn save_kiviproj_with_savepoints_atomic(
+    dest: &Path,
+    source_path: Option<&Path>,
+    session: &DocumentSession,
+    commits: &[Commit],
+    savepoints: Option<&SavepointManager>,
+    overwrite: bool,
+) -> Result<usize, SaveError> {
     if commits.len() > MAX_PROJECT_COMMITS {
         return Err(SaveError::Io(format!(
             "Project checkpoint count exceeds {MAX_PROJECT_COMMITS}"
         )));
     }
+    let savepoints_json = match savepoints {
+        Some(mgr) if !mgr.list_savepoints().is_empty() || !mgr.list_annotations().is_empty() => {
+            Some(mgr.export_json().map_err(SaveError::Io)?)
+        }
+        _ => None,
+    };
     let manifest = KiviProjectManifest {
         format_version: KIVIPROJ_FORMAT_VERSION,
         rom_label: session.name.clone(),
-        base_address: None,
+        base_address: session.base_address,
         original_rom_b64: encode_base64(session.original().as_slice()),
         commits: commits.to_vec(),
         maps: session.defs.clone(),
@@ -221,6 +312,7 @@ pub fn save_kiviproj_atomic(
         undo_history: None,
         blind_reviews: Vec::new(),
         generated_definition_draft: None,
+        savepoints_json,
     };
     let bytes = serde_json::to_vec_pretty(&manifest)
         .map_err(|e| SaveError::Io(format!("Failed serializing .kiviproj: {e}")))?;
@@ -282,18 +374,25 @@ pub fn parse_kiviproj_bytes(bytes: &[u8]) -> Result<LoadedKiviProject, String> {
         .map_err(|e| format!("Failed reconstructing project state: {e}"))?;
     let mut report = XdfValidationReport::default();
     let defs = validate_and_dedup_maps(manifest.maps, original_rom.len(), &mut report);
-    let rom_label = if manifest.rom_label.trim().is_empty() {
+    let savepoints = match manifest.savepoints_json.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => SavepointManager::import_json(raw)?,
+        _ => SavepointManager::with_limits(MAX_SAVEPOINT_ENTRIES, MAX_SAVEPOINT_BYTES),
+    };
+    let clean_label = validate_safe_label(&manifest.rom_label, "rom_label")?;
+    let rom_label = if clean_label.is_empty() {
         "project.bin".to_owned()
     } else {
-        manifest.rom_label.trim().to_owned()
+        clean_label
     };
     Ok(LoadedKiviProject {
         rom_label,
+        base_address: manifest.base_address,
         original_rom,
         current_rom,
         commits: manifest.commits,
         defs,
         report,
+        savepoints,
     })
 }
 

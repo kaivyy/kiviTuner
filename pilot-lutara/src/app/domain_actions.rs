@@ -10,6 +10,7 @@ use kivi_checksum::xdf_checksum::XdfChecksumSpec;
 use kivi_core::memory_map::MemoryMap;
 use kivi_diff::DEFAULT_MAX_GAP;
 use kivi_project::delta::Commit;
+use kivi_project::savepoints::SavepointManager;
 
 use super::{Document, EditFeedback, PilotApp, PilotTab, ScannerTab};
 use crate::checksum_engine::{
@@ -19,7 +20,11 @@ use crate::document::{DocumentSession, EditOutcome};
 use crate::domain_diff::{compute_domain_diff, regions_to_diff_clusters};
 use crate::fixture::DiffCluster;
 use crate::formats_import::ContainerSummary;
-use crate::project_bundle::{checkout_checkpoint, create_checkpoint, save_kiviproj_atomic};
+use crate::hex_srec::FirmwareImage;
+use crate::project_bundle::{
+    checkout_checkpoint, create_checkpoint, create_session_savepoint, restore_session_savepoint,
+    save_kiviproj_with_savepoints_atomic, MAX_SAVEPOINT_BYTES, MAX_SAVEPOINT_ENTRIES,
+};
 use crate::scanner_engine::{
     promote_candidate_to_session, AsyncScannerWorker, DomainScanCandidate,
 };
@@ -27,9 +32,12 @@ use crate::scanner_engine::{
 /// Offline domain parity state attached to [`PilotApp`].
 pub struct DomainParityState {
     pub project_commits: HashMap<u64, Vec<Commit>>,
+    pub savepoints_by_doc: HashMap<u64, SavepointManager>,
     pub xdf_checksums: HashMap<u64, Vec<XdfChecksumSpec>>,
     pub checksum_audit: Option<ChecksumAuditSnapshot>,
     pub checksum_feedback: Option<EditFeedback>,
+    pub checksum_repair_armed: Option<String>,
+    pub checksum_filter: String,
     pub scanner_worker: AsyncScannerWorker,
     pub scanner_results: Vec<DomainScanCandidate>,
     pub scanner_status: String,
@@ -42,9 +50,12 @@ impl Default for DomainParityState {
     fn default() -> Self {
         Self {
             project_commits: HashMap::new(),
+            savepoints_by_doc: HashMap::new(),
             xdf_checksums: HashMap::new(),
             checksum_audit: None,
             checksum_feedback: None,
+            checksum_repair_armed: None,
+            checksum_filter: String::new(),
             scanner_worker: AsyncScannerWorker::default(),
             scanner_results: Vec::new(),
             scanner_status: "Ready. Click Run Scan to analyze active ROM offline.".to_owned(),
@@ -255,11 +266,13 @@ impl PilotApp {
             default_kiviproj_dest(self)
         };
         let commits = self.active_commits().to_vec();
-        match save_kiviproj_atomic(
+        let savepoints = self.domain.savepoints_by_doc.get(&self.session.doc_id);
+        match save_kiviproj_with_savepoints_atomic(
             &dest,
             self.session.source_path.as_deref(),
             &self.session,
             &commits,
+            savepoints,
             self.save_overwrite,
         ) {
             Ok(written) => {
@@ -336,6 +349,10 @@ impl PilotApp {
                 self.create_project_checkpoint();
                 true
             }
+            ("inspector_ver", "proj_savepoint") => {
+                self.create_named_savepoint("");
+                true
+            }
             ("inspector_ver", "proj_save") | ("save_as_actions", "save_kiviproj") => {
                 self.save_project_bundle();
                 true
@@ -354,7 +371,28 @@ impl PilotApp {
             ("inspector_csum", "repair_shadow")
             | ("save_as_actions", "repair_shadow")
             | ("cs_c_b", "repair") => {
-                self.repair_active_checksums_shadow(None);
+                // Explicit two-step confirmation before mutating shadow RAM checksums.
+                let target = self
+                    .domain
+                    .checksum_repair_armed
+                    .clone()
+                    .unwrap_or_else(|| "auto".to_owned());
+                if self.domain.checksum_repair_armed.is_some() {
+                    self.domain.checksum_repair_armed = None;
+                    let algo = (target != "auto").then_some(target.as_str());
+                    self.repair_active_checksums_shadow(algo);
+                } else {
+                    self.domain.checksum_repair_armed = Some("auto".to_owned());
+                    self.domain.checksum_feedback = Some(EditFeedback::ok(
+                        "Repair armed: click Confirm Repair to update shadow RAM (undoable) or Cancel.",
+                    ));
+                }
+                true
+            }
+            ("cs_c_b", "repair_cancel") | ("inspector_csum", "repair_cancel") => {
+                self.domain.checksum_repair_armed = None;
+                self.domain.checksum_feedback =
+                    Some(EditFeedback::ok("Checksum repair cancelled."));
                 true
             }
             ("cs_btns", "cs_moto") | ("cs_btns", "cs_all") => {
@@ -429,7 +467,7 @@ impl PilotApp {
         }
     }
 
-    pub(crate) fn mount_kiviproj_import(
+    pub fn mount_kiviproj_import(
         &mut self,
         path: PathBuf,
         project: crate::project_bundle::LoadedKiviProject,
@@ -444,18 +482,97 @@ impl PilotApp {
             Some(project.report),
             id,
         );
+        doc.base_address = project.base_address;
         if project.current_rom != doc.original().as_slice() {
             let _ =
                 doc.apply_shadow_snapshot(&project.current_rom, "Load .kiviproj tip".to_owned());
         }
         let commit_count = project.commits.len();
         self.domain.project_commits.insert(id, project.commits);
+        self.domain.savepoints_by_doc.insert(id, project.savepoints);
         self.open_new_document(doc);
         self.file_feedback = Some(EditFeedback::ok(format!(
             "Loaded .kiviproj {} ({commit_count} commits)",
             project.rom_label
         )));
         self.active_modal = None;
+    }
+
+    pub(crate) fn mount_firmware_import(&mut self, path: PathBuf, image: FirmwareImage) {
+        self.record_recent_file(path.clone());
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "firmware.bin".to_owned());
+        let id = self.next_doc_id();
+        let mut doc = DocumentSession::from_loaded_bin(
+            name.clone(),
+            Some(path),
+            MemoryMap::new(image.bytes),
+            Vec::new(),
+            None,
+            id,
+        );
+        doc.base_address = image.base_address;
+        doc.source_format = image.format_label.clone();
+        let base_txt = image
+            .base_address
+            .map_or_else(|| "unknown".to_owned(), |a| format!("0x{a:08X}"));
+        let warn_txt = if image.warnings.is_empty() {
+            String::new()
+        } else {
+            format!(" | {} warnings", image.warnings.len())
+        };
+        self.open_new_document(doc);
+        self.file_feedback = Some(EditFeedback::ok(format!(
+            "Loaded {} {name} (base {base_txt}, {} segs, {} recs{warn_txt})",
+            image.format_label,
+            image.segments.len(),
+            image.record_count
+        )));
+        self.active_modal = None;
+    }
+
+    pub fn create_named_savepoint(&mut self, label: &str) {
+        let doc_id = self.session.doc_id;
+        let mgr = self
+            .domain
+            .savepoints_by_doc
+            .entry(doc_id)
+            .or_insert_with(|| {
+                SavepointManager::with_limits(MAX_SAVEPOINT_ENTRIES, MAX_SAVEPOINT_BYTES)
+            });
+        match create_session_savepoint(mgr, &self.session, label, now_ms()) {
+            Ok(meta) => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Created savepoint '{}' ({})",
+                    meta.label, meta.id
+                )));
+            }
+            Err(err) => {
+                self.file_feedback = Some(EditFeedback::err(err));
+            }
+        }
+    }
+
+    pub fn restore_named_savepoint(&mut self, sp_id: &str) {
+        let Some(mgr) = self.domain.savepoints_by_doc.get(&self.session.doc_id) else {
+            self.file_feedback = Some(EditFeedback::err("No savepoints for active document"));
+            return;
+        };
+        match restore_session_savepoint(mgr, &mut self.session, sp_id) {
+            Ok(EditOutcome::Applied { label, .. }) => {
+                self.sync_sources();
+                self.refresh_edit_inputs();
+                self.file_feedback = Some(EditFeedback::ok(label));
+            }
+            Ok(EditOutcome::NoOp) => {
+                self.file_feedback = Some(EditFeedback::ok("Already matches savepoint"));
+            }
+            Err(err) => {
+                self.file_feedback = Some(EditFeedback::err(err));
+            }
+        }
     }
 
     pub(crate) fn mount_container_summary(&mut self, summary: ContainerSummary) {

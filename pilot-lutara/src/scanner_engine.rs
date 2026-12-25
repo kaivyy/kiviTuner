@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Once};
 use std::thread::{self, JoinHandle};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use kivi_core::types::{DType, Endian};
 use kivi_defs::model::{MapDef, MapKind, Scaling};
@@ -52,11 +52,15 @@ pub struct ScanJobResult {
     pub note: String,
 }
 
+/// Default scanner timeout deadline in milliseconds (cooperative check).
+pub const SCAN_TIMEOUT_MS: u64 = 15_000;
+
 enum ScanCmd {
     Run {
         job_id: u64,
         mode: ScannerTab,
         min_conf: u8,
+        timeout_ms: u64,
         rom: Vec<u8>,
         cancel: Arc<AtomicBool>,
         reply: Sender<ScanJobResult>,
@@ -64,21 +68,42 @@ enum ScanCmd {
     Shutdown,
 }
 
+fn sort_candidates_deterministic(candidates: &mut [DomainScanCandidate]) {
+    candidates.sort_by(|a, b| {
+        b.confidence
+            .cmp(&a.confidence)
+            .then_with(|| a.address.cmp(&b.address))
+            .then_with(|| a.rows.cmp(&b.rows))
+            .then_with(|| a.cols.cmp(&b.cols))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
 fn run_scan_sync(
     job_id: u64,
     mode: ScannerTab,
     min_conf: u8,
+    timeout_ms: u64,
     rom: &[u8],
     cancel: &AtomicBool,
 ) -> ScanJobResult {
     init_bounded_scanner_pool();
     let t0 = Instant::now();
+    let deadline = Duration::from_millis(timeout_ms);
     if cancel.load(Ordering::Relaxed) {
         return ScanJobResult {
             job_id,
             candidates: Vec::new(),
             elapsed_ms: 0,
             note: "Scan cancelled".to_owned(),
+        };
+    }
+    if timeout_ms == 0 {
+        return ScanJobResult {
+            job_id,
+            candidates: Vec::new(),
+            elapsed_ms: 0,
+            note: "Scan timed out (0 ms budget)".to_owned(),
         };
     }
 
@@ -191,6 +216,24 @@ fn run_scan_sync(
         }
     };
 
+    if cancel.load(Ordering::Relaxed) {
+        return ScanJobResult {
+            job_id,
+            candidates: Vec::new(),
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            note: "Scan cancelled".to_owned(),
+        };
+    }
+    if t0.elapsed() > deadline {
+        return ScanJobResult {
+            job_id,
+            candidates: Vec::new(),
+            elapsed_ms: t0.elapsed().as_millis() as u64,
+            note: format!("Scan timed out after {timeout_ms} ms"),
+        };
+    }
+    let mut candidates = candidates;
+    sort_candidates_deterministic(&mut candidates);
     ScanJobResult {
         job_id,
         candidates,
@@ -243,11 +286,13 @@ impl AsyncScannerWorker {
                             job_id,
                             mode,
                             min_conf,
+                            timeout_ms,
                             rom,
                             cancel,
                             reply,
                         } => {
-                            let res = run_scan_sync(job_id, mode, min_conf, &rom, &cancel);
+                            let res =
+                                run_scan_sync(job_id, mode, min_conf, timeout_ms, &rom, &cancel);
                             let _ = reply.send(res);
                         }
                         ScanCmd::Shutdown => break,
@@ -283,6 +328,7 @@ impl AsyncScannerWorker {
             job_id,
             mode,
             min_conf,
+            timeout_ms: SCAN_TIMEOUT_MS,
             rom,
             cancel,
             reply,

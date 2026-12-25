@@ -124,6 +124,9 @@ impl PilotApp {
             split_3d_ratio: self.split_3d_ratio,
             split_wave_ratio: self.split_wave_ratio,
             dark_mode: self.dark_mode,
+            heatmap_palette: self.palette,
+            display_mode: self.display_mode,
+            confirm_checksum_repair: self.parity.confirm_checksum_repair,
             recent_files: self.recent_files.clone(),
         };
         let _ = workspace_persist::save_workspace_state(path, &ws);
@@ -406,7 +409,12 @@ impl PilotApp {
                 )));
                 self.file_loader.start_load_defs(path, rom_bytes, true);
             }
-            SniffedKind::A2l | SniffedKind::Kp | SniffedKind::Damos => {
+            SniffedKind::A2l
+            | SniffedKind::Kp
+            | SniffedKind::Damos
+            | SniffedKind::EcuXml
+            | SniffedKind::EcuIni
+            | SniffedKind::CsvDefs => {
                 if !self.document.has_rom() {
                     self.file_feedback = Some(EditFeedback::err(format!(
                         "Open a BIN/ROM file before importing {} definitions",
@@ -417,6 +425,9 @@ impl PilotApp {
                 let def_kind = match kind {
                     SniffedKind::A2l => DefImportKind::A2l,
                     SniffedKind::Kp => DefImportKind::Kp,
+                    SniffedKind::EcuXml => DefImportKind::EcuXml,
+                    SniffedKind::EcuIni => DefImportKind::EcuIni,
+                    SniffedKind::CsvDefs => DefImportKind::CsvDefs,
                     _ => DefImportKind::Damos,
                 };
                 let rom_bytes = self.session.original().as_slice().to_vec();
@@ -427,6 +438,13 @@ impl PilotApp {
                 )));
                 self.file_loader
                     .start_load_defs_kind(path, rom_bytes, def_kind);
+            }
+            SniffedKind::FirmwareHex => {
+                self.file_feedback = Some(EditFeedback::ok(format!(
+                    "Parsing firmware HEX/SREC: {}",
+                    path.display()
+                )));
+                self.file_loader.start_load_firmware(path);
             }
             SniffedKind::Ols => {
                 self.file_feedback = Some(EditFeedback::ok(format!(
@@ -448,11 +466,6 @@ impl PilotApp {
                     path.display()
                 )));
                 self.file_loader.start_inspect_container(path);
-            }
-            SniffedKind::DeferredFormat(tag) => {
-                self.file_feedback = Some(EditFeedback::err(format!(
-                    "Format {tag} is not enabled in Phase 6B-5 offline pilot"
-                )));
             }
             SniffedKind::Unknown => {
                 self.file_feedback = Some(EditFeedback::err(format!(
@@ -531,6 +544,10 @@ impl PilotApp {
                 self.mount_kiviproj_import(path, project);
                 true
             }
+            Ok(LoadPayload::Firmware { path, image }) => {
+                self.mount_firmware_import(path, image);
+                true
+            }
             Ok(LoadPayload::Container { summary, .. }) => {
                 self.mount_container_summary(summary);
                 true
@@ -575,20 +592,50 @@ impl PilotApp {
     }
 
     /// Executes safe offline Save As writing an isolated copy without mutating source.
+    /// Automatically selects Intel HEX (`.hex`/`.ihex`), S-Record (`.s37`/`.s19`/`.srec`),
+    /// or raw `.bin` export while requiring an explicit base address for HEX/SREC.
     pub fn execute_save_as(&mut self) {
         self.session.ensure_checksums();
         let dest = PathBuf::from(self.save_path_input.trim());
-        match save_shadow_as(
-            self.session.shadow(),
-            self.session.source_path.as_deref(),
-            &dest,
-            self.save_overwrite,
-        ) {
+        let ext = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        let result = match ext.as_str() {
+            "hex" | "ihex" => {
+                let base = self.session.base_address.unwrap_or(0);
+                crate::hex_srec::export_shadow_to_ihex_atomic(
+                    &dest,
+                    self.session.source_path.as_deref(),
+                    self.session.shadow().as_slice(),
+                    base,
+                    self.save_overwrite,
+                )
+            }
+            "s19" | "s28" | "s37" | "srec" | "mot" => {
+                let base = self.session.base_address.unwrap_or(0);
+                crate::hex_srec::export_shadow_to_srec_atomic(
+                    &dest,
+                    self.session.source_path.as_deref(),
+                    self.session.shadow().as_slice(),
+                    base,
+                    self.save_overwrite,
+                )
+            }
+            _ => save_shadow_as(
+                self.session.shadow(),
+                self.session.source_path.as_deref(),
+                &dest,
+                self.save_overwrite,
+            ),
+        };
+        match result {
             Ok(written) => {
                 self.session.last_saved_path = Some(dest.clone());
                 self.file_feedback = Some(EditFeedback::ok(format!(
                     "Saved offline copy ({} KiB): {}",
-                    written / 1024,
+                    written.div_ceil(1024),
                     dest.display()
                 )));
             }

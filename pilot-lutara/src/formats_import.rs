@@ -12,7 +12,12 @@ use std::path::Path;
 use kivi_core::address_translation::cpu_to_raw;
 use kivi_core::ingest::MAX_BINARY_SIZE;
 use kivi_core::types::{DType, Endian};
-use kivi_defs::model::{MapDef, MapKind, Scaling};
+use kivi_defs::csv_import::parse_delimited_xdf;
+use kivi_defs::ecu_ini::parse_ecu_ini;
+use kivi_defs::ecu_xml::parse_ecu_xml_for_rom;
+use kivi_defs::kivi_json::maps_to_json;
+use kivi_defs::model::{Definitions, MapDef, MapKind, Scaling};
+use kivi_defs::xdf_export::export_xdf_definitions;
 use kivi_formats::container::{frf_plaintext_kind, FrfPlaintext};
 use kivi_formats::ols_project::{parse_ols, OlsMap};
 use kivi_formats::vbf::parse_vbf_segments;
@@ -686,4 +691,138 @@ pub fn inspect_oem_container_bytes(
         }),
         other => Err(format!("Unsupported OEM container extension '.{other}'")),
     }
+}
+
+fn flatten_definitions(defs: Definitions, origin: &str) -> Vec<MapDef> {
+    let mut out = defs.maps;
+    for m in &mut out {
+        if m.origin.is_none() {
+            m.origin = Some(origin.to_owned());
+        }
+    }
+    out
+}
+
+/// Imports and validates an ECUFlash/RomRaider XML definition file against `rom_bytes`.
+pub fn import_ecu_xml_from_path(
+    path: &Path,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    let text = read_bounded_text(path, MAX_DEF_FILE_BYTES, "ECU XML")?;
+    parse_ecu_xml_str_validated(&text, rom_bytes)
+}
+
+pub fn parse_ecu_xml_str_validated(
+    xml: &str,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    if xml.trim().is_empty() {
+        return Err("ECU XML input is empty".to_owned());
+    }
+    if xml.len() > MAX_DEF_FILE_BYTES {
+        return Err("ECU XML input exceeds 32 MiB safety limit".to_owned());
+    }
+    let res = parse_ecu_xml_for_rom(xml, (!rom_bytes.is_empty()).then_some(rom_bytes))?;
+    let mut report = XdfValidationReport::default();
+    for w in res.warnings {
+        report.warning_count += 1;
+        if report.diagnostics.len() < 64 {
+            report.diagnostics.push(w);
+        }
+    }
+    let maps = flatten_definitions(res.definitions, "ecu_xml");
+    Ok((
+        validate_and_dedup_maps(maps, rom_bytes.len(), &mut report),
+        report,
+    ))
+}
+
+/// Imports and validates a TunerStudio/Speeduino/rusEFI `.ini` definition file.
+pub fn import_ecu_ini_from_path(
+    path: &Path,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    let text = read_bounded_text(path, MAX_DEF_FILE_BYTES, "ECU INI")?;
+    parse_ecu_ini_str_validated(&text, rom_bytes)
+}
+
+pub fn parse_ecu_ini_str_validated(
+    src: &str,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    if src.trim().is_empty() {
+        return Err("ECU INI input is empty".to_owned());
+    }
+    if src.len() > MAX_DEF_FILE_BYTES {
+        return Err("ECU INI input exceeds 32 MiB safety limit".to_owned());
+    }
+    let ini = parse_ecu_ini(src, &[]);
+    let mut report = XdfValidationReport::default();
+    let maps = flatten_definitions(ini.to_definitions(), "ecu_ini");
+    Ok((
+        validate_and_dedup_maps(maps, rom_bytes.len(), &mut report),
+        report,
+    ))
+}
+
+/// Imports and validates delimited CSV/TSV map definitions.
+pub fn import_csv_defs_from_path(
+    path: &Path,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    let text = read_bounded_text(path, MAX_DEF_FILE_BYTES, "CSV/TSV defs")?;
+    let delim = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("tsv"))
+        .then_some('\t');
+    parse_csv_defs_str_validated(&text, delim, rom_bytes)
+}
+
+pub fn parse_csv_defs_str_validated(
+    src: &str,
+    delimiter: Option<char>,
+    rom_bytes: &[u8],
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    if src.trim().is_empty() {
+        return Err("CSV/TSV definition input is empty".to_owned());
+    }
+    if src.len() > MAX_DEF_FILE_BYTES {
+        return Err("CSV/TSV definition input exceeds 32 MiB safety limit".to_owned());
+    }
+    let defs = parse_delimited_xdf(src, delimiter)?;
+    let mut report = XdfValidationReport::default();
+    let maps = flatten_definitions(defs, "csv");
+    Ok((
+        validate_and_dedup_maps(maps, rom_bytes.len(), &mut report),
+        report,
+    ))
+}
+
+/// Atomically exports active map definitions as TunerPro XDF 1.70 XML.
+pub fn export_defs_to_xdf_atomic(
+    dest: &Path,
+    source_path: Option<&Path>,
+    title: &str,
+    maps: &[MapDef],
+    overwrite: bool,
+) -> Result<usize, crate::file_workflow::SaveError> {
+    let defs = Definitions {
+        maps: maps.to_vec(),
+        ..Definitions::default()
+    };
+    let xml = export_xdf_definitions(&defs, title);
+    crate::file_workflow::write_bytes_atomic(xml.as_bytes(), source_path, dest, overwrite)
+}
+
+/// Atomically exports active map definitions as kivi-JSON.
+pub fn export_defs_to_json_atomic(
+    dest: &Path,
+    source_path: Option<&Path>,
+    maps: &[MapDef],
+    overwrite: bool,
+) -> Result<usize, crate::file_workflow::SaveError> {
+    let json = maps_to_json(maps)
+        .map_err(|e| crate::file_workflow::SaveError::Io(format!("JSON export failed: {e}")))?;
+    crate::file_workflow::write_bytes_atomic(json.as_bytes(), source_path, dest, overwrite)
 }
