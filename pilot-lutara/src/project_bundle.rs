@@ -12,7 +12,9 @@ use std::path::Path;
 use kivi_core::ingest::MAX_BINARY_SIZE;
 use kivi_defs::model::MapDef;
 use kivi_project::delta::{compute_diff, reconstruct_rom_at_commit, Commit};
-use kivi_project::savepoints::{MapAnnotation, SavepointManager, SavepointMeta};
+#[cfg(test)]
+use kivi_project::savepoints::MapAnnotation;
+use kivi_project::savepoints::{SavepointManager, SavepointMeta};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -96,7 +98,7 @@ pub fn create_session_savepoint(
 }
 
 /// Restores a named savepoint strictly onto shadow RAM as one undoable transaction.
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn restore_session_savepoint(
     mgr: &SavepointManager,
     session: &mut DocumentSession,
