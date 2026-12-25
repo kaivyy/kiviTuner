@@ -34,7 +34,7 @@ pub struct ToastMessage {
 }
 
 /// Editable draft metadata for Map Properties and Create New Map.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct MapPropsDraft {
     pub creating_new: bool,
     pub name: String,
@@ -536,12 +536,14 @@ impl PilotApp {
             ("op_row", "apply_ed") => {
                 let delta = self.workbench.edit_delta.parse::<f64>().unwrap_or(0.0);
                 let op = match self.workbench.edit_op {
-                    1 => SelectionEditOp::Multiply(delta),
-                    2 => SelectionEditOp::Set(delta),
-                    _ => SelectionEditOp::Add(delta),
+                    1 => SelectionEditOp::ScalePercent(delta),
+                    2 => SelectionEditOp::SetAbsolute(delta),
+                    _ => SelectionEditOp::AddDelta(delta),
                 };
                 let sel = self.active_matrix_selection();
-                let res = self.session.apply_selection_op(self.selected_map, sel, op);
+                let res = self
+                    .session
+                    .apply_map_selection_op(self.selected_map, sel, op);
                 self.apply_matrix_result(res);
                 self.push_toast(ToastSeverity::Info, "Applied bulk op to shadow RAM");
                 true
@@ -550,7 +552,7 @@ impl PilotApp {
                 let sel = self.active_matrix_selection();
                 let res = self
                     .session
-                    .interpolate_selection(self.selected_map, sel);
+                    .apply_map_selection_interpolate(self.selected_map, sel);
                 self.apply_matrix_result(res);
                 true
             }
@@ -671,7 +673,9 @@ impl PilotApp {
             ("fl_rw_btns", "sim_read") => {
                 let len = self.session.shadow().len();
                 match self.parity.hw_sim.start_simulated_read(len) {
-                    Ok(_) => self.push_toast(ToastSeverity::Info, "Simulated read-only dump started"),
+                    Ok(_) => {
+                        self.push_toast(ToastSeverity::Info, "Simulated read-only dump started")
+                    }
                     Err(e) => self.push_toast(ToastSeverity::Error, e.to_string()),
                 }
                 true

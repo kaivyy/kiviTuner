@@ -30,7 +30,9 @@ use kivi_defs::map_ops::CellSelection;
 
 #[test]
 fn hex_and_srec_round_trip_extended_addr_overlap_and_corruption() {
-    let payload: Vec<u8> = (0..128u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect();
+    let payload: Vec<u8> = (0..128u8)
+        .map(|i| i.wrapping_mul(7).wrapping_add(3))
+        .collect();
     let base = 0x0002_0000u32;
 
     // Intel HEX extended linear address (type 04) round-trip
@@ -159,7 +161,7 @@ fn axis_editing_enforces_strict_monotonicity_and_undo() {
         scaling: Scaling::raw(DType::U16),
         kind: MapKind::Function,
         x_axis: Some(AxisDef {
-            address: Some(0), // 0 treated as non-ROM; test ROM address at 0x08 next
+            address: 0, // 0 treated as non-ROM; test ROM address at 0x08 next
             ..AxisDef::default()
         }),
         read_only: false,
@@ -177,7 +179,7 @@ fn axis_editing_enforces_strict_monotonicity_and_undo() {
     }
     let mut def2 = def;
     def2.x_axis = Some(AxisDef {
-        address: Some(8),
+        address: 8,
         dtype: DType::U16,
         endian: Endian::Big,
         values: vec![100.0, 200.0, 300.0, 400.0],
@@ -194,7 +196,10 @@ fn axis_editing_enforces_strict_monotonicity_and_undo() {
     assert_eq!(s.defs[0].x_axis.as_ref().unwrap().values[1], 250.0);
     assert!(s.is_dirty());
     assert!(s.undo().is_ok());
-    assert_eq!(s.shadow().read_value(10, DType::U16, Endian::Big).unwrap(), 200.0);
+    assert_eq!(
+        s.shadow().read_value(10, DType::U16, Endian::Big).unwrap(),
+        200.0
+    );
 }
 
 #[test]
@@ -253,21 +258,30 @@ fn ui_scope_round_trip_hits_every_new_action_handler() {
     let mut ui = Ui::default();
 
     // Verify exact scopes match UI tree builders so zero buttons silently no-op.
-    assert!(app.activate(ElementId::new("mm_hdr", "mm_reanalyze"), &mut ui));
-    assert!(app.activate(ElementId::new("matrix_edit", "axis_toggle_xy"), &mut ui));
-    assert!(app.activate(ElementId::new("matrix_edit", "axis_apply"), &mut ui));
-    assert!(app.activate(ElementId::new("op_row", "copy_tsv"), &mut ui));
-    assert!(app.activate(ElementId::new("op_row", "apply_ed"), &mut ui));
-    assert!(app.activate(ElementId::new("op_row", "paste_tsv"), &mut ui));
-    assert!(app.activate(ElementId::new("mp_btns", "mp_new"), &mut ui));
-    assert!(app.activate(ElementId::new("mp_btns", "mp_save"), &mut ui));
-    assert!(app.activate(ElementId::new("fl_c1_b", "sim_connect"), &mut ui));
-    assert!(app.activate(ElementId::new("fl_term_bar", "send_diag"), &mut ui));
-    assert!(app.activate(ElementId::new("fl_c1_b", "sim_disconnect"), &mut ui));
-    assert!(app.activate(ElementId::new("inspector_ver", "proj_savepoint"), &mut ui));
+    assert!(app.activate(ElementId::button("mm_hdr", "mm_reanalyze"), &mut ui));
+    assert!(app.activate(ElementId::button("matrix_edit", "axis_toggle_xy"), &mut ui));
+    assert!(app.activate(ElementId::button("matrix_edit", "axis_apply"), &mut ui));
+    assert!(app.activate(ElementId::button("op_row", "copy_tsv"), &mut ui));
+    assert!(app.activate(ElementId::button("op_row", "apply_ed"), &mut ui));
+    assert!(app.activate(ElementId::button("op_row", "paste_tsv"), &mut ui));
+    assert!(app.activate(ElementId::button("mp_btns", "mp_new"), &mut ui));
+    assert!(app.activate(ElementId::button("mp_btns", "mp_save"), &mut ui));
+    assert!(app.activate(ElementId::button("fl_c1_b", "sim_connect"), &mut ui));
+    assert!(app.activate(ElementId::button("fl_term_bar", "send_diag"), &mut ui));
+    assert!(app.activate(ElementId::button("fl_c1_b", "sim_disconnect"), &mut ui));
+    assert!(app.activate(
+        ElementId::button("inspector_ver", "proj_savepoint"),
+        &mut ui
+    ));
     // Two-step checksum repair arm -> cancel path.
-    assert!(app.activate(ElementId::new("inspector_csum", "repair_shadow"), &mut ui));
+    assert!(app.activate(
+        ElementId::button("inspector_csum", "repair_shadow"),
+        &mut ui
+    ));
     assert!(app.domain.checksum_repair_armed.is_some());
-    assert!(app.activate(ElementId::new("inspector_csum", "repair_cancel"), &mut ui));
+    assert!(app.activate(
+        ElementId::button("inspector_csum", "repair_cancel"),
+        &mut ui
+    ));
     assert!(app.domain.checksum_repair_armed.is_none());
 }

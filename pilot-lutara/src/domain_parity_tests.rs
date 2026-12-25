@@ -74,7 +74,7 @@ fn formats_sniffer_and_offline_importers_lock_oob_and_verify_containers() {
     );
     assert_eq!(
         sniff_format(std::path::Path::new("f.hex"), b""),
-        SniffedKind::DeferredFormat("HEX/SREC (deferred)")
+        SniffedKind::FirmwareHex
     );
 
     // 1. A2L with MEMORY_SEGMENT + valid MAP + OOB VALUE locked read_only.

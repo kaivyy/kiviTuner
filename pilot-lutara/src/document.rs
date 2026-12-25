@@ -35,7 +35,7 @@ use crate::document_parse::{
     cluster_from_offsets, coalesce_ranges, crc32_update, encode_raw_exact, encode_raw_masked,
     extract_matrix_from_mem, format_raw_hex, format_word_hex, parse_cell_input,
     parse_hex_word_input, plan_axis_breakpoint_write, plan_selection_writes_for_mem,
-    validate_selection_bounds, window_mod256,
+    plan_snapshot_diff, validate_selection_bounds, window_mod256,
 };
 pub use crate::document_undo::{ChecksumFreshness, DeferredUndoStack, EditError, EditOutcome};
 use crate::fixture::{DiffCluster, PilotFixture};
@@ -674,6 +674,24 @@ impl DocumentSession {
         self.apply_planned_writes_atomic(&planned, label)
     }
 
+    /// Applies a typed bulk edit operation (`AddDelta`, `ScalePercent`, `SetAbsolute`, `ClampRange`)
+    /// across a rectangular selection as one atomic undoable shadow transaction.
+    pub fn apply_map_selection_op(
+        &mut self,
+        map_idx: usize,
+        sel: CellSelection,
+        op: SelectionEditOp,
+    ) -> Result<EditOutcome, EditError> {
+        let def = self.ensure_writable(map_idx)?;
+        validate_selection_bounds(&def, sel)?;
+        let matrix = self.extract_matrix(&def, true)?;
+        let updated = apply_selection_edit(&matrix, sel, op)
+            .map_err(|e| EditError::InvalidSelection(e.to_string()))?;
+        let planned = self.plan_selection_writes(&def, sel, &updated, true)?;
+        let label = format!("Bulk edit {}", def.name);
+        self.apply_planned_writes_atomic(&planned, label)
+    }
+
     /// Bilinearly interpolates a rectangular region using surrounding border cells.
     pub fn apply_map_selection_interpolate(
         &mut self,
@@ -941,27 +959,7 @@ impl DocumentSession {
         target_bytes: &[u8],
         label: String,
     ) -> Result<EditOutcome, EditError> {
-        let len = self.shadow.len();
-        if target_bytes.len() != len {
-            return Err(EditError::OffsetOutOfBounds {
-                offset: target_bytes.len(),
-                size: len,
-            });
-        }
-        let mut planned: Vec<(usize, Vec<u8>)> = Vec::new();
-        let cur = self.shadow.as_slice();
-        let mut i = 0usize;
-        while i < len {
-            if cur[i] == target_bytes[i] {
-                i += 1;
-                continue;
-            }
-            let start = i;
-            while i < len && cur[i] != target_bytes[i] {
-                i += 1;
-            }
-            planned.push((start, target_bytes[start..i].to_vec()));
-        }
+        let planned = plan_snapshot_diff(self.shadow.as_slice(), target_bytes)?;
         if planned.is_empty() {
             return Ok(EditOutcome::NoOp);
         }

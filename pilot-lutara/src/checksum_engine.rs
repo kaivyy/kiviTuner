@@ -85,13 +85,13 @@ fn analyze_ranges(
     let mut invalid = 0usize;
     let mut intervals: Vec<(usize, usize, String)> = Vec::new();
     for spec in xdf_specs {
-        if spec.region_start >= spec.region_end
-            || spec.region_end > rom_len
+        if spec.start_address >= spec.end_address
+            || spec.end_address > rom_len
             || spec.store_address >= rom_len
         {
             invalid = invalid.saturating_add(1);
         } else {
-            intervals.push((spec.region_start, spec.region_end, spec.title.clone()));
+            intervals.push((spec.start_address, spec.end_address, spec.name.clone()));
         }
     }
     for rep in oem_matches {

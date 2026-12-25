@@ -92,7 +92,7 @@ pub fn create_session_savepoint(
     } else {
         validate_safe_label(label, "savepoint label")?
     };
-    mgr.create_savepoint(clean, session.shadow().as_slice(), created_at_ms)
+    Ok(mgr.create_savepoint(&clean, session.shadow().as_slice(), created_at_ms))
 }
 
 /// Restores a named savepoint strictly onto shadow RAM as one undoable transaction.
@@ -120,16 +120,15 @@ pub fn set_map_annotation(
         return Err("Annotation note contains invalid control character".to_owned());
     }
     let clean_author: String = author.trim().chars().take(48).collect();
-    Ok(mgr.set_annotation(
-        map_id.to_owned(),
-        if clean_author.is_empty() {
-            "local".to_owned()
-        } else {
-            clean_author
-        },
-        clean_note,
-        updated_at_ms,
-    ))
+    let author_ref = if clean_author.is_empty() {
+        "local"
+    } else {
+        clean_author.as_str()
+    };
+    mgr.set_annotation(map_id, author_ref, &clean_note, updated_at_ms);
+    mgr.get_annotation(map_id)
+        .cloned()
+        .ok_or_else(|| "Annotation map_id cannot be empty".to_owned())
 }
 
 /// Pure-Rust standard Base64 encoder (RFC 4648).

@@ -28,7 +28,7 @@ mod toolkit_math;
 use crate::workspace_persist::{self, DocViewState, PersistedWorkspace};
 pub use domain_actions::DomainParityState;
 pub use file_actions::EXPLORER_ROW_HEIGHT;
-pub use parity_actions::{MapPropsDraft, ParityState, ToastMessage, ToastSeverity};
+pub use parity_actions::{ParityState, ToastSeverity};
 pub use state::*;
 
 pub struct PilotApp {

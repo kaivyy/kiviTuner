@@ -158,11 +158,7 @@ pub fn analyze_autotune_offline(session: &DocumentSession, map_idx: usize) -> Au
             target_afr
         };
         let variance = if samples > 1 {
-            accepted
-                .iter()
-                .map(|x| (x - mean_afr).powi(2))
-                .sum::<f64>()
-                / samples as f64
+            accepted.iter().map(|x| (x - mean_afr).powi(2)).sum::<f64>() / samples as f64
         } else {
             0.0
         };
@@ -233,11 +229,7 @@ pub fn decode_vin_iso3779(raw: &str) -> Result<String, String> {
         }
     };
     let weights = [8u32, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2];
-    let sum: u32 = vin
-        .bytes()
-        .zip(weights)
-        .map(|(b, w)| translit(b) * w)
-        .sum();
+    let sum: u32 = vin.bytes().zip(weights).map(|(b, w)| translit(b) * w).sum();
     let expected = match sum % 11 {
         10 => b'X',
         d => b'0' + d as u8,
@@ -344,18 +336,24 @@ pub fn run_auto_port_summary(
         ..AutoPortOptions::default()
     };
     let rep = auto_port_definitions(source_rom, &defs, target_rom, &opts);
+    let matched = rep.ported_maps + rep.ported_constants + rep.ported_flags;
     format!(
-        "Auto-port: {}/{} matched across {} defs",
-        rep.matched_count,
-        rep.entries.len(),
+        "Auto-port: {matched}/{} matched across {} defs",
+        rep.total_items,
         source_defs.len()
     )
 }
 
 /// Looks up JEDEC manufacturer + device ID via `kivi_core::flash_target::describe_flash_target`.
 pub fn lookup_jedec_silicon(mfr_hex: &str, dev_hex: &str) -> Result<String, String> {
-    let mfr_clean = mfr_hex.trim().trim_start_matches("0x").trim_start_matches("0X");
-    let dev_clean = dev_hex.trim().trim_start_matches("0x").trim_start_matches("0X");
+    let mfr_clean = mfr_hex
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
+    let dev_clean = dev_hex
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X");
     let mfr = u32::from_str_radix(mfr_clean, 16)
         .map_err(|_| format!("Invalid JEDEC mfr hex '{mfr_hex}'"))?;
     let dev = u32::from_str_radix(dev_clean, 16)

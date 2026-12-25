@@ -169,7 +169,7 @@ pub(super) fn kbd_pill(key: &'static str, text: &'static str, k: KiviTokens) -> 
 
 pub(super) fn tint_btn(
     key: &'static str,
-    label: &'static str,
+    label: impl Into<String>,
     active: bool,
     disabled: bool,
     k: KiviTokens,

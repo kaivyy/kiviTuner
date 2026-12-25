@@ -42,6 +42,7 @@ fn persisted_workspace_round_trips_and_recovers_from_corrupt_or_bad_schema() {
         split_wave_ratio: 0.42,
         dark_mode: false,
         recent_files: vec![existing.clone(), dir.join("gone.bin")],
+        ..PersistedWorkspace::default()
     };
     save_workspace_state(&cfg, &ws).expect("save ws");
     let loaded = load_workspace_state(&cfg);

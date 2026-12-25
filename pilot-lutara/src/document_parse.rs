@@ -479,10 +479,13 @@ pub(crate) fn plan_axis_breakpoint_write(
         def.x_axis.as_ref()
     }
     .ok_or_else(|| EditError::ReadOnlyMap("Axis metadata missing".into()))?;
-    let base_addr = axis
-        .address
-        .filter(|&a| a > 0)
-        .ok_or_else(|| EditError::ReadOnlyMap("Axis has no ROM address (read-only)".into()))?;
+    let base_addr = if axis.address > 0 {
+        axis.address
+    } else {
+        return Err(EditError::ReadOnlyMap(
+            "Axis has no ROM address (read-only)".into(),
+        ));
+    };
     if idx >= axis.values.len() {
         return Err(EditError::CellOutOfBounds {
             row: usize::from(is_y) * idx,
@@ -494,7 +497,9 @@ pub(crate) fn plan_axis_breakpoint_write(
     let actual_eng = kivi_defs::expr::evaluate_scaling(&axis.scaling.equation, raw)
         .map_err(|e| EditError::ScalingError(e.to_string()))?;
     if !actual_eng.is_finite() {
-        return Err(EditError::InvalidNumber("Scaled axis value non-finite".into()));
+        return Err(EditError::InvalidNumber(
+            "Scaled axis value non-finite".into(),
+        ));
     }
     if idx > 0 && actual_eng <= axis.values[idx - 1] {
         return Err(EditError::ValueOutOfRange(format!(
@@ -527,6 +532,33 @@ pub(crate) fn plan_axis_breakpoint_write(
     Ok((off, encoded, actual_eng))
 }
 
+/// Plans a diff between `cur` and `target_bytes` as contiguous modified byte spans.
+pub(crate) fn plan_snapshot_diff(
+    cur: &[u8],
+    target_bytes: &[u8],
+) -> Result<Vec<(usize, Vec<u8>)>, EditError> {
+    if target_bytes.len() != cur.len() {
+        return Err(EditError::OffsetOutOfBounds {
+            offset: target_bytes.len(),
+            size: cur.len(),
+        });
+    }
+    let mut planned = Vec::new();
+    let mut i = 0usize;
+    while i < cur.len() {
+        if cur[i] == target_bytes[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < cur.len() && cur[i] != target_bytes[i] {
+            i += 1;
+        }
+        planned.push((start, target_bytes[start..i].to_vec()));
+    }
+    Ok(planned)
+}
+
 pub(crate) fn format_raw_hex(dtype: DType, raw: f64) -> String {
     match dtype {
         DType::U8 => format!("0x{:02X}", raw.round() as u8),
@@ -551,24 +583,26 @@ pub(crate) fn format_word_hex(raw: &[u8], kind: DType, endian: Endian) -> String
             format!("{:04X}", u16::from_le_bytes([raw[0], raw[1]]))
         }
         (DType::U32 | DType::I32 | DType::F32, Endian::Big) => {
-            format!("{:08X}", u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]))
+            format!(
+                "{:08X}",
+                u32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]])
+            )
         }
         (DType::U32 | DType::I32 | DType::F32, Endian::Little) => {
-            format!("{:08X}", u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]))
+            format!(
+                "{:08X}",
+                u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]])
+            )
         }
         #[allow(unreachable_patterns)]
         (_, Endian::Big) if raw.len() >= 8 => format!(
             "{:016X}",
-            u64::from_be_bytes([
-                raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]
-            ])
+            u64::from_be_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
         ),
         #[allow(unreachable_patterns)]
         (_, Endian::Little) if raw.len() >= 8 => format!(
             "{:016X}",
-            u64::from_le_bytes([
-                raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]
-            ])
+            u64::from_le_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]])
         ),
         #[allow(unreachable_patterns)]
         _ => raw.iter().map(|b| format!("{b:02X}")).collect(),
