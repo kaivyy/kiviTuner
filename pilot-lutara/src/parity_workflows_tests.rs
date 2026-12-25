@@ -263,7 +263,16 @@ fn ui_scope_round_trip_hits_every_new_action_handler() {
     assert!(app.activate(ElementId::button("op_row", "paste_tsv"), &mut ui));
     assert!(app.activate(ElementId::button("mp_btns", "mp_new"), &mut ui));
     assert!(app.activate(ElementId::button("mp_btns", "mp_save"), &mut ui));
+    // Wait for simulator connect before sending read-only diagnostic query.
     assert!(app.activate(ElementId::button("fl_c1_b", "sim_connect"), &mut ui));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        app.poll_hw_sim();
+        if app.parity.hw_sim.state.is_connected() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
     assert!(app.activate(ElementId::button("fl_term_bar", "send_diag"), &mut ui));
     assert!(app.activate(ElementId::button("fl_c1_b", "sim_disconnect"), &mut ui));
     assert!(app.activate(

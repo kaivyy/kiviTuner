@@ -585,7 +585,7 @@ impl PilotApp {
                     true
                 }
                 "map_props" => {
-                    self.active_modal = Some(ModalKind::MapProperties);
+                    self.open_map_properties_editor(false);
                     true
                 }
                 "view_hex" => {
@@ -600,6 +600,9 @@ impl PilotApp {
                     true
                 }
                 _ => {
+                    if self.handle_domain_action(scope, key, id.item()) {
+                        return true;
+                    }
                     if let Some(idx) = id
                         .item()
                         .and_then(|i| usize::try_from(i.checked_sub(1)?).ok())

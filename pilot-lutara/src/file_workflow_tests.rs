@@ -47,7 +47,11 @@ fn format_sniffer_classifies_supported_and_deferred_formats() {
     );
     assert!(sniff_format(&PathBuf::from("d.a2l"), b"ASAP2").is_supported());
     assert!(sniff_format(&PathBuf::from("d.ols"), b"OLS").is_supported());
-    assert!(!sniff_format(&PathBuf::from("d.hex"), b":00000001FF").is_supported());
+    assert!(sniff_format(&PathBuf::from("d.hex"), b":00000001FF").is_supported());
+    assert_eq!(
+        sniff_format(&PathBuf::from("d.hex"), b":00000001FF"),
+        SniffedKind::FirmwareHex
+    );
     assert_eq!(
         sniff_format(&PathBuf::from("empty.unk"), &[]),
         SniffedKind::Unknown

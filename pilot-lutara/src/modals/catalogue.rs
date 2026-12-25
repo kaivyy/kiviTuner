@@ -127,8 +127,7 @@ pub(super) fn catalogue_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             .button(tint_btn("jedec_lk", "Lookup (Offline)", false, false, k))
             .width(Width::Content)
             .label(
-                Label::themed("jsp", &app.parity.jedec_result)
-                    .text_style(mono_bold(10, k.accent)),
+                Label::themed("jsp", &app.parity.jedec_result).text_style(mono_bold(10, k.accent)),
             )
             .width(Width::flex(1))
     } else {

@@ -198,7 +198,8 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
         app.set_measured_view(&mut ui, &mut text);
         let _ = render_scene(&ui, &mut text, app.active_theme(), app.bounds).expect("modal scene");
         if modal == ModalKind::Flash {
-            for dangerous in ["auto_det", "ref_dev", "cfg_ses", "read_ecu", "write_ecu"] {
+            // Physical HW and live ECU write controls stay unconditionally disabled.
+            for dangerous in ["auto_det", "write_ecu"] {
                 let node = ui
                     .semantics()
                     .find(|n| n.id.key() == dangerous)
@@ -214,7 +215,10 @@ fn all_15_modals_open_render_and_dismiss_and_flash_controls_stay_disabled() {
                 .semantics()
                 .find(|n| n.id.key() == "send_diag")
                 .expect("missing send_diag control");
-            assert!(send.disabled, "Diagnostics send_diag must stay disabled");
+            assert!(
+                send.disabled,
+                "Diagnostics send_diag must stay disabled while simulator is disconnected"
+            );
             app.flash_section = crate::app::FlashSection::ReadWrite;
             app.set_measured_view(&mut ui, &mut text);
         }

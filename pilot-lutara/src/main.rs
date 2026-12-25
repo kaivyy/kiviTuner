@@ -116,7 +116,10 @@ fn main() -> io::Result<()> {
         })?;
         return qualify_workspace::dump_workspace_review_ppm(std::path::Path::new(dir));
     }
-    if let Some(pos) = args.iter().position(|a| a == "--dump-full-migration-review") {
+    if let Some(pos) = args
+        .iter()
+        .position(|a| a == "--dump-full-migration-review")
+    {
         let dir = args.get(pos + 1).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
