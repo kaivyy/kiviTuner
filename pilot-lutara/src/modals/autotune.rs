@@ -333,43 +333,54 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
     let live_rows = app.parity.autotune_report.as_ref().map(|r| &r.rows);
     let display_count = live_rows.map_or(ROWS.len(), |r| r.len());
     for idx in 0..display_count {
-        let (coord, current, target_afr, mean_afr, std_dev, proposed, delta_pct, samples, status, kind, eligible_idx) =
-            if let Some(rows) = live_rows {
-                let r = &rows[idx];
-                (
-                    r.coord.clone(),
-                    format!("{:.2}", r.current),
-                    format!("{:.2}", r.target_afr),
-                    format!("{:.2}", r.mean_afr),
-                    format!("{:.2}", r.std_dev),
-                    format!("{:.2}", r.proposed),
-                    format!("{:+.1}%", r.delta_pct),
-                    r.samples.to_string(),
-                    r.status,
-                    r.kind,
-                    (r.kind == AutotuneFilter::Eligible).then_some(idx as u8),
-                )
-            } else {
-                let r = ROWS[idx];
-                (
-                    r.coord.to_owned(),
-                    r.current.to_owned(),
-                    r.target_afr.to_owned(),
-                    r.mean_afr.to_owned(),
-                    r.std_dev.to_owned(),
-                    r.proposed.to_owned(),
-                    r.delta_pct.to_owned(),
-                    r.samples.to_owned(),
-                    r.status,
-                    r.kind,
-                    r.eligible_idx,
-                )
-            };
+        let (
+            coord,
+            current,
+            target_afr,
+            mean_afr,
+            std_dev,
+            proposed,
+            delta_pct,
+            samples,
+            status,
+            kind,
+            eligible_idx,
+        ) = if let Some(rows) = live_rows {
+            let r = &rows[idx];
+            (
+                r.coord.clone(),
+                format!("{:.2}", r.current),
+                format!("{:.2}", r.target_afr),
+                format!("{:.2}", r.mean_afr),
+                format!("{:.2}", r.std_dev),
+                format!("{:.2}", r.proposed),
+                format!("{:+.1}%", r.delta_pct),
+                r.samples.to_string(),
+                r.status,
+                r.kind,
+                (r.kind == AutotuneFilter::Eligible).then_some(idx as u8),
+            )
+        } else {
+            let r = ROWS[idx];
+            (
+                r.coord.to_owned(),
+                r.current.to_owned(),
+                r.target_afr.to_owned(),
+                r.mean_afr.to_owned(),
+                r.std_dev.to_owned(),
+                r.proposed.to_owned(),
+                r.delta_pct.to_owned(),
+                r.samples.to_owned(),
+                r.status,
+                r.kind,
+                r.eligible_idx,
+            )
+        };
         if app.autotune_filter != AutotuneFilter::All && kind != app.autotune_filter {
             continue;
         }
-        let checked = eligible_idx
-            .is_some_and(|b| (app.autotune_selected_mask & (1u8 << b.min(7))) != 0);
+        let checked =
+            eligible_idx.is_some_and(|b| (app.autotune_selected_mask & (1u8 << b.min(7))) != 0);
         let (st_bg, st_fg) = match kind {
             AutotuneFilter::Eligible => (k.ok_tint, k.ok),
             AutotuneFilter::Clamped => (k.warn_tint, k.warn),

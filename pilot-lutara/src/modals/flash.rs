@@ -151,8 +151,11 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             )
                             .width(Width::Fixed(16))
                             .label(
-                                Label::themed("t", "FLASH SAFETY MATRIX & REDACTED FLIGHT RECORDER")
-                                    .text_style(sans_bold(10, k.secondary)),
+                                Label::themed(
+                                    "t",
+                                    "FLASH SAFETY MATRIX & REDACTED FLIGHT RECORDER",
+                                )
+                                .text_style(sans_bold(10, k.secondary)),
                             ),
                     )
                     .row(
@@ -197,7 +200,13 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                         k,
                     ))
                     .width(Width::Content)
-                    .button(tint_btn("clr_log", "Clear", false, sim.recorder.is_empty(), k))
+                    .button(tint_btn(
+                        "clr_log",
+                        "Clear",
+                        false,
+                        sim.recorder.is_empty(),
+                        k,
+                    ))
                     .width(Width::Content),
             ),
         k.surface,
@@ -349,13 +358,7 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             k,
                         ))
                         .width(Width::flex(1))
-                        .button(tint_btn(
-                            "write_ecu",
-                            "FLASH ECU (Blocked)",
-                            false,
-                            true,
-                            k,
-                        ))
+                        .button(tint_btn("write_ecu", "FLASH ECU (Blocked)", false, true, k))
                         .width(Width::flex(1)),
                 ),
             k.surface,

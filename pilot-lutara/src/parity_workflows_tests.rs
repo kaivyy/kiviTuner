@@ -245,10 +245,7 @@ fn offline_tools_autotune_vin_jedec_tsv_and_preferences() {
     assert_eq!(back.heatmap_palette, crate::theme::HeatmapPalette::Thermal);
     assert_eq!(back.display_mode, crate::app::DisplayMode::Delta);
     assert!(!back.confirm_checksum_repair);
-    assert_eq!(
-        PersistedWorkspace::deserialize("schema_version=999\n").dark_mode,
-        true
-    );
+    assert!(PersistedWorkspace::deserialize("schema_version=999\n").dark_mode);
 }
 
 #[test]

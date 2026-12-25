@@ -32,7 +32,9 @@ pub struct ChecksumAuditSnapshot {
     pub oem_matches: Vec<OemChecksumReport>,
     pub supported_engines_count: usize,
     pub oem_registry_count: usize,
+    #[allow(dead_code)]
     pub overlap_warnings: Vec<String>,
+    #[allow(dead_code)]
     pub invalid_region_count: usize,
     pub summary: String,
 }
@@ -60,6 +62,7 @@ pub fn catalog_oem_algorithms() -> Vec<OemAlgorithmInfo> {
 }
 
 /// Verifies one specific OEM algorithm ID against `shadow` without mutating any bytes.
+#[allow(dead_code)]
 pub fn verify_single_oem(shadow: &[u8], algorithm_id: &str) -> Result<OemChecksumReport, String> {
     verify_oem_by_id(shadow, algorithm_id)
 }
@@ -159,7 +162,8 @@ pub fn verify_session_checksums(
         format!("No XDF/ECU/OEM checksum blocks matched ({total} engines ready)")
     } else {
         format!(
-            "XDF {xdf_ok}/{xdf_bad} | ECU {ecu_ok}/{ecu_bad} | OEM {oem_ok}/{oem_bad} | err {errors}"
+            "XDF {xdf_ok}/{xdf_bad} | ECU {ecu_ok}/{ecu_bad} | OEM {oem_ok}/{oem_bad} | ovlp {} | err {errors}",
+            overlap_warnings.len()
         )
     };
     ChecksumAuditSnapshot {

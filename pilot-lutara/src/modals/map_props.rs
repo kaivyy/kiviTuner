@@ -84,7 +84,7 @@ pub(super) fn map_properties(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                         .label(Label::themed("l", "Data Type").text_style(sans(10, k.secondary)))
                         .button(tint_btn(
                             "mp_cycle_dtype",
-                            &format!("{:?} ({}-bit)", draft.dtype, draft.dtype.byte_size() * 8),
+                            format!("{:?} ({}-bit)", draft.dtype, draft.dtype.byte_size() * 8),
                             false,
                             false,
                             k,
@@ -98,7 +98,7 @@ pub(super) fn map_properties(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                         .label(Label::themed("l", "Endianness").text_style(sans(10, k.secondary)))
                         .button(tint_btn(
                             "mp_toggle_endian",
-                            &format!("{:?}", draft.endian),
+                            format!("{:?}", draft.endian),
                             false,
                             false,
                             k,

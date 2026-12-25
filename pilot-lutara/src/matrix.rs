@@ -556,7 +556,17 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .width(Width::Content)
         .button(action_btn("revert_cell", "Orig", false, !cell_changed, k))
         .width(Width::Content)
-        .button(action_btn("axis_toggle_xy", if app.parity.axis_is_y { "Axis Y" } else { "Axis X" }, false, false, k))
+        .button(action_btn(
+            "axis_toggle_xy",
+            if app.parity.axis_is_y {
+                "Axis Y"
+            } else {
+                "Axis X"
+            },
+            false,
+            false,
+            k,
+        ))
         .width(Width::Content)
         .text_input(
             TextInput::new("axis_idx", "Axis index", &app.parity.axis_index_input)

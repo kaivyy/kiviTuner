@@ -151,7 +151,12 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
         ],
         MenuGroup::Xdf => vec![
             ("view_defs", "View Loaded Definitions", None, false),
-            ("new_map", "New Map Definition...", None, !app.document.has_rom()),
+            (
+                "new_map",
+                "New Map Definition...",
+                None,
+                !app.document.has_rom(),
+            ),
             (
                 "open_map_props",
                 "Selected Map Scaling...",
@@ -233,12 +238,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
                 None,
                 false,
             ),
-            (
-                "open_flash",
-                "ECU Simulator & Flash Gate...",
-                None,
-                false,
-            ),
+            ("open_flash", "ECU Simulator & Flash Gate...", None, false),
             (
                 "view_replay",
                 "Replay Channels Tab",

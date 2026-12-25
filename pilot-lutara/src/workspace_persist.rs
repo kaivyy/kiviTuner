@@ -197,7 +197,10 @@ impl PersistedWorkspace {
                 _ => DisplayMode::Eng,
             };
         }
-        if let Some(v) = map.get("confirm_checksum_repair").and_then(|s| s.parse().ok()) {
+        if let Some(v) = map
+            .get("confirm_checksum_repair")
+            .and_then(|s| s.parse().ok())
+        {
             out.confirm_checksum_repair = v;
         }
         out.recent_files = recents;

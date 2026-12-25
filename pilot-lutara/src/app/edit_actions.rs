@@ -147,15 +147,13 @@ impl PilotApp {
                         self.refresh_edit_inputs();
                         changed = true;
                     }
-                    GridEvent::CopyRequested { text, .. } => {
-                        if !text.is_empty() {
-                            self.parity.clipboard_tsv = text;
-                            self.push_toast(
-                                super::ToastSeverity::Success,
-                                "Copied grid selection to clipboard",
-                            );
-                            changed = true;
-                        }
+                    GridEvent::CopyRequested { text, .. } if !text.is_empty() => {
+                        self.parity.clipboard_tsv = text;
+                        self.push_toast(
+                            super::ToastSeverity::Success,
+                            "Copied grid selection to clipboard",
+                        );
+                        changed = true;
                     }
                     _ => {}
                 }
@@ -191,15 +189,13 @@ impl PilotApp {
                         self.refresh_edit_inputs();
                         changed = true;
                     }
-                    HexEvent::CopyRequested { text, .. } => {
-                        if !text.is_empty() {
-                            self.parity.clipboard_tsv = text;
-                            self.push_toast(
-                                super::ToastSeverity::Success,
-                                "Copied hex bytes to clipboard",
-                            );
-                            changed = true;
-                        }
+                    HexEvent::CopyRequested { text, .. } if !text.is_empty() => {
+                        self.parity.clipboard_tsv = text;
+                        self.push_toast(
+                            super::ToastSeverity::Success,
+                            "Copied hex bytes to clipboard",
+                        );
+                        changed = true;
                     }
                     _ => {}
                 }

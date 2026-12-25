@@ -96,6 +96,7 @@ pub fn create_session_savepoint(
 }
 
 /// Restores a named savepoint strictly onto shadow RAM as one undoable transaction.
+#[cfg(test)]
 pub fn restore_session_savepoint(
     mgr: &SavepointManager,
     session: &mut DocumentSession,
@@ -108,6 +109,7 @@ pub fn restore_session_savepoint(
 }
 
 /// Attaches a sanitized map annotation to `SavepointManager`.
+#[cfg(test)]
 pub fn set_map_annotation(
     mgr: &mut SavepointManager,
     map_id: &str,
@@ -270,6 +272,7 @@ pub fn checkout_checkpoint(
 }
 
 /// Serializes `session`, `commits`, and optional bounded `savepoints` into `.kiviproj` v1.
+#[cfg(test)]
 pub fn save_kiviproj_atomic(
     dest: &Path,
     source_path: Option<&Path>,

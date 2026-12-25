@@ -17,9 +17,21 @@ pub(super) fn preferences_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviToke
         .row(
             Row::new("pref_theme_btns")
                 .spacing(0, 4)
-                .button(segmented_btn("pref_dark", "Carbon Dark", app.dark_mode, false, k))
+                .button(segmented_btn(
+                    "pref_dark",
+                    "Carbon Dark",
+                    app.dark_mode,
+                    false,
+                    k,
+                ))
                 .width(Width::Content)
-                .button(segmented_btn("pref_light", "Lab Light", !app.dark_mode, false, k))
+                .button(segmented_btn(
+                    "pref_light",
+                    "Lab Light",
+                    !app.dark_mode,
+                    false,
+                    k,
+                ))
                 .width(Width::Content),
         );
 

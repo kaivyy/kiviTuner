@@ -159,14 +159,14 @@ impl PilotApp {
             .trim()
             .parse::<usize>()
             .ok()
-            .filter(|&v| v >= 1 && v <= 512)
+            .filter(|&v| (1..=512).contains(&v))
             .ok_or_else(|| "Rows must be 1..=512".to_owned())?;
         let cols = d
             .cols
             .trim()
             .parse::<usize>()
             .ok()
-            .filter(|&v| v >= 1 && v <= 512)
+            .filter(|&v| (1..=512).contains(&v))
             .ok_or_else(|| "Cols must be 1..=512".to_owned())?;
         let decimals = d
             .decimals

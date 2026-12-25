@@ -172,10 +172,8 @@ fn flight_recorder_redacts_pii_bounds_ring_and_exports_atomically() {
     assert!(!rec.to_asc().contains("1FA6P8CF2H5200001"));
     assert!(!rec.to_jsonl().contains("1FA6P8CF2H5200001"));
 
-    let asc_path = std::env::temp_dir().join(format!(
-        "kivituner-hw-sim-test-{}.asc",
-        std::process::id()
-    ));
+    let asc_path =
+        std::env::temp_dir().join(format!("kivituner-hw-sim-test-{}.asc", std::process::id()));
     let jsonl_path = std::env::temp_dir().join(format!(
         "kivituner-hw-sim-test-{}.jsonl",
         std::process::id()

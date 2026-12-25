@@ -29,6 +29,7 @@ const SIM_TIMEOUT_MS: u64 = 1_500;
 
 /// Transport selector separating simulator bench from blocked physical backends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum TransportKind {
     #[default]
     SimulatorBench,
@@ -38,6 +39,7 @@ pub enum TransportKind {
     PhysicalBleBlocked,
 }
 
+#[allow(dead_code)]
 impl TransportKind {
     pub const fn is_physical(self) -> bool {
         !matches!(self, Self::SimulatorBench)
@@ -100,6 +102,7 @@ impl SimFault {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum SimMode {
     #[default]
     Nominal,
@@ -171,6 +174,7 @@ impl ConnectionState {
 
 /// Safety errors mirroring `kivi-flashing::flash_safety`.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum FlashSafetyError {
     PhysicalHardwareDisabled,
     WriteOperationBlocked,
@@ -186,10 +190,16 @@ impl fmt::Display for FlashSafetyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::PhysicalHardwareDisabled => {
-                write!(f, "Physical hardware access is disabled (Phase 6B-6B/6C gate)")
+                write!(
+                    f,
+                    "Physical hardware access is disabled (Phase 6B-6B/6C gate)"
+                )
             }
             Self::WriteOperationBlocked => {
-                write!(f, "ECU write/flash/security-access blocked in offline/sim build")
+                write!(
+                    f,
+                    "ECU write/flash/security-access blocked in offline/sim build"
+                )
             }
             Self::NotConnected => write!(f, "Simulator transport is not connected"),
             Self::LowBatteryVoltage { mv, min_mv } => {
@@ -203,7 +213,10 @@ impl fmt::Display for FlashSafetyError {
                 "Document size ({doc_bytes} B) mismatches target ECU ({ecu_bytes} B)"
             ),
             Self::RawDiagWriteBlocked { sid } => {
-                write!(f, "Diagnostic write/security SID 0x{sid:02X} blocked by firewall")
+                write!(
+                    f,
+                    "Diagnostic write/security SID 0x{sid:02X} blocked by firewall"
+                )
             }
             Self::SectorPlanFailed(msg) => write!(f, "Differential sector plan error: {msg}"),
             Self::UnsafeBootBlock { index } => {
@@ -217,6 +230,7 @@ impl fmt::Display for FlashSafetyError {
 #[derive(Clone, Debug)]
 pub struct FlashSafetyPolicy {
     pub allow_physical_hw: bool,
+    #[allow(dead_code)]
     pub allow_ecu_writes: bool,
     pub min_battery_mv: u32,
 }
@@ -241,6 +255,7 @@ impl FlashSafetyPolicy {
     }
 
     /// Always rejects live ECU write, flashing, or security-access operations.
+    #[cfg(test)]
     pub fn authorize_write(&self) -> Result<(), FlashSafetyError> {
         let _ = self.allow_ecu_writes;
         Err(FlashSafetyError::WriteOperationBlocked)
@@ -312,6 +327,7 @@ impl FlashSafetyPolicy {
 /// Firewall separating read-only diagnostics from write/security/control UDS SIDs.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DiagFirewallPolicy {
+    #[allow(dead_code)]
     pub allow_raw_diag_write: bool,
 }
 
@@ -415,6 +431,7 @@ impl FlightRecorder {
         self.frames.clear();
     }
 
+    #[allow(dead_code)]
     pub fn recent(&self, limit: usize) -> Vec<&BusFrame> {
         self.frames.iter().rev().take(limit).collect()
     }
@@ -457,6 +474,7 @@ impl FlightRecorder {
 
 /// Deterministic simulated telemetry sample for `modals/telemetry.rs`.
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub struct SimTelemetryTick {
     pub seq: u64,
     pub rpm: f64,
@@ -627,7 +645,10 @@ fn execute_sim_cmd(cmd: SimCmd) {
                 0x01 => "41 0C 1F 40  (SIM RPM=2000, ECT=86C, BATT=13.8V)".to_owned(),
                 0x22 => "62 F1 90  53 49 4D 2A  (SIM CAL-ID: SIM-1.0.0)".to_owned(),
                 0x03 => "43 00  (SIM 0 stored DTCs)".to_owned(),
-                _ => format!("SIM-ECHO [{protocol}] {}", redact_sensitive_payload(&payload)),
+                _ => format!(
+                    "SIM-ECHO [{protocol}] {}",
+                    redact_sensitive_payload(&payload)
+                ),
             };
             let _ = reply.send(SimEvent::DiagResponse {
                 op_id,
@@ -882,14 +903,17 @@ impl SimulatedTransport {
                         SimEvent::ReadComplete { op_id, bytes_read }
                             if op_id == self.active_op_id =>
                         {
-                            self.state = ConnectionState::Connected(EcuIdentity::synthetic(
-                                bytes_read,
-                            ));
+                            self.state =
+                                ConnectionState::Connected(EcuIdentity::synthetic(bytes_read));
                             self.last_message = format!(
                                 "Simulated read-only dump complete ({bytes_read} B, zero HW writes)"
                             );
-                            self.recorder
-                                .record("RX", 0x7E8, "UDS-SIM", &self.last_message.clone());
+                            self.recorder.record(
+                                "RX",
+                                0x7E8,
+                                "UDS-SIM",
+                                &self.last_message.clone(),
+                            );
                             done = true;
                         }
                         SimEvent::DiagResponse {

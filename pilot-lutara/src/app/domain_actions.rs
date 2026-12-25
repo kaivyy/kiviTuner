@@ -37,7 +37,6 @@ pub struct DomainParityState {
     pub checksum_audit: Option<ChecksumAuditSnapshot>,
     pub checksum_feedback: Option<EditFeedback>,
     pub checksum_repair_armed: Option<String>,
-    pub checksum_filter: String,
     pub scanner_worker: AsyncScannerWorker,
     pub scanner_results: Vec<DomainScanCandidate>,
     pub scanner_status: String,
@@ -55,7 +54,6 @@ impl Default for DomainParityState {
             checksum_audit: None,
             checksum_feedback: None,
             checksum_repair_armed: None,
-            checksum_filter: String::new(),
             scanner_worker: AsyncScannerWorker::default(),
             scanner_results: Vec::new(),
             scanner_status: "Ready. Click Run Scan to analyze active ROM offline.".to_owned(),
@@ -555,6 +553,7 @@ impl PilotApp {
         }
     }
 
+    #[allow(dead_code)]
     pub fn restore_named_savepoint(&mut self, sp_id: &str) {
         let Some(mgr) = self.domain.savepoints_by_doc.get(&self.session.doc_id) else {
             self.file_feedback = Some(EditFeedback::err("No savepoints for active document"));

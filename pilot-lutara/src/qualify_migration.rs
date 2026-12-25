@@ -48,7 +48,10 @@ fn base_app(dark: bool, w: i32, h: i32) -> PilotApp {
 }
 
 fn wait_sim_connect(app: &mut PilotApp) {
-    let _ = app.parity.hw_sim.connect_simulator(app.session.shadow().len());
+    let _ = app
+        .parity
+        .hw_sim
+        .connect_simulator(app.session.shadow().len());
     let deadline = Instant::now() + Duration::from_secs(2);
     while Instant::now() < deadline {
         app.parity.hw_sim.poll();
@@ -73,8 +76,16 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
             .edit_map_cell_text(0, 0, 1, "14.25", DisplayMode::Eng);
         a.sync_sources();
         a.push_toast(ToastSeverity::Success, "Offline edit applied to shadow RAM");
-        capture(dir, "01-main-matrix-toast-dark-1280x800.ppm", &a, &mut text, 1.0)?;
-        trace.push("01 main workspace + edited matrix + axis bar + toast (dark 1280x800)".to_owned());
+        capture(
+            dir,
+            "01-main-matrix-toast-dark-1280x800.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+        trace.push(
+            "01 main workspace + edited matrix + axis bar + toast (dark 1280x800)".to_owned(),
+        );
 
         a.dark_mode = false;
         capture(dir, "02-main-matrix-light-1280x800.ppm", &a, &mut text, 1.0)?;
@@ -82,9 +93,21 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
 
         a.dark_mode = true;
         a.bounds = Rect::new(0, 0, 1440, 900);
-        capture(dir, "03-main-workspace-dark-1440x900.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "03-main-workspace-dark-1440x900.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         a.bounds = Rect::new(0, 0, 1920, 1080);
-        capture(dir, "04-main-workspace-dark-1920x1080.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "04-main-workspace-dark-1920x1080.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         trace.push("03/04 responsive desktop sizes 1440x900 & 1920x1080".to_owned());
     }
 
@@ -92,18 +115,32 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     {
         let mut a = base_app(true, 800, 600);
         a.right_dock = RightDock::None;
-        capture(dir, "05-constrained-hidpi-800x600-125x.ppm", &a, &mut text, 1.25)?;
+        capture(
+            dir,
+            "05-constrained-hidpi-800x600-125x.ppm",
+            &a,
+            &mut text,
+            1.25,
+        )?;
         trace.push("05 constrained layout 800x600 @ 1.25x HiDPI".to_owned());
     }
 
     // 06: Multi-document workflow + project savepoint/checkpoint history
     {
         let mut a = base_app(true, 1280, 800);
-        let _ = a.session.edit_map_cell_text(0, 0, 0, "18.5", DisplayMode::Eng);
+        let _ = a
+            .session
+            .edit_map_cell_text(0, 0, 0, "18.5", DisplayMode::Eng);
         a.create_project_checkpoint();
         a.create_named_savepoint("Stage 1 Draft");
         a.load_synthetic_dataset(1024 * 1024, 256, "SYNTH-1MiB.bin");
-        capture(dir, "06-multidoc-project-savepoints-dark.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "06-multidoc-project-savepoints-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         trace.push(format!(
             "06 multi-doc tabs (open={}) + checkpoint & savepoint history",
             a.open_doc_summaries().len()
@@ -115,7 +152,10 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         let mut a = base_app(true, 1280, 800);
         a.active_modal = Some(ModalKind::SmartOpen);
         capture(dir, "07-smart-open-formats-dark.ppm", &a, &mut text, 1.0)?;
-        trace.push("07 smart open modal showing BIN/HEX/SREC/XDF/XML/INI/CSV/A2L/KP/OLS/KIVIPROJ/VBF".to_owned());
+        trace.push(
+            "07 smart open modal showing BIN/HEX/SREC/XDF/XML/INI/CSV/A2L/KP/OLS/KIVIPROJ/VBF"
+                .to_owned(),
+        );
     }
 
     // 08: Hex Editor + edited bytes
@@ -133,7 +173,9 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     // 09: Waveform Viewer
     {
         let mut a = base_app(true, 1280, 800);
-        let _ = a.session.edit_map_cell_text(0, 1, 2, "24.0", DisplayMode::Eng);
+        let _ = a
+            .session
+            .edit_map_cell_text(0, 1, 2, "24.0", DisplayMode::Eng);
         a.sync_sources();
         a.set_mode(WorkspaceMode::FullWaveform);
         capture(dir, "09-waveform-viewer-dark.ppm", &a, &mut text, 1.0)?;
@@ -171,7 +213,9 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     // 14-15: BIN Diff & Multi-ROM Compare
     {
         let mut a = base_app(true, 1280, 800);
-        let _ = a.session.edit_map_cell_text(0, 0, 2, "20.0", DisplayMode::Eng);
+        let _ = a
+            .session
+            .edit_map_cell_text(0, 0, 2, "20.0", DisplayMode::Eng);
         a.sync_sources();
         a.active_modal = Some(ModalKind::BinDiff);
         capture(dir, "14-bin-diff-modal-dark.ppm", &a, &mut text, 1.0)?;
@@ -187,11 +231,18 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         a.domain.checksum_repair_armed = Some("auto".to_owned());
         a.workbench_tab = WorkbenchTab::Checksums;
         a.active_modal = Some(ModalKind::Workbench);
-        capture(dir, "16-workbench-checksums-armed-dark.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "16-workbench-checksums-armed-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         a.workbench_tab = WorkbenchTab::Similarity;
         capture(dir, "17-workbench-similarity-dark.ppm", &a, &mut text, 1.0)?;
         a.workbench_tab = WorkbenchTab::EcuTools;
-        a.parity.ecu_tools_summary = "WMI 1FA | North America (US) | MY ~2017 | check MISMATCH".to_owned();
+        a.parity.ecu_tools_summary =
+            "WMI 1FA | North America (US) | MY ~2017 | check MISMATCH".to_owned();
         capture(dir, "18-workbench-ecutools-dark.ppm", &a, &mut text, 1.0)?;
         trace.push("16/17/18 Workbench Checksums (2-step armed), Similarity, ECU Tools".to_owned());
     }
@@ -203,8 +254,16 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         a.active_modal = Some(ModalKind::ExportChecksum);
         capture(dir, "19-save-as-formats-dark.ppm", &a, &mut text, 1.0)?;
         a.open_map_properties_editor(false);
-        capture(dir, "20-map-properties-editable-dark.ppm", &a, &mut text, 1.0)?;
-        trace.push("19/20 Save As (.bin/.hex/.s37/.kiviproj) and editable Map Properties".to_owned());
+        capture(
+            dir,
+            "20-map-properties-editable-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+        trace.push(
+            "19/20 Save As (.bin/.hex/.s37/.kiviproj) and editable Map Properties".to_owned(),
+        );
     }
 
     // 21-22: Toolkit & AFR Auto-Tune (VeAutoTuneEngine live offline)
@@ -214,7 +273,13 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         capture(dir, "21-toolkit-physics-dark.ppm", &a, &mut text, 1.0)?;
         a.run_autotune_reanalyze();
         a.active_modal = Some(ModalKind::Autotune);
-        capture(dir, "22-autotune-engine-offline-dark.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "22-autotune-engine-offline-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         trace.push("21/22 kivi-physics Toolkit and live offline VeAutoTuneEngine modal".to_owned());
     }
 
@@ -229,7 +294,13 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
     // 24: Detached Pop-Out Window (Surface 3D)
     {
         let a = base_app(true, 1280, 800);
-        capture_detached(dir, "24-detached-popout-3d-dark.ppm", &a, DetachedView::Surface3D, &mut text)?;
+        capture_detached(
+            dir,
+            "24-detached-popout-3d-dark.ppm",
+            &a,
+            DetachedView::Surface3D,
+            &mut text,
+        )?;
         trace.push("24 detached Surface 3D pop-out window".to_owned());
     }
 
@@ -240,7 +311,13 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         let _ = a.parity.hw_sim.step_telemetry();
         a.active_modal = Some(ModalKind::Flash);
         a.flash_section = crate::app::FlashSection::ReadWrite;
-        capture(dir, "25-hw-sim-connected-dryrun-dark.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "25-hw-sim-connected-dryrun-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
 
         a.flash_section = crate::app::FlashSection::Diagnostics;
         a.flash_tab = crate::app::FlashTab::Terminal;
@@ -259,16 +336,33 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
         a.parity.hw_sim.state =
             crate::hw_sim::ConnectionState::Connected(EcuIdentity::synthetic(65_536));
         a.active_modal = Some(ModalKind::Telemetry);
-        capture(dir, "28-telemetry-sim-connected-dark.ppm", &a, &mut text, 1.0)?;
-        trace.push("25-28 Phase 6B-6A simulator connected, diag firewall, timeout fault, telemetry sim".to_owned());
+        capture(
+            dir,
+            "28-telemetry-sim-connected-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
+        trace.push(
+            "25-28 Phase 6B-6A simulator connected, diag firewall, timeout fault, telemetry sim"
+                .to_owned(),
+        );
     }
 
     // 29: Unsaved Changes Guard Dialog
     {
         let mut a = base_app(true, 1280, 800);
-        let _ = a.session.edit_map_cell_text(0, 0, 0, "15.0", DisplayMode::Eng);
+        let _ = a
+            .session
+            .edit_map_cell_text(0, 0, 0, "15.0", DisplayMode::Eng);
         a.request_document_transition(PendingDocumentAction::LoadDocument(Document::Empty));
-        capture(dir, "29-unsaved-changes-dialog-dark.ppm", &a, &mut text, 1.0)?;
+        capture(
+            dir,
+            "29-unsaved-changes-dialog-dark.ppm",
+            &a,
+            &mut text,
+            1.0,
+        )?;
         trace.push("29 unsaved changes safety confirmation dialog".to_owned());
     }
 

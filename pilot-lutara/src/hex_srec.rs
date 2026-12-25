@@ -12,8 +12,8 @@ use std::path::Path;
 
 use kivi_core::hex_export::{serialize_to_i32hex, serialize_to_s37};
 use kivi_core::hex_ingest::{
-    detect_format, ingest_firmware_sparse, sniff_valid_hex_or_srec, FirmwareFormat, FirmwareSegment,
-    MAX_FIRMWARE_SPAN,
+    detect_format, ingest_firmware_sparse, sniff_valid_hex_or_srec, FirmwareFormat,
+    FirmwareSegment, MAX_FIRMWARE_SPAN,
 };
 
 use crate::file_workflow::{write_bytes_atomic, SaveError};

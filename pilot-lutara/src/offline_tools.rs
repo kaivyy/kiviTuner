@@ -24,7 +24,6 @@ pub struct AutotuneRow {
     pub proposed: f64,
     pub delta_pct: f64,
     pub samples: usize,
-    pub delay_ms: u64,
     pub status: &'static str,
     pub kind: AutotuneFilter,
 }
@@ -173,7 +172,6 @@ pub fn analyze_autotune_offline(session: &DocumentSession, map_idx: usize) -> Au
         } else {
             0.0
         };
-        let delay_ms = engine.delay_model.estimate_delay_ms(rpm);
         let (status, kind) = if samples < 4 {
             ("Insufficient", AutotuneFilter::Insufficient)
         } else if (mean_afr / target_afr - 1.0).abs() > 0.20 {
@@ -193,7 +191,6 @@ pub fn analyze_autotune_offline(session: &DocumentSession, map_idx: usize) -> Au
             proposed,
             delta_pct,
             samples,
-            delay_ms,
             status,
             kind,
         });
@@ -247,11 +244,11 @@ pub fn decode_vin_iso3779(raw: &str) -> Result<String, String> {
     };
     let year_char = vin.as_bytes()[9];
     let year_hint = match year_char {
-        b'A'..=b'H' => format!("{}", 2010 + (year_char - b'A')),
-        b'J'..=b'N' => format!("{}", 2018 + (year_char - b'J')),
+        b'A'..=b'H' => format!("{}", 2010u16 + u16::from(year_char - b'A')),
+        b'J'..=b'N' => format!("{}", 2018u16 + u16::from(year_char - b'J')),
         b'P' => "2023".to_owned(),
-        b'R'..=b'T' => format!("{}", 2024 + (year_char - b'R')),
-        b'1'..=b'9' => format!("{}", 2001 + (year_char - b'1')),
+        b'R'..=b'T' => format!("{}", 2024u16 + u16::from(year_char - b'R')),
+        b'1'..=b'9' => format!("{}", 2001u16 + u16::from(year_char - b'1')),
         _ => "Unknown".to_owned(),
     };
     Ok(format!(
