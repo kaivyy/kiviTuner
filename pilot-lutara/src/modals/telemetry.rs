@@ -107,12 +107,49 @@ pub fn telemetry_modal(
                 ))
                 .width(Width::Content)
                 .label(
-                    Label::themed("tel_driver", "Driver: Offline Emulator (No Serial I/O)")
-                        .text_style(sans(10, k.muted)),
+                    Label::themed(
+                        "tel_driver",
+                        if app.parity.hw_sim.state.is_connected() {
+                            "SIMULATED BUS (NO PHYSICAL ECU)"
+                        } else {
+                            "Offline Replay Buffer (No Serial I/O)"
+                        },
+                    )
+                    .text_style(sans(10, k.muted)),
                 )
                 .width(Width::Content),
         )
         .width(Width::flex(1))
+        .row(
+            Row::new("tel_sim_btns")
+                .align(Align::Center)
+                .spacing(0, 4)
+                .button(segmented_btn(
+                    "sim_connect",
+                    "Connect Sim",
+                    app.parity.hw_sim.state.is_connected(),
+                    false,
+                    k,
+                ))
+                .width(Width::Content)
+                .button(segmented_btn(
+                    "sim_step",
+                    "Step Sim",
+                    false,
+                    !app.parity.hw_sim.state.is_connected(),
+                    k,
+                ))
+                .width(Width::Content)
+                .button(segmented_btn(
+                    "sim_disconnect",
+                    "Disc",
+                    false,
+                    !app.parity.hw_sim.state.is_connected(),
+                    k,
+                ))
+                .width(Width::Content),
+        )
+        .width(Width::Content)
         .row(scenario_pills)
         .width(Width::Content);
 

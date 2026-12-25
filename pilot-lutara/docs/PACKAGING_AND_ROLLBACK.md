@@ -1,0 +1,48 @@
+# Local Packaging, Coexistence & Rollback Readiness (`pilot-lutara`)
+
+This procedure documents local packaging and safe coexistence between the production Tauri v2 application (`main`) and the independent native `pilot-lutara` binary (`migration/lutara`).
+No public installers, auto-updates, or production executable replacements are executed during this milestone.
+
+## 1. Independent Build & Runtime Identity
+
+| Aspect | Production Tauri (`main`) | Native Candidate (`pilot-lutara`) |
+| --- | --- | --- |
+| Source location | `src/`, `src-tauri/`, `crates/` | `pilot-lutara/` (standalone `[workspace]`) |
+| Executable name | `kiviTuner` (production bundle) | `kivituner-lutara-pilot` (separate name) |
+| Config directory | Tauri OS app data dir | `$KIVITUNER_STATE_DIR` or `$XDG_CONFIG_HOME/kivituner-pilot/workspace-v1.cfg` |
+| Version display | `v0.1.16` | `v0.1.16` UI / `0.1.0` pilot crate on `lutara = "=0.1.0-dev.7"` |
+| Icons | Root `assets/kivi-mark*.rgba` | Embedded read-only via `include_bytes!` |
+| Network / HW runtime | Enabled in production build | Excluded (`desktop-cpu`, `visualization`, `0` network/HW crates) |
+
+## 2. Portable Local Bundle Layout
+
+```text
+kivituner-native-portable/
+  kivituner-lutara-pilot   (stripped release binary, 5 Linux shared libs)
+  README.txt               (offline/simulator safety notice + version pin)
+  LICENSE                  (GPL-3.0-or-later)
+```
+
+Startup & shutdown behavior:
+- Clean launch with zero existing config directory initializes default Carbon Dark layout without panicking.
+- Corrupt or mismatched `schema_version` in `workspace-v1.cfg` falls back cleanly to defaults.
+- Atomic temp-write + rename prevents half-written config, `.kiviproj`, `.bin`, `.hex`, `.s37`, `.asc`, or `.jsonl` outputs on crash.
+- Pending edits in open documents trigger `UnsavedChanges` modal before close (`Keep Editing` / `Revert & Continue` / `Discard & Continue`).
+
+## 3. Compatibility & Coexistence
+
+- `.kiviproj` v1 manifests saved by `pilot-lutara` preserve `format_version = 1`, `rom_label`, `base_address`, RFC 4648 Base64 `original_rom_b64`, delta `commits`, `maps`, and optional `savepoints_json` (`#[serde(default)]`). Existing v1 projects without `savepoints_json` load cleanly.
+- File associations remain owned by production Tauri until explicit Phase 6C cutover approval.
+- Running both binaries simultaneously never collides on config paths, lockfiles, or source ROM files (source ROM overwrite is refused at runtime even with overwrite toggled).
+
+## 4. Rollback Procedure
+
+1. Keep production Tauri `main` (`f255118`) and its installed package untouched.
+2. To revert from the native candidate, simply close `kivituner-lutara-pilot` and launch the production Tauri executable; no root manifests, database migrations, or ROM source files are altered by `pilot-lutara`.
+3. Optionally remove `$XDG_CONFIG_HOME/kivituner-pilot/` to reset native preferences without affecting Tauri state.
+
+## 5. Remaining Phase 6C Release Gates
+
+- Signed OS installers (`.AppImage`/`.deb`/`.msi`/`.dmg`), OS metadata/resource manifests, and file-association registration.
+- Native desktop qualification on Linux Wayland/X11 DRI3, Windows Console Session `1+` DX12, and macOS Apple Silicon Metal.
+- Phase 6B-6B/6B-6C physical hardware verification and explicit owner cutover approval.

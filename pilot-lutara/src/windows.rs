@@ -48,7 +48,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let wid_changed = a.drain_widget_events(ui);
         let poll_changed = a.poll_file_loader();
         let scan_changed = a.poll_scanner_worker();
-        if drop_changed || act_changed || wid_changed || poll_changed || scan_changed {
+        let sim_changed = a.poll_hw_sim();
+        if drop_changed || act_changed || wid_changed || poll_changed || scan_changed || sim_changed
+        {
             a.set_measured_view(ui, &mut text_m_act.borrow_mut());
         }
         a.take_window_request()
@@ -60,6 +62,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let mut a = app_m_paint.borrow_mut();
         let _ = a.poll_file_loader();
         let _ = a.poll_scanner_worker();
+        let _ = a.poll_hw_sim();
         render_scene(
             ui,
             &mut text_m_paint.borrow_mut(),
