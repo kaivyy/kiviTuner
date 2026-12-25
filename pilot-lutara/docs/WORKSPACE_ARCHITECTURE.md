@@ -1,5 +1,7 @@
 # kiviTuner Professional Workspace Architecture (`Phase 6B-3`)
 
+> **Current pin note:** This document preserves Phase 6B-3 historical records (`=0.1.0-dev.6`). The active pilot now pins published `crates.io` `lutara = "=0.1.0-dev.7"` (zero `[patch.crates-io]`, `257` packages) with Full Native Migration parity updates tracked in [MIGRATION.md](MIGRATION.md) and [PARITY.md](PARITY.md). OS `(x, y)` placement (`FB-2`) is candidate-qualified locally on Lutara `a7472ce` (unpublished).
+
 Authoritative architecture reference for multi-document state isolation, continuous Map Explorer virtualization, resizable docks, workspace persistence, detached native pop-out windows, and advanced offline visualization inside `pilot-lutara/` on branch `migration/lutara`.
 
 All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`** registry pin (`default-features = false`, `features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`, `245` locked pilot packages, `#![forbid(unsafe_code)]`). Every `.rs` file under `pilot-lutara/src/` stays strictly under `1,000` LOC (max `972` LOC in `src/app/actions.rs`).

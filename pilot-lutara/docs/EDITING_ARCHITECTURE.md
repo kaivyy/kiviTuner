@@ -1,5 +1,7 @@
 # kiviTuner Native Offline Calibration Editing Architecture (`Phase 6B-1`)
 
+> **Current pin note:** Historical Phase 6B-1 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.7"` (native `ui.take_shortcut()` / `Key::{Undo, Redo}` / double-click edit) plus editable Map Properties, `+ New Map`, monotonic Axis editing, TSV clipboard, and two-step checksum repair. See [MIGRATION.md](MIGRATION.md).
+
 Authoritative architecture reference for document-owned offline calibration editing inside `pilot-lutara/` on branch `migration/lutara`, consuming the published **`crates.io` `lutara = "=0.1.0-dev.6"`** registry pin (`features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`, zero new external dependencies, `#![forbid(unsafe_code)]`).
 
 ## 1. Authoritative Ownership & Memory Model

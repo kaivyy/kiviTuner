@@ -8,6 +8,15 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
 
+## Full Native Migration Qualification (`=0.1.0-dev.7`, Local `369151e`)
+
+Extends Phase 6B-5 toward full offline functional parity on published `crates.io` `lutara = "=0.1.0-dev.7"` (zero `[patch.crates-io]`, `257` lock packages, `0` unsafe, `0` hardware/network crates):
+
+- **Coverage:** `.hex`/`.srec`, `.xml`/`.ini`/`.csv`, `.xdf`/`.json` export, `kivi-project` `base_address`/savepoints/annotations, OEM checksum registry (`66` engines) + two-step confirm, editable Map Properties/`+ New Map`/monotonic Axis editing, TSV clipboard, live offline `VeAutoTuneEngine`, Preferences/Toasts/Shortcuts, and **Phase 6B-6A** simulator/firewall/redacted flight recorder (`hw_sim.rs`).
+- **Verification:** `64/64` pilot tests (`0` Clippy warnings), `1,395/3/6` 9-crate domain tests (`3` missing uncommitted `PAIRING_INDEX.md`), `14.19 MiB` stripped, `5` `ldd` libs, `17,368 KiB` RSS / `15,347 KiB` PSS (3-run median), `0` Xvfb idle redraws, `0` `cargo-audit` vulns, `gitleaks` `0` leaks.
+- **Review harness:** Run `--dump-full-migration-review <new-dir>` to capture all `29` lossless scenes covering main workspace, Dark/Light, responsive sizes, `800x600 @ 1.25x`, formats, editing, workbench, preferences, detached 3D pop-out, Phase 6B-6A simulator states, and unsaved-changes guard.
+- **Open gates:** Physical transports (`6B-6B`), live ECU flashing (`6B-6C`), encrypted `.frf` decryption, physical desktop testing, and owner visual acceptance. See [MIGRATION.md](docs/MIGRATION.md), [PARITY.md](docs/PARITY.md), and [FORMAT_MATRIX.md](docs/FORMAT_MATRIX.md).
+
 ## Phase 6B-5
 
 Promotes `pilot-lutara` to published `crates.io` `=0.1.0-dev.7` (`abcf198`), adopts `ui.take_shortcut()` / `ui.take_gesture()`, and integrates 5 offline domain crates (`kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, `kivi-physics`; `245 -> 257` lock packages, zero `kivi-flashing`/`kivi-protocol`/`kivi-j2534-bridge`/`reqwest`). See [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md):

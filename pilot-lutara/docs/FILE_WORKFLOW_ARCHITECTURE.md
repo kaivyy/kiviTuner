@@ -1,5 +1,7 @@
 # kiviTuner Large Dataset & File Workflow Architecture (`Phase 6B-2`)
 
+> **Current pin note:** Historical Phase 6B-2 record (`=0.1.0-dev.6`). Active `pilot-lutara` now runs on published `crates.io` `lutara = "=0.1.0-dev.7"` and supports `.bin`/`.rom`, `.hex`/`.srec`, `.xdf`, `.xml`, `.ini`, `.csv`/`.tsv`, `.json`, `.a2l`, `.kp`, `.dam`/`.damos`, `.ols`, `.kiviproj`, and read-only `.vbf`/`.frf`/`.sgo`/`.odx`. See [FORMAT_MATRIX.md](FORMAT_MATRIX.md).
+
 Architecture reference for native offline file loading, XDF/JSON definition validation, incremental diff/checksum tracking, indexed Map Explorer virtualization, multi-document switching, asynchronous loading with cancellation, and safe atomic Offline Save As inside `pilot-lutara/` on branch `migration/lutara`.
 
 All functionality consumes published **`crates.io` `lutara = "=0.1.0-dev.6"`** (`features = ["desktop-cpu", "visualization"]`, zero `[patch.crates-io]`, zero new external dependencies, `#![forbid(unsafe_code)]`). Every `.rs` source file under `pilot-lutara/src/` stays strictly under `1,000` LOC.

@@ -7,6 +7,19 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `257` packages after Phase 6B-5 offline domain crate integration).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
 
+## Full Native Migration Qualification (`=0.1.0-dev.7`, Local Checkpoint `369151e`)
+
+Advances `pilot-lutara/` (`migration/lutara`, NOT pushed) toward complete offline functional parity with production Tauri v0.1.16 (`main` @ `f255118`) while keeping `lutara = "=0.1.0-dev.7"` strictly pinned to `crates.io` (zero `[patch.crates-io]`, `257` locked packages, `0` unsafe, `0` forbidden hardware/network crates).
+
+- **Closed offline parity:** `.hex`/`.srec`, `.xml`/`.ini`/`.csv`, `.xdf`/`.json` export, `kivi-project` `base_address`/savepoints/annotations, OEM checksum registry (`66` engines) + two-step arm/confirm shadow repair, editable Map Properties/`+ New Map`/monotonic Axis editing, TSV clipboard, live offline `VeAutoTuneEngine`, Preferences/Toasts/Shortcuts, and **Phase 6B-6A** simulated hardware/diagnostic firewall/redacted flight recorder (`hw_sim.rs`, [HARDWARE_SIM_ARCHITECTURE.md](HARDWARE_SIM_ARCHITECTURE.md), [PACKAGING_AND_ROLLBACK.md](PACKAGING_AND_ROLLBACK.md)).
+- **Verified checks:** `check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.7` PASS, **`64/64`** pilot tests (`0` Clippy warnings), **`1,395 passed; 3 failed; 6 ignored`** across all 9 linked domain crates (`3` in `kivi-scanner` `confirmed_pairs_recall_test` missing uncommitted `PAIRING_INDEX.md`; `6` require local `ECU_MASTER_DB`; `0` doc-tests), uncommitted 10-variant `DType` forward-compat PASS.
+- **Stage I local Lutara candidate (`dev` @ `a7472ce`, NOT pushed, NOT bumped to `dev.8`):** `FB-1` moved `font_family` onto `DataGrid`/`HexView` builders after candidate qual caught `E0063` on a `0.1.0-dev.7` `HexStyle` literal, keeping `GridStyle`/`HexStyle` 100% compatible, plus `Overlay::{hide_chevron, min_width}` and `FB-2` `Ui::window_position` / `WindowPlacement` / `run_cpu_windows_with_placement`; isolated candidate qual passed **`64/64`** with zero patches to `pilot-lutara`.
+- **Footprint & 3-run release medians:** `19,146,960 B` raw / **`14,878,848 B` (`14.19 MiB`) stripped**, `5` `ldd` libs, `0` leaked path strings, `vm_rss_kib=17,368`, `pss_kib=15,347`, `undo_us=8` (`64k`) / `2` (`16m..64m`), `10k` Explorer `layout_us=3,073` / `mounted_rows=19`, `open_close_10x_rss_delta_kib=0`, live Xvfb `1280x800` `redraws=1` / `0` idle redraws / `24,684 kB` RSS / `19,852 kB` PSS.
+- **Review package:** `kiviTuner-Full-Native-Migration-Review.zip` (`7,905,783 B` / `7.54 MiB`, SHA-256 `71ef31c3c4d8c3865db6e60023fd8db828addfd2c347e8cbb720fe5e4f890e76`, 29 lossless PNGs + 3 contact sheets + `SHA256SUMS.txt` `36/36 OK`). Visual inspection fixed path sanitization in `07`, checksum clipping in `16`, and `J2534 (Locked)` button fit in `25` (`369151e`).
+- **Security & privacy:** Offline `advisory-db` (`2026-12-22`), `cargo-audit` `0` vulns (`pilot-lutara`: `1` `unmaintained` warning `ttf-parser`; `lutara`: `4` tracked `SEC-11`), `cargo-deny` `licenses ok, sources ok`, `gitleaks` `0` leaks.
+- **Local reports (gitignored):** [full-native-migration-qualification.md](reports/full-native-migration-qualification.md) and [full-native-migration-task-record.md](reports/full-native-migration-task-record.md).
+- **Open gates:** Physical transports (`6B-6B`), live ECU writes/flashing (`6B-6C`), encrypted `.frf` decryption, physical Linux/Windows/macOS desktop & input qualification, and owner visual acceptance.
+
 ## Phase 6B-5: Offline Domain Parity (`=0.1.0-dev.7`)
 
 Promotes `pilot-lutara` to published **`crates.io` `lutara = "=0.1.0-dev.7"`** (`abcf198`), adopts native `ui.take_shortcut()` (`Key::Undo`/`Key::Redo`) and `ui.take_gesture()` (`TouchGesture::Pinch`), and links the 5 offline domain crates (`kivi-project`, `kivi-diff`, `kivi-scanner`, `kivi-formats`, `kivi-physics`; `245 -> 257` lock packages, zero `kivi-flashing`/`kivi-protocol`/`kivi-j2534-bridge`/`reqwest`, zero `tokio` in active native graph).
@@ -32,7 +45,7 @@ Implements authoritative document-owned offline synthetic editing (`DocumentSess
 - Live Xvfb trace (`1280x800`, `1.0x`): `cpu_presenter allocs=1 buf_bytes=4096000 rendered=true mode=Full dirty_rects=1 replayed=576/576 render_us=3548 convert_us=3733 present_us=8`.
 - **Safety boundary:** Original synthetic ROM remains strictly immutable (`SHA-256 b359edbde3c6818309abdfc1cea6a4102d2040e589394ff024aa4382852e21a2`, `CRC32 0xc84a44f6`). Hardware writes, flashing, and production disk writes remain disabled and rejected at runtime (`EditError::HardwareWriteForbidden`).
 
-## Phase 6B-0C — Full Application UI Audit, Visual Fidelity & Design Excellence
+## Phase 6B-0C: Full Application UI Audit, Visual Fidelity & Design Excellence
 
 Expands `pilot-lutara/` to complete read-only native UI coverage matching the forensic React `v0.1.16` audit ([UI_AUDIT_INVENTORY.md](UI_AUDIT_INVENTORY.md)) and live Chromium geometry ([VISUAL_SPEC.md](VISUAL_SPEC.md)), keeping `lutara = "=0.1.0-dev.6"` unchanged on `crates.io`.
 
@@ -44,7 +57,7 @@ Expands `pilot-lutara/` to complete read-only native UI coverage matching the fo
 - Frameless OS-adaptive window chrome (Lutara Batch 1 local patch `5c322f5`, pre-`0.1.0-dev.7`): `WindowDecorations::Custom(WindowChrome::new(32).resize_border(6).controls_side(...))`, `WindowControlsStyle::{LeftTrafficLights, RightWindowsIcons}` (macOS/Linux top-left Tahoe traffic lights, Windows top-right vector icons), `WindowState` focus/maximize sync, extracted `src/shell/window_controls.rs`, and pixel-aligned `menu_anchor` flyout offsets. All **17/17** modals now use unified OS-adaptive corner controls (`modal_controls`, zero redundant text `Close` buttons) with in-app maximize toggle, and all **12/12** `ToolWindowKind` windows (`ids 2..=13`) are registered as lazy frameless OS `CpuWindow`s via `src/windows.rs` (opened from header `Pop Out`; `20/20` pilot tests, `54/54` domain tests, `0` Clippy warnings, Xvfb `redraws=1` / `0` idle redraws).
 - Pending owner visual acceptance before Phase 6B-1.
 
-## Phase 6B-0B — Visual Parity Closure & Professional Workspace Polish
+## Phase 6B-0B: Visual Parity Closure & Professional Workspace Polish
 
 The native pilot supports three synthetic document states, compact icon
 navigation, document-scoped tabs, and a contextual Inspector. The workbench
@@ -68,7 +81,7 @@ KIVI_PILOT_TOOLCHAIN=1.100.1 ./scripts/check-lutara-pilot.sh --expect-lutara-ver
 Owner visual review and the matched Tauri desktop gate remain open.
 Phase 6B-1 editing follows those applicable gates.
 
-## Phase 6B-0 — Native UI Parity & Design System
+## Phase 6B-0: Native UI Parity & Design System
 
 The native checkpoint adds a responsive shell around the existing six
 read-only views. `app.rs` owns routing and restorable view state, `shell.rs`
