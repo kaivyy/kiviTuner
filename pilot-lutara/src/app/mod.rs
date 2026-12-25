@@ -20,6 +20,7 @@ mod domain_actions;
 mod edit_actions;
 mod file_actions;
 mod menu_commands;
+mod parity_actions;
 mod pointer;
 mod state;
 mod toolkit_math;
@@ -27,6 +28,7 @@ mod toolkit_math;
 use crate::workspace_persist::{self, DocViewState, PersistedWorkspace};
 pub use domain_actions::DomainParityState;
 pub use file_actions::EXPLORER_ROW_HEIGHT;
+pub use parity_actions::{MapPropsDraft, ParityState, ToastMessage, ToastSeverity};
 pub use state::*;
 
 pub struct PilotApp {
@@ -73,6 +75,7 @@ pub struct PilotApp {
     pub pending_discard: Option<PendingDocumentAction>,
     pub diff_source: DiffSourceMode,
     pub domain: DomainParityState,
+    pub parity: ParityState,
     pub session: DocumentSession,
     pub other_docs: Vec<DocumentSession>,
     pub doc_view_states: HashMap<u64, DocViewState>,
@@ -190,8 +193,8 @@ impl PilotApp {
             explorer_advanced: false,
             dim_filter: DimFilter::All,
             category_filter: None,
-            display_mode: DisplayMode::Eng,
-            palette: HeatmapPalette::Classic,
+            palette: persisted.heatmap_palette,
+            display_mode: persisted.display_mode,
             matrix_compare: false,
             matrix_detail: false,
             show_slice_chart: false,
@@ -220,6 +223,10 @@ impl PilotApp {
             pending_discard: None,
             diff_source: DiffSourceMode::SessionShadow,
             domain: DomainParityState::default(),
+            parity: ParityState {
+                confirm_checksum_repair: persisted.confirm_checksum_repair,
+                ..ParityState::default()
+            },
             synced_revision: session.revision(),
             matrix_focused_cell: (0, 0),
             matrix_selection: None,

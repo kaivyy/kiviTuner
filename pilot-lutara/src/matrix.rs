@@ -556,6 +556,26 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .width(Width::Content)
         .button(action_btn("revert_cell", "Orig", false, !cell_changed, k))
         .width(Width::Content)
+        .button(action_btn("axis_toggle_xy", if app.parity.axis_is_y { "Axis Y" } else { "Axis X" }, false, false, k))
+        .width(Width::Content)
+        .text_input(
+            TextInput::new("axis_idx", "Axis index", &app.parity.axis_index_input)
+                .hide_label(true)
+                .placeholder("idx")
+                .text_style(mono(10, k.ink))
+                .surface(input_surface(k)),
+        )
+        .width(Width::Fixed(36))
+        .text_input(
+            TextInput::new("axis_val", "Axis value", &app.parity.axis_value_input)
+                .hide_label(true)
+                .placeholder("bp")
+                .text_style(mono(10, k.ink))
+                .surface(input_surface(k)),
+        )
+        .width(Width::Fixed(58))
+        .button(action_btn("axis_apply", "Set BP", false, def.read_only, k))
+        .width(Width::Content)
         .label(Label::themed("me_sp", ""))
         .width(Width::flex(1));
 

@@ -204,10 +204,10 @@ pub(crate) fn dump_workspace_review_ppm(dir: &Path) -> io::Result<()> {
     {
         let mut a = PilotApp::new();
         a.bounds = Rect::new(0, 0, 1280, 800);
-        a.recent_files = vec![PathBuf::from("/tmp/definitely-missing-rom-6b3.bin")];
-        a.file_path_input = "/tmp/nonexistent-rom-6b3.bin".to_owned();
+        a.recent_files = vec![PathBuf::from("missing-fixture/definitely-missing-rom-6b3.bin")];
+        a.file_path_input = "missing-fixture/nonexistent-rom-6b3.bin".to_owned();
         a.file_feedback = Some(crate::app::EditFeedback::err(
-            "File not found: /tmp/nonexistent-rom-6b3.bin",
+            "File not found: missing-fixture/nonexistent-rom-6b3.bin",
         ));
         a.active_modal = Some(ModalKind::SmartOpen);
         capture(dir, "16-file-error-smart-open-dark.ppm", &a, &mut text, 1.0)?;

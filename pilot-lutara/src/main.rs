@@ -15,11 +15,14 @@ mod domain_diff;
 mod file_workflow;
 mod fixture;
 mod formats_import;
+mod hex_srec;
 mod hex_tools;
+mod hw_sim;
 mod icons;
 mod matrix;
 mod memory_map;
 mod modals;
+mod offline_tools;
 mod panels;
 mod project_bundle;
 mod qualify;
@@ -125,5 +128,9 @@ mod domain_parity_tests;
 mod edit_tests;
 #[cfg(test)]
 mod file_workflow_tests;
+#[cfg(test)]
+mod hw_sim_tests;
+#[cfg(test)]
+mod parity_workflows_tests;
 #[cfg(test)]
 mod tests;

@@ -202,6 +202,7 @@ pub enum ModalKind {
     ExportChecksum,
     SessionScope,
     UnsavedChanges,
+    Preferences,
 }
 
 /// The 12 tool windows matching Tauri's `ToolWindowKind`, mapped to OS `CpuWindow` IDs `2..=13`.
@@ -240,7 +241,8 @@ impl ModalKind {
             | Self::SmartOpen
             | Self::ExportChecksum
             | Self::SessionScope
-            | Self::UnsavedChanges => None,
+            | Self::UnsavedChanges
+            | Self::Preferences => None,
         }
     }
 
@@ -264,6 +266,7 @@ impl ModalKind {
             Self::ExportChecksum => "Export Checksum Guard",
             Self::SessionScope => "Session Scope",
             Self::UnsavedChanges => "Unsaved Calibration Changes",
+            Self::Preferences => "Settings & Preferences",
         }
     }
 
@@ -287,6 +290,7 @@ impl ModalKind {
             Self::ExportChecksum => [620, 360],
             Self::SessionScope => [520, 350],
             Self::UnsavedChanges => [500, 260],
+            Self::Preferences => [620, 400],
         }
     }
 }

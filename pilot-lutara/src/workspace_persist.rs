@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::app::{PilotTab, RightDock, WorkspaceMode};
+use crate::app::{DisplayMode, PilotTab, RightDock, WorkspaceMode};
+use crate::theme::HeatmapPalette;
 
 /// Current persistence schema version (unsupported versions reset cleanly to defaults).
 pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
@@ -52,6 +53,9 @@ pub struct PersistedWorkspace {
     pub split_3d_ratio: f32,
     pub split_wave_ratio: f32,
     pub dark_mode: bool,
+    pub heatmap_palette: HeatmapPalette,
+    pub display_mode: DisplayMode,
+    pub confirm_checksum_repair: bool,
     pub recent_files: Vec<PathBuf>,
 }
 
@@ -65,6 +69,9 @@ impl Default for PersistedWorkspace {
             split_3d_ratio: 0.52,
             split_wave_ratio: 0.54,
             dark_mode: true,
+            heatmap_palette: HeatmapPalette::Classic,
+            display_mode: DisplayMode::Eng,
+            confirm_checksum_repair: true,
             recent_files: Vec::new(),
         }
     }
@@ -89,7 +96,7 @@ impl PersistedWorkspace {
 
     pub fn serialize(&self) -> String {
         let mut s = format!(
-            "schema_version={WORKSPACE_SCHEMA_VERSION}\nexplorer_open={}\nexplorer_width={}\ninspector_width={}\nright_dock={}\nsplit_3d_ratio={:.4}\nsplit_wave_ratio={:.4}\ndark_mode={}\n",
+            "schema_version={WORKSPACE_SCHEMA_VERSION}\nexplorer_open={}\nexplorer_width={}\ninspector_width={}\nright_dock={}\nsplit_3d_ratio={:.4}\nsplit_wave_ratio={:.4}\ndark_mode={}\nheatmap_palette={}\ndisplay_mode={}\nconfirm_checksum_repair={}\n",
             self.explorer_open,
             self.explorer_width.clamp(200, 420),
             self.inspector_width.clamp(240, 420),
@@ -101,6 +108,15 @@ impl PersistedWorkspace {
             self.split_3d_ratio.clamp(0.25, 0.75),
             self.split_wave_ratio.clamp(0.25, 0.75),
             self.dark_mode,
+            self.heatmap_palette.label().to_ascii_lowercase(),
+            match self.display_mode {
+                DisplayMode::Eng => "eng",
+                DisplayMode::RawDec => "dec",
+                DisplayMode::RawHex => "hex",
+                DisplayMode::Delta => "delta",
+                DisplayMode::PctDelta => "pct_delta",
+            },
+            self.confirm_checksum_repair,
         );
         for p in self.recent_files.iter().take(PERSIST_MAX_RECENTS) {
             let line = p.display().to_string().replace(['\n', '\r'], "");
@@ -163,6 +179,26 @@ impl PersistedWorkspace {
         }
         if let Some(v) = map.get("dark_mode").and_then(|s| s.parse().ok()) {
             out.dark_mode = v;
+        }
+        if let Some(v) = map.get("heatmap_palette") {
+            out.heatmap_palette = match *v {
+                "thermal" => HeatmapPalette::Thermal,
+                "spectrum" => HeatmapPalette::Spectrum,
+                "mono" => HeatmapPalette::Monochrome,
+                _ => HeatmapPalette::Classic,
+            };
+        }
+        if let Some(v) = map.get("display_mode") {
+            out.display_mode = match *v {
+                "dec" => DisplayMode::RawDec,
+                "hex" => DisplayMode::RawHex,
+                "delta" => DisplayMode::Delta,
+                "pct_delta" => DisplayMode::PctDelta,
+                _ => DisplayMode::Eng,
+            };
+        }
+        if let Some(v) = map.get("confirm_checksum_repair").and_then(|s| s.parse().ok()) {
+            out.confirm_checksum_repair = v;
         }
         out.recent_files = recents;
         out.clamp();

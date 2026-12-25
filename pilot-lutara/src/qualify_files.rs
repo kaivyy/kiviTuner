@@ -294,9 +294,9 @@ pub(crate) fn dump_file_review_ppm(dir: &Path) -> io::Result<()> {
     // 03: Smart Open with invalid file error banner
     {
         let mut a = base(true);
-        a.file_path_input = "/tmp/nonexistent-rom.bin".to_owned();
+        a.file_path_input = "missing-fixture/nonexistent-rom.bin".to_owned();
         a.file_feedback = Some(EditFeedback::err(
-            "File not found: /tmp/nonexistent-rom.bin",
+            "File not found: missing-fixture/nonexistent-rom.bin",
         ));
         a.active_modal = Some(ModalKind::SmartOpen);
         capture(dir, "03-smart-open-error-dark.ppm", &a, &mut text, 1.0)?;

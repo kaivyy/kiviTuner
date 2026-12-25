@@ -125,7 +125,7 @@ pub fn view(app: &PilotApp, width: u16, _height: u16) -> Column {
         .label(Label::themed("mm_sp", ""))
         .width(Width::flex(1))
         .button(
-            action_btn("mm_reanalyze", "Re-analyze", false, true, k)
+            action_btn("mm_reanalyze", "Re-analyze", false, false, k)
                 .icon_source(icons::rotate_ccw(12)),
         )
         .width(Width::Content)

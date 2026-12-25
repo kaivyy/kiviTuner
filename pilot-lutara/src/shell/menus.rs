@@ -86,13 +86,14 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
         MenuGroup::File | MenuGroup::OpenRom => vec![
             ("load_defined", "Open sample ROM + definitions", None, false),
             ("load_rom", "Open sample ROM only", None, false),
-            ("smart_open", "Smart Open preview...", None, false),
+            ("smart_open", "Smart Open...", Some("Ctrl+O"), false),
             (
                 "export_guard",
-                "Export Checksum Guard...",
-                None,
+                "Export / Save As...",
+                Some("Ctrl+Shift+O"),
                 !app.document.has_rom(),
             ),
+            ("open_preferences", "Preferences...", Some("Ctrl+,"), false),
             (
                 "cmd_reset_session",
                 "Reset Synthetic Session",
@@ -150,6 +151,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
         ],
         MenuGroup::Xdf => vec![
             ("view_defs", "View Loaded Definitions", None, false),
+            ("new_map", "New Map Definition...", None, !app.document.has_rom()),
             (
                 "open_map_props",
                 "Selected Map Scaling...",
@@ -233,7 +235,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             ),
             (
                 "open_flash",
-                "ECU Flash & Diagnostics (Locked)...",
+                "ECU Simulator & Flash Gate...",
                 None,
                 false,
             ),

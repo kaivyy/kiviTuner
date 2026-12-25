@@ -13,6 +13,7 @@ mod guide;
 mod map_props;
 mod multi_rom;
 mod palette;
+mod preferences;
 mod shortcuts;
 mod telemetry;
 mod telemetry_canvas;
@@ -82,5 +83,6 @@ fn render_modal_with_ctx(
         ModalKind::ExportChecksum => file_dialog::save_as_modal(app, ctx, k),
         ModalKind::SessionScope => about::session_scope(app, ctx, k),
         ModalKind::UnsavedChanges => about::unsaved_changes(app, ctx, k),
+        ModalKind::Preferences => preferences::preferences_modal(app, ctx, k),
     }
 }

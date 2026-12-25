@@ -145,7 +145,11 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
         .width(Width::Content)
         .card(badge_chip(
             "at_b",
-            "Main Fuel Injection",
+            if app.parity.autotune_report.is_some() {
+                "VeAutoTuneEngine (live offline)"
+            } else {
+                "Main Fuel Injection"
+            },
             k.elevated,
             k.secondary,
         ))
@@ -154,26 +158,35 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
         Button::themed("at_reanalyze", "Re-analyze")
             .variant(ButtonVariant::Ghost)
             .size(ButtonSize::Compact)
-            .text_style(sans(10, k.muted))
+            .text_style(sans_bold(10, k.accent))
             .style(ButtonStyle {
-                fill: Some(k.elevated),
-                disabled_fill: Some(k.bg),
-                disabled_foreground: Some(k.muted),
-                border: Some(k.border),
+                fill: Some(k.accent_tint),
+                foreground: Some(k.accent),
+                hover_fill: Some(k.accent_border),
+                hover_foreground: Some(k.ink),
+                border: Some(k.accent_border),
                 border_width: Some(1),
                 radius: Some(4),
                 padding: Some((8, 4)),
                 ..ButtonStyle::default()
-            })
-            .disabled(true),
+            }),
     );
     let hdr = modal_header_row(ctx, lead, Some(trail), k);
 
-    let sub = Label::themed(
-        "at_sub",
-        "Statistical closed-loop AFR analysis · Source: Offline Replay Snapshot · Scanned: 108 frames (84 eligible)",
-    )
-    .text_style(sans(10, k.muted));
+    let sub_text = if let Some(ref rep) = app.parity.autotune_report {
+        format!(
+            "VeAutoTuneEngine offline · Scanned: {} frames ({} valid, {} eligible · cold {} / dTPS {} / DFCO {})",
+            rep.scanned_frames,
+            rep.valid_frames,
+            rep.eligible_count,
+            rep.cold_rejected,
+            rep.transient_rejected,
+            rep.fuel_cut_rejected
+        )
+    } else {
+        "Statistical closed-loop AFR analysis · Click Re-analyze to run kivi_physics::autotune offline".to_owned()
+    };
+    let sub = Label::themed("at_sub", sub_text).text_style(sans(10, k.muted));
 
     let policy_banner = bordered_card(
         "Safety policy",
@@ -317,22 +330,55 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
         .spacing(0, 2)
         .row(th)
         .separator(Separator::new("at_td"));
-    for (idx, row) in ROWS.iter().enumerate() {
-        if app.autotune_filter != AutotuneFilter::All && row.kind != app.autotune_filter {
+    let live_rows = app.parity.autotune_report.as_ref().map(|r| &r.rows);
+    let display_count = live_rows.map_or(ROWS.len(), |r| r.len());
+    for idx in 0..display_count {
+        let (coord, current, target_afr, mean_afr, std_dev, proposed, delta_pct, samples, status, kind, eligible_idx) =
+            if let Some(rows) = live_rows {
+                let r = &rows[idx];
+                (
+                    r.coord.clone(),
+                    format!("{:.2}", r.current),
+                    format!("{:.2}", r.target_afr),
+                    format!("{:.2}", r.mean_afr),
+                    format!("{:.2}", r.std_dev),
+                    format!("{:.2}", r.proposed),
+                    format!("{:+.1}%", r.delta_pct),
+                    r.samples.to_string(),
+                    r.status,
+                    r.kind,
+                    (r.kind == AutotuneFilter::Eligible).then_some(idx as u8),
+                )
+            } else {
+                let r = ROWS[idx];
+                (
+                    r.coord.to_owned(),
+                    r.current.to_owned(),
+                    r.target_afr.to_owned(),
+                    r.mean_afr.to_owned(),
+                    r.std_dev.to_owned(),
+                    r.proposed.to_owned(),
+                    r.delta_pct.to_owned(),
+                    r.samples.to_owned(),
+                    r.status,
+                    r.kind,
+                    r.eligible_idx,
+                )
+            };
+        if app.autotune_filter != AutotuneFilter::All && kind != app.autotune_filter {
             continue;
         }
-        let checked = row
-            .eligible_idx
-            .is_some_and(|b| (app.autotune_selected_mask & (1u8 << b)) != 0);
-        let (st_bg, st_fg) = match row.kind {
+        let checked = eligible_idx
+            .is_some_and(|b| (app.autotune_selected_mask & (1u8 << b.min(7))) != 0);
+        let (st_bg, st_fg) = match kind {
             AutotuneFilter::Eligible => (k.ok_tint, k.ok),
             AutotuneFilter::Clamped => (k.warn_tint, k.warn),
             AutotuneFilter::Insufficient => (k.danger_tint, k.danger),
             _ => (k.elevated, k.secondary),
         };
-        let d_col = if row.delta_pct.starts_with('+') {
+        let d_col = if delta_pct.starts_with('+') {
             k.ok
-        } else if row.delta_pct.starts_with('-') {
+        } else if delta_pct.starts_with('-') {
             k.danger
         } else {
             k.muted
@@ -351,32 +397,32 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                 padding: Some((4, 2)),
                 ..ButtonStyle::default()
             })
-            .disabled(row.eligible_idx.is_none());
+            .disabled(eligible_idx.is_none());
 
         table = table.row(
             Row::new("autotune_rows")
-                .keyed(row.eligible_idx.map_or(100 + idx as u64, |b| b as u64 + 1))
+                .keyed(eligible_idx.map_or(100 + idx as u64, |b| b as u64 + 1))
                 .align(Align::Center)
                 .spacing(3, 6)
                 .button(check_btn)
                 .width(Width::Fixed(42))
-                .label(Label::themed("c1", row.coord).text_style(sans(11, k.ink)))
+                .label(Label::themed("c1", coord).text_style(sans(11, k.ink)))
                 .width(Width::flex(2))
-                .label(Label::themed("c2", row.current).text_style(mono(10, k.muted)))
+                .label(Label::themed("c2", current).text_style(mono(10, k.muted)))
                 .width(Width::Fixed(62))
-                .label(Label::themed("c3", row.target_afr).text_style(mono(10, k.secondary)))
+                .label(Label::themed("c3", target_afr).text_style(mono(10, k.secondary)))
                 .width(Width::Fixed(58))
-                .label(Label::themed("c4", row.mean_afr).text_style(mono_bold(10, k.ink)))
+                .label(Label::themed("c4", mean_afr).text_style(mono_bold(10, k.ink)))
                 .width(Width::Fixed(64))
-                .label(Label::themed("c5", row.std_dev).text_style(mono(10, k.muted)))
+                .label(Label::themed("c5", std_dev).text_style(mono(10, k.muted)))
                 .width(Width::Fixed(46))
-                .label(Label::themed("c6", row.proposed).text_style(mono_bold(10, k.warn)))
+                .label(Label::themed("c6", proposed).text_style(mono_bold(10, k.warn)))
                 .width(Width::Fixed(66))
-                .label(Label::themed("c7", row.delta_pct).text_style(mono_bold(10, d_col)))
+                .label(Label::themed("c7", delta_pct).text_style(mono_bold(10, d_col)))
                 .width(Width::Fixed(58))
-                .label(Label::themed("c8", row.samples).text_style(mono(10, k.secondary)))
+                .label(Label::themed("c8", samples).text_style(mono(10, k.secondary)))
                 .width(Width::Fixed(54))
-                .card(badge_chip("c9", row.status, st_bg, st_fg))
+                .card(badge_chip("c9", status, st_bg, st_fg))
                 .width(Width::Fixed(86)),
         );
     }
@@ -400,7 +446,7 @@ pub(super) fn autotune_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens)
                 .label(
                     Label::themed(
                         "at_fn",
-                        "Read-only pilot: live calibration commits and Undo/Redo writes unlock in Phase 6B-1.",
+                        "Live ECU auto-apply hard-blocked (Phase 1D.3 safety policy); offline Re-analyze active.",
                     )
                     .text_style(sans(10, k.muted)),
                 ),

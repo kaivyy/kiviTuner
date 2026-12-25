@@ -215,6 +215,8 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                 .spacing(0, 4)
                 .button(action_btn("proj_checkpoint", "Checkpoint", false, false, k))
                 .width(Width::flex(1))
+                .button(action_btn("proj_savepoint", "Savepoint", false, false, k))
+                .width(Width::flex(1))
                 .button(action_btn("proj_save", "Save .proj", false, false, k))
                 .width(Width::flex(1)),
         )
@@ -312,21 +314,31 @@ pub fn inspector(app: &PilotApp, _height: u16) -> Card {
                     .width(Width::flex(1)),
             )
             .label(Label::themed("ic_note", audit_note).text_style(sans(10, k.muted)))
-            .row(
-                Row::new("inspector_csum")
+            .row({
+                let mut r = Row::new("inspector_csum")
                     .align(Align::Center)
                     .spacing(0, 4)
                     .button(action_btn("verify_crc", "Verify", false, false, k))
                     .width(Width::flex(1))
                     .button(action_btn(
                         "repair_shadow",
-                        "Repair Shadow",
-                        false,
+                        if app.domain.checksum_repair_armed.is_some() {
+                            "Confirm Repair"
+                        } else {
+                            "Repair Shadow"
+                        },
+                        app.domain.checksum_repair_armed.is_some(),
                         !can_repair_shadow,
                         k,
                     ))
-                    .width(Width::flex(1)),
-            ),
+                    .width(Width::flex(1));
+                if app.domain.checksum_repair_armed.is_some() {
+                    r = r
+                        .button(action_btn("repair_cancel", "Cancel", false, false, k))
+                        .width(Width::Content);
+                }
+                r
+            }),
         k.bg,
         k.border,
         8,

@@ -5,7 +5,7 @@ use lutara::{
 
 use super::chrome::{modal_header_row, ModalWindowCtx};
 use crate::app::{PilotApp, WorkbenchTab};
-use crate::fixture::{short_sha, ROM_LEN};
+use crate::fixture::short_sha;
 use crate::theme::badge_chip;
 use crate::theme::{
     bordered_card, input_surface, modal_surface, mono, mono_bold, sans, sans_bold, segmented_btn,
@@ -304,14 +304,10 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .row(
                                 Row::new("wb_exp_btns")
                                     .spacing(0, 4)
-                                    .button(primary_tint_btn("ex_xdf", "Export .xdf", true, k))
+                                    .button(primary_tint_btn("ex_xdf", "Export .xdf", false, k))
                                     .width(Width::Content)
-                                    .button(primary_tint_btn("ex_xml", "Export .xml", true, k))
+                                    .button(primary_tint_btn("ex_json", "Export .json", false, k))
                                     .width(Width::Content)
-                                    .button(primary_tint_btn("ex_ini", "Export .ini", true, k))
-                                    .width(Width::Content)
-                                    .button(primary_tint_btn("ex_ols", "Export .ols", true, k))
-                                    .width(Width::Content),
                             ),
                     ),
                     k.bg,
@@ -345,7 +341,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 .label(
                                     Label::themed(
                                         "def_ro",
-                                        "Import/export actions remain locked in read-only pilot.",
+                                        "Use Smart Open to import XDF/XML/INI/CSV/A2L/KP/DAMOS/OLS.",
                                     )
                                     .text_style(sans(10, k.muted)),
                                 )
@@ -479,24 +475,20 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         Row::new("port_f")
                             .align(Align::Center)
                             .justify(Justify::Between)
-                            .label(
-                                Label::themed(
-                                    "pf_m",
-                                    format!(
-                                        "Stock vs Comparison: {} unchanged bytes ({:.2}%)",
-                                        ROM_LEN - f.modified_byte_count,
-                                        ((ROM_LEN - f.modified_byte_count) as f64 / ROM_LEN as f64)
-                                            * 100.0
-                                    ),
+                                .label(
+                                    Label::themed("pf_m", &app.parity.sim_result_summary)
+                                        .text_style(mono(10, k.secondary)),
                                 )
-                                .text_style(mono(10, k.secondary)),
-                            )
-                            .button(primary_tint_btn(
-                                "run_port",
-                                "Run 1-Click Auto-Port (Locked)",
-                                true,
-                                k,
-                            ))
+                                .button(primary_tint_btn(
+                                    "run_port",
+                                    if wb.sim_cross_rom {
+                                        "Run Auto-Port (Offline)"
+                                    } else {
+                                        "Search Similar (Offline)"
+                                    },
+                                    false,
+                                    k,
+                                ))
                             .width(Width::Content),
                     ),
                 k.bg,
@@ -531,14 +523,19 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                     .as_ref()
                                     .map(|a| {
                                         format!(
-                                            "{} engines  |  {}",
-                                            a.supported_engines_count, a.summary
+                                            "{} engines (ECU {} + OEM {})  |  {}",
+                                            a.total_engines(),
+                                            a.supported_engines_count,
+                                            a.oem_registry_count,
+                                            a.summary
                                         )
                                     })
                                     .unwrap_or_else(|| {
+                                        let ecu = kivi_checksum::multi_ecu::list_supported_checksum_engines().len();
+                                        let oem = crate::checksum_engine::catalog_oem_algorithms().len();
                                         format!(
-                                            "Registered Engines: {} offline checks (click Auto-Detect)",
-                                            kivi_checksum::multi_ecu::list_supported_checksum_engines().len()
+                                            "Registered Engines: {} offline checks (ECU {ecu} + OEM {oem})",
+                                            ecu + oem
                                         )
                                     }),
                             )
@@ -594,7 +591,11 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                         .width(Width::Content)
                                         .button(ok_tint_btn(
                                             "repair",
-                                            "Repair Shadow",
+                                            if app.domain.checksum_repair_armed.is_some() {
+                                                "Confirm Repair"
+                                            } else {
+                                                "Repair Shadow"
+                                            },
                                             !(app
                                                 .domain
                                                 .checksum_audit
@@ -602,6 +603,13 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                                 .is_some_and(|a| a.has_repairable()
                                                     && a.has_mismatch())
                                                 || !app.active_xdf_checksums().is_empty()),
+                                            k,
+                                        ))
+                                        .width(Width::Content)
+                                        .button(primary_tint_btn(
+                                            "repair_cancel",
+                                            "Cancel",
+                                            app.domain.checksum_repair_armed.is_none(),
                                             k,
                                         ))
                                         .width(Width::Content),
@@ -668,7 +676,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         Column::nested("wb_ops")
                             .spacing(10, 8)
                             .label(
-                                Label::themed("op_t", "Selection Operations (Read-Only Pilot)")
+                                Label::themed("op_t", "Selection Operations (Offline Shadow RAM)")
                                     .text_style(sans_bold(11, k.ink)),
                             )
                             .label(
@@ -694,7 +702,11 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                         .text_style(mono(11, k.secondary)),
                                     )
                                     .width(Width::Content)
-                                    .button(primary_tint_btn("apply_ed", "Apply Edit", true, k))
+                                    .button(primary_tint_btn("apply_ed", "Apply Edit", false, k))
+                                    .width(Width::Content)
+                                    .button(primary_tint_btn("copy_tsv", "Copy TSV", false, k))
+                                    .width(Width::Content)
+                                    .button(primary_tint_btn("paste_tsv", "Paste TSV", app.parity.clipboard_tsv.is_empty(), k))
                                     .width(Width::Content),
                             )
                             .separator(Separator::new("op_sep"))
@@ -706,7 +718,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 Label::themed("ip_s", "Linear  |  All Four Sides")
                                     .text_style(sans(10, k.muted)),
                             )
-                            .button(primary_tint_btn("interp", "Interpolate Region", true, k)),
+                            .button(primary_tint_btn("interp", "Interpolate Region", false, k)),
                         k.bg,
                         k.border,
                         10,
@@ -807,11 +819,15 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                             .row(
                                 Row::new("fp_b")
                                     .spacing(0, 6)
-                                    .button(primary_tint_btn("id_rom", "Identify ROM", true, k))
+                                    .button(primary_tint_btn("id_rom", "Identify ROM", false, k))
                                     .width(Width::Content)
-                                    .button(primary_tint_btn("scan_dtc", "Scan DTCs", true, k))
+                                    .button(primary_tint_btn("scan_dtc", "Scan DTCs", false, k))
                                     .width(Width::Content),
                             ),
+                    )
+                    .label(
+                        Label::themed("fp_res", &app.parity.ecu_tools_summary)
+                            .text_style(mono(10, k.accent)),
                     )
                     .row(
                         Row::new("fp_vin")
@@ -827,7 +843,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 k,
                             ))
                             .width(Width::flex(1))
-                            .button(primary_tint_btn("dec_vin", "Decode VIN", true, k))
+                            .button(primary_tint_btn("dec_vin", "Decode VIN", false, k))
                             .width(Width::Content),
                     ),
                 k.bg,

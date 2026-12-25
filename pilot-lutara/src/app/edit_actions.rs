@@ -5,7 +5,7 @@ use std::sync::Arc;
 use kivi_defs::map_ops::CellSelection;
 #[cfg(test)]
 use lutara::Input;
-use lutara::{GridEvent, HexEvent, Key, Role, TouchGesture, Ui, WindowAction};
+use lutara::{GridEvent, HexEvent, Role, TouchGesture, Ui, WindowAction};
 
 use super::{
     AutotuneFilter, DiffSourceMode, EditFeedback, GlossaryCategory, GuideMode, ModalKind,
@@ -147,6 +147,16 @@ impl PilotApp {
                         self.refresh_edit_inputs();
                         changed = true;
                     }
+                    GridEvent::CopyRequested { text, .. } => {
+                        if !text.is_empty() {
+                            self.parity.clipboard_tsv = text;
+                            self.push_toast(
+                                super::ToastSeverity::Success,
+                                "Copied grid selection to clipboard",
+                            );
+                            changed = true;
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -181,28 +191,25 @@ impl PilotApp {
                         self.refresh_edit_inputs();
                         changed = true;
                     }
+                    HexEvent::CopyRequested { text, .. } => {
+                        if !text.is_empty() {
+                            self.parity.clipboard_tsv = text;
+                            self.push_toast(
+                                super::ToastSeverity::Success,
+                                "Copied hex bytes to clipboard",
+                            );
+                            changed = true;
+                        }
+                    }
                     _ => {}
                 }
             }
         }
 
-        // Adopt Lutara 0.1.0-dev.7 focus-aware Undo/Redo shortcuts and pinch gestures.
+        // Adopt Lutara 0.1.0-dev.7 focus-aware shortcuts (Undo/Redo/Copy/Paste) and pinch gestures.
         while let Some(key) = ui.take_shortcut() {
-            if self.active_modal.is_some() {
-                continue;
-            }
-            match key {
-                Key::Undo => {
-                    let res = self.session.undo();
-                    self.apply_matrix_result(res);
-                    changed = true;
-                }
-                Key::Redo => {
-                    let res = self.session.redo();
-                    self.apply_matrix_result(res);
-                    changed = true;
-                }
-                _ => {}
+            if self.handle_global_shortcut(key) {
+                changed = true;
             }
         }
         while let Some(gesture) = ui.take_gesture() {

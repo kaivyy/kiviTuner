@@ -874,6 +874,27 @@ pub(super) fn status_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
             .width(Width::Content);
     }
 
+    if let Some(ref toast) = app.parity.toast {
+        let (bg, fg) = match toast.severity {
+            crate::app::ToastSeverity::Success => (k.ok_tint, k.ok),
+            crate::app::ToastSeverity::Warning => (k.warn_tint, k.warn),
+            crate::app::ToastSeverity::Error => (k.danger_tint, k.danger),
+            crate::app::ToastSeverity::Info => (k.accent_tint, k.accent),
+        };
+        let msg: String = toast.text.chars().take(48).collect();
+        row = row
+            .row(
+                Row::new("toast_bar")
+                    .align(Align::Center)
+                    .spacing(0, 4)
+                    .card(badge_chip("toast_msg", &msg, bg, fg))
+                    .width(Width::Content)
+                    .button(pill_btn("toast_dismiss", "x", bg, fg, None, k))
+                    .width(Width::Content),
+            )
+            .width(Width::Content);
+    }
+
     row = row
         .button(pill_btn(
             "theme_btn",

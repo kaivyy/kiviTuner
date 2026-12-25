@@ -13,6 +13,11 @@ impl PilotApp {
             }
         }
         if let Some(change) = ui.take_text_change(id) {
+            if self.handle_parity_text_change(id.scope(), id.key(), &change.value) {
+                self.remember_view(ui);
+                self.set_view(ui);
+                return true;
+            }
             if let Some(handled) = self.handle_edit_text_change(id.scope(), id.key(), &change.value)
             {
                 self.remember_view(ui);
@@ -962,7 +967,8 @@ impl PilotApp {
                 _ => false,
             },
             _ => {
-                self.handle_domain_action(scope, key, id.item())
+                self.handle_parity_action(scope, key, ui)
+                    || self.handle_domain_action(scope, key, id.item())
                     || self.handle_file_action(scope, key, id.item())
                     || self.handle_edit_action(scope, key, id.item(), ui)
             }

@@ -294,7 +294,15 @@ impl PilotApp {
                 true
             }
             "open_map_props" => {
-                self.active_modal = Some(ModalKind::MapProperties);
+                self.open_map_properties_editor(false);
+                true
+            }
+            "new_map" => {
+                self.open_map_properties_editor(true);
+                true
+            }
+            "open_preferences" => {
+                self.active_modal = Some(ModalKind::Preferences);
                 true
             }
             "open_shortcuts" => {
