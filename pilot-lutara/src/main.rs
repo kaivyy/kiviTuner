@@ -28,6 +28,7 @@ mod project_bundle;
 mod qualify;
 mod qualify_edit;
 mod qualify_files;
+mod qualify_migration;
 mod qualify_workspace;
 #[cfg(test)]
 mod reliability_tests;
@@ -114,6 +115,15 @@ fn main() -> io::Result<()> {
             )
         })?;
         return qualify_workspace::dump_workspace_review_ppm(std::path::Path::new(dir));
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--dump-full-migration-review") {
+        let dir = args.get(pos + 1).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--dump-full-migration-review requires a directory",
+            )
+        })?;
+        return qualify_migration::dump_full_migration_review_ppm(std::path::Path::new(dir));
     }
 
     let mut pilot = PilotApp::new();
