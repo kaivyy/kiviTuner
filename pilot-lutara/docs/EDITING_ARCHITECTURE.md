@@ -67,3 +67,8 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 
 - Extracted `document_ops.rs` (`389` LOC) from `document.rs` (`631` LOC).
 - Replaced flat-buffer diffing in `apply_shadow_snapshot` with chunked `plan_snapshot_diff_mem` (`256 KiB` chunks) and updated `verify_original_integrity` to stream `read_window_vec` without `original.as_slice()`.
+
+## `0.1.0-dev.8` Preflight Last-Document Drop (`087b368`)
+
+- Closing the last open document (`close_doc_by_id_immediate`) replaces `self.session` with `DocumentSession::from_fixture(&self.fixture, fresh_id)` instead of `reset_clean()`, releasing 16/64 MiB `MemoryMap` buffers and `hex_source` immediately (`live_doc_bytes_after=65,536 B`, `hex_source_bytes_after=65,536 B`).
+- `64 MiB` 3-run medians: `rss_kib=97,084` (`[96976, 97212]`), `edit_us=20`, `undo_us=2`, `redo_us=1`, `cow_bytes=4,096`, `flat_cache_b=0`, `save_as_us=29,746`.

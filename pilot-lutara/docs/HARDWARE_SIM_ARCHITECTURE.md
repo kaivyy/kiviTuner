@@ -47,3 +47,8 @@ The background `std::thread` simulator worker is **lazy-spawned ONLY when the us
 
 - All hardware-mutating paths remain blocked unconditionally (`Phase 6B-6B`/`6B-6C` still `BLOCKED`).
 - Software-rendered `telemetry_sim_tick` sustained bench (`n=25`): P50 `18.54 ms`, P95 `19.16 ms`, P99 `19.41 ms` (slightly above `16.67 ms` 60 FPS frame budget under software CPU rendering; tracked honestly for future frame-cost optimization).
+
+## `0.1.0-dev.8` Preflight `20 Hz` Cadence Breakdown (`087b368`)
+
+- `modals/telemetry_canvas.rs` caches `build_trend_history` via `OnceLock`, eliminating redundant per-frame allocations while preserving `0`-pixel visual parity.
+- Separated `n=50` 3-run medians: `telemetry_sim_poll_only` = `0 us` (P50/P95/P99/max); `telemetry_sim_render_20hz` = P50 `18,229 us` / P95 `18,782 us` / P99 `18,835 us` (**`37.6%`** of the `20 Hz` / `50 ms` replay frame budget, still above a hypothetical 60 Hz `16.67 ms` software render budget).

@@ -77,3 +77,9 @@ To avoid stalling large ROMs (1 MiB to 16 MiB) during edits:
 - `hash_worker.rs` now uses a bounded 1-slot coalescing `Arc<(Mutex<WorkerSlot>, Condvar)>` queue with `HashWorkerStats`, `cancel_doc(doc_id)`, and `(doc_id, revision)` result routing across active and background open documents.
 - `hex_tools.rs` reads `1`-byte windows for inspector formatting and overlapping `256 KiB` `read_window_vec` windows for hex search (`0 B` `flat_cache`).
 - `64 MiB` benchmark: `flat_cache_b=0`, `edit_us=17`, `queue_delay_us=43`, `full_hash_ms=630.82`, `ui_event_during_hash_us=2,397`, `rss_delta_kib=256`.
+
+## `0.1.0-dev.8` Preflight Coalesced Multi-Doc Verification (`087b368`)
+
+- `close_other_docs_immediate` invokes `cancel_doc(d.doc_id)` for closed background documents.
+- `poll_hash_worker` invokes `schedule_next_dirty_hash()` when the 1-slot worker completes so coalesced dirty edits across multiple open documents all finish background verification automatically (covered by `coalesced_multidoc_dirty_edits_both_complete_hash_verification`).
+- 3-run `64 MiB` concurrency medians: `edit_us=17`, `queue_delay_us=43`, `full_hash_ms=639.89`, `e2e_avail_ms=640.73`, `ui_event_during_hash_us=2,812`, `flat_cache_b=0`, `rss_delta_kib=1,528`, `submitted=1`, `coalesced=0`, `completed=1`.

@@ -61,3 +61,9 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
 - Precomputed `DefinitionIndex` categories and cached `Rc<Vec<ExplorerRow>>` keyed by `(query, category, dim_filter, collapsed, defs_revision)` with `cat_idx` on `ExplorerRow::Group`. `10,000`-map scroll P95 recovered from `3,832 us` to **`2,055 us`** (`mounted_rows=19`, `sem_nodes=291`).
 - Live Xvfb idle check (`30s`, `1280x800`): `delta_cpu_s=0.0000`, `delta_rss_kib=0`, `self_redraws=0`, `WM_DELETE_WINDOW`/`Escape` exit `0`.
 - Candidate `pilot-lutara` against local Lutara `8937580` passed `WM_DELETE_WINDOW`, `Escape`, `5/5 xdotool windowclose`, and `8s windowclose` (all exit `0`, zero `BadDrawable`).
+
+## `0.1.0-dev.8` Preflight Recovery & Explorer Results (`087b368`)
+
+- `10,000`-map Map Explorer 3-run medians: `layout_us=1,744` (`[1734, 1752]`), `mounted_rows=19`, `sem_nodes=291`, `scroll_p95_us=1,477` (`[1467, 1482]`).
+- `pilot_multidoc_16m` & churn (`5x 16 MiB`, `3x 64 MiB`): closing the last open large document replaces `self.session` with a lightweight fixture session so `live_doc_bytes_after` and `hex_source_bytes_after` return to **`65,536 B`**, `other_docs=0`, `view_states=1`, `hash_busy_after=false`, with flat glibc-retained arena peaks (`16m_5x`: `0 KiB` drift within run; `64m_3x`: `+12 KiB` cycle 1->2, `0 KiB` cycle 2->3).
+- `n=50` sustained ops: `split_wave_pan_zoom` P95 `10,453 us`, `split_3d_orbit_pan` P95 `8,253 us`, `heatmap_scroll` P95 `3,605 us`, `window_resize_sweep` P95 `3,505 us`.

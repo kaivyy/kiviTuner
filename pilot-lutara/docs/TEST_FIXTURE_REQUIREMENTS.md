@@ -39,3 +39,8 @@ cargo +stable build --locked --offline -p kivi-scanner --features local-research
 
 - Tier 1 (`fix/kivi-scanner-portable-tests` @ `50b264e`, 9 linked crates, `--lib --tests`, `--examples`, `--doc`): **`202` suites, `1,395` passed, `0` failed, `9` ignored** (all `9` local-corpus tests).
 - `pilot-lutara` (`a782d42`): **`75/75` passed, `0` failed, `0` ignored** (includes `scanner_handles_multi_endian_bounds_and_truncated_roms_safely`, 8-case updater validation, and 3 `hash_worker` adversarial tests).
+
+## `0.1.0-dev.8` Preflight Counts (`087b368`, `50b264e` untouched)
+
+- Tier 1 (`fix/kivi-scanner-portable-tests` @ `50b264e`): untouched, **`202` suites, `1,395` passed, `0` failed, `9` ignored** (local-corpus tests).
+- `pilot-lutara` (`087b368`): **`77/77` passed, `0` failed, `0` ignored** (adds `closing_last_large_document_releases_memory_map_and_sources` and `coalesced_multidoc_dirty_edits_both_complete_hash_verification`).

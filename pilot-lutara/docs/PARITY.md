@@ -168,3 +168,8 @@ Explicit 6-state classification (`Implemented and verified`, `Implemented but no
 - **31-scene RGBA pixel diff vs Closure ZIP:** `30/31` scenes `0`-pixel identical; `1/31` scene changed (`31-updater-manifest-verified-dark.png`, `21,436 px`, `2.093%`, amber warning banner explicitly noting `signature NOT cryptographically verified offline; live updates disabled`).
 - **Offline updater (`PAR-32`):** Uses vetted `kivi_core::hash::compute_hashes(payload_bytes).sha256` with `signature_crypto_verified: false` and `8` unit tests (tampered manifest, tampered payload, invalid signature format, channel mismatch, downgrade, unsupported project schema, oversized manifest, malformed JSON). Cryptographic signature verification and live downloads remain `DEFERRED` to Phase 6C.
 - **Physical gates:** ECU/J2534/CAN/flashing remain `BLOCKED` by safety boundary; Linux DRI3/Wayland/IME/Orca, Windows Session `1+`, macOS Metal, and physical energy metering remain `NOT RUN` (Linux headless Xvfb only).
+
+## `0.1.0-dev.8` Local Release Preflight Delta (`087b368`)
+
+- **31-scene RGBA diff vs Closure ZIP:** **`SAME=31 CHANGED=0`** (0-pixel identical across all 31 scenes after `OnceLock` telemetry trend caching and last-doc drop fix).
+- **Consumer candidate compatibility (Lutara `f61c5ea`, zero source patches):** `77/77` pilot unit tests + `dev8_fb123_consumer_behavior` (`3/3` verifying `FB-1` typography & `dev.7` literals, `FB-2` placement/DPI/off-screen recovery, `FB-3` shortcuts/focus/IME/modal/Undo-Redo/Paste) + release build + Xvfb (`WM_DELETE`, `Escape`, `5/5 xdotool windowclose`, `8s windowclose` all exit `0`, `released=True`). Committed pin stays published `=0.1.0-dev.7`.

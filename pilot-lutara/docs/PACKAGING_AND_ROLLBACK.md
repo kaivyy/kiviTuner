@@ -58,3 +58,8 @@ Startup & shutdown behavior:
 - **Remapped stripped binary:** `14,949,416 B` (`-58,488 B` vs Closure `15,007,904 B`), `SHA-256 b9d659abd8fe09797d32a73b8eda6cadbadd76dbf3789204356f2097e523f24e`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`.
 - **Honest offline updater status:** `updater_model.rs` validates structure + SHA-256 via `kivi_core::hash::compute_hashes` with `signature_crypto_verified: false` (no Ed25519 crate in `Cargo.lock`). UI banner explicitly states `"signature NOT cryptographically verified offline; live updates disabled"`.
 - **X11 close-path fix status:** Fixed in local Lutara `dev` (`cd8dc24` / `8937580`); zero-patch candidate `pilot-lutara` passed `5/5 xdotool windowclose` and `8s windowclose` exit `0`. Published `lutara = "=0.1.0-dev.7"` remains pinned until an authorized `0.1.0-dev.8` release.
+
+## `0.1.0-dev.8` Local Preflight Binary & Audit (`087b368`)
+
+- **Remapped stripped binary (`087b368`, `=0.1.0-dev.7`):** `14,959,392 B` (`14.27 MiB`, `+9,976 B` vs `a782d42`), `SHA-256 1f79c3d3af55360680335022aabc2daa9901ede0080ab0ee6a5637794e6abfd9`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `gitleaks` `no leaks found`.
+- **Refreshed RustSec audit (`bc59f0e1`, `2026-12-24`, `1,691` advisories):** `0` vulns / `1` allowed unmaintained (`ttf-parser 0.25.1`) on clean `087b368` `Cargo.lock` (`257` deps). `cargo-deny` (using Lutara's `deny.toml`): `advisories ok, sources ok` (expected license/wildcard rejections strictly on local `GPL-3.0-or-later` `kivi-*` path crates).
