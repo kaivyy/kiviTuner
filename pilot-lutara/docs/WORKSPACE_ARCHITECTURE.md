@@ -54,3 +54,10 @@ All functionality consumes the published **`crates.io` `lutara = "=0.1.0-dev.6"`
   3. Verify `git diff Cargo.toml Cargo.lock .gitignore src/ src-tauri/ crates/` remains unchanged for production Tauri.
 - **Rollback:** Revert the single `pilot-lutara/Cargo.toml` + `pilot-lutara/Cargo.lock` commit and re-run `./scripts/check-lutara-pilot.sh --expect-lutara-version 0.1.0-dev.6`.
 - **Verified forward compatibility (Stage B4):** Isolated candidate tests against `kaivyy/lutara` `dev` (`394b438` and refreshed `a61c0c5` with touchscreen/gestures/mouse/stylus/file-hover) verify compatibility with zero Rust source changes thanks to `run_cpu_windows_with_decorations` preserving `dev.6` `CpuWindow` struct literals (`47/47` tests, release build OK, Xvfb trace `replayed=572/572 render_us=3334 convert_us=3505 present_us=7`).
+
+## Pre-`0.1.0-dev.8` Modularity, Explorer Index & Lifecycle (`789e7e2`, `7638178`, `a782d42`)
+
+- Extracted `app/modal_actions.rs` from `app/actions.rs`; all `84` Rust source files in `pilot-lutara/src/` remain `< 1,000` LOC (max `989` LOC).
+- Precomputed `DefinitionIndex` categories and cached `Rc<Vec<ExplorerRow>>` keyed by `(query, category, dim_filter, collapsed, defs_revision)` with `cat_idx` on `ExplorerRow::Group`. `10,000`-map scroll P95 recovered from `3,832 us` to **`2,055 us`** (`mounted_rows=19`, `sem_nodes=291`).
+- Live Xvfb idle check (`30s`, `1280x800`): `delta_cpu_s=0.0000`, `delta_rss_kib=0`, `self_redraws=0`, `WM_DELETE_WINDOW`/`Escape` exit `0`.
+- Candidate `pilot-lutara` against local Lutara `8937580` passed `WM_DELETE_WINDOW`, `Escape`, `5/5 xdotool windowclose`, and `8s windowclose` (all exit `0`, zero `BadDrawable`).

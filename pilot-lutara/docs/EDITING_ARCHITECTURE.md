@@ -62,3 +62,8 @@ Three generic framework gaps were observed on published `0.1.0-dev.6`:
 - Introduces explicit `ChecksumFreshness::{Verified, Deferred}` semantics. Verified accessors (`shadow_crc32_verified()`, `shadow_sha256_verified()`) return `None` when `Deferred`, and the chrome/inspector/status bar display `"CRC PENDING"` / `"PENDING (Verify)"` rather than presenting stale checksums as verified.
 - Explicit `ensure_checksums()` recomputes reference-exact CRC32 and SHA-256 on demand (measured separately as `deferred_hash_us`).
 - Measured 3-run median single-cell undo latency at `9b25191`: **`1-2 us`** from `64 KiB` all the way to **`64 MiB`** (`16 MiB` undo dropped from `154.774 ms` to **`2 us`**, `~77,387x` faster). See [WORKSPACE_ARCHITECTURE.md](WORKSPACE_ARCHITECTURE.md).
+
+## Pre-`0.1.0-dev.8` Split & Streaming Diff (`789e7e2`, `7638178`)
+
+- Extracted `document_ops.rs` (`389` LOC) from `document.rs` (`631` LOC).
+- Replaced flat-buffer diffing in `apply_shadow_snapshot` with chunked `plan_snapshot_diff_mem` (`256 KiB` chunks) and updated `verify_original_integrity` to stream `read_window_vec` without `original.as_slice()`.

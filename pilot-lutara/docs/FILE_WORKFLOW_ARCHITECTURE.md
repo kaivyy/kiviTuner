@@ -71,3 +71,9 @@ To avoid stalling large ROMs (1 MiB to 16 MiB) during edits:
 - **XML nesting depth guard (`src/xdf_import.rs`):** Zero-DOM pre-scan enforces `MAX_XML_NESTING_DEPTH = 64` before `kivi_defs::xdf` parsing, preventing deeply nested resource exhaustion.
 - **64 MiB boundary qualification (`src/reliability_tests.rs`):** Verified exact boundary acceptance and oversized rejection (`> 64 MiB` BIN, `> 32 MiB` XDF) across `64 KiB`, `1 MiB`, `4 MiB`, `16 MiB`, `32 MiB`, and `64 MiB` (`cow_bytes = 4,096 B` single page at every size).
 - **Hardened `save_shadow_as` (zero `unsafe`):** Rejects symlinked ancestor directories, checks `(dev, ino)` hard-link identity against the source ROM even when `overwrite_existing = true`, uses Unix no-clobber `fs::hard_link` + unlink when `overwrite_existing = false`, re-checks metadata on overwrite, cleans up temporary files on failure, and performs best-effort parent directory `sync_all()`.
+
+## Pre-`0.1.0-dev.8` Coalescing Hash Worker & Zero-`flat_cache` Hot Paths (`7638178`, `a782d42`)
+
+- `hash_worker.rs` now uses a bounded 1-slot coalescing `Arc<(Mutex<WorkerSlot>, Condvar)>` queue with `HashWorkerStats`, `cancel_doc(doc_id)`, and `(doc_id, revision)` result routing across active and background open documents.
+- `hex_tools.rs` reads `1`-byte windows for inspector formatting and overlapping `256 KiB` `read_window_vec` windows for hex search (`0 B` `flat_cache`).
+- `64 MiB` benchmark: `flat_cache_b=0`, `edit_us=17`, `queue_delay_us=43`, `full_hash_ms=630.82`, `ui_event_during_hash_us=2,397`, `rss_delta_kib=256`.

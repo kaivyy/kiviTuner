@@ -79,3 +79,8 @@ Phase 6B-5 links the 5 offline kiviTuner domain crates into `pilot-lutara/Cargo.
 - **Deferred formats:** Intel HEX (`.hex`), Motorola S-Record (`.s19`, `.srec`), and encrypted `.frf` decryption remain deferred/disabled.
 - **Physical desktop & platform qualification:** Physical composited Linux desktop, Windows Console Session `1+` (`EXP-6`), macOS Metal/`dispatch 0.2.0`, touchscreen/trackpad/stylus hardware, live OS file drops, and `CpuWindow` `(x, y)` position restoration remain open.
 - **Owner visual acceptance:** Pending final review of the updated Inspector, Map Scanner, BinDiff, Multi-ROM Compare, and Save As controls.
+
+## Pre-`0.1.0-dev.8` Scanner & Domain Audit (`a782d42`, `50b264e`)
+
+- Added `scanner_handles_multi_endian_bounds_and_truncated_roms_safely` in `pilot-lutara/src/domain_parity_tests.rs` (verifies empty/tiny/truncated ROM safety, bounds containment, `Bits16(LittleEndian)` 8x12 table overlap detection, and big-endian curve bounds).
+- Isolated 9-crate audit on unmerged `fix/kivi-scanner-portable-tests` (`50b264e`, `--lib --tests`, `--examples`, `--doc`): `202` suites, `1,395` passed, `0` failed, `9` ignored (local-corpus tests only).

@@ -29,3 +29,8 @@ Offline `kivi-defs::xdf` export uses `parse_xdf_bytes_validated_for_map` (`xdf_i
 - **Firmware containers** (`.vbf`, `.frf`, `.sgo`, `.odx`) are inspection-only. No container is ever sent to a physical ECU or flasher from `pilot-lutara`.
 - **Encrypted proprietary containers** (e.g., encrypted `.frf`) are intentionally NOT decrypted speculatively.
 - **Unmapped or invalid definition entries** are retained visibly in the workspace with `read_only = true` rather than silently discarded or allowed to corrupt shadow RAM.
+
+## Pre-`0.1.0-dev.8` Hardening Note (`a782d42`)
+
+- `execute_save_as` clones an immutable CoW `MemoryMap` snapshot and streams `read_window_vec` for HEX/SREC export (`flat_cache_b = 0`).
+- Offline updater manifest verification (`updater_model.rs`) validates local structure + SHA-256 via `kivi_core::hash::compute_hashes` with `signature_crypto_verified: false` (no Ed25519 crate in `pilot-lutara/Cargo.lock`).

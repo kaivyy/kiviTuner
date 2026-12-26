@@ -34,3 +34,8 @@ cargo +stable test --locked --offline -p kivi-scanner -- --ignored
 # Tier 3: local research ablation example (only when research/wave-3.3/ is present locally)
 cargo +stable build --locked --offline -p kivi-scanner --features local-research-ablation --example wave3_3_p1_ablation
 ```
+
+## Pre-`0.1.0-dev.8` Verification Counts (`50b264e`, `a782d42`)
+
+- Tier 1 (`fix/kivi-scanner-portable-tests` @ `50b264e`, 9 linked crates, `--lib --tests`, `--examples`, `--doc`): **`202` suites, `1,395` passed, `0` failed, `9` ignored** (all `9` local-corpus tests).
+- `pilot-lutara` (`a782d42`): **`75/75` passed, `0` failed, `0` ignored** (includes `scanner_handles_multi_endian_bounds_and_truncated_roms_safely`, 8-case updater validation, and 3 `hash_worker` adversarial tests).

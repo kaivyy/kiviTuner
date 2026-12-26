@@ -52,3 +52,9 @@ Startup & shutdown behavior:
 - Signed OS installers (`.AppImage`/`.deb`/`.msi`/`.dmg`), OS metadata/resource manifests, and file-association registration.
 - Native desktop qualification on Linux Wayland/X11 DRI3 (note: upstream `winit 0.30.13` X11 `GetGeometry` `BadDrawable` panic reproduces on Xvfb `xdotool windowclose`, `APP_EXIT=101`), Windows Console Session `1+` DX12, and macOS Apple Silicon Metal.
 - Phase 6B-6B/6B-6C physical hardware verification and explicit owner cutover approval.
+
+## Pre-`0.1.0-dev.8` Update (`a782d42`, candidate Lutara `8937580`)
+
+- **Remapped stripped binary:** `14,949,416 B` (`-58,488 B` vs Closure `15,007,904 B`), `SHA-256 b9d659abd8fe09797d32a73b8eda6cadbadd76dbf3789204356f2097e523f24e`, `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`.
+- **Honest offline updater status:** `updater_model.rs` validates structure + SHA-256 via `kivi_core::hash::compute_hashes` with `signature_crypto_verified: false` (no Ed25519 crate in `Cargo.lock`). UI banner explicitly states `"signature NOT cryptographically verified offline; live updates disabled"`.
+- **X11 close-path fix status:** Fixed in local Lutara `dev` (`cd8dc24` / `8937580`); zero-patch candidate `pilot-lutara` passed `5/5 xdotool windowclose` and `8s windowclose` exit `0`. Published `lutara = "=0.1.0-dev.7"` remains pinned until an authorized `0.1.0-dev.8` release.

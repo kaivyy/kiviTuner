@@ -42,3 +42,8 @@ The background `std::thread` simulator worker is **lazy-spawned ONLY when the us
 | Phase 6B-6A | Simulated transport, state transitions (`SIM BUS`/`REPLAY`/`"Disconnect"`), faults, cancel, dry-run, firewall, redacted flight recorder (`hw_sim_tests.rs`, `interaction_tests.rs`, `actual-interaction-trace.txt` step 12) | `COMPLETE` (local offline simulator) |
 | Phase 6B-6B | Real physical adapter attachment & read-only ECU communication | `BLOCKED` (requires authorized hardware, bench power, and owner approval) |
 | Phase 6B-6C | Controlled ECU write/flashing & recovery verification on dedicated bench ECU | `BLOCKED` (requires Phase 6B-6B pass, seed-key/checksum sign-off, and recovery fixture) |
+
+## Pre-`0.1.0-dev.8` Sustained Tick & Safety Check (`a782d42`)
+
+- All hardware-mutating paths remain blocked unconditionally (`Phase 6B-6B`/`6B-6C` still `BLOCKED`).
+- Software-rendered `telemetry_sim_tick` sustained bench (`n=25`): P50 `18.54 ms`, P95 `19.16 ms`, P99 `19.41 ms` (slightly above `16.67 ms` 60 FPS frame budget under software CPU rendering; tracked honestly for future frame-cost optimization).
