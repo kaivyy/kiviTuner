@@ -63,6 +63,10 @@ pub(super) fn updater_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
         Some(outcome) => {
             let msg = crate::updater_model::format_outcome(outcome);
             match outcome {
+                crate::updater_model::UpdateCheckOutcome::UpToDate {
+                    signature_crypto_verified: true,
+                    ..
+                } => (msg, k.ok_tint, k.ok),
                 crate::updater_model::UpdateCheckOutcome::UpToDate { .. } => {
                     (msg, k.warn_tint, k.warn)
                 }
@@ -73,10 +77,10 @@ pub(super) fn updater_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) 
             }
         }
         None => (
-            "Offline structure + SHA-256 verifier ready (v0.1.16). Signatures NOT cryptographically verified offline; live updates disabled."
+            "Offline Ed25519 Minisign + SHA-256 verifier ready (v0.1.16; synthetic test key; live updates disabled)."
                 .to_owned(),
-            k.warn_tint,
-            k.warn,
+            k.accent_tint,
+            k.accent,
         ),
     };
     let status_banner = bordered_card(

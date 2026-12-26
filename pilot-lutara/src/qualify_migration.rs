@@ -402,6 +402,7 @@ pub(crate) fn dump_full_migration_review_ppm(dir: &Path) -> io::Result<()> {
             crate::updater_model::CURRENT_APP_VERSION,
             crate::updater_model::DEFAULT_PREVIEW_CHANNEL,
             crate::updater_model::MAX_SUPPORTED_PROJECT_SCHEMA,
+            crate::updater_model::TEST_ONLY_SYNTHETIC_PUBKEY_B64,
         ));
         a.active_modal = Some(ModalKind::Updater);
         capture(
