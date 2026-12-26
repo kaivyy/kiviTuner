@@ -238,12 +238,12 @@ pub(crate) fn is_exempt_root_ancestor_for_os(os: &str, anc: &Path) -> bool {
             }
         }
         let mut comps = anc.components();
-        return match (comps.next(), comps.next(), comps.next()) {
+        return matches!(
+            (comps.next(), comps.next(), comps.next()),
             (Some(Component::Prefix(_)), Some(Component::RootDir), None)
-            | (Some(Component::Prefix(_)), None, None)
-            | (Some(Component::RootDir), None, None) => true,
-            _ => false,
-        };
+                | (Some(Component::Prefix(_)), None, None)
+                | (Some(Component::RootDir), None, None)
+        );
     }
     if os == "macos" {
         return matches!(anc.to_str(), Some("/var" | "/tmp" | "/etc"));
