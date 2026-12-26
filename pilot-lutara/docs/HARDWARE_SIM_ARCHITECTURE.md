@@ -39,6 +39,6 @@ The background `std::thread` simulator worker is **lazy-spawned ONLY when the us
 
 | Gate | Scope | Current Status |
 | --- | --- | --- |
-| Phase 6B-6A | Simulated transport, state transitions, faults, cancel, dry-run, firewall, redacted flight recorder | `COMPLETE` (local offline simulator) |
+| Phase 6B-6A | Simulated transport, state transitions (`SIM BUS`/`REPLAY`/`"Disconnect"`), faults, cancel, dry-run, firewall, redacted flight recorder (`hw_sim_tests.rs`, `interaction_tests.rs`, `actual-interaction-trace.txt` step 12) | `COMPLETE` (local offline simulator) |
 | Phase 6B-6B | Real physical adapter attachment & read-only ECU communication | `BLOCKED` (requires authorized hardware, bench power, and owner approval) |
 | Phase 6B-6C | Controlled ECU write/flashing & recovery verification on dedicated bench ECU | `BLOCKED` (requires Phase 6B-6B pass, seed-key/checksum sign-off, and recovery fixture) |

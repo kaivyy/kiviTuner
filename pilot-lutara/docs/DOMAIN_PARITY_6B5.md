@@ -1,6 +1,6 @@
 # Phase 6B-5: Offline Domain Parity (`pilot-lutara`)
 
-> **Update:** The subsequent Full Native Migration Qualification checkpoint (`369151e`, still on published `crates.io` `lutara = "=0.1.0-dev.7"`) closed `.hex`/`.srec`, `.xml`/`.ini`/`.csv`, full OEM checksum registry (`66` engines) with two-step confirm, savepoints/annotations, editable Map Properties/Axis editing, Preferences, Toasts, live offline `VeAutoTuneEngine`, and Phase 6B-6A simulated hardware (`hw_sim.rs`). See [MIGRATION.md](MIGRATION.md), [PARITY.md](PARITY.md), and [FORMAT_MATRIX.md](FORMAT_MATRIX.md).
+> **Update:** The subsequent Full Native Migration Closure checkpoint (`9224d24`, still on published `crates.io` `lutara = "=0.1.0-dev.7"`) closed `.hex`/`.srec`, `.xml`/`.ini`/`.csv`, full OEM checksum registry (`66` engines) with two-step confirm, savepoints/annotations, editable Map Properties/Axis editing, Preferences, Toasts, live offline `VeAutoTuneEngine`, offline update manifest validator (`updater_model.rs`), early `rom_vec` drop (`64m` `flat_cache_b=0`, RSS `97,532 KiB`), `72/72` pilot tests, `1,395/0/9` portable 9-crate tests (`fix/kivi-scanner-portable-tests` @ `50b264e`), and Phase 6B-6A simulated hardware (`hw_sim.rs`). See [MIGRATION.md](MIGRATION.md), [PARITY.md](PARITY.md), and [FORMAT_MATRIX.md](FORMAT_MATRIX.md).
 
 Date: 2026-12-24
 Branch: `migration/lutara`

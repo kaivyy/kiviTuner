@@ -1,8 +1,9 @@
 # Supported File-Format Matrix (`pilot-lutara`)
 
-Last audited against local `migration/lutara` offline crates and `pilot-lutara/src/`.
+Last audited against local `migration/lutara` (`9224d24`) offline crates and `pilot-lutara/src/`.
 Every format entry distinguishes read-only inspection from editing or export support.
 Original source files are never overwritten, and encrypted firmware containers are never decrypted speculatively.
+Offline `kivi-defs::xdf` export uses `parse_xdf_bytes_validated_for_map` (`xdf_import.rs`), and portable 9-crate domain tests pass `1,395 passed; 0 failed; 9 ignored` on isolated branch `fix/kivi-scanner-portable-tests` (`50b264e`).
 
 | Format | Extensions | Import / Read | Edit / Export | Validation & Safety Limits | Underlying Crate | Status (Post-Stage D) |
 | --- | --- | --- | --- | --- | --- | --- |

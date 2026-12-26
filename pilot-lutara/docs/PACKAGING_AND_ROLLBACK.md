@@ -50,5 +50,5 @@ Startup & shutdown behavior:
 ## 5. Remaining Phase 6C Release Gates
 
 - Signed OS installers (`.AppImage`/`.deb`/`.msi`/`.dmg`), OS metadata/resource manifests, and file-association registration.
-- Native desktop qualification on Linux Wayland/X11 DRI3, Windows Console Session `1+` DX12, and macOS Apple Silicon Metal.
+- Native desktop qualification on Linux Wayland/X11 DRI3 (note: upstream `winit 0.30.13` X11 `GetGeometry` `BadDrawable` panic reproduces on Xvfb `xdotool windowclose`, `APP_EXIT=101`), Windows Console Session `1+` DX12, and macOS Apple Silicon Metal.
 - Phase 6B-6B/6B-6C physical hardware verification and explicit owner cutover approval.

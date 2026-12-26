@@ -7,7 +7,19 @@ Independent downstream consumer pilot for **Phase 6A/6B** connecting kiviTuner's
 - **Root Workspace Isolation:** Parent `Cargo.toml` excludes `pilot-lutara`; parent `Cargo.lock` and `.gitignore` have **0 modifications** (`pilot-lutara/Cargo.lock` independently locks `257` packages after Phase 6B-5 offline domain crate integration).
 - **kiviTuner Production Branch (`main`):** Untouched; J2534/serial/flashing/ECU hardware write paths remain intentionally excluded and actively blocked in runtime dispatch.
 
-## Full Native Migration Qualification (`=0.1.0-dev.7`, Local Checkpoint `369151e`)
+## Full Native Migration Closure (`=0.1.0-dev.7`, Code Commit `9224d24`)
+
+Closes visual, accessibility, memory, updater, interaction, and portable-test findings from the Full Native Migration milestone while keeping `lutara = "=0.1.0-dev.7"` strictly pinned to `crates.io` (zero `[patch.crates-io]`, `257` locked packages, `0` unsafe, `0` forbidden hardware/network crates).
+
+- **Local commits on `migration/lutara`:** `12431f1` (visual, WCAG AA, nonplanar `12x16` VE dome, `rom_vec` drop, `Save As & Continue`, offline updater validator, `hw_sim` labels, 31-scene harness), `4741852` (`TEST_FIXTURE_REQUIREMENTS.md` & `PACKAGING_AND_ROLLBACK.md`), `9224d24` (compact matrix `axis_width=72`/legend reserve, scanner empty text, compact hex footer, non-overlapping 3D corner ticks, Split Wave offset clearance, trace `revert_map`).
+- **Isolated domain branch (unmerged):** `fix/kivi-scanner-portable-tests` @ `50b264e01e52f2404a07451e13434293baf6cadd` (`#[ignore]` on 3 external-corpus tests, `local-research-ablation` feature gate; 9-crate portable tests **`1,395 passed; 0 failed; 9 ignored`**).
+- **Local Lutara candidate (`dev` @ `7f4c13f73fa851307fb1b39a64851f771ef76fd6`, docs `9321221`, NOT pushed, NOT bumped to `0.1.0-dev.8`):** `FB-1`, `FB-2`, and `FB-3` all `CANDIDATE-QUALIFIED` (zero-patch `pilot-lutara` `72/72` + release build + `fb-check` `FB1_FB2_FB3_CONSUMER_PASS`).
+- **Footprint & 3-run release medians (`9224d24`, remapped):** `19,307,880 B` raw / **`15,007,904 B` (`14.31 MiB`) stripped** (`SHA-256 eaddd507df5f84afd22b41f9a6cb0b450510b179045a8fbfe7a7533320445850`), `5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`, `vm_rss_kib=16,824` (`[16732, 16908]`), `pss_kib=14,686` (`[14636, 14756]`), `64m` `flat_cache_b=0` / `rss_kib=97,532 KiB` (`95.2 MiB`), `edit_us=20`, `undo_us=2`, `redo_us=1`, `cow_bytes=4096`, `10k` Explorer `mounted_rows=19`, `open_close_10x_rss_delta_kib=0`, live Xvfb `1280x800` `redraws=1` / `0` idle redraws (`8s`) / `24,072 kB` RSS / `19,409 kB` PSS.
+- **Close caveat (honest):** `xdotool windowclose` on Xvfb reproduces upstream `winit 0.30.13` X11 panic (`x11/window.rs:1248`, `GetGeometry` `BadDrawable`, `error_code: 9`, `APP_EXIT=101`) after drawable destruction.
+- **Review package:** `kiviTuner-Full-Native-Migration-Closure-Review.zip` (`9,572,501 B` / `9.13 MiB`, SHA-256 `ebde4a0afda60e6e46de393aedca6f5310a83df8430257487dda468ceeb27ade`, `48` hashed files + `SHA256SUMS.txt` `ALL OK`, `gitleaks` `0` leaks, `12/12` `actual-interaction-trace.txt` PASS).
+- **Local reports (gitignored):** [full-native-migration-closure-qualification.md](reports/full-native-migration-closure-qualification.md) and [full-native-migration-closure-task-record.md](reports/full-native-migration-closure-task-record.md).
+
+## Historical Full Native Migration Qualification (`=0.1.0-dev.7`, Local Checkpoint `369151e`)
 
 Advances `pilot-lutara/` (`migration/lutara`, NOT pushed) toward complete offline functional parity with production Tauri v0.1.16 (`main` @ `f255118`) while keeping `lutara = "=0.1.0-dev.7"` strictly pinned to `crates.io` (zero `[patch.crates-io]`, `257` locked packages, `0` unsafe, `0` forbidden hardware/network crates).
 

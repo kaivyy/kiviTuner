@@ -8,7 +8,17 @@ Isolated downstream UI integration pilot on branch `migration/lutara` using the 
 
 See [MIGRATION.md](docs/MIGRATION.md), [DOMAIN_PARITY_6B5.md](docs/DOMAIN_PARITY_6B5.md), [EDITING_ARCHITECTURE.md](docs/EDITING_ARCHITECTURE.md), [FILE_WORKFLOW_ARCHITECTURE.md](docs/FILE_WORKFLOW_ARCHITECTURE.md), [WORKSPACE_ARCHITECTURE.md](docs/WORKSPACE_ARCHITECTURE.md), and [QUALIFICATION_6B4.md](docs/QUALIFICATION_6B4.md) for the complete architecture, benchmarks, and Phase 6B roadmap.
 
-## Full Native Migration Qualification (`=0.1.0-dev.7`, Local `369151e`)
+## Full Native Migration Closure (`=0.1.0-dev.7`, Code Commit `9224d24`)
+
+Closes visual, WCAG AA, nonplanar 3D, large-ROM RSS, updater, interaction, and portable-test gaps on published `crates.io` `lutara = "=0.1.0-dev.7"` (zero `[patch.crates-io]`, `257` lock packages, `0` unsafe, `0` hardware/network crates):
+
+- **Key closures (`12431f1`, `4741852`, `9224d24`):** Nonplanar `12x16` VE dome (`surface3d/nonplanar.rs`), WCAG AA `DARK.border_strong = 0x64748B` (`3.81:1`), `matrix.rs` scrollbar/compact/narrow polish, `panels.rs` `ScrollArea`, `hex_tools.rs` compact footer, `waveform.rs` direct `rect` bars, `Save As & Continue` unsaved-changes option, `SIM BUS`/`REPLAY`/`"Disconnect"` telemetry labels, offline update manifest validator (`src/updater_model.rs`, network disabled), early `rom_vec` drop (`64m` `flat_cache_b=0`, RSS down to `97,532 KiB` / `95.2 MiB`), and isolated portable domain test branch (`fix/kivi-scanner-portable-tests` @ `50b264e`, unmerged).
+- **Verification:** `72/72` pilot tests (`0` Clippy warnings), `1,395 passed; 0 failed; 9 ignored` portable 9-crate tests (`50b264e`), `19,307,880 B` raw / `15,007,904 B` (`14.31 MiB`) stripped (`5` `ldd` libs, `ZERO_PRIVATE_PATHS_IN_BINARY`), 3-run medians `vm_rss_kib=16,824` / `pss_kib=14,686`, `0` Xvfb idle redraws (`8s`), `12/12` real `Ui::dispatch` trace PASS, `0` `cargo-audit` vulns, `gitleaks` `0` leaks.
+- **Lutara local candidate (`dev` @ `7f4c13f`, NOT pushed, NOT bumped to `0.1.0-dev.8`):** `FB-1`, `FB-2`, and `FB-3` all `CANDIDATE-QUALIFIED` (zero-patch `pilot-lutara` `72/72` + release build + `fb-check`).
+- **Review package:** `kiviTuner-Full-Native-Migration-Closure-Review.zip` (`9,572,501 B` / `9.13 MiB`, SHA-256 `ebde4a0afda60e6e46de393aedca6f5310a83df8430257487dda468ceeb27ade`, `31` lossless scenes + `11` before/after + `2` contact sheets + `SHA256SUMS.txt` `48/48 OK`).
+- **Open gates & caveats:** Physical transports (`6B-6B`), live ECU flashing (`6B-6C`), encrypted `.frf` decryption, physical desktop/touch/multi-monitor qualification, upstream `winit 0.30.13` X11 `GetGeometry` `BadDrawable` panic on Xvfb `xdotool windowclose` (`APP_EXIT=101`), Phase `6C` packaging/installers, and owner visual acceptance. See [MIGRATION.md](docs/MIGRATION.md), [PARITY.md](docs/PARITY.md), and [FORMAT_MATRIX.md](docs/FORMAT_MATRIX.md).
+
+## Historical Full Native Migration Qualification (`=0.1.0-dev.7`, Local `369151e`)
 
 Extends Phase 6B-5 toward full offline functional parity on published `crates.io` `lutara = "=0.1.0-dev.7"` (zero `[patch.crates-io]`, `257` lock packages, `0` unsafe, `0` hardware/network crates):
 
