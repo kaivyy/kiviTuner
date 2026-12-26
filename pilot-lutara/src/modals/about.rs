@@ -2,11 +2,11 @@ use lutara::{Align, Card, Column, Image, Justify, Label, Row, Separator, Width};
 
 use super::chrome::{compact_header, floating_modal_frame, modal_kv, tint_btn, ModalWindowCtx};
 use crate::app::PilotApp;
-use crate::fixture::{short_sha, ROM_LEN};
+use crate::fixture::short_sha;
 use crate::theme::{action_btn, bordered_card, modal_surface, mono, sans, sans_bold, KiviTokens};
 
 pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
-    let f = &app.fixture;
+    let s = &app.session;
     let footer = Row::new("ab_footer")
         .align(Align::Center)
         .justify(Justify::Between)
@@ -68,31 +68,47 @@ pub(super) fn about_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             .row(modal_kv(
                                 "ab3",
                                 "Active ROM",
-                                "synthetic-pilot.bin".into(),
+                                if app.document.has_rom() {
+                                    s.name.clone()
+                                } else {
+                                    "None loaded".into()
+                                },
                                 k,
                             ))
                             .row(modal_kv(
                                 "ab4",
                                 "ROM Size",
-                                format!("{ROM_LEN} bytes"),
+                                if app.document.has_rom() {
+                                    format!("{} bytes", s.original().len())
+                                } else {
+                                    "0 bytes".into()
+                                },
                                 k,
                             ))
                             .row(modal_kv(
                                 "ab5",
                                 "Loaded Maps",
-                                f.defs.len().to_string(),
+                                if app.document.has_defs() {
+                                    s.defs.len().to_string()
+                                } else {
+                                    "0".into()
+                                },
                                 k,
                             ))
                             .row(modal_kv(
                                 "ab6",
                                 "Checksum Family",
-                                "CRC32 / Mod-256 (Verified)".into(),
+                                if s.shadow_crc32_verified().is_some() {
+                                    "CRC32 / Mod-256 (Verified)".into()
+                                } else {
+                                    "CRC32 / Mod-256 (Pending)".into()
+                                },
                                 k,
                             ))
                             .row(modal_kv(
                                 "ab7",
                                 "SHA-256",
-                                short_sha(&f.original_sha256),
+                                short_sha(s.original_sha256()),
                                 k,
                             )),
                         k.bg,

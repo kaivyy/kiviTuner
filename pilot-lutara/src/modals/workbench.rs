@@ -385,7 +385,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                         .label(
                             Label::themed(
                                 "pv_s",
-                                "Paste or load A2L / DAMOS / XDF content (read-only preview active in Phase 6B-0C).",
+                                "Select a format above and use Smart Open to import XDF, A2L, KP, DAMOS, OLS, XML, INI, or CSV definitions offline.",
                             )
                             .text_style(sans(11, k.muted)),
                         ),
@@ -652,7 +652,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 .label(
                                     Label::themed(
                                         "b",
-                                        format!("Comparison CRC32: 0x{:08X}", f.modified_crc32),
+                                        format!("Fixture Compare CRC32: 0x{:08X}", f.modified_crc32),
                                     )
                                     .text_style(mono(11, k.warn)),
                                 ),
@@ -670,7 +670,7 @@ pub fn workbench_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Ca
                                 .label(
                                     Label::themed(
                                         "b",
-                                        format!("Comparison mod-256: 0x{:02X}", f.modified_mod256),
+                                        format!("Fixture Compare mod-256: 0x{:02X}", f.modified_mod256),
                                     )
                                     .text_style(mono(11, k.secondary)),
                                 )

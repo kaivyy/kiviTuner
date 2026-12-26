@@ -146,8 +146,29 @@ impl PilotApp {
     }
 
     /// Drains proposals emitted by native `DataGrid` and `HexView` widgets and
-    /// routes them into the authoritative [`DocumentSession`].
+    /// routes them into the authoritative [`DocumentSession`], plus any queued
+    /// shortcuts/gestures (for standalone callers and tests).
     pub fn drain_widget_events(&mut self, ui: &mut Ui) -> bool {
+        let mut changed = self.drain_grid_and_hex_events(ui);
+        while let Some(cmd) = ui.take_command_shortcut() {
+            if self.handle_command_shortcut(cmd) {
+                changed = true;
+            }
+        }
+        while let Some(key) = ui.take_shortcut() {
+            if self.handle_global_shortcut(key) {
+                changed = true;
+            }
+        }
+        while let Some(gesture) = ui.take_gesture() {
+            changed |= self.handle_gesture(gesture);
+        }
+        changed
+    }
+
+    /// Drains `DataGrid`/`HexView` proposals and pending window actions without
+    /// re-polling shortcut queues already drained by `dispatch_shortcuts_first`.
+    pub(crate) fn drain_grid_and_hex_events(&mut self, ui: &mut Ui) -> bool {
         let mut changed = false;
 
         let grid_id = ui
@@ -258,22 +279,6 @@ impl PilotApp {
                     _ => {}
                 }
             }
-        }
-
-        // Adopt Lutara 0.1.0-dev.8 unified global command shortcuts (FB-3) plus
-        // focus-aware fallback shortcuts (Undo/Redo/Copy) and pinch gestures.
-        while let Some(cmd) = ui.take_command_shortcut() {
-            if self.handle_command_shortcut(cmd) {
-                changed = true;
-            }
-        }
-        while let Some(key) = ui.take_shortcut() {
-            if self.handle_global_shortcut(key) {
-                changed = true;
-            }
-        }
-        while let Some(gesture) = ui.take_gesture() {
-            changed |= self.handle_gesture(gesture);
         }
 
         if let Some(win_act) = self.pending_window_action.take() {
@@ -774,8 +779,7 @@ impl PilotApp {
         item: Option<u64>,
     ) -> bool {
         match scope {
-            "guide_controls" | "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang"
-            | "guide_nav" => match key {
+            "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang" | "guide_nav" => match key {
                 "mode_guide" => {
                     self.guide_mode = GuideMode::Guide;
                     true

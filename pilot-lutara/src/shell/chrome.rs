@@ -348,7 +348,14 @@ pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
     }
     right = right
         .button(
-            Button::themed("cmd_palette", "Ctrl+K")
+            Button::themed(
+                "cmd_palette",
+                if cfg!(target_os = "macos") {
+                    "Cmd+K"
+                } else {
+                    "Ctrl+K"
+                },
+            )
                 .variant(ButtonVariant::Ghost)
                 .size(ButtonSize::Compact)
                 .text_style(sans(10, k.muted))

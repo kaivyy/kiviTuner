@@ -735,8 +735,7 @@ impl EditFeedback {
     }
 }
 
-/// Application-local mirror of frameless window chrome state for published
-/// `lutara = "=0.1.0-dev.6"` compatibility (before `lutara::WindowState` ships).
+/// Application-local mirror of frameless window chrome state (`focused`, `maximized`, `fullscreen`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowChromeState {
     pub focused: bool,

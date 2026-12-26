@@ -98,7 +98,6 @@ pub fn create_session_savepoint(
 }
 
 /// Restores a named savepoint strictly onto shadow RAM as one undoable transaction.
-#[allow(dead_code)]
 pub fn restore_session_savepoint(
     mgr: &SavepointManager,
     session: &mut DocumentSession,

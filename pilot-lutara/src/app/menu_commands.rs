@@ -14,30 +14,6 @@ impl PilotApp {
             }
         }
         match key {
-            "close_active" => {
-                if !self.pinned_views.contains(&self.active_tab) {
-                    self.open_views.retain(|v| *v != self.active_tab);
-                    self.active_tab = self
-                        .open_views
-                        .last()
-                        .copied()
-                        .unwrap_or(PilotTab::Overview);
-                    if self.open_views.is_empty() {
-                        self.open_views.push(PilotTab::Overview);
-                    }
-                    return true;
-                }
-                false
-            }
-            "pin_active" => {
-                let t = self.active_tab;
-                if let Some(pos) = self.pinned_views.iter().position(|v| *v == t) {
-                    self.pinned_views.remove(pos);
-                } else {
-                    self.pinned_views.push(t);
-                }
-                true
-            }
             "pin_tab" => {
                 if let Some(idx) = item.and_then(|i| usize::try_from(i.checked_sub(1)?).ok()) {
                     if let Some(&tab) = self.open_views.get(idx) {
@@ -195,19 +171,9 @@ impl PilotApp {
                 self.set_mode(WorkspaceMode::SplitWave);
                 true
             }
-            "view_full3d" if self.document.has_defs() => {
-                self.active_modal = None;
-                self.set_mode(WorkspaceMode::Full3D);
-                true
-            }
             "view_replay" if self.document.has_rom() => {
                 self.active_modal = None;
                 self.open_view(PilotTab::Telemetry);
-                true
-            }
-            "view_safety" => {
-                self.active_modal = None;
-                self.open_view(PilotTab::Safety);
                 true
             }
             "toggle_explorer" => {

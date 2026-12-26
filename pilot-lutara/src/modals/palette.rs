@@ -9,27 +9,44 @@ use crate::theme::{input_surface, modal_surface, mono, sans, sans_bold, KiviToke
 
 pub(super) fn command_palette(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let q = app.palette_query.trim().to_ascii_lowercase();
+    const fn sc(mac: &'static str, other: &'static str) -> &'static str {
+        if cfg!(target_os = "macos") {
+            mac
+        } else {
+            other
+        }
+    }
     let entries: Vec<(&'static str, &'static str, &'static str, &'static str)> = vec![
         (
             "smart_open",
             "Smart Open / Import File (ROM, XDF, A2L, DAMOS, OLS)...",
             "File",
-            "Ctrl+Shift+O",
+            sc("Cmd+Shift+O", "Ctrl+Shift+O"),
         ),
-        ("load_defined", "Open Primary BIN/ROM...", "File", "Ctrl+O"),
-        ("export_guard", "Save Modified ROM Binary", "File", "Ctrl+S"),
+        (
+            "load_defined",
+            "Open Primary BIN/ROM...",
+            "File",
+            sc("Cmd+O", "Ctrl+O"),
+        ),
+        (
+            "export_guard",
+            "Save Modified ROM Binary",
+            "File",
+            sc("Cmd+S", "Ctrl+S"),
+        ),
         (
             "open_map_props",
             "Create New Map / Parameter Definition...",
             "Definitions",
-            "Ctrl+N",
+            sc("Cmd+N", "Ctrl+N"),
         ),
         ("view_hex", "Open Virtualized Hex Dump Tab", "View", "Hex"),
         (
             "open_workbench",
             "Calibration Workbench (6 Tabs)",
             "Reverse",
-            "Ctrl+Shift+W",
+            sc("Cmd+Shift+W", "Ctrl+Shift+W"),
         ),
         (
             "open_toolkit",
@@ -41,7 +58,7 @@ pub(super) fn command_palette(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             "open_diff",
             "Binary ROM Difference Analyzer",
             "Tools",
-            "Ctrl+B",
+            sc("Cmd+B", "Ctrl+B"),
         ),
         (
             "open_telemetry",
@@ -252,7 +269,7 @@ pub(super) fn command_palette(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             .row(compact_header(
                 ctx,
                 "Command Palette",
-                Some(("Ctrl+K", k.elevated, k.muted)),
+                Some((sc("Cmd+K", "Ctrl+K"), k.elevated, k.muted)),
                 k,
             ))
             .separator(Separator::new("cp_div_hdr"))

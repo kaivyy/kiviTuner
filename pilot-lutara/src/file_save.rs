@@ -98,7 +98,7 @@ where
         return Err(SaveError::ParentMissing(parent.display().to_string()));
     }
     for anc in parent.ancestors() {
-        if anc.as_os_str().is_empty() || anc == Path::new("/") {
+        if anc.as_os_str().is_empty() || is_exempt_root_ancestor(anc) {
             continue;
         }
         if let Ok(meta) = fs::symlink_metadata(anc) {
@@ -121,6 +121,14 @@ where
             use std::os::unix::fs::MetadataExt;
             if let (Ok(ma), Ok(mb)) = (fs::symlink_metadata(a), fs::symlink_metadata(b)) {
                 return ma.dev() == mb.dev() && ma.ino() == mb.ino();
+            }
+        }
+        #[cfg(windows)]
+        {
+            if a.exists() && b.exists() {
+                return a
+                    .to_string_lossy()
+                    .eq_ignore_ascii_case(&b.to_string_lossy());
             }
         }
         let _ = (a, b);
@@ -169,27 +177,17 @@ where
     };
 
     if !overwrite_existing {
-        #[cfg(unix)]
-        {
-            match fs::hard_link(&tmp_path, &resolved_dest) {
-                Ok(()) => {
-                    let _ = fs::remove_file(&tmp_path);
-                }
-                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
-                    let _ = fs::remove_file(&tmp_path);
-                    return Err(SaveError::TargetExists(resolved_dest.display().to_string()));
-                }
-                Err(err) => {
-                    let _ = fs::remove_file(&tmp_path);
-                    return Err(SaveError::Io(format!("No-clobber commit failed: {err}")));
-                }
-            }
-        }
-        #[cfg(not(unix))]
-        {
-            if let Err(err) = fs::rename(&tmp_path, &resolved_dest) {
+        match fs::hard_link(&tmp_path, &resolved_dest) {
+            Ok(()) => {
                 let _ = fs::remove_file(&tmp_path);
-                return Err(SaveError::Io(format!("Rename commit failed: {err}")));
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::TargetExists(resolved_dest.display().to_string()));
+            }
+            Err(err) => {
+                let _ = fs::remove_file(&tmp_path);
+                return Err(SaveError::Io(format!("No-clobber commit failed: {err}")));
             }
         }
     } else {
@@ -220,4 +218,39 @@ where
         let _ = dir.sync_all();
     }
     Ok(total_len)
+}
+
+/// Exempts OS filesystem roots and macOS canonical system root symlinks (`/var`, `/tmp`, `/etc`).
+/// Any symlink created inside user directories or below those roots remains strictly rejected.
+pub(crate) fn is_exempt_root_ancestor_for_os(os: &str, anc: &Path) -> bool {
+    if anc == Path::new("/") {
+        return true;
+    }
+    if os == "windows" {
+        if let Some(s) = anc.to_str() {
+            let b = s.as_bytes();
+            if b.len() >= 2
+                && b[0].is_ascii_alphabetic()
+                && b[1] == b':'
+                && (b.len() == 2 || (b.len() == 3 && (b[2] == b'\\' || b[2] == b'/')))
+            {
+                return true;
+            }
+        }
+        let mut comps = anc.components();
+        return match (comps.next(), comps.next(), comps.next()) {
+            (Some(Component::Prefix(_)), Some(Component::RootDir), None)
+            | (Some(Component::Prefix(_)), None, None)
+            | (Some(Component::RootDir), None, None) => true,
+            _ => false,
+        };
+    }
+    if os == "macos" {
+        return matches!(anc.to_str(), Some("/var" | "/tmp" | "/etc"));
+    }
+    false
+}
+
+fn is_exempt_root_ancestor(anc: &Path) -> bool {
+    is_exempt_root_ancestor_for_os(std::env::consts::OS, anc)
 }

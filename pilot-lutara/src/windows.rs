@@ -102,15 +102,15 @@ fn chrome_state_from_ui(ui: &Ui) -> WindowChromeState {
 pub(crate) fn dispatch_shortcuts_first(a: &mut PilotApp, ui: &mut Ui) -> (bool, bool) {
     let mut consumed_cmd = false;
     let mut changed = false;
-    if let Some(cmd) = ui.take_command_shortcut() {
+    while let Some(cmd) = ui.take_command_shortcut() {
         consumed_cmd = true;
         changed |= a.handle_command_shortcut(cmd);
     }
-    if let Some(sc) = ui.take_shortcut() {
+    while let Some(sc) = ui.take_shortcut() {
         consumed_cmd = true;
         changed |= a.handle_global_shortcut(sc);
     }
-    if let Some(g) = ui.take_gesture() {
+    while let Some(g) = ui.take_gesture() {
         changed |= a.handle_gesture(g);
     }
     (consumed_cmd, changed)
@@ -130,6 +130,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_res = Rc::clone(&text);
     let mut main_resize = move |bounds: Rect, ui: &mut Ui| {
         let mut a = app_m_res.borrow_mut();
+        a.window_state = chrome_state_from_ui(ui);
         if let Some(pos) = ui.window_position() {
             a.record_window_position(1, pos);
         }
@@ -150,6 +151,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_act = Rc::clone(&text);
     let main_activate = Box::new(move |id, ui: &mut Ui| -> Option<WindowRequest> {
         let mut a = app_m_act.borrow_mut();
+        a.window_state = chrome_state_from_ui(ui);
         if let Some(pos) = ui.window_position() {
             a.record_window_position(1, pos);
         }
@@ -160,7 +162,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         } else {
             a.activate_no_rebuild(id, ui)
         };
-        let wid_changed = a.drain_widget_events(ui);
+        let wid_changed = a.drain_grid_and_hex_events(ui);
         let poll_changed = a.poll_file_loader();
         let scan_changed = a.poll_scanner_worker();
         let sim_changed = a.poll_hw_sim();
@@ -319,7 +321,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
             } else {
                 a.activate_no_rebuild(id, ui)
             };
-            let wid_changed = a.drain_widget_events(ui);
+            let wid_changed = a.drain_grid_and_hex_events(ui);
             let (bounds, _) = *slot_a.borrow();
             let ws = chrome_state_from_ui(ui);
             *slot_a.borrow_mut() = (bounds, ws);
@@ -387,7 +389,7 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
             } else {
                 a.activate_no_rebuild(id, ui)
             };
-            let wid_changed = a.drain_widget_events(ui);
+            let wid_changed = a.drain_grid_and_hex_events(ui);
             let (bounds, _) = *slot_a.borrow();
             let ws = chrome_state_from_ui(ui);
             *slot_a.borrow_mut() = (bounds, ws);

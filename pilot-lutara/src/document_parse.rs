@@ -358,11 +358,6 @@ pub(crate) fn cluster_from_offsets(
         .collect()
 }
 
-/// Streaming IEEE 802.3 CRC32 update backed by `crc32fast` (`initial = 0`, finalized output).
-pub(crate) fn crc32_update(crc: u32, data: &[u8]) -> u32 {
-    kivi_checksum::compute_crc32_with_initial(data, crc)
-}
-
 pub(crate) fn window_mod256(mem: &MemoryMap, ranges: &[(usize, usize)]) -> u8 {
     let mut sum = 0u8;
     for &(s, e) in ranges {

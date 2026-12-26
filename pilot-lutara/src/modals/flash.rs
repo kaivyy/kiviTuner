@@ -180,7 +180,7 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                     .label(
                         Label::themed(
                             "u_chk",
-                            "Physical write/flash/0x27 blocked (Phase 6B-6B/6C gate)",
+                            "Physical write/flash/0x27 blocked (offline hardware lock active)",
                         )
                         .text_style(sans(10, k.muted)),
                     )
@@ -450,8 +450,8 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                         )
                         .width(Width::Content)
                 })
-                .row(
-                    Row::new("fl_rw_btns")
+                .row({
+                    let rw = Row::new("fl_rw_btns")
                         .spacing(0, 6)
                         .button(tint_btn(
                             "sim_read",
@@ -480,10 +480,30 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                             !wf.dry_run_armed,
                             k,
                         ))
-                        .width(Width::Content)
-                        .button(tint_btn("write_ecu", "FLASH ECU (Blocked)", false, true, k))
-                        .width(Width::flex(1)),
-                ),
+                        .width(Width::Content);
+                    #[cfg(feature = "hardware-sim-backend")]
+                    let rw = rw
+                        .button(tint_btn(
+                            "sim_mock_cycle",
+                            "Virtual ECU Cycle (Mock)",
+                            false,
+                            busy,
+                            k,
+                        ))
+                        .width(Width::Content);
+                    rw.button(tint_btn("write_ecu", "FLASH ECU (Blocked)", false, true, k))
+                        .width(Width::flex(1))
+                })
+                .column({
+                    let mut out = Column::nested("fl_dryrun_res").spacing(0, 2);
+                    if let Some(ref res) = wf.dry_run_result {
+                        out = out.label(
+                            Label::themed("fl_dr_lbl", res.chars().take(128).collect::<String>())
+                                .text_style(mono(9, k.secondary)),
+                        );
+                    }
+                    out
+                }),
             k.surface,
             k.border,
             10,
@@ -575,7 +595,7 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
             .row(compact_header(
                 ctx,
                 "ECU Simulator & Flash Gate",
-                Some(("PHASE 6B-6C SIM", k.warn_tint, k.warn)),
+                Some(("SIMULATOR ONLY", k.warn_tint, k.warn)),
                 k,
             ))
             .separator(Separator::new("fl_div"))

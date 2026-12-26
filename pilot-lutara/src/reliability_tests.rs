@@ -243,3 +243,109 @@ fn save_as_rejects_hardlink_aliases_symlinked_ancestors_and_cleans_up_temp_files
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cross_platform_root_exemptions_and_streaming_crc_parity_hold() {
+    use crate::file_save::is_exempt_root_ancestor_for_os;
+    use crate::hash_worker::streaming_crc32_and_mod256;
+
+    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/var")));
+    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/tmp")));
+    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/etc")));
+    assert!(!is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/var/folders/user")));
+    assert!(!is_exempt_root_ancestor_for_os("linux", std::path::Path::new("/var")));
+    assert!(is_exempt_root_ancestor_for_os("linux", std::path::Path::new("/")));
+    assert!(is_exempt_root_ancestor_for_os("windows", std::path::Path::new("C:\\")));
+
+    let mut data = vec![0x33u8; 600 * 1024];
+    for (i, b) in data.iter_mut().enumerate().step_by(97) {
+        *b = (i as u8).wrapping_mul(31);
+    }
+    let expected_crc = kivi_checksum::compute_crc32(&data);
+    let expected_mod = kivi_checksum::sum_modulo_256(&data);
+    let mem = MemoryMap::new(data);
+    assert_eq!(streaming_crc32_and_mod256(&mem), (expected_crc, expected_mod));
+    assert_eq!(mem.flat_cache_bytes(), 0);
+}
+
+#[test]
+fn formats_import_reuses_definitions_to_workspace_maps_including_constants() {
+    let rom = vec![0x11u8; 1024];
+    let ini = "[Constants]\nreqFuel = scalar, U16, 16, \"ms\", 0.1, 0, 0, 100, 1\n";
+    let (defs, _rep) = crate::formats_import::parse_ecu_ini_str_validated(ini, &rom).expect("ini");
+    assert!(
+        defs.iter().any(|d| d.name == "reqFuel"),
+        "expected constant reqFuel to be preserved by definitions_to_workspace_maps"
+    );
+}
+
+#[test]
+fn phase1_fixed_ui_actions_and_draft_refresh_work() {
+    use lutara::{ElementId, Ui};
+
+    let mut app = crate::app::PilotApp::new();
+    let mut ui = Ui::default();
+
+    // 1. matrix_tools/properties opens draft populated with the selected map.
+    app.selected_map = 0;
+    let target_name = app.session.defs[0].name.clone();
+    assert!(app.activate_no_rebuild(ElementId::button("matrix_tools", "properties"), &mut ui));
+    assert_eq!(app.active_modal, Some(crate::app::ModalKind::MapProperties));
+    assert_eq!(app.parity.map_draft.name, target_name);
+    app.active_modal = None;
+
+    // 2. scalar_hdr/sc_revert reverts edited scalar back to stock.
+    let scalar_idx = app
+        .session
+        .defs
+        .iter()
+        .position(|d| d.rows == 1 && d.cols == 1 && !d.read_only)
+        .expect("editable scalar map");
+    app.selected_map = scalar_idx;
+    let addr = app.session.defs[scalar_idx].address;
+    let orig_byte = app.session.shadow().read_window_vec(addr, 1)[0];
+    let _ = app.session.edit_hex_byte(addr, orig_byte ^ 0x0F);
+    assert!(app.session.map_changed_cell_count(scalar_idx) > 0);
+    assert!(app.activate_no_rebuild(ElementId::button("scalar_hdr", "sc_revert"), &mut ui));
+    assert_eq!(app.session.map_changed_cell_count(scalar_idx), 0);
+
+    // 3. cat_search/cat_go reports match count toast cleanly.
+    app.catalogue_tab = crate::app::CatalogueTab::EcuFamilies;
+    app.catalogue_query = "Bosch".to_owned();
+    assert!(app.activate_no_rebuild(ElementId::button("cat_search", "cat_go"), &mut ui));
+    let toast = app.parity.toast.as_ref().expect("search toast");
+    assert!(
+        toast.text.contains("2 matching"),
+        "unexpected toast: {}",
+        toast.text
+    );
+
+    // 4. scanner_items/cand_add promotes discovered candidate into session defs.
+    app.domain
+        .scanner_results
+        .push(crate::scanner_engine::DomainScanCandidate {
+            id: "scan_test_1".to_owned(),
+            address: 0x0200,
+            rows: 2,
+            cols: 2,
+            dtype: kivi_core::types::DType::U8,
+            endian: kivi_core::types::Endian::Big,
+            confidence: 90,
+            label: "ScannedTestMap".to_owned(),
+            category: "Discovered".to_owned(),
+            is_curve: false,
+            source: "blind",
+        });
+    let before_defs = app.session.defs.len();
+    assert!(app.activate_no_rebuild(
+        ElementId::button("scanner_items", "cand_add").keyed(1),
+        &mut ui
+    ));
+    assert_eq!(app.session.defs.len(), before_defs + 1);
+    assert_eq!(app.session.defs[app.selected_map].name, "ScannedTestMap");
+
+    // 5. empty_actions/synth_1m loads 1 MiB synthetic ROM + 512 definitions cleanly.
+    assert!(app.activate_no_rebuild(ElementId::button("empty_actions", "synth_1m"), &mut ui));
+    assert_eq!(app.session.original().len(), 1024 * 1024);
+    assert_eq!(app.session.defs.len(), 512);
+}

@@ -62,13 +62,9 @@ pub(super) fn catalogue_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             ),
         ],
         CatalogueTab::RefModules => vec![
-            (
-                "kivi-defs",
-                "XDF / A2L / DAMOS / JSON",
-                "Wired in Phase 6B-0C",
-            ),
+            ("kivi-defs", "XDF / A2L / DAMOS / JSON", "Active offline"),
             ("kivi-checksum", "CRC32 / Mod-256 / OEM", "Read-only verify"),
-            ("kivi-scan", "Blind V3 / Entropy", "Wired in Phase 6B-0C"),
+            ("kivi-scan", "Blind V3 / Entropy", "Active offline"),
         ],
     };
 
@@ -162,7 +158,7 @@ pub(super) fn catalogue_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
                     .label(
                         Label::themed(
                             "cat_note",
-                            "Live SQLite/backend catalogue lookup requires the desktop Phase 6B-1 engine; representative offline reference entries shown below.",
+                            "Live SQLite backend catalogue lookup is unavailable in the offline native build; representative reference entries are shown below.",
                         )
                         .text_style(sans(10, k.warn)),
                     )

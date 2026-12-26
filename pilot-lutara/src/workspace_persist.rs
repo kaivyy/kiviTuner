@@ -272,12 +272,12 @@ pub fn resolve_state_file_path_for(
     match os {
         "windows" => non_empty("APPDATA")
             .or_else(|| non_empty("LOCALAPPDATA"))
-            .map(|d| PathBuf::from(d).join("kiviTuner").join("workspace-v1.cfg")),
+            .map(|d| PathBuf::from(d).join("kivituner-pilot").join("workspace-v1.cfg")),
         "macos" => non_empty("HOME").map(|h| {
             PathBuf::from(h)
                 .join("Library")
                 .join("Application Support")
-                .join("kiviTuner")
+                .join("kivituner-pilot")
                 .join("workspace-v1.cfg")
         }),
         _ => non_empty("XDG_CONFIG_HOME")
@@ -302,8 +302,8 @@ pub fn state_file_path() -> Option<PathBuf> {
 }
 
 /// Safe read-only snapshot of legacy Tauri preferences imported without touching the source file.
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[allow(dead_code)]
 pub struct LegacyPrefsImport {
     pub dark_mode: Option<bool>,
     pub heatmap_palette: Option<HeatmapPalette>,
@@ -311,7 +311,7 @@ pub struct LegacyPrefsImport {
 }
 
 /// Reads legacy JSON preferences (`theme`, `palette`, `displayMode`) strictly read-only.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn import_legacy_prefs_readonly(path: &Path) -> Option<LegacyPrefsImport> {
     let raw = fs::read_to_string(path).ok()?;
     let val: serde_json::Value = serde_json::from_str(&raw).ok()?;
@@ -413,14 +413,14 @@ mod tests {
         .unwrap();
         assert!(mac
             .to_string_lossy()
-            .contains("Library/Application Support/kiviTuner/workspace-v1.cfg"));
+            .contains("Library/Application Support/kivituner-pilot/workspace-v1.cfg"));
 
         let win = resolve_state_file_path_for("windows", |k| match k {
             "APPDATA" => Some("C:\\AppData".to_owned()),
             _ => None,
         })
         .unwrap();
-        assert!(win.to_string_lossy().contains("kiviTuner"));
+        assert!(win.to_string_lossy().contains("kivituner-pilot"));
 
         let ov = resolve_state_file_path_for("linux", |k| match k {
             "KIVITUNER_STATE_DIR" => Some("/custom".to_owned()),

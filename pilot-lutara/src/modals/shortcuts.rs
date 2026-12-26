@@ -18,54 +18,61 @@ pub(super) fn shortcuts_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
         ("sc_6", "Acquisition (1)", 6),
     ];
 
+    const fn sc(mac: &'static str, other: &'static str) -> &'static str {
+        if cfg!(target_os = "macos") {
+            mac
+        } else {
+            other
+        }
+    }
     let all_items: Vec<(usize, &'static str, &'static str, &'static str)> = vec![
         (
             1,
             "Smart Open / Import",
             "Auto-detect and load BIN, HEX, S19, VBF, XDF, A2L, OLS, or CSV",
-            "Ctrl+Shift+O",
+            sc("Cmd+Shift+O", "Ctrl+Shift+O"),
         ),
         (
             1,
             "Command Palette",
             "Search workspace commands and jump directly to calibrated maps",
-            "Ctrl+K",
+            sc("Cmd+K", "Ctrl+K"),
         ),
         (
             1,
             "Close Active Tab",
             "Close the active editor or tool workspace tab",
-            "Ctrl+W",
+            sc("Cmd+W", "Ctrl+W"),
         ),
         (
             1,
             "Calibration Workbench",
             "Open 6-tab Workbench (Auto-Scan, Defs, Checksums, Tools)",
-            "Ctrl+Shift+W",
+            sc("Cmd+Shift+W", "Ctrl+Shift+W"),
         ),
         (
             1,
             "Undo Calibration Edit",
             "Revert the most recent calibration byte or table change",
-            "Ctrl+Z",
+            sc("Cmd+Z", "Ctrl+Z"),
         ),
         (
             1,
             "Open Binary ROM",
             "Browse and load binary calibration file (.bin, .rom)",
-            "Ctrl+O",
+            sc("Cmd+O", "Ctrl+O"),
         ),
         (
             1,
             "Save Modified ROM",
             "Export and download modified binary calibration image",
-            "Ctrl+S",
+            sc("Cmd+S", "Ctrl+S"),
         ),
         (
             1,
             "Binary Diff Engine",
             "Open diff modal to compare against base or reference ROM",
-            "Ctrl+B",
+            sc("Cmd+B", "Ctrl+B"),
         ),
         (
             2,
@@ -77,7 +84,7 @@ pub(super) fn shortcuts_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens
             2,
             "Paste Special",
             "Open Paste Special dialog (Add, Multiply, or Raw Hex)",
-            "Ctrl+Shift+V",
+            sc("Cmd+Shift+V", "Ctrl+Shift+V"),
         ),
         (
             2,

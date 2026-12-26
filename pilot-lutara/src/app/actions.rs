@@ -292,13 +292,12 @@ impl PilotApp {
                     ));
                     true
                 }
-                "open_wave" if self.document.has_rom() => {
-                    self.set_mode(WorkspaceMode::FullWaveform);
-                    true
-                }
                 "smart_open" => {
                     self.active_modal = Some(ModalKind::SmartOpen);
                     true
+                }
+                "synth_1m" | "synth_4m" | "synth_16m" => {
+                    self.handle_file_action(scope, key, id.item())
                 }
                 _ => false,
             },
@@ -417,7 +416,7 @@ impl PilotApp {
                     self.force_scalar_grid = !self.force_scalar_grid;
                     true
                 }
-                _ => false,
+                _ => self.handle_edit_action(scope, key, id.item(), ui),
             },
             "matrix_tools" => match key {
                 "display_mode" => {
@@ -456,7 +455,7 @@ impl PilotApp {
                     true
                 }
                 "properties" => {
-                    self.active_modal = Some(ModalKind::MapProperties);
+                    self.open_map_properties_editor(false);
                     true
                 }
                 "checksum_tool" => {
@@ -738,7 +737,7 @@ impl PilotApp {
                     }
                     false
                 }
-                _ => false,
+                _ => self.handle_domain_action(scope, key, id.item()),
             },
             "modal_controls" => match key {
                 "close" | "minimize" => {
@@ -752,7 +751,7 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "modal_chrome" | "modal_footer_close" => match key {
+            "modal_chrome" => match key {
                 "close" => {
                     self.active_modal = None;
                     self.modal_maximized = false;
@@ -770,7 +769,6 @@ impl PilotApp {
                 }
                 _ => false,
             },
-            "wb_scan_run" if key == "run_scan" => self.handle_parity_action(scope, key, ui),
             "toolkit_tabs"
             | "tk_actions"
             | "telemetry_controls"
@@ -783,6 +781,7 @@ impl PilotApp {
             | "wb_solver"
             | "wb_solver_act"
             | "cat_tabs"
+            | "cat_search"
             | "flash_sections"
             | "workbench_tabs"
             | "flash_tabs"
@@ -790,8 +789,8 @@ impl PilotApp {
             | "diff_rows"
             | "shortcuts_filters"
             | "shortcuts_filters_2" => self.handle_modal_action(scope, key, id.item()),
-            "guide_controls" | "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang"
-            | "guide_nav" | "glossary_cats" | "autotune_filters" | "autotune_rows" => {
+            "guide_side" | "g_mode_r" | "g_ch_row" | "guide_lang" | "guide_nav"
+            | "glossary_cats" | "autotune_filters" | "autotune_rows" => {
                 self.handle_secondary_modal_action(scope, key, id.item())
             }
             "status_bar" => match key {

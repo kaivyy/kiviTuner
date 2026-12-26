@@ -291,6 +291,24 @@ pub fn streaming_crc32(mem: &MemoryMap, cancel: &AtomicBool) -> Option<u32> {
     Some(crc)
 }
 
+/// Computes both IEEE CRC32 and byte-sum mod-256 in a single chunked pass without flattening.
+pub fn streaming_crc32_and_mod256(mem: &MemoryMap) -> (u32, u8) {
+    let len = mem.len();
+    let mut crc = 0u32;
+    let mut sum = 0u8;
+    let mut off = 0usize;
+    while off < len {
+        let take = (len - off).min(HASH_CHUNK_BYTES);
+        let chunk = mem.read_window_vec(off, take);
+        for &b in &chunk {
+            sum = sum.wrapping_add(b);
+        }
+        crc = compute_crc32_with_initial(&chunk, crc);
+        off += take;
+    }
+    (crc, sum)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

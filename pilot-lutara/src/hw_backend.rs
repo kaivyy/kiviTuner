@@ -22,12 +22,12 @@ use kivi_flashing::recovery_journal::{JournalStage, RecoveryJournalManager};
 
 /// Errors emitted by the feature-gated backend adapter.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub enum BackendError {
     PhysicalHardwareDisabled,
     WriteOperationBlocked,
     SafetyRejected(String),
     JournalError(String),
+    #[cfg(feature = "hardware-sim-backend")]
     SimulationError(String),
 }
 
@@ -42,6 +42,7 @@ impl fmt::Display for BackendError {
             }
             Self::SafetyRejected(msg) => write!(f, "Safety check rejected: {msg}"),
             Self::JournalError(msg) => write!(f, "Recovery journal error: {msg}"),
+            #[cfg(feature = "hardware-sim-backend")]
             Self::SimulationError(msg) => write!(f, "Virtual simulation error: {msg}"),
         }
     }
@@ -82,20 +83,28 @@ fn map_capability_row(cap: HardwareTargetCapability) -> MatrixRowSummary {
 }
 
 /// Unconditionally rejects physical hardware attachment in pilot builds.
-#[allow(dead_code)]
 pub fn attach_physical_transport(_target_id: &str) -> Result<(), BackendError> {
     Err(BackendError::PhysicalHardwareDisabled)
 }
 
 /// Unconditionally rejects live ECU write or flash execution in pilot builds.
-#[allow(dead_code)]
 pub fn execute_live_ecu_write(_target_id: &str, _image: &[u8]) -> Result<(), BackendError> {
     Err(BackendError::WriteOperationBlocked)
 }
 
+/// Confirms at runtime that both physical attachment and live writes stay hard-locked.
+pub fn verify_hardware_lock_gate() -> bool {
+    matches!(
+        attach_physical_transport("lock-check"),
+        Err(BackendError::PhysicalHardwareDisabled)
+    ) && matches!(
+        execute_live_ecu_write("lock-check", &[]),
+        Err(BackendError::WriteOperationBlocked)
+    )
+}
+
 /// Evaluates `kivi_flashing::flash_safety::check_flash_safety` with strict policy
 /// plus 12V nominal voltage floor checking.
-#[allow(dead_code)]
 pub fn validate_dry_run_safety(
     target: &FlashTarget,
     image: &[u8],
@@ -114,7 +123,6 @@ pub fn validate_dry_run_safety(
 }
 
 /// Creates a serialized CRC32-protected recovery journal checkpoint bytes buffer.
-#[allow(dead_code)]
 pub fn build_recovery_checkpoint_bytes(
     ecm_id: &str,
     rom_bytes: &[u8],
@@ -131,7 +139,6 @@ pub fn build_recovery_checkpoint_bytes(
 }
 
 /// Validates and decodes a recovery journal checkpoint buffer for `expected_ecm_id`.
-#[allow(dead_code)]
 pub fn inspect_recovery_checkpoint(
     bytes: &[u8],
     expected_ecm_id: &str,
@@ -146,7 +153,6 @@ pub fn inspect_recovery_checkpoint(
 }
 
 /// Bounded `kivi_flashing::flight_recorder::BusFlightRecorder` summary wrapper.
-#[allow(dead_code)]
 pub fn record_virtual_event_jsonl(
     recorder: &BusFlightRecorder,
     protocol: &str,
@@ -161,7 +167,6 @@ pub fn record_virtual_event_jsonl(
 /// Summary of an end-to-end in-memory mock dump/flash orchestration run.
 #[cfg(feature = "hardware-sim-backend")]
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
 pub struct VirtualCycleSummary {
     pub dumped_bytes: usize,
     pub dump_blocks: usize,
@@ -177,7 +182,6 @@ pub struct VirtualCycleSummary {
 /// Runs a deterministic read -> checkpoint -> differential write -> verify cycle
 /// strictly against `MockDevice` and `MockKernelSession` (zero OS hardware I/O).
 #[cfg(feature = "hardware-sim-backend")]
-#[allow(dead_code)]
 pub fn run_virtual_ecu_cycle(
     stock_image: &[u8],
     tuned_image: &[u8],

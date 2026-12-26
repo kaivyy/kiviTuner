@@ -4,7 +4,7 @@ use lutara::prelude::*;
 use lutara::{Image, Scene, TextEngine, Theme};
 
 use crate::app::{PilotApp, PilotTab, WorkspaceMode};
-use crate::fixture::{short_sha, ROM_LEN};
+use crate::fixture::short_sha;
 use crate::icons;
 use crate::theme::{
     action_btn, badge_chip, bordered_card, mono, sans, sans_bold, KiviTokens, WORKSPACE_INSET,
@@ -225,9 +225,18 @@ pub fn details<const N: usize>(
 fn overview(app: &PilotApp, k: KiviTokens) -> Column {
     let f = &app.fixture;
     let s = &app.session;
-    let size = format!("{} KiB ({ROM_LEN} bytes)", ROM_LEN / 1024);
+    let rom_len = s.original().len();
+    let size = if app.document.has_rom() {
+        format!("{} KiB ({rom_len} bytes)", rom_len / 1024)
+    } else {
+        "No ROM loaded".to_owned()
+    };
     let cells = if app.document.has_defs() {
-        format!("{} definitions / {} cells", s.defs.len(), f.entries.len())
+        format!(
+            "{} definitions / {} indexed maps",
+            s.defs.len(),
+            s.def_index.len()
+        )
     } else {
         "No definitions loaded".to_owned()
     };

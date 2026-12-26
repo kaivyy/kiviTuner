@@ -156,6 +156,65 @@ impl PilotApp {
                 }
                 _ => false,
             },
+            "cat_search" => {
+                if key == "cat_go" {
+                    let q = self.catalogue_query.trim().to_ascii_lowercase();
+                    let entries: &[(&str, &str)] = match self.catalogue_tab {
+                        CatalogueTab::EcuFamilies => &[
+                            ("Bosch ME17 / MED17", "TriCore TC17xx"),
+                            ("Bosch BMS46 / BMSK", "MPC5xx / C167"),
+                            ("Keihin SH705x / RH850", "Honda Moto"),
+                            ("Denso SH7058 / SH725xx", "Subaru / Suzuki"),
+                        ],
+                        CatalogueTab::Vehicles => &[
+                            ("Honda CBR600RR / CBR1000RR", "Keihin ECU"),
+                            ("BMW S1000RR / R1250", "BMS-K / BMS-X"),
+                            ("Subaru WRX / STI", "Denso 32-bit"),
+                            ("VW Golf GTI (EA888)", "Bosch MED17.5"),
+                        ],
+                        CatalogueTab::MemoryChips => &[
+                            ("EF / 4018", "Winbond W25Q128JV"),
+                            ("C2 / 2016", "Macronix MX25L3206E"),
+                            ("01 / 0219", "Spansion S25FL256S"),
+                            ("20 / BA18", "Micron N25Q128A"),
+                        ],
+                        CatalogueTab::FlasherCaps => &[
+                            ("J2534 PassThru", "Desktop only"),
+                            ("ELM327 / OBDLink", "USB / BT / Wi-Fi"),
+                            ("K-Line ISO 9141/14230", "Serial FTDI"),
+                        ],
+                        CatalogueTab::RefModules => &[
+                            ("kivi-defs", "XDF / A2L / DAMOS / JSON"),
+                            ("kivi-checksum", "CRC32 / Mod-256 / OEM"),
+                            ("kivi-scan", "Blind V3 / Entropy"),
+                        ],
+                    };
+                    let matches = entries
+                        .iter()
+                        .filter(|(a, b)| {
+                            q.is_empty()
+                                || a.to_ascii_lowercase().contains(&q)
+                                || b.to_ascii_lowercase().contains(&q)
+                        })
+                        .count();
+                    let msg = if q.is_empty() {
+                        format!("Showing all {matches} reference entries in this tab.")
+                    } else {
+                        format!("Found {matches} matching entry/entries for '{q}'.")
+                    };
+                    self.push_toast(
+                        if matches > 0 {
+                            ToastSeverity::Info
+                        } else {
+                            ToastSeverity::Warning
+                        },
+                        msg,
+                    );
+                    true
+                } else {
+                    false
+                }
+            }
             "flash_sections" => match key {
                 "sec_rw" => {
                     self.flash_section = FlashSection::ReadWrite;
@@ -180,7 +239,7 @@ impl PilotApp {
                     self.workbench_tab = WorkbenchTab::BlindScan;
                     true
                 }
-                "wb_solver" | "wb_solver_act" => {
+                "wb_solver" => {
                     self.workbench_tab = WorkbenchTab::MatrixSolver;
                     true
                 }
@@ -195,10 +254,6 @@ impl PilotApp {
                 _ => false,
             },
             "flash_tabs" => match key {
-                "fl_rw" => {
-                    self.flash_tab = FlashTab::ReadWrite;
-                    true
-                }
                 "fl_obd" => {
                     self.flash_tab = FlashTab::Obd2;
                     true

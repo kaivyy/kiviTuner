@@ -1,4 +1,8 @@
 #![forbid(unsafe_code)]
+#![cfg_attr(
+    all(target_os = "windows", not(debug_assertions)),
+    windows_subsystem = "windows"
+)]
 
 use std::fs;
 use std::io;
@@ -139,6 +143,15 @@ fn main() -> io::Result<()> {
     let mut pilot = PilotApp::new();
     pilot.document = app::Document::Empty;
     let trace = args.iter().any(|arg| arg == "--trace");
+    if let Some(cli_path) = args
+        .iter()
+        .skip(1)
+        .find(|a| !a.starts_with('-') && std::path::Path::new(a.as_str()).exists())
+    {
+        let p = PathBuf::from(cli_path);
+        pilot.file_path_input = p.display().to_string();
+        pilot.start_open_path(p);
+    }
     windows::run_desktop_app(pilot, build_text_engine()?, trace)
 }
 

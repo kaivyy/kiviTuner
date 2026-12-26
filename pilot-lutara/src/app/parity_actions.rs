@@ -502,10 +502,6 @@ impl PilotApp {
                 self.open_map_properties_editor(true);
                 true
             }
-            ("explorer_header", "new_map") => {
-                self.open_map_properties_editor(true);
-                true
-            }
             ("pref_theme_btns", "pref_dark") => {
                 self.dark_mode = true;
                 self.persist_workspace();

@@ -25,7 +25,8 @@ use crate::formats_import::{
 use crate::hex_srec::{import_hex_or_srec_path, is_valid_hex_or_srec_prefix, FirmwareImage};
 use crate::project_bundle::{load_kiviproj_from_path, LoadedKiviProject};
 use crate::xdf_import::{
-    load_kivi_json_from_path, parse_xdf_bytes_validated, XdfValidationReport, MAX_DEF_FILE_BYTES,
+    load_kivi_json_from_path, parse_xdf_bytes_validated_for_map, XdfValidationReport,
+    MAX_DEF_FILE_BYTES,
 };
 use kivi_checksum::xdf_checksum::XdfChecksumSpec;
 use kivi_defs::model::MapDef;
@@ -273,6 +274,23 @@ enum PathJobKind {
     Container,
 }
 
+/// Source ROM handle passed to background definition importers without flattening `MemoryMap`.
+pub enum DefRomSource {
+    Map(MemoryMap),
+    Bytes(Vec<u8>),
+    LenOnly(usize),
+}
+
+impl DefRomSource {
+    fn len(&self) -> usize {
+        match self {
+            Self::Map(m) => m.len(),
+            Self::Bytes(b) => b.len(),
+            Self::LenOnly(n) => *n,
+        }
+    }
+}
+
 enum WorkerCmd {
     LoadBin {
         job_id: u64,
@@ -285,7 +303,7 @@ enum WorkerCmd {
     LoadDefs {
         job_id: u64,
         path: PathBuf,
-        rom_bytes: Vec<u8>,
+        rom: DefRomSource,
         kind: DefImportKind,
         cancel: Arc<AtomicBool>,
         progress: Arc<AtomicU64>,
@@ -306,12 +324,13 @@ enum WorkerCmd {
 
 fn execute_def_import(
     path: PathBuf,
-    rom_bytes: &[u8],
+    rom: &DefRomSource,
     kind: DefImportKind,
 ) -> Result<LoadPayload, String> {
+    let rom_len = rom.len();
     let (defs, report, xdf_checksums) = match kind {
         DefImportKind::KiviJson => {
-            let (d, r) = load_kivi_json_from_path(&path, rom_bytes)?;
+            let (d, r) = load_kivi_json_from_path_len(&path, rom_len)?;
             (d, r, Vec::new())
         }
         DefImportKind::Xdf => {
@@ -326,31 +345,45 @@ fn execute_def_import(
             let raw = fs::read(&path)
                 .map_err(|e| format!("Failed to read XDF '{}': {e}", path.display()))?;
             let specs = extract_xdf_checksums_from_bytes(&raw);
-            let (d, r) = parse_xdf_bytes_validated(&raw, rom_bytes)?;
+            let (d, r) = match rom {
+                DefRomSource::Map(m) => parse_xdf_bytes_validated_for_map(&raw, m)?,
+                DefRomSource::Bytes(b) => {
+                    crate::xdf_import::parse_xdf_bytes_validated(&raw, b)?
+                }
+                DefRomSource::LenOnly(n) => {
+                    let empty = MemoryMap::new(Vec::new());
+                    let _ = n;
+                    parse_xdf_bytes_validated_for_map(&raw, &empty)?
+                }
+            };
             (d, r, specs)
         }
         DefImportKind::A2l => {
-            let (d, r) = import_a2l_from_path(&path, rom_bytes)?;
+            let (d, r) = import_a2l_from_path(&path, rom_len)?;
             (d, r, Vec::new())
         }
         DefImportKind::Kp => {
-            let (d, r) = import_kp_from_path(&path, rom_bytes)?;
+            let (d, r) = import_kp_from_path(&path, rom_len)?;
             (d, r, Vec::new())
         }
         DefImportKind::Damos => {
-            let (d, r) = import_damos_from_path(&path, rom_bytes)?;
+            let (d, r) = import_damos_from_path(&path, rom_len)?;
             (d, r, Vec::new())
         }
         DefImportKind::EcuXml => {
-            let (d, r) = import_ecu_xml_from_path(&path, rom_bytes)?;
+            let bytes = match rom {
+                DefRomSource::Bytes(b) => b.as_slice(),
+                _ => &[],
+            };
+            let (d, r) = import_ecu_xml_from_path(&path, bytes)?;
             (d, r, Vec::new())
         }
         DefImportKind::EcuIni => {
-            let (d, r) = import_ecu_ini_from_path(&path, rom_bytes)?;
+            let (d, r) = import_ecu_ini_from_path(&path, rom_len)?;
             (d, r, Vec::new())
         }
         DefImportKind::CsvDefs => {
-            let (d, r) = import_csv_defs_from_path(&path, rom_bytes)?;
+            let (d, r) = import_csv_defs_from_path(&path, rom_len)?;
             (d, r, Vec::new())
         }
     };
@@ -360,6 +393,17 @@ fn execute_def_import(
         report,
         xdf_checksums,
     })
+}
+
+fn load_kivi_json_from_path_len(
+    path: &Path,
+    rom_len: usize,
+) -> Result<(Vec<MapDef>, XdfValidationReport), String> {
+    let empty: Vec<u8> = Vec::new();
+    let (mut maps, _) = load_kivi_json_from_path(path, &empty)?;
+    let mut report = XdfValidationReport::default();
+    maps = crate::xdf_import::validate_and_dedup_maps(maps, rom_len, &mut report);
+    Ok((maps, report))
 }
 
 /// Bounded single-worker background loader using one reusable `std::thread`
@@ -435,7 +479,7 @@ impl AsyncFileLoader {
                         WorkerCmd::LoadDefs {
                             job_id,
                             path,
-                            rom_bytes,
+                            rom,
                             kind,
                             cancel,
                             progress,
@@ -446,7 +490,7 @@ impl AsyncFileLoader {
                             let result = if cancel.load(Ordering::Relaxed) {
                                 Err("Loading cancelled".to_owned())
                             } else {
-                                execute_def_import(path, &rom_bytes, kind)
+                                execute_def_import(path, &rom, kind)
                             };
                             progress.store(1, Ordering::Relaxed);
                             let _ = reply.send(LoadOutcome { job_id, result });
@@ -544,19 +588,32 @@ impl AsyncFileLoader {
         job_id
     }
 
-    pub fn start_load_defs(&mut self, path: PathBuf, rom_bytes: Vec<u8>, is_json: bool) -> u64 {
-        let kind = if is_json {
-            DefImportKind::KiviJson
-        } else {
-            DefImportKind::Xdf
-        };
-        self.start_load_defs_kind(path, rom_bytes, kind)
+    pub fn start_load_xdf_map(&mut self, path: PathBuf, rom: MemoryMap) -> u64 {
+        self.start_load_defs_source(path, DefRomSource::Map(rom), DefImportKind::Xdf)
+    }
+
+    pub fn start_load_defs_len(
+        &mut self,
+        path: PathBuf,
+        rom_len: usize,
+        kind: DefImportKind,
+    ) -> u64 {
+        self.start_load_defs_source(path, DefRomSource::LenOnly(rom_len), kind)
     }
 
     pub fn start_load_defs_kind(
         &mut self,
         path: PathBuf,
         rom_bytes: Vec<u8>,
+        kind: DefImportKind,
+    ) -> u64 {
+        self.start_load_defs_source(path, DefRomSource::Bytes(rom_bytes), kind)
+    }
+
+    fn start_load_defs_source(
+        &mut self,
+        path: PathBuf,
+        rom: DefRomSource,
         kind: DefImportKind,
     ) -> u64 {
         self.cancel();
@@ -579,7 +636,7 @@ impl AsyncFileLoader {
         let _ = tx.send(WorkerCmd::LoadDefs {
             job_id,
             path,
-            rom_bytes,
+            rom,
             kind,
             cancel,
             progress,

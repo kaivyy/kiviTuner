@@ -32,10 +32,6 @@ pub struct ChecksumAuditSnapshot {
     pub oem_matches: Vec<OemChecksumReport>,
     pub supported_engines_count: usize,
     pub oem_registry_count: usize,
-    #[allow(dead_code)]
-    pub overlap_warnings: Vec<String>,
-    #[allow(dead_code)]
-    pub invalid_region_count: usize,
     pub summary: String,
 }
 
@@ -156,7 +152,7 @@ pub fn verify_session_checksums(
         format!("No XDF/ECU/OEM checksum blocks matched ({total} engines ready)")
     } else {
         format!(
-            "XDF {xdf_ok}/{xdf_bad} | ECU {ecu_ok}/{ecu_bad} | OEM {oem_ok}/{oem_bad} | ovlp {} | err {errors}",
+            "XDF {xdf_ok}/{xdf_bad} | ECU {ecu_ok}/{ecu_bad} | OEM {oem_ok}/{oem_bad} | ovlp {} | inv {invalid_region_count} | err {errors}",
             overlap_warnings.len()
         )
     };
@@ -166,8 +162,6 @@ pub fn verify_session_checksums(
         oem_matches,
         supported_engines_count,
         oem_registry_count,
-        overlap_warnings,
-        invalid_region_count,
         summary,
     }
 }

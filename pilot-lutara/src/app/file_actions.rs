@@ -418,12 +418,12 @@ impl PilotApp {
                     ));
                     return;
                 }
-                let rom_bytes = self.session.original().as_slice().to_vec();
+                let rom_map = self.session.original().clone();
                 self.file_feedback = Some(EditFeedback::ok(format!(
                     "Importing XDF: {}",
                     path.display()
                 )));
-                self.file_loader.start_load_defs(path, rom_bytes, false);
+                self.file_loader.start_load_xdf_map(path, rom_map);
             }
             SniffedKind::KiviJson => {
                 if !self.document.has_rom() {
@@ -432,12 +432,13 @@ impl PilotApp {
                     ));
                     return;
                 }
-                let rom_bytes = self.session.original().as_slice().to_vec();
+                let rom_len = self.session.original().len();
                 self.file_feedback = Some(EditFeedback::ok(format!(
                     "Importing JSON: {}",
                     path.display()
                 )));
-                self.file_loader.start_load_defs(path, rom_bytes, true);
+                self.file_loader
+                    .start_load_defs_len(path, rom_len, DefImportKind::KiviJson);
             }
             SniffedKind::A2l
             | SniffedKind::Kp
@@ -460,14 +461,20 @@ impl PilotApp {
                     SniffedKind::CsvDefs => DefImportKind::CsvDefs,
                     _ => DefImportKind::Damos,
                 };
-                let rom_bytes = self.session.original().as_slice().to_vec();
                 self.file_feedback = Some(EditFeedback::ok(format!(
                     "Importing {}: {}",
                     kind.label(),
                     path.display()
                 )));
-                self.file_loader
-                    .start_load_defs_kind(path, rom_bytes, def_kind);
+                if def_kind == DefImportKind::EcuXml {
+                    let rom_bytes = self.session.original().as_slice().to_vec();
+                    self.file_loader
+                        .start_load_defs_kind(path, rom_bytes, def_kind);
+                } else {
+                    let rom_len = self.session.original().len();
+                    self.file_loader
+                        .start_load_defs_len(path, rom_len, def_kind);
+                }
             }
             SniffedKind::FirmwareHex => {
                 self.file_feedback = Some(EditFeedback::ok(format!(

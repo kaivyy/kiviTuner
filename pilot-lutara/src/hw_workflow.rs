@@ -54,7 +54,7 @@ impl Default for SimulatedFlashWorkflow {
 /// One row shown in the compact Hardware Verification Matrix summary.
 #[derive(Clone, Debug)]
 pub struct VerificationRow {
-    pub name: &'static str,
+    pub name: String,
     pub tier: &'static str,
     pub write_locked: bool,
 }
@@ -66,40 +66,32 @@ pub fn matrix_summary_rows() -> (usize, usize, Vec<VerificationRow>) {
         let all = crate::hw_backend::verification_matrix_rows();
         let total = all.len();
         let locked = all.iter().filter(|r| r.write_locked).count();
-        let sample = vec![
-            VerificationRow {
-                name: "OpenPort 2.0 / USB-CDC",
-                tier: "ExperimentalUntested",
-                write_locked: true,
-            },
-            VerificationRow {
-                name: "SAE J2534 Pass-Thru",
-                tier: "ExperimentalUntested",
-                write_locked: true,
-            },
-            VerificationRow {
-                name: "UDS ISO 14229 / K-Line",
-                tier: "ExperimentalUntested",
-                write_locked: true,
-            },
-        ];
+        let sample = all
+            .into_iter()
+            .take(3)
+            .map(|r| VerificationRow {
+                name: r.name,
+                tier: r.tier_label,
+                write_locked: r.write_locked,
+            })
+            .collect();
         (total, locked, sample)
     }
     #[cfg(not(feature = "hardware-backend"))]
     {
         let sample = vec![
             VerificationRow {
-                name: "OpenPort 2.0 / USB-CDC",
+                name: "OpenPort 2.0 / USB-CDC".to_owned(),
                 tier: "ExperimentalUntested",
                 write_locked: true,
             },
             VerificationRow {
-                name: "SAE J2534 Pass-Thru",
+                name: "SAE J2534 Pass-Thru".to_owned(),
                 tier: "ExperimentalUntested",
                 write_locked: true,
             },
             VerificationRow {
-                name: "UDS ISO 14229 / K-Line",
+                name: "UDS ISO 14229 / K-Line".to_owned(),
                 tier: "ExperimentalUntested",
                 write_locked: true,
             },
@@ -119,6 +111,11 @@ pub fn validation_checklist(app: &PilotApp) -> [(&'static str, bool); 6] {
     };
     let boot_ok = app.session.shadow().len() == app.session.original().len();
     let backup_ok = app.document.has_rom() && !app.session.original().is_empty();
+    #[cfg(feature = "hardware-backend")]
+    let hw_locked = !sim.policy.allow_physical_hw
+        && !sim.policy.allow_ecu_writes
+        && crate::hw_backend::verify_hardware_lock_gate();
+    #[cfg(not(feature = "hardware-backend"))]
     let hw_locked = !sim.policy.allow_physical_hw && !sim.policy.allow_ecu_writes;
     [
         ("Sim connected", connected),
@@ -153,6 +150,31 @@ impl PilotApp {
                     None,
                 ) {
                     Ok(msg) => {
+                        #[cfg(feature = "hardware-backend")]
+                        let backend_res = {
+                            let target = kivi_flashing::flash_safety::FlashTarget {
+                                rom_size: self.session.original().len(),
+                                base_address: 0,
+                                is_known_ecu: true,
+                                has_stock_backup: self.document.has_rom()
+                                    && !self.session.original().is_empty(),
+                                stock_written_first: true,
+                                checksum_correction_enabled: true,
+                            };
+                            crate::hw_backend::validate_dry_run_safety(
+                                &target,
+                                self.session.shadow().as_slice(),
+                                self.parity.hw_sim.battery_mv,
+                            )
+                        };
+                        #[cfg(feature = "hardware-backend")]
+                        if let Err(be) = backend_res {
+                            let bmsg = be.to_string();
+                            self.parity.hw_workflow.dry_run_result = Some(bmsg.clone());
+                            self.parity.hw_sim.last_message = bmsg.clone();
+                            self.push_toast(ToastSeverity::Warning, bmsg);
+                            return true;
+                        }
                         self.parity.hw_workflow.dry_run_result = Some(msg.clone());
                         self.parity.hw_workflow.cleanup_verified = true;
                         self.parity.hw_workflow.last_verified_progress = 100;
@@ -175,13 +197,95 @@ impl PilotApp {
                 self.push_toast(ToastSeverity::Info, "Dry-run cancelled");
                 true
             }
+            ("fl_rw_btns", "sim_mock_cycle") => {
+                #[cfg(feature = "hardware-sim-backend")]
+                {
+                    // Cap mock image to 64 KiB so interactive click stays instantaneous in-memory.
+                    let cap = self.session.original().len().min(64 * 1024);
+                    let stock = if cap > 0 {
+                        self.session.original().read_window_vec(0, cap)
+                    } else {
+                        vec![0xAAu8; 512]
+                    };
+                    let tuned = if cap > 0 {
+                        self.session.shadow().read_window_vec(0, cap)
+                    } else {
+                        stock.clone()
+                    };
+                    let block = stock.len().clamp(1, 256);
+                    match crate::hw_backend::run_virtual_ecu_cycle(&stock, &tuned, block) {
+                        Ok(summary) => {
+                            let rec = kivi_flashing::flight_recorder::BusFlightRecorder::new(8);
+                            let jsonl = crate::hw_backend::record_virtual_event_jsonl(
+                                &rec,
+                                "UDS-MOCK",
+                                kivi_flashing::flight_recorder::BusDirection::Control,
+                                &[],
+                                "ui_virtual_cycle_ok",
+                            );
+                            let msg = format!(
+                                "Virtual cycle OK: dumped {} B ({} blk), wrote {} B, verify={}, cleanup={}, jrn_off={}, frames={} ({} JSONL B).",
+                                summary.dumped_bytes,
+                                summary.dump_blocks,
+                                summary.written_bytes,
+                                summary.verified,
+                                summary.cleanup_calls,
+                                summary.journal_resume_offset,
+                                summary.flight_frames,
+                                jsonl.len()
+                            );
+                            self.parity.hw_workflow.dry_run_result = Some(msg.clone());
+                            self.parity.hw_workflow.cleanup_verified = summary.cleanup_calls >= 1;
+                            self.parity.hw_workflow.last_verified_progress =
+                                if summary.verified { 100 } else { 0 };
+                            self.parity.hw_sim.last_message = msg.clone();
+                            self.parity
+                                .hw_sim
+                                .recorder
+                                .record("RX", 0x7E8, "MOCK-SIM", "VIRTUAL_CYCLE_OK");
+                            self.push_toast(ToastSeverity::Success, msg);
+                        }
+                        Err(err) => {
+                            let msg = err.to_string();
+                            self.parity.hw_workflow.dry_run_result = Some(msg.clone());
+                            self.parity.hw_sim.last_message = msg.clone();
+                            self.push_toast(ToastSeverity::Warning, msg);
+                        }
+                    }
+                    true
+                }
+                #[cfg(not(feature = "hardware-sim-backend"))]
+                {
+                    false
+                }
+            }
             ("fl_jrn_btns", "jrn_checkpoint") => {
                 let len = self.session.shadow().len();
                 self.parity.hw_workflow.journal_status = JournalUiStatus::CheckpointReady;
-                self.parity.hw_workflow.journal_note = format!(
+                #[cfg(feature = "hardware-backend")]
+                let note = {
+                    let cap = self.session.shadow().len().min(64 * 1024);
+                    let slice = self.session.shadow().read_window_vec(0, cap);
+                    let cp = crate::hw_backend::build_recovery_checkpoint_bytes(
+                        "SIM-UI-ECU",
+                        &slice,
+                        0,
+                        cap.min(256),
+                        1_700_000_000,
+                    );
+                    match crate::hw_backend::inspect_recovery_checkpoint(&cp, "SIM-UI-ECU") {
+                        Ok((stage, off, req)) => format!(
+                            "CRC32 journal ready ({len} B, stage={stage:?}, resume=0x{off:X}, recovery={req})."
+                        ),
+                        Err(e) => format!("Journal check error: {e}"),
+                    }
+                };
+                #[cfg(not(feature = "hardware-backend"))]
+                let note = format!(
                     "Simulated checkpoint ready ({len} B, CRC32 0x{:08X}, offline only).",
                     self.session.original_crc32()
                 );
+                self.parity.hw_workflow.journal_note = note;
                 self.parity
                     .hw_sim
                     .recorder
@@ -249,6 +353,23 @@ mod tests {
             app.parity.hw_workflow.journal_status,
             JournalUiStatus::CheckpointReady
         );
+        #[cfg(feature = "hardware-backend")]
+        {
+            assert!(crate::hw_backend::verify_hardware_lock_gate());
+            assert!(app.parity.hw_workflow.journal_note.contains("CRC32 journal ready"));
+        }
+        #[cfg(feature = "hardware-sim-backend")]
+        {
+            assert!(app.handle_hw_workflow_action("fl_rw_btns", "sim_mock_cycle"));
+            let note = app
+                .parity
+                .hw_workflow
+                .dry_run_result
+                .as_deref()
+                .unwrap_or_default();
+            assert!(note.contains("Virtual cycle OK"), "unexpected note: {note}");
+            assert!(app.parity.hw_workflow.cleanup_verified);
+        }
         assert!(app.handle_hw_workflow_action("fl_jrn_btns", "jrn_vault"));
         assert_eq!(
             app.parity.hw_workflow.journal_status,

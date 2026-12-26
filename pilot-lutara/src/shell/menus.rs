@@ -82,18 +82,35 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
     let undo = app.session.undo_status();
     let dirty = app.session.is_dirty();
     let map_dirty = app.session.map_changed_cell_count(app.selected_map) > 0;
+    const fn sc(mac: &'static str, other: &'static str) -> &'static str {
+        if cfg!(target_os = "macos") {
+            mac
+        } else {
+            other
+        }
+    }
     let items: Vec<(&'static str, &'static str, Option<&'static str>, bool)> = match group {
         MenuGroup::File | MenuGroup::OpenRom => vec![
             ("load_defined", "Open sample ROM + definitions", None, false),
             ("load_rom", "Open sample ROM only", None, false),
-            ("smart_open", "Smart Open...", Some("Ctrl+O"), false),
+            (
+                "smart_open",
+                "Smart Open...",
+                Some(sc("Cmd+O", "Ctrl+O")),
+                false,
+            ),
             (
                 "export_guard",
                 "Export / Save As...",
-                Some("Ctrl+Shift+S"),
+                Some(sc("Cmd+Shift+S", "Ctrl+Shift+S")),
                 !app.document.has_rom(),
             ),
-            ("open_preferences", "Preferences...", Some("Ctrl+,"), false),
+            (
+                "open_preferences",
+                "Preferences...",
+                Some(sc("Cmd+,", "Ctrl+,")),
+                false,
+            ),
             (
                 "cmd_reset_session",
                 "Reset Synthetic Session",
@@ -120,8 +137,8 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             ),
         ],
         MenuGroup::Edit => vec![
-            ("cmd_undo", "Undo", Some("Ctrl+Z"), !undo.can_undo),
-            ("cmd_redo", "Redo", Some("Ctrl+Y"), !undo.can_redo),
+            ("cmd_undo", "Undo", Some(sc("Cmd+Z", "Ctrl+Z")), !undo.can_undo),
+            ("cmd_redo", "Redo", Some(sc("Cmd+Y", "Ctrl+Y")), !undo.can_redo),
             (
                 "cmd_revert_map",
                 "Revert Selected Map to Stock",
@@ -129,7 +146,12 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
                 !map_dirty,
             ),
             ("cmd_revert_all", "Revert All Offline Edits", None, !dirty),
-            ("open_palette", "Command Palette", Some("Ctrl+K"), false),
+            (
+                "open_palette",
+                "Command Palette",
+                Some(sc("Cmd+K", "Ctrl+K")),
+                false,
+            ),
             (
                 "open_map_props",
                 "Map Properties...",
@@ -166,7 +188,7 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             (
                 "toggle_explorer",
                 "Toggle Map Explorer",
-                Some("Ctrl+B"),
+                Some(sc("Cmd+B", "Ctrl+B")),
                 false,
             ),
         ],

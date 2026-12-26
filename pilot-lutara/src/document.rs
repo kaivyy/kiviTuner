@@ -15,6 +15,7 @@ use std::fs;
 #[cfg(test)]
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use kivi_checksum::{compute_crc32, sum_modulo_256};
@@ -26,11 +27,11 @@ use kivi_defs::model::{checked_cell_byte_offset, MapDef};
 
 use crate::app::DisplayMode;
 use crate::document_parse::{
-    cluster_from_offsets, coalesce_ranges, crc32_update, format_raw_hex, format_word_hex,
-    window_mod256,
+    cluster_from_offsets, coalesce_ranges, format_raw_hex, format_word_hex, window_mod256,
 };
 pub use crate::document_undo::{ChecksumFreshness, DeferredUndoStack, EditError, EditOutcome};
 use crate::fixture::{DiffCluster, PilotFixture};
+use crate::hash_worker::{streaming_crc32, streaming_crc32_and_mod256};
 use crate::search_index::DefinitionIndex;
 use crate::xdf_import::XdfValidationReport;
 
@@ -135,18 +136,7 @@ impl DocumentSession {
                 rom.hashes().sha256.clone(),
             )
         } else {
-            let mut sum = 0u8;
-            let mut off = 0usize;
-            let mut crc_hasher = 0u32;
-            while off < len {
-                let take = (len - off).min(256 * 1024);
-                let chunk = rom.read_window_vec(off, take);
-                for &b in &chunk {
-                    sum = sum.wrapping_add(b);
-                }
-                crc_hasher = crc32_update(crc_hasher, &chunk);
-                off += take;
-            }
+            let (crc_hasher, sum) = streaming_crc32_and_mod256(&rom);
             (crc_hasher, sum, rom.hashes().sha256.clone())
         };
         let shadow = rom.clone();
@@ -322,16 +312,8 @@ impl DocumentSession {
             self.checksum_freshness = ChecksumFreshness::Verified;
             return;
         }
-        let len = self.shadow.len();
-        let mut crc_state = 0u32;
-        let mut off = 0usize;
-        while off < len {
-            let take = (len - off).min(256 * 1024);
-            let chunk = self.shadow.read_window_vec(off, take);
-            crc_state = crc32_update(crc_state, &chunk);
-            off += take;
-        }
-        self.shadow_crc32 = crc_state;
+        let never_cancel = AtomicBool::new(false);
+        self.shadow_crc32 = streaming_crc32(&self.shadow, &never_cancel).unwrap_or(0);
         self.shadow.recompute_hashes();
         self.shadow_sha256 = self.shadow.hashes().sha256.clone();
         self.checksum_freshness = ChecksumFreshness::Verified;
@@ -352,16 +334,8 @@ impl DocumentSession {
         if self.original.hashes().sha256 != expected_sha {
             return false;
         }
-        let len = self.original.len();
-        let mut crc_state = 0u32;
-        let mut off = 0usize;
-        while off < len {
-            let take = (len - off).min(256 * 1024);
-            let chunk = self.original.read_window_vec(off, take);
-            crc_state = crc32_update(crc_state, &chunk);
-            off += take;
-        }
-        crc_state == expected_crc
+        let never_cancel = AtomicBool::new(false);
+        streaming_crc32(&self.original, &never_cancel) == Some(expected_crc)
     }
 
     pub fn def(&self, map_idx: usize) -> Result<&MapDef, EditError> {

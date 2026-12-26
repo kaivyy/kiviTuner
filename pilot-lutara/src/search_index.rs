@@ -108,7 +108,6 @@ impl DefinitionIndex {
         &self.categories
     }
 
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.entries.len()
     }
