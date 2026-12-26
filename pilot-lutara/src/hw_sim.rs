@@ -432,6 +432,20 @@ impl FlightRecorder {
         self.frames.clear();
     }
 
+    pub fn recent_lines(&self, limit: usize) -> Vec<String> {
+        let skip = self.frames.len().saturating_sub(limit);
+        self.frames
+            .iter()
+            .skip(skip)
+            .map(|f| {
+                format!(
+                    "#{} {} 0x{:03X} [{}] {}",
+                    f.seq, f.dir, f.arb_id, f.protocol, f.payload_redacted
+                )
+            })
+            .collect()
+    }
+
     pub fn to_asc(&self) -> String {
         let mut s = String::from(
             "date 1970-01-01 00:00:00\nbase hex  timestamps absolute\n// kiviTuner offline simulator (redacted, deterministic header)\n",

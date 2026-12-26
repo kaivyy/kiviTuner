@@ -103,6 +103,7 @@ pub struct ParityState {
     pub jedec_result: String,
     pub confirm_checksum_repair: bool,
     pub hw_sim: crate::hw_sim::SimulatedTransport,
+    pub hw_workflow: crate::hw_workflow::SimulatedFlashWorkflow,
     pub last_sim_tick: Option<SimTelemetryTick>,
     pub datalog_recording: bool,
     pub datalog_frames: VecDeque<SimTelemetryTick>,
@@ -126,6 +127,7 @@ impl Default for ParityState {
             jedec_result: String::new(),
             confirm_checksum_repair: true,
             hw_sim: crate::hw_sim::SimulatedTransport::default(),
+            hw_workflow: crate::hw_workflow::SimulatedFlashWorkflow::default(),
             last_sim_tick: None,
             datalog_recording: false,
             datalog_frames: VecDeque::new(),
@@ -823,25 +825,11 @@ impl PilotApp {
                 }
                 true
             }
-            ("fl_rw_btns", "sim_dryrun") => {
-                match self.parity.hw_sim.policy.check_dry_run_plan(
-                    &self.parity.hw_sim.state,
-                    self.parity.hw_sim.battery_mv,
-                    self.session.original().as_slice(),
-                    self.session.shadow().as_slice(),
-                    None,
-                ) {
-                    Ok(msg) => {
-                        self.parity.hw_sim.last_message = msg.clone();
-                        self.push_toast(ToastSeverity::Success, msg);
-                    }
-                    Err(e) => {
-                        self.parity.hw_sim.last_message = e.to_string();
-                        self.push_toast(ToastSeverity::Warning, e.to_string());
-                    }
-                }
-                true
-            }
+            ("fl_rw_btns", "sim_dryrun")
+            | ("fl_rw_btns", "sim_dryrun_cancel")
+            | ("fl_jrn_btns", "jrn_checkpoint")
+            | ("fl_jrn_btns", "jrn_vault")
+            | ("fl_jrn_btns", "jrn_clear") => self.handle_hw_workflow_action(scope, key),
             ("fl_c2_b", "exp_asc") => {
                 let dest = std::env::temp_dir().join("kivituner-sim-flight.asc");
                 match self.parity.hw_sim.recorder.export_asc_atomic(&dest, true) {

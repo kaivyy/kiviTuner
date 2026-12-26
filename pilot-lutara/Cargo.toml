@@ -7,6 +7,11 @@ edition = "2021"
 license = "GPL-3.0-or-later"
 description = "Isolated Phase 6A/6B offline native UI pilot for kiviTuner using Lutara"
 
+[features]
+default = []
+hardware-backend = ["dep:kivi-flashing"]
+hardware-sim-backend = ["hardware-backend", "kivi-flashing/test-doubles"]
+
 [dependencies]
 kivi-core = { path = "../crates/kivi-core" }
 kivi-defs = { path = "../crates/kivi-defs" }
@@ -17,6 +22,8 @@ kivi-diff = { path = "../crates/kivi-diff" }
 kivi-scanner = { path = "../crates/kivi-scanner" }
 kivi-formats = { path = "../crates/kivi-formats" }
 kivi-physics = { path = "../crates/kivi-physics" }
+kivi-flashing = { path = "../crates/kivi-flashing", default-features = false, optional = true }
+minisign-verify = "0.3.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 lutara = { version = "=0.1.0-dev.8", default-features = false, features = ["desktop-cpu", "visualization"] }

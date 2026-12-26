@@ -20,7 +20,10 @@ mod formats_import;
 mod hash_worker;
 mod hex_srec;
 mod hex_tools;
+#[cfg(feature = "hardware-backend")]
+mod hw_backend;
 mod hw_sim;
+mod hw_workflow;
 mod icons;
 mod matrix;
 mod memory_map;

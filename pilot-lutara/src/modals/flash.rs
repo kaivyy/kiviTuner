@@ -5,21 +5,28 @@ use lutara::{
 
 use super::chrome::{compact_header, tint_btn, ModalWindowCtx};
 use crate::app::{FlashSection, FlashTab, PilotApp};
-use crate::hw_sim::SimFault;
+use crate::hw_sim::{ConnectionState, SimFault};
+use crate::hw_workflow::{matrix_summary_rows, validation_checklist, JournalUiStatus};
 use crate::theme::{
-    badge_chip, bordered_card, input_surface, modal_surface, mono_bold, sans, sans_bold,
+    badge_chip, bordered_card, input_surface, modal_surface, mono, mono_bold, sans, sans_bold,
     segmented_btn, KiviTokens,
 };
 
 pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) -> Card {
     let diag_active = app.flash_section == FlashSection::Diagnostics;
     let sim = &app.parity.hw_sim;
+    let wf = &app.parity.hw_workflow;
     let connected = sim.state.is_connected();
     let busy = sim.state.is_busy();
+    let faulted = matches!(sim.state, ConnectionState::Faulted(_));
+    let progress_pct = match &sim.state {
+        ConnectionState::Reading { progress_pct, .. } => *progress_pct,
+        _ => wf.last_verified_progress,
+    };
     let state_lbl = sim.state.short_label();
     let (st_bg, st_fg) = if connected {
         (k.ok_tint, k.ok)
-    } else if matches!(sim.state, crate::hw_sim::ConnectionState::Faulted(_)) {
+    } else if faulted {
         (k.danger_tint, k.danger)
     } else {
         (k.elevated, k.muted)
@@ -202,7 +209,64 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                         k,
                     ))
                     .width(Width::Content),
-            ),
+            )
+            .row({
+                let (j_bg, j_fg) = match wf.journal_status {
+                    JournalUiStatus::VaultSaved => (k.ok_tint, k.ok),
+                    JournalUiStatus::CheckpointReady => (k.warn_tint, k.warn),
+                    _ => (k.elevated, k.secondary),
+                };
+                Row::new("fl_jrn_btns")
+                    .align(Align::Center)
+                    .spacing(0, 5)
+                    .card(badge_chip(
+                        "fl_jrn_st",
+                        wf.journal_status.label(),
+                        j_bg,
+                        j_fg,
+                    ))
+                    .width(Width::Content)
+                    .card(badge_chip(
+                        "fl_cleanup",
+                        if wf.cleanup_verified {
+                            "Cleanup OK"
+                        } else {
+                            "Cleanup Pending"
+                        },
+                        k.ok_tint,
+                        k.ok,
+                    ))
+                    .width(Width::Content)
+                    .label(Label::themed("fl_jrn_n", &wf.journal_note).text_style(sans(9, k.muted)))
+                    .width(Width::flex(1))
+                    .button(tint_btn("jrn_checkpoint", "Checkpoint", false, false, k))
+                    .width(Width::Content)
+                    .button(tint_btn("jrn_vault", "Vault", false, false, k))
+                    .width(Width::Content)
+                    .button(tint_btn("jrn_clear", "Clear JRN", false, false, k))
+                    .width(Width::Content)
+            })
+            .column({
+                let lines = sim.recorder.recent_lines(3);
+                let mut log_col = Column::nested("fl_recent_log").spacing(0, 2);
+                if lines.is_empty() {
+                    log_col = log_col.label(
+                        Label::themed("fl_log_empty", "Activity log: idle (no frames recorded)")
+                            .text_style(mono(9, k.muted)),
+                    );
+                } else {
+                    for (idx, line) in lines.into_iter().enumerate() {
+                        let key = match idx {
+                            0 => "fl_l0",
+                            1 => "fl_l1",
+                            _ => "fl_l2",
+                        };
+                        log_col = log_col
+                            .label(Label::themed(key, line).text_style(mono(9, k.secondary)));
+                    }
+                }
+                log_col
+            }),
         k.surface,
         k.border,
         10,
@@ -333,6 +397,59 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                     8,
                     4,
                 ))
+                .row({
+                    let checks = validation_checklist(app);
+                    let mut row = Row::new("fl_checklist").spacing(0, 4);
+                    for (idx, (lbl, ok)) in checks.into_iter().enumerate() {
+                        let key = match idx {
+                            0 => "chk0",
+                            1 => "chk1",
+                            2 => "chk2",
+                            3 => "chk3",
+                            4 => "chk4",
+                            _ => "chk5",
+                        };
+                        row = row
+                            .card(badge_chip(
+                                key,
+                                lbl,
+                                if ok { k.ok_tint } else { k.bg },
+                                if ok { k.ok } else { k.muted },
+                            ))
+                            .width(Width::flex(1));
+                    }
+                    row
+                })
+                .row({
+                    let (total_m, locked_m, sample) = matrix_summary_rows();
+                    let names: Vec<String> = sample
+                        .iter()
+                        .map(|r| {
+                            let lock = if r.write_locked { "Locked" } else { "Open" };
+                            format!("{} ({}/{lock})", r.name, r.tier)
+                        })
+                        .collect();
+                    Row::new("fl_matrix_sum")
+                        .align(Align::Center)
+                        .spacing(0, 6)
+                        .card(badge_chip(
+                            "fl_mx_cnt",
+                            &format!("{locked_m}/{total_m} Write-Locked"),
+                            k.warn_tint,
+                            k.warn,
+                        ))
+                        .width(Width::Content)
+                        .label(
+                            Label::themed("fl_mx_list", names.join(" | "))
+                                .text_style(sans(9, k.muted)),
+                        )
+                        .width(Width::flex(1))
+                        .label(
+                            Label::themed("fl_prog_lbl", format!("Sim Progress: {progress_pct}%"))
+                                .text_style(mono_bold(9, k.accent)),
+                        )
+                        .width(Width::Content)
+                })
                 .row(
                     Row::new("fl_rw_btns")
                         .spacing(0, 6)
@@ -346,12 +463,24 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
                         .width(Width::flex(1))
                         .button(tint_btn(
                             "sim_dryrun",
-                            "Pre-Flash Safety Dry-Run",
-                            false,
+                            if wf.dry_run_armed {
+                                "Confirm Dry-Run"
+                            } else {
+                                "Pre-Flash Safety Dry-Run"
+                            },
+                            wf.dry_run_armed,
                             !connected,
                             k,
                         ))
                         .width(Width::flex(1))
+                        .button(tint_btn(
+                            "sim_dryrun_cancel",
+                            "Cancel Dry-Run",
+                            false,
+                            !wf.dry_run_armed,
+                            k,
+                        ))
+                        .width(Width::Content)
                         .button(tint_btn("write_ecu", "FLASH ECU (Blocked)", false, true, k))
                         .width(Width::flex(1)),
                 ),
@@ -446,7 +575,7 @@ pub(super) fn flash_modal(app: &PilotApp, ctx: ModalWindowCtx, k: KiviTokens) ->
             .row(compact_header(
                 ctx,
                 "ECU Simulator & Flash Gate",
-                Some(("PHASE 6B-6A SIM", k.warn_tint, k.warn)),
+                Some(("PHASE 6B-6C SIM", k.warn_tint, k.warn)),
                 k,
             ))
             .separator(Separator::new("fl_div"))
