@@ -260,7 +260,13 @@ impl PilotApp {
             }
         }
 
-        // Adopt Lutara 0.1.0-dev.7 focus-aware shortcuts (Undo/Redo/Copy/Paste) and pinch gestures.
+        // Adopt Lutara 0.1.0-dev.8 unified global command shortcuts (FB-3) plus
+        // focus-aware fallback shortcuts (Undo/Redo/Copy) and pinch gestures.
+        while let Some(cmd) = ui.take_command_shortcut() {
+            if self.handle_command_shortcut(cmd) {
+                changed = true;
+            }
+        }
         while let Some(key) = ui.take_shortcut() {
             if self.handle_global_shortcut(key) {
                 changed = true;

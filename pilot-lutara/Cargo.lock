@@ -835,9 +835,9 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lutara"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d392209294a09aff5b7286294da63ed5dd866f3e86d20c5f7ad24d51e5e1f1b6"
+checksum = "db626e1a5d638ad06299b2a135647f3da92efba83d1f9e42197a907f41fdb600"
 dependencies = [
  "lutara-core",
  "lutara-editor",
@@ -848,15 +848,15 @@ dependencies = [
 
 [[package]]
 name = "lutara-core"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "306347a7d3b9b44b5ab19eab830094edb409e645ef609f811a87f3b64f227fa1"
+checksum = "9d04855aad5b88903c54bb79d1f74123791fab7f1ee7e2d367402439331338d6"
 
 [[package]]
 name = "lutara-editor"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c68b7f36926ac83745a7f6632da3674fcf5c06aa84586d32332d7da225b34337"
+checksum = "0749255bb1104b4110b64b4c0d888e7abf95fa9e05fff298c8d24b8b17f224bd"
 dependencies = [
  "lutara-core",
  "lutara-ui",
@@ -864,9 +864,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-platform"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f32eba52403cbcc5c6cd13262746e34925124b1043411464c94b40262cf3ca06"
+checksum = "b1e1ac99c10b28ade5b956efacbd806244aa76f9458a775364aa37740de39c10"
 dependencies = [
  "lutara-core",
  "lutara-render-cpu",
@@ -877,9 +877,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-render-cpu"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f5d9d7373f578a47f5dd9da1275ba67f618c4ef90dfd529f6f69a82d3241d6d3"
+checksum = "bd663af8c6563edba6a71bb6e601d1129b6eb8008919731b70f25a944e8ac2b1"
 dependencies = [
  "lutara-core",
  "tiny-skia",
@@ -887,9 +887,9 @@ dependencies = [
 
 [[package]]
 name = "lutara-ui"
-version = "0.1.0-dev.7"
+version = "0.1.0-dev.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd2429c7c34b4614a523cb89ea0fde1161b29e91892306673663ac5a397202dc"
+checksum = "9164f9729dac6415f451d4e947511e78ceafd9bd11c021a8406dd55d94566458"
 dependencies = [
  "cosmic-text",
  "lutara-core",

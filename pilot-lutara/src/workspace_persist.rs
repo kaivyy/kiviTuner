@@ -12,6 +12,8 @@ use crate::theme::HeatmapPalette;
 pub const WORKSPACE_SCHEMA_VERSION: u32 = 1;
 /// Maximum persisted recent file paths.
 pub const PERSIST_MAX_RECENTS: usize = 10;
+/// Maximum persisted window outer-position entries.
+pub const PERSIST_MAX_WINDOW_POSITIONS: usize = 16;
 
 /// Per-document view state retained across ROM tab switches (never duplicates ROM bytes).
 #[derive(Clone, Debug)]
@@ -57,6 +59,7 @@ pub struct PersistedWorkspace {
     pub display_mode: DisplayMode,
     pub confirm_checksum_repair: bool,
     pub recent_files: Vec<PathBuf>,
+    pub window_positions: Vec<(u64, [i32; 2])>,
 }
 
 impl Default for PersistedWorkspace {
@@ -73,6 +76,7 @@ impl Default for PersistedWorkspace {
             display_mode: DisplayMode::Eng,
             confirm_checksum_repair: true,
             recent_files: Vec::new(),
+            window_positions: Vec::new(),
         }
     }
 }
@@ -92,6 +96,9 @@ impl PersistedWorkspace {
             0.54
         };
         self.recent_files.truncate(PERSIST_MAX_RECENTS);
+        self.window_positions
+            .retain(|(_, [x, y])| (-32_768..=32_768).contains(x) && (-32_768..=32_768).contains(y));
+        self.window_positions.truncate(PERSIST_MAX_WINDOW_POSITIONS);
     }
 
     pub fn serialize(&self) -> String {
@@ -125,6 +132,13 @@ impl PersistedWorkspace {
                 s.push_str(&line);
                 s.push('\n');
             }
+        }
+        for &(id, [x, y]) in self
+            .window_positions
+            .iter()
+            .take(PERSIST_MAX_WINDOW_POSITIONS)
+        {
+            s.push_str(&format!("win_pos.{id}={x},{y}\n"));
         }
         s
     }
@@ -204,6 +218,25 @@ impl PersistedWorkspace {
             out.confirm_checksum_repair = v;
         }
         out.recent_files = recents;
+        let mut win_positions = Vec::new();
+        for (k, v) in &map {
+            let Some(id_str) = k.strip_prefix("win_pos.") else {
+                continue;
+            };
+            let Ok(id) = id_str.parse::<u64>() else {
+                continue;
+            };
+            let Some((xs, ys)) = v.split_once(',') else {
+                continue;
+            };
+            if let (Ok(x), Ok(y)) = (xs.trim().parse::<i32>(), ys.trim().parse::<i32>()) {
+                if !win_positions.iter().any(|&(prev, _)| prev == id) {
+                    win_positions.push((id, [x, y]));
+                }
+            }
+        }
+        win_positions.sort_by_key(|&(id, _)| id);
+        out.window_positions = win_positions;
         out.clamp();
         out
     }

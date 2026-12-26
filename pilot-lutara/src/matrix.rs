@@ -319,6 +319,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .header_height(26)
             .frozen(0, 1)
             .style(grid_style)
+            .font_family("JetBrains Mono")
     } else {
         DataGrid::new("matrix", label, Arc::new(source))
             .height(grid_h)
@@ -326,6 +327,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
             .header_height(hdr_h)
             .frozen(0, 1)
             .style(grid_style)
+            .font_family("JetBrains Mono")
     };
     let mut grid = grid;
     if let Some(state) = &app.grid_state {

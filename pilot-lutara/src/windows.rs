@@ -2,7 +2,10 @@ use std::cell::RefCell;
 use std::io;
 use std::rc::Rc;
 
-use lutara::{run_cpu_windows, CpuWindow, Rect, TextEngine, Ui, WindowAction, WindowRequest};
+use lutara::{
+    run_cpu_windows_with_placement, CpuWindow, Rect, ShortcutBinding, ShortcutChord, ShortcutMap,
+    ShortcutScope, TextEngine, Ui, WindowAction, WindowPlacement, WindowRequest,
+};
 
 use crate::app::{
     PilotApp, WindowChromeState, DETACHED_VIEWS, TOOL_WINDOW_KINDS, WINDOW_HEIGHT, WINDOW_WIDTH,
@@ -11,12 +14,78 @@ use crate::views::render_scene;
 
 type ResizeCb = Box<dyn FnMut(Rect, &mut Ui)>;
 
+/// Builds kiviTuner's unified global command shortcut table (Lutara 0.1.0-dev.8 `FB-3`).
+pub(crate) fn build_app_shortcuts() -> ShortcutMap {
+    ShortcutMap::new()
+        .bind(ShortcutBinding::new(
+            "open",
+            "Open ROM",
+            ShortcutChord::primary('o').expect("valid chord"),
+        ))
+        .bind(ShortcutBinding::new(
+            "import",
+            "Import Definitions",
+            ShortcutChord::primary_shift('o').expect("valid chord"),
+        ))
+        .bind(ShortcutBinding::new(
+            "save",
+            "Save Offline Copy",
+            ShortcutChord::primary('s').expect("valid chord"),
+        ))
+        .bind(ShortcutBinding::new(
+            "save_as",
+            "Save Offline Copy As",
+            ShortcutChord::primary_shift('s').expect("valid chord"),
+        ))
+        .bind(ShortcutBinding::new(
+            "search",
+            "Search Maps",
+            ShortcutChord::primary('f').expect("valid chord"),
+        ))
+        .bind(
+            ShortcutBinding::new(
+                "palette",
+                "Command Palette",
+                ShortcutChord::primary('k').expect("valid chord"),
+            )
+            .allow_while_editing(true)
+            .allow_in_modal(true),
+        )
+        .bind(
+            ShortcutBinding::new("help", "How To Use", ShortcutChord::fn_key(1).expect("F1"))
+                .allow_in_modal(true),
+        )
+        .bind(
+            ShortcutBinding::new(
+                "undo",
+                "Undo",
+                ShortcutChord::primary('z').expect("valid chord"),
+            )
+            .allow_repeat(true),
+        )
+        .bind(
+            ShortcutBinding::new(
+                "redo",
+                "Redo",
+                ShortcutChord::primary_shift('z').expect("valid chord"),
+            )
+            .alt(ShortcutChord::primary('y').expect("valid chord"))
+            .allow_repeat(true),
+        )
+        .bind(
+            ShortcutBinding::new("escape", "Close / Cancel", ShortcutChord::escape())
+                .scope(ShortcutScope::Modal)
+                .allow_while_editing(true),
+        )
+}
+
 pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) -> io::Result<()> {
     let app = Rc::new(RefCell::new(pilot));
     let text = Rc::new(RefCell::new(text));
 
     // Main application window (id = 1).
     let mut main_ui = Ui::default();
+    main_ui.set_shortcuts(build_app_shortcuts());
     app.borrow()
         .set_measured_view(&mut main_ui, &mut text.borrow_mut());
 
@@ -24,6 +93,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_res = Rc::clone(&text);
     let mut main_resize = move |bounds: Rect, ui: &mut Ui| {
         let mut a = app_m_res.borrow_mut();
+        if let Some(pos) = ui.window_position() {
+            a.record_window_position(1, pos);
+        }
         a.resize(bounds, ui);
         a.set_measured_view(ui, &mut text_m_res.borrow_mut());
     };
@@ -43,6 +115,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
     let text_m_act = Rc::clone(&text);
     let main_activate = Box::new(move |id, ui: &mut Ui| -> Option<WindowRequest> {
         let mut a = app_m_act.borrow_mut();
+        if let Some(pos) = ui.window_position() {
+            a.record_window_position(1, pos);
+        }
         let drop_changed = a.handle_dropped_file(ui);
         let act_changed = a.activate(id, ui);
         let wid_changed = a.drain_widget_events(ui);
@@ -225,6 +300,9 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         let text_a = Rc::clone(&text);
         let activate = Box::new(move |id: lutara::ElementId, ui: &mut Ui| {
             let mut a = app_a.borrow_mut();
+            if let Some(pos) = ui.window_position() {
+                a.record_window_position(win_id, pos);
+            }
             let changed = a.activate(id, ui);
             let wid_changed = a.drain_widget_events(ui);
             let (bounds, ws) = *slot_a.borrow();
@@ -261,5 +339,18 @@ pub(crate) fn run_desktop_app(pilot: PilotApp, text: TextEngine, trace: bool) ->
         });
     }
 
-    run_cpu_windows(windows, trace)
+    let placed_windows: Vec<(CpuWindow<'_>, WindowPlacement)> = {
+        let a = app.borrow();
+        windows
+            .into_iter()
+            .map(|w| {
+                let placement = match a.saved_window_position(w.id) {
+                    Some(pos) => WindowPlacement::new().position(pos),
+                    None => WindowPlacement::new(),
+                };
+                (w, placement)
+            })
+            .collect()
+    };
+    run_cpu_windows_with_placement(placed_windows, trace)
 }

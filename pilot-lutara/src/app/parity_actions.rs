@@ -360,6 +360,49 @@ impl PilotApp {
         }
     }
 
+    pub(crate) fn handle_command_shortcut(&mut self, cmd: &str) -> bool {
+        match cmd {
+            "open" | "import" => {
+                self.active_modal = Some(ModalKind::SmartOpen);
+                true
+            }
+            "save" | "save_as" if self.document.has_rom() => {
+                self.active_modal = Some(ModalKind::ExportChecksum);
+                true
+            }
+            "search" => {
+                self.explorer_open = true;
+                true
+            }
+            "palette" => {
+                self.active_modal = Some(ModalKind::CommandPalette);
+                true
+            }
+            "help" => {
+                self.active_modal = Some(ModalKind::HowToUse);
+                true
+            }
+            "undo" if self.active_modal.is_none() => {
+                let res = self.session.undo();
+                self.apply_global_edit_result(res);
+                true
+            }
+            "redo" if self.active_modal.is_none() => {
+                let res = self.session.redo();
+                self.apply_global_edit_result(res);
+                true
+            }
+            "escape" => {
+                if self.active_modal.take().is_some() {
+                    true
+                } else {
+                    self.open_menu.take().is_some()
+                }
+            }
+            _ => false,
+        }
+    }
+
     /// Polls active simulator operations cleanly (zero idle wakeups when disconnected).
     pub fn poll_hw_sim(&mut self) -> bool {
         if !self.parity.hw_sim.state.is_busy() && !self.parity.hw_sim.has_worker() {

@@ -128,8 +128,37 @@ impl PilotApp {
             display_mode: self.display_mode,
             confirm_checksum_repair: self.parity.confirm_checksum_repair,
             recent_files: self.recent_files.clone(),
+            window_positions: self.window_positions.clone(),
         };
         let _ = workspace_persist::save_workspace_state(path, &ws);
+    }
+
+    pub fn saved_window_position(&self, window_id: u64) -> Option<[i32; 2]> {
+        self.window_positions
+            .iter()
+            .find(|&&(id, _)| id == window_id)
+            .map(|&(_, pos)| pos)
+    }
+
+    pub fn record_window_position(&mut self, window_id: u64, pos: [i32; 2]) {
+        if !(-32_768..=32_768).contains(&pos[0]) || !(-32_768..=32_768).contains(&pos[1]) {
+            return;
+        }
+        if let Some(slot) = self
+            .window_positions
+            .iter_mut()
+            .find(|(id, _)| *id == window_id)
+        {
+            if slot.1 == pos {
+                return;
+            }
+            slot.1 = pos;
+        } else if self.window_positions.len() < workspace_persist::PERSIST_MAX_WINDOW_POSITIONS {
+            self.window_positions.push((window_id, pos));
+        } else {
+            return;
+        }
+        self.persist_workspace();
     }
 
     pub fn reset_workspace_layout(&mut self) {

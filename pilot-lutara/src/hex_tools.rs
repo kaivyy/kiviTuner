@@ -221,6 +221,7 @@ pub fn view(app: &PilotApp, width: u16, height: u16) -> Column {
         .caret(settings.address as u64)
         .editable(true)
         .style(hex_style)
+        .font_family("JetBrains Mono")
         .show_ascii(ascii);
     if let Some(state) = app.hex_state {
         table = table

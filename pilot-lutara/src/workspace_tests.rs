@@ -242,3 +242,69 @@ fn detached_popout_views_render_without_duplicating_rom_state() {
         DetachedView::Map2D
     );
 }
+
+#[test]
+fn fb1_fb2_fb3_published_dev8_adoption_in_pilot_app() {
+    use lutara::{MonitorWorkArea, Scene, ShortcutChord, TextEngine, WindowPlacement};
+
+    // FB-2: Persisted window positions round-trip safely and recover off-screen / NaN DPI.
+    let dir = tmp_dir("fb2_pos");
+    let cfg = dir.join("workspace-v1.cfg");
+    let ws = PersistedWorkspace {
+        window_positions: vec![(1, [120, 90]), (14, [6400, 200]), (15, [99_999, -50])],
+        ..PersistedWorkspace::default()
+    };
+    save_workspace_state(&cfg, &ws).expect("save ws");
+    let loaded = load_workspace_state(&cfg);
+    assert_eq!(
+        loaded.window_positions,
+        vec![(1, [120, 90]), (14, [6400, 200])]
+    );
+    let primary = MonitorWorkArea::from_physical(0, 0, 1920, 1080, 1.0);
+    let bad_dpi = MonitorWorkArea::from_physical(0, 0, 1280, 720, f64::NAN);
+    assert_eq!(bad_dpi.scale_factor, 1.0);
+    let recovered = WindowPlacement::new()
+        .position([6400, 200])
+        .sanitize_for_monitors([900, 600], &[primary], Some(primary))
+        .expect("recovered coordinate");
+    assert!(recovered[0] >= 0 && recovered[0] + 900 <= 1920);
+    assert!(recovered[1] >= 0 && recovered[1] + 600 <= 1080);
+    let _ = fs::remove_dir_all(&dir);
+
+    // FB-1: DataGrid and HexView render cleanly with published .font_family("JetBrains Mono").
+    const JB: &[u8] = include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf");
+    let mut engine = TextEngine::new(JB, "JetBrains Mono").expect("load font");
+    let mut app = PilotApp::new();
+    let mut ui = Ui::default();
+    ui.set_shortcuts(crate::windows::build_app_shortcuts());
+    app.set_measured_view(&mut ui, &mut engine);
+    let mut scene = Scene::default();
+    engine
+        .append_ui_sync(&mut scene, &mut ui)
+        .expect("render pilot with FB-1/FB-3");
+    assert!(scene.command_count() > 0);
+
+    // FB-3: Global shortcut table dispatches exact-once through PilotApp without duplicating Undo.
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::primary('k').expect("chord"),
+        KeyState::Down,
+    ));
+    assert!(app.drain_widget_events(&mut ui));
+    assert_eq!(
+        app.active_modal,
+        Some(crate::app::ModalKind::CommandPalette)
+    );
+    assert!(!app.drain_widget_events(&mut ui));
+    let _ = ui.dispatch(Input::chord(ShortcutChord::escape(), KeyState::Down));
+    assert!(app.drain_widget_events(&mut ui));
+    assert_eq!(app.active_modal, None);
+    let _ = ui.dispatch(Input::chord(
+        ShortcutChord::primary('o').expect("chord"),
+        KeyState::Down,
+    ));
+    assert!(app.drain_widget_events(&mut ui));
+    assert_eq!(app.active_modal, Some(crate::app::ModalKind::SmartOpen));
+    let _ = ui.dispatch(Input::chord(ShortcutChord::escape(), KeyState::Down));
+    let _ = app.drain_widget_events(&mut ui);
+    assert_eq!(app.active_modal, None);
+}
