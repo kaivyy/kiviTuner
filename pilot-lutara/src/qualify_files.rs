@@ -295,7 +295,7 @@ pub(crate) fn run_file_and_scale_bench(
         );
     }
 
-    // 6. Multi-document 2x 16 MiB RSS + zero flat_cache across Hex inspect/edit/undo/Save As
+    // 6. Multi-document 2x 16 MiB + 5x 16 MiB & 3x 64 MiB churn (live bytes vs glibc arena)
     {
         let mut md = PilotApp::new();
         md.bounds = Rect::new(0, 0, 1280, 800);
@@ -322,17 +322,64 @@ pub(crate) fn run_file_and_scale_bench(
             .unwrap_or(0);
         let flat_b = md.session.shadow().flat_cache_bytes();
         let rss_peak = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        let pss_peak = read_proc_kib("/proc/self/smaps_rollup", "Pss").unwrap_or(0) as i64;
+        let anon_peak = read_proc_kib("/proc/self/status", "RssAnon").unwrap_or(0) as i64;
         md.close_doc_by_id_immediate(id_b);
         md.close_doc_by_id_immediate(id_a);
+        let live_after = md.session.shadow().len()
+            + md.other_docs
+                .iter()
+                .map(|d| d.shadow().len())
+                .sum::<usize>();
         let rss_post = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0) as i64;
+        let pss_post = read_proc_kib("/proc/self/smaps_rollup", "Pss").unwrap_or(0) as i64;
+        let anon_post = read_proc_kib("/proc/self/status", "RssAnon").unwrap_or(0) as i64;
+        let pdirty_post =
+            read_proc_kib("/proc/self/smaps_rollup", "Private_Dirty").unwrap_or(0) as i64;
         println!(
-            "pilot_multidoc_16m rss_base_kib={rss0} rss_peak_kib={rss_peak} rss_post_close_kib={rss_post} delta_peak_kib={} delta_post_kib={} flat_cache_a={flat_a} flat_cache_b={flat_b}",
+            "pilot_multidoc_16m rss_base_kib={rss0} rss_peak_kib={rss_peak} pss_peak_kib={pss_peak} anon_peak_kib={anon_peak} rss_post_close_kib={rss_post} pss_post_close_kib={pss_post} anon_post_close_kib={anon_post} private_dirty_post_kib={pdirty_post} delta_peak_kib={} delta_post_kib={} live_doc_bytes_after={live_after} hex_source_bytes_after={} other_docs_after={} view_states_after={} hash_busy_after={} flat_cache_a={flat_a} flat_cache_b={flat_b}",
             rss_peak - rss0,
-            rss_post - rss0
+            rss_post - rss0,
+            md.hex_source.rom.len(),
+            md.other_docs.len(),
+            md.doc_view_states.len(),
+            md.hash_worker.is_busy()
+        );
+
+        let mut peak_16m = Vec::with_capacity(5);
+        for cycle in 0..5usize {
+            md.load_synthetic_dataset(16 * 1024 * 1024, 64, "CHURN-16M.bin");
+            let cid = md.session.doc_id;
+            let _ = md.session.edit_hex_byte(0x100 + cycle, 0x33);
+            peak_16m.push(read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0));
+            md.close_doc_by_id_immediate(cid);
+        }
+        let post_16m = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0);
+        let live_16m = md.session.shadow().len();
+        println!(
+            "pilot_churn_16m_5x peaks_kib={peak_16m:?} post_rss_kib={post_16m} live_doc_bytes_after={live_16m} other_docs={} view_states={}",
+            md.other_docs.len(),
+            md.doc_view_states.len()
+        );
+
+        let mut peak_64m = Vec::with_capacity(3);
+        for cycle in 0..3usize {
+            md.load_synthetic_dataset(64 * 1024 * 1024, 64, "CHURN-64M.bin");
+            let cid = md.session.doc_id;
+            let _ = md.session.edit_hex_byte(0x200 + cycle, 0x44);
+            peak_64m.push(read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0));
+            md.close_doc_by_id_immediate(cid);
+        }
+        let post_64m = read_proc_kib("/proc/self/status", "VmRSS").unwrap_or(0);
+        let live_64m = md.session.shadow().len();
+        println!(
+            "pilot_churn_64m_3x peaks_kib={peak_64m:?} post_rss_kib={post_64m} live_doc_bytes_after={live_64m} other_docs={} view_states={}",
+            md.other_docs.len(),
+            md.doc_view_states.len()
         );
     }
 
-    // 7. Sustained interaction benchmarks (n=25, P50/P95/P99)
+    // 7. Sustained interaction benchmarks (n=50, P50/P95/P99)
     {
         let mut s_app = PilotApp::new();
         s_app.bounds = Rect::new(0, 0, 1280, 800);
@@ -343,16 +390,17 @@ pub(crate) fn run_file_and_scale_bench(
             text: &mut TextEngine,
             mut step_fn: impl FnMut(usize, &mut PilotApp, &mut Ui, &mut TextEngine),
         ) {
-            let mut samples = Vec::with_capacity(25);
-            for i in 0..25 {
+            const N: usize = 50;
+            let mut samples = Vec::with_capacity(N);
+            for i in 0..N {
                 let t = Instant::now();
                 step_fn(i, app, ui, text);
                 samples.push(t.elapsed().as_micros());
             }
             samples.sort_unstable();
             println!(
-                "pilot_sustained_bench op={name} n=25 p50_us={} p95_us={} p99_us={} max_us={}",
-                samples[12], samples[23], samples[24], samples[24]
+                "pilot_sustained_bench op={name} n={N} p50_us={} p95_us={} p99_us={} max_us={}",
+                samples[25], samples[47], samples[49], samples[49]
             );
         }
         s_app.set_mode(crate::app::WorkspaceMode::SplitWave);
@@ -402,7 +450,16 @@ pub(crate) fn run_file_and_scale_bench(
         s_app.bounds = Rect::new(0, 0, 1280, 800);
         s_app.active_modal = Some(ModalKind::Telemetry);
         run_pct(
-            "telemetry_sim_tick",
+            "telemetry_sim_poll_only",
+            &mut s_app,
+            &mut ui,
+            text,
+            |_i, a, _u, _t| {
+                a.parity.hw_sim.poll();
+            },
+        );
+        run_pct(
+            "telemetry_sim_render_20hz",
             &mut s_app,
             &mut ui,
             text,

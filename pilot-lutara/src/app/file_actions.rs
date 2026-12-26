@@ -297,7 +297,8 @@ impl PilotApp {
                 self.sync_sources();
                 self.refresh_edit_inputs();
             } else {
-                self.session.reset_clean();
+                let fresh_id = self.next_doc_id();
+                self.session = DocumentSession::from_fixture(&self.fixture, fresh_id);
                 self.synced_revision = u64::MAX;
                 self.sync_sources();
                 self.load_document_immediate(Document::Empty);
@@ -310,6 +311,7 @@ impl PilotApp {
     /// Closes all non-active open documents immediately (after unsaved-changes guard).
     pub fn close_other_docs_immediate(&mut self) {
         for d in self.other_docs.drain(..) {
+            self.hash_worker.cancel_doc(d.doc_id);
             self.doc_view_states.remove(&d.doc_id);
         }
     }

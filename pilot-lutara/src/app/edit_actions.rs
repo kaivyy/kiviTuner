@@ -52,24 +52,52 @@ impl PilotApp {
     }
 
     /// Polls the single-thread deferred checksum worker only when a job is active,
-    /// routing completed hashes strictly to the matching `(doc_id, revision)`.
+    /// routing completed hashes strictly to the matching `(doc_id, revision)` and
+    /// rescheduling any remaining dirty document whose job was coalesced away.
     pub fn poll_hash_worker(&mut self) -> bool {
         if !self.hash_worker.is_busy() {
-            return false;
+            return self.schedule_next_dirty_hash();
         }
         let Some(res) = self.hash_worker.poll_any_current() else {
             return false;
         };
+        let mut applied = false;
         if self.session.doc_id == res.key.doc_id && self.session.revision() == res.key.revision {
             self.session.apply_verified_hashes(res.crc32, res.sha256);
-            return true;
-        }
-        if let Some(other) = self
+            applied = true;
+        } else if let Some(other) = self
             .other_docs
             .iter_mut()
             .find(|d| d.doc_id == res.key.doc_id && d.revision() == res.key.revision)
         {
             other.apply_verified_hashes(res.crc32, res.sha256);
+            applied = true;
+        }
+        self.schedule_next_dirty_hash();
+        applied
+    }
+
+    /// Submits the next dirty document (active session first, then background open docs)
+    /// when the bounded 1-slot hash worker is idle.
+    fn schedule_next_dirty_hash(&mut self) -> bool {
+        if self.hash_worker.is_busy() {
+            return false;
+        }
+        if self.session.checksums_dirty() && self.session.is_dirty() {
+            self.hash_worker.submit(
+                self.session.doc_id,
+                self.session.revision(),
+                self.session.shadow(),
+            );
+            return true;
+        }
+        if let Some(other) = self
+            .other_docs
+            .iter()
+            .find(|d| d.checksums_dirty() && d.is_dirty())
+        {
+            self.hash_worker
+                .submit(other.doc_id, other.revision(), other.shadow());
             return true;
         }
         false

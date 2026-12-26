@@ -688,8 +688,27 @@ pub(super) fn afr_lambda_bar(afr: f64, k: KiviTokens) -> Custom {
     })
 }
 
+fn cached_trend_history(s: TelemetryScenario) -> &'static (Vec<f64>, Vec<f64>) {
+    static CACHE: std::sync::OnceLock<[(Vec<f64>, Vec<f64>); 4]> = std::sync::OnceLock::new();
+    let arr = CACHE.get_or_init(|| {
+        [
+            build_trend_history(TelemetryScenario::Dyno),
+            build_trend_history(TelemetryScenario::Street),
+            build_trend_history(TelemetryScenario::Idle),
+            build_trend_history(TelemetryScenario::LowBattery),
+        ]
+    });
+    let idx = match s {
+        TelemetryScenario::Dyno => 0,
+        TelemetryScenario::Street => 1,
+        TelemetryScenario::Idle => 2,
+        TelemetryScenario::LowBattery => 3,
+    };
+    &arr[idx]
+}
+
 pub(super) fn trend_oscilloscope(s: TelemetryScenario, k: KiviTokens) -> Custom {
-    let (rpm_hist, afr_hist) = build_trend_history(s);
+    let (rpm_hist, afr_hist) = cached_trend_history(s);
     Custom::graphic("osc_trend", "Live trend buffer oscilloscope", 640, 88).paint(move |ctx| {
         let [l, t, r, b] = ctx.bounds.edges();
         ctx.scene.rounded_rect(ctx.bounds, ctx.clip, 5, k.bg);

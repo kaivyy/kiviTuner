@@ -352,3 +352,77 @@ fn safe_offline_save_as_protects_source_traversal_symlinks_and_collisions() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn closing_last_large_document_releases_memory_map_and_sources() {
+    let mut app = PilotApp::new();
+    let doc1 = app.session.doc_id;
+    app.load_synthetic_dataset(16 * 1024 * 1024, 64, "DROP-16M.bin");
+    let big_id = app.session.doc_id;
+    assert_eq!(app.session.shadow().len(), 16 * 1024 * 1024);
+
+    app.close_doc_by_id_immediate(doc1);
+    assert!(app.other_docs.is_empty());
+    assert_eq!(app.session.doc_id, big_id);
+
+    app.close_doc_by_id_immediate(big_id);
+    assert_eq!(app.session.shadow().len(), 65_536);
+    assert_eq!(app.session.original().len(), 65_536);
+    assert_eq!(app.hex_source.rom.len(), 65_536);
+    assert!(app.other_docs.is_empty());
+    assert!(app.doc_view_states.is_empty());
+    assert!(!app.hash_worker.is_busy());
+}
+
+#[test]
+fn coalesced_multidoc_dirty_edits_both_complete_hash_verification() {
+    let mut app = PilotApp::new();
+    app.load_synthetic_dataset(1024 * 1024, 16, "COALESCE-A.bin");
+    let id_a = app.session.doc_id;
+    app.session.edit_hex_byte(0x100, 0xAB).expect("edit doc A");
+    app.sync_sources();
+    assert!(app.session.checksums_dirty());
+
+    app.load_synthetic_dataset(1024 * 1024, 16, "COALESCE-B.bin");
+    let id_b = app.session.doc_id;
+    app.session.edit_hex_byte(0x200, 0xCD).expect("edit doc B");
+    app.sync_sources();
+    assert!(app.session.checksums_dirty());
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while std::time::Instant::now() < deadline {
+        app.poll_hash_worker();
+        let a_dirty = app
+            .other_docs
+            .iter()
+            .find(|d| d.doc_id == id_a)
+            .is_some_and(|d| d.checksums_dirty());
+        let b_dirty = app.session.checksums_dirty();
+        if !a_dirty && !b_dirty && !app.hash_worker.is_busy() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let doc_a = app
+        .other_docs
+        .iter()
+        .find(|d| d.doc_id == id_a)
+        .expect("doc A retained");
+    assert_eq!(app.session.doc_id, id_b);
+    assert!(!app.session.checksums_dirty());
+    assert!(!doc_a.checksums_dirty());
+
+    let mut ref_a = doc_a.shadow().clone();
+    ref_a.recompute_hashes();
+    let mut ref_b = app.session.shadow().clone();
+    ref_b.recompute_hashes();
+    assert_eq!(
+        doc_a.shadow_sha256_verified(),
+        Some(ref_a.hashes().sha256.as_str())
+    );
+    assert_eq!(
+        app.session.shadow_sha256_verified(),
+        Some(ref_b.hashes().sha256.as_str())
+    );
+}
