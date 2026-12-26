@@ -249,13 +249,34 @@ fn cross_platform_root_exemptions_and_streaming_crc_parity_hold() {
     use crate::file_save::is_exempt_root_ancestor_for_os;
     use crate::hash_worker::streaming_crc32_and_mod256;
 
-    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/var")));
-    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/tmp")));
-    assert!(is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/etc")));
-    assert!(!is_exempt_root_ancestor_for_os("macos", std::path::Path::new("/var/folders/user")));
-    assert!(!is_exempt_root_ancestor_for_os("linux", std::path::Path::new("/var")));
-    assert!(is_exempt_root_ancestor_for_os("linux", std::path::Path::new("/")));
-    assert!(is_exempt_root_ancestor_for_os("windows", std::path::Path::new("C:\\")));
+    assert!(is_exempt_root_ancestor_for_os(
+        "macos",
+        std::path::Path::new("/var")
+    ));
+    assert!(is_exempt_root_ancestor_for_os(
+        "macos",
+        std::path::Path::new("/tmp")
+    ));
+    assert!(is_exempt_root_ancestor_for_os(
+        "macos",
+        std::path::Path::new("/etc")
+    ));
+    assert!(!is_exempt_root_ancestor_for_os(
+        "macos",
+        std::path::Path::new("/var/folders/user")
+    ));
+    assert!(!is_exempt_root_ancestor_for_os(
+        "linux",
+        std::path::Path::new("/var")
+    ));
+    assert!(is_exempt_root_ancestor_for_os(
+        "linux",
+        std::path::Path::new("/")
+    ));
+    assert!(is_exempt_root_ancestor_for_os(
+        "windows",
+        std::path::Path::new("C:\\")
+    ));
 
     let mut data = vec![0x33u8; 600 * 1024];
     for (i, b) in data.iter_mut().enumerate().step_by(97) {
@@ -264,7 +285,10 @@ fn cross_platform_root_exemptions_and_streaming_crc_parity_hold() {
     let expected_crc = kivi_checksum::compute_crc32(&data);
     let expected_mod = kivi_checksum::sum_modulo_256(&data);
     let mem = MemoryMap::new(data);
-    assert_eq!(streaming_crc32_and_mod256(&mem), (expected_crc, expected_mod));
+    assert_eq!(
+        streaming_crc32_and_mod256(&mem),
+        (expected_crc, expected_mod)
+    );
     assert_eq!(mem.flat_cache_bytes(), 0);
 }
 

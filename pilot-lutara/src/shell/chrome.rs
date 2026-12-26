@@ -356,20 +356,20 @@ pub(super) fn tab_bar(app: &PilotApp, vw: u16, k: KiviTokens) -> Card {
                     "Ctrl+K"
                 },
             )
-                .variant(ButtonVariant::Ghost)
-                .size(ButtonSize::Compact)
-                .text_style(sans(10, k.muted))
-                .style(ButtonStyle {
-                    fill: Some(k.elevated),
-                    foreground: Some(k.muted),
-                    hover_fill: Some(k.border),
-                    hover_foreground: Some(k.ink),
-                    border: Some(k.border.opacity(185)),
-                    border_width: Some(1),
-                    radius: Some(6),
-                    padding: Some((8, 4)),
-                    ..ButtonStyle::default()
-                }),
+            .variant(ButtonVariant::Ghost)
+            .size(ButtonSize::Compact)
+            .text_style(sans(10, k.muted))
+            .style(ButtonStyle {
+                fill: Some(k.elevated),
+                foreground: Some(k.muted),
+                hover_fill: Some(k.border),
+                hover_foreground: Some(k.ink),
+                border: Some(k.border.opacity(185)),
+                border_width: Some(1),
+                radius: Some(6),
+                padding: Some((8, 4)),
+                ..ButtonStyle::default()
+            }),
         )
         .width(Width::Content);
 

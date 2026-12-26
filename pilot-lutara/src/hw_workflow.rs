@@ -239,10 +239,12 @@ impl PilotApp {
                             self.parity.hw_workflow.last_verified_progress =
                                 if summary.verified { 100 } else { 0 };
                             self.parity.hw_sim.last_message = msg.clone();
-                            self.parity
-                                .hw_sim
-                                .recorder
-                                .record("RX", 0x7E8, "MOCK-SIM", "VIRTUAL_CYCLE_OK");
+                            self.parity.hw_sim.recorder.record(
+                                "RX",
+                                0x7E8,
+                                "MOCK-SIM",
+                                "VIRTUAL_CYCLE_OK",
+                            );
                             self.push_toast(ToastSeverity::Success, msg);
                         }
                         Err(err) => {
@@ -356,7 +358,11 @@ mod tests {
         #[cfg(feature = "hardware-backend")]
         {
             assert!(crate::hw_backend::verify_hardware_lock_gate());
-            assert!(app.parity.hw_workflow.journal_note.contains("CRC32 journal ready"));
+            assert!(app
+                .parity
+                .hw_workflow
+                .journal_note
+                .contains("CRC32 journal ready"));
         }
         #[cfg(feature = "hardware-sim-backend")]
         {

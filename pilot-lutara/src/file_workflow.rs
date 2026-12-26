@@ -347,9 +347,7 @@ fn execute_def_import(
             let specs = extract_xdf_checksums_from_bytes(&raw);
             let (d, r) = match rom {
                 DefRomSource::Map(m) => parse_xdf_bytes_validated_for_map(&raw, m)?,
-                DefRomSource::Bytes(b) => {
-                    crate::xdf_import::parse_xdf_bytes_validated(&raw, b)?
-                }
+                DefRomSource::Bytes(b) => crate::xdf_import::parse_xdf_bytes_validated(&raw, b)?,
                 DefRomSource::LenOnly(n) => {
                     let empty = MemoryMap::new(Vec::new());
                     let _ = n;

@@ -272,7 +272,11 @@ pub fn resolve_state_file_path_for(
     match os {
         "windows" => non_empty("APPDATA")
             .or_else(|| non_empty("LOCALAPPDATA"))
-            .map(|d| PathBuf::from(d).join("kivituner-pilot").join("workspace-v1.cfg")),
+            .map(|d| {
+                PathBuf::from(d)
+                    .join("kivituner-pilot")
+                    .join("workspace-v1.cfg")
+            }),
         "macos" => non_empty("HOME").map(|h| {
             PathBuf::from(h)
                 .join("Library")

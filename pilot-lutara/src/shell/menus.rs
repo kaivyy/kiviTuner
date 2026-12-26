@@ -137,8 +137,18 @@ pub(super) fn build_flyout(app: &PilotApp, group: MenuGroup, k: KiviTokens) -> C
             ),
         ],
         MenuGroup::Edit => vec![
-            ("cmd_undo", "Undo", Some(sc("Cmd+Z", "Ctrl+Z")), !undo.can_undo),
-            ("cmd_redo", "Redo", Some(sc("Cmd+Y", "Ctrl+Y")), !undo.can_redo),
+            (
+                "cmd_undo",
+                "Undo",
+                Some(sc("Cmd+Z", "Ctrl+Z")),
+                !undo.can_undo,
+            ),
+            (
+                "cmd_redo",
+                "Redo",
+                Some(sc("Cmd+Y", "Ctrl+Y")),
+                !undo.can_redo,
+            ),
             (
                 "cmd_revert_map",
                 "Revert Selected Map to Stock",
