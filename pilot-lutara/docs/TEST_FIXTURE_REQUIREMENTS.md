@@ -1,0 +1,36 @@
+# Test Fixture Requirements & Classification (`pilot-lutara` & linked `kivi-*`)
+
+This document separates mandatory portable tests from private-corpus and local-research fixtures so clean checkouts behave predictably without committing proprietary ROMs, private vehicle identifiers, or external research material.
+
+## 1. Test Tiers
+
+| Tier | Scope | Fixture Source | Clean-Checkout Behavior |
+| --- | --- | --- | --- |
+| Tier 1: Mandatory Portable | `pilot-lutara` unit/editing/workspace/hw-sim/interaction/updater tests + synthetic blind-scan recall + `9` linked `kivi-*` crate suites | Deterministic in-memory synthetic generators inside repo | Runs by default; must pass with `0` failures |
+| Tier 2: External Corpus (`#[ignore]`) | `kivi-scanner` local proprietary ECU corpus benchmarks (`6` existing `#[ignore]` tests) + `tests/confirmed_pairs_recall_test.rs` (`3` tests requiring gitignored `docs/migration/PAIRING_INDEX.md` and `ECU_MASTER_DB`) | Local read-only `ECU_MASTER_DB` directory and generated `docs/migration/PAIRING_INDEX.md` | Explicitly marked `#[ignore]` on reviewable branch `fix/kivi-scanner-portable-tests`; never fails portable CI |
+| Tier 3: Local Research Ablation | `kivi-scanner` example `wave3_3_p1_ablation` requiring gitignored `research/wave-3.3/variants/axis_anchored_ablation.rs` | Local read-only `research/wave-3.3/` tree | Feature-gated behind `local-research-ablation` on reviewable branch `fix/kivi-scanner-portable-tests`; excluded from normal clean-checkout `--examples` builds |
+
+## 2. Reviewable Isolated Branch (`fix/kivi-scanner-portable-tests`)
+
+Because `migration/lutara` isolates all native migration edits inside `pilot-lutara/` without mutating shared domain crates on production `main` or overlapping pre-existing user changes, the portable test-gating fix lives on a separate local branch `fix/kivi-scanner-portable-tests`:
+
+1. `crates/kivi-scanner/tests/confirmed_pairs_recall_test.rs`: marks the 3 index/corpus-dependent tests with `#[ignore = "requires local gitignored docs/migration/PAIRING_INDEX.md and ECU_MASTER_DB corpus"]` without removing or weakening any assertion.
+2. `crates/kivi-scanner/Cargo.toml`: defines `local-research-ablation = []` and marks `wave3_3_p1_ablation` with `required-features = ["local-research-ablation"]`.
+
+## 3. Running Tiers Explicitly
+
+```sh
+# Tier 1: portable pilot tests (always offline-safe)
+cargo +stable test --locked --offline --manifest-path pilot-lutara/Cargo.toml
+
+# Tier 1: portable 9-crate domain tests on fix/kivi-scanner-portable-tests
+cargo +stable test --locked --offline --manifest-path Cargo.toml \
+  -p kivi-core -p kivi-defs -p kivi-checksum -p kivi-telemetry \
+  -p kivi-project -p kivi-diff -p kivi-scanner -p kivi-formats -p kivi-physics
+
+# Tier 2: external corpus tests (only when ECU_MASTER_DB & PAIRING_INDEX.md are present locally)
+cargo +stable test --locked --offline -p kivi-scanner -- --ignored
+
+# Tier 3: local research ablation example (only when research/wave-3.3/ is present locally)
+cargo +stable build --locked --offline -p kivi-scanner --features local-research-ablation --example wave3_3_p1_ablation
+```

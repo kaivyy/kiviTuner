@@ -27,7 +27,13 @@ Startup & shutdown behavior:
 - Clean launch with zero existing config directory initializes default Carbon Dark layout without panicking.
 - Corrupt or mismatched `schema_version` in `workspace-v1.cfg` falls back cleanly to defaults.
 - Atomic temp-write + rename prevents half-written config, `.kiviproj`, `.bin`, `.hex`, `.s37`, `.asc`, or `.jsonl` outputs on crash.
-- Pending edits in open documents trigger `UnsavedChanges` modal before close (`Keep Editing` / `Revert & Continue` / `Discard & Continue`).
+- Pending edits in open documents trigger `UnsavedChanges` modal before close (`Keep Editing` / `Save As & Continue` / `Revert & Continue` / `Discard & Continue`).
+
+### Offline Update Manifest Verification (`src/updater_model.rs`)
+
+- Validates local JSON manifests (`version`, `channel`, 64-hex `sha256`, 128-hex `signature_hex`, `min_project_schema`, `notes`) with a strict `64 KiB` payload limit.
+- Rejects malformed JSON, invalid semver, missing channel, bad SHA-256 or Ed25519 signature metadata, and downgrades (`offered < current`).
+- Zero live network access: `Check Online (Disabled)` stays locked until Phase 6C distribution and signing infrastructure approval.
 
 ## 3. Compatibility & Coexistence
 
